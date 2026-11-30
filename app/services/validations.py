@@ -10,7 +10,8 @@ Every brief or caption run is a worker job (decided 23 Nov): POST queues it (202
 worker builds the context, runs the checks and, when VALIDATION_MODEL_MODE is on, the model
 (app.services.validation_jobs), then inserts the run under the job's id. Until then GET answers
 from the job. With the model off, semantic rules stay UNABLE_TO_ASSESS, so the run needs review.
-A finished PASS or FAIL with an equal reuse key (same content, configuration and dependency
+A finished definite result (PASS, FAIL, or a NEEDS_REVIEW with nothing left open; see
+_DEFINITE_NEEDS_REVIEW) with an equal reuse key (same content, configuration and dependency
 versions) is copied instead of checked again.
 
 Runs are insert-only: a run is written once, finished. Image validation (D4) is not built here;
@@ -27,7 +28,7 @@ from types import MappingProxyType
 from typing import Final
 from uuid import UUID, uuid4
 
-from sqlalchemy import ColumnElement, and_, func, select
+from sqlalchemy import ColumnElement, and_, func, literal_column, or_, select
 from sqlalchemy import text as sql_text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -60,6 +61,7 @@ from app.schemas.validations import (
     Finding,
     GateResult,
     RuleResult,
+    RuleResultValue,
     SourceReference,
     ValidationAccepted,
     ValidationCreate,
@@ -101,8 +103,18 @@ TEXT_SUGGESTION_JOB_KIND: Final = "text_suggestion"
 VALIDATION_JOB_KINDS: Final = (*INPUT_BY_JOB_KIND, TEXT_SUGGESTION_JOB_KIND)
 # Its own outbox event type, so validation never queues behind (or runs with) paid generation.
 VALIDATION_RUN_EVENT: Final = "validation.run"
-# Only a definite result is reused: NEEDS_REVIEW may come from a failed model call.
+# Only a definite result is reused. PASS and FAIL always are. NEEDS_REVIEW is when nothing in it
+# was left open (F73): no rule UNABLE_TO_ASSESS and no coverage gap, e.g. only an optional rule
+# failed. One from a failed or skipped model call, or with missing policy context, runs again.
 _REUSABLE: Final = (Outcome.PASS, Outcome.FAIL)
+_UNASSESSED_RULE: Final[ColumnElement[str]] = literal_column(
+    f"""'$.rule_results[*] ? (@.result == "{RuleResultValue.UNABLE_TO_ASSESS.value}")'::jsonpath"""
+)
+_DEFINITE_NEEDS_REVIEW: Final = and_(
+    ValidationRun.outcome == Outcome.NEEDS_REVIEW,
+    func.jsonb_array_length(ValidationRun.result["coverage_gaps"]) == 0,
+    ~func.jsonb_path_exists(ValidationRun.result, _UNASSESSED_RULE),
+)
 
 logger = logging.getLogger(__name__)
 
@@ -684,7 +696,7 @@ async def reusable(db: AsyncSession, tenant_id: UUID, key: str) -> ValidationRun
             ValidationRun.tenant_id == tenant_id,
             ValidationRun.reuse_key == key,
             ValidationRun.state == ExecutionState.SUCCEEDED,
-            ValidationRun.outcome.in_(_REUSABLE),
+            or_(ValidationRun.outcome.in_(_REUSABLE), _DEFINITE_NEEDS_REVIEW),
         )
         .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
         .limit(1)
