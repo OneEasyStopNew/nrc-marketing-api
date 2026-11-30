@@ -20,7 +20,7 @@ from app.core.config import get_settings
 from app.models import Job, ValidationRun
 from app.models.enums import Channel, ExecutionState, Gate, Outcome
 from app.schemas.validations import GateResult
-from app.services import rules, validations
+from app.services import image_validation_jobs, rules, validations
 from app.services.image_validation_jobs import _with_media_hold
 from app.services.providers.base import (
     ProviderConfigError,
@@ -1169,3 +1169,54 @@ async def test_another_tenant_cannot_read_an_image_run_or_its_context(
 
     assert foreign.status_code == 404
     assert context.status_code == 404
+
+
+# ---- review findings: the deadline reason, and whose box a finding carries
+
+
+async def test_a_job_past_its_deadline_says_so_and_reads_nothing(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig()
+    queued = await _queued(client, auth, world, connection, rig)
+    async with sessions() as db:
+        await db.execute(
+            text("UPDATE jobs SET deadline_at = now() - interval '1 second' WHERE id = :id"),
+            {"id": queued.run_id},
+        )
+        await db.commit()
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    reasons = {r["reason"] for r in done["rule_results"]}
+    assert reasons == {image_validation_jobs.DEADLINE_REASON}
+    assert rig.ocr.images == []
+
+
+async def test_the_vision_box_is_not_put_on_a_finding_the_text_judge_reported(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    # Both judges fail REC-04; the text judge's answer has no findings (something missing).
+    rig = _rig(
+        text_judge=RulesJudge("text-model", fail={"REC-04": {}}),
+        image_judge=RulesJudge(
+            "image-model", fail={"REC-04": {"findings": [{"box": [0.1, 0.1, 0.4, 0.4]}]}}
+        ),
+    )
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    finding = next(f for f in done["findings"] if f["rule_id"] == "REC-04")
+    assert (finding["image_region"], finding["region_source"]) == (None, None)

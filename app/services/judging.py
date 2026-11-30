@@ -395,8 +395,8 @@ async def ask_verified[T](
             # The worker's lease renewal: each call must start inside a live lease.
             await before_call()
         if attempt > max_attempts:
-            assert fallback is not None  # noqa: S101  (total counts it only then)
-            if answered_by_fallback:
+            # The extra try exists only with a fallback that hasn't answered yet.
+            if fallback is None or answered_by_fallback:
                 break
             reply = await fallback.judge(request)
         else:

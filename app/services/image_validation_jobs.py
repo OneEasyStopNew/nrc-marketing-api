@@ -86,6 +86,9 @@ VISION_FAILED_REASON: Final = (
     "The vision check did not run or its answer was rejected ({failure}); a person must review "
     "this rule."
 )
+DEADLINE_REASON: Final = (
+    "The check ran past its deadline before the image's text was read; a person must review it."
+)
 NO_VISION_JUDGE_REASON: Final = "No vision model is configured, so this rule was not checked."
 
 logger = logging.getLogger(__name__)
@@ -154,7 +157,7 @@ async def run(
             pin,
             now,
             settings,
-            _unread(policy, "DEADLINE_PASSED"),
+            _unread(policy, DEADLINE_REASON),
             None,
             [],
             validations.Judged(),
@@ -172,7 +175,7 @@ async def run(
             pin,
             now,
             settings,
-            _unread(policy, read.value),
+            _unread(policy, OCR_FAILED_REASON.format(failure=read.value)),
             None,
             [],
             validations.Judged(),
@@ -406,7 +409,17 @@ async def _review(
         failure=failures[0] if failures else None,
         is_simulated=simulated,
     )
-    return review, vision_answers, judged
+    # A box is attached only to a finding the vision judge is the one to report: where the text
+    # judge also failed the rule, its finding (and OCR box) stands.
+    reporting = {
+        rule_id: answer
+        for rule_id, answer in vision_answers.items()
+        if answer.result is RuleResultValue.FAIL
+        and (
+            rule_id not in text_answers or text_answers[rule_id].result is not RuleResultValue.FAIL
+        )
+    }
+    return review, reporting, judged
 
 
 def _with_regions(
@@ -476,10 +489,9 @@ def _with_media_hold(evaluation: rules.Evaluation, hold: str | None) -> rules.Ev
     )
 
 
-def _unread(policy: PolicyBundleRead, failure: str) -> rules.Evaluation:
-    # The text could not be read at all: no rule is checked, so none can pass.
+def _unread(policy: PolicyBundleRead, reason: str) -> rules.Evaluation:
+    # The text was not read: no rule is checked, so none can pass.
     applicable = rules.applicable_rules(policy, IMAGE)
-    reason = OCR_FAILED_REASON.format(failure=failure)
     unassessed = dict.fromkeys(applicable, reason)
     evaluation = rules.summarise(applicable, {}, extra_gaps=[], unassessed=unassessed)
     return rules.without_pass(evaluation)

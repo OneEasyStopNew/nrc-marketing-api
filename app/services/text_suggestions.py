@@ -450,8 +450,8 @@ async def ask(
         if before_call is not None:
             await before_call()
         if attempt > max_attempts:
-            assert fallback is not None  # noqa: S101  (total counts it only then)
-            if answered_by == fallback.model_id:
+            # The extra try exists only with a fallback that hasn't answered yet.
+            if fallback is None or answered_by == fallback.model_id:
                 break
             reply = await fallback.judge(request)
         else:
