@@ -36,7 +36,13 @@ from app.models import Job, OutboxEvent
 from app.models.enums import ExecutionState, JobStage
 from app.models.jobs import FAILURE_MESSAGE_MAX_CHARS, ReservationState
 from app.schemas.jobs import JobKind
-from app.services import generation_checks, spend, text_suggestions, validation_jobs
+from app.services import (
+    generation_checks,
+    image_validation_jobs,
+    spend,
+    text_suggestions,
+    validation_jobs,
+)
 from app.services.assets import StoredImageSink, emit_asset_generated
 from app.services.jobs import (
     NON_TERMINAL_STATES,
@@ -72,10 +78,12 @@ from app.services.providers.higgsfield import (
     missing_live_settings,
     with_higgsfield_key,
 )
+from app.services.providers.ocr import OcrProvider, ocr_from_settings
 from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.providers.simulator import SIMULATOR_NAME, SimulatedImageProvider
 from app.services.providers.text_judge import (
     TextJudge,
+    image_judge_from_settings,
     judge_call_budget_seconds,
     missing_live_image_settings,
     missing_live_judge_settings,
@@ -85,6 +93,7 @@ from app.services.providers.text_judge import (
 from app.services.spend import usd_micros as _usd_micros
 from app.services.storage import ObjectStorage
 from app.services.validations import (
+    IMAGE_JOB_KIND,
     TEXT_SUGGESTION_JOB_KIND,
     VALIDATION_JOB_KINDS,
     VALIDATION_RUN_EVENT,
@@ -673,14 +682,97 @@ class ValidationJobHandler:
         return self._built[1], self._built[2], self._built[3]
 
 
+class ImageValidationHandler:
+    """Runs an image validation job (app.services.image_validation_jobs): OCR, the text rules on
+    its text, the vision judge, and the stored run.
+
+    OCR, the judges and storage come from the settings unless a test passes its own. The worker
+    builds them at start (prepare, in a thread: creating a boto3 client blocks), so a config error
+    stops start-up instead of the first job.
+    """
+
+    def __init__(
+        self,
+        ocr: OcrProvider | None = None,
+        text_judge: TextJudge | None = None,
+        image_judge: TextJudge | None = None,
+        storage: image_validation_jobs.AssetReader | None = None,
+        context_provider: PolicyContextProvider | None = None,
+    ) -> None:
+        self._injected = (ocr, text_judge, image_judge, storage, context_provider)
+        self._built: tuple[Settings, ImageValidationDependencies] | None = None
+
+    async def handle(self, db: AsyncSession, job: Job, step: Step) -> float | None:
+        deps = self._dependencies(step.settings)
+        try:
+            return await image_validation_jobs.run(
+                db,
+                job,
+                ocr=deps.ocr,
+                text_judge=deps.text_judge,
+                image_judge=deps.image_judge,
+                storage=deps.storage,
+                context_provider=deps.context_provider,
+                settings=step.settings,
+                now=step.now,
+                heartbeat=step.heartbeat,
+                retry_delay=lambda attempt: backoff_seconds(attempt, step.settings),
+            )
+        except ValidationJobError as error:
+            await _fail_with(db, job.id, error.code, error.message, billed=False)
+            return None
+
+    def prepare(self, settings: Settings) -> None:
+        self._dependencies(settings)
+
+    def _dependencies(self, settings: Settings) -> ImageValidationDependencies:
+        if self._built is None or self._built[0] is not settings:
+            ocr, text_judge, image_judge, storage, provider = self._injected
+            if storage is None:
+                if not settings.aws_s3_bucket:
+                    raise ProviderConfigError("Image validation needs AWS_S3_BUCKET to read images")
+                storage = ObjectStorage(settings)
+            self._built = (
+                settings,
+                ImageValidationDependencies(
+                    ocr=ocr if ocr is not None else ocr_from_settings(settings),
+                    text_judge=text_judge
+                    if text_judge is not None
+                    else text_judge_from_settings(settings),
+                    image_judge=image_judge
+                    if image_judge is not None
+                    else image_judge_from_settings(settings),
+                    storage=storage,
+                    context_provider=provider
+                    or AuroraPolicyContextProvider(
+                        settings, embedding_provider_from_settings(settings)
+                    ),
+                ),
+            )
+        return self._built[1]
+
+
+@dataclass(frozen=True, slots=True)
+class ImageValidationDependencies:
+    ocr: OcrProvider | None
+    text_judge: TextJudge | None
+    image_judge: TextJudge | None
+    storage: image_validation_jobs.AssetReader
+    context_provider: PolicyContextProvider
+
+
 # Keyed by jobs.kind. Each event type has its own map, so a "job.run" event can't run a
 # validation and a "validation.run" event can't run (or pay for) a generation.
 JOB_HANDLERS: Final[Mapping[str, JobHandler]] = MappingProxyType(
     {JobKind.IMAGE_GENERATION: ImageGenerationHandler()}
 )
 VALIDATION_JOB_HANDLER: Final = ValidationJobHandler()
+IMAGE_VALIDATION_HANDLER: Final = ImageValidationHandler()
 VALIDATION_JOB_HANDLERS: Final[Mapping[str, JobHandler]] = MappingProxyType(
-    dict.fromkeys(VALIDATION_JOB_KINDS, VALIDATION_JOB_HANDLER)
+    {
+        **dict.fromkeys(VALIDATION_JOB_KINDS, VALIDATION_JOB_HANDLER),
+        IMAGE_JOB_KIND: IMAGE_VALIDATION_HANDLER,
+    }
 )
 
 
@@ -1167,6 +1259,13 @@ def check_worker_settings(settings: Settings) -> None:
             "VALIDATION_MODEL_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS."
         )
     problems = [*missing_live_judge_settings(settings), *missing_live_image_settings(settings)]
+    if settings.image_validation_mode != "off" and not settings.aws_s3_bucket:
+        problems.append("IMAGE_VALIDATION_MODE needs AWS_S3_BUCKET (the worker reads the images)")
+    if settings.image_validation_mode == "live" and settings.ocr_timeout_seconds >= lease_seconds(
+        settings
+    ):
+        # A job renews its lease before each OCR and model call, so a call must end inside it.
+        problems.append("OCR_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS")
     if problems:
         # Refused at start, never per job; live never falls back to the simulator.
         raise WorkerConfigError(f"Live model settings refused: {'; '.join(problems)}")
@@ -1217,9 +1316,12 @@ def _provider_for_job(providers: Mapping[str, ImageProvider], job: Job) -> Image
 
 
 def prepare_validation(settings: Settings) -> None:
-    # The judge client and context provider, built once at start with the settings _serve uses.
+    # The judge clients, OCR client and context provider, built once at start with the settings
+    # _serve uses.
     try:
         VALIDATION_JOB_HANDLER.prepare(settings)
+        if settings.image_validation_mode != "off":
+            IMAGE_VALIDATION_HANDLER.prepare(settings)
     except ProviderConfigError as error:
         raise WorkerConfigError(str(error)) from None
 

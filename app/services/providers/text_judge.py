@@ -105,6 +105,37 @@ class JudgeAnswer(_AnswerModel):
     results: list[JudgeRuleAnswer] = Field(min_length=1, max_length=MAX_RULES_PER_CALL)
 
 
+class ImageFinding(_AnswerModel):
+    """One offending part of an image. excerpt is visible text copied exactly (None for a picture
+    or a layout problem); box is the model's estimate, [x0, y0, x1, y1] as fractions of the image,
+    never trusted as exact (text boxes come from OCR)."""
+
+    excerpt: str | None = Field(default=None, min_length=1, max_length=_MAX_EXCERPT_CHARS)
+    box: list[float] | None = Field(default=None, max_length=4)
+    suggested_correction: str | None = Field(default=None, max_length=500)
+
+
+class ImageRuleAnswer(_AnswerModel):
+    rule_id: str = Field(min_length=1, max_length=40)
+    result: Literal[
+        RuleResultValue.PASS,
+        RuleResultValue.FAIL,
+        RuleResultValue.NOT_APPLICABLE,
+        RuleResultValue.UNABLE_TO_ASSESS,
+    ]
+    explanation: str = Field(min_length=1, max_length=1000)
+    exception_node_key: str | None = None
+    evidence_node_keys: list[str] = Field(default_factory=list, max_length=20)
+    findings: list[ImageFinding] = Field(default_factory=list, max_length=20)
+
+
+class ImageAnswer(_AnswerModel):
+    """The JSON an image judge call must answer with (NRC-8); untrusted until
+    app.services.image_judging verifies it."""
+
+    results: list[ImageRuleAnswer] = Field(min_length=1, max_length=MAX_RULES_PER_CALL)
+
+
 class SuggestAnswerItem(_AnswerModel):
     input_kind: ValidationInputKind
     # The whole new field text; its length is checked per field by the verifier.
@@ -131,6 +162,18 @@ class SuggestField:
 
 
 @dataclass(frozen=True, slots=True)
+class ImageInput:
+    # The image a vision call looks at, as stored (never re-encoded). format is a Converse image
+    # format name.
+    content: bytes
+    format: Literal["png", "jpeg", "webp", "gif"]
+
+    def __repr__(self) -> str:
+        # Never the bytes: a request is logged and shown in test failures.
+        return f"ImageInput(format={self.format!r}, bytes={len(self.content)})"
+
+
+@dataclass(frozen=True, slots=True)
 class JudgeRequest:
     system: str
     user: str
@@ -140,8 +183,10 @@ class JudgeRequest:
     text: str
     max_output_tokens: int
     # A rewrite-suggestion call instead of a rule check; the simulator reads `suggest_fields`.
-    purpose: Literal["judge", "suggest"] = "judge"
+    # "image" is a vision rule check (NRC-8): `image` is set and the answer is an ImageAnswer.
+    purpose: Literal["judge", "suggest", "image"] = "judge"
     suggest_fields: tuple[SuggestField, ...] = ()
+    image: ImageInput | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,17 +272,21 @@ class SimulatedTextJudge:
     handling, never judging quality. Every explanation starts with "SIMULATED: ".
     """
 
-    model_id = SIMULATED_JUDGE_MODEL_ID
     is_simulated = True
 
-    def __init__(self, scenario: SimulatedJudgeScenario = SimulatedJudgeScenario.PASS_ALL) -> None:
+    def __init__(
+        self,
+        scenario: SimulatedJudgeScenario = SimulatedJudgeScenario.PASS_ALL,
+        model_id: str = SIMULATED_JUDGE_MODEL_ID,
+    ) -> None:
         self.scenario = scenario
+        self.model_id = model_id
 
     def __repr__(self) -> str:
         return f"SimulatedTextJudge(scenario={self.scenario.value!r})"
 
     async def judge(self, request: JudgeRequest) -> JudgeReply:
-        if not request.rule_ids and request.purpose == "judge":
+        if not request.rule_ids and request.purpose != "suggest":
             raise ProviderRejectedError("SIMULATED judge: the request names no rules")
         if request.purpose == "suggest" and self.scenario not in (
             SimulatedJudgeScenario.TIMEOUT,
@@ -245,6 +294,12 @@ class SimulatedTextJudge:
             SimulatedJudgeScenario.MALFORMED,
         ):
             return self._reply(_suggest(request, self.scenario).model_dump_json(), "end_turn")
+        if request.purpose == "image" and self.scenario in (
+            SimulatedJudgeScenario.PASS_ALL,
+            SimulatedJudgeScenario.FAIL_FIRST,
+            SimulatedJudgeScenario.FAKE_CITATION,
+        ):
+            return self._reply(_image_answer(request, self.scenario).model_dump_json(), "end_turn")
         match self.scenario:
             case SimulatedJudgeScenario.TIMEOUT:
                 raise ProviderUnavailableError("SIMULATED judge: the model could not be reached")
@@ -303,6 +358,37 @@ def _fake_citation(request: JudgeRequest) -> JudgeAnswer:
     # Cites evidence the policy context does not hold and answers for a rule nobody asked about.
     results = [_pass(rule_id, [UNKNOWN_EVIDENCE_KEY]) for rule_id in request.rule_ids]
     return JudgeAnswer(results=[*results, _pass(FAKE_RULE_ID)])
+
+
+def _image_answer(request: JudgeRequest, scenario: SimulatedJudgeScenario) -> ImageAnswer:
+    # Labelled like every simulated answer: it looks at nothing.
+    results = [
+        ImageRuleAnswer(
+            rule_id=rule_id,
+            result=RuleResultValue.PASS,
+            explanation=f"{_SIMULATED_PREFIX}no problem found",
+            evidence_node_keys=[UNKNOWN_EVIDENCE_KEY]
+            if scenario is SimulatedJudgeScenario.FAKE_CITATION
+            else [],
+        )
+        for rule_id in request.rule_ids
+    ]
+    if scenario is SimulatedJudgeScenario.FAIL_FIRST:
+        results[0] = ImageRuleAnswer(
+            rule_id=request.rule_ids[0],
+            result=RuleResultValue.FAIL,
+            explanation=f"{_SIMULATED_PREFIX}the image breaks this rule",
+            findings=[ImageFinding(box=[0.1, 0.1, 0.5, 0.3])],
+        )
+    if scenario is SimulatedJudgeScenario.FAKE_CITATION:
+        results.append(
+            ImageRuleAnswer(
+                rule_id=FAKE_RULE_ID,
+                result=RuleResultValue.PASS,
+                explanation=f"{_SIMULATED_PREFIX}no problem found",
+            )
+        )
+    return ImageAnswer(results=results)
 
 
 def _suggest(request: JudgeRequest, scenario: SimulatedJudgeScenario) -> SuggestAnswer:
@@ -437,6 +523,24 @@ def text_judge_from_settings(settings: Settings) -> TextJudge | None:
         settings,
         settings.bedrock_validation_model_id,
         settings.bedrock_validation_fallback_model_id,
+    )
+
+
+def image_judge_from_settings(settings: Settings) -> TextJudge | None:
+    """The vision judge for IMAGE_VALIDATION_MODE; None when it is off.
+
+    Raises:
+        ProviderConfigError: live mode lacks a setting. It never falls back to the simulator.
+    """
+    if settings.image_validation_mode == "off":
+        return None
+    if settings.image_validation_mode == "simulator":
+        return SimulatedTextJudge(model_id=SIMULATED_IMAGE_JUDGE_MODEL_ID)
+    problems = missing_live_image_settings(settings)
+    if problems:
+        raise ProviderConfigError(f"The live image judge is not configured: {'; '.join(problems)}")
+    return _live_judge(
+        settings, settings.bedrock_image_model_id, settings.bedrock_image_fallback_model_id
     )
 
 

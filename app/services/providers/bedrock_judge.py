@@ -62,6 +62,16 @@ _TOO_MANY_REQUESTS_STATUS: Final = 429
 _SERVER_ERROR_STATUS: Final = 500
 
 
+def _content(request: JudgeRequest) -> list[Any]:
+    # An image call puts the image before the text, as Converse documents.
+    if request.image is None:
+        return [{"text": request.user}]
+    return [
+        {"image": {"format": request.image.format, "source": {"bytes": request.image.content}}},
+        {"text": request.user},
+    ]
+
+
 class BedrockTextJudge:
     is_simulated = False
 
@@ -141,7 +151,7 @@ class BedrockTextJudge:
             response = self._client.converse(
                 modelId=self.model_id,
                 system=[{"text": request.system}],
-                messages=[{"role": "user", "content": [{"text": request.user}]}],
+                messages=[{"role": "user", "content": _content(request)}],
                 inferenceConfig={
                     "maxTokens": min(request.max_output_tokens, self._max_output_tokens)
                 },

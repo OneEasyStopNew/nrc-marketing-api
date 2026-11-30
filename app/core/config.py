@@ -213,12 +213,17 @@ class Settings(RetrievalSettings):
     bedrock_suggestion_model_id: str | None = None
     bedrock_suggestion_fallback_model_id: str | None = None
     # Image validation (NRC-8): Amazon Textract reads the text, the text judge checks it, and this
-    # vision model judges the imagery rules. "off" answers 501; "simulator" and "live" queue a
-    # job. TEMPORARY: the worker handler for image jobs is NRC-8 step 3 (Firoz); until it lands
-    # only "off" is meaningful, and step 3 adds its live start-up checks.
+    # vision model judges the imagery rules. "off" answers 501; "simulator" (labelled SIMULATED
+    # OCR and judge, local and demo only) and "live" queue a job the connector worker runs. Live
+    # needs VALIDATION_MODEL_MODE=live and AWS_S3_BUCKET.
     image_validation_mode: Literal["off", "simulator", "live"] = "off"
     bedrock_image_model_id: str | None = None
     bedrock_image_fallback_model_id: str | None = None
+    # Amazon Textract call timeout (connect and read, one attempt: the job retries), and the lowest
+    # word confidence (0-100) the run accepts without a person looking: a run with a word below it
+    # can't pass. A diagnostic, not a compliance claim.
+    ocr_timeout_seconds: float = Field(default=30, gt=0, le=120)
+    ocr_min_word_confidence: float = Field(default=80, ge=0, le=100)
     # Image validations queued or running at once per tenant (separate from the text limit: each
     # one costs an OCR page and two model calls).
     image_validation_max_active_jobs_per_tenant: int = Field(default=5, ge=1, le=50)

@@ -23,6 +23,7 @@ from tests.conftest import (
     World,
     as_tenant_owner,
     owner_session,
+    seed_uploaded_asset,
 )
 
 API = "/v1/marketing"
@@ -67,58 +68,6 @@ async def _creative(client: httpx.AsyncClient, auth: AuthHeaders, tenant: Seeded
     )
     assert response.status_code == 201, response.text
     return str(response.json()["id"])
-
-
-async def _uploaded_asset(
-    connection: AsyncConnection,
-    tenant: SeededTenant,
-    *,
-    study_id: UUID | None = None,
-    checksum: str = CHECKSUM,
-    version: str | None = "v1",
-    mime: str = "image/png",
-) -> str:
-    # An upload that passed inspection and its asset row, as the media worker leaves them.
-    asset_id = uuid4()
-    study = study_id or tenant.study_id
-    async with as_tenant_owner(connection, tenant.tenant_id):
-        await connection.execute(
-            text(
-                "INSERT INTO media_uploads (id, tenant_id, study_id, purpose, state, name,"
-                " declared_mime_type, declared_size_bytes, declared_checksum_sha256, bucket,"
-                " s3_key, upload_url_expires_at, identifiable_person, created_by)"
-                " VALUES (:id, :tenant, :study, 'creative_media', 'READY', 'synthetic.png',"
-                " :mime, 1024, :checksum, 'synthetic-bucket', :key,"
-                " now() + interval '10 minutes', 'no', 'creator-a')"
-            ),
-            {
-                "id": asset_id,
-                "tenant": tenant.tenant_id,
-                "study": study,
-                "mime": mime,
-                "checksum": checksum,
-                "key": f"uploads/{asset_id}.png",
-            },
-        )
-        await connection.execute(
-            text(
-                "INSERT INTO assets (id, tenant_id, origin, upload_id, study_id, name, bucket,"
-                " s3_key, s3_version_id, mime_type, width_px, height_px, size_bytes,"
-                " checksum_sha256, created_by) VALUES (:id, :tenant, 'uploaded', :id, :study,"
-                " 'synthetic.png', 'synthetic-bucket', :key, :version, :mime, 10, 10, 1024,"
-                " :checksum, 'creator-a')"
-            ),
-            {
-                "id": asset_id,
-                "tenant": tenant.tenant_id,
-                "study": study,
-                "key": f"uploads/{asset_id}.png",
-                "version": version,
-                "mime": mime,
-                "checksum": checksum,
-            },
-        )
-    return str(asset_id)
 
 
 async def _generated_asset(
@@ -207,7 +156,7 @@ async def test_image_validation_stays_501_while_its_mode_is_off(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
     creative = await _creative(client, auth, world.a)
-    asset = await _uploaded_asset(connection, world.a)
+    asset = await seed_uploaded_asset(connection, world.a)
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("IMAGE_VALIDATION_MODE", "off")
         get_settings.cache_clear()
@@ -237,7 +186,7 @@ async def test_a_caller_from_another_tenant_cannot_queue_one(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
     creative = await _creative(client, auth, world.a)
-    asset = await _uploaded_asset(connection, world.a)
+    asset = await seed_uploaded_asset(connection, world.a)
 
     response = await client.post(
         f"{API}/validations",
@@ -261,7 +210,7 @@ async def test_an_upload_of_the_creatives_study_is_queued_with_its_exact_version
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
     creative = await _creative(client, auth, world.a)
-    asset = await _uploaded_asset(connection, world.a)
+    asset = await seed_uploaded_asset(connection, world.a)
 
     response = await _post(client, auth, world.a, creative, asset)
 
@@ -288,7 +237,7 @@ async def test_the_queued_run_reads_back_as_an_image_run_with_its_asset(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
     creative = await _creative(client, auth, world.a)
-    asset = await _uploaded_asset(connection, world.a)
+    asset = await seed_uploaded_asset(connection, world.a)
     accepted = (await _post(client, auth, world.a, creative, asset)).json()
 
     read = await client.get(
@@ -339,11 +288,11 @@ async def test_an_asset_the_creative_cannot_use_is_not_found(
 ) -> None:
     creative = await _creative(client, auth, world.a)
     if case == "closed study":
-        asset_id = await _uploaded_asset(connection, world.a, study_id=world.a.closed_study_id)
+        asset_id = await seed_uploaded_asset(connection, world.a, study_id=world.a.closed_study_id)
     elif case == "other tenant":
-        asset_id = await _uploaded_asset(connection, world.b)
+        asset_id = await seed_uploaded_asset(connection, world.b)
     elif case == "not an image":
-        asset_id = await _uploaded_asset(connection, world.a, mime="application/pdf")
+        asset_id = await seed_uploaded_asset(connection, world.a, mime="application/pdf")
     else:
         asset_id = str(uuid4())
 
@@ -361,7 +310,7 @@ async def test_an_equal_request_while_the_first_is_queued_joins_it(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
     creative = await _creative(client, auth, world.a)
-    asset = await _uploaded_asset(connection, world.a)
+    asset = await seed_uploaded_asset(connection, world.a)
     first = (await _post(client, auth, world.a, creative, asset)).json()
 
     second = (await _post(client, auth, world.a, creative, asset)).json()
@@ -374,9 +323,9 @@ async def test_the_same_pixels_in_another_asset_row_join_the_queued_job(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
     creative = await _creative(client, auth, world.a)
-    first_asset = await _uploaded_asset(connection, world.a)
+    first_asset = await seed_uploaded_asset(connection, world.a)
     first = (await _post(client, auth, world.a, creative, first_asset)).json()
-    same_bytes = await _uploaded_asset(connection, world.a)
+    same_bytes = await seed_uploaded_asset(connection, world.a)
 
     second = (await _post(client, auth, world.a, creative, same_bytes)).json()
 
@@ -387,8 +336,8 @@ async def test_an_edited_or_overlaid_image_is_a_new_check(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
     creative = await _creative(client, auth, world.a)
-    original = await _uploaded_asset(connection, world.a)
-    edited = await _uploaded_asset(connection, world.a, checksum=OTHER_CHECKSUM)
+    original = await seed_uploaded_asset(connection, world.a)
+    edited = await seed_uploaded_asset(connection, world.a, checksum=OTHER_CHECKSUM)
     first = (await _post(client, auth, world.a, creative, original)).json()
 
     second = (await _post(client, auth, world.a, creative, edited)).json()
@@ -402,8 +351,8 @@ async def test_another_stored_version_of_the_same_bytes_is_a_new_check(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
     creative = await _creative(client, auth, world.a)
-    first_asset = await _uploaded_asset(connection, world.a, version="v1")
-    second_asset = await _uploaded_asset(connection, world.a, version="v2")
+    first_asset = await seed_uploaded_asset(connection, world.a, version="v1")
+    second_asset = await seed_uploaded_asset(connection, world.a, version="v2")
     first = (await _post(client, auth, world.a, creative, first_asset)).json()
 
     second = (await _post(client, auth, world.a, creative, second_asset)).json()
@@ -442,11 +391,11 @@ async def test_a_finished_pass_is_reused_without_a_new_job_and_keeps_its_asset(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
     creative = await _creative(client, auth, world.a)
-    asset = await _uploaded_asset(connection, world.a)
+    asset = await seed_uploaded_asset(connection, world.a)
     first = (await _post(client, auth, world.a, creative, asset)).json()
     [job] = await _image_jobs(connection, world.a)
     await _store_finished_run(connection, world, job, "PASS")
-    again_asset = await _uploaded_asset(connection, world.a)
+    again_asset = await seed_uploaded_asset(connection, world.a)
 
     response = await _post(client, auth, world.a, creative, again_asset)
 
@@ -467,11 +416,11 @@ async def test_a_finished_pass_is_not_reused_for_an_edited_image(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
     creative = await _creative(client, auth, world.a)
-    asset = await _uploaded_asset(connection, world.a)
+    asset = await seed_uploaded_asset(connection, world.a)
     await _post(client, auth, world.a, creative, asset)
     [job] = await _image_jobs(connection, world.a)
     await _store_finished_run(connection, world, job, "PASS")
-    edited = await _uploaded_asset(connection, world.a, checksum=OTHER_CHECKSUM)
+    edited = await seed_uploaded_asset(connection, world.a, checksum=OTHER_CHECKSUM)
 
     response = await _post(client, auth, world.a, creative, edited)
 
@@ -486,8 +435,8 @@ async def test_a_retry_with_the_same_key_returns_the_original_and_another_asset_
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
     creative = await _creative(client, auth, world.a)
-    asset = await _uploaded_asset(connection, world.a)
-    other = await _uploaded_asset(connection, world.a, checksum=OTHER_CHECKSUM)
+    asset = await seed_uploaded_asset(connection, world.a)
+    other = await seed_uploaded_asset(connection, world.a, checksum=OTHER_CHECKSUM)
     key = uuid4().hex
     first = await _post(client, auth, world.a, creative, asset, key=key)
 
@@ -506,7 +455,7 @@ async def test_image_jobs_have_their_own_limit_exactly_at_it_and_one_over(
 ) -> None:
     creative = await _creative(client, auth, world.a)
     checksums = ["11" * 32, "22" * 32, "33" * 32]
-    assets = [await _uploaded_asset(connection, world.a, checksum=c) for c in checksums]
+    assets = [await seed_uploaded_asset(connection, world.a, checksum=c) for c in checksums]
 
     statuses = [
         (await _post(client, auth, world.a, creative, asset)).status_code for asset in assets
@@ -525,7 +474,7 @@ async def test_image_jobs_neither_count_toward_nor_are_blocked_by_the_text_limit
         patch.setenv("VALIDATION_MAX_ACTIVE_JOBS_PER_TENANT", "1")
         get_settings.cache_clear()
         for checksum in ("11" * 32, "22" * 32):
-            asset = await _uploaded_asset(connection, world.a, checksum=checksum)
+            asset = await seed_uploaded_asset(connection, world.a, checksum=checksum)
             assert (await _post(client, auth, world.a, creative, asset)).status_code == 202
 
         # Two image jobs are queued and the text limit is one: a caption still queues.
@@ -562,7 +511,7 @@ async def test_a_full_text_limit_does_not_block_images(
             json={"creative_id": creative, "creative_version": 1, "input_kind": "text"},
         )
         assert first_text.status_code == 202
-        asset = await _uploaded_asset(connection, world.a)
+        asset = await seed_uploaded_asset(connection, world.a)
 
         response = await _post(client, auth, world.a, creative, asset)
 

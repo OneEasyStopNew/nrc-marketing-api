@@ -671,6 +671,8 @@ def new_run(
     created_by: str,
     judged: Judged,
     reuse_key: str | None,
+    asset: AssetPin | None = None,
+    ocr_engine_version: str | None = None,
 ) -> ValidationRun:
     return ValidationRun(
         id=run_id,
@@ -680,7 +682,12 @@ def new_run(
         input_kind=kind,
         state=ExecutionState.SUCCEEDED,
         outcome=evaluation.outcome,
-        input_hash=input_hash(kind, text),
+        # An image run's content is the pinned asset's hash.
+        input_hash=input_hash(kind, text) if asset is None else asset.checksum_sha256,
+        asset_id=None if asset is None else asset.asset_id,
+        asset_checksum_sha256=None if asset is None else asset.checksum_sha256,
+        asset_s3_version_id=None if asset is None else asset.s3_version_id,
+        ocr_engine_version=ocr_engine_version,
         policy_bundle_id=policy.policy_bundle_id,
         policy_bundle_version=policy.version,
         study_snapshot_version=target.snapshot_version,
