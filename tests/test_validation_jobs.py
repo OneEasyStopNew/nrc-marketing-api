@@ -377,13 +377,13 @@ async def test_parallel_validations_never_take_more_than_the_last_slot(
     # Committed data and a connection per request: on one shared connection the admission lock
     # would never be contended. A pause between the count and the insert makes every request
     # count before any inserts, which is what the lock must prevent.
-    queue = validations._queue
+    queue = validations.queue
 
     async def slow_queue(*args: Any, **kwargs: Any) -> UUID:
         await asyncio.sleep(0.2)
         return await queue(*args, **kwargs)
 
-    monkeypatch.setattr(validations, "_queue", slow_queue)
+    monkeypatch.setattr(validations, "queue", slow_queue)
     app = create_app()
     app.dependency_overrides[get_signing_keys] = lambda: StaticKeys(signing_key)
     auth = AuthHeaders(signing_key)

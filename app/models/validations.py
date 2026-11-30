@@ -16,7 +16,13 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
-from app.models.enums import ExecutionState, Outcome, ValidationInputKind, enum_column
+from app.models.enums import (
+    ExecutionState,
+    Outcome,
+    SuggestionState,
+    ValidationInputKind,
+    enum_column,
+)
 
 
 class ValidationRun(Base):
@@ -83,3 +89,53 @@ class ValidationRun(Base):
     created_by: Mapped[str] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TextValidationSet(Base):
+    # One click of "validate all text" (NRC-7): the validation run of each field that has text,
+    # and the id of the job that suggests rewrites (id = that job's id). Insert-only.
+
+    __tablename__ = "text_validation_sets"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        ForeignKeyConstraint(["tenant_id", "creative_id"], ["creatives.tenant_id", "creatives.id"]),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[UUID]
+    creative_id: Mapped[UUID]
+    creative_version: Mapped[int]
+    # {input kind: validation run id} for the fields that had text. JSONB, so a new text field
+    # (image text, F64) needs no column; validated by app.services.text_sets on read.
+    field_runs: Mapped[dict[str, str]] = mapped_column(JSONB)
+    created_by: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TextSuggestion(Base):
+    # The rewrite suggestions of a text set, stored once by the worker (id = the set's id).
+
+    __tablename__ = "text_suggestions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "id"], ["text_validation_sets.tenant_id", "text_validation_sets.id"]
+        ),
+        # A later set may reuse this one's suggestions only when its reuse_key is equal.
+        Index(
+            "ix_text_suggestions_reuse",
+            "tenant_id",
+            "reuse_key",
+            postgresql_where=text("reuse_key IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[UUID]
+    state: Mapped[SuggestionState] = mapped_column(enum_column(SuggestionState))
+    # items and failure; validated by the API schemas on read.
+    result: Mapped[dict[str, object]] = mapped_column(JSONB)
+    model_id: Mapped[str | None] = mapped_column(String(100))
+    prompt_version: Mapped[str | None] = mapped_column(String(40))
+    attempts: Mapped[int | None]
+    reuse_key: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -20,12 +20,15 @@ from app.core.errors import NotFoundError
 from app.schemas.common import ErrorBody
 from app.schemas.policy_evidence import ValidationContextRead
 from app.schemas.validations import (
+    TextSetAccepted,
+    TextSetCreate,
+    TextSetRead,
     ValidationAccepted,
     ValidationCreate,
     ValidationInputKind,
     ValidationRunRead,
 )
-from app.services import policy_evidence, validations
+from app.services import policy_evidence, text_sets, validations
 
 router = APIRouter()
 
@@ -86,6 +89,47 @@ async def create_validation(
     if replayed:
         response.headers["Idempotent-Replayed"] = "true"
     return accepted
+
+
+@router.post(
+    "/validations/text-sets",
+    tags=["validations"],
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Validate all the text of a creative version in one go",
+    description="Validates every text field the version has (brief and caption; a field with no "
+    "text is listed in not_provided) as ordinary validation runs, each queued or reused exactly "
+    "as POST /validations does, and queues a suggestion step that runs once every field is "
+    "checked. Poll GET /validations/text-sets/{text_set_id} until state is SUCCEEDED. The set's "
+    "outcome is the strictest of its fields' outcomes: PASS only when every field with text "
+    "passed. For each field with a failed rule the model proposes a replacement, using all the "
+    "fields together; suggestions are never applied and are not validated: edit the creative and "
+    "validate the new version. Every job the set queues needs a slot under the tenant's "
+    "validation limit; if they don't all fit, nothing is queued (429). A retry with the same "
+    "Idempotency-Key and body returns the original set.",
+    responses=_VALIDATIONS,
+)
+async def create_text_validation(
+    body: TextSetCreate,
+    ctx: ValidationRunner,
+    db: DbSession,
+    idempotency_key: IdempotencyKey,
+    settings: SettingsDep,
+    response: Response,
+) -> TextSetAccepted:
+    accepted, replayed = await text_sets.create_text_set(db, ctx, body, idempotency_key, settings)
+    if replayed:
+        response.headers["Idempotent-Replayed"] = "true"
+    return accepted
+
+
+@router.get(
+    "/validations/text-sets/{text_set_id}",
+    tags=["validations"],
+    summary="Outcome of every text field, rolled up, and rewrite suggestions",
+    responses={404: _NOT_YET[404]},
+)
+async def get_text_validation(text_set_id: UUID, ctx: CreativeReader, db: DbSession) -> TextSetRead:
+    return await text_sets.get_text_set(db, ctx, text_set_id)
 
 
 @router.get(

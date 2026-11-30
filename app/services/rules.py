@@ -655,6 +655,11 @@ def _stricter(first: Outcome, second: Outcome) -> Outcome:
     return max(first, second, key=_OUTCOME_STRICTNESS.__getitem__)
 
 
+def strictest(outcomes: Iterable[Outcome]) -> Outcome:
+    # FAIL over NEEDS_REVIEW over PASS; at least one outcome is required.
+    return max(outcomes, key=_OUTCOME_STRICTNESS.__getitem__)
+
+
 def _settled_at_most(outcome: Outcome) -> Outcome:
     # PASS becomes NEEDS_REVIEW; FAIL and NEEDS_REVIEW stay.
     return Outcome.NEEDS_REVIEW if outcome is Outcome.PASS else outcome

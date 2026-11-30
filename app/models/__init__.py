@@ -18,7 +18,7 @@ from app.models.policy_graph import (
 from app.models.studies import Study, StudySnapshot
 from app.models.tenancy import Membership, MembershipStudy, Tenant
 from app.models.uploads import MediaUpload
-from app.models.validations import ValidationRun
+from app.models.validations import TextSuggestion, TextValidationSet, ValidationRun
 
 __all__ = [
     "Asset",
@@ -45,5 +45,7 @@ __all__ = [
     "Study",
     "StudySnapshot",
     "Tenant",
+    "TextSuggestion",
+    "TextValidationSet",
     "ValidationRun",
 ]

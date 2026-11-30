@@ -202,6 +202,9 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         **{table: {"SELECT"} for table in CHECK_INPUT_TABLES},
         "context_manifests": {"SELECT", "INSERT"},
         "validation_runs": {"SELECT", "INSERT"},
+        # One-click text validation: the worker reads the set and stores its suggestions once.
+        "text_validation_sets": {"SELECT"},
+        "text_suggestions": {"SELECT", "INSERT"},
         # The media worker (NRC-3) moves uploads through inspection; the API creates them.
         "media_uploads": {"SELECT", "UPDATE"},
         # The operator script (NRC-6) appends the audit rows; nothing may change them. The API

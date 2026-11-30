@@ -13,6 +13,8 @@ from typing import Final, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.config import Settings
+from app.models.enums import SuggestionScope, ValidationInputKind
+from app.schemas.common import MAX_PROMPT_CHARS
 from app.schemas.validations import RuleResultValue
 from app.services.providers.base import (
     ProviderConfigError,
@@ -90,6 +92,31 @@ class JudgeAnswer(_AnswerModel):
     results: list[JudgeRuleAnswer] = Field(min_length=1, max_length=MAX_RULES_PER_CALL)
 
 
+class SuggestAnswerItem(_AnswerModel):
+    input_kind: ValidationInputKind
+    # The whole new field text; its length is checked per field by the verifier.
+    replacement: str = Field(min_length=1, max_length=MAX_PROMPT_CHARS)
+    scope: SuggestionScope
+    rule_ids: list[str] = Field(min_length=1, max_length=MAX_RULES_PER_CALL)
+    rationale: str = Field(min_length=1, max_length=1000)
+
+
+class SuggestAnswer(_AnswerModel):
+    """The JSON a suggestion call must answer with (one-click text validation, NRC-7); untrusted
+    until app.services.text_suggestions verifies it."""
+
+    suggestions: list[SuggestAnswerItem] = Field(max_length=len(ValidationInputKind))
+
+
+@dataclass(frozen=True, slots=True)
+class SuggestField:
+    # A flagged field of a suggestion request, for the simulator (the model reads `user`).
+    input_kind: ValidationInputKind
+    text: str
+    failed_rule_ids: tuple[str, ...]
+    excerpts: tuple[str, ...]
+
+
 @dataclass(frozen=True, slots=True)
 class JudgeRequest:
     system: str
@@ -99,6 +126,9 @@ class JudgeRequest:
     # The text under review (the simulator reads it; the model gets it inside `user`).
     text: str
     max_output_tokens: int
+    # A rewrite-suggestion call instead of a rule check; the simulator reads `suggest_fields`.
+    purpose: Literal["judge", "suggest"] = "judge"
+    suggest_fields: tuple[SuggestField, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,8 +180,14 @@ class SimulatedTextJudge:
         return f"SimulatedTextJudge(scenario={self.scenario.value!r})"
 
     async def judge(self, request: JudgeRequest) -> JudgeReply:
-        if not request.rule_ids:
+        if not request.rule_ids and request.purpose == "judge":
             raise ProviderRejectedError("SIMULATED judge: the request names no rules")
+        if request.purpose == "suggest" and self.scenario not in (
+            SimulatedJudgeScenario.TIMEOUT,
+            SimulatedJudgeScenario.THROTTLED,
+            SimulatedJudgeScenario.MALFORMED,
+        ):
+            return self._reply(_suggest(request, self.scenario).model_dump_json(), "end_turn")
         match self.scenario:
             case SimulatedJudgeScenario.TIMEOUT:
                 raise ProviderUnavailableError("SIMULATED judge: the model could not be reached")
@@ -210,6 +246,33 @@ def _fake_citation(request: JudgeRequest) -> JudgeAnswer:
     # Cites evidence the policy context does not hold and answers for a rule nobody asked about.
     results = [_pass(rule_id, [UNKNOWN_EVIDENCE_KEY]) for rule_id in request.rule_ids]
     return JudgeAnswer(results=[*results, _pass(FAKE_RULE_ID)])
+
+
+def _suggest(request: JudgeRequest, scenario: SimulatedJudgeScenario) -> SuggestAnswer:
+    # Removes each flagged excerpt; a field failed for something missing gets a labelled note
+    # instead (it still fails the code checks, so the verifier drops it).
+    items = []
+    for field in request.suggest_fields:
+        text = field.text
+        for excerpt in field.excerpts:
+            text = text.replace(excerpt, "")
+        text = " ".join(text.split())
+        if not text or text == " ".join(field.text.split()):
+            text = f"{field.text} [SIMULATED: add the missing wording]"
+        items.append(
+            SuggestAnswerItem(
+                input_kind=field.input_kind,
+                replacement=text,
+                scope=SuggestionScope.FLAGGED_PART,
+                rule_ids=list(field.failed_rule_ids),
+                rationale=f"{_SIMULATED_PREFIX}removed the flagged wording",
+            )
+        )
+    if scenario is SimulatedJudgeScenario.FAKE_CITATION and items:
+        # Claims to fix a rule the field never failed.
+        first = items[0]
+        items[0] = first.model_copy(update={"rule_ids": [*first.rule_ids, FAKE_RULE_ID]})
+    return SuggestAnswer(suggestions=items)
 
 
 def judge_model_id(settings: Settings) -> str | None:

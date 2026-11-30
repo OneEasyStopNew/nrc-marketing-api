@@ -179,7 +179,7 @@ def verify(
     reply: JudgeReply, request: JudgeRequest, context: JudgeContext
 ) -> dict[str, JudgeRuleAnswer]:
     """The answers by rule id, or InvalidJudgeAnswerError naming the first problem."""
-    if reply.stop_reason in _TRUNCATED:
+    if truncated(reply):
         raise InvalidJudgeAnswerError(JudgeFailure.TRUNCATED)
     answer = parse_answer(reply.raw)
     ids = [result.rule_id for result in answer.results]
@@ -192,13 +192,21 @@ def verify(
 def parse_answer(raw: str) -> JudgeAnswer:
     """The answer's JSON in the exact shape, or InvalidJudgeAnswerError(MALFORMED). Nothing in it
     is checked against the request or the context yet (verify does that)."""
-    text = raw.strip()
-    # Some models wrap JSON in a code fence; nothing else around it is accepted.
-    fenced = _FENCE.match(text)
     try:
-        return JudgeAnswer.model_validate_json(fenced["body"] if fenced else text)
+        return JudgeAnswer.model_validate_json(unfenced(raw))
     except ValidationError:
         raise InvalidJudgeAnswerError(JudgeFailure.MALFORMED) from None
+
+
+def unfenced(raw: str) -> str:
+    # Some models wrap JSON in a code fence; nothing else around it is accepted.
+    text = raw.strip()
+    fenced = _FENCE.match(text)
+    return fenced["body"] if fenced else text
+
+
+def truncated(reply: JudgeReply) -> bool:
+    return reply.stop_reason in _TRUNCATED
 
 
 def _check_answer(result: JudgeRuleAnswer, text: str, context: JudgeContext) -> JudgeRuleAnswer:

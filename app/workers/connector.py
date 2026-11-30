@@ -36,7 +36,7 @@ from app.models import Job, OutboxEvent
 from app.models.enums import ExecutionState, JobStage
 from app.models.jobs import FAILURE_MESSAGE_MAX_CHARS, ReservationState
 from app.schemas.jobs import JobKind
-from app.services import generation_checks, spend, validation_jobs
+from app.services import generation_checks, spend, text_suggestions, validation_jobs
 from app.services.assets import StoredImageSink, emit_asset_generated
 from app.services.jobs import (
     NON_TERMINAL_STATES,
@@ -81,7 +81,11 @@ from app.services.providers.text_judge import (
 )
 from app.services.spend import usd_micros as _usd_micros
 from app.services.storage import ObjectStorage
-from app.services.validations import INPUT_BY_JOB_KIND, VALIDATION_RUN_EVENT
+from app.services.validations import (
+    TEXT_SUGGESTION_JOB_KIND,
+    VALIDATION_JOB_KINDS,
+    VALIDATION_RUN_EVENT,
+)
 from app.workers.cancellation import finish_cancel, give_up_cancel
 from app.workers.common import (
     DEFAULT_OWNER,
@@ -594,7 +598,8 @@ class ImageGenerationHandler:
 
 
 class ValidationJobHandler:
-    """Runs a brief or caption validation job (app.services.validation_jobs).
+    """Runs a brief or caption validation job (app.services.validation_jobs), or the
+    suggestion job of a text set (app.services.text_suggestions).
 
     The judge and the context provider come from the settings unless a test passes its own. The
     worker builds them at start (prepare, in a thread: creating a boto3 client blocks), so a
@@ -613,6 +618,16 @@ class ValidationJobHandler:
     async def handle(self, db: AsyncSession, job: Job, step: Step) -> float | None:
         judge, provider = self._dependencies(step.settings)
         try:
+            if job.kind == TEXT_SUGGESTION_JOB_KIND:
+                return await text_suggestions.run(
+                    db,
+                    job,
+                    judge=judge,
+                    settings=step.settings,
+                    now=step.now,
+                    heartbeat=step.heartbeat,
+                    retry_delay=lambda attempt: backoff_seconds(attempt, step.settings),
+                )
             return await validation_jobs.run(
                 db,
                 job,
@@ -650,7 +665,7 @@ JOB_HANDLERS: Final[Mapping[str, JobHandler]] = MappingProxyType(
 )
 VALIDATION_JOB_HANDLER: Final = ValidationJobHandler()
 VALIDATION_JOB_HANDLERS: Final[Mapping[str, JobHandler]] = MappingProxyType(
-    dict.fromkeys(INPUT_BY_JOB_KIND, VALIDATION_JOB_HANDLER)
+    dict.fromkeys(VALIDATION_JOB_KINDS, VALIDATION_JOB_HANDLER)
 )
 
 

@@ -94,6 +94,11 @@ JOB_KIND_BY_INPUT: Final = MappingProxyType(
     {ValidationInputKind.BRIEF: "brief_validation", ValidationInputKind.TEXT: "text_validation"}
 )
 INPUT_BY_JOB_KIND: Final = MappingProxyType({v: k for k, v in JOB_KIND_BY_INPUT.items()})
+# The job of a text set that proposes rewrites once its fields are checked (app.services.
+# text_suggestions); its id is the set's id. It runs on the same event and counts toward the
+# same per-tenant limit.
+TEXT_SUGGESTION_JOB_KIND: Final = "text_suggestion"
+VALIDATION_JOB_KINDS: Final = (*INPUT_BY_JOB_KIND, TEXT_SUGGESTION_JOB_KIND)
 # Its own outbox event type, so validation never queues behind (or runs with) paid generation.
 VALIDATION_RUN_EVENT: Final = "validation.run"
 # Only a definite result is reused: NEEDS_REVIEW may come from a failed model call.
@@ -102,7 +107,7 @@ _REUSABLE: Final = (Outcome.PASS, Outcome.FAIL)
 logger = logging.getLogger(__name__)
 
 
-class _StoredResult(ApiModel):
+class StoredResult(ApiModel):
     # The JSONB result column, validated on the way in and out.
     gates: list[GateResult]
     rule_results: list[RuleResult]
@@ -172,18 +177,28 @@ async def create_validation(
         ), True
 
     target = await load_target(db, visible_to(ctx), body.creative_id, body.creative_version)
-    policy = await _active_policy(db, ctx)
+    policy = await active_policy(db, ctx)
     text = target.text(body.input_kind)
     now = datetime.now(tz=UTC)
     key = reuse_key(body.input_kind, text, target, policy, settings, now.date())
-    reused = await _reusable(db, ctx.tenant_id, key)
+    reused = await reusable(db, ctx.tenant_id, key)
     if reused is None:
-        await _check_active_limit(db, ctx.tenant_id, settings)
-        run_id = await _queue(db, ctx, body, target, policy, settings, now)
+        await check_active_limit(db, ctx.tenant_id, settings)
+        run_id = await queue(
+            db,
+            ctx,
+            job_kind=JOB_KIND_BY_INPUT[body.input_kind],
+            creative_id=body.creative_id,
+            creative_version=body.creative_version,
+            target=target,
+            policy=policy,
+            settings=settings,
+            now=now,
+        )
         await idempotency.complete(db, ctx.tenant_id, VALIDATE_ROUTE, idempotency_key, run_id)
         await db.commit()
         return _accepted(run_id, ExecutionState.QUEUED), False
-    run = _copy(reused, ctx, body)
+    run = copy_run(reused, ctx, body.creative_id, body.creative_version)
     db.add(run)
     await idempotency.complete(db, ctx.tenant_id, VALIDATE_ROUTE, idempotency_key, run.id)
     await db.commit()
@@ -217,7 +232,7 @@ async def get_validation(
     if row is None:
         return await _pending_read(db, ctx, validation_run_id, active_version)
     run, current_version = row
-    result = _StoredResult.model_validate(run.result)
+    result = StoredResult.model_validate(run.result)
     return ValidationRunRead(
         validation_run_id=run.id,
         input_kind=run.input_kind,
@@ -558,7 +573,7 @@ def new_run(
         judge_attempts=judged.attempts,
         evaluation_version=rules.EVALUATION_VERSION,
         reuse_key=reuse_key,
-        result=_StoredResult(
+        result=StoredResult(
             gates=evaluation.gates,
             rule_results=evaluation.rule_results,
             findings=evaluation.findings,
@@ -588,10 +603,13 @@ def input_hash(kind: ValidationInputKind, text: str) -> str:
     return hashlib.sha256(f"{kind.value}:{text}".encode()).hexdigest()
 
 
-async def _check_active_limit(db: AsyncSession, tenant_id: UUID, settings: Settings) -> None:
+async def check_active_limit(
+    db: AsyncSession, tenant_id: UUID, settings: Settings, needed: int = 1
+) -> None:
     # Each queued job may call the paid model, so a tenant's backlog is bounded. A reused result
     # queues nothing and is never refused. Admission is serialised per tenant (as for
-    # generation), so two requests cannot both take the last slot.
+    # generation), so two requests cannot both take the last slot. A text set needs one slot per
+    # job it queues, all or none.
     await db.execute(
         select(func.pg_advisory_xact_lock(func.hashtextextended(f"validation:{tenant_id}", 0)))
     )
@@ -600,18 +618,21 @@ async def _check_active_limit(db: AsyncSession, tenant_id: UUID, settings: Setti
         .select_from(Job)
         .where(
             Job.tenant_id == tenant_id,
-            Job.kind.in_(tuple(INPUT_BY_JOB_KIND)),
+            Job.kind.in_(VALIDATION_JOB_KINDS),
             Job.state.in_((ExecutionState.QUEUED, ExecutionState.RUNNING)),
         )
     )
-    if (active or 0) >= settings.validation_max_active_jobs_per_tenant:
+    if (active or 0) + needed > settings.validation_max_active_jobs_per_tenant:
         raise ValidationLimitError()
 
 
-async def _queue(
+async def queue(
     db: AsyncSession,
     ctx: TenantContext,
-    body: ValidationCreate,
+    *,
+    job_kind: str,
+    creative_id: UUID,
+    creative_version: int,
     target: Target,
     policy: PolicyBundleRead,
     settings: Settings,
@@ -624,9 +645,9 @@ async def _queue(
         Job(
             id=run_id,
             tenant_id=ctx.tenant_id,
-            kind=JOB_KIND_BY_INPUT[body.input_kind],
-            creative_id=body.creative_id,
-            creative_version=body.creative_version,
+            kind=job_kind,
+            creative_id=creative_id,
+            creative_version=creative_version,
             study_snapshot_id=target.snapshot_id,
             study_snapshot_version=target.snapshot_version,
             policy_bundle_version=str(policy.version),
@@ -656,7 +677,7 @@ async def _queue(
     return run_id
 
 
-async def _reusable(db: AsyncSession, tenant_id: UUID, key: str) -> ValidationRun | None:
+async def reusable(db: AsyncSession, tenant_id: UUID, key: str) -> ValidationRun | None:
     return await db.scalar(
         select(ValidationRun)
         .where(
@@ -670,15 +691,17 @@ async def _reusable(db: AsyncSession, tenant_id: UUID, key: str) -> ValidationRu
     )
 
 
-def _copy(source: ValidationRun, ctx: TenantContext, body: ValidationCreate) -> ValidationRun:
+def copy_run(
+    source: ValidationRun, ctx: TenantContext, creative_id: UUID, creative_version: int
+) -> ValidationRun:
     # The same result for this creative version: same content, configuration and dependency
     # versions (equal reuse key), so no model call and no second charge. Provenance is kept.
     logger.info("validation reused run=%s tenant=%s", source.id, ctx.tenant_id)
     return ValidationRun(
         id=uuid4(),
         tenant_id=ctx.tenant_id,
-        creative_id=body.creative_id,
-        creative_version=body.creative_version,
+        creative_id=creative_id,
+        creative_version=creative_version,
         input_kind=source.input_kind,
         state=ExecutionState.SUCCEEDED,
         outcome=source.outcome,
@@ -759,7 +782,7 @@ async def _state_of(db: AsyncSession, tenant_id: UUID, run_id: UUID) -> Executio
     return job_state or ExecutionState.QUEUED
 
 
-async def _active_policy(db: AsyncSession, ctx: TenantContext) -> PolicyBundleRead:
+async def active_policy(db: AsyncSession, ctx: TenantContext) -> PolicyBundleRead:
     try:
         return await policies.get_active_policy(db, ctx)
     except NotFoundError:

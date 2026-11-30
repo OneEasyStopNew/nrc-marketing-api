@@ -190,6 +190,35 @@ class ModelCheckFailure(StrEnum):
     MODEL_REJECTED = "MODEL_REJECTED"
 
 
+class SuggestionState(StrEnum):
+    """How the rewrite suggestions of a text set ended (one-click text validation, NRC-7)."""
+
+    # Every field passed or had nothing a rewrite can fix (no FAIL rule result).
+    NOT_NEEDED = "NOT_NEEDED"
+    # Verified suggestions are stored (possibly none, if every one still failed the code checks).
+    READY = "READY"
+    # The model is off, unavailable, or its answer never verified; the validation stands.
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+class SuggestionScope(StrEnum):
+    """Whether a suggested replacement rewrites the whole field or only its flagged parts."""
+
+    WHOLE_FIELD = "WHOLE_FIELD"
+    FLAGGED_PART = "FLAGGED_PART"
+
+
+class SuggestionFailure(StrEnum):
+    """Why suggestions are UNAVAILABLE. The frontend branches on these values."""
+
+    MODEL_OFF = "MODEL_OFF"
+    # The answer was cut off, not the JSON asked for, or broke a verification rule.
+    INVALID_ANSWER = "INVALID_ANSWER"
+    MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
+    MODEL_REJECTED = "MODEL_REJECTED"
+    DEADLINE_PASSED = "DEADLINE_PASSED"
+
+
 class CheckType(StrEnum):
     """What makes the final decision for a rule: code alone, or the model after a phrase check."""
 
