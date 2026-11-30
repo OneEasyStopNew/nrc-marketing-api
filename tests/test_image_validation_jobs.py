@@ -5,6 +5,7 @@
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any
 from uuid import UUID, uuid4
@@ -17,8 +18,10 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.config import get_settings
 from app.models import Job, ValidationRun
-from app.models.enums import ExecutionState
-from app.services import validations
+from app.models.enums import Channel, ExecutionState, Gate, Outcome
+from app.schemas.validations import GateResult
+from app.services import rules, validations
+from app.services.image_validation_jobs import _with_media_hold
 from app.services.providers.base import (
     ProviderConfigError,
     ProviderError,
@@ -44,6 +47,7 @@ from tests.conftest import (
     SeededTenant,
     Sessions,
     World,
+    as_tenant_owner,
     seed_uploaded_asset,
 )
 
@@ -225,6 +229,7 @@ async def _queued(
     *,
     content: bytes | None = None,
     checksum: str | None = None,
+    **asset_options: Any,
 ) -> Queued:
     import hashlib
 
@@ -235,6 +240,7 @@ async def _queued(
         checksum=checksum or hashlib.sha256(data).hexdigest(),
         size_bytes=len(data),
         key=f"uploads/{uuid4()}.png",
+        **asset_options,
     )
     key = await connection.scalar(text("SELECT s3_key FROM assets WHERE id = :id"), {"id": asset})
     rig.storage.objects[str(key)] = data
@@ -966,3 +972,200 @@ def test_the_handler_without_storage_stops_the_worker_at_start() -> None:
 
     with pytest.raises(ProviderConfigError, match="needs AWS_S3_BUCKET"):
         handler.prepare(_worker_settings(aws_s3_bucket=None))
+
+
+# ---- the media authorization gate (acceptance criterion 6)
+
+PAST = datetime(2020, 1, 1, tzinfo=UTC)
+
+
+def _gates(done: dict[str, Any]) -> dict[str, str]:
+    return {g["gate"]: g["outcome"] for g in done["gates"]}
+
+
+@pytest.mark.parametrize(
+    ("options", "state"),
+    [
+        ({"person": "yes"}, "MISSING"),
+        ({"person": "unknown"}, "MISSING"),
+        ({"person": "yes", "auth_ref": "RELEASE-1", "auth_expires_at": PAST}, "EXPIRED"),
+        ({"person": "no", "auth_expires_at": PAST}, "EXPIRED"),
+    ],
+)
+async def test_missing_or_expired_authorization_holds_the_media_gate_and_the_run(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    options: dict[str, Any],
+    state: str,
+) -> None:
+    rig = _rig()
+    queued = await _queued(client, auth, world, connection, rig, **options)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert _gates(done)["media"] == "NEEDS_REVIEW"
+    assert any(f"authorization is {state}" in gap["reason"] for gap in done["coverage_gaps"])
+    # Every rule itself passed: the image is held for a person, not failed.
+    assert set(_results(done).values()) == {"PASS"}
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"person": "no"},
+        {"person": "yes", "auth_ref": "RELEASE-1"},
+        {"person": "yes", "auth_ref": "RELEASE-1", "channels": ("facebook",)},
+        {"person": "yes", "auth_ref": "RELEASE-1", "channels": ("facebook", "instagram")},
+    ],
+)
+async def test_an_authorization_on_record_or_no_person_declared_holds_nothing(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    options: dict[str, Any],
+) -> None:
+    rig = _rig()
+    queued = await _queued(client, auth, world, connection, rig, **options)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert done["outcome"] == "PASS"
+    assert _gates(done)["media"] == "PASS"
+
+
+async def test_an_authorization_that_leaves_this_channel_out_holds_the_media_gate(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig()
+    queued = await _queued(
+        client,
+        auth,
+        world,
+        connection,
+        rig,
+        person="yes",
+        auth_ref="RELEASE-1",
+        channels=("instagram",),
+    )
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["outcome"], _gates(done)["media"]) == ("NEEDS_REVIEW", "NEEDS_REVIEW")
+    assert any("does not cover this creative" in g["reason"] for g in done["coverage_gaps"])
+
+
+async def test_a_failed_rule_stays_failed_under_an_authorization_hold(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig(_ocr_of("A cure for high blood pressure", *CLEAN))
+    queued = await _queued(client, auth, world, connection, rig, person="yes")
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert done["outcome"] == "FAIL"
+    assert _gates(done)["media"] == "NEEDS_REVIEW"
+
+
+def test_a_generated_image_has_no_upload_to_authorize_and_is_not_held() -> None:
+    assert validations.media_authorization_state(None, Channel.FACEBOOK, datetime.now(UTC)) is None
+
+
+def test_an_outcome_already_failed_is_not_softened_and_a_missing_media_gate_is_added() -> None:
+    evaluation = rules.Evaluation(
+        outcome=Outcome.FAIL,
+        gates=[GateResult(gate=Gate.POLICY, outcome=Outcome.FAIL)],
+        rule_results=[],
+        findings=[],
+        coverage_gaps=[],
+    )
+
+    held = _with_media_hold(evaluation, "held")
+
+    assert held.outcome is Outcome.FAIL
+    assert {g.gate: g.outcome for g in held.gates} == {
+        Gate.POLICY: Outcome.FAIL,
+        Gate.MEDIA: Outcome.NEEDS_REVIEW,
+    }
+    assert _with_media_hold(evaluation, None) is evaluation
+
+
+async def test_a_result_is_not_reused_once_the_authorization_behind_it_has_expired(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig()
+    queued = await _queued(client, auth, world, connection, rig, person="yes", auth_ref="RELEASE-1")
+    await _work(sessions, rig)
+    assert (await _read(client, auth, world, queued.run_id))["outcome"] == "PASS"
+    async with as_tenant_owner(connection, world.a.tenant_id):
+        await connection.execute(
+            text(
+                "UPDATE media_uploads SET authorization_expires_at = now() - interval '1 day'"
+                " WHERE id = :id"
+            ),
+            {"id": queued.asset},
+        )
+
+    again = await client.post(
+        f"{API}/validations",
+        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={
+            "creative_id": queued.creative,
+            "creative_version": 1,
+            "input_kind": "image",
+            "asset_id": queued.asset,
+        },
+    )
+
+    # A new check (queued), not the earlier PASS copied.
+    assert again.json()["state"] == "QUEUED"
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, again.json()["validation_run_id"])
+    assert (done["outcome"], _gates(done)["media"]) == ("NEEDS_REVIEW", "NEEDS_REVIEW")
+
+
+# ---- another tenant sees nothing (acceptance criterion 7)
+
+
+async def test_another_tenant_cannot_read_an_image_run_or_its_context(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig()
+    queued = await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig)
+
+    foreign = await client.get(
+        f"{API}/validations/{queued.run_id}", headers=auth("creator-b", world.b.tenant_id)
+    )
+    context = await client.get(
+        f"{API}/validations/{queued.run_id}/context",
+        headers=auth("creator-b", world.b.tenant_id),
+    )
+
+    assert foreign.status_code == 404
+    assert context.status_code == 404

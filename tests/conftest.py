@@ -943,6 +943,10 @@ async def seed_uploaded_asset(
     checksum: str = "ab" * 32,
     size_bytes: int = 1024,
     key: str | None = None,
+    person: str = "no",
+    auth_ref: str | None = None,
+    auth_expires_at: datetime | None = None,
+    channels: tuple[str, ...] = (),
     version: str | None = "v1",
     mime: str = "image/png",
 ) -> str:
@@ -955,10 +959,12 @@ async def seed_uploaded_asset(
             text(
                 "INSERT INTO media_uploads (id, tenant_id, study_id, purpose, state, name,"
                 " declared_mime_type, declared_size_bytes, declared_checksum_sha256, bucket,"
-                " s3_key, upload_url_expires_at, identifiable_person, created_by)"
+                " s3_key, upload_url_expires_at, identifiable_person, usage_authorization_ref,"
+                " authorization_expires_at, permitted_channels, created_by)"
                 " VALUES (:id, :tenant, :study, 'creative_media', 'READY', 'synthetic.png',"
                 " :mime, 1024, :checksum, 'synthetic-bucket', :key,"
-                " now() + interval '10 minutes', 'no', 'creator-a')"
+                " now() + interval '10 minutes', :person, :ref, :expires,"
+                " CAST(:channels AS varchar[]), 'creator-a')"
             ),
             {
                 "id": asset_id,
@@ -967,6 +973,10 @@ async def seed_uploaded_asset(
                 "mime": mime,
                 "checksum": checksum,
                 "key": key or f"uploads/{asset_id}.png",
+                "person": person,
+                "ref": auth_ref,
+                "expires": auth_expires_at,
+                "channels": list(channels),
             },
         )
         await connection.execute(

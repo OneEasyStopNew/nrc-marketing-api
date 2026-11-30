@@ -30,21 +30,24 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Final, Literal, Protocol
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.errors import AppError, ValidationJobError
-from app.models import Asset, Creative, Job
+from app.models import Asset, Creative, Job, MediaUpload
 from app.models.enums import (
+    Channel,
     ExecutionState,
+    Gate,
     JudgeFailure,
     ModelCheckFailure,
+    Outcome,
     RegionSource,
     ValidationInputKind,
 )
 from app.schemas.policies import PolicyBundleRead
-from app.schemas.validations import CoverageGap, Finding, RuleResultValue
+from app.schemas.validations import CoverageGap, Finding, GateResult, RuleResultValue
 from app.services import image_judging, judging, policies, rules, validation_jobs, validations
 from app.services.jobs import transition
 from app.services.media import MediaRejectedError, inspect_header
@@ -138,7 +141,10 @@ async def run(
         raise ValidationJobError(
             "The creative version or policy version to check is gone."
         ) from None
-    image = await _load_image(db, job, pin, storage, settings)
+    image, authorization = await _load_image(db, job, pin, storage, settings, target.channel, now)
+    # The authorization state at this moment is part of the reuse hash, like the image itself.
+    pin = replace(pin, authorization=None if authorization is None else authorization.key)
+    hold = None if authorization is None else authorization.hold
     if now >= job.deadline_at:
         return await _store(
             db,
@@ -228,7 +234,18 @@ async def run(
     evaluation = _with_regions(evaluation, read, vision_answers)
     evaluation = _with_ocr_gaps(evaluation, read, settings.ocr_min_word_confidence)
     return await _store(
-        db, job, target, policy, pin, now, settings, evaluation, stored, context_gaps, judged
+        db,
+        job,
+        target,
+        policy,
+        pin,
+        now,
+        settings,
+        evaluation,
+        stored,
+        context_gaps,
+        judged,
+        hold=hold,
     )
 
 
@@ -244,12 +261,23 @@ async def _load_image(
     pin: validations.AssetPin,
     storage: AssetReader,
     settings: Settings,
-) -> ImageInput:
-    """The pinned image's bytes, verified against the pin, as the vision call takes them."""
-    asset = await db.scalar(
-        select(Asset).where(Asset.tenant_id == job.tenant_id, Asset.id == pin.asset_id)
-    )
-    if asset is None:
+    channel: Channel,
+    now: datetime,
+) -> tuple[ImageInput, validations.MediaAuthorizationState | None]:
+    """The pinned image's bytes, verified against the pin, as the vision call takes them, and the
+    state of its usage authorization."""
+    row = (
+        await db.execute(
+            select(Asset, MediaUpload)
+            .outerjoin(
+                MediaUpload,
+                and_(MediaUpload.tenant_id == Asset.tenant_id, MediaUpload.id == Asset.upload_id),
+            )
+            .where(Asset.tenant_id == job.tenant_id, Asset.id == pin.asset_id)
+        )
+    ).one_or_none()
+    asset = None if row is None else row[0]
+    if row is None or asset is None:
         raise ValidationJobError("The image to check is gone.")
     if asset.checksum_sha256 != pin.checksum_sha256 or asset.s3_version_id != pin.s3_version_id:
         raise ValidationJobError("The stored image no longer matches the one that was queued.")
@@ -274,7 +302,8 @@ async def _load_image(
     image_format = _CONVERSE_FORMATS.get(info.mime_type)
     if image_format is None:
         raise ValidationJobError("The image format can't be checked.")
-    return ImageInput(content=content, format=image_format)
+    state = validations.media_authorization_state(row[1], channel, now)
+    return ImageInput(content=content, format=image_format), state
 
 
 async def _read_text(
@@ -426,6 +455,27 @@ def _with_ocr_gaps(
     return replace(held, coverage_gaps=[*held.coverage_gaps, *gaps])
 
 
+def _with_media_hold(evaluation: rules.Evaluation, hold: str | None) -> rules.Evaluation:
+    # The media gate and the run are NEEDS_REVIEW at most (FAIL stands), with a coverage gap that
+    # says why. A gate the rules didn't produce is added, so readiness always sees it.
+    if hold is None:
+        return evaluation
+    gates = [
+        gate.model_copy(update={"outcome": rules.strictest([gate.outcome, Outcome.NEEDS_REVIEW])})
+        if gate.gate is Gate.MEDIA
+        else gate
+        for gate in evaluation.gates
+    ]
+    if not any(gate.gate is Gate.MEDIA for gate in gates):
+        gates.append(GateResult(gate=Gate.MEDIA, outcome=Outcome.NEEDS_REVIEW))
+    return replace(
+        evaluation,
+        outcome=rules.strictest([evaluation.outcome, Outcome.NEEDS_REVIEW]),
+        gates=gates,
+        coverage_gaps=[*evaluation.coverage_gaps, CoverageGap(reason=hold)],
+    )
+
+
 def _unread(policy: PolicyBundleRead, failure: str) -> rules.Evaluation:
     # The text could not be read at all: no rule is checked, so none can pass.
     applicable = rules.applicable_rules(policy, IMAGE)
@@ -447,7 +497,12 @@ async def _store(
     stored: StoredManifest | None,
     context_gaps: list[CoverageGap],
     judged: validations.Judged,
+    *,
+    hold: str | None = None,
 ) -> float | None:
+    # The media gate needs a person when the image's authorization is missing, expired or does not
+    # cover the channel; the run can't pass.
+    evaluation = _with_media_hold(evaluation, hold)
     # Moved first, in the same transaction as the insert. The row is locked since the move to
     # RUNNING, so this fails only if that stops holding; then no run is stored.
     if not await transition(

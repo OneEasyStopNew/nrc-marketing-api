@@ -185,6 +185,7 @@ ASSET = validations.AssetPin(
     asset_id=UUID("00000000-0000-4000-8000-0000000000a1"),
     checksum_sha256="a" * 64,
     s3_version_id="v1",
+    authorization="RECORDED/permitted",
 )
 
 
@@ -204,6 +205,10 @@ IMAGE_CHANGES: dict[str, Callable[[], str]] = {
     "asset sha256": lambda: _image_key(asset=replace(ASSET, checksum_sha256="b" * 64)),
     "asset s3_version_id": lambda: _image_key(asset=replace(ASSET, s3_version_id="v2")),
     "asset no version": lambda: _image_key(asset=replace(ASSET, s3_version_id=None)),
+    "asset authorization": lambda: _image_key(
+        asset=replace(ASSET, authorization="EXPIRED/permitted")
+    ),
+    "asset generated": lambda: _image_key(asset=replace(ASSET, authorization=None)),
     "image_judge model": lambda: _image_key(bedrock_image_model_id=CLAUDE_SONNET_4_6_MODEL_ID),
     "image_judge fallback": lambda: _image_key(
         bedrock_image_fallback_model_id=CLAUDE_SONNET_4_6_MODEL_ID
@@ -289,7 +294,7 @@ def test_every_part_of_an_image_key_has_a_test_above(monkeypatch: pytest.MonkeyP
 
     [parts] = seen
     assert {"asset", "ocr", "image_judge"} <= set(parts)
-    assert set(parts["asset"]) == {"sha256", "s3_version_id"}
+    assert set(parts["asset"]) == {"sha256", "s3_version_id", "authorization"}
     assert set(parts["image_judge"]) == {"model", "fallback", "prompt"}
     # The asset id is deliberately absent: equal bytes give an equal result.
     assert "asset_id" not in json.dumps(parts)

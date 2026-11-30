@@ -23,6 +23,7 @@ from app.services.providers.ocr import (
     parse_textract,
 )
 from app.services.providers.textract_ocr import TextractOcr
+from scripts.image_eval_fixtures import LABELS_FILE, ImageLabel, LabelFile
 
 REQUIRED: dict[str, Any] = {
     "database_url": "postgresql+asyncpg://x:x@localhost/x",
@@ -306,3 +307,69 @@ def test_the_factory_follows_the_mode() -> None:
 def test_the_ocr_settings_are_bounded(field: str, bad: float) -> None:
     with pytest.raises(ValueError, match=field):
         _settings(**{field: bad})
+
+
+# ---- boxes after rotation and at every aspect ratio (acceptance criterion 3)
+
+
+def _labelled() -> list[ImageLabel]:
+    return LabelFile.model_validate_json(LABELS_FILE.read_text(encoding="utf-8")).images
+
+
+def _read_as_textract_would(image: ImageLabel) -> OcrResult:
+    # Textract answers fractions of the image it was given, whatever its size or turn; so the
+    # labelled pixel boxes divided by the image size are exactly what it would return.
+    lines = tuple(
+        tuple(
+            OcrWord(
+                word.text,
+                (
+                    word.box[0] / image.width,
+                    word.box[1] / image.height,
+                    word.box[2] / image.width,
+                    word.box[3] / image.height,
+                ),
+                99.0,
+            )
+            for word in line.words
+        )
+        for line in image.lines
+    )
+    return OcrResult(lines=lines, engine_version="test")
+
+
+@pytest.mark.parametrize("image", _labelled(), ids=lambda image: image.id)
+def test_every_words_region_is_its_box_as_fractions_of_the_stored_image(image: ImageLabel) -> None:
+    # Rotated 90 and 8 degrees, 1920x400, 720x1280, and the rest of the set.
+    read = _read_as_textract_would(image)
+
+    for start, end, word in read.word_offsets():
+        region = read.region_of(start, end)
+        assert region is not None
+        assert (region.x, region.y) == pytest.approx(word.box[:2])
+        assert (region.x + region.width, region.y + region.height) == pytest.approx(word.box[2:])
+        assert 0 <= region.x <= 1
+        assert 0 <= region.y <= 1
+        assert region.x + region.width <= 1.0 + 1e-9
+        assert region.y + region.height <= 1.0 + 1e-9
+
+
+@pytest.mark.parametrize(
+    "image_id", ["rotated-8-guarantee", "wide-banner-proven", "tall-story-clean"]
+)
+def test_a_phrase_over_several_words_gets_the_box_around_them_in_any_shape_of_image(
+    image_id: str,
+) -> None:
+    image = next(item for item in _labelled() if item.id == image_id)
+    read = _read_as_textract_would(image)
+    text = read.text()
+    first_line = image.lines[0]
+    phrase = " ".join(word.text for word in first_line.words[:2])
+    start = text.index(phrase)
+
+    region = read.region_of(start, start + len(phrase))
+
+    assert region is not None
+    left = min(w.box[0] for w in first_line.words[:2]) / image.width
+    right = max(w.box[2] for w in first_line.words[:2]) / image.width
+    assert (region.x, region.x + region.width) == pytest.approx((left, right))

@@ -49,6 +49,7 @@ from app.models import (
     Creative,
     CreativeVersion,
     Job,
+    MediaUpload,
     OutboxEvent,
     StudySnapshot,
     ValidationRun,
@@ -67,6 +68,7 @@ from app.schemas.assets import AssetOrigin
 from app.schemas.common import ApiModel
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
+from app.schemas.uploads import AuthorizationStatus
 from app.schemas.validations import (
     CoverageGap,
     Finding,
@@ -89,6 +91,7 @@ from app.services.policy_context import (
 )
 from app.services.policy_context.manifest import MAX_STATEMENT_CHARS, ContextManifest, Statement
 from app.services.providers.text_judge import image_judge_model_id, judge_model_id
+from app.services.uploads import authorization_status
 
 VALIDATE_ROUTE: Final = "POST /validations"
 # Postgres "query_canceled": a statement hit statement_timeout.
@@ -175,6 +178,62 @@ class AssetPin:
     asset_id: UUID
     checksum_sha256: str
     s3_version_id: str | None
+    # The upload's authorization state when the pin was made (None for a generated image), part
+    # of the reuse key: a result is never reused once the authorization behind it has changed or
+    # expired.
+    authorization: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MediaAuthorizationState:
+    """What the image's usage authorization allows at one moment, for the media gate."""
+
+    # A short stable text for the reuse key, e.g. "RECORDED/permitted".
+    key: str
+    # Why the media gate needs a person, or None when nothing blocks.
+    hold: str | None
+
+
+AUTHORIZATION_HOLD: Final = (
+    "The image's usage authorization is {state}, so the media gate needs a person's review "
+    "before this image can be used."
+)
+CHANNEL_HOLD: Final = (
+    "The image's usage authorization does not cover this creative's channel, so the media gate "
+    "needs a person's review before this image can be used."
+)
+
+
+def media_authorization_state(
+    upload: MediaUpload | None, channel: Channel, now: datetime
+) -> MediaAuthorizationState | None:
+    """The authorization state of an uploaded image at `now`; None for a generated one (no
+    upload, nothing to authorize).
+
+    Missing or expired authorization blocks the media gate (NRC-8, acceptance criterion 6); so
+    does an authorization on record whose permitted channels (when it lists any) leave this one
+    out. A declaration that no identifiable person appears blocks nothing: it is a declaration,
+    not a check.
+    """
+    if upload is None:
+        return None
+    status = authorization_status(
+        upload.identifiable_person,
+        upload.usage_authorization_ref,
+        upload.authorization_expires_at,
+        now,
+    )
+    # The stored values as they are: one that is no longer a Channel never matches, so it can only
+    # narrow what is permitted (an empty list means none recorded).
+    channel_ok = not upload.permitted_channels or channel.value in upload.permitted_channels
+    hold: str | None = None
+    if status in {AuthorizationStatus.MISSING, AuthorizationStatus.EXPIRED}:
+        hold = AUTHORIZATION_HOLD.format(state=status.value)
+    elif status is AuthorizationStatus.RECORDED and not channel_ok:
+        hold = CHANNEL_HOLD
+    return MediaAuthorizationState(
+        key=f"{status.value}/{'permitted' if channel_ok else 'channel_not_permitted'}", hold=hold
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,7 +279,9 @@ async def create_validation(
 
     target = await load_target(db, visible_to(ctx), body.creative_id, body.creative_version)
     asset = (
-        await load_asset_pin(db, ctx, body.creative_id, body.asset_id)
+        await load_asset_pin(
+            db, ctx, body.creative_id, body.asset_id, target.channel, datetime.now(tz=UTC)
+        )
         if is_image and body.asset_id is not None
         else None
     )
@@ -440,7 +501,12 @@ async def load_target(
 
 
 async def load_asset_pin(
-    db: AsyncSession, ctx: TenantContext, creative_id: UUID, asset_id: UUID
+    db: AsyncSession,
+    ctx: TenantContext,
+    creative_id: UUID,
+    asset_id: UUID,
+    channel: Channel,
+    now: datetime,
 ) -> AssetPin:
     """The asset to validate, pinned by hash and S3 version.
 
@@ -453,10 +519,14 @@ async def load_asset_pin(
     """
     row = (
         await db.execute(
-            select(Asset.id, Asset.checksum_sha256, Asset.s3_version_id)
+            select(Asset.id, Asset.checksum_sha256, Asset.s3_version_id, MediaUpload)
             .join(
                 Creative,
                 and_(Creative.tenant_id == Asset.tenant_id, Creative.id == creative_id),
+            )
+            .outerjoin(
+                MediaUpload,
+                and_(MediaUpload.tenant_id == Asset.tenant_id, MediaUpload.id == Asset.upload_id),
             )
             .where(
                 *visible_to(ctx),
@@ -471,8 +541,12 @@ async def load_asset_pin(
     ).one_or_none()
     if row is None:
         raise NotFoundError("Asset not found.")
+    state = media_authorization_state(row[3], channel, now)
     return AssetPin(
-        asset_id=row.id, checksum_sha256=row.checksum_sha256, s3_version_id=row.s3_version_id
+        asset_id=row.id,
+        checksum_sha256=row.checksum_sha256,
+        s3_version_id=row.s3_version_id,
+        authorization=None if state is None else state.key,
     )
 
 
@@ -520,7 +594,11 @@ def reuse_key(
         # vision model, its fallback and prompt): an edit or overlay is a new asset with a new
         # hash, so it never reuses this result. The asset id is not in the key: the same bytes
         # in another asset row give the same result.
-        parts["asset"] = {"sha256": asset.checksum_sha256, "s3_version_id": asset.s3_version_id}
+        parts["asset"] = {
+            "sha256": asset.checksum_sha256,
+            "s3_version_id": asset.s3_version_id,
+            "authorization": asset.authorization,
+        }
         parts["ocr"] = OCR_ENGINE_VERSION
         parts["image_judge"] = {
             "model": image_judge_model_id(settings),
