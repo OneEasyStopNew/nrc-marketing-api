@@ -28,6 +28,7 @@ from app.schemas.validations import RuleResultValue
 from app.services.policy_context.manifest import EvidenceItem, ExceptionItem
 from app.services.providers import text_judge
 from app.services.providers.text_judge import (
+    FallbackTextJudge,
     JudgeAnswer,
     JudgeFinding,
     JudgeReply,
@@ -41,6 +42,10 @@ from app.services.providers.text_judge import (
 # part of the reuse key, so an old result is never reused under new instructions). v2 (2 Dec):
 # a scene brief with nothing relevant passes instead of being "not marketing copy" (F76).
 PROMPT_TEMPLATE_VERSION: Final = "judge-prompt-v2"
+# The vision judge's prompt (NRC-8). The prompt itself is added with the worker pipeline (step 3);
+# the version exists now because it is part of an image validation's reuse key. Change it whenever
+# that prompt or its answer layout changes.
+IMAGE_PROMPT_TEMPLATE_VERSION: Final = "image-judge-prompt-v1"
 # Bounds on what one prompt carries: the rules' own evidence first, then search matches.
 MAX_EVIDENCE_ITEMS: Final = 40
 MAX_EXCERPT_CHARS: Final = 600
@@ -323,11 +328,25 @@ async def run_judge(
         )
     request = build_request(text, kind, context, max_output_tokens)
     failure: JudgeFailure | None = None
-    for attempt in range(1, max_attempts + 1):
+    # The configured model max_attempts times; when it keeps failing verification and there is a
+    # fallback model that hasn't answered yet, one more try on that.
+    fallback = judge.fallback if isinstance(judge, FallbackTextJudge) else None
+    answered_by_fallback = False
+    calls = 0
+    total = max_attempts + (1 if fallback is not None else 0)
+    for attempt in range(1, total + 1):
         if before_call is not None:
             # The worker's lease renewal: each call must start inside a live lease.
             await before_call()
-        reply = await judge.judge(request)
+        if attempt > max_attempts:
+            assert fallback is not None  # noqa: S101  (total counts it only then)
+            if answered_by_fallback:
+                break
+            reply = await fallback.judge(request)
+        else:
+            reply = await judge.judge(request)
+        calls += 1
+        answered_by_fallback = fallback is not None and reply.model_id == fallback.model_id
         try:
             answers = verify(reply, request, context)
         except InvalidJudgeAnswerError as error:
@@ -345,15 +364,16 @@ async def run_judge(
         return Judgement(
             answers=answers,
             failure=None,
-            attempts=attempt,
-            model_id=judge.model_id,
+            attempts=calls,
+            # The model that really answered (the fallback's, when it did).
+            model_id=reply.model_id,
             is_simulated=judge.is_simulated,
             aimed_at_checker=suspicious,
         )
     return Judgement(
         answers=None,
         failure=failure,
-        attempts=max_attempts,
+        attempts=calls,
         model_id=judge.model_id,
         is_simulated=judge.is_simulated,
         aimed_at_checker=suspicious,

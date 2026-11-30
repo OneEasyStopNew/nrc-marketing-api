@@ -42,6 +42,12 @@ class ValidationRun(Base):
             ["tenant_id", "context_manifest_id"],
             ["context_manifests.tenant_id", "context_manifests.id"],
         ),
+        # Image runs (NRC-8) pin the asset they checked; NULL for text runs.
+        ForeignKeyConstraint(
+            ["tenant_id", "asset_id"],
+            ["assets.tenant_id", "assets.id"],
+            name="fk_validation_runs_asset_id_assets",
+        ),
         # Latest run of one version and kind: the generation gate and the UI read it.
         Index(
             "ix_validation_runs_latest",
@@ -68,6 +74,11 @@ class ValidationRun(Base):
     state: Mapped[ExecutionState] = mapped_column(enum_column(ExecutionState))
     outcome: Mapped[Outcome | None] = mapped_column(enum_column(Outcome))
     input_hash: Mapped[str] = mapped_column(String(64))
+    # Image runs only (NRC-8): the asset and the exact stored version checked, and the OCR engine.
+    asset_id: Mapped[UUID | None]
+    asset_checksum_sha256: Mapped[str | None] = mapped_column(String(64))
+    asset_s3_version_id: Mapped[str | None] = mapped_column(String(1024))
+    ocr_engine_version: Mapped[str | None] = mapped_column(String(64))
     policy_bundle_id: Mapped[UUID]
     policy_bundle_version: Mapped[int]
     study_snapshot_version: Mapped[int]

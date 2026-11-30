@@ -204,6 +204,24 @@ class Settings(RetrievalSettings):
     validation_model_mode: Literal["off", "simulator", "live"] = "off"
     # One of app.services.providers.text_judge.SUPPORTED_BEDROCK_JUDGE_MODEL_IDS.
     bedrock_validation_model_id: str | None = None
+    # A second model for the text judge, tried only when the first is retired, refused (access
+    # denied, bad request) or keeps giving answers that fail verification; throttling and timeouts
+    # are retried on the first model. Must differ from it. Its id is part of the reuse key.
+    bedrock_validation_fallback_model_id: str | None = None
+    # The rewrite-suggestion step's own model (NRC-7); unset uses the text judge's, so one model
+    # change doesn't have to move every step. Same fallback rule.
+    bedrock_suggestion_model_id: str | None = None
+    bedrock_suggestion_fallback_model_id: str | None = None
+    # Image validation (NRC-8): Amazon Textract reads the text, the text judge checks it, and this
+    # vision model judges the imagery rules. "off" answers 501; "simulator" and "live" queue a
+    # job. TEMPORARY: the worker handler for image jobs is NRC-8 step 3 (Firoz); until it lands
+    # only "off" is meaningful, and step 3 adds its live start-up checks.
+    image_validation_mode: Literal["off", "simulator", "live"] = "off"
+    bedrock_image_model_id: str | None = None
+    bedrock_image_fallback_model_id: str | None = None
+    # Image validations queued or running at once per tenant (separate from the text limit: each
+    # one costs an OCR page and two model calls).
+    image_validation_max_active_jobs_per_tenant: int = Field(default=5, ge=1, le=50)
     # Connect and read timeout per judge call (one attempt: BEDROCK_MAX_RETRIES doesn't apply,
     # the job retries), and the cap on the answer's tokens.
     validation_model_timeout_seconds: float = Field(default=30, gt=0, le=120)
@@ -373,6 +391,11 @@ class Settings(RetrievalSettings):
         if self.validation_model_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
             raise ValueError(
                 f"VALIDATION_MODEL_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
+                "set APP_ENV=local (or demo) for development"
+            )
+        if self.image_validation_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
+            raise ValueError(
+                f"IMAGE_VALIDATION_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
                 "set APP_ENV=local (or demo) for development"
             )
         return self

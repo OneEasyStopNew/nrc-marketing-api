@@ -85,6 +85,10 @@ class BedrockTextJudge:
         model_id = settings.bedrock_validation_model_id
         if not model_id:
             raise ProviderConfigError("The Bedrock judge is not configured; missing model id")
+        return cls.for_model(settings, model_id)
+
+    @classmethod
+    def for_model(cls, settings: Settings, model_id: str) -> BedrockTextJudge:
         client_config = Config(
             connect_timeout=settings.validation_model_timeout_seconds,
             read_timeout=settings.validation_model_timeout_seconds,

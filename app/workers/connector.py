@@ -77,7 +77,9 @@ from app.services.providers.simulator import SIMULATOR_NAME, SimulatedImageProvi
 from app.services.providers.text_judge import (
     TextJudge,
     judge_call_budget_seconds,
+    missing_live_image_settings,
     missing_live_judge_settings,
+    suggestion_judge_from_settings,
     text_judge_from_settings,
 )
 from app.services.spend import usd_micros as _usd_micros
@@ -611,19 +613,24 @@ class ValidationJobHandler:
         self,
         judge: TextJudge | None = None,
         context_provider: PolicyContextProvider | None = None,
+        suggestion_judge: TextJudge | None = None,
     ) -> None:
         self._judge = judge
+        # A test's judge stands in for both steps unless it names one for suggestions.
+        self._suggestion_judge = suggestion_judge if suggestion_judge is not None else judge
         self._context_provider = context_provider
-        self._built: tuple[Settings, TextJudge | None, PolicyContextProvider] | None = None
+        self._built: (
+            tuple[Settings, TextJudge | None, TextJudge | None, PolicyContextProvider] | None
+        ) = None
 
     async def handle(self, db: AsyncSession, job: Job, step: Step) -> float | None:
-        judge, provider = self._dependencies(step.settings)
+        judge, suggestion_judge, provider = self._dependencies(step.settings)
         try:
             if job.kind == TEXT_SUGGESTION_JOB_KIND:
                 return await text_suggestions.run(
                     db,
                     job,
-                    judge=judge,
+                    judge=suggestion_judge,
                     settings=step.settings,
                     now=step.now,
                     heartbeat=step.heartbeat,
@@ -646,17 +653,24 @@ class ValidationJobHandler:
     def prepare(self, settings: Settings) -> None:
         self._dependencies(settings)
 
-    def _dependencies(self, settings: Settings) -> tuple[TextJudge | None, PolicyContextProvider]:
+    def _dependencies(
+        self, settings: Settings
+    ) -> tuple[TextJudge | None, TextJudge | None, PolicyContextProvider]:
         # Built here only when prepare wasn't called with these settings (tests calling run_once).
         if self._built is None or self._built[0] is not settings:
             judge = self._judge if self._judge is not None else text_judge_from_settings(settings)
+            suggestion_judge = (
+                self._suggestion_judge
+                if self._suggestion_judge is not None
+                else suggestion_judge_from_settings(settings)
+            )
             # With an embedder (EMBEDDING_MODE simulator or live) statements are also searched by
             # vector; the API never has one.
             provider = self._context_provider or AuroraPolicyContextProvider(
                 settings, embedding_provider_from_settings(settings)
             )
-            self._built = (settings, judge, provider)
-        return self._built[1], self._built[2]
+            self._built = (settings, judge, suggestion_judge, provider)
+        return self._built[1], self._built[2], self._built[3]
 
 
 # Keyed by jobs.kind. Each event type has its own map, so a "job.run" event can't run a
@@ -1152,10 +1166,10 @@ def check_worker_settings(settings: Settings) -> None:
         raise WorkerConfigError(
             "VALIDATION_MODEL_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS."
         )
-    problems = missing_live_judge_settings(settings)
+    problems = [*missing_live_judge_settings(settings), *missing_live_image_settings(settings)]
     if problems:
         # Refused at start, never per job; live never falls back to the simulator.
-        raise WorkerConfigError(f"VALIDATION_MODEL_MODE=live refused: {'; '.join(problems)}")
+        raise WorkerConfigError(f"Live model settings refused: {'; '.join(problems)}")
 
 
 def check_live_mode(settings: Settings) -> None:
