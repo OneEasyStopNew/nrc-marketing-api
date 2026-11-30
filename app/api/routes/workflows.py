@@ -61,8 +61,11 @@ _VALIDATIONS: dict[int | str, dict[str, Any]] = {
     "without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, "
     "configuration and versions is reused (state SUCCEEDED), and so is a NEEDS_REVIEW with no "
     "rule UNABLE_TO_ASSESS and no coverage gap (e.g. only an optional rule failed). "
-    "job_id equals validation_run_id. "
-    "Images need DEMO_STUBS (501 otherwise); poll those until SUCCEEDED. A retry with the same "
+    "job_id equals validation_run_id. An equal request for the same creative version made "
+    "while its run is still queued or running gets that run back (its id, state QUEUED or "
+    "RUNNING) instead of a second job; two clicks can therefore return the same "
+    "validation_run_id. Images need DEMO_STUBS (501 otherwise); poll those until SUCCEEDED. "
+    "A retry with the same "
     "Idempotency-Key and body returns the original run. Each brief or caption run also stores "
     "the policy context it was checked against (see GET /validations/{validation_run_id}/context). "
     "What that context can't settle is part of the stored run: a mandatory rule with a missing "
@@ -107,7 +110,9 @@ async def create_validation(
     "fields together; suggestions are never applied and are not validated: edit the creative and "
     "validate the new version. Every job the set queues needs a slot under the tenant's "
     "validation limit; if they don't all fit, nothing is queued (429). A retry with the same "
-    "Idempotency-Key and body returns the original set.",
+    "Idempotency-Key and body returns the original set. A field whose equal run is already "
+    "queued or running for this version (an earlier click, or POST /validations) points at "
+    "that run instead of queueing another, so two sets can share a field's validation_run_id.",
     responses=_VALIDATIONS,
 )
 async def create_text_validation(

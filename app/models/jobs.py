@@ -85,6 +85,13 @@ class Job(Base):
             "provider",
             postgresql_where=text("state IN ('RUNNING', 'WAITING_PROVIDER', 'CANCEL_REQUESTED')"),
         ),
+        # An equal validation request looks for an in-flight job to join (F74).
+        Index(
+            "ix_jobs_active_reuse_key",
+            "tenant_id",
+            "reuse_key",
+            postgresql_where=text("reuse_key IS NOT NULL AND state IN ('QUEUED', 'RUNNING')"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -107,6 +114,9 @@ class Job(Base):
     # never bills twice. Older jobs hold a random UUID in text form.
     provider_idempotency_key: Mapped[str | None] = mapped_column(String(255))
     provider_request_id: Mapped[str | None] = mapped_column(String(200))
+    # Validation jobs: the reuse key of the run they will store, so an equal request made while
+    # this one is queued or running joins it instead of paying again (F74). NULL for others.
+    reuse_key: Mapped[str | None] = mapped_column(String(64))
     # Provider's price estimate taken before the first submit, in micro-USD (integer money).
     provider_cost_estimate_usd_micros: Mapped[int | None] = mapped_column(BigInteger)
     # The provider's reported cost, when its status response states one (micro-USD).

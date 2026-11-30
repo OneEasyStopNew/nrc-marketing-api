@@ -195,6 +195,14 @@ async def create_validation(
     key = reuse_key(body.input_kind, text, target, policy, settings, now.date())
     reused = await reusable(db, ctx.tenant_id, key)
     if reused is None:
+        await admission_lock(db, ctx.tenant_id)
+        in_flight = await joinable(db, ctx.tenant_id, body.creative_id, body.creative_version, key)
+        if in_flight is not None:
+            await idempotency.complete(
+                db, ctx.tenant_id, VALIDATE_ROUTE, idempotency_key, in_flight.id
+            )
+            await db.commit()
+            return _accepted(in_flight.id, in_flight.state), False
         await check_active_limit(db, ctx.tenant_id, settings)
         run_id = await queue(
             db,
@@ -206,6 +214,7 @@ async def create_validation(
             policy=policy,
             settings=settings,
             now=now,
+            reuse_key=key,
         )
         await idempotency.complete(db, ctx.tenant_id, VALIDATE_ROUTE, idempotency_key, run_id)
         await db.commit()
@@ -615,6 +624,51 @@ def input_hash(kind: ValidationInputKind, text: str) -> str:
     return hashlib.sha256(f"{kind.value}:{text}".encode()).hexdigest()
 
 
+async def admission_lock(db: AsyncSession, tenant_id: UUID) -> None:
+    # Serialises validation admission per tenant until the transaction ends. Taking it again in
+    # the same transaction is a no-op wait (advisory locks are re-entrant per session).
+    await db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(f"validation:{tenant_id}", 0)))
+    )
+
+
+async def joinable(
+    db: AsyncSession, tenant_id: UUID, creative_id: UUID, creative_version: int, key: str
+) -> Job | None:
+    """A queued or running job of this creative version with the same reuse key, which an equal
+    request joins instead of queueing a second paid job (F74). Call under admission_lock, so two
+    requests can't both miss it.
+
+    Only the same creative version: a run of another creative with equal text may not be
+    visible to the caller, and its is_current follows that creative. A job past its deadline,
+    or whose event a worker leased and stopped renewing (crashed or hung), is not joined.
+    """
+    stale_lease = (
+        select(OutboxEvent.id)
+        .where(
+            OutboxEvent.tenant_id == Job.tenant_id,
+            OutboxEvent.job_id == Job.id,
+            OutboxEvent.processed_at.is_(None),
+            OutboxEvent.leased_until < func.now(),
+        )
+        .exists()
+    )
+    return await db.scalar(
+        select(Job)
+        .where(
+            Job.tenant_id == tenant_id,
+            Job.reuse_key == key,
+            Job.creative_id == creative_id,
+            Job.creative_version == creative_version,
+            Job.state.in_((ExecutionState.QUEUED, ExecutionState.RUNNING)),
+            Job.deadline_at > func.now(),
+            ~stale_lease,
+        )
+        .order_by(Job.created_at.desc(), Job.id.desc())
+        .limit(1)
+    )
+
+
 async def check_active_limit(
     db: AsyncSession, tenant_id: UUID, settings: Settings, needed: int = 1
 ) -> None:
@@ -622,9 +676,7 @@ async def check_active_limit(
     # queues nothing and is never refused. Admission is serialised per tenant (as for
     # generation), so two requests cannot both take the last slot. A text set needs one slot per
     # job it queues, all or none.
-    await db.execute(
-        select(func.pg_advisory_xact_lock(func.hashtextextended(f"validation:{tenant_id}", 0)))
-    )
+    await admission_lock(db, tenant_id)
     active = await db.scalar(
         select(func.count())
         .select_from(Job)
@@ -649,9 +701,11 @@ async def queue(
     policy: PolicyBundleRead,
     settings: Settings,
     now: datetime,
+    reuse_key: str | None = None,
 ) -> UUID:
     # One job and its run event; the run will carry the job's id. The bundle version is pinned
     # now, so a policy activated meanwhile doesn't change what this run is checked against.
+    # reuse_key lets an equal request join it while it is in flight (none for suggestion jobs).
     run_id = uuid4()
     db.add(
         Job(
@@ -668,6 +722,7 @@ async def queue(
             max_attempts=settings.validation_job_max_attempts,
             deadline_at=now + timedelta(seconds=settings.validation_job_deadline_seconds),
             model=judge_model_id(settings),
+            reuse_key=reuse_key,
             created_by=ctx.principal.sub,
             # The instant the reuse key's day came from: the worker derives the stored run's key
             # from it, so the two can't straddle midnight.

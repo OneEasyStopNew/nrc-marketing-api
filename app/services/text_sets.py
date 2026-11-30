@@ -95,23 +95,33 @@ async def create_text_set(
     policy = await validations.active_policy(db, ctx)
     now = datetime.now(tz=UTC)
     provided = [kind for kind in TEXT_FIELDS if target.text(kind)]
-    # One lookup per field (at most len(TEXT_FIELDS)), not per request item.
-    reused = {
-        kind: await validations.reusable(
-            db,
-            ctx.tenant_id,
-            validations.reuse_key(kind, target.text(kind), target, policy, settings, now.date()),
-        )
+    keys = {
+        kind: validations.reuse_key(kind, target.text(kind), target, policy, settings, now.date())
         for kind in provided
     }
+    # One lookup per field (at most len(TEXT_FIELDS)), not per request item.
+    reused = {kind: await validations.reusable(db, ctx.tenant_id, keys[kind]) for kind in provided}
+    # Under the admission lock, a field already queued or running for this version is joined
+    # (F74), as POST /validations does.
+    await validations.admission_lock(db, ctx.tenant_id)
+    in_flight = {
+        kind: await validations.joinable(
+            db, ctx.tenant_id, body.creative_id, body.creative_version, keys[kind]
+        )
+        for kind in provided
+        if reused[kind] is None
+    }
     # Every queued field and the suggestion job need a slot; all are admitted or none.
-    needed = 1 + sum(source is None for source in reused.values())
+    needed = 1 + sum(reused[kind] is None and in_flight[kind] is None for kind in provided)
     await validations.check_active_limit(db, ctx.tenant_id, settings, needed)
 
     fields: list[TextSetFieldAccepted] = []
     for kind in provided:
         source = reused[kind]
-        if source is None:
+        joined = in_flight.get(kind)
+        if joined is not None:
+            run_id, state = joined.id, joined.state
+        elif source is None:
             run_id = await validations.queue(
                 db,
                 ctx,
@@ -122,6 +132,7 @@ async def create_text_set(
                 policy=policy,
                 settings=settings,
                 now=now,
+                reuse_key=keys[kind],
             )
             state = ExecutionState.QUEUED
         else:
