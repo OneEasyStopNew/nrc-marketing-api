@@ -15,7 +15,7 @@ is not trusted when the OCR text addresses the checker (judging.aimed_at_checker
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -38,9 +38,12 @@ from app.services.providers.text_judge import (
 
 # Recorded on each run through judging.IMAGE_PROMPT_TEMPLATE_VERSION. Change that whenever this
 # prompt or its answer layout changes.
-# The gates whose rules the vision model judges: the rules about what a picture shows. The rest of
-# a run's semantic rules are about words, which OCR reads and the text judge checks.
-VISION_GATES: Final = frozenset({Gate.MEDIA})
+# The gates whose rules only the vision model judges: the rules about what a picture shows. Every
+# other semantic rule that applies to images goes to both judges (the text judge on the OCR text,
+# the vision judge on the image) and the stricter answer wins: on 30 Nov 2026 the vision judge
+# missed a drawn cure 3 of 3 times when shown REC-09 alone and caught it 3 of 3 when it also saw
+# the other image rules (_context/NRC-8-image-eval-2026-11-30.md, live repeat).
+VISION_ONLY_GATES: Final = frozenset({Gate.MEDIA})
 _WORD: Final = re.compile(r"[^\W_]+")
 
 IMAGE_SYSTEM_PROMPT: Final = """You check one marketing image for a clinical research study \
@@ -183,6 +186,38 @@ def as_review_answers(answers: dict[str, ImageRuleAnswer]) -> dict[str, JudgeRul
         )
         for rule_id, answer in answers.items()
     }
+
+
+_STRICTNESS: Final = {
+    RuleResultValue.PASS: 0,
+    RuleResultValue.NOT_APPLICABLE: 0,
+    RuleResultValue.NEEDS_REVIEW: 1,
+    RuleResultValue.UNABLE_TO_ASSESS: 2,
+    RuleResultValue.FAIL: 3,
+}
+
+
+def merge_answers(
+    text_answers: Mapping[str, JudgeRuleAnswer],
+    vision_answers: Mapping[str, ImageRuleAnswer],
+    text_rule_ids: Collection[str],
+) -> dict[str, JudgeRuleAnswer]:
+    """One answer per rule from the text judge (on the OCR text) and the vision judge (on the
+    image): the stricter wins, FAIL over UNABLE_TO_ASSESS over PASS, and the text judge's on a tie
+    (its findings carry OCR boxes). A rule the text judge was asked about but has no verified
+    answer for (it failed, or there was no text to read) can't PASS on the vision judge's word
+    alone: its PASS is left out, so the rule stays unassessed. A rule only the vision judge
+    judges (the imagery rules) takes its answer.
+    """
+    merged = dict(text_answers)
+    for rule_id, converted in as_review_answers(dict(vision_answers)).items():
+        text_answer = text_answers.get(rule_id)
+        if text_answer is None:
+            if rule_id not in text_rule_ids or converted.result is RuleResultValue.FAIL:
+                merged[rule_id] = converted
+        elif _STRICTNESS[converted.result] > _STRICTNESS[text_answer.result]:
+            merged[rule_id] = converted
+    return merged
 
 
 async def run_image_judge(

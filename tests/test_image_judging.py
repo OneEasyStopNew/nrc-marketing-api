@@ -9,14 +9,16 @@ import pytest
 from app.models.enums import JudgeFailure
 from app.schemas.validations import RuleResultValue
 from app.services import image_judging, judging
-from app.services.image_judging import VISION_GATES
+from app.services.image_judging import VISION_ONLY_GATES
 from app.services.judging import JudgeContext, JudgedRule
 from app.services.providers.base import ProviderConfigError, ProviderError
 from app.services.providers.text_judge import (
     FallbackTextJudge,
     ImageInput,
+    ImageRuleAnswer,
     JudgeReply,
     JudgeRequest,
+    JudgeRuleAnswer,
     SimulatedJudgeScenario,
     SimulatedTextJudge,
 )
@@ -93,8 +95,8 @@ def test_the_image_never_appears_in_a_printed_request() -> None:
     assert "bytes=10" in repr(IMAGE)
 
 
-def test_only_the_media_gate_goes_to_the_vision_model() -> None:
-    assert {gate.value for gate in VISION_GATES} == {"media"}
+def test_only_the_media_gate_is_judged_by_the_vision_model_alone() -> None:
+    assert {gate.value for gate in VISION_ONLY_GATES} == {"media"}
 
 
 # ---- the answer
@@ -394,3 +396,68 @@ async def test_the_simulated_image_judge_follows_its_scenarios(
         assert judgement.answers is not None
         assert judgement.answers["REC-09"].result is RuleResultValue.FAIL
         assert judgement.answers["REC-09"].explanation.startswith("SIMULATED: ")
+
+
+# ---- two judges, the stricter answer wins
+
+
+def _text(rule_id: str, result: RuleResultValue) -> JudgeRuleAnswer:
+    return JudgeRuleAnswer(rule_id=rule_id, result=result, explanation=f"text {result.value}")
+
+
+def _vision(rule_id: str, result: RuleResultValue) -> ImageRuleAnswer:
+    return ImageRuleAnswer(rule_id=rule_id, result=result, explanation=f"vision {result.value}")
+
+
+PASS, FAIL, UNABLE = (
+    RuleResultValue.PASS,
+    RuleResultValue.FAIL,
+    RuleResultValue.UNABLE_TO_ASSESS,
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "vision", "winner"),
+    [
+        (PASS, FAIL, "vision FAIL"),
+        (FAIL, PASS, "text FAIL"),
+        (PASS, UNABLE, "vision UNABLE_TO_ASSESS"),
+        (UNABLE, PASS, "text UNABLE_TO_ASSESS"),
+        (FAIL, UNABLE, "text FAIL"),
+        (PASS, PASS, "text PASS"),
+        (FAIL, FAIL, "text FAIL"),
+    ],
+)
+def test_the_stricter_of_the_two_answers_wins_and_the_text_judge_on_a_tie(
+    text: RuleResultValue, vision: RuleResultValue, winner: str
+) -> None:
+    merged = image_judging.merge_answers(
+        {"REC-01": _text("REC-01", text)}, {"REC-01": _vision("REC-01", vision)}, {"REC-01"}
+    )
+
+    assert merged["REC-01"].explanation == winner
+
+
+def test_a_rule_only_the_vision_judge_answers_takes_its_answer() -> None:
+    merged = image_judging.merge_answers({}, {"REC-09": _vision("REC-09", PASS)}, set())
+
+    assert merged["REC-09"].result is PASS
+
+
+def test_a_text_rule_cannot_pass_on_the_vision_judges_word_alone() -> None:
+    # The text judge failed or had no text to read: its rule stays unassessed.
+    merged = image_judging.merge_answers({}, {"REC-01": _vision("REC-01", PASS)}, {"REC-01"})
+
+    assert "REC-01" not in merged
+
+
+def test_a_vision_fail_on_a_text_rule_stands_without_a_text_answer() -> None:
+    merged = image_judging.merge_answers({}, {"REC-01": _vision("REC-01", FAIL)}, {"REC-01"})
+
+    assert merged["REC-01"].result is FAIL
+
+
+def test_the_vision_judges_unassessed_answer_is_kept_over_a_missing_text_answer() -> None:
+    merged = image_judging.merge_answers({}, {"REC-01": _vision("REC-01", UNABLE)}, {"REC-01"})
+
+    assert "REC-01" not in merged

@@ -342,7 +342,7 @@ async def test_the_worker_reads_the_exact_stored_version_and_hands_the_bytes_on(
     assert vision_request.image.format == "png"
 
 
-async def test_the_vision_judge_gets_only_the_imagery_rules_and_the_text_judge_the_rest(
+async def test_the_vision_judge_sees_every_open_rule_and_the_text_judge_all_but_the_imagery_ones(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
     world: World,
@@ -356,12 +356,56 @@ async def test_the_vision_judge_gets_only_the_imagery_rules_and_the_text_judge_t
 
     [vision] = rig.image_judge.requests
     [reading] = rig.text_judge.requests
-    assert vision.rule_ids == ("REC-09",)
+    # Shown REC-09 alone the vision judge missed a drawn cure in a live repeat: it sees them all.
+    assert set(vision.rule_ids) == {*reading.rule_ids, "REC-09"}
     assert "REC-09" not in reading.rule_ids
     assert set(reading.rule_ids) >= {"REC-01", "REC-04", "REC-06"}
     assert reading.image is None
     assert reading.text == "\n".join(CLEAN)
     assert (await _read(client, auth, world, queued.run_id))["outcome"] == "PASS"
+
+
+# ---- two judges on the text rules: the stricter wins
+
+
+async def test_a_vision_fail_on_a_text_rule_the_text_judge_passed_fails_the_run(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    vision = RulesJudge(
+        "image-model", fail={"REC-01": {"findings": [{"box": [0.1, 0.1, 0.4, 0.4]}]}}
+    )
+    rig = _rig(image_judge=vision)
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["outcome"], _results(done)["REC-01"]) == ("FAIL", "FAIL")
+    finding = next(f for f in done["findings"] if f["rule_id"] == "REC-01")
+    assert finding["region_source"] == "model_estimate"
+
+
+async def test_a_text_rule_cannot_pass_on_the_vision_judge_alone_when_the_text_judge_failed(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig(text_judge=RulesJudge("text-model", raw="not json"))
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert done["outcome"] == "NEEDS_REVIEW"
+    assert _results(done)["REC-01"] == "UNABLE_TO_ASSESS"
+    # The imagery rule only the vision judge decides is still answered.
+    assert _results(done)["REC-09"] == "PASS"
 
 
 # ---- text findings get their boxes from OCR

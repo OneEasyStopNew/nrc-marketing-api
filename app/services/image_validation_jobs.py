@@ -9,8 +9,9 @@ policy bundle version, the asset's id, hash and S3 version, the OCR engine). Her
 3. gathers the policy context for that text and runs the same checks as a caption (phrases,
    exact wording, study facts, the text judge on the rules the code left open), then maps every
    finding's text span back to the words' boxes (region_source ocr);
-4. asks the vision judge about the imagery rules (the rules of VISION_GATES), whose findings
-   carry the model's box as an estimate (region_source model_estimate);
+4. asks the vision judge about every semantic rule the code left open (the imagery rules, which only
+   it judges, and the text rules, a second opinion on the picture), the stricter answer winning;
+   its findings carry the model's box as an estimate (region_source model_estimate);
 5. stores the run under the job's id with the job's move to SUCCEEDED, in one transaction.
 
 Nothing here lets an unknown mandatory check become PASS: a failed or skipped OCR, text judge or
@@ -43,7 +44,7 @@ from app.models.enums import (
     ValidationInputKind,
 )
 from app.schemas.policies import PolicyBundleRead
-from app.schemas.validations import CoverageGap, Finding
+from app.schemas.validations import CoverageGap, Finding, RuleResultValue
 from app.services import image_judging, judging, policies, rules, validation_jobs, validations
 from app.services.jobs import transition
 from app.services.media import MediaRejectedError, inspect_header
@@ -195,8 +196,12 @@ async def run(
     else:
         selected = await validations.graph_rules(db, job.tenant_id, stored.manifest, policy)
         open_rules = rules.rules_for_model(text, selected, target.facts)
-        vision_open = [rule for rule in open_rules if rule.gate in image_judging.VISION_GATES]
-        text_open = [rule for rule in open_rules if rule.gate not in image_judging.VISION_GATES]
+        # The vision judge sees every open rule: shown the imagery rule alone it missed a drawn cure
+        # in a live repeat. The text judge reads the OCR text for the rules about words.
+        vision_open = open_rules
+        text_open = [
+            rule for rule in open_rules if rule.gate not in image_judging.VISION_ONLY_GATES
+        ]
         reviewed = await _review(
             db,
             job,
@@ -306,7 +311,7 @@ async def _review(
 ) -> tuple[rules.ModelReview, Mapping[str, ImageRuleAnswer], validations.Judged] | float | None:
     # The text judge reads the OCR text; the vision judge looks at the image. Each answers only
     # its own rules, and a rule without a verified answer stays unassessed.
-    answers: dict[str, JudgeRuleAnswer] = {}
+    text_answers: dict[str, JudgeRuleAnswer] = {}
     failures: list[JudgeFailure | ModelCheckFailure] = []
     simulated = False
     judged = validations.Judged()
@@ -327,7 +332,7 @@ async def _review(
         if outcome is None or isinstance(outcome, float):
             return outcome
         review, _ = outcome
-        answers.update(review.answers)
+        text_answers.update(review.answers)
         simulated = simulated or review.is_simulated
         if review.failure is not None:
             failures.append(review.failure)
@@ -364,7 +369,9 @@ async def _review(
                 failures.append(judgement.failure or JudgeFailure.MALFORMED)
             else:
                 vision_answers = judgement.answers
-                answers.update(image_judging.as_review_answers(judgement.answers))
+    answers = image_judging.merge_answers(
+        text_answers, vision_answers, {rule.rule_id for rule in text_open}
+    )
     review = rules.ModelReview(
         answers=answers,
         failure=failures[0] if failures else None,
@@ -391,7 +398,10 @@ def _with_regions(
                 "image_region": region,
                 "region_source": RegionSource.OCR if region is not None else None,
             }
-        elif finding.rule_id in vision_answers:
+        elif (
+            finding.rule_id in vision_answers
+            and vision_answers[finding.rule_id].result is RuleResultValue.FAIL
+        ):
             region = image_judging.region_of(vision_answers[finding.rule_id])
             if region is not None:
                 update = {"image_region": region, "region_source": RegionSource.MODEL_ESTIMATE}
