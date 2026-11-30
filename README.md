@@ -160,8 +160,9 @@ uv run pytest            # uses the marketing_test database; each test is rolled
 
 - `contracts/openapi.json` is the spec. Regenerate it with `uv run python -m scripts.export_openapi`.
   A test fails if it is stale. Operation IDs are the handler names (for example `create_creative`).
-- `contracts/examples/` (`d1.json`, `d3.json`) holds sample responses for mocks. They are validated against the
-  schemas.
+- `contracts/examples/` (`d1.json`, `d3.json`, `nrc8.json` and others) holds sample responses for mocks. They are
+  validated against the schemas. Image validation (boxes, `region_source`, outcomes) is explained in
+  `contracts/examples/nrc8.md`.
 - Generate the TypeScript types with `npx openapi-typescript@7.4.4 contracts/openapi.json -o schema.d.ts`.
   CI checks that they compile.
 
