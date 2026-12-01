@@ -30,6 +30,10 @@ class Capability(StrEnum):
     POLICY_MANAGE = "policy:manage"
     PUBLICATION_MANAGE = "publication:manage"
     MEMBERSHIP_MANAGE = "membership:manage"
+    # Aggregate dashboards (NRC-45). Provider spend is a separate capability: cost is
+    # management information, not something every reader of quality figures should see.
+    ANALYTICS_READ = "analytics:read"
+    SPEND_READ = "spend:read"
 
 
 # Admin is not a super-role: it manages memberships but cannot approve, publish or edit rules.
@@ -44,11 +48,27 @@ ROLE_CAPABILITIES: Final[Mapping[Role, frozenset[Capability]]] = MappingProxyTyp
             }
         ),
         Role.REVIEWER: frozenset(
-            {Capability.CREATIVE_READ, Capability.VALIDATION_RUN, Capability.APPROVAL_DECIDE}
+            {
+                Capability.CREATIVE_READ,
+                Capability.VALIDATION_RUN,
+                Capability.APPROVAL_DECIDE,
+                Capability.ANALYTICS_READ,
+            }
         ),
-        Role.POLICY_ADMIN: frozenset({Capability.CREATIVE_READ, Capability.POLICY_MANAGE}),
-        Role.PUBLISHER: frozenset({Capability.CREATIVE_READ, Capability.PUBLICATION_MANAGE}),
-        Role.ADMIN: frozenset({Capability.CREATIVE_READ, Capability.MEMBERSHIP_MANAGE}),
+        Role.POLICY_ADMIN: frozenset(
+            {Capability.CREATIVE_READ, Capability.POLICY_MANAGE, Capability.ANALYTICS_READ}
+        ),
+        Role.PUBLISHER: frozenset(
+            {Capability.CREATIVE_READ, Capability.PUBLICATION_MANAGE, Capability.ANALYTICS_READ}
+        ),
+        Role.ADMIN: frozenset(
+            {
+                Capability.CREATIVE_READ,
+                Capability.MEMBERSHIP_MANAGE,
+                Capability.ANALYTICS_READ,
+                Capability.SPEND_READ,
+            }
+        ),
     }
 )
 

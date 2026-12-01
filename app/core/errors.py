@@ -136,6 +136,13 @@ class UploadNotAcceptedError(AppError):
     default_message = "This file cannot be uploaded."
 
 
+class UnknownTimeZoneError(AppError):
+    # An analytics time_zone that is not an IANA zone name the database knows. details.field
+    # names the query parameter.
+    code = "UNKNOWN_TIME_ZONE"
+    default_message = "time_zone must be an IANA time zone name, e.g. Asia/Kolkata or UTC."
+
+
 class UploadLimitError(AppError):
     # The tenant has UPLOAD_MAX_PENDING_PER_TENANT uploads in progress.
     code = "UPLOAD_LIMIT_REACHED"
