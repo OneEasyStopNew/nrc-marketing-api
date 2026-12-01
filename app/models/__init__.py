@@ -1,5 +1,6 @@
 # Database models. Importing this package registers every table on Base.metadata.
 
+from app.models.approvals import Approval, ApprovalInvalidation
 from app.models.assets import Asset
 from app.models.context_manifests import ContextManifestRecord
 from app.models.creatives import Creative, CreativeVersion
@@ -21,6 +22,8 @@ from app.models.uploads import MediaUpload
 from app.models.validations import ValidationRun
 
 __all__ = [
+    "Approval",
+    "ApprovalInvalidation",
     "Asset",
     "ContextManifestRecord",
     "Creative",
