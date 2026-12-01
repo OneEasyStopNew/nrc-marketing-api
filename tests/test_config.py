@@ -119,3 +119,33 @@ def test_malware_scan_simulator_is_allowed_in_development(app_env: str) -> None:
 def test_malware_scan_simulator_is_refused_outside_development(app_env: str) -> None:
     with pytest.raises(ValidationError, match="MALWARE_SCAN_MODE=simulator"):
         _settings(app_env=app_env, malware_scan_mode="simulator")
+
+
+def test_approvals_default_to_thirty_days_and_separation_on() -> None:
+    settings = _settings()
+
+    assert (settings.approval_validity_days, settings.approval_require_separation) == (30, True)
+
+
+@pytest.mark.parametrize("bad_value", [0, 366])
+def test_approval_validity_is_bounded(bad_value: int) -> None:
+    with pytest.raises(ValidationError, match="approval_validity_days"):
+        _settings(approval_validity_days=bad_value)
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("false", False), ("0", False), ("true", True)])
+def test_approval_separation_flag_is_parsed_strictly(raw: str, expected: bool) -> None:
+    settings = _settings(app_env="local", approval_require_separation=raw)
+
+    assert settings.approval_require_separation is expected
+
+
+def test_approval_separation_flag_rejects_other_words() -> None:
+    with pytest.raises(ValidationError, match="approval_require_separation"):
+        _settings(app_env="local", approval_require_separation="sometimes")
+
+
+@pytest.mark.parametrize("app_env", ["staging", "production"])
+def test_approval_separation_cannot_be_switched_off_outside_development(app_env: str) -> None:
+    with pytest.raises(ValidationError, match="APPROVAL_REQUIRE_SEPARATION=false"):
+        _settings(app_env=app_env, approval_require_separation=False)

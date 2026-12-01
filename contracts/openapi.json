@@ -2548,10 +2548,449 @@
           }
         }
       }
+    },
+    "/v1/marketing/creatives/{creative_id}/approval-manifest": {
+      "get": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "What a reviewer approves, and what blocks it",
+        "description": "The canonical manifest of one creative version (default: the current one): content, placement, image, study snapshot, active policy, latest validation runs and media authorizations, with its SHA-256. Show the manifest and send manifest_sha256 and latest_sequence back in POST /approvals. approvable is false while any blocker remains; every adjudications_required item must be answered with a reason to approve.",
+        "operationId": "get_approval_manifest",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to the current one.",
+              "title": "Version"
+            },
+            "description": "Defaults to the current one."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalManifestRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/approvals": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Approve, reject or request changes on the exact version shown",
+        "description": "Reviewers only. The server rebuilds the manifest under a lock on the creative and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, details.current_sequence) or, for APPROVE, that has blockers or does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). Authors of the content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on the same manifest again, or the same Idempotency-Key, returns the recorded decision with Idempotent-Replayed: true.",
+        "operationId": "create_approval",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a reviewer, or approving own content.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Creative or version not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "APPROVAL_MANIFEST_MISMATCH, DECISION_CONFLICT, APPROVAL_NOT_ALLOWED or IDEMPOTENCY_KEY_REUSED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/creatives/{creative_id}/approvals": {
+      "get": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Decision history and the effective approval state",
+        "description": "Newest first. Each decision keeps its manifest, approver, reason and adjudications; an approval also says whether it is still fresh, why not (stale_reasons) and the recorded evidence (invalidations). effective is the state the creative is in now and the next permissible action.",
+        "operationId": "list_approvals",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "Adjudication": {
+        "properties": {
+          "validation_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Validation Run Id"
+          },
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          },
+          "rule_id": {
+            "type": "string",
+            "title": "Rule Id"
+          },
+          "rule_version": {
+            "type": "integer",
+            "title": "Rule Version"
+          },
+          "result": {
+            "$ref": "#/components/schemas/RuleResultValue"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "validation_run_id",
+          "input_kind",
+          "rule_id",
+          "rule_version",
+          "result",
+          "reason",
+          "evidence"
+        ],
+        "title": "Adjudication"
+      },
+      "AdjudicationCreate": {
+        "properties": {
+          "validation_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Validation Run Id"
+          },
+          "rule_id": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9-]{1,39}$",
+            "title": "Rule Id"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reason",
+            "description": "Why the reviewer accepts it; at least 20 characters."
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence",
+            "description": "Reference to what the reviewer checked (document, page)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "validation_run_id",
+          "rule_id",
+          "reason"
+        ],
+        "title": "AdjudicationCreate"
+      },
       "Applicability": {
         "type": "string",
         "enum": [
@@ -2560,6 +2999,473 @@
           "unresolved"
         ],
         "title": "Applicability"
+      },
+      "ApprovalBlocker": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/BlockerCode"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "input_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValidationInputKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "validation_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Run Id"
+          },
+          "rule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ApprovalBlocker"
+      },
+      "ApprovalCreate": {
+        "properties": {
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Creative Version"
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Manifest Sha256"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/ApprovalDecision"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Required for REJECT and REQUEST_CHANGES (at least 10 characters)."
+          },
+          "adjudications": {
+            "items": {
+              "$ref": "#/components/schemas/AdjudicationCreate"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Adjudications",
+            "description": "APPROVE only: one per adjudications_required item."
+          },
+          "expected_sequence": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Sequence",
+            "description": "latest_sequence from the manifest the reviewer looked at."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "creative_id",
+          "creative_version",
+          "manifest_sha256",
+          "decision",
+          "expected_sequence"
+        ],
+        "title": "ApprovalCreate"
+      },
+      "ApprovalDecision": {
+        "type": "string",
+        "enum": [
+          "APPROVE",
+          "REJECT",
+          "REQUEST_CHANGES"
+        ],
+        "title": "ApprovalDecision"
+      },
+      "ApprovalHistory": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalRead"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Newest first."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass as cursor for the next (older) page."
+          },
+          "effective": {
+            "$ref": "#/components/schemas/EffectiveApproval"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "effective"
+        ],
+        "title": "ApprovalHistory"
+      },
+      "ApprovalInvalidationRead": {
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/StaleReason"
+          },
+          "source": {
+            "$ref": "#/components/schemas/InvalidationSource"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Details"
+          },
+          "detected_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Detected At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason",
+          "source",
+          "details",
+          "detected_at"
+        ],
+        "title": "ApprovalInvalidationRead"
+      },
+      "ApprovalManifest": {
+        "properties": {
+          "manifest_schema": {
+            "type": "string",
+            "const": "approval-manifest-v1",
+            "title": "Manifest Schema",
+            "default": "approval-manifest-v1"
+          },
+          "creative": {
+            "$ref": "#/components/schemas/ManifestCreative"
+          },
+          "content": {
+            "$ref": "#/components/schemas/ManifestContent"
+          },
+          "placement": {
+            "$ref": "#/components/schemas/ManifestPlacement"
+          },
+          "asset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManifestAsset"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version's image; null when none yet."
+          },
+          "study": {
+            "$ref": "#/components/schemas/ManifestStudy"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManifestPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The active policy; null when none."
+          },
+          "validation_runs": {
+            "items": {
+              "$ref": "#/components/schemas/ManifestValidationRun"
+            },
+            "type": "array",
+            "title": "Validation Runs",
+            "description": "Latest stored run per required input kind (brief, caption text, image)."
+          },
+          "media_authorizations": {
+            "items": {
+              "$ref": "#/components/schemas/ManifestMediaAuthorization"
+            },
+            "type": "array",
+            "title": "Media Authorizations",
+            "description": "Usage authorizations of uploaded media in the version. Empty in v1: an uploaded image cannot be attached to a creative version yet."
+          }
+        },
+        "type": "object",
+        "required": [
+          "creative",
+          "content",
+          "placement",
+          "asset",
+          "study",
+          "policy",
+          "validation_runs",
+          "media_authorizations"
+        ],
+        "title": "ApprovalManifest",
+        "description": "What a reviewer approves. Its SHA-256 over canonical JSON is the approval's binding."
+      },
+      "ApprovalManifestRead": {
+        "properties": {
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/ApprovalManifest"
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "title": "Manifest Sha256",
+            "description": "Send this back in POST /approvals."
+          },
+          "approvable": {
+            "type": "boolean",
+            "title": "Approvable",
+            "description": "No blockers. Every adjudications_required item must still be answered."
+          },
+          "blockers": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalBlocker"
+            },
+            "type": "array",
+            "title": "Blockers"
+          },
+          "adjudications_required": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredAdjudication"
+            },
+            "type": "array",
+            "title": "Adjudications Required"
+          },
+          "latest_sequence": {
+            "type": "integer",
+            "title": "Latest Sequence",
+            "description": "Sequence of the latest decision on the creative (0: none). Send it as expected_sequence."
+          }
+        },
+        "type": "object",
+        "required": [
+          "creative_id",
+          "creative_version",
+          "manifest",
+          "manifest_sha256",
+          "approvable",
+          "blockers",
+          "adjudications_required",
+          "latest_sequence"
+        ],
+        "title": "ApprovalManifestRead"
+      },
+      "ApprovalRead": {
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Approval Id"
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "sequence": {
+            "type": "integer",
+            "title": "Sequence"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/ApprovalDecision"
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "title": "Manifest Sha256"
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/ApprovalManifest"
+          },
+          "approver_sub": {
+            "type": "string",
+            "title": "Approver Sub"
+          },
+          "approver_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approver Name",
+            "description": "Display name in this tenant, when set."
+          },
+          "approver_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Approver Roles"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "adjudications": {
+            "items": {
+              "$ref": "#/components/schemas/Adjudication"
+            },
+            "type": "array",
+            "title": "Adjudications"
+          },
+          "permission_policy": {
+            "$ref": "#/components/schemas/PermissionPolicy"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "APPROVE only."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "fresh": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fresh",
+            "description": "APPROVE only: true while it still covers the creative as it is now."
+          },
+          "stale_reasons": {
+            "items": {
+              "$ref": "#/components/schemas/StaleReason"
+            },
+            "type": "array",
+            "title": "Stale Reasons",
+            "description": "Recorded invalidations plus what is stale right now."
+          },
+          "invalidations": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalInvalidationRead"
+            },
+            "type": "array",
+            "title": "Invalidations",
+            "description": "Recorded evidence of why it went stale, oldest first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "approval_id",
+          "creative_id",
+          "creative_version",
+          "sequence",
+          "decision",
+          "manifest_sha256",
+          "manifest",
+          "approver_sub",
+          "approver_name",
+          "approver_roles",
+          "reason",
+          "adjudications",
+          "permission_policy",
+          "expires_at",
+          "created_at",
+          "fresh",
+          "stale_reasons",
+          "invalidations"
+        ],
+        "title": "ApprovalRead"
+      },
+      "ApprovalState": {
+        "type": "string",
+        "enum": [
+          "NOT_REVIEWED",
+          "APPROVED",
+          "STALE",
+          "REJECTED",
+          "CHANGES_REQUESTED"
+        ],
+        "title": "ApprovalState"
       },
       "AssetOrigin": {
         "type": "string",
@@ -2729,6 +3635,26 @@
         ],
         "title": "AuthorizationStatus",
         "description": "Whether media authorization is on record. None of these means it was verified."
+      },
+      "BlockerCode": {
+        "type": "string",
+        "enum": [
+          "NOT_CURRENT_VERSION",
+          "STUDY_CLOSED",
+          "STUDY_CHANGED",
+          "NO_ACTIVE_POLICY",
+          "VALIDATION_MISSING",
+          "VALIDATION_STALE",
+          "VALIDATION_FAILED",
+          "RULE_UNABLE_TO_ASSESS",
+          "VALIDATION_UNRESOLVED",
+          "IMAGE_MISSING",
+          "IMAGE_NOT_VALIDATED",
+          "MEDIA_AUTHORIZATION_MISSING",
+          "MEDIA_AUTHORIZATION_EXPIRED",
+          "MEDIA_CHANNEL_NOT_PERMITTED"
+        ],
+        "title": "BlockerCode"
       },
       "BundleLifecycleState": {
         "type": "string",
@@ -3499,6 +4425,77 @@
         ],
         "title": "CreativeVersionRead"
       },
+      "EffectiveApproval": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/ApprovalState"
+          },
+          "approval_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Id",
+            "description": "The latest decision; null when none."
+          },
+          "decision_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Version",
+            "description": "Creative version of the latest decision."
+          },
+          "current_version": {
+            "type": "integer",
+            "title": "Current Version"
+          },
+          "fresh": {
+            "type": "boolean",
+            "title": "Fresh",
+            "description": "True only for a fresh approval of the current version."
+          },
+          "stale_reasons": {
+            "items": {
+              "$ref": "#/components/schemas/StaleReason"
+            },
+            "type": "array",
+            "title": "Stale Reasons"
+          },
+          "next_action": {
+            "$ref": "#/components/schemas/NextAction"
+          },
+          "blockers": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalBlocker"
+            },
+            "type": "array",
+            "title": "Blockers",
+            "description": "What blocks the current version."
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "approval_id",
+          "decision_version",
+          "current_version",
+          "fresh",
+          "stale_reasons",
+          "next_action",
+          "blockers"
+        ],
+        "title": "EffectiveApproval"
+      },
       "EligibilityReason": {
         "type": "string",
         "enum": [
@@ -3867,6 +4864,16 @@
         "title": "ImageRegion",
         "description": "Fractions (0..1) of the stored image's original width and height, top-left origin."
       },
+      "InvalidationSource": {
+        "type": "string",
+        "enum": [
+          "edit",
+          "decision",
+          "reconcile",
+          "dispatch"
+        ],
+        "title": "InvalidationSource"
+      },
       "JobAccepted": {
         "properties": {
           "job_id": {
@@ -4030,6 +5037,329 @@
           "en"
         ],
         "title": "Language"
+      },
+      "ManifestAsset": {
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id"
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          },
+          "s3_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S3 Version Id"
+          },
+          "mime_type": {
+            "type": "string",
+            "title": "Mime Type"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "width_px": {
+            "type": "integer",
+            "title": "Width Px"
+          },
+          "height_px": {
+            "type": "integer",
+            "title": "Height Px"
+          }
+        },
+        "type": "object",
+        "required": [
+          "asset_id",
+          "checksum_sha256",
+          "s3_version_id",
+          "mime_type",
+          "size_bytes",
+          "width_px",
+          "height_px"
+        ],
+        "title": "ManifestAsset"
+      },
+      "ManifestContent": {
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language"
+          },
+          "script": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Script",
+            "description": "No scripts yet (video formats); always null in v1."
+          }
+        },
+        "type": "object",
+        "required": [
+          "prompt",
+          "caption",
+          "language",
+          "script"
+        ],
+        "title": "ManifestContent"
+      },
+      "ManifestCreative": {
+        "properties": {
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "authors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Authors",
+            "description": "Everyone who wrote a version up to this one or generated its image."
+          }
+        },
+        "type": "object",
+        "required": [
+          "creative_id",
+          "version",
+          "authors"
+        ],
+        "title": "ManifestCreative"
+      },
+      "ManifestMediaAuthorization": {
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Upload Id"
+          },
+          "identifiable_person": {
+            "$ref": "#/components/schemas/IdentifiablePerson"
+          },
+          "usage_authorization_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Authorization Ref"
+          },
+          "permitted_channels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permitted Channels"
+          },
+          "authorization_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authorization Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "upload_id",
+          "identifiable_person",
+          "usage_authorization_ref",
+          "permitted_channels",
+          "authorization_expires_at"
+        ],
+        "title": "ManifestMediaAuthorization"
+      },
+      "ManifestPlacement": {
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          },
+          "post_format": {
+            "$ref": "#/components/schemas/PostFormat"
+          },
+          "channel_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Account",
+            "description": "Not modelled yet (NRC-13); null in v1."
+          },
+          "audience": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience",
+            "description": "Not modelled yet (NRC-2); null in v1."
+          },
+          "site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site",
+            "description": "Not modelled yet (NRC-2); null in v1."
+          },
+          "destination_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Url",
+            "description": "Not modelled yet (NRC-2); null in v1."
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel",
+          "post_format",
+          "channel_account",
+          "audience",
+          "site",
+          "destination_url"
+        ],
+        "title": "ManifestPlacement"
+      },
+      "ManifestPolicy": {
+        "properties": {
+          "policy_bundle_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Policy Bundle Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "policy_bundle_id",
+          "version"
+        ],
+        "title": "ManifestPolicy"
+      },
+      "ManifestStudy": {
+        "properties": {
+          "study_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Study Id"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Snapshot Id"
+          },
+          "snapshot_version": {
+            "type": "integer",
+            "title": "Snapshot Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "study_id",
+          "snapshot_id",
+          "snapshot_version"
+        ],
+        "title": "ManifestStudy"
+      },
+      "ManifestValidationRun": {
+        "properties": {
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          },
+          "validation_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Validation Run Id"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "input_hash": {
+            "type": "string",
+            "title": "Input Hash"
+          },
+          "policy_bundle_version": {
+            "type": "integer",
+            "title": "Policy Bundle Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "input_kind",
+          "validation_run_id",
+          "outcome",
+          "input_hash",
+          "policy_bundle_version"
+        ],
+        "title": "ManifestValidationRun"
       },
       "MeRead": {
         "properties": {
@@ -4392,6 +5722,16 @@
         ],
         "title": "MissingContextRead"
       },
+      "NextAction": {
+        "type": "string",
+        "enum": [
+          "DISPATCH",
+          "REVIEW",
+          "RESOLVE_BLOCKERS",
+          "REVISE"
+        ],
+        "title": "NextAction"
+      },
       "Outcome": {
         "type": "string",
         "enum": [
@@ -4401,6 +5741,45 @@
         ],
         "title": "Outcome",
         "description": "Overall result. PASS is not approval and does not make content ready to publish."
+      },
+      "PermissionPolicy": {
+        "properties": {
+          "policy": {
+            "type": "string",
+            "const": "approval-permissions-v1",
+            "title": "Policy",
+            "default": "approval-permissions-v1"
+          },
+          "capability": {
+            "type": "string",
+            "title": "Capability"
+          },
+          "approver_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Approver Roles"
+          },
+          "separation_required": {
+            "type": "boolean",
+            "title": "Separation Required",
+            "description": "Authors of the content may not approve it."
+          },
+          "validity_days": {
+            "type": "integer",
+            "title": "Validity Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "capability",
+          "approver_roles",
+          "separation_required",
+          "validity_days"
+        ],
+        "title": "PermissionPolicy",
+        "description": "The permission rules applied to a decision, stored with it."
       },
       "PolicyBundleRead": {
         "properties": {
@@ -4664,6 +6043,44 @@
           "closed"
         ],
         "title": "RecruitmentStatus"
+      },
+      "RequiredAdjudication": {
+        "properties": {
+          "validation_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Validation Run Id"
+          },
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          },
+          "rule_id": {
+            "type": "string",
+            "title": "Rule Id"
+          },
+          "rule_version": {
+            "type": "integer",
+            "title": "Rule Version"
+          },
+          "mandatory": {
+            "type": "boolean",
+            "title": "Mandatory"
+          },
+          "result": {
+            "$ref": "#/components/schemas/RuleResultValue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "validation_run_id",
+          "input_kind",
+          "rule_id",
+          "rule_version",
+          "mandatory",
+          "result"
+        ],
+        "title": "RequiredAdjudication",
+        "description": "A rule result a reviewer must explicitly accept, with a reason, to approve."
       },
       "RetrievalMode": {
         "type": "string",
@@ -4972,6 +6389,22 @@
           "clause"
         ],
         "title": "SourceReference"
+      },
+      "StaleReason": {
+        "type": "string",
+        "enum": [
+          "CONTENT_CHANGED",
+          "ASSET_CHANGED",
+          "VALIDATION_CHANGED",
+          "POLICY_CHANGED",
+          "STUDY_CHANGED",
+          "STUDY_CLOSED",
+          "MEDIA_AUTHORIZATION_EXPIRED",
+          "EXPIRED",
+          "SUPERSEDED"
+        ],
+        "title": "StaleReason",
+        "description": "Why an approval no longer covers what would be published. Once one of these is recorded\nfor an approval, the approval stays stale."
       },
       "StudyFacts": {
         "properties": {

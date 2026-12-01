@@ -1,0 +1,655 @@
+"""Human approval decisions (NRC-12): record them, show the history, reconcile and guard dispatch.
+
+A decision is bound to one creative version through the manifest's SHA-256. The server rebuilds
+the manifest under a row lock on the creative (FOR UPDATE) and a shared lock on its study
+(app.services.study_locks), so an edit or a study closure either happens before the decision
+(the decision then sees it and is refused) or waits until it is committed (and then invalidates
+it). Approvals are never updated: staleness is computed when read and recorded as
+approval_invalidations by the edit, the next decision, the reconcile and the dispatch guard.
+"""
+
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
+from typing import Final
+from uuid import UUID, uuid4
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.access import Capability, TenantContext
+from app.core.errors import (
+    ApprovalManifestMismatchError,
+    ApprovalNotAllowedError,
+    ApprovalNotFreshError,
+    DecisionConflictError,
+    NotFoundError,
+    SelfApprovalError,
+)
+from app.models import Approval, ApprovalInvalidation, Creative
+from app.models.enums import ApprovalDecision, InvalidationSource, StaleReason
+from app.schemas.approvals import (
+    MANIFEST_SCHEMA,
+    Adjudication,
+    AdjudicationCreate,
+    ApprovalBlocker,
+    ApprovalCreate,
+    ApprovalHistory,
+    ApprovalInvalidationRead,
+    ApprovalManifest,
+    ApprovalManifestRead,
+    ApprovalRead,
+    ApprovalState,
+    BlockerCode,
+    EffectiveApproval,
+    NextAction,
+    PermissionPolicy,
+    RequiredAdjudication,
+)
+from app.services import idempotency, tenancy
+from app.services.approval_gate import (
+    Evaluation,
+    StateLoader,
+    VersionState,
+    evaluate,
+    manifest_sha256,
+    stale_findings,
+)
+from app.services.approval_invalidations import StaleFinding, record
+from app.services.creatives import visible_to
+from app.services.study_locks import share_study_lock
+
+DECIDE_ROUTE: Final = "POST /approvals"
+RECONCILE_BATCH: Final = 200
+_REASON_ORDER: Final = tuple(StaleReason)
+_STATE_BY_DECISION: Final[Mapping[ApprovalDecision, ApprovalState]] = MappingProxyType(
+    {
+        ApprovalDecision.REJECT: ApprovalState.REJECTED,
+        ApprovalDecision.REQUEST_CHANGES: ApprovalState.CHANGES_REQUESTED,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ApprovalRules:
+    # From settings (APPROVAL_VALIDITY_DAYS, APPROVAL_REQUIRE_SEPARATION).
+    validity_days: int
+    require_separation: bool
+
+
+@dataclass(frozen=True, slots=True)
+class DispatchClearance:
+    # What the dispatch may publish: exactly the approved version and image.
+    approval_id: UUID
+    creative_id: UUID
+    creative_version: int
+    manifest_sha256: str
+    asset_id: UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Creative:
+    current_version: int
+    study_id: UUID
+
+
+async def get_manifest(
+    db: AsyncSession, ctx: TenantContext, creative_id: UUID, version: int | None, now: datetime
+) -> ApprovalManifestRead:
+    """The manifest a reviewer approves, its hash, and what blocks approving it.
+
+    Raises:
+        NotFoundError: no such creative or version visible to the caller.
+    """
+    creative = await _visible_creative(db, ctx, creative_id)
+    state = await _version_state(
+        StateLoader(db, ctx.tenant_id),
+        creative_id,
+        creative.current_version if version is None else version,
+    )
+    evaluation = evaluate(state, now)
+    latest = await _latest_decision(db, ctx.tenant_id, creative_id)
+    return ApprovalManifestRead(
+        creative_id=creative_id,
+        creative_version=state.manifest.creative.version,
+        manifest=state.manifest,
+        manifest_sha256=manifest_sha256(state.manifest),
+        approvable=not evaluation.blockers,
+        blockers=evaluation.blockers,
+        adjudications_required=evaluation.adjudications_required,
+        latest_sequence=0 if latest is None else latest.sequence,
+    )
+
+
+async def decide(
+    db: AsyncSession,
+    ctx: TenantContext,
+    body: ApprovalCreate,
+    idempotency_key: str,
+    rules: ApprovalRules,
+    now: datetime,
+) -> tuple[ApprovalRead, bool]:
+    """Record a decision on the exact version the reviewer saw. Returns it and whether it was
+    already recorded (same Idempotency-Key, or the same decision by the same approver).
+
+    Raises:
+        NotFoundError: no such creative or version visible to the caller.
+        SelfApprovalError: the approver wrote or generated the content (separation is on).
+        ApprovalManifestMismatchError: the manifest changed since the reviewer loaded it.
+        DecisionConflictError: another decision was recorded since (expected_sequence).
+        ApprovalNotAllowedError: blockers, or missing or invalid adjudications.
+        IdempotencyKeyReusedError: the key was used before with a different body.
+    """
+    fingerprint = idempotency.request_hash(ctx.principal.sub, body)
+    existing_id = await idempotency.claim(
+        db, ctx.tenant_id, DECIDE_ROUTE, idempotency_key, fingerprint
+    )
+    if existing_id is not None:
+        return await get_approval(db, ctx, existing_id, now), True
+
+    creative = await _lock_creative(db, ctx, body.creative_id)
+    await share_study_lock(db, creative.study_id)
+    state = await _version_state(
+        StateLoader(db, ctx.tenant_id), body.creative_id, body.creative_version
+    )
+    approving = body.decision is ApprovalDecision.APPROVE
+    if (
+        approving
+        and rules.require_separation
+        and ctx.principal.sub in state.manifest.creative.authors
+    ):
+        raise SelfApprovalError()
+    sha = manifest_sha256(state.manifest)
+    if sha != body.manifest_sha256:
+        raise ApprovalManifestMismatchError(
+            details={"manifest_sha256": sha, "current_version": state.current_version}
+        )
+    evaluation = evaluate(state, now)
+    latest = await _latest_decision(db, ctx.tenant_id, body.creative_id)
+    if latest is not None and await _repeats(db, latest, body, ctx, sha, evaluation, now):
+        await idempotency.complete(db, ctx.tenant_id, DECIDE_ROUTE, idempotency_key, latest.id)
+        await db.commit()
+        return await get_approval(db, ctx, latest.id, now), True
+    latest_sequence = 0 if latest is None else latest.sequence
+    if body.expected_sequence != latest_sequence:
+        raise DecisionConflictError(details={"current_sequence": latest_sequence})
+    if approving:
+        adjudications = _accepted_adjudications(evaluation, body.adjudications)
+    else:
+        adjudications = []
+        not_current = [
+            blocker
+            for blocker in evaluation.blockers
+            if blocker.code is BlockerCode.NOT_CURRENT_VERSION
+        ]
+        if not_current:
+            raise ApprovalNotAllowedError(
+                "Only the current version can be decided on.",
+                details=_refusal(not_current, [], []),
+            )
+
+    approval = Approval(
+        id=uuid4(),
+        tenant_id=ctx.tenant_id,
+        creative_id=body.creative_id,
+        creative_version=body.creative_version,
+        sequence=latest_sequence + 1,
+        decision=body.decision,
+        manifest=state.manifest.model_dump(mode="json"),
+        manifest_schema=MANIFEST_SCHEMA,
+        manifest_sha256=sha,
+        approver_sub=ctx.principal.sub,
+        approver_roles=sorted(role.value for role in ctx.roles),
+        reason=body.reason,
+        adjudications=[item.model_dump(mode="json") for item in adjudications],
+        permission_policy=PermissionPolicy(
+            capability=Capability.APPROVAL_DECIDE.value,
+            approver_roles=sorted(role.value for role in ctx.roles),
+            separation_required=rules.require_separation,
+            validity_days=rules.validity_days,
+        ).model_dump(mode="json"),
+        expires_at=now + timedelta(days=rules.validity_days) if approving else None,
+    )
+    db.add(approval)
+    await db.flush()
+    if latest is not None and latest.decision is ApprovalDecision.APPROVE:
+        superseded = StaleFinding(
+            StaleReason.SUPERSEDED,
+            {"by_approval_id": str(approval.id), "by_sequence": approval.sequence},
+        )
+        await record(db, ctx.tenant_id, latest.id, [superseded], InvalidationSource.DECISION)
+    await idempotency.complete(db, ctx.tenant_id, DECIDE_ROUTE, idempotency_key, approval.id)
+    await db.commit()
+    return await get_approval(db, ctx, approval.id, now), False
+
+
+async def get_approval(
+    db: AsyncSession, ctx: TenantContext, approval_id: UUID, now: datetime
+) -> ApprovalRead:
+    """One decision with its freshness now.
+
+    Raises:
+        NotFoundError: no such decision visible to the caller.
+    """
+    approval = await db.scalar(
+        select(Approval)
+        .join(
+            Creative,
+            (Creative.tenant_id == Approval.tenant_id) & (Creative.id == Approval.creative_id),
+        )
+        .where(*visible_to(ctx), Approval.id == approval_id)
+    )
+    if approval is None:
+        raise NotFoundError("Approval not found.")
+    creative = await _visible_creative(db, ctx, approval.creative_id)
+    current = await _version_state(
+        StateLoader(db, ctx.tenant_id), approval.creative_id, creative.current_version
+    )
+    latest = await _latest_decision(db, ctx.tenant_id, approval.creative_id)
+    latest_sequence = 0 if latest is None else latest.sequence
+    [read] = await _reads(db, ctx, [approval], current, latest_sequence, now)
+    return read
+
+
+async def list_approvals(
+    db: AsyncSession,
+    ctx: TenantContext,
+    creative_id: UUID,
+    *,
+    before: int | None,
+    limit: int,
+    now: datetime,
+) -> ApprovalHistory:
+    """Decision history, newest first, with the creative's effective approval state.
+
+    Raises:
+        NotFoundError: no such creative visible to the caller.
+    """
+    creative = await _visible_creative(db, ctx, creative_id)
+    current = await _version_state(
+        StateLoader(db, ctx.tenant_id), creative_id, creative.current_version
+    )
+    query = (
+        select(Approval)
+        .where(Approval.tenant_id == ctx.tenant_id, Approval.creative_id == creative_id)
+        .order_by(Approval.sequence.desc())
+        .limit(limit + 1)
+    )
+    if before is not None:
+        query = query.where(Approval.sequence < before)
+    rows = list(await db.scalars(query))
+    page = rows[:limit]
+    latest = await _latest_decision(db, ctx.tenant_id, creative_id)
+    latest_sequence = 0 if latest is None else latest.sequence
+    shown = list(page)
+    if latest is not None and all(item.id != latest.id for item in page):
+        shown.append(latest)
+    reads = await _reads(db, ctx, shown, current, latest_sequence, now)
+    latest_read = next((read for read in reads if read.sequence == latest_sequence), None)
+    return ApprovalHistory(
+        items=reads[: len(page)],
+        next_cursor=page[-1].sequence if len(rows) > limit else None,
+        effective=_effective(latest_read, current, evaluate(current, now)),
+    )
+
+
+async def assert_dispatch_allowed(
+    db: AsyncSession, tenant_id: UUID, approval_id: UUID, *, now: datetime | None = None
+) -> DispatchClearance:
+    """The fresh gate check final dispatch (NRC-14) runs, first thing in its transaction.
+
+    Locks the creative row (FOR UPDATE) and shares the study lock, so no edit or study closure
+    can commit until the caller's transaction ends: the caller records the dispatch in the same
+    transaction and commits. The session must be bound to the tenant and its role needs UPDATE
+    on creatives (marketing_app has it; NRC-14 must grant the worker the same if it dispatches
+    from there).
+
+    On refusal it records the invalidations it found (source dispatch) and commits them, since
+    the transaction has nothing else to keep, then raises.
+
+    Raises:
+        NotFoundError: no such approval in the tenant.
+        ApprovalNotFreshError: not an approval, or stale (details.stale_reasons).
+    """
+    now = datetime.now(tz=UTC) if now is None else now
+    approval = await db.scalar(
+        select(Approval).where(Approval.tenant_id == tenant_id, Approval.id == approval_id)
+    )
+    if approval is None:
+        raise NotFoundError("Approval not found.")
+    creative = await _locked_row(db, tenant_id, approval.creative_id)
+    await share_study_lock(db, creative.study_id)
+    details: dict[str, object] = {
+        "approval_id": str(approval.id),
+        "decision": approval.decision.value,
+        "stale_reasons": [],
+    }
+    if approval.decision is not ApprovalDecision.APPROVE:
+        raise ApprovalNotFreshError("This decision is not an approval.", details=details)
+    current = await _version_state(
+        StateLoader(db, tenant_id), approval.creative_id, creative.current_version
+    )
+    latest = await _latest_decision(db, tenant_id, approval.creative_id)
+    findings = _findings(approval, current, 0 if latest is None else latest.sequence, now)
+    recorded = (await _invalidations(db, tenant_id, [approval.id])).get(approval.id, [])
+    reasons = _ordered({f.reason for f in findings} | {item.reason for item in recorded})
+    if reasons:
+        await record(db, tenant_id, approval.id, findings, InvalidationSource.DISPATCH)
+        await db.commit()
+        raise ApprovalNotFreshError(details={**details, "stale_reasons": reasons})
+    manifest = ApprovalManifest.model_validate(approval.manifest)
+    return DispatchClearance(
+        approval_id=approval.id,
+        creative_id=approval.creative_id,
+        creative_version=approval.creative_version,
+        manifest_sha256=approval.manifest_sha256,
+        asset_id=None if manifest.asset is None else manifest.asset.asset_id,
+    )
+
+
+async def reconcile_approvals(
+    db: AsyncSession, tenant_id: UUID, *, now: datetime | None = None
+) -> int:
+    """Record invalidations for every approval that went stale without an edit noticing (policy,
+    study, image, validation, media authorization, expiry). Idempotent; the caller commits.
+
+    Only approvals without any recorded invalidation are checked: once stale, always stale.
+    Returns the number of invalidations recorded.
+    """
+    now = datetime.now(tz=UTC) if now is None else now
+    loader = StateLoader(db, tenant_id)
+    recorded = 0
+    after: UUID | None = None
+    while True:
+        query = (
+            select(Approval)
+            .where(
+                Approval.tenant_id == tenant_id,
+                Approval.decision == ApprovalDecision.APPROVE,
+                ~select(ApprovalInvalidation.id)
+                .where(
+                    ApprovalInvalidation.tenant_id == Approval.tenant_id,
+                    ApprovalInvalidation.approval_id == Approval.id,
+                )
+                .exists(),
+            )
+            .order_by(Approval.id)
+            .limit(RECONCILE_BATCH)
+        )
+        if after is not None:
+            query = query.where(Approval.id > after)
+        batch = list(await db.scalars(query))
+        if not batch:
+            return recorded
+        recorded += await _reconcile_batch(db, loader, tenant_id, batch, now)
+        after = batch[-1].id
+
+
+async def _reconcile_batch(
+    db: AsyncSession,
+    loader: StateLoader,
+    tenant_id: UUID,
+    batch: Sequence[Approval],
+    now: datetime,
+) -> int:
+    creative_ids = {approval.creative_id for approval in batch}
+    heads = await db.execute(
+        select(Creative.id, Creative.current_version).where(
+            Creative.tenant_id == tenant_id, Creative.id.in_(creative_ids)
+        )
+    )
+    current_versions = {creative_id: version for creative_id, version in heads}
+    latest = await db.execute(
+        select(Approval.creative_id, func.max(Approval.sequence))
+        .where(Approval.tenant_id == tenant_id, Approval.creative_id.in_(creative_ids))
+        .group_by(Approval.creative_id)
+    )
+    latest_sequences = {creative_id: sequence for creative_id, sequence in latest}
+    states: dict[UUID, VersionState] = {}
+    recorded = 0
+    for approval in batch:
+        creative_id = approval.creative_id
+        if creative_id not in states:
+            states[creative_id] = await _version_state(
+                loader, creative_id, current_versions[creative_id]
+            )
+        findings = _findings(approval, states[creative_id], latest_sequences[creative_id], now)
+        recorded += await record(db, tenant_id, approval.id, findings, InvalidationSource.RECONCILE)
+    return recorded
+
+
+def _findings(
+    approval: Approval, current: VersionState, latest_sequence: int, now: datetime
+) -> list[StaleFinding]:
+    manifest = ApprovalManifest.model_validate(approval.manifest)
+    findings = stale_findings(manifest, approval.expires_at, current, now)
+    if approval.sequence != latest_sequence:
+        findings.append(StaleFinding(StaleReason.SUPERSEDED, {"by_sequence": latest_sequence}))
+    return findings
+
+
+async def _repeats(
+    db: AsyncSession,
+    latest: Approval,
+    body: ApprovalCreate,
+    ctx: TenantContext,
+    sha: str,
+    evaluation: Evaluation,
+    now: datetime,
+) -> bool:
+    # The same approver sending the same decision on the same manifest again records nothing
+    # new. An approval only counts while it would still be given (not expired or invalidated).
+    if (
+        latest.approver_sub != ctx.principal.sub
+        or latest.decision is not body.decision
+        or latest.manifest_sha256 != sha
+    ):
+        return False
+    if latest.decision is not ApprovalDecision.APPROVE:
+        return True
+    if evaluation.blockers or latest.expires_at is None or latest.expires_at <= now:
+        return False
+    return not (await _invalidations(db, latest.tenant_id, [latest.id])).get(latest.id)
+
+
+def _accepted_adjudications(
+    evaluation: Evaluation, given: Sequence[AdjudicationCreate]
+) -> list[Adjudication]:
+    """The approver's adjudications, if they answer exactly what the gate requires.
+
+    Raises:
+        ApprovalNotAllowedError: blockers, an item left unanswered, or an adjudication of a
+            rule result that is not adjudicable (a PASS, a mandatory FAIL or UNABLE_TO_ASSESS).
+    """
+    required: dict[tuple[UUID, str], RequiredAdjudication] = {
+        (item.validation_run_id, item.rule_id): item for item in evaluation.adjudications_required
+    }
+    answered = {(item.validation_run_id, item.rule_id): item for item in given}
+    invalid = [
+        {"validation_run_id": str(run_id), "rule_id": rule_id}
+        for run_id, rule_id in answered
+        if (run_id, rule_id) not in required
+    ]
+    missing = [item for key, item in required.items() if key not in answered]
+    if evaluation.blockers or invalid or missing:
+        raise ApprovalNotAllowedError(
+            details=_refusal(
+                evaluation.blockers, [item.model_dump(mode="json") for item in missing], invalid
+            )
+        )
+    return [
+        Adjudication(
+            validation_run_id=item.validation_run_id,
+            input_kind=item.input_kind,
+            rule_id=item.rule_id,
+            rule_version=item.rule_version,
+            result=item.result,
+            reason=answered[key].reason,
+            evidence=answered[key].evidence,
+        )
+        for key, item in required.items()
+    ]
+
+
+def _refusal(
+    blockers: Iterable[ApprovalBlocker],
+    missing: list[dict[str, object]],
+    invalid: list[dict[str, str]],
+) -> dict[str, object]:
+    return {
+        "blockers": [blocker.model_dump(mode="json") for blocker in blockers],
+        "missing_adjudications": missing,
+        "invalid_adjudications": invalid,
+    }
+
+
+async def _reads(
+    db: AsyncSession,
+    ctx: TenantContext,
+    approvals: Sequence[Approval],
+    current: VersionState,
+    latest_sequence: int,
+    now: datetime,
+) -> list[ApprovalRead]:
+    # Invalidations and display names for the whole page in one query each.
+    invalidations = await _invalidations(db, ctx.tenant_id, [a.id for a in approvals])
+    names = await tenancy.display_names(db, ctx, {a.approver_sub for a in approvals})
+    reads = []
+    for approval in approvals:
+        recorded = invalidations.get(approval.id, [])
+        fresh: bool | None = None
+        reasons = _ordered({item.reason for item in recorded})
+        if approval.decision is ApprovalDecision.APPROVE:
+            live = _findings(approval, current, latest_sequence, now)
+            reasons = _ordered({f.reason for f in live} | set(reasons))
+            fresh = not reasons
+        reads.append(
+            ApprovalRead(
+                approval_id=approval.id,
+                creative_id=approval.creative_id,
+                creative_version=approval.creative_version,
+                sequence=approval.sequence,
+                decision=approval.decision,
+                manifest_sha256=approval.manifest_sha256,
+                manifest=ApprovalManifest.model_validate(approval.manifest),
+                approver_sub=approval.approver_sub,
+                approver_name=names.get(approval.approver_sub),
+                approver_roles=approval.approver_roles,
+                reason=approval.reason,
+                adjudications=[Adjudication.model_validate(a) for a in approval.adjudications],
+                permission_policy=PermissionPolicy.model_validate(approval.permission_policy),
+                expires_at=approval.expires_at,
+                created_at=approval.created_at,
+                fresh=fresh,
+                stale_reasons=reasons,
+                invalidations=recorded,
+            )
+        )
+    return reads
+
+
+def _effective(
+    latest: ApprovalRead | None, current: VersionState, evaluation: Evaluation
+) -> EffectiveApproval:
+    open_action = NextAction.RESOLVE_BLOCKERS if evaluation.blockers else NextAction.REVIEW
+    state = ApprovalState.NOT_REVIEWED
+    next_action = open_action
+    if latest is not None and latest.decision is ApprovalDecision.APPROVE:
+        state = ApprovalState.APPROVED if latest.fresh else ApprovalState.STALE
+        next_action = NextAction.DISPATCH if latest.fresh else open_action
+    elif latest is not None:
+        state = _STATE_BY_DECISION[latest.decision]
+        if latest.creative_version == current.current_version:
+            next_action = NextAction.REVISE
+    return EffectiveApproval(
+        state=state,
+        approval_id=None if latest is None else latest.approval_id,
+        decision_version=None if latest is None else latest.creative_version,
+        current_version=current.current_version,
+        fresh=state is ApprovalState.APPROVED,
+        stale_reasons=latest.stale_reasons
+        if latest is not None and latest.decision is ApprovalDecision.APPROVE
+        else [],
+        next_action=next_action,
+        blockers=evaluation.blockers,
+    )
+
+
+async def _invalidations(
+    db: AsyncSession, tenant_id: UUID, approval_ids: Sequence[UUID]
+) -> dict[UUID, list[ApprovalInvalidationRead]]:
+    if not approval_ids:
+        return {}
+    rows = await db.scalars(
+        select(ApprovalInvalidation)
+        .where(
+            ApprovalInvalidation.tenant_id == tenant_id,
+            ApprovalInvalidation.approval_id.in_(approval_ids),
+        )
+        .order_by(ApprovalInvalidation.detected_at, ApprovalInvalidation.id)
+    )
+    grouped: defaultdict[UUID, list[ApprovalInvalidationRead]] = defaultdict(list)
+    for row in rows:
+        grouped[row.approval_id].append(ApprovalInvalidationRead.model_validate(row))
+    return grouped
+
+
+def _ordered(reasons: Iterable[StaleReason]) -> list[StaleReason]:
+    return sorted(set(reasons), key=_REASON_ORDER.index)
+
+
+async def _latest_decision(db: AsyncSession, tenant_id: UUID, creative_id: UUID) -> Approval | None:
+    approval: Approval | None = await db.scalar(
+        select(Approval)
+        .where(Approval.tenant_id == tenant_id, Approval.creative_id == creative_id)
+        .order_by(Approval.sequence.desc())
+        .limit(1)
+    )
+    return approval
+
+
+async def _version_state(loader: StateLoader, creative_id: UUID, version: int) -> VersionState:
+    state = await loader.version_state(creative_id, version)
+    if state is None:
+        raise NotFoundError("Creative version not found.")
+    return state
+
+
+async def _visible_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) -> _Creative:
+    row = (
+        await db.execute(
+            select(Creative.current_version, Creative.study_id).where(
+                *visible_to(ctx), Creative.id == creative_id
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise NotFoundError("Creative not found.")
+    return _Creative(row.current_version, row.study_id)
+
+
+async def _lock_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) -> _Creative:
+    # Held until commit: an edit of this creative waits for the decision, and vice versa.
+    row = (
+        await db.execute(
+            select(Creative.current_version, Creative.study_id)
+            .where(*visible_to(ctx), Creative.id == creative_id)
+            .with_for_update()
+        )
+    ).one_or_none()
+    if row is None:
+        raise NotFoundError("Creative not found.")
+    return _Creative(row.current_version, row.study_id)
+
+
+async def _locked_row(db: AsyncSession, tenant_id: UUID, creative_id: UUID) -> _Creative:
+    row = (
+        await db.execute(
+            select(Creative.current_version, Creative.study_id)
+            .where(Creative.tenant_id == tenant_id, Creative.id == creative_id)
+            .with_for_update()
+        )
+    ).one()
+    return _Creative(row.current_version, row.study_id)

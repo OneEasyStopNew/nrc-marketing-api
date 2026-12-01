@@ -218,6 +218,12 @@ class Settings(RetrievalSettings):
     # before it is rejected as INSPECTION_FAILED (the uploader can then upload again).
     media_inspection_retry_window_seconds: int = Field(default=86_400, ge=600, le=604_800)
 
+    # Human approvals (NRC-12): days an approval stays valid before it must be given again, and
+    # whether people who wrote or generated a creative may approve it. Separation can be switched
+    # off in local and demo only (a one-person demo); everywhere else it is always on.
+    approval_validity_days: int = Field(default=30, ge=1, le=365)
+    approval_require_separation: bool = True
+
     @field_validator(
         "cognito_client_ids",
         "cors_origins",
@@ -275,6 +281,7 @@ class Settings(RetrievalSettings):
                 ("DEMO_STUBS", self.demo_stubs),
                 ("DEV_JWKS_FILE", self.dev_jwks_file),
                 ("MALWARE_SCAN_MODE=simulator", self.malware_scan_mode == "simulator"),
+                ("APPROVAL_REQUIRE_SEPARATION=false", not self.approval_require_separation),
             )
             if on
         ]

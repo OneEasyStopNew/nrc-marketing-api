@@ -22,7 +22,7 @@ from app.schemas.creatives import (
     CreativeVersionPage,
     CreativeVersionRead,
 )
-from app.services import idempotency
+from app.services import approval_invalidations, idempotency
 
 CREATE_ROUTE: Final = "POST /creatives"
 
@@ -122,6 +122,8 @@ async def update_creative(
 ) -> CreativeRead:
     """Save the changes as a new immutable version on top of expected_version.
 
+    Approvals of older versions are invalidated (CONTENT_CHANGED) in the same transaction.
+
     Raises:
         NotFoundError: no such creative visible to the caller.
         VersionConflictError: someone saved a newer version first (details has current_version).
@@ -169,6 +171,8 @@ async def update_creative(
             created_by=ctx.principal.sub,
         )
     )
+    # Approvals of older versions no longer cover the content (NRC-12); recorded in this commit.
+    await approval_invalidations.record_content_change(db, ctx.tenant_id, creative_id, new_version)
     await db.commit()
     return await get_creative(db, ctx, creative_id)
 
