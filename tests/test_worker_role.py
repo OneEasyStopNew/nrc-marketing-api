@@ -178,7 +178,9 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         "job_operator_actions": {"SELECT", "INSERT"},
         # The dispatch gate (NRC-31) re-checks access right before sending and records the
         # outcome; it writes history but cannot read it back.
-        "channel_accounts": {"SELECT"},
+        # NRC-37: right before an upload the worker refreshes a YouTube channel's Google token
+        # and records lost access or a rotated refresh token.
+        "channel_accounts": {"SELECT", "UPDATE"},
         "memberships": {"SELECT"},
         "membership_studies": {"SELECT"},
         "social_set_accounts": {"SELECT"},

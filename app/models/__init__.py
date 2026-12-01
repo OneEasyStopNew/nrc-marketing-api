@@ -29,6 +29,7 @@ from app.models.studies import Study, StudySnapshot
 from app.models.tenancy import Membership, MembershipStudy, Tenant
 from app.models.uploads import MediaUpload
 from app.models.validations import ValidationRun
+from app.models.youtube import YouTubeConnectSession
 
 __all__ = [
     "AccessGroup",
@@ -65,4 +66,5 @@ __all__ = [
     "StudySnapshot",
     "Tenant",
     "ValidationRun",
+    "YouTubeConnectSession",
 ]

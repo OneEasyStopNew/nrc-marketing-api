@@ -128,6 +128,28 @@ class NameTakenError(ConflictError):
     default_message = "That name is already used in this tenant."
 
 
+class AccountChannelMismatchError(ConflictError):
+    # The account belongs to another provider's flow. details: channel of the account.
+    code = "ACCOUNT_CHANNEL_MISMATCH"
+    default_message = "This account is managed through another provider's endpoints."
+
+
+class AccountNotPublishableError(ConflictError):
+    # Checked again right before dispatch. details.reason: the account state (e.g. REVOKED),
+    # permission_missing, token_expired, token_unreadable or no_token.
+    code = "ACCOUNT_NOT_PUBLISHABLE"
+    default_message = "This account cannot publish now. Check or reconnect it."
+
+
+class AccountInUseElsewhereError(ConflictError):
+    # The provider account is connected (not DISCONNECTED) in another tenant. Says nothing about
+    # which tenant. details: channel and account (the provider account id).
+    code = "ACCOUNT_IN_USE_ELSEWHERE"
+    default_message = (
+        "This account is already connected to another workspace. Disconnect it there first."
+    )
+
+
 class JobNotCancellableError(ConflictError):
     # details.state: the job's final state (SUCCEEDED or FAILED).
     code = "JOB_NOT_CANCELLABLE"

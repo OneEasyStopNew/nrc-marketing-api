@@ -22,6 +22,7 @@ from app.api.routes import (
     policies,
     social_access,
     workflows,
+    youtube,
 )
 from app.auth.tokens import JwksClient, LocalJwks, SigningKeyProvider
 from app.core.config import get_settings
@@ -33,6 +34,8 @@ from app.services.demo_stubs import DemoStubs
 from app.services.media import configure_pillow
 from app.services.meta_graph import HttpMetaGraph
 from app.services.storage import ObjectStorage
+from app.services.youtube_accounts import youtube_config
+from app.services.youtube_api import HttpYouTubeApi
 
 API_PREFIX = "/v1/marketing"
 API_VERSION = "0.1.0"
@@ -74,6 +77,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 if settings.meta_app_id and settings.meta_app_secret
                 else None
             )
+            # Without every Google setting, connecting YouTube answers 501; listing still works.
+            app.state.youtube_config = youtube_config(settings)
+            app.state.youtube_api = (
+                HttpYouTubeApi(
+                    http,
+                    oauth_base_url=str(settings.google_oauth_base_url),
+                    api_base_url=str(settings.youtube_api_base_url),
+                    client_id=settings.google_oauth_client_id,
+                    client_secret=settings.google_oauth_client_secret,
+                    chunk_timeout_seconds=settings.youtube_upload_chunk_timeout_seconds,
+                )
+                if settings.google_oauth_client_id and settings.google_oauth_client_secret
+                else None
+            )
             yield
     finally:
         await engine.dispose()
@@ -106,10 +123,12 @@ def create_app() -> FastAPI:
         assets.router,
         channel_accounts.router,
         social_access.router,
+        youtube.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
     app.include_router(health.router)
     app.include_router(channel_accounts.callback_router)
+    app.include_router(youtube.callback_router)
     app.include_router(demo_files.router)
 
     # The last middleware added runs first: CORS stays outermost so error responses carry it.

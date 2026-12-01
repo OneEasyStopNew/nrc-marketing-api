@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import RedirectResponse
 
 from app.api.deps import CreativeReader, DbSession, require_capability
+from app.api.youtube_deps import DisconnectHookDep
 from app.auth.access import Capability, TenantContext
 from app.schemas.channel_accounts import (
     ChannelAccountList,
@@ -45,11 +46,16 @@ MetaGraphDep = Annotated[MetaGraph, Depends(get_meta_graph)]
 _NOT_CONFIGURED: dict[int | str, dict[str, Any]] = {
     501: {"model": ErrorBody, "description": "Meta is not configured here."}
 }
+# YouTube channels (NRC-37) are checked and reconnected under /integrations/youtube.
+_OTHER_PROVIDER: dict[str, Any] = {
+    "model": ErrorBody,
+    "description": "ACCOUNT_CHANNEL_MISMATCH: not a Facebook or Instagram account.",
+}
 
 
 @router.get(
     "/channel-accounts",
-    summary="Connected Facebook Pages and Instagram accounts",
+    summary="Connected Facebook Pages, Instagram accounts and YouTube channels",
     description="Includes disconnected accounts (state DISCONNECTED) so history stays readable.",
     responses={404: {"model": ErrorBody, "description": "Unknown cursor."}},
 )
@@ -118,7 +124,7 @@ async def bind_meta_accounts(
     summary="Start a Meta login that refreshes one account",
     description="Same browser flow as connect; the callback refreshes this account directly and "
     "redirects with meta_connect=reconnected (or failed).",
-    responses={404: {"model": ErrorBody}, **_NOT_CONFIGURED},
+    responses={404: {"model": ErrorBody}, 409: _OTHER_PROVIDER, **_NOT_CONFIGURED},
 )
 async def reconnect_channel_account(
     account_id: UUID,
@@ -137,6 +143,7 @@ async def reconnect_channel_account(
     summary="Ask Meta for the account's current access and permissions",
     responses={
         404: {"model": ErrorBody},
+        409: _OTHER_PROVIDER,
         503: {"model": ErrorBody, "description": "Meta did not answer."},
         **_NOT_CONFIGURED,
     },
@@ -154,13 +161,14 @@ async def check_channel_account(
 @router.post(
     "/channel-accounts/{account_id}/disconnect",
     summary="Stop publishing to an account and forget its token",
-    description="The account stays listed as DISCONNECTED. Posts already live are not removed.",
+    description="The account stays listed as DISCONNECTED. Posts already live are not removed. "
+    "For a YouTube channel the Google grant is also revoked (best effort).",
     responses={404: {"model": ErrorBody}},
 )
 async def disconnect_channel_account(
-    account_id: UUID, ctx: AccountAdmin, db: DbSession
+    account_id: UUID, ctx: AccountAdmin, db: DbSession, before_wipe: DisconnectHookDep
 ) -> ChannelAccountRead:
-    return await channel_accounts.disconnect(db, ctx, account_id)
+    return await channel_accounts.disconnect(db, ctx, account_id, before_wipe=before_wipe)
 
 
 @callback_router.get(CALLBACK_PATH, include_in_schema=False)

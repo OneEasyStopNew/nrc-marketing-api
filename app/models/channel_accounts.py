@@ -24,6 +24,8 @@ from app.models.enums import enum_column
 class AccountChannel(StrEnum):
     FACEBOOK = "facebook"
     INSTAGRAM = "instagram"
+    # NRC-37; its connect sessions and uploads are in app.models.youtube.
+    YOUTUBE = "youtube"
 
 
 class AccountState(StrEnum):
@@ -78,7 +80,7 @@ class MetaConnectSession(Base):
 
 
 class ChannelAccount(Base):
-    """A Facebook Page or Instagram professional account the tenant explicitly bound.
+    """A Facebook Page, Instagram professional account or YouTube channel the tenant bound.
 
     Disconnecting keeps the row (state DISCONNECTED, token wiped) so history that names the
     account stays readable; connecting the same account again reuses it.
@@ -93,9 +95,10 @@ class ChannelAccount(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
     channel: Mapped[AccountChannel] = mapped_column(enum_column(AccountChannel))
-    # Page id for Facebook, Instagram user id for Instagram.
+    # Page id for Facebook, Instagram user id for Instagram, channel id for YouTube.
     provider_account_id: Mapped[str] = mapped_column(String(64))
     # The Facebook Page whose token publishes for this account (the linked Page for Instagram).
+    # YouTube: the channel id again.
     page_id: Mapped[str] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(300))
     handle: Mapped[str | None] = mapped_column(String(300))
