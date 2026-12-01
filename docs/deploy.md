@@ -93,8 +93,46 @@ helm lint deploy/helm/nrc-marketing-api -f deploy/helm/nrc-marketing-api/values-
 helm template nrc-marketing-api deploy/helm/nrc-marketing-api -f deploy/helm/nrc-marketing-api/values-staging.yaml --set image.tag=local
 ```
 
+## Network policies (off in staging)
+
+`networkPolicy.enabled` adds a default deny for every pod of the release, then: the API accepts
+port 8000 only from `networkPolicy.apiIngressCIDRs` (the internal ALB's subnets); the API and the
+worker may reach cluster DNS, Postgres (`networkPolicy.postgres.cidrs`, port 5432), HTTPS
+anywhere (S3, Secrets Manager, Cognito, Bedrock, Higgsfield and its CDN have no fixed addresses)
+and the node's Pod Identity agent (169.254.170.23:80); the migration job reaches DNS and Postgres
+only. The two CIDR lists are required when it is on, so a half-configured policy can't render.
+
+Staging keeps it off until infra turns on the VPC CNI network policy agent (without it the
+objects are accepted and silently ignored) and gives the two CIDR lists. Then set them in
+`values-staging.yaml`, deploy, and check the API through the ALB, a job end to end, and that a
+pod in another namespace can't reach `marketing-api:8000`.
+
+## Worker scaling with KEDA (off in staging)
+
+`worker.keda.enabled` replaces the worker's fixed replica count with a KEDA ScaledObject. KEDA's
+PostgreSQL scaler runs `SELECT outbox_backlog(ARRAY['job.run'])` (due, unprocessed events; a
+count only, see migration `292d90b00062`) as `marketing_worker`, using `KEDA_DATABASE_URL` from
+`marketing-db-worker` (a libpq URL, which the deploy workflow writes). One replica per 5 due
+events, between `minReplicas` (1) and `maxReplicas` (3), never above `replicaCeiling` (6); one
+replica removed a minute at most. The API keeps its CPU HPA; no HPA targets the worker. More
+workers clear a backlog of polls and downloads faster but never send more to Higgsfield than
+`GENERATION_MAX_IN_FLIGHT_PER_PROVIDER`.
+
+Needs KEDA in the cluster and a security group rule from the KEDA operator to RDS Proxy.
+
+## Traces, alerts, runbooks, capacity
+
+- Traces and logs: [observability.md](observability.md) (off until a collector exists).
+- Alerts: `deploy/monitoring/alerts.yaml`, each with its signal, threshold, status and runbook.
+- Runbooks: [stuck jobs](runbooks/stuck-jobs.md), [failing outbox events](runbooks/outbox-failures.md),
+  [provider outage](runbooks/provider-outage.md), [cost spike and generation pause](runbooks/cost-spike.md),
+  [publish pause (NRC-14)](runbooks/publish-pause.md), [backup and restore](runbooks/backup-restore.md),
+  [rollback](runbooks/rollback.md), plus [durable jobs](runbooks/durable-jobs.md).
+- Capacity, cost, the connection budget, prerequisites and the load test: [capacity.md](capacity.md).
+
 ## Not covered yet (rest of NRC-26)
 
-Separate images per service, image signing and scanning gates, Argo CD promotion, KEDA for the
-worker, NetworkPolicies, OpenTelemetry traces, dashboards, alarms and runbooks, and the
-backup/restore drill.
+Needs AWS access or infra work: the network policy CIDRs and agent, KEDA in the cluster, a trace
+collector, log shipping and the alarms themselves, the backup/restore drill, the rollback
+rehearsal and a load test run on staging, API Gateway/WAF. Also open: separate images per
+service, image signing and scanning gates, Argo CD promotion, and the media worker Deployment.
