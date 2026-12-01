@@ -1,6 +1,7 @@
 # Policy sources and bundles (NRC-4): register sources, read clauses, build a bundle's graph,
-# review it and move it through its lifecycle. Services enforce the exact capability of each
-# write; the routes only keep out roles that hold no policy capability at all.
+# review it and move it through its lifecycle. A write whose capability never changes names it on
+# the route (PolicyManager); review decisions and transitions take PolicyReader because their
+# capability depends on the item or the command, which the service checks.
 
 from typing import Annotated, Any, Final
 from uuid import UUID
@@ -167,7 +168,7 @@ async def list_policy_source_clauses(
 )
 async def create_policy_bundle(
     body: BundleCreate,
-    ctx: PolicyReader,
+    ctx: PolicyManager,
     db: DbSession,
     settings: SettingsDep,
     request: Request,
@@ -316,7 +317,7 @@ async def list_policy_bundle_audit(
 async def add_policy_node(
     policy_bundle_id: UUID,
     body: NodeCreate,
-    ctx: PolicyReader,
+    ctx: PolicyManager,
     db: DbSession,
     settings: SettingsDep,
     response: Response,
@@ -339,7 +340,7 @@ async def update_policy_node(
     policy_bundle_id: UUID,
     node_id: UUID,
     body: NodeUpdate,
-    ctx: PolicyReader,
+    ctx: PolicyManager,
     db: DbSession,
     settings: SettingsDep,
     response: Response,
@@ -362,7 +363,7 @@ async def update_policy_node(
 async def add_policy_rule(
     policy_bundle_id: UUID,
     body: RuleCreate,
-    ctx: PolicyReader,
+    ctx: PolicyManager,
     db: DbSession,
     settings: SettingsDep,
     response: Response,
@@ -386,7 +387,7 @@ async def update_policy_rule(
     policy_bundle_id: UUID,
     rule_id: UUID,
     body: RuleUpdate,
-    ctx: PolicyReader,
+    ctx: PolicyManager,
     db: DbSession,
     settings: SettingsDep,
     response: Response,
@@ -409,7 +410,7 @@ async def update_policy_rule(
 async def add_policy_edge(
     policy_bundle_id: UUID,
     body: EdgeCreate,
-    ctx: PolicyReader,
+    ctx: PolicyManager,
     db: DbSession,
     settings: SettingsDep,
     response: Response,
@@ -434,7 +435,7 @@ async def add_policy_wording(
     policy_bundle_id: UUID,
     rule_id: UUID,
     body: WordingCreate,
-    ctx: PolicyReader,
+    ctx: PolicyManager,
     db: DbSession,
     settings: SettingsDep,
     response: Response,

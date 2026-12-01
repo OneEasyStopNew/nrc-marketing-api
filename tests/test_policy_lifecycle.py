@@ -465,6 +465,106 @@ async def test_a_rule_has_one_live_exact_wording_per_language(env: Env) -> None:
         )
 
 
+def rule_create(rule_id: str) -> RuleCreate:
+    return RuleCreate(
+        rule_id=rule_id,
+        title="[SYNTHETIC] Another rule",
+        requirement="[SYNTHETIC] Say something else.",
+        gate=Gate.COMPLETENESS,
+        severity=Severity.CRITICAL,
+        mandatory=True,
+        check_type=CheckType.DETERMINISTIC,
+        text="[SYNTHETIC] Another rule.",
+    )
+
+
+async def _review_wording(env: Env, draft: Draft, wording_id: UUID, decision: str) -> None:
+    await bundles.review_item(
+        env.db,
+        env.admin,
+        draft.id,
+        draft.revision,
+        ReviewItemKind.WORDING,
+        wording_id,
+        ReviewDecision(decision=decision, note="[SYNTHETIC]"),
+        TEST_MAX_ITEMS,
+    )
+    draft.revision += 1
+
+
+async def test_a_rejected_exact_wording_cannot_come_back_next_to_its_replacement(
+    env: Env,
+) -> None:
+    # Add W1, reject it, add W2 in the same language, approve W1 again: a 409, not a unique-index
+    # 500 from uq_policy_rule_wordings_one_exact.
+    draft = await env.draft()
+    await _review_wording(env, draft, draft.wording, "REJECTED")
+    await bundles.add_wording(
+        env.db,
+        env.admin,
+        draft.id,
+        draft.revision,
+        draft.rule,
+        WordingCreate(kind=WordingKind.EXACT_WORDING, text="Taking part is voluntary."),
+        TEST_MAX_ITEMS,
+    )
+    draft.revision += 1
+
+    with pytest.raises(PolicyItemInvalidError, match="reject it first"):
+        await _review_wording(env, draft, draft.wording, "APPROVED")
+
+
+async def test_a_rejected_exact_wording_comes_back_when_it_is_the_only_one(env: Env) -> None:
+    draft = await env.draft()
+    await _review_wording(env, draft, draft.wording, "REJECTED")
+
+    await _review_wording(env, draft, draft.wording, "APPROVED")
+
+    wording = await env.db.get(PolicyRuleWording, draft.wording, populate_existing=True)
+    assert wording is not None
+    assert wording.review_state is ReviewState.APPROVED
+
+
+async def test_a_rule_id_already_used_under_another_node_key_is_refused(
+    connection: AsyncConnection, env: Env
+) -> None:
+    # The import may key a RULE node differently from its rule_id, so a free node key doesn't
+    # mean a free rule_id: a 409, not a unique-index 500.
+    draft = await env.draft()
+    async with owner_session(connection, env.tenant_id) as owner_db:
+        await owner_db.execute(
+            update(PolicyNode).where(PolicyNode.id == draft.rule_node).values(node_key="RULE-A")
+        )
+    await bind_tenant(env.db, env.tenant_id)
+
+    with pytest.raises(PolicyItemInvalidError, match="already uses this rule id"):
+        await bundles.add_rule(
+            env.db, env.admin, draft.id, draft.revision, rule_create("REC-07"), TEST_MAX_ITEMS
+        )
+
+
+async def test_a_unique_index_no_path_checked_is_a_conflict_not_a_500(
+    connection: AsyncConnection, env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The backstop at the commit: with the rule-id check gone, the duplicate reaches the index.
+    draft = await env.draft()
+    async with owner_session(connection, env.tenant_id) as owner_db:
+        await owner_db.execute(
+            update(PolicyNode).where(PolicyNode.id == draft.rule_node).values(node_key="RULE-A")
+        )
+    await bind_tenant(env.db, env.tenant_id)
+
+    async def unchecked(*_: object) -> None:
+        return None
+
+    monkeypatch.setattr(bundles, "_rule_id_free", unchecked)
+
+    with pytest.raises(PolicyItemInvalidError, match="conflicts with another item"):
+        await bundles.add_rule(
+            env.db, env.admin, draft.id, draft.revision, rule_create("REC-07"), TEST_MAX_ITEMS
+        )
+
+
 async def test_an_edge_must_join_nodes_of_the_same_bundle(env: Env, world: World) -> None:
     draft = await env.draft()
     other = await env.draft()

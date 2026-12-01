@@ -422,6 +422,33 @@ ROUTES: list[tuple[str, str, Any]] = [
 ]
 
 
+# Writes whose capability never changes need policy:manage on the route itself, so an approver
+# is refused before any lookup: a 403 even for a bundle that doesn't exist.
+MANAGE_ROUTES: list[tuple[str, str, Any]] = [
+    route
+    for route in ROUTES
+    if route[0] in {"POST", "PATCH"}
+    and not route[1].endswith(("/review-decisions", "/transitions"))
+    and route[1] != "/policy-sources"
+]
+
+
+@pytest.mark.parametrize(("method", "path", "body"), MANAGE_ROUTES)
+async def test_fixed_capability_writes_refuse_an_approver_on_the_route(
+    api: Api, method: str, path: str, body: Any
+) -> None:
+    response = await api.call(method, path, APPROVER, json=body, if_match=1)
+
+    assert response.status_code == 403, response.text
+    assert response.json()["code"] == "FORBIDDEN"
+    # The route dependency's message, not the service's.
+    assert response.json()["message"] == "Your role does not allow policy:manage."
+
+
+def test_the_route_check_covers_every_fixed_capability_write() -> None:
+    assert len(MANAGE_ROUTES) == 7
+
+
 @pytest.mark.parametrize(("method", "path", "body"), ROUTES)
 async def test_every_policy_route_needs_a_token(
     client: httpx.AsyncClient, method: str, path: str, body: Any

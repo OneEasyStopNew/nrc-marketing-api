@@ -7,7 +7,7 @@ write a function and list it in CHECKS.
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 from uuid import UUID
@@ -115,6 +115,13 @@ class _Graph:
             node.id: node for node in snapshot.nodes if node.review_state is _APPROVED
         }
         self.approved_edges = [edge for edge in snapshot.edges if edge.review_state is _APPROVED]
+        # Built once: checks look targets up per rule and per wording, and a bundle may hold
+        # POLICY_MAX_ITEMS_PER_BUNDLE items, so a scan of every edge per lookup is quadratic.
+        self._targets: defaultdict[tuple[PolicyEdgeType, UUID], list[NodeView]] = defaultdict(list)
+        for edge in self.approved_edges:
+            target = self.approved_nodes.get(edge.to_id)
+            if target is not None:
+                self._targets[(edge.type, edge.from_id)].append(target)
         # Rules whose RULE node is approved: the obligations that would become active.
         self.rules = [rule for rule in snapshot.rules if rule.node_id in self.approved_nodes]
         self.rules_by_node = {rule.node_id: rule for rule in self.rules}
@@ -128,12 +135,9 @@ class _Graph:
     def edge_subject(self, edge: EdgeView) -> str:
         return f"edge:{edge.type.value}:{self.key(edge.from_id)}->{self.key(edge.to_id)}"
 
-    def targets(self, node_id: UUID, edge_type: PolicyEdgeType) -> Iterator[NodeView]:
-        for edge in self.approved_edges:
-            if edge.type is edge_type and edge.from_id == node_id:
-                target = self.approved_nodes.get(edge.to_id)
-                if target is not None:
-                    yield target
+    def targets(self, node_id: UUID, edge_type: PolicyEdgeType) -> Sequence[NodeView]:
+        # Approved nodes the node points at over approved edges of this type, in edge order.
+        return self._targets.get((edge_type, node_id), ())
 
 
 def check_empty(snapshot: BundleSnapshot, languages: Collection[PolicyLanguage]) -> list[Issue]:
@@ -297,6 +301,17 @@ def check_contradictions(
     graph = _Graph(snapshot)
     live = {rule.id for rule in graph.rules}
     wordings = [w for w in graph.approved_wordings if w.rule_record_id in live]
+    # Each text is normalised and each phrase compiled once, before the pair loop: the pairs grow
+    # with the square of the bundle's wordings, and this runs on the event loop.
+    required: defaultdict[PolicyLanguage, list[tuple[WordingView, str]]] = defaultdict(list)
+    prohibited: defaultdict[PolicyLanguage, list[tuple[WordingView, re.Pattern[str]]]] = (
+        defaultdict(list)
+    )
+    for wording in wordings:
+        if wording.kind is WordingKind.EXACT_WORDING:
+            required[wording.language].append((wording, _normalised(wording.text)))
+        elif wording.kind is WordingKind.PROHIBITED_PHRASE:
+            prohibited[wording.language].append((wording, _phrase_pattern(wording.text)))
     return [
         Issue(
             CheckCode.CONTRADICTORY_WORDING,
@@ -304,19 +319,16 @@ def check_contradictions(
             "Required wording contains a phrase prohibited by "
             f"{graph.rule_ids_by_record[phrase.rule_record_id]}.",
         )
-        for exact in wordings
-        if exact.kind is WordingKind.EXACT_WORDING
-        for phrase in wordings
-        if phrase.kind is WordingKind.PROHIBITED_PHRASE
-        and phrase.language is exact.language
-        and _contains_phrase(exact.text, phrase.text)
+        for language, texts in required.items()
+        for exact, text in texts
+        for phrase, pattern in prohibited.get(language, ())
+        if pattern.search(text)
     ]
 
 
-def _contains_phrase(text: str, phrase: str) -> bool:
+def _phrase_pattern(phrase: str) -> re.Pattern[str]:
     # Whole words only, so a ban on "cure" doesn't match "secure".
-    pattern = rf"(?<!\w){re.escape(_normalised(phrase))}(?!\w)"
-    return re.search(pattern, _normalised(text), re.IGNORECASE) is not None
+    return re.compile(r"(?<!\w)" + re.escape(_normalised(phrase)) + r"(?!\w)", re.IGNORECASE)
 
 
 def check_exceptions(
@@ -421,6 +433,14 @@ def check_exact_wording(
     graph = _Graph(snapshot)
     rules = {rule.id: rule for rule in graph.rules}
     issues = []
+    # Normalised once per clause, not once per wording that cites it.
+    clauses: dict[UUID, str] = {}
+
+    def clause_text(clause_id: UUID) -> str:
+        if clause_id not in clauses:
+            clauses[clause_id] = _normalised(snapshot.clause_texts.get(clause_id, ""))
+        return clauses[clause_id]
+
     for wording in graph.approved_wordings:
         rule = rules.get(wording.rule_record_id)
         if wording.kind is not WordingKind.EXACT_WORDING or rule is None:
@@ -435,10 +455,7 @@ def check_exact_wording(
         if wording.source_clause_id is not None:
             candidates = [c for c in candidates if c == wording.source_clause_id]
         quoted = _quoted(_normalised(wording.text))
-        if not any(
-            quoted.search(_normalised(snapshot.clause_texts.get(clause_id, "")))
-            for clause_id in candidates
-        ):
+        if not any(quoted.search(clause_text(clause_id)) for clause_id in candidates):
             issues.append(
                 Issue(
                     CheckCode.EXACT_WORDING_NOT_IN_SOURCE,

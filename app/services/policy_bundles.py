@@ -9,6 +9,8 @@ policy worker runs (app.workers.policy); BUILD queues it again after a failed on
 retirement extend TRANSITIONS in later steps.
 """
 
+import logging
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -16,6 +18,7 @@ from typing import Final
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, insert, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import class_mapper
 
@@ -71,6 +74,8 @@ from app.schemas.policy_admin import (
 from app.schemas.validations import SourceReference
 from app.services.policy_checks import Issue, load_snapshot, run_checks
 from app.services.policy_index import stale_ready_builds
+
+logger = logging.getLogger(__name__)
 
 State = BundleLifecycleState
 EDITABLE: Final = frozenset({State.DRAFT})
@@ -286,7 +291,7 @@ async def _finish(
             request_id=request_id_var.get(),
         )
     )
-    await db.commit()
+    await _commit_or_conflict(db, bundle)
     # Load server-side values (timestamps, defaults) for the caller's response.
     await db.refresh(bundle)
     if item is not None:
@@ -497,6 +502,64 @@ async def _room_for_items(db: AsyncSession, bundle: PolicyBundle, max_items: int
         raise _limit_reached(max_items)
 
 
+async def _commit_or_conflict(db: AsyncSession, bundle: PolicyBundle) -> None:
+    # Backstop for a unique index a path didn't check first: a 409, not a 500. The paths known
+    # to reach one (adding a rule, reviving a wording) check before writing and say why.
+    # Read before the commit: the rollback expires the row, and reloading it here can't await.
+    bundle_id, tenant_id = bundle.id, bundle.tenant_id
+    try:
+        await db.commit()
+    except IntegrityError as error:
+        await db.rollback()
+        logger.exception(
+            "policy bundle change hit a constraint bundle=%s tenant=%s sqlstate=%s",
+            bundle_id,
+            tenant_id,
+            getattr(getattr(error, "orig", None), "sqlstate", None),
+        )
+        raise PolicyItemInvalidError(
+            "This change conflicts with another item in the bundle. Reload and try again."
+        ) from None
+
+
+async def _rule_id_free(db: AsyncSession, bundle: PolicyBundle, rule_id: str) -> None:
+    # The import may give a RULE node a key other than its rule_id, so a free node key alone
+    # doesn't mean the rule_id is free.
+    taken = await db.scalar(
+        select(PolicyRuleRecord.id).where(
+            PolicyRuleRecord.tenant_id == bundle.tenant_id,
+            PolicyRuleRecord.policy_bundle_id == bundle.id,
+            PolicyRuleRecord.rule_id == rule_id,
+        )
+    )
+    if taken is not None:
+        raise PolicyItemInvalidError(
+            "Another rule in this bundle already uses this rule id.", details={"rule_id": rule_id}
+        )
+
+
+async def _exact_wording_free(db: AsyncSession, wording: PolicyRuleWording) -> None:
+    # uq_policy_rule_wordings_one_exact: one live exact wording per rule and language. A rejected
+    # one coming back must not join another that replaced it.
+    if wording.kind is not WordingKind.EXACT_WORDING:
+        return
+    other = await db.scalar(
+        select(PolicyRuleWording.id).where(
+            PolicyRuleWording.tenant_id == wording.tenant_id,
+            PolicyRuleWording.policy_rule_id == wording.policy_rule_id,
+            PolicyRuleWording.language == wording.language,
+            PolicyRuleWording.kind == WordingKind.EXACT_WORDING,
+            PolicyRuleWording.review_state != ReviewState.REJECTED,
+            PolicyRuleWording.id != wording.id,
+        )
+    )
+    if other is not None:
+        raise PolicyItemInvalidError(
+            "The rule already has required wording in this language; reject it first.",
+            details={"wording_id": str(other)},
+        )
+
+
 async def _node_key_free(db: AsyncSession, bundle: PolicyBundle, node_key: str) -> None:
     taken = await db.scalar(
         select(PolicyNode.id).where(
@@ -630,6 +693,7 @@ async def add_rule(
     """A rule and its RULE node (node_key = rule_id), both PROPOSED."""
     bundle = await _open_for_add(db, ctx, bundle_id, revision, max_items)
     await _node_key_free(db, bundle, body.rule_id)
+    await _rule_id_free(db, bundle, body.rule_id)
     rule_fields = {"rule_id", "rule_version", "title", "requirement", "gate", "severity"}
     rule_fields |= {"mandatory", "check_type"}
     node_values = body.model_dump(exclude=rule_fields)
@@ -798,6 +862,8 @@ async def review_item(
     decision = ReviewState(body.decision)
     if decision is not ReviewState.REJECTED:
         await _room_to_revive(db, bundle, item, max_items)
+        if isinstance(item, PolicyRuleWording) and item.review_state is ReviewState.REJECTED:
+            await _exact_wording_free(db, item)
     if (
         decision is ReviewState.APPROVED
         and isinstance(item, PolicyEdge)
@@ -1041,12 +1107,16 @@ async def _project_rules(db: AsyncSession, bundle: PolicyBundle) -> list[PolicyR
             .order_by(PolicyRuleRecord.rule_id)
         )
     ).all()
+    # Grouped once: filtering every wording per rule is quadratic in the bundle's size.
+    wordings_by_rule: defaultdict[UUID, list[PolicyRuleWording]] = defaultdict(list)
+    for wording in wordings:
+        wordings_by_rule[wording.policy_rule_id].append(wording)
     projected = []
     for rule in rules:
         node = approved_nodes.get(rule.node_id)
         if node is None:
             continue
-        mine = [w for w in wordings if w.policy_rule_id == rule.id]
+        mine = wordings_by_rule.get(rule.id, [])
         rule.exact_wording = next(
             (w.text for w in mine if w.kind is WordingKind.EXACT_WORDING), None
         )
