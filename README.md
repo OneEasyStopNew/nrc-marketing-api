@@ -266,6 +266,33 @@ then labelled SIMULATED, in the API (`scan.simulated: true`) and in the logs. Th
 refuses to start because no real scanner is chosen yet, and `simulator` is refused outside local
 and demo. The flow for the frontend and the examples are in `contracts/examples/uploads.md`.
 
+### Upload cleanup job (NRC-3)
+
+One run per schedule (a cron job), as `marketing_worker`:
+
+```powershell
+uv run python -m app.workers.cleanup --dry-run
+```
+
+It expires uploads whose file never arrived (24 hours after their last upload URL expired), deletes
+the bytes of rejected uploads (malware at once, others after 7 days) and deletes objects under
+`uploads/` and `generated-images/` that no upload or asset uses (after 7 days). Rows, reasons and
+timestamps stay. READY files, files in inspection, archived library files and anything outside
+those two folders are never deleted; an operator can keep a rejected upload's bytes by setting
+`retention_hold` on its row. The defaults are the development and staging retention agreed on
+25 Nov 2026 (`UPLOAD_*_RETENTION_SECONDS`, `STRAY_OBJECT_MIN_AGE_SECONDS`).
+
+- `--dry-run`, or `UPLOAD_CLEANUP_MODE=dry_run` (the default), deletes nothing: each version it
+  would delete is logged as `would delete object version ...`, then one
+  `upload cleanup finished ...` summary with counts and bytes per reason.
+- `UPLOAD_CLEANUP_MODE=delete` deletes every version and delete marker by version id and records
+  each one in `storage_cleanup_audit` (read it as the table owner). Production refuses `delete`
+  until NRC confirms the retention policy.
+- It refuses an unversioned bucket, runs one at a time (a second run logs that it skipped) and
+  retries storage failures on the next run (`upload cleanup keeps failing` at
+  `UPLOAD_CLEANUP_MAX_ATTEMPTS`). `stray_scan_truncated=True` in the summary means a folder has
+  more than `UPLOAD_CLEANUP_MAX_PAGES` pages; raise it or run more often.
+
 ## Staging prerequisites
 
 - A Postgres login role `marketing_app` that does not own the tables and has no `BYPASSRLS`. The API's
@@ -288,6 +315,11 @@ and demo. The flow for the frontend and the examples are in `contracts/examples/
   and complete returns 503 instead of the retryable 409); the media
   worker's role needs `s3:GetObject` and `s3:GetObjectVersion` there; a real malware scanner (until then the media worker refuses
   to start there, so uploads stay `QUARANTINED`).
+- Upload cleanup (NRC-3): a versioned bucket; a schedule for `python -m app.workers.cleanup` with
+  `WORKER_DATABASE_URL`; its role needs `s3:GetBucketVersioning`, `s3:ListBucketVersions` limited
+  to `uploads/` and `generated-images/`, and `s3:DeleteObjectVersion` on those two folders only.
+  Without the delete permission a `delete` run logs failures and retries; `dry_run` needs only the
+  first two.
 
 ## Not done yet
 

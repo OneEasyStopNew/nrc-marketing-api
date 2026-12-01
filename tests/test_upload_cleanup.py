@@ -5,13 +5,16 @@ other checkouts keep in the shared test bucket. Rows are inserted as the owner; 
 marketing_worker on the test's connection (rolled back afterwards).
 """
 
+import json
 import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import boto3
+import httpx
 import pytest
 from botocore.config import Config as BotoConfig
 from sqlalchemy import Row, text
@@ -22,7 +25,15 @@ from app.models.enums import CleanupReason, UploadState
 from app.services.storage import ObjectStorage, StorageError
 from app.workers import cleanup
 from app.workers.cleanup import CleanupConfigError
-from tests.conftest import ENDPOINT, SeededTenant, Sessions, World, as_role, needs_seaweedfs
+from tests.conftest import (
+    ENDPOINT,
+    AuthHeaders,
+    SeededTenant,
+    Sessions,
+    World,
+    as_role,
+    needs_seaweedfs,
+)
 
 pytestmark = needs_seaweedfs
 
@@ -576,3 +587,41 @@ async def test_the_worker_role_runs_the_job(connection: AsyncConnection) -> None
         )
     )
     assert allowed is False
+
+
+def _upload_example(name: str) -> dict[str, Any]:
+    path = Path(__file__).resolve().parents[1] / "contracts" / "examples" / "uploads.json"
+    body: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))[name]["body"]
+    return body
+
+
+async def test_an_expired_upload_reads_like_the_contract_example(
+    connection: AsyncConnection,
+    world: World,
+    bucket: str,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+) -> None:
+    upload_id, _ = await _upload(
+        connection, world.a, bucket, UploadState.PENDING_UPLOAD, url_expired_ago=25 * HOUR
+    )
+    await _run(sessions, storage, settings)
+    await connection.execute(text("SET LOCAL ROLE marketing_app"))
+
+    response = await client.get(
+        f"/v1/marketing/assets/uploads/{upload_id}", headers=auth("creator-a", world.a.tenant_id)
+    )
+    reissued = await client.post(
+        f"/v1/marketing/assets/{upload_id}/upload-url",
+        headers=auth("creator-a", world.a.tenant_id),
+    )
+
+    expected = _upload_example("upload_expired")
+    body = response.json()
+    assert list(body) == list(expected)
+    assert (body["status"], body["reason"]) == (expected["status"], expected["reason"])
+    assert reissued.status_code == 409
+    assert reissued.json()["code"] == "UPLOAD_NOT_PENDING"
