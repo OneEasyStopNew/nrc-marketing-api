@@ -35,7 +35,7 @@ from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db.session import bind_tenant, create_engine, create_sessionmaker
 from app.models import Asset, MediaUpload
-from app.models.enums import UploadState
+from app.models.enums import UploadReasonCode, UploadState
 from app.schemas.assets import AssetOrigin
 from app.services import media
 from app.services.media import MediaRejectedError, configure_pillow
@@ -48,7 +48,7 @@ from app.services.scanning import (
     build_scanner,
 )
 from app.services.storage import ObjectStorage, StorageError
-from app.services.uploads import reason_columns
+from app.services.uploads import reason_columns, rejection
 from app.workers.common import (
     DEFAULT_OWNER,
     WorkerConfigError,
@@ -152,7 +152,7 @@ async def _inspect(run: _Run, upload_id: UUID, tenant_id: UUID) -> None:
         if upload is None or upload.lease_owner != run.owner or upload.state not in _INSPECTING:
             raise LeaseLostError
         if upload.failed_attempts >= run.settings.media_inspection_max_attempts:
-            await _reject(db, run, upload, "INSPECTION_FAILED")
+            await _reject(db, run, upload, UploadReasonCode.INSPECTION_FAILED)
             return
         # Visible progress, and a fresh lease before the slow part.
         await _change(
@@ -217,8 +217,8 @@ async def _kept_leased(run: _Run, upload_id: UUID, tenant_id: UUID) -> AsyncIter
 @dataclass(frozen=True, slots=True)
 class _Found:
     # What examining the object found. Exactly one of reject, retry or (info and verdict) is set.
-    reject: str | None = None
-    retry: str | None = None
+    reject: UploadReasonCode | None = None
+    retry: UploadReasonCode | None = None
     info: media.ImageInfo | None = None
     verdict: ScanVerdict | None = None
 
@@ -233,23 +233,27 @@ async def _examine(run: _Run, upload: MediaUpload) -> _Found:
     try:
         content = await run.storage.read(upload.s3_key, version_id=upload.s3_version_id)
     except StorageError:
-        return _Found(retry="STORAGE_UNAVAILABLE")
+        return _Found(retry=UploadReasonCode.STORAGE_UNAVAILABLE)
     if len(content) != upload.declared_size_bytes:
-        return _Found(reject="SIZE_MISMATCH")
+        return _Found(reject=UploadReasonCode.SIZE_MISMATCH)
     # CPU-bound on files up to UPLOAD_IMAGE_MAX_BYTES: off the event loop, like the decode.
     if await asyncio.to_thread(_sha256_hex, content) != upload.declared_checksum_sha256:
-        return _Found(reject="CHECKSUM_MISMATCH")
+        return _Found(reject=UploadReasonCode.CHECKSUM_MISMATCH)
     try:
         # The real type comes from decoding the file, never from its name or declared type.
         info = await asyncio.to_thread(
             media.inspect_image, content, max_pixels=settings.max_image_pixels
         )
     except MediaRejectedError as error:
-        return _Found(reject=error.code)
+        # The media checks' codes are upload reasons; anything else is a failed check.
+        known = error.code in UploadReasonCode
+        return _Found(
+            reject=UploadReasonCode(error.code) if known else UploadReasonCode.INSPECTION_FAILED
+        )
     if info.mime_type != upload.declared_mime_type:
-        return _Found(reject="TYPE_MISMATCH")
+        return _Found(reject=UploadReasonCode.TYPE_MISMATCH)
     if info.mime_type not in settings.upload_image_types:
-        return _Found(reject="MEDIA_UNSUPPORTED_TYPE")
+        return _Found(reject=UploadReasonCode.MEDIA_UNSUPPORTED_TYPE)
     try:
         # The lease is renewed while this runs, so only this timeout ends a scan that hangs.
         async with asyncio.timeout(settings.malware_scan_timeout_seconds):
@@ -257,7 +261,7 @@ async def _examine(run: _Run, upload: MediaUpload) -> _Found:
                 content, bucket=upload.bucket, key=upload.s3_key, version_id=upload.s3_version_id
             )
     except ScanUnavailableError, TimeoutError:
-        return _Found(retry="SCAN_UNAVAILABLE")
+        return _Found(retry=UploadReasonCode.SCAN_UNAVAILABLE)
     return _Found(info=info, verdict=verdict)
 
 
@@ -266,7 +270,7 @@ async def _record(db: AsyncSession, run: _Run, upload: MediaUpload, found: _Foun
         await _retry_later(db, run, upload, found.retry)
         return
     if found.reject is not None or found.info is None or found.verdict is None:
-        await _reject(db, run, upload, found.reject or "INSPECTION_FAILED")
+        await _reject(db, run, upload, found.reject or UploadReasonCode.INSPECTION_FAILED)
         return
     verdict = found.verdict
     scan = {
@@ -275,11 +279,11 @@ async def _record(db: AsyncSession, run: _Run, upload: MediaUpload, found: _Foun
         "scanned_at": func.now(),
     }
     if verdict.outcome is ScanOutcome.INFECTED:
-        await _reject(db, run, upload, "MALWARE_DETECTED", extra=scan)
+        await _reject(db, run, upload, UploadReasonCode.MALWARE_DETECTED, extra=scan)
         return
     if verdict.outcome is not ScanOutcome.CLEAN:
         # Only an explicit CLEAN verdict passes; anything else is a scanner fault.
-        await _retry_later(db, run, upload, "SCAN_UNAVAILABLE")
+        await _retry_later(db, run, upload, UploadReasonCode.SCAN_UNAVAILABLE)
         return
     await _ready(db, run, upload, found.info, verdict, scan)
 
@@ -350,7 +354,7 @@ async def _reject(
     db: AsyncSession,
     run: _Run,
     upload: MediaUpload,
-    code: str,
+    code: UploadReasonCode,
     *,
     extra: Mapping[str, object] | None = None,
 ) -> None:
@@ -359,9 +363,8 @@ async def _reject(
         run,
         upload.id,
         {
-            "state": UploadState.REJECTED,
             "available_at": None,
-            **reason_columns(code),
+            **rejection(code),
             **(extra or {}),
             **_RELEASE,
         },
@@ -370,12 +373,14 @@ async def _reject(
     logger.info("upload rejected upload=%s tenant=%s code=%s", upload.id, upload.tenant_id, code)
 
 
-async def _retry_later(db: AsyncSession, run: _Run, upload: MediaUpload, code: str) -> None:
+async def _retry_later(
+    db: AsyncSession, run: _Run, upload: MediaUpload, code: UploadReasonCode
+) -> None:
     # A temporary outage: wait in QUARANTINED with a retryable reason, within the retry window.
     completed_at = upload.completed_at or upload.created_at
     window = timedelta(seconds=run.settings.media_inspection_retry_window_seconds)
     if datetime.now(UTC) >= completed_at + window:
-        await _reject(db, run, upload, "INSPECTION_FAILED")
+        await _reject(db, run, upload, UploadReasonCode.INSPECTION_FAILED)
         return
     delay = backoff_seconds(upload.attempts, run.settings)
     await _change(

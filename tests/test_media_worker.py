@@ -241,7 +241,8 @@ async def _row(connection: AsyncConnection, tenant: SeededTenant, asset_id: str)
         "SELECT state, mime_type, width_px, height_px, scan_engine, scan_simulated, scanned_at,"
         " reason_code, available_at, leased_until, lease_owner, attempts, failed_attempts,"
         " s3_version_id, completed_at, declared_size_bytes, declared_checksum_sha256, name,"
-        " study_id, created_by, coalesce(available_at > clock_timestamp(), false) AS deferred"
+        " study_id, created_by, rejected_at,"
+        " coalesce(available_at > clock_timestamp(), false) AS deferred"
         " FROM media_uploads WHERE id = :id",
         {"id": UUID(asset_id)},
     )
@@ -651,6 +652,7 @@ async def test_scanner_outage_defers_the_upload_then_rejects_it_after_the_window
 
     final = await _row(connection, world.a, asset_id)
     assert (final.state, final.reason_code) == ("REJECTED", "INSPECTION_FAILED")
+    assert final.rejected_at is not None
     assert final.available_at is None
     assert final.lease_owner is None
     body = await _status(client, auth, world.a, asset_id)
@@ -1017,6 +1019,8 @@ async def test_a_type_no_longer_accepted_is_rejected_at_inspection(
 
     row = await _row(connection, world.a, asset_id)
     assert (row.state, row.reason_code) == ("REJECTED", "MEDIA_UNSUPPORTED_TYPE")
+    # The cleanup job counts the rejected-file retention from here.
+    assert row.rejected_at is not None
     assert await _assets(connection, world.a) == []
 
 

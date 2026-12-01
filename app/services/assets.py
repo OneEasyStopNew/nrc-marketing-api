@@ -80,7 +80,7 @@ class StoredImageSink:
                 error
             )
         # If the worker crashes after the put but before its commit, the object is an orphan with
-        # no asset row. A cleanup job for such objects is a production follow-up.
+        # no asset row; the upload cleanup job (app.workers.cleanup) deletes such strays.
         asset = Asset(
             tenant_id=job.tenant_id,
             creative_id=job.creative_id,

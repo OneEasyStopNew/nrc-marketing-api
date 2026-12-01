@@ -89,19 +89,22 @@ AS $$
 $$
 """
 
-# Every key (and pinned version) in the bucket that an upload or asset of any tenant uses. A
-# NULL version means the key is used but no version is pinned: keep every version of it.
+# Every key in the bucket that an upload or asset of any tenant uses, with its pinned version.
+# keep_all means no version of the key may go as a stray: no version is pinned, the upload is
+# held, or it is not READY (pending, in inspection, or left to the per-upload cleanup, which
+# deletes or keeps all of its versions itself).
 CREATE_REFERENCED_FUNCTION = """
 CREATE FUNCTION storage_keys_referenced(bucket text, keys text[])
-RETURNS TABLE (s3_key text, s3_version_id text)
+RETURNS TABLE (s3_key text, s3_version_id text, keep_all boolean)
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $$
-    SELECT u.s3_key::text, u.s3_version_id::text
+    SELECT u.s3_key::text, u.s3_version_id::text,
+           (u.s3_version_id IS NULL OR u.retention_hold OR u.state <> 'READY')
     FROM public.media_uploads AS u
     WHERE u.bucket = storage_keys_referenced.bucket AND u.s3_key = ANY (keys)
     UNION
-    SELECT a.s3_key::text, a.s3_version_id::text
+    SELECT a.s3_key::text, a.s3_version_id::text, a.s3_version_id IS NULL
     FROM public.assets AS a
     WHERE a.bucket = storage_keys_referenced.bucket AND a.s3_key = ANY (keys)
 $$

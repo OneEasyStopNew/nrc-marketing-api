@@ -209,6 +209,24 @@ class UploadPurpose(StrEnum):
     CREATIVE_MEDIA = "creative_media"
 
 
+class UploadReasonCode(StrEnum):
+    """Why an upload was rejected, or what it waits on. Sent to clients as reason.code."""
+
+    MEDIA_EMPTY = "MEDIA_EMPTY"
+    MEDIA_UNSUPPORTED_TYPE = "MEDIA_UNSUPPORTED_TYPE"
+    MEDIA_TOO_LARGE = "MEDIA_TOO_LARGE"
+    MEDIA_CORRUPT = "MEDIA_CORRUPT"
+    TYPE_MISMATCH = "TYPE_MISMATCH"
+    SIZE_MISMATCH = "SIZE_MISMATCH"
+    CHECKSUM_MISMATCH = "CHECKSUM_MISMATCH"
+    MALWARE_DETECTED = "MALWARE_DETECTED"
+    INSPECTION_FAILED = "INSPECTION_FAILED"
+    SCAN_UNAVAILABLE = "SCAN_UNAVAILABLE"
+    STORAGE_UNAVAILABLE = "STORAGE_UNAVAILABLE"
+    # Set by the cleanup job on an upload whose file never arrived.
+    UPLOAD_EXPIRED = "UPLOAD_EXPIRED"
+
+
 class CleanupReason(StrEnum):
     # Why the upload cleanup job deleted an object version (storage_cleanup_audit.reason).
     UPLOAD_EXPIRED = "UPLOAD_EXPIRED"

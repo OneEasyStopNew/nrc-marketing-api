@@ -99,7 +99,7 @@ async def _candidates(
     ("name", "result"),
     [
         (CANDIDATES, "TABLE(upload_id uuid, tenant_id uuid)"),
-        (REFERENCED, "TABLE(s3_key text, s3_version_id text)"),
+        (REFERENCED, "TABLE(s3_key text, s3_version_id text, keep_all boolean)"),
     ],
 )
 async def test_cleanup_function_checklist(
@@ -247,7 +247,7 @@ async def test_referenced_keys_come_from_uploads_and_assets_in_every_tenant(
 
     rows = (
         await connection.execute(
-            text("SELECT s3_key, s3_version_id FROM storage_keys_referenced(:b, :k)"),
+            text("SELECT s3_key, s3_version_id, keep_all FROM storage_keys_referenced(:b, :k)"),
             {"b": BUCKET, "k": keys},
         )
     ).all()
@@ -258,9 +258,10 @@ async def test_referenced_keys_come_from_uploads_and_assets_in_every_tenant(
         )
     ).scalar()
 
-    assert {(row.s3_key, row.s3_version_id) for row in rows} == {
-        (keys[0], None),
-        (keys[1], "v-ready"),
+    # The pending upload pins no version yet: keep everything under its key.
+    assert {(row.s3_key, row.s3_version_id, row.keep_all) for row in rows} == {
+        (keys[0], None, True),
+        (keys[1], "v-ready", False),
     }
     assert other_bucket == 0
 
