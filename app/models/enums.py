@@ -209,6 +209,13 @@ class UploadPurpose(StrEnum):
     CREATIVE_MEDIA = "creative_media"
 
 
+class ArchiveAction(StrEnum):
+    # One row of asset_archive_events. Archiving hides a file from the library and blocks new
+    # uses; it never deletes the bytes or the asset row.
+    ARCHIVED = "archived"
+    RESTORED = "restored"
+
+
 class IdentifiablePerson(StrEnum):
     # The uploader's declaration. It is not proof of consent; the authorization reference is.
     YES = "yes"

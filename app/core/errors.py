@@ -129,6 +129,18 @@ class UploadNotPendingError(ConflictError):
     default_message = "This upload is no longer waiting for its file."
 
 
+class AssetArchivedError(ConflictError):
+    # The file was removed from the library; restore it before using it for anything new.
+    code = "ASSET_ARCHIVED"
+    default_message = "This file was removed from the library. Restore it to use it again."
+
+
+class AssetInUseError(ConflictError):
+    # details.creatives: the drafts showing this file as their current image.
+    code = "ASSET_IN_USE"
+    default_message = "This file is in use. Remove it from the drafts that use it first."
+
+
 class UploadNotAcceptedError(AppError):
     # The declared file breaks a configured limit. details.field names the field; the limits
     # are in GET /assets/upload-limits.

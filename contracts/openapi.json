@@ -2867,7 +2867,8 @@
           "approval:decide",
           "policy:manage",
           "publication:manage",
-          "membership:manage"
+          "membership:manage",
+          "media:archive"
         ],
         "title": "Capability"
       },
