@@ -21,4 +21,3 @@ Run from the parent folder:
     pip install jsonschema==4.23.0 pytest==8.3.4
     python -m pytest nrc_policy_ref -q
 
-`test_contract.py` reads the bundle from `/mnt/user-data/outputs/`; change `BUNDLE_PATH` to your copy.

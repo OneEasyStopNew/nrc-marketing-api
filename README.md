@@ -282,9 +282,13 @@ uv run python -m app.workers.policy
 ### Policy bundles: review and activation (NRC-4)
 
 A bundle moves `DRAFT` → `REVIEW` → `APPROVED` → `BUILDING` → `READY` → `ACTIVE` → `RETIRED`.
-`policy_admin` edits drafts, reviews items and submits; `policy_approver` approves or rejects,
-builds, activates, retires and rolls back. One person may hold both roles (`grant_access
---member <sub>=policy_admin --member <sub>=policy_approver`). The same policy worker builds the
+Approval and activation are separate roles (policy bundle decision D-16).
+`policy_approver` (the policy owner) approves or rejects the bundle and reviews exception and
+disclosure items, `except_when` edges and study-wording pointers; it cannot edit, build or
+activate. `policy_admin` registers sources, creates and edits drafts, reviews every other item,
+submits, and builds, activates, retires and rolls back an approved bundle; it cannot approve.
+One person may hold both roles (`grant_access --member <sub>=policy_admin --member
+<sub>=policy_approver`); whether that is allowed is still open (D-01). The same policy worker builds the
 search index after approval; with `EMBEDDING_MODE=off` the bundle is searchable by full text only,
 and the audit trail says so. The API calls, If-Match rules and errors are in
 `contracts/examples/nrc4.md`.
@@ -321,8 +325,8 @@ Sign-off before activating a real (non-synthetic) bundle:
 - [ ] Each exact wording appears word for word in its clause (`GET /policy-sources/<id>/clauses`).
 - [ ] Prohibited phrases and exceptions match the source; nothing is `LLM_SIMULATED`.
 - [ ] `is_synthetic` is `false` on the bundle and its sources.
-- [ ] The approver is not the person who edited the bundle (until the four-eyes rule is decided,
-      check this by hand in `GET .../audit`).
+- [ ] The approver is not the person who edited or activates the bundle (until D-01 decides
+      whether one person may hold both roles, check this by hand in `GET .../audit`).
 - [ ] The activation reason names the source document and its version.
 - [ ] After activation, `GET .../audit` shows the actor, reason and time, and the previous bundle
       is `RETIRED`.

@@ -43,12 +43,16 @@ All paths are under `/v1/marketing`, tag `policy`.
 
 | Role | Can do |
 |---|---|
-| `policy_admin` | Read everything, register sources, create bundles, edit, review items, `submit`, `return_to_draft`, and see proposed rules (`include_proposals=true`) |
-| `policy_approver` | Read everything, `approve`, `reject`, `return_to_draft`, `build`, `activate`, `rollback`, `retire` |
+| `policy_admin` | Read everything, register sources, create bundles, edit, review clause, rule, interpretation and example nodes, their edges and quoted or prohibited wording, `submit`, `return_to_draft`, `build`, `activate`, `rollback`, `retire`, and see proposed rules (`include_proposals=true`) |
+| `policy_approver` | Read everything, see proposed rules (`include_proposals=true`), review exception and disclosure nodes, `except_when` edges and `STUDY_APPROVED_WORDING` pointers, `approve`, `reject`, `return_to_draft` |
 | `creator`, `reviewer`, others | No policy routes: `403 FORBIDDEN` |
 
-`policy_admin` cannot approve or activate, and `policy_approver` cannot edit: `403 FORBIDDEN`.
-A person may hold both roles (the four-eyes rule is not decided yet). Another tenant's ids give
+Approval and activation are separate (policy bundle decision D-16): `policy_admin` cannot
+approve or reject, and `policy_approver` cannot edit, build, activate, roll back or retire:
+`403 FORBIDDEN`. Show the approve and reject buttons, and the review buttons on exceptions,
+disclosures, `except_when` edges and study-wording pointers, only to `policy_approver`; show
+activate, build, retire and rollback only to `policy_admin`. The transitions route's description
+lists each command's capability and roles. A person may hold both roles (still open, D-01). Another tenant's ids give
 `404 NOT_FOUND`. Hide actions the role cannot use, but rely on the API's answer.
 
 ## Rules view
