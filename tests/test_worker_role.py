@@ -176,6 +176,9 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # The operator script (NRC-6) appends the audit rows; nothing may change them. The API
         # role only reads them (tests/test_job_operations.py).
         "job_operator_actions": {"SELECT", "INSERT"},
+        # The upload cleanup job (NRC-3) records each deleted object version; nothing reads or
+        # changes those rows through this role.
+        "storage_cleanup_audit": {"INSERT"},
     }
     rows = (
         await connection.execute(

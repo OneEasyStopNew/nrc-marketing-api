@@ -209,6 +209,17 @@ class UploadPurpose(StrEnum):
     CREATIVE_MEDIA = "creative_media"
 
 
+class CleanupReason(StrEnum):
+    # Why the upload cleanup job deleted an object version (storage_cleanup_audit.reason).
+    UPLOAD_EXPIRED = "UPLOAD_EXPIRED"
+    MALWARE_REJECTED = "MALWARE_REJECTED"
+    REJECTED_RETENTION = "REJECTED_RETENTION"
+    # No upload or asset uses the key.
+    STRAY_OBJECT = "STRAY_OBJECT"
+    # The key is used, but not this version (a later or earlier copy of a pinned object).
+    STRAY_VERSION = "STRAY_VERSION"
+
+
 class ArchiveAction(StrEnum):
     # One row of asset_archive_events. Archiving hides a file from the library and blocks new
     # uses; it never deletes the bytes or the asset row.
