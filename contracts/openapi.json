@@ -3072,6 +3072,16 @@
             },
             "description": "Not Found"
           },
+          "409": {
+            "description": "ACCOUNT_PROVIDER_MISMATCH: a LinkedIn account; use its LinkedIn endpoints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "501": {
             "description": "Meta is not configured here.",
             "content": {
@@ -3171,6 +3181,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "description": "ACCOUNT_PROVIDER_MISMATCH: a LinkedIn account; use its LinkedIn endpoints.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           },
           "503": {
             "description": "Meta did not answer.",
@@ -5304,6 +5324,642 @@
           }
         }
       }
+    },
+    "/v1/marketing/integrations/linkedin/connect": {
+      "post": {
+        "tags": [
+          "linkedin"
+        ],
+        "summary": "Start a LinkedIn login to connect Pages (and the member, when enabled)",
+        "description": "Send the browser to authorization_url. LinkedIn returns it to this API, which redirects to return_path with ?linkedin_connection=<id>&linkedin_connect=select_accounts (or failed). Then read the connection and bind the accounts the user picks.",
+        "operationId": "start_linkedin_connect",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkedInConnectStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedInConnectStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "LinkedIn is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/linkedin/connections/{connection_id}": {
+      "get": {
+        "tags": [
+          "linkedin"
+        ],
+        "summary": "Pages and member a finished LinkedIn login can bind",
+        "description": "Only the user who started the login can read it. Pages where the member has no Administrator or Content admin role are listed with can_publish false.",
+        "operationId": "get_linkedin_connection",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedInConnectionRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/linkedin/connections/{connection_id}/accounts": {
+      "post": {
+        "tags": [
+          "linkedin"
+        ],
+        "summary": "Bind the LinkedIn accounts the user picked",
+        "description": "Nothing is bound without this explicit choice. Each account must be one the login listed, and the Page role is read from LinkedIn again. A login binds once.",
+        "operationId": "bind_linkedin_accounts",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkedInBindRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelAccountList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Login closed, account not offered, or SOCIAL_LIMIT_REACHED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LinkedIn did not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "LinkedIn is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/linkedin/accounts/{account_id}": {
+      "get": {
+        "tags": [
+          "linkedin"
+        ],
+        "summary": "A LinkedIn account: author URN, API version and readable statistics",
+        "description": "Content types and availability are in GET /channel-accounts/{id}/capabilities.",
+        "operationId": "get_linkedin_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedInAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "501": {
+            "description": "LinkedIn is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/linkedin/accounts/{account_id}/reconnect": {
+      "post": {
+        "tags": [
+          "linkedin"
+        ],
+        "summary": "Start a LinkedIn login that refreshes one account",
+        "description": "Same browser flow as connect; the callback refreshes this account directly and redirects with linkedin_connect=reconnected (or failed).",
+        "operationId": "reconnect_linkedin_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkedInConnectStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedInConnectStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "501": {
+            "description": "LinkedIn is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/linkedin/accounts/{account_id}/check": {
+      "post": {
+        "tags": [
+          "linkedin"
+        ],
+        "summary": "Ask LinkedIn for the account's current access, permissions and Page role",
+        "description": "Refreshes the access token when it is close to expiry.",
+        "operationId": "check_linkedin_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "description": "LinkedIn did not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "LinkedIn is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5776,7 +6432,8 @@
         "type": "string",
         "enum": [
           "facebook",
-          "instagram"
+          "instagram",
+          "linkedin"
         ],
         "title": "AccountChannel"
       },
@@ -6354,7 +7011,7 @@
           "provider_account_id": {
             "type": "string",
             "title": "Provider Account Id",
-            "description": "Page id (Facebook) or Instagram user id."
+            "description": "Page id (Facebook), Instagram user id, or LinkedIn organization or person id."
           },
           "name": {
             "type": "string",
@@ -6370,7 +7027,7 @@
               }
             ],
             "title": "Handle",
-            "description": "Instagram username; null for Facebook Pages."
+            "description": "Instagram username or LinkedIn Page vanity name; null otherwise."
           },
           "state": {
             "$ref": "#/components/schemas/AccountState"
@@ -6398,7 +7055,7 @@
             },
             "type": "array",
             "title": "Permissions",
-            "description": "Meta permissions granted for this account."
+            "description": "Provider permissions granted for this account."
           },
           "missing_permissions": {
             "items": {
@@ -8109,6 +8766,275 @@
           "max_accounts_per_set"
         ],
         "title": "LimitName"
+      },
+      "LinkedInAccountKind": {
+        "type": "string",
+        "enum": [
+          "organization",
+          "member"
+        ],
+        "title": "LinkedInAccountKind"
+      },
+      "LinkedInAccountRead": {
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ChannelAccountRead"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LinkedInAccountKind"
+          },
+          "author_urn": {
+            "type": "string",
+            "title": "Author Urn",
+            "description": "urn:li:organization:<id> or urn:li:person:<id>."
+          },
+          "api_version": {
+            "type": "string",
+            "title": "Api Version",
+            "description": "Linkedin-Version header this API sends."
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/LinkedInMetrics"
+          },
+          "reconcilable": {
+            "type": "boolean",
+            "title": "Reconcilable",
+            "description": "An unclear submit can be checked against LinkedIn (Pages only; member posts cannot be read back)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "account",
+          "kind",
+          "author_urn",
+          "api_version",
+          "metrics",
+          "reconcilable"
+        ],
+        "title": "LinkedInAccountRead"
+      },
+      "LinkedInBindRequest": {
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/LinkedInSelection"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Accounts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "accounts"
+        ],
+        "title": "LinkedInBindRequest"
+      },
+      "LinkedInCandidate": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/LinkedInAccountKind"
+          },
+          "provider_account_id": {
+            "type": "string",
+            "title": "Provider Account Id",
+            "description": "Author URN: a Page or the member."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handle",
+            "description": "The Page's vanity name; null for members."
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role",
+            "description": "The member's approved Page role; null for members."
+          },
+          "can_publish": {
+            "type": "boolean",
+            "title": "Can Publish",
+            "description": "False when a role or permission is missing."
+          },
+          "missing_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Permissions"
+          },
+          "already_connected": {
+            "type": "boolean",
+            "title": "Already Connected"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "provider_account_id",
+          "name",
+          "handle",
+          "role",
+          "can_publish",
+          "missing_permissions",
+          "already_connected"
+        ],
+        "title": "LinkedInCandidate"
+      },
+      "LinkedInConnectStart": {
+        "properties": {
+          "return_path": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^(/[A-Za-z0-9_-]+)*/?$",
+            "title": "Return Path",
+            "description": "Web app path to land on after LinkedIn, e.g. /accounts. Paths only.",
+            "default": "/accounts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "LinkedInConnectStart"
+      },
+      "LinkedInConnectStarted": {
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Connection Id"
+          },
+          "authorization_url": {
+            "type": "string",
+            "title": "Authorization Url",
+            "description": "Send the browser here (top-level navigation)."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "connection_id",
+          "authorization_url",
+          "expires_at"
+        ],
+        "title": "LinkedInConnectStarted"
+      },
+      "LinkedInConnectStatus": {
+        "type": "string",
+        "enum": [
+          "WAITING_FOR_LINKEDIN",
+          "AWAITING_SELECTION",
+          "COMPLETED",
+          "FAILED"
+        ],
+        "title": "LinkedInConnectStatus"
+      },
+      "LinkedInConnectionRead": {
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Connection Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LinkedInConnectStatus"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code",
+            "description": "Set when status is FAILED: login_cancelled, state_expired, linkedin_error, no_accounts, account_not_offered or account_limit_reached."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/LinkedInCandidate"
+            },
+            "type": "array",
+            "title": "Candidates"
+          }
+        },
+        "type": "object",
+        "required": [
+          "connection_id",
+          "status",
+          "error_code",
+          "expires_at",
+          "candidates"
+        ],
+        "title": "LinkedInConnectionRead"
+      },
+      "LinkedInMetrics": {
+        "properties": {
+          "post_ids_available": {
+            "type": "boolean",
+            "title": "Post Ids Available",
+            "description": "Published post URNs are kept for analytics."
+          },
+          "organization_statistics": {
+            "type": "boolean",
+            "title": "Organization Statistics"
+          },
+          "member_statistics": {
+            "type": "boolean",
+            "title": "Member Statistics"
+          }
+        },
+        "type": "object",
+        "required": [
+          "post_ids_available",
+          "organization_statistics",
+          "member_statistics"
+        ],
+        "title": "LinkedInMetrics",
+        "description": "Which statistics this connection may read. Not granted means unknown, never zero."
+      },
+      "LinkedInSelection": {
+        "properties": {
+          "provider_account_id": {
+            "type": "string",
+            "pattern": "^urn:li:(organization:[0-9]{1,20}|person:[A-Za-z0-9_-]{1,40})$",
+            "title": "Provider Account Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "provider_account_id"
+        ],
+        "title": "LinkedInSelection"
       },
       "MeRead": {
         "properties": {
