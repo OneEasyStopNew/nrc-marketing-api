@@ -20,6 +20,7 @@ from app.models.jobs import ReservationState, SpendState
 from app.services.jobs import awaiting_review_details
 from app.services.providers.base import (
     HIGGSFIELD_NAME,
+    ImageProvider,
     ProviderConfigError,
     ProviderOutcomeUnknownError,
     ProviderUnavailableError,
@@ -41,6 +42,7 @@ from tests.conftest import (
     _requeue,
     _spend,
     app_session,
+    live_provider_keys,
 )
 from tests.ledger import assert_ledger_consistent
 
@@ -527,3 +529,47 @@ async def test_cancel_polls_only_the_provider_of_the_jobs_own_model(
     assert (unused.estimates, sum(unused.submits.values()), unused.statuses) == (0, 0, 0)
     assert sink.stored == []
     await assert_ledger_consistent(connection, world.a.tenant_id, job_id, spend_before=spend_before)
+
+
+async def test_cancel_settles_after_the_jobs_model_is_turned_off(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    job_id: UUID,
+) -> None:
+    # The worker keeps a provider for every pinned model, so a running job whose model was removed
+    # from HIGGSFIELD_MODELS can still be polled for its cancel and settle its credits.
+    chosen, kept = "marketing-studio/image", "higgsfield-ai/soul/v2/standard"
+    await connection.execute(
+        text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(world.a.tenant_id)}
+    )
+    await connection.execute(
+        text("UPDATE jobs SET provider = :p, model = :m WHERE id = :id"),
+        {"p": HIGGSFIELD_NAME, "m": chosen, "id": job_id},
+    )
+    spend_before = await _spend(connection)
+    fakes = {model: _ModelProvider(model) for model in PINNED_MODELS}
+    sink = FakeSink(provider_name=HIGGSFIELD_NAME)
+    fakes[chosen].pending_polls = 1
+    enabled_then = await live_provider_keys(kept, chosen)
+    await run_once(sessions, _registered(enabled_then, fakes), sink, get_settings())
+    job, _ = await _load(sessions, world, job_id)
+    assert job.state is ExecutionState.WAITING_PROVIDER
+
+    assert (await _cancel(client, auth, world, job_id)).status_code == 202
+    enabled_now = await live_provider_keys(kept)
+    await run_once(sessions, _registered(enabled_now, fakes), sink, get_settings())
+
+    job, reservation = await _load(sessions, world, job_id)
+    assert (job.state, job.failure_code) == (ExecutionState.CANCELLED, "CANCELLED_AFTER_COMPLETION")
+    assert reservation is ReservationState.COMMITTED
+    assert (fakes[chosen].statuses, sum(fakes[chosen].submits.values())) == (2, 1)
+    assert sink.stored == []
+    await assert_ledger_consistent(connection, world.a.tenant_id, job_id, spend_before=spend_before)
+
+
+def _registered(keys: list[str], fakes: dict[str, _ModelProvider]) -> dict[str, ImageProvider]:
+    # A fake for each key the live worker registered (`higgsfield:<model>`), and for no other.
+    return {key: fakes[key.split(":", 1)[1]] for key in keys}

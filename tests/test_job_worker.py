@@ -29,6 +29,7 @@ from app.services.jobs import (
 from app.services.providers.base import (
     HIGGSFIELD_NAME,
     TERMINAL_PROVIDER_STATUSES,
+    ImageProvider,
     ProviderConfigError,
     ProviderJobStatus,
     ProviderOutcomeUnknownError,
@@ -68,6 +69,7 @@ from tests.conftest import (
     _spend,
     app_session,
     as_role,
+    live_provider_keys,
 )
 
 
@@ -90,6 +92,7 @@ async def _expire_leases(connection: AsyncConnection, world: World) -> None:
 
 # A model with pinned settings, so live-mode checks get past the model.
 PROBED_MODEL = next(iter(PINNED_MODELS))
+SOUL_MODEL = "higgsfield-ai/soul/v2/standard"
 
 
 class IdempotencyConflictError(ProviderOutcomeUnknownError):
@@ -615,16 +618,77 @@ async def test_a_job_runs_only_on_its_own_models_provider(
     assert (unused.estimates, sum(unused.submits.values())) == (0, 0)
 
 
-async def test_a_job_whose_model_has_no_provider_is_not_configured(
+async def test_an_accepted_job_finishes_after_its_model_is_turned_off(
     sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
 ) -> None:
-    # A model that is no longer enabled has no provider: the job fails, never another model.
+    # HIGGSFIELD_MODELS only limits what the API accepts: a job Higgsfield already accepted keeps
+    # polling and fetching after its model leaves the list, so its image and credits settle.
+    chosen = "marketing-studio/image"
     await connection.execute(
         text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(world.a.tenant_id)}
     )
     await connection.execute(
         text("UPDATE jobs SET provider = :p, model = :m WHERE id = :id"),
-        {"p": HIGGSFIELD_NAME, "m": "marketing-studio/image", "id": job_id},
+        {"p": HIGGSFIELD_NAME, "m": chosen, "id": job_id},
+    )
+    fakes = {model: _HiggsfieldModel(model) for model in PINNED_MODELS}
+    sink = FakeSink(provider_name=HIGGSFIELD_NAME)
+    fakes[chosen].pending_polls = 1
+    enabled_then = await live_provider_keys(SOUL_MODEL, chosen)
+    await run_once(sessions, _registered(enabled_then, fakes), sink, get_settings())
+    job, _ = await _load(sessions, world, job_id)
+    assert job.state is ExecutionState.WAITING_PROVIDER
+
+    enabled_now = await live_provider_keys(SOUL_MODEL)
+    await _requeue(connection, world)
+    await run_once(sessions, _registered(enabled_now, fakes), sink, get_settings())
+
+    job, reservation = await _load(sessions, world, job_id)
+    assert job.state is ExecutionState.SUCCEEDED
+    assert reservation is ReservationState.COMMITTED
+    assert sink.models == [chosen]
+    assert sum(fakes[chosen].submits.values()) == 1
+
+
+async def test_a_queued_job_still_runs_after_its_model_is_turned_off(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    # Admitted while the model was enabled (credits already reserved), so it runs on that model.
+    chosen = "marketing-studio/image"
+    await connection.execute(
+        text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(world.a.tenant_id)}
+    )
+    await connection.execute(
+        text("UPDATE jobs SET provider = :p, model = :m WHERE id = :id"),
+        {"p": HIGGSFIELD_NAME, "m": chosen, "id": job_id},
+    )
+    fakes = {model: _HiggsfieldModel(model) for model in PINNED_MODELS}
+    sink = FakeSink(provider_name=HIGGSFIELD_NAME)
+
+    keys = await live_provider_keys(SOUL_MODEL)
+    await run_once(sessions, _registered(keys, fakes), sink, get_settings())
+
+    job, _ = await _load(sessions, world, job_id)
+    assert job.state is ExecutionState.SUCCEEDED
+    assert sink.models == [chosen]
+    assert sum(fakes[SOUL_MODEL].submits.values()) == 0
+
+
+def _registered(keys: list[str], fakes: dict[str, _HiggsfieldModel]) -> dict[str, ImageProvider]:
+    # A fake for each key the live worker registered (`higgsfield:<model>`), and for no other.
+    return {key: fakes[key.split(":", 1)[1]] for key in keys}
+
+
+async def test_a_job_whose_model_has_no_provider_is_not_configured(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    # A model without pinned settings has no provider: the job fails, never another model.
+    await connection.execute(
+        text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(world.a.tenant_id)}
+    )
+    await connection.execute(
+        text("UPDATE jobs SET provider = :p, model = :m WHERE id = :id"),
+        {"p": HIGGSFIELD_NAME, "m": "test/unpinned-model", "id": job_id},
     )
     other = _HiggsfieldModel(PROBED_MODEL)
 
@@ -1122,13 +1186,16 @@ async def test_live_mode_with_complete_settings_starts_now_the_gate_is_real() ->
     )
 
     providers = build_providers(settings)
-    provider = providers[provider_key(HIGGSFIELD_NAME, PROBED_MODEL)]
     try:
-        assert list(providers) == [provider_key(HIGGSFIELD_NAME, PROBED_MODEL)]
-        assert isinstance(provider, HiggsfieldProvider)
+        # Every pinned model gets one, enabled or not (jobs accepted earlier still need theirs).
+        assert sorted(providers) == sorted(
+            provider_key(HIGGSFIELD_NAME, model) for model in PINNED_MODELS
+        )
+        assert isinstance(
+            providers[provider_key(HIGGSFIELD_NAME, PROBED_MODEL)], HiggsfieldProvider
+        )
     finally:
-        if isinstance(provider, HiggsfieldProvider):
-            await provider.aclose()
+        await connector.close_providers(providers)
 
 
 def test_live_mode_with_an_unprobed_model_refuses_to_start() -> None:

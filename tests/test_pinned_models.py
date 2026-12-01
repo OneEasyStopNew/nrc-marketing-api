@@ -201,13 +201,14 @@ def test_enabled_models_default_to_the_single_configured_model() -> None:
     assert settings(higgsfield_models=(SOUL, STUDIO)).enabled_image_models == (SOUL, STUDIO)
 
 
-async def test_live_worker_builds_one_provider_per_enabled_model() -> None:
+async def test_live_worker_builds_a_provider_for_every_pinned_model() -> None:
+    # Only Soul 2 is enabled, but jobs accepted while other models were enabled still need theirs.
     live = get_settings().model_copy(
         update={
             "generation_mode": "live",
             "higgsfield_api_key": SecretStr("test-id:test-secret"),
             "higgsfield_model": SOUL,
-            "higgsfield_models": (SOUL, STUDIO, IDEOGRAM),
+            "higgsfield_models": (SOUL,),
             "higgsfield_output_hosts": ("images.example.test",),
         }
     )
@@ -215,9 +216,9 @@ async def test_live_worker_builds_one_provider_per_enabled_model() -> None:
     providers = build_providers(live)
     try:
         assert sorted(providers) == sorted(
-            provider_key(HIGGSFIELD_NAME, model) for model in (SOUL, STUDIO, IDEOGRAM)
+            provider_key(HIGGSFIELD_NAME, model) for model in PINNED_MODELS
         )
-        assert {p.model for p in providers.values()} == {SOUL, STUDIO, IDEOGRAM}
+        assert {p.model for p in providers.values()} == set(PINNED_MODELS)
     finally:
         for p in providers.values():
             if isinstance(p, HiggsfieldProvider):

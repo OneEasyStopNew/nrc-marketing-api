@@ -68,6 +68,7 @@ from app.services.providers.higgsfield import (
     missing_live_settings,
     with_higgsfield_key,
 )
+from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.providers.simulator import SIMULATOR_NAME, SimulatedImageProvider
 from app.services.spend import usd_micros as _usd_micros
 from app.services.storage import ObjectStorage
@@ -1077,10 +1078,13 @@ def build_providers(settings: Settings) -> dict[str, ImageProvider]:
     if settings.generation_mode == "simulator":
         return {SIMULATOR_NAME: SimulatedImageProvider()}
     check_live_mode(settings)
-    # One provider per enabled model: each holds one model's pinned settings.
+    # One provider per pinned model, each holding that model's pinned settings. Every pinned
+    # model, not only HIGGSFIELD_MODELS: that setting limits what the API accepts, and a job
+    # accepted before its model was removed must still poll, fetch and cancel. _submit and
+    # _reconcile refuse a provider whose model differs from the job's.
     return {
         provider_key(HIGGSFIELD_NAME, model): create_provider(settings, model=model)
-        for model in settings.enabled_image_models
+        for model in PINNED_MODELS
     }
 
 
