@@ -120,7 +120,7 @@ the registry; `tests/test_channel_capabilities.py` checks this table matches it.
 | threads | supported | supported | supported | supported | supported | unsupported | supported |
 | tiktok | unsupported | supported | supported | supported | supported | unsupported | unsupported |
 | linkedin | supported | supported | supported | supported | supported | unsupported | supported |
-| youtube | restricted | restricted | unsupported | supported | supported | unsupported | unsupported |
+| youtube | restricted | restricted | unsupported | supported, built | supported, built | unsupported | unsupported |
 | pinterest | unsupported | supported | supported | supported | supported | unsupported | supported |
 | snapchat | unsupported | restricted | unsupported | restricted | restricted | restricted | restricted |
 <!-- matrix:end -->
@@ -129,13 +129,14 @@ Sources and API versions (checked 1 Dec 2026) are in each record's `evidence`, `
 `verified_on` (`GET /channel-capabilities`). Meta: Graph API v27.0 is current; the app still pins
 v26.0 (`META_GRAPH_VERSION`). Values the docs do not state are null. Unverified items: Facebook
 text and video limits, LinkedIn post text limit, Pinterest media limits, TikTok minimum video
-length, YouTube Analytics API details.
+length, YouTube Analytics API details. YouTube (NRC-37): see docs/youtube.md.
 
 ## Pending (not done here)
 
 - Real publishing and the scheduler: NRC-14 (Facebook), NRC-15 / NRC-32 (Instagram, Reels,
-  Stories, carousels), connector tickets above. Until they ship, only Facebook image is
-  `enabled`, so only Facebook Page accounts can pass the gate.
+  Stories, carousels), connector tickets above. Facebook image and YouTube video and Shorts
+  (NRC-37's upload client, driven by the NRC-14 scheduler) are `enabled`; nothing else can pass
+  the gate yet.
 - Invalidating unsent approvals when capabilities change: NRC-12 / NRC-14 act on
   `CAPABILITY_CHANGED`. This ticket provides the version and the block, not the approval records.
 - Provider app review, audits and allowlists (Meta App Review, TikTok audit, LinkedIn Community

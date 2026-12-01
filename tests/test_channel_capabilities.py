@@ -34,7 +34,7 @@ KNOWN = {
     Network.THREADS: ("threads-v1.0-2026-12-01", "02f60ab31ad27ebe"),
     Network.TIKTOK: ("tiktok-v2-2026-12-01", "222f08d419028d7f"),
     Network.LINKEDIN: ("linkedin-202611-2026-12-01", "fc741aef3f8e0d91"),
-    Network.YOUTUBE: ("youtube-v3-2026-12-01", "5552df9d6070b277"),
+    Network.YOUTUBE: ("youtube-v3-2026-12-01-nrc37", "ef22d4d6240f48a1"),
     Network.PINTEREST: ("pinterest-v5-2026-12-01", "a018fb72d3d9aa4d"),
     Network.SNAPCHAT: ("snapchat-ppapi-v1-2026-12-01", "055949ee15df808f"),
 }
