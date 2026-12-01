@@ -215,8 +215,9 @@ async def test_failed_video_processing_is_never_shown_as_published(scene: Scene)
 
 
 async def test_a_lost_answer_without_an_id_waits_for_a_person_and_is_never_resent(
-    scene: Scene, connection: AsyncConnection, world: World
+    scene: Scene, connection: AsyncConnection, world: World, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.INFO)
     published = await scene.publish()
     scene.meta.lose_answer.add("publish_text")
     scene.meta.errors["publish_text"] = [MetaOutcomeUnknownError("No answer (ReadTimeout).")]
@@ -238,6 +239,9 @@ async def test_a_lost_answer_without_an_id_waits_for_a_person_and_is_never_resen
     assert unknown["state"] == "UNKNOWN"
     assert unknown["state_code"] == "PROVIDER_OUTCOME_UNKNOWN"
     assert unknown["unknown_since"] is not None
+    assert "metric=publication.outcome_unknown value=1" in caplog.text
+    assert "correlation_id=" in caplog.text
+    assert "publication needs operator review" in caplog.text
     assert lookup.status_code == 409
     assert lookup.json()["code"] == "RECONCILE_NEEDS_REVIEW"
     assert retry.status_code == 409
