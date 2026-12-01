@@ -79,6 +79,8 @@ class Job(Base):
             use_alter=True,
         ),
         Index("ix_jobs_tenant_id_state", "tenant_id", "state"),
+        # Analytics (NRC-45) reads one tenant's jobs over a created_at range.
+        Index("ix_jobs_tenant_id_created_at", "tenant_id", "created_at"),
         # provider_in_flight() runs under a lock every submit waits on: never a full scan.
         Index(
             "ix_jobs_provider_in_flight",
