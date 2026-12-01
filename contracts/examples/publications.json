@@ -1,0 +1,352 @@
+{
+  "_note": "NRC-14 sample responses for scheduling and tracking Facebook posts. All data is synthetic; post ids and permalinks are made up. Validated against the API schemas by tests/test_contract.py. Flow: POST /publications (202, recorded before the answer) -> poll GET /publications/{id} -> PUBLISHED, with a permalink only after Meta confirms. Until NRC-12 approvals are wired, new publications come back BLOCKED with APPROVAL_GUARD_UNAVAILABLE.",
+  "publication_scheduled": {
+    "request": "POST /v1/marketing/publications  (publisher, X-Tenant-Id: 7b0e6a52-..., Idempotency-Key: 1f0c...)  {\"creative_id\": \"5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f\", \"creative_version\": 3, \"approval_id\": \"e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b\", \"approval_manifest_hash\": \"4c1fe8a09b7d3c2e5f6a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e\", \"channel_account_id\": \"2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e\", \"content_type\": \"image\", \"asset_id\": \"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d\", \"publish_now\": false, \"scheduled_local_time\": \"2026-12-10T09:30:00\", \"timezone\": \"America/New_York\"}",
+    "status": 202,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "3f6a9c2e-1b4d-4e7f-8a0b-2c5d8e1f4a7b",
+      "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
+      "creative_version": 3,
+      "approval_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+      "approval_manifest_hash": "4c1fe8a09b7d3c2e5f6a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e",
+      "channel_account_id": "2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e",
+      "channel": "facebook",
+      "content_type": "image",
+      "asset_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+      "state": "SCHEDULED",
+      "state_code": null,
+      "state_message": null,
+      "version": 1,
+      "publish_now": false,
+      "scheduled_local_time": "2026-12-10T09:30:00",
+      "timezone": "America/New_York",
+      "dispatch_at": "2026-12-10T14:30:00Z",
+      "provider_post_id": null,
+      "permalink_url": null,
+      "published_at": null,
+      "unknown_since": null,
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-02T10:15:00Z",
+      "updated_at": "2026-12-02T10:15:00Z",
+      "cancelled_at": null,
+      "residual_risk": null,
+      "attempts": [
+        {
+          "attempt_id": "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d",
+          "number": 1,
+          "state": "SCHEDULED",
+          "trigger": "create",
+          "due_at": "2026-12-10T14:30:00Z",
+          "validating_at": null,
+          "submitted_at": null,
+          "finished_at": null,
+          "due_to_submit_ms": null,
+          "provider_post_id": null,
+          "provider_media_id": null,
+          "provider_trace_id": null,
+          "failure_code": null,
+          "failure_message": null,
+          "outcome_source": null,
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-02T10:15:00Z"
+        }
+      ]
+    }
+  },
+  "publication_published": {
+    "request": "GET /v1/marketing/publications/8d1e4f7a-2b5c-4d8e-9f1a-3b6c9d2e5f8a",
+    "status": 200,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "8d1e4f7a-2b5c-4d8e-9f1a-3b6c9d2e5f8a",
+      "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
+      "creative_version": 3,
+      "approval_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+      "approval_manifest_hash": "4c1fe8a09b7d3c2e5f6a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e",
+      "channel_account_id": "2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e",
+      "channel": "facebook",
+      "content_type": "image",
+      "asset_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+      "state": "PUBLISHED",
+      "state_code": null,
+      "state_message": null,
+      "version": 5,
+      "publish_now": false,
+      "scheduled_local_time": "2026-12-10T09:30:00",
+      "timezone": "America/New_York",
+      "dispatch_at": "2026-12-10T14:30:00Z",
+      "provider_post_id": "104567890123456_789012345678901",
+      "permalink_url": "https://www.facebook.com/104567890123456/posts/789012345678901",
+      "published_at": "2026-12-10T14:30:06Z",
+      "unknown_since": null,
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-02T10:15:00Z",
+      "updated_at": "2026-12-10T14:30:06Z",
+      "cancelled_at": null,
+      "residual_risk": "Meta may already show this post. It cannot be withdrawn from this app (removal is not built yet); remove it on the Facebook Page if needed.",
+      "attempts": [
+        {
+          "attempt_id": "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e",
+          "number": 1,
+          "state": "PUBLISHED",
+          "trigger": "create",
+          "due_at": "2026-12-10T14:30:00Z",
+          "validating_at": "2026-12-10T14:30:01Z",
+          "submitted_at": "2026-12-10T14:30:02Z",
+          "finished_at": "2026-12-10T14:30:06Z",
+          "due_to_submit_ms": 2140,
+          "provider_post_id": "104567890123456_789012345678901",
+          "provider_media_id": "789012345678900",
+          "provider_trace_id": "AbCdEf123GhIjK",
+          "failure_code": null,
+          "failure_message": null,
+          "outcome_source": "submit",
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-02T10:15:00Z"
+        }
+      ]
+    }
+  },
+  "publication_unknown": {
+    "request": "GET /v1/marketing/publications/c4d5e6f7-a8b9-4c0d-8e1f-2a3b4c5d6e7f  (Meta timed out after the post was sent and no post id came back: a person checks the Page, then POST .../reconcile)",
+    "status": 200,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "c4d5e6f7-a8b9-4c0d-8e1f-2a3b4c5d6e7f",
+      "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
+      "creative_version": 3,
+      "approval_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+      "approval_manifest_hash": "4c1fe8a09b7d3c2e5f6a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e",
+      "channel_account_id": "2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e",
+      "channel": "facebook",
+      "content_type": "text",
+      "asset_id": null,
+      "state": "UNKNOWN",
+      "state_code": "PROVIDER_OUTCOME_UNKNOWN",
+      "state_message": "No answer from Meta (ReadTimeout).",
+      "version": 4,
+      "publish_now": true,
+      "scheduled_local_time": null,
+      "timezone": null,
+      "dispatch_at": "2026-12-03T09:00:00Z",
+      "provider_post_id": null,
+      "permalink_url": null,
+      "published_at": null,
+      "unknown_since": "2026-12-03T09:00:12Z",
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-03T09:00:00Z",
+      "updated_at": "2026-12-03T09:00:12Z",
+      "cancelled_at": null,
+      "residual_risk": "Meta may already show this post. It cannot be withdrawn from this app (removal is not built yet); remove it on the Facebook Page if needed.",
+      "attempts": [
+        {
+          "attempt_id": "d5e6f7a8-b9c0-4d1e-9f2a-3b4c5d6e7f80",
+          "number": 1,
+          "state": "UNKNOWN",
+          "trigger": "create",
+          "due_at": "2026-12-03T09:00:00Z",
+          "validating_at": "2026-12-03T09:00:01Z",
+          "submitted_at": "2026-12-03T09:00:02Z",
+          "finished_at": null,
+          "due_to_submit_ms": 1830,
+          "provider_post_id": null,
+          "provider_media_id": null,
+          "provider_trace_id": null,
+          "failure_code": "PROVIDER_OUTCOME_UNKNOWN",
+          "failure_message": "No answer from Meta (ReadTimeout).",
+          "outcome_source": null,
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-03T09:00:00Z"
+        }
+      ]
+    }
+  },
+  "publication_blocked_until_approvals_are_wired": {
+    "request": "POST /v1/marketing/publications  (NRC-12 approval guard not connected yet)",
+    "status": 202,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "e6f7a8b9-c0d1-4e2f-8a3b-4c5d6e7f8091",
+      "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
+      "creative_version": 3,
+      "approval_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+      "approval_manifest_hash": "4c1fe8a09b7d3c2e5f6a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e",
+      "channel_account_id": "2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e",
+      "channel": "facebook",
+      "content_type": "text",
+      "asset_id": null,
+      "state": "BLOCKED",
+      "state_code": "APPROVAL_GUARD_UNAVAILABLE",
+      "state_message": "Approval checks are not connected yet, so nothing is sent. Retry once approvals are live.",
+      "version": 1,
+      "publish_now": true,
+      "scheduled_local_time": null,
+      "timezone": null,
+      "dispatch_at": "2026-12-02T11:00:00Z",
+      "provider_post_id": null,
+      "permalink_url": null,
+      "published_at": null,
+      "unknown_since": null,
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-02T11:00:00Z",
+      "updated_at": "2026-12-02T11:00:00Z",
+      "cancelled_at": null,
+      "residual_risk": null,
+      "attempts": [
+        {
+          "attempt_id": "f7a8b9c0-d1e2-4f3a-9b4c-5d6e7f809102",
+          "number": 1,
+          "state": "BLOCKED",
+          "trigger": "create",
+          "due_at": "2026-12-02T11:00:00Z",
+          "validating_at": null,
+          "submitted_at": null,
+          "finished_at": null,
+          "due_to_submit_ms": null,
+          "provider_post_id": null,
+          "provider_media_id": null,
+          "provider_trace_id": null,
+          "failure_code": null,
+          "failure_message": null,
+          "outcome_source": null,
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-02T11:00:00Z"
+        }
+      ]
+    }
+  },
+  "publications_page": {
+    "request": "GET /v1/marketing/publications?limit=2",
+    "status": 200,
+    "schema": "PublicationPage",
+    "body": {
+      "items": [
+        {
+          "publication_id": "8d1e4f7a-2b5c-4d8e-9f1a-3b6c9d2e5f8a",
+          "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
+          "creative_version": 3,
+          "approval_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+          "approval_manifest_hash": "4c1fe8a09b7d3c2e5f6a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e",
+          "channel_account_id": "2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e",
+          "channel": "facebook",
+          "content_type": "image",
+          "asset_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+          "state": "PUBLISHED",
+          "state_code": null,
+          "state_message": null,
+          "version": 5,
+          "publish_now": false,
+          "scheduled_local_time": "2026-12-10T09:30:00",
+          "timezone": "America/New_York",
+          "dispatch_at": "2026-12-10T14:30:00Z",
+          "provider_post_id": "104567890123456_789012345678901",
+          "permalink_url": "https://www.facebook.com/104567890123456/posts/789012345678901",
+          "published_at": "2026-12-10T14:30:06Z",
+          "unknown_since": null,
+          "created_by": "publisher-sub-6f1d",
+          "created_at": "2026-12-02T10:15:00Z",
+          "updated_at": "2026-12-10T14:30:06Z",
+          "cancelled_at": null
+        },
+        {
+          "publication_id": "3f6a9c2e-1b4d-4e7f-8a0b-2c5d8e1f4a7b",
+          "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
+          "creative_version": 3,
+          "approval_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+          "approval_manifest_hash": "4c1fe8a09b7d3c2e5f6a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e",
+          "channel_account_id": "2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e",
+          "channel": "facebook",
+          "content_type": "image",
+          "asset_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+          "state": "SCHEDULED",
+          "state_code": null,
+          "state_message": null,
+          "version": 1,
+          "publish_now": false,
+          "scheduled_local_time": "2026-12-10T09:30:00",
+          "timezone": "America/New_York",
+          "dispatch_at": "2026-12-10T14:30:00Z",
+          "provider_post_id": null,
+          "permalink_url": null,
+          "published_at": null,
+          "unknown_since": null,
+          "created_by": "publisher-sub-6f1d",
+          "created_at": "2026-12-02T10:15:00Z",
+          "updated_at": "2026-12-02T10:15:00Z",
+          "cancelled_at": null
+        }
+      ],
+      "next_before": "2026-12-02T10:15:00Z"
+    }
+  },
+  "publishing_paused": {
+    "request": "POST /v1/marketing/publishing-controls/pause  {\"reason\": \"Wrong study phone number on the landing page\"}",
+    "status": 200,
+    "schema": "PublishingControlsRead",
+    "body": {
+      "global_paused": false,
+      "tenant_paused": true,
+      "reason": "Wrong study phone number on the landing page",
+      "changed_by": "publisher-sub-6f1d",
+      "changed_at": "2026-12-04T08:05:00Z"
+    }
+  },
+  "error_ambiguous_local_time": {
+    "request": "POST /v1/marketing/publications  ... \"scheduled_local_time\": \"2027-11-07T01:30:00\", \"timezone\": \"America/New_York\"",
+    "status": 422,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "SCHEDULE_TIME_INVALID",
+      "message": "That time happens twice in this time zone (clocks move back then). Pick another time.",
+      "request_id": "req-7f3a9c2e1b4d",
+      "details": {
+        "reason": "AMBIGUOUS_LOCAL_TIME",
+        "candidates_utc": [
+          "2027-11-07T05:30:00+00:00",
+          "2027-11-07T06:30:00+00:00"
+        ]
+      },
+      "retryable": false
+    }
+  },
+  "error_stale_approval": {
+    "request": "POST /v1/marketing/publications  (the creative was edited after approval)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_NOT_ALLOWED",
+      "message": "The approval no longer covers the creative as it is now. Get a new approval.",
+      "request_id": "req-9e0c1b2a3c4d",
+      "details": {
+        "reason": "APPROVAL_NOT_FRESH",
+        "approval_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+        "decision": "APPROVE",
+        "stale_reasons": [
+          "CONTENT_CHANGED"
+        ]
+      },
+      "retryable": false
+    }
+  },
+  "error_cancel_after_publish": {
+    "request": "POST /v1/marketing/publications/8d1e4f7a-2b5c-4d8e-9f1a-3b6c9d2e5f8a/cancel  If-Match: \"5\"",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_STATE_CONFLICT",
+      "message": "A PUBLISHED publication cannot be cancelled.",
+      "request_id": "req-2b5c8d1e4f7a",
+      "details": {
+        "state": "PUBLISHED",
+        "action": "cancelled",
+        "residual_risk": "Meta may already show this post. It cannot be withdrawn from this app (removal is not built yet); remove it on the Facebook Page if needed."
+      },
+      "retryable": false
+    }
+  }
+}
