@@ -9,7 +9,8 @@ point at it keep working, and it can be restored.
 ## Who can remove a file
 
 - Callers with `media:archive` in `GET /me` capabilities: creators (files they added) and admins
-  (any file in the tenant). Show the Remove action only when the capability is present.
+  (any file in the studies they can access). Show the Remove action only when the capability is
+  present.
 - A creator acting on someone else's file gets `403 FORBIDDEN`. Reviewers, publishers and policy
   admins don't have the capability.
 

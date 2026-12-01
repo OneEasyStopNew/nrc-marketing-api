@@ -33,7 +33,8 @@ async def _load_for_change(db: AsyncSession, ctx: TenantContext, asset_id: UUID)
 
     Raises:
         NotFoundError: another tenant's asset, one in a study the caller can't see, or none.
-        PermissionDeniedError: a creator acting on someone else's file. Admins may act on any.
+        PermissionDeniedError: a creator acting on someone else's file. Admins may act on any
+            file in the studies they can access.
     """
     row = (await db.execute(visible_assets(ctx).where(Asset.id == asset_id))).one_or_none()
     if row is None:

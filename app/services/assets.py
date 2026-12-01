@@ -298,6 +298,12 @@ async def get_asset(
     )
 
 
+def check_include_archived(ctx: TenantContext, include_archived: bool) -> None:
+    # Archived files are listed only for people who may archive (to find and restore them).
+    if include_archived and Capability.MEDIA_ARCHIVE not in ctx.capabilities:
+        raise PermissionDeniedError(f"Your role does not allow {Capability.MEDIA_ARCHIVE.value}.")
+
+
 async def list_media(
     db: AsyncSession,
     ctx: TenantContext,
@@ -317,8 +323,7 @@ async def list_media(
     Raises:
         PermissionDeniedError: include_archived without media:archive.
     """
-    if include_archived and Capability.MEDIA_ARCHIVE not in ctx.capabilities:
-        raise PermissionDeniedError(f"Your role does not allow {Capability.MEDIA_ARCHIVE.value}.")
+    check_include_archived(ctx, include_archived)
     query = (
         visible_assets(ctx)
         .outerjoin(Job, (Job.tenant_id == Asset.tenant_id) & (Job.id == Asset.job_id))

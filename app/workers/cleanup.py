@@ -129,7 +129,12 @@ async def run_once(
             return None
         await _clean_uploads(run)
         for prefix in CLEANUP_PREFIXES:
-            await _clean_strays(run, prefix)
+            try:
+                await _clean_strays(run, prefix)
+            except StorageError:
+                # The other folder and the summary still run; this one is scanned next time.
+                report.failed += 1
+                logger.warning("stray scan failed, retrying next run prefix=%s", prefix)
         # Ends the lock transaction (it holds nothing else), which releases the lock.
         await lock_db.commit()
     _log_summary(report)
@@ -385,7 +390,11 @@ async def _delete(
     tenant_id: UUID | None = None,
     upload_id: UUID | None = None,
 ) -> bool:
-    """Delete these versions by id and audit each deleted one. True when none failed."""
+    """Delete these versions by id and audit each deleted one. True when none failed.
+
+    Storage and the database can't commit together: each deleted version is logged first, so
+    if the audit insert then fails (or the process dies) the log still records the deletion.
+    """
     failed = False
     batch = run.settings.upload_cleanup_batch_size
     for start in range(0, len(versions), batch):
@@ -393,6 +402,17 @@ async def _delete(
         failed = failed or bool(result.failed)
         if not result.deleted:
             continue
+        run.report.count(reason, result.deleted)
+        for version in result.deleted:
+            logger.info(
+                "deleted object version reason=%s key=%s version=%s upload=%s tenant=%s run=%s",
+                reason.value,
+                version.key,
+                version.version_id,
+                upload_id,
+                tenant_id,
+                run.report.run_id,
+            )
         async with run.sessions() as db:
             # A plain INSERT: the worker may insert audit rows but not read them back, so no
             # RETURNING (the ORM would fetch created_at).
@@ -415,16 +435,6 @@ async def _delete(
                 ],
             )
             await db.commit()
-        run.report.count(reason, result.deleted)
-        for version in result.deleted:
-            logger.info(
-                "deleted object version reason=%s key=%s version=%s upload=%s run=%s",
-                reason.value,
-                version.key,
-                version.version_id,
-                upload_id,
-                run.report.run_id,
-            )
     return not failed
 
 

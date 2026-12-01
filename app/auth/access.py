@@ -31,7 +31,8 @@ class Capability(StrEnum):
     PUBLICATION_MANAGE = "publication:manage"
     MEMBERSHIP_MANAGE = "membership:manage"
     # Remove a file from the media library (soft delete) or restore it. Creators may act on
-    # files they created; admins on any file in the tenant (app.services.archive).
+    # files they created; admins on any file in the studies they can access
+    # (app.services.archive).
     MEDIA_ARCHIVE = "media:archive"
 
 

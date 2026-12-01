@@ -183,8 +183,8 @@ _ARCHIVE_FORBIDDEN = {
     description="Hides the file from GET /media and refuses it for anything new "
     "(409 ASSET_ARCHIVED). Nothing is deleted: records that point at it keep working, and "
     "POST /assets/{asset_id}/restore brings it back. Safe to repeat. Creators may remove files "
-    "they added; admins any file. 409 ASSET_IN_USE (details.creatives) while a draft shows it as "
-    "its current image.",
+    "they added; admins any file in the studies they can access. 409 ASSET_IN_USE "
+    "(details.creatives) while a draft shows it as its current image.",
     responses={
         403: _ARCHIVE_FORBIDDEN,
         404: _ARCHIVE_NOT_FOUND,
@@ -262,6 +262,8 @@ async def list_media(
         bool, Query(description="Also list files removed from the library (needs media:archive).")
     ] = False,
 ) -> MediaPage:
+    # Checked before the demo stubs too, so the permission is the same in every mode.
+    assets.check_include_archived(ctx, include_archived)
     if stubs is not None:
         return await stubs.list_media(db, ctx, before=cursor, limit=limit)
     return await assets.list_media(

@@ -61,7 +61,7 @@ CREATE FUNCTION upload_cleanup_candidates(
     rejected_retention_seconds integer
 )
 RETURNS TABLE (upload_id uuid, tenant_id uuid)
-LANGUAGE sql STABLE SECURITY DEFINER
+LANGUAGE sql VOLATILE SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $$
     SELECT u.id, u.tenant_id

@@ -1,4 +1,3 @@
-# ruff: noqa: F811  the per-test bucket fixtures come from test_upload_cleanup by name
 """The upload cleanup job racing the upload endpoints, on committed data (NRC-3).
 
 Each side uses its own connections, as in production: the API through its routes, the job through
@@ -28,20 +27,35 @@ from app.db.session import create_engine, create_sessionmaker
 from app.main import create_app
 from app.services.storage import ObjectStorage
 from app.workers import cleanup
-from tests.conftest import AuthHeaders, IntegrationEnv, SeededTenant, StaticKeys, needs_seaweedfs
-from tests.test_upload_cleanup import (  # noqa: F401  fixtures used by name
-    _put,
-    _versions,
-    bucket,
-    local_credentials,
-    settings,
-    storage,
+from tests.conftest import (
+    AuthHeaders,
+    IntegrationEnv,
+    SeededTenant,
+    StaticKeys,
+    needs_seaweedfs,
+    object_versions,
+    put_version,
 )
 
 pytestmark = needs_seaweedfs
 
 ASSETS = "/v1/marketing/assets"
 BODY = b"synthetic-race"
+
+
+@pytest.fixture
+def bucket(cleanup_bucket: str) -> str:
+    return cleanup_bucket
+
+
+@pytest.fixture
+def settings(cleanup_settings: Settings) -> Settings:
+    return cleanup_settings
+
+
+@pytest.fixture
+def storage(cleanup_storage: ObjectStorage) -> ObjectStorage:
+    return cleanup_storage
 
 
 @pytest.fixture
@@ -101,7 +115,7 @@ async def _pending(owner: Any, tenant: SeededTenant, bucket: str, *, sub: str) -
         key=key,
         sub=sub,
     )
-    _put(bucket, key, BODY)
+    put_version(bucket, key, BODY)
     return upload_id, key
 
 
@@ -148,10 +162,10 @@ async def test_complete_and_expiry_racing_never_split_an_upload(
         row = await _state(owner, upload_id)
         assert response.json()["status"] == row.state
         if row.state == "QUARANTINED":
-            assert len(_versions(bucket, key)) == 1
+            assert len(object_versions(bucket, key)) == 1
         else:
             assert row.state == "EXPIRED"
-            assert _versions(bucket, key) == []
+            assert object_versions(bucket, key) == []
 
 
 async def test_a_new_link_and_expiry_racing_never_split_an_upload(
@@ -186,12 +200,12 @@ async def test_a_new_link_and_expiry_racing_never_split_an_upload(
         if response.status_code == 200:
             # The new link won: still pending, with a valid link and its file.
             assert (row.state, row.link_valid) == ("PENDING_UPLOAD", True)
-            assert len(_versions(bucket, key)) == 1
+            assert len(object_versions(bucket, key)) == 1
         else:
             assert response.status_code == 409, response.text
             assert response.json()["details"] == {"status": "EXPIRED"}
             assert row.state == "EXPIRED"
-            assert _versions(bucket, key) == []
+            assert object_versions(bucket, key) == []
 
 
 async def test_only_one_cleanup_runs_at_a_time(
@@ -219,7 +233,7 @@ async def test_only_one_cleanup_runs_at_a_time(
 
     assert skipped is None
     assert (await _state(owner, upload_id)).state == "PENDING_UPLOAD"
-    assert len(_versions(bucket, key)) == 1
+    assert len(object_versions(bucket, key)) == 1
     report = await cleanup.run_once(worker_sessions, storage, settings, dry_run=False)
     assert report is not None
     assert (await _state(owner, upload_id)).state == "EXPIRED"
@@ -235,7 +249,7 @@ async def test_a_stray_claimed_between_the_check_and_the_delete_is_kept(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     stray = f"uploads/2026/12/{uuid4()}.png"
-    version = _put(bucket, stray, BODY)
+    version = put_version(bucket, stray, BODY)
     real_referenced = cleanup._referenced
     calls = 0
 
@@ -269,5 +283,5 @@ async def test_a_stray_claimed_between_the_check_and_the_delete_is_kept(
 
     assert report is not None
     assert calls == 2
-    assert _versions(bucket, stray) == [version]
+    assert object_versions(bucket, stray) == [version]
     assert sum(report.deleted_versions.values()) == 0

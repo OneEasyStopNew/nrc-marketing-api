@@ -7,32 +7,32 @@ marketing_worker on the test's connection (rolled back afterwards).
 
 import json
 import logging
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-import boto3
 import httpx
 import pytest
-from botocore.config import Config as BotoConfig
 from sqlalchemy import Row, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.core.config import Settings, get_settings
+from app.core.config import Settings
 from app.models.enums import CleanupReason, UploadState
 from app.services.storage import ObjectStorage, StorageError
 from app.workers import cleanup
 from app.workers.cleanup import CleanupConfigError
 from tests.conftest import (
-    ENDPOINT,
     AuthHeaders,
     SeededTenant,
     Sessions,
     World,
     as_role,
+    drop_test_bucket,
     needs_seaweedfs,
+    object_versions,
+    put_version,
+    s3_test_client,
 )
 
 pytestmark = needs_seaweedfs
@@ -42,74 +42,19 @@ HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
 
 
-@pytest.fixture(autouse=True)
-def local_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Local-only values that open the SeaweedFS container, not AWS.
-    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "localdev")
-    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "localdev-password")
-    monkeypatch.delenv("AWS_PROFILE", raising=False)
-
-
-def _raw() -> Any:
-    return boto3.client(
-        "s3",
-        endpoint_url=ENDPOINT,
-        region_name="us-east-1",
-        config=BotoConfig(s3={"addressing_style": "path"}),
-    )
-
-
-def _empty_and_remove(bucket: str) -> None:
-    raw = _raw()
-    listed = raw.list_object_versions(Bucket=bucket)
-    objects = [
-        {"Key": item["Key"], "VersionId": item["VersionId"]}
-        for item in listed.get("Versions", []) + listed.get("DeleteMarkers", [])
-    ]
-    if objects:
-        raw.delete_objects(Bucket=bucket, Delete={"Objects": objects})
-    raw.delete_bucket(Bucket=bucket)
+@pytest.fixture
+def bucket(cleanup_bucket: str) -> str:
+    return cleanup_bucket
 
 
 @pytest.fixture
-def bucket(local_credentials: None) -> Iterator[str]:
-    name = f"nrc-test-cleanup-{uuid4().hex[:12]}"
-    raw = _raw()
-    raw.create_bucket(Bucket=name)
-    raw.put_bucket_versioning(Bucket=name, VersioningConfiguration={"Status": "Enabled"})
-    yield name
-    _empty_and_remove(name)
+def settings(cleanup_settings: Settings) -> Settings:
+    return cleanup_settings
 
 
 @pytest.fixture
-def settings(bucket: str) -> Settings:
-    return get_settings().model_copy(
-        update={
-            "aws_s3_bucket": bucket,
-            "aws_endpoint_url_s3": ENDPOINT,
-            "s3_force_path_style": True,
-            "aws_profile": None,
-        }
-    )
-
-
-@pytest.fixture
-def storage(settings: Settings) -> ObjectStorage:
-    return ObjectStorage(settings)
-
-
-def _put(bucket: str, key: str, body: bytes = b"synthetic") -> str:
-    version: str = _raw().put_object(Bucket=bucket, Key=key, Body=body)["VersionId"]
-    return version
-
-
-def _versions(bucket: str, key: str) -> list[str]:
-    listed = _raw().list_object_versions(Bucket=bucket, Prefix=key)
-    return sorted(
-        item["VersionId"]
-        for item in listed.get("Versions", []) + listed.get("DeleteMarkers", [])
-        if item["Key"] == key
-    )
+def storage(cleanup_storage: ObjectStorage) -> ObjectStorage:
+    return cleanup_storage
 
 
 async def _owner(
@@ -219,17 +164,17 @@ async def test_an_unfinished_upload_expires_after_its_retention_and_its_bytes_go
         connection, world.a, bucket, UploadState.PENDING_UPLOAD, url_expired_ago=25 * HOUR
     )
     # Two PUTs under the link and a delete marker: every version and marker must go.
-    _put(bucket, key, b"first")
-    _put(bucket, key, b"second")
-    _raw().delete_object(Bucket=bucket, Key=key)
-    before = _versions(bucket, key)
+    put_version(bucket, key, b"first")
+    put_version(bucket, key, b"second")
+    s3_test_client().delete_object(Bucket=bucket, Key=key)
+    before = object_versions(bucket, key)
 
     report = await _run(sessions, storage, settings)
 
     row = await _row(connection, world.a, upload_id)
     assert (row.state, row.reason_code) == ("EXPIRED", "UPLOAD_EXPIRED")
     assert row.bytes_deleted_at is not None
-    assert _versions(bucket, key) == []
+    assert object_versions(bucket, key) == []
     audit = await _audit(connection, key)
     assert sorted(version for _, version, _ in audit) == before
     assert {reason for reason, _, _ in audit} == {CleanupReason.UPLOAD_EXPIRED.value}
@@ -251,12 +196,12 @@ async def test_an_unfinished_upload_within_its_retention_is_kept(
     upload_id, key = await _upload(
         connection, world.a, bucket, UploadState.PENDING_UPLOAD, url_expired_ago=23 * HOUR
     )
-    _put(bucket, key)
+    put_version(bucket, key)
 
     report = await _run(sessions, storage, settings)
 
     assert (await _row(connection, world.a, upload_id)).state == "PENDING_UPLOAD"
-    assert len(_versions(bucket, key)) == 1
+    assert len(object_versions(bucket, key)) == 1
     assert report.expired == 0
 
 
@@ -278,14 +223,14 @@ async def test_malware_bytes_go_at_once_and_are_rechecked_after_the_link_expires
         rejected_ago=timedelta(seconds=1),
         reason="MALWARE_DETECTED",
     )
-    _put(bucket, key, b"flagged")
+    put_version(bucket, key, b"flagged")
 
     await _run(sessions, storage, settings)
 
-    assert _versions(bucket, key) == []
+    assert object_versions(bucket, key) == []
     assert (await _row(connection, world.a, upload_id)).bytes_deleted_at is None
     # A late PUT under the still-valid link puts the bytes back.
-    _put(bucket, key, b"flagged-again")
+    put_version(bucket, key, b"flagged-again")
     await _owner(
         connection,
         world.a.tenant_id,
@@ -296,7 +241,7 @@ async def test_malware_bytes_go_at_once_and_are_rechecked_after_the_link_expires
 
     report = await _run(sessions, storage, settings)
 
-    assert _versions(bucket, key) == []
+    assert object_versions(bucket, key) == []
     row = await _row(connection, world.a, upload_id)
     assert row.bytes_deleted_at is not None
     assert row.state == "REJECTED"
@@ -325,11 +270,11 @@ async def test_other_rejected_files_are_kept_seven_days(
         rejected_ago=rejected_ago,
         reason="TYPE_MISMATCH",
     )
-    _put(bucket, key)
+    put_version(bucket, key)
 
     await _run(sessions, storage, settings)
 
-    assert (_versions(bucket, key) == []) is deleted
+    assert (object_versions(bucket, key) == []) is deleted
     row = await _row(connection, world.a, upload_id)
     assert (row.bytes_deleted_at is not None) is deleted
     assert (row.state, row.reason_code) == ("REJECTED", "TYPE_MISMATCH")
@@ -364,14 +309,14 @@ async def test_ready_in_inspection_and_held_uploads_are_never_touched(
         reason="MALWARE_DETECTED" if state is UploadState.REJECTED else None,
         hold=hold,
     )
-    version = _put(bucket, key)
+    version = put_version(bucket, key)
     before = await _row(connection, world.a, upload_id)
 
     await _run(sessions, storage, settings, now=datetime.now(UTC) + 365 * DAY)
 
     after = await _row(connection, world.a, upload_id)
     assert tuple(after) == tuple(before)
-    assert _versions(bucket, key) == [version]
+    assert object_versions(bucket, key) == [version]
 
 
 async def test_a_dry_run_reports_what_it_would_delete_and_changes_nothing(
@@ -386,9 +331,9 @@ async def test_a_dry_run_reports_what_it_would_delete_and_changes_nothing(
     upload_id, key = await _upload(
         connection, world.a, bucket, UploadState.PENDING_UPLOAD, url_expired_ago=25 * HOUR
     )
-    _put(bucket, key, b"pending")
+    put_version(bucket, key, b"pending")
     stray = f"uploads/2026/12/{uuid4()}.png"
-    _put(bucket, stray)
+    put_version(bucket, stray)
 
     with caplog.at_level(logging.INFO, logger="app.workers.cleanup"):
         report = await _run(
@@ -396,8 +341,8 @@ async def test_a_dry_run_reports_what_it_would_delete_and_changes_nothing(
         )
 
     assert (await _row(connection, world.a, upload_id)).state == "PENDING_UPLOAD"
-    assert len(_versions(bucket, key)) == 1
-    assert len(_versions(bucket, stray)) == 1
+    assert len(object_versions(bucket, key)) == 1
+    assert len(object_versions(bucket, stray)) == 1
     assert await _audit(connection, key) == []
     assert report.dry_run
     assert report.expired == 1
@@ -421,7 +366,7 @@ async def test_a_second_run_finds_nothing_more_to_do(
     _, key = await _upload(
         connection, world.a, bucket, UploadState.PENDING_UPLOAD, url_expired_ago=25 * HOUR
     )
-    _put(bucket, key)
+    put_version(bucket, key)
     await _run(sessions, storage, settings)
 
     again = await _run(sessions, storage, settings)
@@ -441,8 +386,8 @@ async def test_strays_go_only_when_old_and_unreferenced(
 ) -> None:
     # A READY upload pins one version; a later PUT left another under the same key.
     pinned = f"uploads/2026/12/{uuid4()}.png"
-    kept_version = _put(bucket, pinned, b"pinned")
-    extra_version = _put(bucket, pinned, b"extra!")
+    kept_version = put_version(bucket, pinned, b"pinned")
+    extra_version = put_version(bucket, pinned, b"extra!")
     await _upload(connection, world.a, bucket, UploadState.READY, pinned=kept_version)
     await _owner(
         connection,
@@ -454,30 +399,30 @@ async def test_strays_go_only_when_old_and_unreferenced(
     _, pending = await _upload(
         connection, world.a, bucket, UploadState.PENDING_UPLOAD, url_expired_ago=-HOUR
     )
-    _put(bucket, pending)
-    _put(bucket, pending)
+    put_version(bucket, pending)
+    put_version(bucket, pending)
     # No row at all: a crash between the PUT and the commit, in either folder.
     orphan_upload = f"uploads/2026/12/{uuid4()}.png"
     orphan_generated = f"generated-images/2026/12/{uuid4()}.png"
-    _put(bucket, orphan_upload, b"orphan")
-    _put(bucket, orphan_generated, b"orphan")
+    put_version(bucket, orphan_upload, b"orphan")
+    put_version(bucket, orphan_generated, b"orphan")
     # Outside the cleanup folders: never listed, however old.
     policy = f"policies/2026/12/{uuid4()}.pdf"
-    _put(bucket, policy)
+    put_version(bucket, policy)
 
     young = await _run(sessions, storage, settings, now=datetime.now(UTC) + 6 * DAY)
     assert sum(young.deleted_versions.values()) == 0
 
     report = await _run(sessions, storage, settings, now=datetime.now(UTC) + 8 * DAY)
 
-    assert _versions(bucket, pinned) == [kept_version]
+    assert object_versions(bucket, pinned) == [kept_version]
     assert await _audit(connection, pinned) == [
         (CleanupReason.STRAY_VERSION.value, extra_version, False)
     ]
-    assert len(_versions(bucket, pending)) == 2
-    assert _versions(bucket, orphan_upload) == []
-    assert _versions(bucket, orphan_generated) == []
-    assert len(_versions(bucket, policy)) == 1
+    assert len(object_versions(bucket, pending)) == 2
+    assert object_versions(bucket, orphan_upload) == []
+    assert object_versions(bucket, orphan_generated) == []
+    assert len(object_versions(bucket, policy)) == 1
     assert report.deleted_versions[CleanupReason.STRAY_OBJECT] == 2
     assert report.deleted_versions[CleanupReason.STRAY_VERSION] == 1
 
@@ -491,7 +436,7 @@ async def test_an_archived_or_generated_asset_is_kept_as_any_asset(
     settings: Settings,
 ) -> None:
     upload_id, key = await _upload(connection, world.a, bucket, UploadState.READY)
-    version = _put(bucket, key)
+    version = put_version(bucket, key)
     await _owner(
         connection,
         world.a.tenant_id,
@@ -517,7 +462,7 @@ async def test_an_archived_or_generated_asset_is_kept_as_any_asset(
 
     await _run(sessions, storage, settings, now=datetime.now(UTC) + 365 * DAY)
 
-    assert _versions(bucket, key) == [version]
+    assert object_versions(bucket, key) == [version]
 
 
 async def test_a_storage_failure_is_retried_on_the_next_run(
@@ -538,7 +483,7 @@ async def test_a_storage_failure_is_retried_on_the_next_run(
         rejected_ago=timedelta(seconds=1),
         reason="MALWARE_DETECTED",
     )
-    _put(bucket, key)
+    put_version(bucket, key)
     one_attempt = settings.model_copy(update={"upload_cleanup_max_attempts": 1})
     real_delete = ObjectStorage.delete_versions
 
@@ -560,21 +505,19 @@ async def test_a_storage_failure_is_retried_on_the_next_run(
     monkeypatch.setattr(ObjectStorage, "delete_versions", real_delete)
     await _run(sessions, storage, one_attempt)
 
-    assert _versions(bucket, key) == []
+    assert object_versions(bucket, key) == []
     assert (await _row(connection, world.a, upload_id)).bytes_deleted_at is not None
 
 
-async def test_an_unversioned_bucket_is_refused(
-    sessions: Sessions, settings: Settings, local_credentials: None
-) -> None:
+async def test_an_unversioned_bucket_is_refused(sessions: Sessions, settings: Settings) -> None:
     name = f"nrc-test-cleanup-{uuid4().hex[:12]}"
-    _raw().create_bucket(Bucket=name)
+    s3_test_client().create_bucket(Bucket=name)
     try:
         unversioned = ObjectStorage(settings.model_copy(update={"aws_s3_bucket": name}))
         with pytest.raises(CleanupConfigError, match="versioning"):
             await cleanup.run_once(sessions, unversioned, settings, dry_run=True)
     finally:
-        _empty_and_remove(name)
+        drop_test_bucket(name)
 
 
 async def test_the_worker_role_runs_the_job(connection: AsyncConnection) -> None:
@@ -625,3 +568,68 @@ async def test_an_expired_upload_reads_like_the_contract_example(
     assert (body["status"], body["reason"]) == (expected["status"], expected["reason"])
     assert reissued.status_code == 409
     assert reissued.json()["code"] == "UPLOAD_NOT_PENDING"
+
+
+async def test_a_deletion_is_logged_even_when_its_audit_row_fails(
+    connection: AsyncConnection,
+    world: World,
+    bucket: str,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # Storage and the database can't commit together: the log is written before the audit.
+    _, key = await _upload(
+        connection,
+        world.a,
+        bucket,
+        UploadState.REJECTED,
+        rejected_ago=timedelta(seconds=1),
+        reason="MALWARE_DETECTED",
+    )
+    version = put_version(bucket, key)
+
+    def broken_insert(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("synthetic audit failure")
+
+    monkeypatch.setattr(cleanup, "insert", broken_insert)
+    with caplog.at_level(logging.INFO, logger="app.workers.cleanup"):
+        report = await _run(sessions, storage, settings)
+
+    assert object_versions(bucket, key) == []
+    assert report.failed == 1
+    assert any(
+        r.getMessage().startswith("deleted object version")
+        and key in r.getMessage()
+        and version in r.getMessage()
+        for r in caplog.records
+    )
+
+
+async def test_a_failed_stray_listing_skips_that_folder_only(
+    connection: AsyncConnection,
+    bucket: str,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    orphan = f"generated-images/2026/12/{uuid4()}.png"
+    put_version(bucket, orphan)
+    real_list = ObjectStorage.list_versions
+
+    async def uploads_unreachable(self: ObjectStorage, prefix: str, **kwargs: Any) -> Any:
+        if prefix == "uploads/":
+            raise StorageError
+        return await real_list(self, prefix, **kwargs)
+
+    monkeypatch.setattr(ObjectStorage, "list_versions", uploads_unreachable)
+    with caplog.at_level(logging.INFO, logger="app.workers.cleanup"):
+        report = await _run(sessions, storage, settings, now=datetime.now(UTC) + 8 * DAY)
+
+    assert report.failed == 1
+    assert object_versions(bucket, orphan) == []
+    assert any(r.getMessage().startswith("upload cleanup finished") for r in caplog.records)
