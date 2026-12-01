@@ -15,10 +15,10 @@ class ChannelCapabilities(ApiModel):
     """What this account can publish now. Checked again at dispatch; not a promise."""
 
     version: str = Field(description="Capability matrix version; publication manifests keep it.")
-    text_only: bool = Field(description="A post with no media is allowed (Facebook Pages only).")
+    text_only: bool = Field(description="A post with no media is allowed.")
     requires_media: bool
     image: bool
-    video: bool = Field(description="Video publishing is not supported yet on any channel.")
+    video: bool = Field(description="This app can publish a single video here.")
     formats: list[PostFormat] = Field(description="Post formats this app can publish here now.")
     image_mime_types: list[str]
     max_image_bytes: int | None
@@ -32,13 +32,17 @@ class ChannelCapabilities(ApiModel):
 class ChannelAccountRead(ApiModel):
     id: UUID
     channel: AccountChannel
-    provider_account_id: str = Field(description="Page id (Facebook) or Instagram user id.")
+    provider_account_id: str = Field(
+        description="Page id (Facebook), Instagram user id or Threads user id."
+    )
     name: str
-    handle: str | None = Field(description="Instagram username; null for Facebook Pages.")
+    handle: str | None = Field(
+        description="Instagram or Threads username; null for Facebook Pages."
+    )
     state: AccountState
     state_reason: str | None = Field(description="What to do next, for states other than ready.")
     can_publish: bool = Field(description="True only in CONNECTED, or TEST_ONLY for test accounts.")
-    permissions: list[str] = Field(description="Meta permissions granted for this account.")
+    permissions: list[str] = Field(description="Provider permissions granted for this account.")
     missing_permissions: list[str]
     connected_by: str
     connected_at: datetime
