@@ -1,0 +1,211 @@
+# Alert definitions for the marketing backend (NRC-26), one entry per alert, for review before
+# they become CloudWatch alarms (or PrometheusRules if the cluster gets Prometheus).
+#
+# status says how far each one is from firing:
+#   aws-metric     the metric exists in AWS today (ALB, RDS); only the alarm has to be created.
+#   log-line       the app writes the line today (JSON logs, app/core/logging.py); it needs log
+#                  shipping to CloudWatch Logs plus the metric filter given in `signal`.
+#   sql            the data exists today; it needs a scheduled check that runs the query with a
+#                  read-only monitoring role (not built: today only the owner role can read every
+#                  tenant's rows, see scripts/list_unknown_jobs.py).
+#   not-emitted    nothing emits it yet; `needs` says what would.
+# Nothing here is wired to a pager yet. Thresholds are first guesses for staging volume.
+
+alerts:
+  # ---- Durable jobs and the outbox
+  - name: JobsWaitingForOperator
+    severity: warning
+    what: Jobs the worker stopped on (UNKNOWN, or cancelled with an unknown outcome); their credits stay HELD.
+    signal:
+      log: '{ $.message = "job stuck in UNKNOWN*" || $.message = "job stopped for operator review*" || $.message = "job cancelled with outcome unknown*" }'
+      sql: the query behind `python -m scripts.list_unknown_jobs` (count of its lines)
+    threshold: "> 0"
+    for: 15m
+    status: log-line
+    runbook: docs/runbooks/stuck-jobs.md
+
+  - name: OutboxBacklogHigh
+    severity: warning
+    what: Due job.run events are piling up; workers are down, stuck or too few.
+    signal:
+      sql: SELECT outbox_backlog(ARRAY['job.run'])   # as marketing_worker; KEDA reads the same number
+    threshold: "> 20"
+    for: 10m
+    status: sql
+    needs: a scheduled check, or KEDA's own metric (keda_scaler_metrics_value) once KEDA and Prometheus run
+    runbook: docs/runbooks/stuck-jobs.md
+
+  - name: ConnectorWorkerDown
+    severity: critical
+    what: No connector worker is running, so no job moves.
+    signal:
+      kubernetes: kube_deployment_status_replicas_available{namespace="nrc-marketing",deployment="connector-worker"}
+    threshold: "< 1"
+    for: 5m
+    status: not-emitted
+    needs: Container Insights or kube-state-metrics on nrc-stg (infra)
+    runbook: docs/runbooks/stuck-jobs.md
+
+  - name: OutboxEventsGivenUp
+    severity: warning
+    what: Events closed without success (our dead-letter equivalent; there are no SQS DLQs yet).
+    signal:
+      log: '{ $.logger = "app.workers.connector" && $.message = "no handler for event*" }'
+      sql: >-
+        SELECT last_error_code, count(*) FROM outbox_events
+        WHERE processed_at > now() - interval '1 hour'
+          AND last_error_code IN ('ATTEMPTS_EXHAUSTED', 'NO_HANDLER') GROUP BY 1
+    threshold: "> 0 in 1h"
+    for: 0m
+    status: sql
+    runbook: docs/runbooks/outbox-failures.md
+
+  - name: JobEventsFailing
+    severity: warning
+    what: Handlers raising (each one becomes a failed attempt when its lease expires).
+    signal:
+      log: '{ $.logger = "app.workers.connector" && ($.message = "job event failed*" || $.message = "connector iteration failed*") }'
+    threshold: "> 5 in 10m"
+    for: 0m
+    status: log-line
+    runbook: docs/runbooks/outbox-failures.md
+
+  # ---- Providers
+  - name: ProviderCircuitOpen
+    severity: warning
+    what: Repeated transient Higgsfield failures; new estimates and submits are paused.
+    signal:
+      log: '{ $.logger = "app.workers.limits" && $.message = "provider circuit open*" }'
+    threshold: "> 0"
+    for: 0m
+    status: log-line
+    runbook: docs/runbooks/provider-outage.md
+
+  - name: ProviderErrorsHigh
+    severity: warning
+    what: Higgsfield answering non-2xx (429, 5xx, auth).
+    signal:
+      log: '{ $.message = "higgsfield error status_code=*" }'
+    threshold: "> 10 in 10m"
+    for: 0m
+    status: log-line
+    runbook: docs/runbooks/provider-outage.md
+
+  - name: ProviderOutputHostRefused
+    severity: critical
+    what: Higgsfield returned an output on a host not in HIGGSFIELD_OUTPUT_HOSTS; billed images wait and expire.
+    signal:
+      log: '{ $.message = "provider output host not allowed*" }'
+    threshold: "> 0"
+    for: 0m
+    status: log-line
+    runbook: docs/runbooks/provider-outage.md
+
+  - name: JobsMissingDeadline
+    severity: warning
+    what: Jobs failing DEADLINE_EXCEEDED before reaching the provider (cap or deadline too low, or provider slow).
+    signal:
+      sql: >-
+        SELECT count(*) FROM jobs WHERE failure_code = 'DEADLINE_EXCEEDED'
+          AND completed_at > now() - interval '1 hour'
+    threshold: "> 5 in 1h"
+    for: 0m
+    status: sql
+    runbook: docs/runbooks/provider-outage.md
+
+  # ---- Spend and quotas
+  - name: ProviderBudgetNearlyUsed
+    severity: warning
+    what: Reserved plus committed provider spend is close to GENERATION_GLOBAL_BUDGET_USD.
+    signal:
+      sql: >-
+        SELECT provider, (reserved_usd_micros + committed_usd_micros) / 1e6 AS used_usd
+        FROM provider_spend   -- compare with GENERATION_GLOBAL_BUDGET_USD
+    threshold: "> 80% (warning), > 95% (critical)"
+    for: 0m
+    status: sql
+    runbook: docs/runbooks/cost-spike.md
+
+  - name: ProviderBudgetExhausted
+    severity: critical
+    what: Jobs failing BUDGET_EXHAUSTED; generation is effectively stopped.
+    signal:
+      log: '{ $.logger = "app.services.spend" && $.message = "provider budget exhausted*" }'
+    threshold: "> 0"
+    for: 0m
+    status: log-line
+    runbook: docs/runbooks/cost-spike.md
+
+  - name: SpendRateSpike
+    severity: warning
+    what: Committed spend growing much faster than usual (a loop, abuse, or a price change).
+    signal:
+      sql: provider_spend.committed_usd_micros sampled every 15 minutes; alert on the hourly increase
+    threshold: "> $5 per hour (staging)"
+    for: 0m
+    status: not-emitted
+    needs: the scheduled check above, keeping the previous sample
+    runbook: docs/runbooks/cost-spike.md
+
+  - name: TenantsHittingCreditCeiling
+    severity: info
+    what: Tenants getting 429 GENERATION_LIMIT_REACHED with reason CREDIT_CEILING.
+    signal:
+      sql: credit units reserved per tenant in the last 24 h (credit_reservations), against GENERATION_DAILY_CREDIT_CEILING_PER_TENANT
+    threshold: any tenant at 100%
+    for: 0m
+    status: not-emitted
+    needs: the API to log the 429 reason, or the scheduled check
+    runbook: docs/runbooks/cost-spike.md
+
+  # ---- API and database
+  - name: ApiErrorRate
+    severity: critical
+    what: The API answering 5xx.
+    signal:
+      aws: AWS/ApplicationELB HTTPCode_Target_5XX_Count / RequestCount, target group nrc-stg-api
+    threshold: "> 2%"
+    for: 5m
+    status: aws-metric
+    runbook: docs/runbooks/rollback.md
+
+  - name: ApiLatencyHigh
+    severity: warning
+    what: Slow responses.
+    signal:
+      aws: AWS/ApplicationELB TargetResponseTime p95, target group nrc-stg-api
+    threshold: "> 1s"
+    for: 10m
+    status: aws-metric
+    runbook: docs/runbooks/rollback.md
+
+  - name: ApiUnhealthyTargets
+    severity: critical
+    what: Fewer ready API pods than the PDB keeps (readiness checks the database).
+    signal:
+      aws: AWS/ApplicationELB HealthyHostCount, target group nrc-stg-api
+    threshold: "< 1 (critical), < 2 (warning)"
+    for: 2m
+    status: aws-metric
+    runbook: docs/runbooks/rollback.md
+
+  - name: DatabaseConnectionsHigh
+    severity: warning
+    what: Client connections near the proxy's limit (docs/capacity.md has the budget).
+    signal:
+      aws: AWS/RDS ClientConnections and DatabaseConnectionsCurrentlySessionPinned, proxy nrc-stg
+    threshold: "> 80% of the proxy's max connections"
+    for: 10m
+    status: aws-metric
+    runbook: docs/capacity.md
+
+  - name: RestorePointTooOld
+    severity: critical
+    what: The newest restorable point is older than the 1 h RPO.
+    signal:
+      aws: now() - LatestRestorableTime of the Aurora cluster (describe-db-clusters)
+    threshold: "> 1h"
+    for: 0m
+    status: not-emitted
+    needs: a scheduled check (EventBridge + Lambda, or the AWS Backup job alarms); infra
+    runbook: docs/runbooks/backup-restore.md
