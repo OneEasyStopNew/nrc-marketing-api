@@ -5,6 +5,7 @@ cannot produce yet is never sent as zero. Each response also says how fresh each
 """
 
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Final, Literal, Self
 from uuid import UUID
@@ -18,6 +19,17 @@ from app.schemas.common import ApiModel, RequestModel
 MAX_WINDOW_DAYS: Final = 366
 # IANA names are letters, digits and _ + - /; the database decides whether the zone exists.
 TIME_ZONE_PATTERN: Final = r"^[A-Za-z][A-Za-z0-9_+\-/]{0,63}$"
+# Money on the wire: a USD amount with exactly six decimal places (micro-USD precision), sent as
+# a JSON string such as "0.094000" so no client parses it as a float. Up to 99,999,999.999999.
+UsdAmount = Annotated[
+    Decimal,
+    Field(
+        max_digits=14,
+        decimal_places=6,
+        description='USD as a decimal string with six places, e.g. "0.094000".',
+        examples=["0.094000"],
+    ),
+]
 
 
 class AnalyticsQuery(RequestModel):
@@ -188,32 +200,33 @@ class CreditTotals(ApiModel):
 class SpendByModel(ApiModel):
     provider: str | None
     model: str | None
-    ledger_committed_usd_micros: int
-    provider_reported_usd_micros: int
-    estimate_only_usd_micros: int
-    reserved_usd_micros: int
+    ledger_committed_usd: UsdAmount
+    provider_reported_usd: UsdAmount
+    estimate_only_usd: UsdAmount
+    reserved_usd: UsdAmount
 
 
 class GenerationSpend(ApiModel):
-    """Provider spend from the NRC-6 spend ledger (jobs.provider_spend_state), in micro-USD.
+    """Provider spend from the NRC-6 spend ledger (jobs.provider_spend_state), as USD decimals.
 
-    ledger_committed = provider_reported + estimate_only, and summed over every tenant it equals
-    provider_spend.committed_usd_micros. An estimate is never reported as actual cost.
+    The ledger keeps integer micro-USD; each amount here is that value divided by 1,000,000
+    exactly. ledger_committed = provider_reported + estimate_only, and summed over every tenant
+    it equals provider_spend.committed_usd_micros. An estimate is never reported as actual cost.
     """
 
     status: Literal["available"] = "available"
     currency: Literal["USD"] = "USD"
-    ledger_committed_usd_micros: int
+    ledger_committed_usd: UsdAmount
     ledger_committed_jobs: int
-    provider_reported_usd_micros: int = Field(
+    provider_reported_usd: UsdAmount = Field(
         description="Committed jobs whose provider status stated the cost."
     )
     provider_reported_jobs: int
-    estimate_only_usd_micros: int = Field(
+    estimate_only_usd: UsdAmount = Field(
         description="Committed jobs with no stated cost: their pre-submit estimate, not actual."
     )
     estimate_only_jobs: int
-    reserved_usd_micros: int = Field(
+    reserved_usd: UsdAmount = Field(
         description="Estimates still reserved: in flight, or outcome unknown."
     )
     reserved_jobs: int

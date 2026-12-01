@@ -9,6 +9,7 @@ second job or run, can never be counted twice. Each window is read under the cal
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Final
 from uuid import UUID
 
@@ -42,6 +43,8 @@ from app.schemas.analytics import (
 
 # Rates are ratios for display; four places is finer than any chart shows.
 RATE_DIGITS: Final = 4
+# Money is stored as integer micro-USD and sent as USD with this many places.
+USD_DECIMAL_PLACES: Final = 6
 _TIME_ZONE_NAMES = table("pg_timezone_names", column("name", Text))
 
 
@@ -107,6 +110,14 @@ async def resolve_scope(db: AsyncSession, ctx: TenantContext, query: AnalyticsQu
     )
     studies = ctx.study_ids if query.study_id is None else frozenset({query.study_id})
     return Scope(ctx=ctx, window=window, study_ids=studies)
+
+
+def usd_from_micros(micros: int) -> Decimal:
+    """Integer micro-USD to USD with six places, exactly: 94000 -> Decimal("0.094000").
+
+    scaleb only moves the decimal point, so there is no division and no rounding.
+    """
+    return Decimal(micros).scaleb(-USD_DECIMAL_PLACES)
 
 
 def rate(part: int, whole: int) -> float | None:

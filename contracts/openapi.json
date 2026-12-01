@@ -4752,36 +4752,49 @@
             "title": "Currency",
             "default": "USD"
           },
-          "ledger_committed_usd_micros": {
-            "type": "integer",
-            "title": "Ledger Committed Usd Micros"
+          "ledger_committed_usd": {
+            "type": "string",
+            "title": "Ledger Committed Usd",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
           },
           "ledger_committed_jobs": {
             "type": "integer",
             "title": "Ledger Committed Jobs"
           },
-          "provider_reported_usd_micros": {
-            "type": "integer",
-            "title": "Provider Reported Usd Micros",
-            "description": "Committed jobs whose provider status stated the cost."
+          "provider_reported_usd": {
+            "type": "string",
+            "title": "Provider Reported Usd",
+            "description": "Committed jobs whose provider status stated the cost.",
+            "examples": [
+              "0.094000"
+            ]
           },
           "provider_reported_jobs": {
             "type": "integer",
             "title": "Provider Reported Jobs"
           },
-          "estimate_only_usd_micros": {
-            "type": "integer",
-            "title": "Estimate Only Usd Micros",
-            "description": "Committed jobs with no stated cost: their pre-submit estimate, not actual."
+          "estimate_only_usd": {
+            "type": "string",
+            "title": "Estimate Only Usd",
+            "description": "Committed jobs with no stated cost: their pre-submit estimate, not actual.",
+            "examples": [
+              "0.094000"
+            ]
           },
           "estimate_only_jobs": {
             "type": "integer",
             "title": "Estimate Only Jobs"
           },
-          "reserved_usd_micros": {
-            "type": "integer",
-            "title": "Reserved Usd Micros",
-            "description": "Estimates still reserved: in flight, or outcome unknown."
+          "reserved_usd": {
+            "type": "string",
+            "title": "Reserved Usd",
+            "description": "Estimates still reserved: in flight, or outcome unknown.",
+            "examples": [
+              "0.094000"
+            ]
           },
           "reserved_jobs": {
             "type": "integer",
@@ -4813,13 +4826,13 @@
         },
         "type": "object",
         "required": [
-          "ledger_committed_usd_micros",
+          "ledger_committed_usd",
           "ledger_committed_jobs",
-          "provider_reported_usd_micros",
+          "provider_reported_usd",
           "provider_reported_jobs",
-          "estimate_only_usd_micros",
+          "estimate_only_usd",
           "estimate_only_jobs",
-          "reserved_usd_micros",
+          "reserved_usd",
           "reserved_jobs",
           "released_jobs",
           "unreserved_jobs",
@@ -4828,7 +4841,7 @@
           "cost_per_usable_output"
         ],
         "title": "GenerationSpend",
-        "description": "Provider spend from the NRC-6 spend ledger (jobs.provider_spend_state), in micro-USD.\n\nledger_committed = provider_reported + estimate_only, and summed over every tenant it equals\nprovider_spend.committed_usd_micros. An estimate is never reported as actual cost."
+        "description": "Provider spend from the NRC-6 spend ledger (jobs.provider_spend_state), as USD decimals.\n\nThe ledger keeps integer micro-USD; each amount here is that value divided by 1,000,000\nexactly. ledger_committed = provider_reported + estimate_only, and summed over every tenant\nit equals provider_spend.committed_usd_micros. An estimate is never reported as actual cost."
       },
       "GenerationTotals": {
         "properties": {
@@ -6491,31 +6504,47 @@
             ],
             "title": "Model"
           },
-          "ledger_committed_usd_micros": {
-            "type": "integer",
-            "title": "Ledger Committed Usd Micros"
+          "ledger_committed_usd": {
+            "type": "string",
+            "title": "Ledger Committed Usd",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
           },
-          "provider_reported_usd_micros": {
-            "type": "integer",
-            "title": "Provider Reported Usd Micros"
+          "provider_reported_usd": {
+            "type": "string",
+            "title": "Provider Reported Usd",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
           },
-          "estimate_only_usd_micros": {
-            "type": "integer",
-            "title": "Estimate Only Usd Micros"
+          "estimate_only_usd": {
+            "type": "string",
+            "title": "Estimate Only Usd",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
           },
-          "reserved_usd_micros": {
-            "type": "integer",
-            "title": "Reserved Usd Micros"
+          "reserved_usd": {
+            "type": "string",
+            "title": "Reserved Usd",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
           }
         },
         "type": "object",
         "required": [
           "provider",
           "model",
-          "ledger_committed_usd_micros",
-          "provider_reported_usd_micros",
-          "estimate_only_usd_micros",
-          "reserved_usd_micros"
+          "ledger_committed_usd",
+          "provider_reported_usd",
+          "estimate_only_usd",
+          "reserved_usd"
         ],
         "title": "SpendByModel"
       },

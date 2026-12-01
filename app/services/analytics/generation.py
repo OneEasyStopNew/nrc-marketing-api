@@ -7,9 +7,20 @@ provider_spend. Confirmed billed amounts and cost per usable output wait on NRC-
 """
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Final
 
-from sqlalchemy import CTE, ColumnElement, Integer, SQLColumnExpression, and_, cast, func, select
+from sqlalchemy import (
+    CTE,
+    ColumnElement,
+    Integer,
+    RowMapping,
+    SQLColumnExpression,
+    and_,
+    cast,
+    func,
+    select,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import Capability
@@ -32,7 +43,14 @@ from app.schemas.analytics import (
     UnavailableReason,
 )
 from app.schemas.jobs import JobKind
-from app.services.analytics.common import Scope, every_day, live_source, rate, unavailable
+from app.services.analytics.common import (
+    Scope,
+    every_day,
+    live_source,
+    rate,
+    unavailable,
+    usd_from_micros,
+)
 
 TOP_FAILURE_CODES: Final = 10
 TOP_MODELS: Final = 20
@@ -48,6 +66,8 @@ IN_PROGRESS_STATES: Final = (
     ExecutionState.CANCEL_REQUESTED,
 )
 OUTSTANDING_RESERVATIONS: Final = (ReservationState.RESERVED, ReservationState.HELD)
+# The spend totals, each summed in micro-USD and sent as <name>_usd.
+SPEND_AMOUNTS: Final = ("ledger_committed", "provider_reported", "estimate_only", "reserved")
 
 
 def _jobs_in_scope(scope: Scope) -> CTE:
@@ -279,14 +299,22 @@ def _spend_columns(jobs: CTE) -> list[ColumnElement[int]]:
     reported = committed & jobs.c.actual.is_not(None)
     estimate_only = committed & jobs.c.actual.is_(None)
     reserved = jobs.c.provider_spend_state == SpendState.RESERVED
+    # Summed as integer micro-USD (the ledger's unit); converted to USD only for the response.
     return [
         _total(func.coalesce(jobs.c.actual, jobs.c.estimate, 0), committed).label(
-            "ledger_committed_usd_micros"
+            "ledger_committed"
         ),
-        _total(jobs.c.actual, reported).label("provider_reported_usd_micros"),
-        _total(func.coalesce(jobs.c.estimate, 0), estimate_only).label("estimate_only_usd_micros"),
-        _total(func.coalesce(jobs.c.estimate, 0), reserved).label("reserved_usd_micros"),
+        _total(jobs.c.actual, reported).label("provider_reported"),
+        _total(func.coalesce(jobs.c.estimate, 0), estimate_only).label("estimate_only"),
+        _total(func.coalesce(jobs.c.estimate, 0), reserved).label("reserved"),
     ]
+
+
+def _usd_amounts(row: RowMapping) -> dict[str, Decimal]:
+    # Each *_usd response field from its micro-USD total, exactly (no float on the way). SUM of
+    # bigint comes back as a numeric Decimal whose exponent varies (8E+4), so it is made an int
+    # first; a sum of whole micro-USD is always whole.
+    return {f"{name}_usd": usd_from_micros(int(row[name])) for name in SPEND_AMOUNTS}
 
 
 async def _spend(db: AsyncSession, scope: Scope, jobs: CTE) -> GenerationSpend | Unavailable:
@@ -325,8 +353,17 @@ async def _spend(db: AsyncSession, scope: Scope, jobs: CTE) -> GenerationSpend |
         .limit(TOP_MODELS)
     )
     return GenerationSpend(
-        **row._asdict(),
-        by_model=[SpendByModel.model_validate(model, from_attributes=True) for model in by_model],
+        **_usd_amounts(row._mapping),
+        ledger_committed_jobs=row.ledger_committed_jobs,
+        provider_reported_jobs=row.provider_reported_jobs,
+        estimate_only_jobs=row.estimate_only_jobs,
+        reserved_jobs=row.reserved_jobs,
+        released_jobs=row.released_jobs,
+        unreserved_jobs=row.unreserved_jobs,
+        by_model=[
+            SpendByModel(provider=model.provider, model=model.model, **_usd_amounts(model._mapping))
+            for model in by_model
+        ],
         confirmed_billed=unavailable(
             UnavailableReason.DEPENDENCY_NOT_BUILT,
             "Confirmed billed amounts come from the usage ledger and provider reconciliation.",

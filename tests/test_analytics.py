@@ -2,7 +2,6 @@
 # Seeded rows are synthetic; the end-to-end jobs run against the SIMULATED image provider.
 
 import json
-import math
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -27,8 +26,9 @@ from app.models import (
 )
 from app.models.enums import Channel, ExecutionState, Language, PostFormat
 from app.models.jobs import ReservationState, SpendState
-from app.schemas.analytics import CanonicalMetric, SocialNetwork
+from app.schemas.analytics import CanonicalMetric, SocialNetwork, SpendByModel
 from app.services.analytics.channel_metrics import CHANNEL_CAPABILITIES
+from app.services.analytics.common import usd_from_micros
 from app.workers.connector import run_once
 from tests.conftest import (
     AuthHeaders,
@@ -349,12 +349,13 @@ async def test_spend_keeps_reported_and_estimated_cost_apart(
     spend = (await _get(client, auth, GENERATION, "admin-a", world.a)).json()["spend"]
 
     assert spend["status"] == "available"
-    assert spend["ledger_committed_usd_micros"] == 174_000
-    assert (spend["provider_reported_usd_micros"], spend["provider_reported_jobs"]) == (80_000, 1)
-    assert (spend["estimate_only_usd_micros"], spend["estimate_only_jobs"]) == (94_000, 1)
-    assert (spend["reserved_usd_micros"], spend["reserved_jobs"]) == (94_000, 1)
+    # Money is a decimal string with six places, never a JSON number.
+    assert spend["ledger_committed_usd"] == "0.174000"
+    assert (spend["provider_reported_usd"], spend["provider_reported_jobs"]) == ("0.080000", 1)
+    assert (spend["estimate_only_usd"], spend["estimate_only_jobs"]) == ("0.094000", 1)
+    assert (spend["reserved_usd"], spend["reserved_jobs"]) == ("0.094000", 1)
     assert (spend["released_jobs"], spend["unreserved_jobs"]) == (1, 0)
-    assert spend["by_model"][0]["ledger_committed_usd_micros"] == 174_000
+    assert spend["by_model"][0]["ledger_committed_usd"] == "0.174000"
     # Confirmed billing and cost per usable output are never derived from estimates.
     assert spend["confirmed_billed"]["status"] == "unavailable"
     assert spend["confirmed_billed"]["depends_on"] == ["NRC-42"]
@@ -826,7 +827,7 @@ async def test_replays_and_redelivered_events_do_not_double_count(
     assert after["totals"]["jobs"] == 1
     assert after["totals"]["failed_attempts"] == 0
     assert after["totals"]["assets_generated"] == 1
-    assert after["spend"]["ledger_committed_usd_micros"] == 94_000
+    assert after["spend"]["ledger_committed_usd"] == "0.094000"
     assert _figures(after) == _figures(before)
 
 
@@ -888,11 +889,14 @@ async def test_spend_reconciles_with_the_provider_spend_ledger(
 
     spend = (await _admin_generation(client, auth, world))["spend"]
 
-    assert spend["ledger_committed_usd_micros"] == committed_after - committed_before
-    assert spend["reserved_usd_micros"] == reserved_after - reserved_before == 0
-    assert (spend["estimate_only_usd_micros"], spend["estimate_only_jobs"]) == (94_000, 1)
-    assert (spend["provider_reported_usd_micros"], spend["provider_reported_jobs"]) == (81_000, 1)
-    assert math.isclose(spend["ledger_committed_usd_micros"] / 1_000_000, 0.175)
+    # Exact: the response's decimal USD equals the ledger's micro-USD delta, digit for digit.
+    assert Decimal(spend["ledger_committed_usd"]) == Decimal(committed_after - committed_before) / (
+        Decimal(1_000_000)
+    )
+    assert Decimal(spend["ledger_committed_usd"]) == Decimal("0.175")
+    assert Decimal(spend["reserved_usd"]) == Decimal(reserved_after - reserved_before) == 0
+    assert (spend["estimate_only_usd"], spend["estimate_only_jobs"]) == ("0.094000", 1)
+    assert (spend["provider_reported_usd"], spend["provider_reported_jobs"]) == ("0.081000", 1)
 
 
 async def test_range_indexes_exist(connection: AsyncConnection) -> None:
@@ -919,3 +923,44 @@ def test_social_example_matches_the_capability_map() -> None:
     served = [capability.model_dump(mode="json") for capability in CHANNEL_CAPABILITIES.values()]
 
     assert example["channel_capabilities"] == served
+
+
+@pytest.mark.parametrize(
+    ("micros", "usd"),
+    [
+        (0, "0.000000"),
+        (1, "0.000001"),
+        (94_000, "0.094000"),
+        (3_252_000, "3.252000"),
+        (99_999_999_999_999, "99999999.999999"),
+    ],
+)
+def test_micro_usd_becomes_an_exact_decimal_string(micros: int, usd: str) -> None:
+    amount = usd_from_micros(micros)
+
+    assert amount == Decimal(usd)
+    assert str(amount) == usd
+    assert (
+        SpendByModel(
+            provider="simulator",
+            model="simulated-image-v1",
+            ledger_committed_usd=amount,
+            provider_reported_usd=amount,
+            estimate_only_usd=amount,
+            reserved_usd=amount,
+        ).model_dump(mode="json")["ledger_committed_usd"]
+        == usd
+    )
+
+
+def test_money_is_published_as_a_decimal_string() -> None:
+    contract = json.loads(
+        (Path(__file__).resolve().parents[1] / "contracts" / "openapi.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    field = contract["components"]["schemas"]["GenerationSpend"]["properties"][
+        "ledger_committed_usd"
+    ]
+
+    assert field["type"] == "string"

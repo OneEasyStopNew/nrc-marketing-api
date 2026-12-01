@@ -21,11 +21,10 @@ from app.schemas.analytics import (
 
 CHECKED_ON: Final = date(2026, 12, 1)
 
-S = MetricSupport.SUPPORTED
-R = MetricSupport.RESTRICTED
-U = MetricSupport.UNSUPPORTED
-V = MetricSupport.UNVERIFIED
-M = CanonicalMetric
+SUPPORTED = MetricSupport.SUPPORTED
+RESTRICTED = MetricSupport.RESTRICTED
+UNSUPPORTED = MetricSupport.UNSUPPORTED
+UNVERIFIED = MetricSupport.UNVERIFIED
 
 # (support, provider metric names, note) per canonical metric.
 _Row = tuple[MetricSupport, tuple[str, ...], str | None]
@@ -56,16 +55,32 @@ _FACEBOOK = ChannelCapability(
     collecting=False,
     metrics=_metrics(
         {
-            M.VIEWS: (S, ("post_media_view",), "Counts every play or display; not a 3s view."),
-            M.IMPRESSIONS: (U, (), "post_impressions* deprecated 15 Nov 2025 (use views)."),
-            M.REACH: (S, ("post_total_media_view_unique",), None),
-            M.REACTIONS: (S, ("post_reactions_by_type_total",), None),
-            M.COMMENTS: (V, (), "Not an insights metric; likely a Post field, not checked."),
-            M.SHARES: (V, (), "Not an insights metric; likely a Post field, not checked."),
-            M.SAVES: (U, (), None),
-            M.CLICKS: (S, ("post_clicks", "post_clicks_by_type"), None),
-            M.WATCH_TIME: (
-                R,
+            CanonicalMetric.VIEWS: (
+                SUPPORTED,
+                ("post_media_view",),
+                "Counts every play or display; not a 3s view.",
+            ),
+            CanonicalMetric.IMPRESSIONS: (
+                UNSUPPORTED,
+                (),
+                "post_impressions* deprecated 15 Nov 2025 (use views).",
+            ),
+            CanonicalMetric.REACH: (SUPPORTED, ("post_total_media_view_unique",), None),
+            CanonicalMetric.REACTIONS: (SUPPORTED, ("post_reactions_by_type_total",), None),
+            CanonicalMetric.COMMENTS: (
+                UNVERIFIED,
+                (),
+                "Not an insights metric; likely a Post field, not checked.",
+            ),
+            CanonicalMetric.SHARES: (
+                UNVERIFIED,
+                (),
+                "Not an insights metric; likely a Post field, not checked.",
+            ),
+            CanonicalMetric.SAVES: (UNSUPPORTED, (), None),
+            CanonicalMetric.CLICKS: (SUPPORTED, ("post_clicks", "post_clicks_by_type"), None),
+            CanonicalMetric.WATCH_TIME: (
+                RESTRICTED,
                 ("post_video_view_time", "post_video_avg_time_watched"),
                 "Video posts only.",
             ),
@@ -91,16 +106,24 @@ _INSTAGRAM = ChannelCapability(
     collecting=False,
     metrics=_metrics(
         {
-            M.VIEWS: (S, ("views",), "Plays and displays including replays; not unique."),
-            M.IMPRESSIONS: (U, (), "impressions deprecated in v22 (21 Apr 2025)."),
-            M.REACH: (S, ("reach",), None),
-            M.REACTIONS: (S, ("likes",), None),
-            M.COMMENTS: (S, ("comments",), None),
-            M.SHARES: (S, ("shares",), None),
-            M.SAVES: (S, ("saved",), None),
-            M.CLICKS: (R, ("link_clicks",), "Stories only."),
-            M.WATCH_TIME: (
-                R,
+            CanonicalMetric.VIEWS: (
+                SUPPORTED,
+                ("views",),
+                "Plays and displays including replays; not unique.",
+            ),
+            CanonicalMetric.IMPRESSIONS: (
+                UNSUPPORTED,
+                (),
+                "impressions deprecated in v22 (21 Apr 2025).",
+            ),
+            CanonicalMetric.REACH: (SUPPORTED, ("reach",), None),
+            CanonicalMetric.REACTIONS: (SUPPORTED, ("likes",), None),
+            CanonicalMetric.COMMENTS: (SUPPORTED, ("comments",), None),
+            CanonicalMetric.SHARES: (SUPPORTED, ("shares",), None),
+            CanonicalMetric.SAVES: (SUPPORTED, ("saved",), None),
+            CanonicalMetric.CLICKS: (RESTRICTED, ("link_clicks",), "Stories only."),
+            CanonicalMetric.WATCH_TIME: (
+                RESTRICTED,
                 ("ig_reels_avg_watch_time", "ig_reels_video_view_total_time"),
                 "Reels only.",
             ),
@@ -125,15 +148,19 @@ _THREADS = ChannelCapability(
     collecting=False,
     metrics=_metrics(
         {
-            M.VIEWS: (S, ("views",), "Marked in development by Meta."),
-            M.IMPRESSIONS: (U, (), None),
-            M.REACH: (U, (), None),
-            M.REACTIONS: (S, ("likes",), None),
-            M.COMMENTS: (S, ("replies",), "Nested replies are not counted."),
-            M.SHARES: (S, ("shares", "reposts", "quotes"), "shares is marked in development."),
-            M.SAVES: (U, (), None),
-            M.CLICKS: (U, (), "clicks exists at user level only."),
-            M.WATCH_TIME: (U, (), None),
+            CanonicalMetric.VIEWS: (SUPPORTED, ("views",), "Marked in development by Meta."),
+            CanonicalMetric.IMPRESSIONS: (UNSUPPORTED, (), None),
+            CanonicalMetric.REACH: (UNSUPPORTED, (), None),
+            CanonicalMetric.REACTIONS: (SUPPORTED, ("likes",), None),
+            CanonicalMetric.COMMENTS: (SUPPORTED, ("replies",), "Nested replies are not counted."),
+            CanonicalMetric.SHARES: (
+                SUPPORTED,
+                ("shares", "reposts", "quotes"),
+                "shares is marked in development.",
+            ),
+            CanonicalMetric.SAVES: (UNSUPPORTED, (), None),
+            CanonicalMetric.CLICKS: (UNSUPPORTED, (), "clicks exists at user level only."),
+            CanonicalMetric.WATCH_TIME: (UNSUPPORTED, (), None),
         }
     ),
     notes=["Scopes: threads_basic + threads_manage_insights.", "No data before 13 Apr 2024."],
@@ -149,16 +176,24 @@ _TIKTOK = ChannelCapability(
     collecting=False,
     metrics=_metrics(
         {
-            M.VIEWS: (S, ("view_count",), "Lifetime counter of public videos; no time series."),
-            M.IMPRESSIONS: (U, (), None),
-            M.REACH: (V, (), "Business Organic API may offer it; its docs were not reachable."),
-            M.REACTIONS: (S, ("like_count",), None),
-            M.COMMENTS: (S, ("comment_count",), None),
-            M.SHARES: (S, ("share_count",), None),
-            M.SAVES: (U, (), None),
-            M.CLICKS: (U, (), None),
-            M.WATCH_TIME: (
-                V,
+            CanonicalMetric.VIEWS: (
+                SUPPORTED,
+                ("view_count",),
+                "Lifetime counter of public videos; no time series.",
+            ),
+            CanonicalMetric.IMPRESSIONS: (UNSUPPORTED, (), None),
+            CanonicalMetric.REACH: (
+                UNVERIFIED,
+                (),
+                "Business Organic API may offer it; its docs were not reachable.",
+            ),
+            CanonicalMetric.REACTIONS: (SUPPORTED, ("like_count",), None),
+            CanonicalMetric.COMMENTS: (SUPPORTED, ("comment_count",), None),
+            CanonicalMetric.SHARES: (SUPPORTED, ("share_count",), None),
+            CanonicalMetric.SAVES: (UNSUPPORTED, (), None),
+            CanonicalMetric.CLICKS: (UNSUPPORTED, (), None),
+            CanonicalMetric.WATCH_TIME: (
+                UNVERIFIED,
                 (),
                 "Business Organic API may offer it; its docs were not reachable.",
             ),
@@ -184,15 +219,27 @@ _LINKEDIN = ChannelCapability(
     collecting=False,
     metrics=_metrics(
         {
-            M.VIEWS: (R, ("VIDEO_VIEW",), "Video posts only (3-second views)."),
-            M.IMPRESSIONS: (S, ("impressionCount",), None),
-            M.REACH: (S, ("uniqueImpressionsCount",), "Per-post samples omit it; confirm live."),
-            M.REACTIONS: (S, ("likeCount",), None),
-            M.COMMENTS: (S, ("commentCount",), None),
-            M.SHARES: (S, ("shareCount",), None),
-            M.SAVES: (U, (), None),
-            M.CLICKS: (S, ("clickCount",), None),
-            M.WATCH_TIME: (R, ("TIME_WATCHED",), "Video posts only, milliseconds."),
+            CanonicalMetric.VIEWS: (
+                RESTRICTED,
+                ("VIDEO_VIEW",),
+                "Video posts only (3-second views).",
+            ),
+            CanonicalMetric.IMPRESSIONS: (SUPPORTED, ("impressionCount",), None),
+            CanonicalMetric.REACH: (
+                SUPPORTED,
+                ("uniqueImpressionsCount",),
+                "Per-post samples omit it; confirm live.",
+            ),
+            CanonicalMetric.REACTIONS: (SUPPORTED, ("likeCount",), None),
+            CanonicalMetric.COMMENTS: (SUPPORTED, ("commentCount",), None),
+            CanonicalMetric.SHARES: (SUPPORTED, ("shareCount",), None),
+            CanonicalMetric.SAVES: (UNSUPPORTED, (), None),
+            CanonicalMetric.CLICKS: (SUPPORTED, ("clickCount",), None),
+            CanonicalMetric.WATCH_TIME: (
+                RESTRICTED,
+                ("TIME_WATCHED",),
+                "Video posts only, milliseconds.",
+            ),
         }
     ),
     notes=[
@@ -215,20 +262,28 @@ _YOUTUBE = ChannelCapability(
     collecting=False,
     metrics=_metrics(
         {
-            M.VIEWS: (
-                S,
+            CanonicalMetric.VIEWS: (
+                SUPPORTED,
                 ("views", "engagedViews"),
                 "views counts Shorts replays and autoplay since 2025-2026; engagedViews keeps "
                 "the older meaning.",
             ),
-            M.IMPRESSIONS: (R, ("video_thumbnail_impressions",), "Reporting API reports only."),
-            M.REACH: (U, (), None),
-            M.REACTIONS: (S, ("likes",), None),
-            M.COMMENTS: (S, ("comments",), None),
-            M.SHARES: (S, ("shares",), None),
-            M.SAVES: (U, (), None),
-            M.CLICKS: (R, ("cardClicks",), "Card clicks only."),
-            M.WATCH_TIME: (S, ("estimatedMinutesWatched", "averageViewDuration"), None),
+            CanonicalMetric.IMPRESSIONS: (
+                RESTRICTED,
+                ("video_thumbnail_impressions",),
+                "Reporting API reports only.",
+            ),
+            CanonicalMetric.REACH: (UNSUPPORTED, (), None),
+            CanonicalMetric.REACTIONS: (SUPPORTED, ("likes",), None),
+            CanonicalMetric.COMMENTS: (SUPPORTED, ("comments",), None),
+            CanonicalMetric.SHARES: (SUPPORTED, ("shares",), None),
+            CanonicalMetric.SAVES: (UNSUPPORTED, (), None),
+            CanonicalMetric.CLICKS: (RESTRICTED, ("cardClicks",), "Card clicks only."),
+            CanonicalMetric.WATCH_TIME: (
+                SUPPORTED,
+                ("estimatedMinutesWatched", "averageViewDuration"),
+                None,
+            ),
         }
     ),
     notes=["Analytics data lags 48-72 hours; scopes yt-analytics.readonly / youtube.readonly."],
@@ -248,15 +303,27 @@ _PINTEREST = ChannelCapability(
     collecting=False,
     metrics=_metrics(
         {
-            M.VIEWS: (R, ("VIDEO_MRC_VIEW",), "Video Pins only."),
-            M.IMPRESSIONS: (S, ("IMPRESSION",), None),
-            M.REACH: (U, (), None),
-            M.REACTIONS: (R, ("TOTAL_REACTIONS",), "Lifetime pin_metrics only."),
-            M.COMMENTS: (R, ("TOTAL_COMMENTS",), "Lifetime pin_metrics only."),
-            M.SHARES: (U, (), None),
-            M.SAVES: (S, ("SAVE",), None),
-            M.CLICKS: (S, ("PIN_CLICK", "OUTBOUND_CLICK"), None),
-            M.WATCH_TIME: (R, ("VIDEO_V50_WATCH_TIME", "VIDEO_AVG_WATCH_TIME"), "Video Pins only."),
+            CanonicalMetric.VIEWS: (RESTRICTED, ("VIDEO_MRC_VIEW",), "Video Pins only."),
+            CanonicalMetric.IMPRESSIONS: (SUPPORTED, ("IMPRESSION",), None),
+            CanonicalMetric.REACH: (UNSUPPORTED, (), None),
+            CanonicalMetric.REACTIONS: (
+                RESTRICTED,
+                ("TOTAL_REACTIONS",),
+                "Lifetime pin_metrics only.",
+            ),
+            CanonicalMetric.COMMENTS: (
+                RESTRICTED,
+                ("TOTAL_COMMENTS",),
+                "Lifetime pin_metrics only.",
+            ),
+            CanonicalMetric.SHARES: (UNSUPPORTED, (), None),
+            CanonicalMetric.SAVES: (SUPPORTED, ("SAVE",), None),
+            CanonicalMetric.CLICKS: (SUPPORTED, ("PIN_CLICK", "OUTBOUND_CLICK"), None),
+            CanonicalMetric.WATCH_TIME: (
+                RESTRICTED,
+                ("VIDEO_V50_WATCH_TIME", "VIDEO_AVG_WATCH_TIME"),
+                "Video Pins only.",
+            ),
         }
     ),
     notes=[
@@ -278,15 +345,23 @@ _SNAPCHAT = ChannelCapability(
     collecting=False,
     metrics=_metrics(
         {
-            M.VIEWS: (S, ("VIEWS", "SPOTLIGHT_VIEWS"), None),
-            M.IMPRESSIONS: (R, ("LONG_IMPRESSIONS",), "Snaps only."),
-            M.REACH: (S, ("VIEWERS", "STORY_UNIQUES"), None),
-            M.REACTIONS: (S, ("FAVORITES", "SPOTLIGHT_FAVORITES"), None),
-            M.COMMENTS: (U, (), "REPLIES are private replies, not public comments."),
-            M.SHARES: (S, ("SHARES", "SPOTLIGHT_SHARES"), None),
-            M.SAVES: (U, (), None),
-            M.CLICKS: (R, ("SWIPE_UPS",), "Swipe-ups only."),
-            M.WATCH_TIME: (S, ("VIEW_TIME_MILLIS", "AVG_VIEW_TIME_MILLIS"), None),
+            CanonicalMetric.VIEWS: (SUPPORTED, ("VIEWS", "SPOTLIGHT_VIEWS"), None),
+            CanonicalMetric.IMPRESSIONS: (RESTRICTED, ("LONG_IMPRESSIONS",), "Snaps only."),
+            CanonicalMetric.REACH: (SUPPORTED, ("VIEWERS", "STORY_UNIQUES"), None),
+            CanonicalMetric.REACTIONS: (SUPPORTED, ("FAVORITES", "SPOTLIGHT_FAVORITES"), None),
+            CanonicalMetric.COMMENTS: (
+                UNSUPPORTED,
+                (),
+                "REPLIES are private replies, not public comments.",
+            ),
+            CanonicalMetric.SHARES: (SUPPORTED, ("SHARES", "SPOTLIGHT_SHARES"), None),
+            CanonicalMetric.SAVES: (UNSUPPORTED, (), None),
+            CanonicalMetric.CLICKS: (RESTRICTED, ("SWIPE_UPS",), "Swipe-ups only."),
+            CanonicalMetric.WATCH_TIME: (
+                SUPPORTED,
+                ("VIEW_TIME_MILLIS", "AVG_VIEW_TIME_MILLIS"),
+                None,
+            ),
         }
     ),
     notes=[

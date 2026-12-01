@@ -69,16 +69,21 @@ The UI should label figures "as of `as_of`" and flag a source that isn't complet
 | failed_attempts | Sum of `jobs.attempt_count`: provider calls refused or failed before the provider accepted the request |
 | durations | `completed_at - created_at` of SUCCEEDED jobs: mean, p50, p95, max (ms) |
 | credits | Credit units (not money) by reservation state; outstanding = RESERVED + HELD |
-| ledger_committed_usd_micros | The provider-reported cost of each committed job, or its estimate when the provider reported none. This is the rule `spend.settle` applies, so the total over all tenants equals `provider_spend.committed_usd_micros` |
-| provider_reported_usd_micros | Committed jobs whose provider status stated a cost |
-| estimate_only_usd_micros | Committed jobs without a stated cost: their estimate, never called actual |
-| reserved_usd_micros | Estimates still reserved: in flight or outcome UNKNOWN |
+| ledger_committed_usd | The provider-reported cost of each committed job, or its estimate when the provider reported none. This is the rule `spend.settle` applies, so the total over all tenants equals `provider_spend.committed_usd_micros` / 1,000,000 |
+| provider_reported_usd | Committed jobs whose provider status stated a cost |
+| estimate_only_usd | Committed jobs without a stated cost: their estimate, never called actual |
+| reserved_usd | Estimates still reserved: in flight or outcome UNKNOWN |
 | pass / fail / needs_review rate | Count / finished runs; null when there are no finished runs |
 | rule_issues | Per rule id: FAIL, NEEDS_REVIEW and UNABLE_TO_ASSESS results across runs |
 | coverage | Runs with gaps, total gaps, gaps per rule (null = whole run), runs without a policy context manifest |
 | corrections | Per item (one creative's brief or text) in the window: passed on its first run, passed after a later run, never passed; revalidation runs = runs after the first |
 
-Money is integer micro-USD, the same unit as the spend ledger. Rates are 4-decimal ratios.
+Money wire format (the API's one format for money): a USD amount as a JSON **string** with
+exactly six decimal places, e.g. `"0.094000"` (OpenAPI `type: string`; at most 8 integer
+digits). Parse it with a decimal type, never a float. The ledger stores integer micro-USD;
+the API moves the decimal point six places (`Decimal(micros).scaleb(-6)`), so there is no
+division, rounding or float anywhere, and `"0.094000"` is exactly 94,000 micro-USD. Rates are
+4-decimal ratios (JSON numbers).
 Validation PASS is not an approval. Generated, validated, approved and published counts are
 kept apart.
 
