@@ -212,6 +212,40 @@ class Settings(RetrievalSettings):
     # tokens at rest. Staging and production read it from Secrets Manager into the env.
     token_encryption_key: SecretStr | None = None
 
+    # Publishing to Facebook Pages (NRC-14). See docs/publications.md.
+    # off: nothing is sent; a due publication is BLOCKED (PUBLISHING_DISABLED). simulator: a
+    # labelled simulated Meta, local and demo only. live: the Graph API, which the worker refuses
+    # until the approval guard (NRC-12) is wired; turning it on is the operational enablement.
+    publishing_mode: Literal["off", "simulator", "live"] = "off"
+    # Global emergency pause: due publications wait (nothing is sent) while it is true. Set it
+    # before workers start after a database restore (restore-time pause): an environment value
+    # survives the restore, a pause stored in the database may not.
+    publishing_paused: bool = False
+    # A scheduled time must be at least this far ahead and at most this many days ahead.
+    publication_min_lead_seconds: int = Field(default=120, ge=0, le=3600)
+    publication_max_schedule_days: int = Field(default=90, ge=1, le=365)
+    # A dispatch this late (worker down, restore, long pause) is BLOCKED (SCHEDULE_MISSED) for a
+    # person to retry, instead of posting at an unexpected time.
+    publication_missed_window_seconds: int = Field(default=3600, ge=60, le=86_400)
+    # Posts submitted per channel account in a rolling 24 hours; more wait. Meta allows 30 API
+    # reels per Page per 24 hours; the default keeps room for posts made by hand.
+    publication_max_per_account_per_day: int = Field(default=25, ge=1, le=1000)
+    # Per-account backoff after throttling or a transient refusal: doubles from base to max.
+    publication_account_backoff_base_seconds: float = Field(default=60, gt=0, le=3600)
+    publication_account_backoff_max_seconds: float = Field(default=3600, gt=0, le=86_400)
+    # Submits refused before acceptance (throttling, connect errors) before the attempt FAILS.
+    publication_max_submit_tries: int = Field(default=5, ge=1, le=20)
+    # Expired leases (worker crashes) per dispatch event before it is given up.
+    publication_max_failed_leases: int = Field(default=3, ge=1, le=10)
+    # Accepted but unconfirmed (video still processing) this long: UNKNOWN, for review.
+    publication_processing_timeout_seconds: int = Field(default=3600, ge=60, le=86_400)
+    # How often a paused or over-quota dispatch looks again, and the status poll while
+    # PROCESSING.
+    publication_pause_recheck_seconds: float = Field(default=30, gt=0, le=3600)
+    publication_poll_seconds: float = Field(default=10, gt=0, le=600)
+    # How often the worker's schedule reconciler repairs lost dispatch events.
+    publication_reconcile_interval_seconds: float = Field(default=30, gt=0, le=3600)
+
     # Client uploads (NRC-3). Final limits come from the product owner; these are the defaults.
     # Presigned upload URLs share the 15-minute S3 cap above.
     upload_url_ttl_seconds: int = Field(default=600, ge=60, le=900)
@@ -306,6 +340,7 @@ class Settings(RetrievalSettings):
                 ("DEMO_STUBS", self.demo_stubs),
                 ("DEV_JWKS_FILE", self.dev_jwks_file),
                 ("MALWARE_SCAN_MODE=simulator", self.malware_scan_mode == "simulator"),
+                ("PUBLISHING_MODE=simulator", self.publishing_mode == "simulator"),
             )
             if on
         ]

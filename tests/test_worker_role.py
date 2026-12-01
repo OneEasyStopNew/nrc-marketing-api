@@ -185,6 +185,16 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         "access_group_members": {"SELECT"},
         "access_group_grants": {"SELECT"},
         "social_access_events": {"INSERT"},
+        # Publication dispatch (NRC-14): moves publications and attempts on, keeps the
+        # per-account backoff, and re-reads what dispatch depends on.
+        "publications": {"SELECT", "UPDATE"},
+        "publication_attempts": {"SELECT", "UPDATE"},
+        "tenant_publishing_pauses": {"SELECT"},
+        "publication_account_backoff": {"SELECT", "INSERT", "UPDATE"},
+        "creatives": {"SELECT"},
+        "study_snapshots": {"SELECT"},
+        "policy_bundles": {"SELECT"},
+        "validation_runs": {"SELECT"},
     }
     rows = (
         await connection.execute(
