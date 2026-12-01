@@ -17,14 +17,15 @@ Gate rules for a version:
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select, tuple_
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,6 +41,7 @@ from app.models.enums import (
     Channel,
     ExecutionState,
     IdentifiablePerson,
+    Language,
     Outcome,
     PostFormat,
     RecruitmentStatus,
@@ -135,9 +137,38 @@ class Evaluation:
     adjudications_required: list[RequiredAdjudication]
 
 
+# (creative_id, version): one creative version.
+VersionKey = tuple[UUID, int]
+
+
+@dataclass(frozen=True, slots=True)
+class _VersionRow:
+    current_version: int
+    study_id: UUID
+    prompt: str
+    caption: str | None
+    language: Language
+    channel: Channel
+    post_format: PostFormat
+    snapshot_id: UUID
+    snapshot_version: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Image:
+    asset: ManifestAsset
+    media: list[ManifestMediaAuthorization]
+    generated_by: str
+
+
 class StateLoader:
-    """Reads one tenant's gate inputs. The active policy and each study's latest snapshot are
-    read once per loader, so checking many creatives (reconcile) doesn't repeat them."""
+    """Reads one tenant's gate inputs for a set of creative versions.
+
+    Each input (version rows, authors, images, validation runs, study snapshots) is one query
+    for the whole set, so reconciling a batch takes the same few statements whatever its size.
+    A single version (the API paths) goes through the same code. The active policy and each
+    study's latest snapshot are read once per loader.
+    """
 
     def __init__(self, db: AsyncSession, tenant_id: UUID) -> None:
         self._db = db
@@ -152,189 +183,188 @@ class StateLoader:
             self._policy_loaded = True
         return self._policy
 
-    async def latest_snapshot(self, study_id: UUID) -> LatestSnapshot | None:
-        if study_id not in self._snapshots:
-            row = (
-                await self._db.execute(
-                    select(
-                        StudySnapshot.id, StudySnapshot.version, StudySnapshot.recruitment_status
-                    )
-                    .where(
-                        StudySnapshot.tenant_id == self._tenant_id,
-                        StudySnapshot.study_id == study_id,
-                    )
-                    .order_by(StudySnapshot.version.desc())
-                    .limit(1)
-                )
-            ).one_or_none()
-            self._snapshots[study_id] = None if row is None else LatestSnapshot(*row)
-        return self._snapshots[study_id]
-
     async def version_state(self, creative_id: UUID, version: int) -> VersionState | None:
         """The version's manifest and gate inputs, or None when there is no such version.
 
         The caller has already checked that the creative is visible.
         """
-        row = (
-            await self._db.execute(
-                select(
-                    Creative.current_version,
-                    Creative.study_id,
-                    CreativeVersion.prompt,
-                    CreativeVersion.caption,
-                    CreativeVersion.language,
-                    CreativeVersion.channel,
-                    CreativeVersion.post_format,
-                    StudySnapshot.id.label("snapshot_id"),
-                    StudySnapshot.version.label("snapshot_version"),
-                )
-                .join(
-                    CreativeVersion,
-                    and_(
-                        CreativeVersion.tenant_id == Creative.tenant_id,
-                        CreativeVersion.creative_id == Creative.id,
-                        CreativeVersion.version == version,
-                    ),
-                )
-                .join(
-                    StudySnapshot,
-                    and_(
-                        StudySnapshot.tenant_id == CreativeVersion.tenant_id,
-                        StudySnapshot.id == CreativeVersion.study_snapshot_id,
-                    ),
-                )
-                .where(Creative.tenant_id == self._tenant_id, Creative.id == creative_id)
-            )
-        ).one_or_none()
-        if row is None:
-            return None
-        kinds = required_kinds(caption=row.caption, post_format=row.post_format)
-        asset, media, generated_by = await self._asset(creative_id, version)
-        runs = await self._latest_runs(creative_id, version, kinds)
+        key = (creative_id, version)
+        return (await self.version_states([key])).get(key)
+
+    async def version_states(self, keys: Collection[VersionKey]) -> dict[VersionKey, VersionState]:
+        """Manifest and gate inputs of each version; versions that don't exist are left out.
+
+        The caller has already checked that the creatives are visible.
+        """
+        rows = await self._version_rows(sorted(set(keys)))
+        if not rows:
+            return {}
+        found = sorted(rows)
+        authors = await self._authors(found)
+        images = await self._images(found)
+        runs = await self._latest_runs(found)
+        snapshots = await self._latest_snapshots({row.study_id for row in rows.values()})
         policy = await self.policy()
-        authors = await self._authors(creative_id, version)
-        if generated_by is not None:
-            authors.add(generated_by)
-        manifest = ApprovalManifest(
-            creative=ManifestCreative(
-                creative_id=creative_id, version=version, authors=sorted(authors)
-            ),
-            content=ManifestContent(
-                prompt=row.prompt, caption=row.caption, language=row.language, script=None
-            ),
-            placement=ManifestPlacement(
-                channel=row.channel,
-                post_format=row.post_format,
-                channel_account=None,
-                audience=None,
-                site=None,
-                destination_url=None,
-            ),
-            asset=asset,
-            study=ManifestStudy(
-                study_id=row.study_id,
-                snapshot_id=row.snapshot_id,
-                snapshot_version=row.snapshot_version,
-            ),
-            policy=None
-            if policy is None
-            else ManifestPolicy(policy_bundle_id=policy.policy_bundle_id, version=policy.version),
-            validation_runs=[
-                ManifestValidationRun(
-                    input_kind=run.input_kind,
-                    validation_run_id=run.id,
-                    outcome=run.outcome,
-                    input_hash=run.input_hash,
-                    policy_bundle_version=run.policy_bundle_version,
-                )
-                for run in sorted(runs.values(), key=lambda run: _KIND_ORDER.index(run.input_kind))
-            ],
-            media_authorizations=media,
-        )
-        return VersionState(
-            current_version=row.current_version,
-            manifest=manifest,
-            runs=runs,
-            latest_snapshot=await self.latest_snapshot(row.study_id),
-        )
+        return {
+            key: _version_state(
+                key,
+                row,
+                authors.get(key, set()),
+                images.get(key),
+                runs.get(key, {}),
+                policy,
+                snapshots[row.study_id],
+            )
+            for key, row in rows.items()
+        }
 
-    async def _authors(self, creative_id: UUID, version: int) -> set[str]:
-        # Everyone who wrote this version or one it was edited from.
-        authors = await self._db.scalars(
-            select(CreativeVersion.created_by)
-            .distinct()
+    async def _version_rows(self, keys: Sequence[VersionKey]) -> dict[VersionKey, _VersionRow]:
+        if not keys:
+            return {}
+        result = await self._db.execute(
+            select(
+                CreativeVersion.creative_id,
+                CreativeVersion.version,
+                Creative.current_version,
+                Creative.study_id,
+                CreativeVersion.prompt,
+                CreativeVersion.caption,
+                CreativeVersion.language,
+                CreativeVersion.channel,
+                CreativeVersion.post_format,
+                StudySnapshot.id.label("snapshot_id"),
+                StudySnapshot.version.label("snapshot_version"),
+            )
+            .join(
+                CreativeVersion,
+                and_(
+                    CreativeVersion.tenant_id == Creative.tenant_id,
+                    CreativeVersion.creative_id == Creative.id,
+                ),
+            )
+            .join(
+                StudySnapshot,
+                and_(
+                    StudySnapshot.tenant_id == CreativeVersion.tenant_id,
+                    StudySnapshot.id == CreativeVersion.study_snapshot_id,
+                ),
+            )
             .where(
-                CreativeVersion.tenant_id == self._tenant_id,
-                CreativeVersion.creative_id == creative_id,
-                CreativeVersion.version <= version,
-            )
-        )
-        return set(authors)
-
-    async def _asset(
-        self, creative_id: UUID, version: int
-    ) -> tuple[ManifestAsset | None, list[ManifestMediaAuthorization], str | None]:
-        # The newest image stored for the version (as GET /creatives shows it), the usage
-        # authorization of its upload if it is one, and who generated it. In main only generated
-        # images belong to a version (assets CHECK lineage_matches_origin), so the authorization
-        # list stays empty until uploads can be attached.
-        row = (
-            await self._db.execute(
-                select(Asset, MediaUpload)
-                .outerjoin(
-                    MediaUpload,
-                    and_(
-                        MediaUpload.tenant_id == Asset.tenant_id,
-                        MediaUpload.id == Asset.upload_id,
-                    ),
-                )
-                .where(
-                    Asset.tenant_id == self._tenant_id,
-                    Asset.creative_id == creative_id,
-                    Asset.creative_version == version,
-                )
-                .order_by(Asset.created_at.desc(), Asset.id.desc())
-                .limit(1)
-            )
-        ).one_or_none()
-        if row is None:
-            return None, [], None
-        asset, upload = row
-        media = [] if upload is None else [_authorization(upload)]
-        return (
-            ManifestAsset(
-                asset_id=asset.id,
-                checksum_sha256=asset.checksum_sha256,
-                s3_version_id=asset.s3_version_id,
-                mime_type=asset.mime_type,
-                size_bytes=asset.size_bytes,
-                width_px=asset.width_px,
-                height_px=asset.height_px,
-            ),
-            media,
-            asset.created_by,
-        )
-
-    async def _latest_runs(
-        self, creative_id: UUID, version: int, kinds: frozenset[ValidationInputKind]
-    ) -> dict[ValidationInputKind, StoredRun]:
-        # The latest succeeded run per required kind, in one query.
-        runs = await self._db.scalars(
-            select(ValidationRun)
-            .where(
-                ValidationRun.tenant_id == self._tenant_id,
-                ValidationRun.creative_id == creative_id,
-                ValidationRun.creative_version == version,
-                ValidationRun.state == ExecutionState.SUCCEEDED,
-                ValidationRun.input_kind.in_(kinds),
-            )
-            .ext(distinct_on(ValidationRun.input_kind))
-            .order_by(
-                ValidationRun.input_kind, ValidationRun.created_at.desc(), ValidationRun.id.desc()
+                Creative.tenant_id == self._tenant_id,
+                tuple_(CreativeVersion.creative_id, CreativeVersion.version).in_(keys),
             )
         )
         return {
-            run.input_kind: StoredRun(
+            (row.creative_id, row.version): _VersionRow(
+                current_version=row.current_version,
+                study_id=row.study_id,
+                prompt=row.prompt,
+                caption=row.caption,
+                language=row.language,
+                channel=row.channel,
+                post_format=row.post_format,
+                snapshot_id=row.snapshot_id,
+                snapshot_version=row.snapshot_version,
+            )
+            for row in result
+        }
+
+    async def _authors(self, keys: Sequence[VersionKey]) -> dict[VersionKey, set[str]]:
+        # Everyone who wrote a version up to the requested one: each author's first version per
+        # creative, then filtered per key.
+        result = await self._db.execute(
+            select(
+                CreativeVersion.creative_id,
+                CreativeVersion.created_by,
+                func.min(CreativeVersion.version).label("first_version"),
+            )
+            .where(
+                CreativeVersion.tenant_id == self._tenant_id,
+                CreativeVersion.creative_id.in_({creative_id for creative_id, _ in keys}),
+            )
+            .group_by(CreativeVersion.creative_id, CreativeVersion.created_by)
+        )
+        firsts: defaultdict[UUID, list[tuple[int, str]]] = defaultdict(list)
+        for creative_id, author, first_version in result:
+            firsts[creative_id].append((first_version, author))
+        return {
+            (creative_id, version): {
+                author for first, author in firsts[creative_id] if first <= version
+            }
+            for creative_id, version in keys
+        }
+
+    async def _images(self, keys: Sequence[VersionKey]) -> dict[VersionKey, _Image]:
+        # The newest image stored for each version (as GET /creatives shows it), the usage
+        # authorization of its upload if it is one, and who generated it. In main only generated
+        # images belong to a version (assets CHECK lineage_matches_origin), so the authorization
+        # list stays empty until uploads can be attached.
+        result = await self._db.execute(
+            select(Asset, MediaUpload)
+            .outerjoin(
+                MediaUpload,
+                and_(MediaUpload.tenant_id == Asset.tenant_id, MediaUpload.id == Asset.upload_id),
+            )
+            .where(
+                Asset.tenant_id == self._tenant_id,
+                tuple_(Asset.creative_id, Asset.creative_version).in_(keys),
+            )
+            .ext(distinct_on(Asset.creative_id, Asset.creative_version))
+            .order_by(
+                Asset.creative_id,
+                Asset.creative_version,
+                Asset.created_at.desc(),
+                Asset.id.desc(),
+            )
+        )
+        images: dict[VersionKey, _Image] = {}
+        for asset, upload in result:
+            if asset.creative_id is None or asset.creative_version is None:
+                continue
+            images[(asset.creative_id, asset.creative_version)] = _Image(
+                asset=ManifestAsset(
+                    asset_id=asset.id,
+                    checksum_sha256=asset.checksum_sha256,
+                    s3_version_id=asset.s3_version_id,
+                    mime_type=asset.mime_type,
+                    size_bytes=asset.size_bytes,
+                    width_px=asset.width_px,
+                    height_px=asset.height_px,
+                ),
+                media=[] if upload is None else [_authorization(upload)],
+                generated_by=asset.created_by,
+            )
+        return images
+
+    async def _latest_runs(
+        self, keys: Sequence[VersionKey]
+    ) -> dict[VersionKey, dict[ValidationInputKind, StoredRun]]:
+        # The latest succeeded run per version and input kind.
+        result = await self._db.scalars(
+            select(ValidationRun)
+            .where(
+                ValidationRun.tenant_id == self._tenant_id,
+                tuple_(ValidationRun.creative_id, ValidationRun.creative_version).in_(keys),
+                ValidationRun.state == ExecutionState.SUCCEEDED,
+            )
+            .ext(
+                distinct_on(
+                    ValidationRun.creative_id,
+                    ValidationRun.creative_version,
+                    ValidationRun.input_kind,
+                )
+            )
+            .order_by(
+                ValidationRun.creative_id,
+                ValidationRun.creative_version,
+                ValidationRun.input_kind,
+                ValidationRun.created_at.desc(),
+                ValidationRun.id.desc(),
+            )
+        )
+        runs: defaultdict[VersionKey, dict[ValidationInputKind, StoredRun]] = defaultdict(dict)
+        for run in result:
+            runs[(run.creative_id, run.creative_version)][run.input_kind] = StoredRun(
                 id=run.id,
                 input_kind=run.input_kind,
                 outcome=run.outcome,
@@ -343,8 +373,93 @@ class StateLoader:
                 policy_bundle_version=run.policy_bundle_version,
                 rule_results=tuple(_StoredResult.model_validate(run.result).rule_results),
             )
-            for run in runs
-        }
+        return runs
+
+    async def _latest_snapshots(self, study_ids: set[UUID]) -> dict[UUID, LatestSnapshot | None]:
+        missing = study_ids - self._snapshots.keys()
+        if missing:
+            result = await self._db.execute(
+                select(
+                    StudySnapshot.study_id,
+                    StudySnapshot.id,
+                    StudySnapshot.version,
+                    StudySnapshot.recruitment_status,
+                )
+                .where(
+                    StudySnapshot.tenant_id == self._tenant_id,
+                    StudySnapshot.study_id.in_(missing),
+                )
+                .ext(distinct_on(StudySnapshot.study_id))
+                .order_by(StudySnapshot.study_id, StudySnapshot.version.desc())
+            )
+            found = {
+                study_id: LatestSnapshot(snapshot_id, version, status)
+                for study_id, snapshot_id, version, status in result
+            }
+            for study_id in missing:
+                self._snapshots[study_id] = found.get(study_id)
+        return {study_id: self._snapshots[study_id] for study_id in study_ids}
+
+
+def _version_state(
+    key: VersionKey,
+    row: _VersionRow,
+    authors: set[str],
+    image: _Image | None,
+    runs: Mapping[ValidationInputKind, StoredRun],
+    policy: PolicySummary | None,
+    latest_snapshot: LatestSnapshot | None,
+) -> VersionState:
+    # The one place a version's rows become its manifest, for single and batch loads alike.
+    creative_id, version = key
+    kinds = required_kinds(caption=row.caption, post_format=row.post_format)
+    required_runs = {kind: run for kind, run in runs.items() if kind in kinds}
+    manifest = ApprovalManifest(
+        creative=ManifestCreative(
+            creative_id=creative_id,
+            version=version,
+            authors=sorted(authors if image is None else authors | {image.generated_by}),
+        ),
+        content=ManifestContent(
+            prompt=row.prompt, caption=row.caption, language=row.language, script=None
+        ),
+        placement=ManifestPlacement(
+            channel=row.channel,
+            post_format=row.post_format,
+            channel_account=None,
+            audience=None,
+            site=None,
+            destination_url=None,
+        ),
+        asset=None if image is None else image.asset,
+        study=ManifestStudy(
+            study_id=row.study_id,
+            snapshot_id=row.snapshot_id,
+            snapshot_version=row.snapshot_version,
+        ),
+        policy=None
+        if policy is None
+        else ManifestPolicy(policy_bundle_id=policy.policy_bundle_id, version=policy.version),
+        validation_runs=[
+            ManifestValidationRun(
+                input_kind=run.input_kind,
+                validation_run_id=run.id,
+                outcome=run.outcome,
+                input_hash=run.input_hash,
+                policy_bundle_version=run.policy_bundle_version,
+            )
+            for run in sorted(
+                required_runs.values(), key=lambda run: _KIND_ORDER.index(run.input_kind)
+            )
+        ],
+        media_authorizations=[] if image is None else image.media,
+    )
+    return VersionState(
+        current_version=row.current_version,
+        manifest=manifest,
+        runs=required_runs,
+        latest_snapshot=latest_snapshot,
+    )
 
 
 def required_kinds(

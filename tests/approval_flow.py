@@ -145,6 +145,9 @@ def image_run(
         },
         created_by="image-validator",
         evaluated_at=datetime.now(UTC),
+        # The clock, not now() (one value per test transaction): the latest run is picked by
+        # created_at.
+        created_at=datetime.now(UTC),
     )
 
 
@@ -190,6 +193,9 @@ async def add_image(
         size_bytes=2048,
         checksum_sha256=checksum,
         created_by=generated_by,
+        # The clock, not now(): now() is the same for every row of one test transaction, and the
+        # newest image of a version is picked by created_at.
+        created_at=created_at,
     )
     db.add(asset)
     await db.flush()

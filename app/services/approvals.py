@@ -57,7 +57,7 @@ from app.services.approval_gate import (
     manifest_sha256,
     stale_findings,
 )
-from app.services.approval_invalidations import StaleFinding, record
+from app.services.approval_invalidations import StaleFinding, record, record_many
 from app.services.creatives import visible_to
 from app.services.study_locks import share_study_lock
 
@@ -407,17 +407,21 @@ async def _reconcile_batch(
         .group_by(Approval.creative_id)
     )
     latest_sequences = {creative_id: sequence for creative_id, sequence in latest}
-    states: dict[UUID, VersionState] = {}
-    recorded = 0
-    for approval in batch:
-        creative_id = approval.creative_id
-        if creative_id not in states:
-            states[creative_id] = await _version_state(
-                loader, creative_id, current_versions[creative_id]
-            )
-        findings = _findings(approval, states[creative_id], latest_sequences[creative_id], now)
-        recorded += await record(db, tenant_id, approval.id, findings, InvalidationSource.RECONCILE)
-    return recorded
+    # One set-based load for the whole batch (PY-72): a fixed number of statements per batch.
+    states = await loader.version_states(set(current_versions.items()))
+    found = [
+        (
+            approval.id,
+            _findings(
+                approval,
+                states[(approval.creative_id, current_versions[approval.creative_id])],
+                latest_sequences[approval.creative_id],
+                now,
+            ),
+        )
+        for approval in batch
+    ]
+    return await record_many(db, tenant_id, found, InvalidationSource.RECONCILE)
 
 
 def _findings(

@@ -2,8 +2,8 @@
 
 import hashlib
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from sqlalchemy import func, select, text, update
+from sqlalchemy import event, func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
@@ -851,8 +851,18 @@ async def _expired(scene: Scene) -> None:
 
 
 async def _revalidated(scene: Scene) -> None:
-    tenant_id = scene.world.a.tenant_id
-    await validate(scene.client, scene.auth, tenant_id, scene.creative["id"], 1, "brief")
+    # The image validated again, as NRC-8 will store it. Inserted rather than sent through the
+    # API: runs stored in one test transaction share now() as created_at, and the latest run is
+    # picked by created_at.
+    view = await get_manifest(
+        scene.client, scene.auth, scene.world.a.tenant_id, scene.creative["id"]
+    )
+    async with _app_db(scene.connection, scene.world.a.tenant_id) as db:
+        db.add(
+            image_run(
+                scene.world.a, scene.creative["id"], 1, view["manifest"]["asset"]["checksum_sha256"]
+            )
+        )
 
 
 async def _new_image(scene: Scene) -> None:
@@ -963,6 +973,75 @@ async def test_reconcile_leaves_fresh_approvals_alone(
         recorded = await approvals.reconcile_approvals(db, world.a.tenant_id)
 
     assert recorded == 0
+
+
+# Approvals checked in one reconcile run of the query-count test, and the statements one batch
+# may take whatever its size (candidates, creatives, sequences, policy, versions, authors,
+# images, runs, snapshots, one insert, and the empty next batch).
+RECONCILE_CREATIVES = 6
+RECONCILE_MAX_QUERIES = 12
+
+
+@contextmanager
+def _queries(connection: AsyncConnection) -> Iterator[list[str]]:
+    # Every data statement sent on the test's connection (not savepoints or session settings).
+    seen: list[str] = []
+    target = connection.sync_connection
+    assert target is not None
+
+    def count(*args: Any) -> None:
+        statement = str(args[2])
+        if statement.lstrip().upper().startswith(("SELECT", "INSERT", "UPDATE", "WITH")) and (
+            "set_config" not in statement
+        ):
+            seen.append(statement)
+
+    event.listen(target, "before_cursor_execute", count)
+    try:
+        yield seen
+    finally:
+        event.remove(target, "before_cursor_execute", count)
+
+
+async def test_reconcile_checks_a_batch_with_a_fixed_number_of_queries(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    tenant_id = world.a.tenant_id
+    approved = [
+        await _approved(client, auth, connection, world) for _ in range(RECONCILE_CREATIVES)
+    ]
+    for creative, _ in approved[:2]:
+        assert (await edit(client, auth, tenant_id, creative["id"], 1)).status_code == 200
+    async with _app_db(connection, tenant_id) as db:
+        await add_image(db, world.a, approved[2][0]["id"], 1)
+    await _new_policy(Scene(client, auth, connection, world, {}, Knobs()))
+
+    with _queries(connection) as seen:
+        async with _app_db(connection, tenant_id) as db:
+            recorded = await approvals.reconcile_approvals(db, tenant_id)
+    await bind_test_tenant(connection, tenant_id)
+    rows = await connection.execute(
+        select(
+            ApprovalInvalidation.approval_id,
+            ApprovalInvalidation.reason,
+            ApprovalInvalidation.source,
+        )
+    )
+
+    ids = [UUID(approval["approval_id"]) for _, approval in approved]
+    expected = (
+        {(approval_id, "CONTENT_CHANGED", "edit") for approval_id in ids[:2]}
+        | {(approval_id, "POLICY_CHANGED", "reconcile") for approval_id in ids[2:]}
+        | {(ids[2], "ASSET_CHANGED", "reconcile")}
+    )
+    assert {(a, str(reason), str(source)) for a, reason, source in rows} == expected
+    assert recorded == len(ids[2:]) + 1
+    assert len(seen) <= RECONCILE_MAX_QUERIES, len(seen)
+    # The batch path agrees with the single-creative path the history uses.
+    for creative, approval in approved[2:]:
+        [item] = (await history(client, auth, tenant_id, creative["id"]))["items"]
+        reasons = {reason for a, reason, _ in expected if str(a) == approval["approval_id"]}
+        assert set(item["stale_reasons"]) == reasons
 
 
 # ---- Database guarantees.

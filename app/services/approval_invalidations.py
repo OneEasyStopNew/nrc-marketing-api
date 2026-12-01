@@ -4,8 +4,10 @@ Kept apart from app.services.approvals so the creative edit can record its inval
 its own transaction without importing the approval service (which imports creatives).
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import batched
+from typing import Final
 from uuid import UUID
 
 from sqlalchemy import func, literal, select
@@ -23,6 +25,10 @@ class StaleFinding:
     details: Mapping[str, object] = field(default_factory=dict)
 
 
+# Rows per INSERT: 5 bound parameters each stays far below asyncpg's 32767-parameter limit.
+MAX_ROWS_PER_INSERT: Final = 1000
+
+
 async def record(
     db: AsyncSession,
     tenant_id: UUID,
@@ -31,27 +37,41 @@ async def record(
     source: InvalidationSource,
 ) -> int:
     """Insert one row per finding not recorded yet. Returns how many were new."""
-    if not findings:
-        return 0
-    inserted = await db.scalars(
-        insert(ApprovalInvalidation)
-        .values(
-            [
-                {
-                    "id": func.gen_random_uuid(),
-                    "tenant_id": tenant_id,
-                    "approval_id": approval_id,
-                    "reason": finding.reason,
-                    "details": dict(finding.details),
-                    "source": source,
-                }
-                for finding in findings
-            ]
+    return await record_many(db, tenant_id, [(approval_id, findings)], source)
+
+
+async def record_many(
+    db: AsyncSession,
+    tenant_id: UUID,
+    found: Iterable[tuple[UUID, Sequence[StaleFinding]]],
+    source: InvalidationSource,
+) -> int:
+    """Record the findings of many approvals with one INSERT per MAX_ROWS_PER_INSERT rows.
+
+    Findings already recorded (same approval and reason) are skipped. Returns how many were new.
+    """
+    rows = [
+        {
+            "id": func.gen_random_uuid(),
+            "tenant_id": tenant_id,
+            "approval_id": approval_id,
+            "reason": finding.reason,
+            "details": dict(finding.details),
+            "source": source,
+        }
+        for approval_id, findings in found
+        for finding in findings
+    ]
+    inserted = 0
+    for chunk in batched(rows, MAX_ROWS_PER_INSERT, strict=False):
+        ids = await db.scalars(
+            insert(ApprovalInvalidation)
+            .values(list(chunk))
+            .on_conflict_do_nothing(index_elements=["tenant_id", "approval_id", "reason"])
+            .returning(ApprovalInvalidation.id)
         )
-        .on_conflict_do_nothing(index_elements=["tenant_id", "approval_id", "reason"])
-        .returning(ApprovalInvalidation.id)
-    )
-    return len(inserted.all())
+        inserted += len(ids.all())
+    return inserted
 
 
 async def record_content_change(
