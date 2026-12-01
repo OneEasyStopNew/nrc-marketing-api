@@ -8,9 +8,10 @@ change there). New here:
   tenant only. A unique index applies across RLS, so a second tenant's bind fails without either
   tenant seeing the other's row. channel_accounts is small (one row per connected account), so a
   plain CREATE INDEX is enough.
-- UPDATE on channel_accounts for marketing_worker (it already has SELECT, NRC-31): right before
-  an upload the worker refreshes the Google access token and records lost access (REVOKED) or a
-  refresh token Google rotated.
+- Column-level UPDATE on channel_accounts for marketing_worker (it already has SELECT, NRC-31):
+  right before an upload the worker refreshes the Google access token and records lost access
+  (REVOKED / EXPIRED), a removed permission, or a refresh token Google rotated. The same columns
+  as NRC-36 (LinkedIn) grants, so the two migrations agree.
 
 Revision ID: abf5b951f8f1
 Revises: b7d1e4a9c352
@@ -33,6 +34,17 @@ WORKER_ROLE = "marketing_worker"
 TABLE = "youtube_connect_sessions"
 CURRENT_TENANT = "NULLIF(current_setting('app.tenant_id', true), '')::uuid"
 ACTIVE_YOUTUBE = "channel = 'youtube' AND state <> 'DISCONNECTED'"
+# What app.services.youtube_accounts.load_publish_target changes (and locks the row for). Only
+# these columns; the worker already reads channel_accounts (NRC-31).
+WORKER_ACCOUNT_COLUMNS = (
+    "token_encrypted",
+    "token_expires_at",
+    "state",
+    "state_reason",
+    "missing_permissions",
+    "last_checked_at",
+    "updated_at",
+)
 
 
 def upgrade() -> None:
@@ -93,14 +105,16 @@ def upgrade() -> None:
         unique=True,
         postgresql_where=sa.text(ACTIVE_YOUTUBE),
     )
-    op.execute(f"GRANT UPDATE ON channel_accounts TO {WORKER_ROLE}")
+    columns = ", ".join(WORKER_ACCOUNT_COLUMNS)
+    op.execute(f"GRANT UPDATE ({columns}) ON channel_accounts TO {WORKER_ROLE}")
 
 
 def downgrade() -> None:
     # Destroys unfinished Google sign-ins and every connected YouTube channel with its encrypted
     # token (their history rows stay); reconnecting is the only way back. The YouTube rows go
     # because the previous code cannot read the 'youtube' channel value.
-    op.execute(f"REVOKE UPDATE ON channel_accounts FROM {WORKER_ROLE}")
+    columns = ", ".join(WORKER_ACCOUNT_COLUMNS)
+    op.execute(f"REVOKE UPDATE ({columns}) ON channel_accounts FROM {WORKER_ROLE}")
     op.drop_index(
         "uq_channel_accounts_youtube_active",
         table_name="channel_accounts",

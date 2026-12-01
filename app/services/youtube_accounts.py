@@ -753,9 +753,10 @@ async def load_publish_target(
         await db.commit()
         raise AccountNotPublishableError(details={"reason": reason}) from None
     if not set(REQUESTED_SCOPES) <= tokens.scopes:
-        # The owner removed a permission in their Google account since the last check.
+        # The owner removed a permission in their Google account since the last check. The
+        # worker may change only the dispatch-check columns (no granted_scopes); the next
+        # check or reconnect refreshes the rest.
         account.missing_permissions = [s for s in REQUESTED_SCOPES if s not in tokens.scopes]
-        account.granted_scopes = sorted(tokens.scopes & set(REQUESTED_SCOPES))
         account.state, account.state_reason = derive_state(account.missing_permissions, config.mode)
         account.updated_at = now
         missing = list(account.missing_permissions)
