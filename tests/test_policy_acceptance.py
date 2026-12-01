@@ -193,6 +193,9 @@ class Api:
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         sent = self.auth(sub, self.tenant_id, **(headers or {}))
+        if (method, path) == ("POST", "/policy-bundles") and "Idempotency-Key" not in sent:
+            # Creating a bundle needs a key; a test that retries sends its own.
+            sent["Idempotency-Key"] = str(uuid4())
         if if_match is not None:
             sent["If-Match"] = f'"{if_match}"'
         return await self.client.request(
@@ -481,7 +484,7 @@ async def authored(
             "source_clause_id": clause["id"],
         },
     )
-    rule = await draft.edit("/rules", rule_body(rule_id, requirement))
+    rule = await draft.edit("/rule-records", rule_body(rule_id, requirement))
     edge = await draft.edit(
         "/edges",
         {
@@ -495,7 +498,7 @@ async def authored(
     if wording is not None:
         kind, text = wording
         added = await draft.edit(
-            f"/rules/{rule['id']}/wordings", {"kind": kind.value, "text": text}
+            f"/rule-records/{rule['id']}/wordings", {"kind": kind.value, "text": text}
         )
         wording_id = added["id"]
     result = Rule(rule["id"], rule["node"]["id"], node["id"], edge["id"], wording_id)
@@ -632,7 +635,10 @@ async def test_the_whole_journey_from_upload_to_rollback(stack: Stack) -> None:
     records = items(await api.ok("GET", f"{v3.path}/rule-records", APPROVER))
     claims = next(record for record in records if record["rule_id"] == "REC-08")
     changed = await v3.edit(
-        f"/rules/{claims['id']}", {"title": "[SYNTHETIC] Claims, v3"}, method="PATCH", status=200
+        f"/rule-records/{claims['id']}",
+        {"title": "[SYNTHETIC] Claims, v3"},
+        method="PATCH",
+        status=200,
     )
     assert changed["node"]["review_state"] == "PROPOSED"
     await v3.review([("node", claims["node"]["id"])])
@@ -714,7 +720,7 @@ async def test_ac1_an_approved_interpretation_stands_in_for_a_source_clause(stac
             "text": "[SYNTHETIC] Counsel reads the policy as requiring a study notice.",
         },
     )
-    rule = await draft.edit("/rules", rule_body("REC-30", "Carry a study notice."))
+    rule = await draft.edit("/rule-records", rule_body("REC-30", "Carry a study notice."))
     edge = await draft.edit(
         "/edges",
         {
@@ -1095,9 +1101,9 @@ async def observed(stack: Stack, drafts: Iterable[Draft]) -> dict[str, Any]:
 
 def alterations(found: Targets) -> list[tuple[str, str, Draft, dict[str, Any]]]:
     # Every way to edit a rule, review it or move a bundle: (method, path suffix, bundle, body).
-    rule_path = f"/rules/{found.rule.record_id}"
+    rule_path = f"/rule-records/{found.rule.record_id}"
     return [
-        ("POST", "/rules", found.draft, rule_body("REC-99", REQUIREMENT_CLAIMS)),
+        ("POST", "/rule-records", found.draft, rule_body("REC-99", REQUIREMENT_CLAIMS)),
         ("PATCH", rule_path, found.draft, {"title": "[SYNTHETIC] hijacked"}),
         (
             "POST",
@@ -1385,7 +1391,7 @@ async def test_ac7_a_paraphrase_cannot_be_approved_and_only_the_verbatim_wording
     await draft.move("return_to_draft", ADMIN)
     await draft.review([("wording", rule.wording_id or "")], "REJECTED")
     verbatim = await draft.edit(
-        f"/rules/{rule.record_id}/wordings", {"kind": "EXACT_WORDING", "text": WORDING}
+        f"/rule-records/{rule.record_id}/wordings", {"kind": "EXACT_WORDING", "text": WORDING}
     )
     await draft.review([("wording", verbatim["id"])])
     await build(stack, draft)
@@ -1411,10 +1417,10 @@ GUIDE_ROUTES = [
     ("get", "/policy-bundles/{policy_bundle_id}"),
     ("post", "/policy-bundles/{policy_bundle_id}/nodes"),
     ("patch", "/policy-bundles/{policy_bundle_id}/nodes/{node_id}"),
-    ("post", "/policy-bundles/{policy_bundle_id}/rules"),
-    ("patch", "/policy-bundles/{policy_bundle_id}/rules/{rule_id}"),
+    ("post", "/policy-bundles/{policy_bundle_id}/rule-records"),
+    ("patch", "/policy-bundles/{policy_bundle_id}/rule-records/{rule_record_id}"),
     ("post", "/policy-bundles/{policy_bundle_id}/edges"),
-    ("post", "/policy-bundles/{policy_bundle_id}/rules/{rule_id}/wordings"),
+    ("post", "/policy-bundles/{policy_bundle_id}/rule-records/{rule_record_id}/wordings"),
     ("post", "/policy-bundles/{policy_bundle_id}/review-decisions"),
     ("get", "/policy-bundles/{policy_bundle_id}/checks"),
     ("post", "/policy-bundles/{policy_bundle_id}/transitions"),

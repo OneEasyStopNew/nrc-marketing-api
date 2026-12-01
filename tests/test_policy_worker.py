@@ -60,6 +60,22 @@ class FakeStorage:
         return self.objects[key]
 
 
+class WatchedStorage(FakeStorage):
+    # Records whether the worker's session still had a transaction (a savepoint on the test's
+    # connection) open while it read: the read can take the whole extraction timeout.
+
+    def __init__(self, objects: dict[str, bytes], connection: AsyncConnection) -> None:
+        super().__init__(objects)
+        self._connection = connection
+        self.transaction_open_during_read: list[bool] = []
+
+    async def read(self, key: str, *, version_id: str | None = None) -> bytes:
+        self.transaction_open_during_read.append(
+            self._connection.get_nested_transaction() is not None
+        )
+        return await super().read(key, version_id=version_id)
+
+
 @pytest.fixture
 def settings() -> Settings:
     return get_settings().model_copy(
@@ -264,6 +280,64 @@ async def test_a_source_over_the_clause_cap_fails_without_clauses(
         "SOURCE_TOO_MANY_CLAUSES",
     )
     assert await clauses(connection, world.a.tenant_id, source_id) == []
+
+
+async def test_the_worker_holds_no_transaction_while_it_reads_the_file(
+    connection: AsyncConnection, world: World, sessions: Sessions, settings: Settings
+) -> None:
+    # An open transaction would hold its connection (behind RDS Proxy) for the whole read and
+    # extraction, up to the extraction timeout.
+    storage = WatchedStorage({}, connection)
+    source_id = await add_source(connection, storage, world.a.tenant_id, MARKDOWN)
+
+    await work(sessions, storage, settings)
+
+    assert storage.transaction_open_during_read == [False]
+    state = await row(connection, world.a.tenant_id, source_id)
+    assert state.extraction_state == "EXTRACTED"
+
+
+async def test_a_source_declared_over_the_size_cap_fails_without_being_read(
+    connection: AsyncConnection, world: World, sessions: Sessions, settings: Settings
+) -> None:
+    # The cap was lowered after the upload (the test upload declares 100 bytes).
+    storage = FakeStorage({})
+    source_id = await add_source(connection, storage, world.a.tenant_id, MARKDOWN)
+
+    await work(sessions, storage, settings.model_copy(update={"policy_source_max_bytes": 99}))
+
+    state = await row(connection, world.a.tenant_id, source_id)
+    assert (state.extraction_state, state.extraction_error_code) == (
+        "FAILED",
+        "SOURCE_UNREADABLE",
+    )
+    assert storage.reads == 0
+    assert await clauses(connection, world.a.tenant_id, source_id) == []
+
+
+@pytest.mark.parametrize(
+    ("extra_bytes", "expected"),
+    [(0, ("EXTRACTED", None)), (1, ("FAILED", "SOURCE_UNREADABLE"))],
+)
+async def test_a_file_in_storage_is_extracted_at_the_size_cap_and_refused_one_byte_over(
+    connection: AsyncConnection,
+    world: World,
+    sessions: Sessions,
+    settings: Settings,
+    extra_bytes: int,
+    expected: tuple[str, str | None],
+) -> None:
+    # Capped storage returns one byte past the cap for a longer object; the worker must not
+    # extract from that cut-off content. The upload declares a size within the cap.
+    cap = 200
+    content = MARKDOWN + b"\n" * (cap + extra_bytes - len(MARKDOWN))
+    storage = FakeStorage({})
+    source_id = await add_source(connection, storage, world.a.tenant_id, content)
+
+    await work(sessions, storage, settings.model_copy(update={"policy_source_max_bytes": cap}))
+
+    state = await row(connection, world.a.tenant_id, source_id)
+    assert (state.extraction_state, state.extraction_error_code) == expected
 
 
 # ---- Storage and time
@@ -508,7 +582,10 @@ async def test_a_worker_that_lost_its_lease_writes_nothing(
     storage = LosingStorage({})
     source_id = await add_source(connection, storage, tenant, MARKDOWN)
 
-    await work(sessions, storage, settings)
+    # One lease: the expired lease stays expired (the worker holds no transaction during the
+    # read, so nothing rolls it back), and a second pass would lease the source again and count
+    # each lost lease as a failed attempt until it fails.
+    await run_once(sessions, storage, settings, owner="w1", max_items=1)
 
     state = await row(connection, tenant, source_id)
     assert state.extraction_state == "EXTRACTING"

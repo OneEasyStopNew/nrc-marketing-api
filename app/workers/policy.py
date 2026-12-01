@@ -247,15 +247,27 @@ async def _read_and_extract(run: _Run, db: AsyncSession, source: PolicySource) -
     # is not the configured one the source waits (and fails after the attempt cap).
     if run.storage.bucket != upload.bucket:
         raise _TransientError(ExtractionCode.STORAGE_UNAVAILABLE)
+    # Everything the read needs, copied before the transaction ends: the read and the extraction
+    # take up to the extraction timeout, and an open transaction would hold its connection (behind
+    # RDS Proxy) for all of it. _fail, _retry_later and _complete begin their own.
+    key, version_id, mime_type = upload.s3_key, upload.s3_version_id, upload.mime_type
+    declared_bytes = upload.declared_size_bytes
+    await db.commit()
+    # The cap may have been lowered since the upload. The storage read stops one byte past the
+    # cap, so a file over it would otherwise be extracted from cut-off content.
+    if declared_bytes > settings.policy_source_max_bytes:
+        raise ExtractionError(ExtractionCode.UNREADABLE, "The upload is over the size limit.")
     # One deadline covers the read and the extraction, so together they stay under the lease.
     loop = asyncio.get_running_loop()
     deadline = loop.time() + settings.policy_extraction_timeout_seconds
     try:
         async with asyncio.timeout_at(deadline):
-            content = await run.storage.read(upload.s3_key, version_id=upload.s3_version_id)
+            content = await run.storage.read(key, version_id=version_id)
+        if len(content) > settings.policy_source_max_bytes:
+            raise ExtractionError(ExtractionCode.UNREADABLE, "The upload is over the size limit.")
         return await extract_in_child_process(
             content,
-            upload.mime_type,
+            mime_type,
             max_pages=settings.policy_source_max_pages,
             max_clauses=settings.policy_extraction_max_clauses,
             max_chars=settings.policy_extraction_max_chars,

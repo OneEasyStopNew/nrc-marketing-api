@@ -72,10 +72,14 @@ from app.schemas.policy_admin import (
     WordingCreate,
 )
 from app.schemas.validations import SourceReference
+from app.services import idempotency
 from app.services.policy_checks import Issue, load_snapshot, run_checks
 from app.services.policy_index import stale_ready_builds
 
 logger = logging.getLogger(__name__)
+
+# The route name idempotency keys are scoped to (with the tenant).
+CREATE_BUNDLE_ROUTE: Final = "POST /policy-bundles"
 
 State = BundleLifecycleState
 EDITABLE: Final = frozenset({State.DRAFT})
@@ -152,7 +156,9 @@ TRANSITIONS: Final[Mapping[Command, Transition]] = {
 _ACTIVATING: Final = frozenset({Command.ACTIVATE, Command.ROLLBACK})
 _CHANGES_ACTIVE: Final = _ACTIVATING | {Command.RETIRE}
 # Consumers (approval and dispatch invalidation, NRC-12/13) read ids only and load the rest.
-POLICY_BUNDLE_EVENT: Final = "policy_bundle.activated"
+# One event for activate, rollback and retire, named for what changed (the tenant's active
+# bundle); payload["action"] says which. Rename before a consumer reads it, not after.
+POLICY_BUNDLE_EVENT: Final = "policy_bundle.active_changed"
 POLICY_BUNDLE_EVENT_VERSION: Final = 1
 
 
@@ -302,15 +308,34 @@ async def create_bundle(
     db: AsyncSession,
     ctx: TenantContext,
     body: BundleCreate,
+    idempotency_key: str,
     max_open_bundles: int,
     max_items: int,
-) -> PolicyBundle:
+) -> tuple[PolicyBundle, bool]:
     """A new DRAFT with the tenant's next version, empty or copied from based_on_bundle_id.
+
+    Returns the bundle and whether this was a replay of an earlier identical request: a retry
+    must not spend another version number and one of the tenant's open-bundle places.
 
     Raises PolicyLimitError when the tenant already has max_open_bundles in DRAFT or REVIEW, or
     the bundle to copy holds more than max_items live nodes, edges and wordings.
+    IdempotencyKeyReusedError when the key was used before with a different request.
     """
     _require(ctx, frozenset({Capability.POLICY_MANAGE}))
+    fingerprint = idempotency.request_hash(ctx.principal.sub, body)
+    existing_id = await idempotency.claim(
+        db, ctx.tenant_id, CREATE_BUNDLE_ROUTE, idempotency_key, fingerprint
+    )
+    if existing_id is not None:
+        # Before the cap check: replaying a create that succeeded is not a new open bundle.
+        replayed = await db.scalar(
+            select(PolicyBundle).where(
+                PolicyBundle.tenant_id == ctx.tenant_id, PolicyBundle.id == existing_id
+            )
+        )
+        if replayed is None:
+            raise NotFoundError("Policy bundle not found.")
+        return replayed, True
     # The tenant lock also serialises this count, so parallel creates can't both take the last one.
     await lock_tenant_bundles(db, ctx.tenant_id)
     open_bundles = await db.scalar(
@@ -326,11 +351,16 @@ async def create_bundle(
         )
     base = None
     if body.based_on_bundle_id is not None:
+        # FOR SHARE until commit: _copy_graph reads the base in several queries and joins them by
+        # id, so an edit to a DRAFT base between those reads (it takes FOR UPDATE on this row)
+        # would leave a rule or edge pointing at a node the copy never read.
         base = await db.scalar(
-            select(PolicyBundle).where(
+            select(PolicyBundle)
+            .where(
                 PolicyBundle.tenant_id == ctx.tenant_id,
                 PolicyBundle.id == body.based_on_bundle_id,
             )
+            .with_for_update(read=True)
         )
         if base is None:
             raise NotFoundError("Policy bundle to copy not found.")
@@ -371,9 +401,10 @@ async def create_bundle(
             request_id=request_id_var.get(),
         )
     )
+    await idempotency.complete(db, ctx.tenant_id, CREATE_BUNDLE_ROUTE, idempotency_key, bundle.id)
     await db.commit()
     await db.refresh(bundle)
-    return bundle
+    return bundle, False
 
 
 _GraphModel = type[PolicyNode | PolicyEdge | PolicyRuleRecord | PolicyRuleWording]

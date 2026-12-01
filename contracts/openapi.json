@@ -993,152 +993,6 @@
             }
           }
         }
-      },
-      "post": {
-        "tags": [
-          "policy"
-        ],
-        "summary": "Add a rule together with its RULE node",
-        "operationId": "add_policy_rule",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "policy_bundle_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Policy Bundle Id"
-            }
-          },
-          {
-            "name": "If-Match",
-            "in": "header",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Quoted version you edited, e.g. \"3\".",
-              "title": "If-Match"
-            },
-            "description": "Quoted version you edited, e.g. \"3\"."
-          },
-          {
-            "name": "X-Tenant-Id",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "description": "Tenant to act in. Access is checked against your current membership.",
-              "title": "X-Tenant-Id"
-            },
-            "description": "Tenant to act in. Access is checked against your current membership."
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RuleCreate"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PolicyRuleRead"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing, invalid or expired access token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Not a member of the tenant, or role not allowed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Invalid fields; see details.fields.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found for this tenant.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "POLICY_BUNDLE_STATE (details.state, details.allowed), POLICY_ITEM_INVALID, or POLICY_LIMIT_REACHED when adding an item, or approving or editing a rejected one, in a bundle that holds POLICY_MAX_ITEMS_PER_BUNDLE nodes, edges and wordings that are not rejected (details.limit).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "412": {
-            "description": "Stale If-Match; details.current_version.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "428": {
-            "description": "If-Match missing or malformed.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/v1/marketing/validations": {
@@ -3570,6 +3424,7 @@
           "policy"
         ],
         "summary": "Create a draft policy bundle, empty or copied from another bundle",
+        "description": "Needs an Idempotency-Key. A retry with the same key and body returns the original bundle (header Idempotent-Replayed: true) instead of creating another draft, which would use up a version number and one of the tenant's open-bundle places.",
         "operationId": "create_policy_bundle",
         "security": [
           {
@@ -3577,6 +3432,20 @@
           }
         ],
         "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
           {
             "name": "X-Tenant-Id",
             "in": "header",
@@ -3652,7 +3521,7 @@
             }
           },
           "409": {
-            "description": "POLICY_LIMIT_REACHED: the tenant already has POLICY_MAX_OPEN_BUNDLES_PER_TENANT bundles in DRAFT or REVIEW, or the bundle to copy holds more than POLICY_MAX_ITEMS_PER_BUNDLE items (details.limit).",
+            "description": "POLICY_LIMIT_REACHED: the tenant already has POLICY_MAX_OPEN_BUNDLES_PER_TENANT bundles in DRAFT or REVIEW, or the bundle to copy holds more than POLICY_MAX_ITEMS_PER_BUNDLE items (details.limit). IDEMPOTENCY_KEY_REUSED: the key was used with a different request. A request with the same key still being processed also gets 409.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3993,6 +3862,152 @@
           },
           "404": {
             "description": "Not found for this tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "policy"
+        ],
+        "summary": "Add a rule together with its RULE node",
+        "operationId": "add_policy_rule",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "policy_bundle_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Policy Bundle Id"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Quoted version you edited, e.g. \"3\".",
+              "title": "If-Match"
+            },
+            "description": "Quoted version you edited, e.g. \"3\"."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyRuleRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found for this tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "POLICY_BUNDLE_STATE (details.state, details.allowed), POLICY_ITEM_INVALID, or POLICY_LIMIT_REACHED when adding an item, or approving or editing a rejected one, in a bundle that holds POLICY_MAX_ITEMS_PER_BUNDLE nodes, edges and wordings that are not rejected (details.limit).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "Stale If-Match; details.current_version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match missing or malformed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4907,13 +4922,13 @@
         }
       }
     },
-    "/v1/marketing/policy-bundles/{policy_bundle_id}/rules/{rule_id}": {
+    "/v1/marketing/policy-bundles/{policy_bundle_id}/rule-records/{rule_record_id}": {
       "patch": {
         "tags": [
           "policy"
         ],
         "summary": "Edit a rule; its node goes back to PROPOSED for review",
-        "description": "rule_id in the path is the rule record id (PolicyRuleRead.id).",
+        "description": "rule_record_id in the path is PolicyRuleRead.id, not the rule code.",
         "operationId": "update_policy_rule",
         "security": [
           {
@@ -4932,13 +4947,13 @@
             }
           },
           {
-            "name": "rule_id",
+            "name": "rule_record_id",
             "in": "path",
             "required": true,
             "schema": {
               "type": "string",
               "format": "uuid",
-              "title": "Rule Id"
+              "title": "Rule Record Id"
             }
           },
           {
@@ -5066,13 +5081,13 @@
         }
       }
     },
-    "/v1/marketing/policy-bundles/{policy_bundle_id}/rules/{rule_id}/wordings": {
+    "/v1/marketing/policy-bundles/{policy_bundle_id}/rule-records/{rule_record_id}/wordings": {
       "post": {
         "tags": [
           "policy"
         ],
         "summary": "Add exact required wording or a prohibited phrase to a rule",
-        "description": "rule_id in the path is the rule record id. The text is kept exactly as sent.",
+        "description": "rule_record_id in the path is PolicyRuleRead.id. The text is kept exactly as sent.",
         "operationId": "add_policy_wording",
         "security": [
           {
@@ -5091,13 +5106,13 @@
             }
           },
           {
-            "name": "rule_id",
+            "name": "rule_record_id",
             "in": "path",
             "required": true,
             "schema": {
               "type": "string",
               "format": "uuid",
-              "title": "Rule Id"
+              "title": "Rule Record Id"
             }
           },
           {

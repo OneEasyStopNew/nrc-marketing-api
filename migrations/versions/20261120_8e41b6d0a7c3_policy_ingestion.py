@@ -633,6 +633,9 @@ def upgrade() -> None:
     op.alter_column("media_uploads", "study_id", nullable=True)
     op.create_check_constraint("creative_media_has_study", "media_uploads", STUDY_CHECK)
     op.alter_column("outbox_events", "job_id", nullable=True)
+    # Both CHECKs scan their table while holding its lock. NOT VALID then VALIDATE would only help
+    # with a commit between the two, and env.py runs the whole chain in one transaction, so that
+    # needs per-migration transactions first. Both tables are small; revisit before they are not.
     op.create_check_constraint("job_id_unless_domain_event", "outbox_events", JOB_ID_CHECK)
 
     for table in ("policy_nodes", "policy_edges"):
@@ -687,8 +690,11 @@ def downgrade() -> None:
     # retired stay RETIRED, and drafts get a placeholder approver below so approved_by can be
     # NOT NULL again. Rows that only exist because of this revision (policy-source uploads,
     # outbox events without a job) are deleted so the old NOT NULLs can come back.
-    for table in WORKER_GRANTS:
-        op.execute(f"REVOKE ALL ON {table} FROM {WORKER_ROLE}")
+    # Exactly what upgrade granted: other revisions may grant the worker more on these tables.
+    for table, columns in WORKER_UPDATE_COLUMNS.items():
+        op.execute(f"REVOKE UPDATE ({', '.join(columns)}) ON {table} FROM {WORKER_ROLE}")
+    for table, privileges in WORKER_GRANTS.items():
+        op.execute(f"REVOKE {privileges} ON {table} FROM {WORKER_ROLE}")
     for table in APP_READ_ONLY_BEFORE:
         op.execute(f"REVOKE INSERT, UPDATE ON {table} FROM {APP_ROLE}")
 

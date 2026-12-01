@@ -977,7 +977,7 @@ async def _outbox(connection: AsyncConnection, tenant_id: UUID, event_type: str)
 
 @pytest.mark.parametrize(
     "event_type",
-    ["policy_bundle.activated", "policy_bundle.retired", "study.changed", "draft.changed"],
+    ["policy_bundle.active_changed", "study.changed", "draft.changed"],
 )
 async def test_domain_change_events_have_no_job(
     connection: AsyncConnection, world: World, event_type: str

@@ -9,7 +9,14 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request, Response, status
 from pydantic import AwareDatetime
 
-from app.api.deps import DbSession, IfMatch, PolicyManager, PolicyReader, SettingsDep
+from app.api.deps import (
+    DbSession,
+    IdempotencyKey,
+    IfMatch,
+    PolicyManager,
+    PolicyReader,
+    SettingsDep,
+)
 from app.api.etags import etag, expected_version
 from app.auth.access import ROLE_CAPABILITIES
 from app.models.enums import BundleLifecycleState
@@ -156,13 +163,18 @@ async def list_policy_source_clauses(
     "/policy-bundles",
     status_code=status.HTTP_201_CREATED,
     summary="Create a draft policy bundle, empty or copied from another bundle",
+    description="Needs an Idempotency-Key. A retry with the same key and body returns the "
+    "original bundle (header Idempotent-Replayed: true) instead of creating another draft, "
+    "which would use up a version number and one of the tenant's open-bundle places.",
     responses={
         404: _NOT_FOUND,
         409: {
             "model": ErrorBody,
             "description": "POLICY_LIMIT_REACHED: the tenant already has "
             "POLICY_MAX_OPEN_BUNDLES_PER_TENANT bundles in DRAFT or REVIEW, or the bundle to "
-            "copy holds more than POLICY_MAX_ITEMS_PER_BUNDLE items (details.limit).",
+            "copy holds more than POLICY_MAX_ITEMS_PER_BUNDLE items (details.limit). "
+            "IDEMPOTENCY_KEY_REUSED: the key was used with a different request. A request "
+            "with the same key still being processed also gets 409.",
         },
     },
 )
@@ -170,17 +182,21 @@ async def create_policy_bundle(
     body: BundleCreate,
     ctx: PolicyManager,
     db: DbSession,
+    idempotency_key: IdempotencyKey,
     settings: SettingsDep,
     request: Request,
     response: Response,
 ) -> PolicyBundleDetail:
-    bundle = await policy_bundles.create_bundle(
+    bundle, replayed = await policy_bundles.create_bundle(
         db,
         ctx,
         body,
+        idempotency_key,
         settings.policy_max_open_bundles_per_tenant,
         settings.policy_max_items_per_bundle,
     )
+    if replayed:
+        response.headers["Idempotent-Replayed"] = "true"
     response.headers["ETag"] = etag(bundle.revision)
     response.headers["Location"] = _location(
         request, "get_policy_bundle", policy_bundle_id=str(bundle.id)
@@ -355,7 +371,7 @@ async def update_policy_node(
 
 
 @router.post(
-    "/policy-bundles/{policy_bundle_id}/rules",
+    "/policy-bundles/{policy_bundle_id}/rule-records",
     status_code=status.HTTP_201_CREATED,
     summary="Add a rule together with its RULE node",
     responses=_EDIT_ERRORS,
@@ -378,14 +394,14 @@ async def add_policy_rule(
 
 
 @router.patch(
-    "/policy-bundles/{policy_bundle_id}/rules/{rule_id}",
+    "/policy-bundles/{policy_bundle_id}/rule-records/{rule_record_id}",
     summary="Edit a rule; its node goes back to PROPOSED for review",
-    description="rule_id in the path is the rule record id (PolicyRuleRead.id).",
+    description="rule_record_id in the path is PolicyRuleRead.id, not the rule code.",
     responses=_EDIT_ERRORS,
 )
 async def update_policy_rule(
     policy_bundle_id: UUID,
-    rule_id: UUID,
+    rule_record_id: UUID,
     body: RuleUpdate,
     ctx: PolicyManager,
     db: DbSession,
@@ -395,7 +411,13 @@ async def update_policy_rule(
 ) -> PolicyRuleRead:
     revision = expected_version(if_match)
     rule = await policy_bundles.update_rule(
-        db, ctx, policy_bundle_id, revision, rule_id, body, settings.policy_max_items_per_bundle
+        db,
+        ctx,
+        policy_bundle_id,
+        revision,
+        rule_record_id,
+        body,
+        settings.policy_max_items_per_bundle,
     )
     _edited(response, revision)
     return await policy_reads.get_rule(db, ctx, policy_bundle_id, rule.id)
@@ -425,15 +447,16 @@ async def add_policy_edge(
 
 
 @router.post(
-    "/policy-bundles/{policy_bundle_id}/rules/{rule_id}/wordings",
+    "/policy-bundles/{policy_bundle_id}/rule-records/{rule_record_id}/wordings",
     status_code=status.HTTP_201_CREATED,
     summary="Add exact required wording or a prohibited phrase to a rule",
-    description="rule_id in the path is the rule record id. The text is kept exactly as sent.",
+    description="rule_record_id in the path is PolicyRuleRead.id. The text is kept exactly as "
+    "sent.",
     responses=_EDIT_ERRORS,
 )
 async def add_policy_wording(
     policy_bundle_id: UUID,
-    rule_id: UUID,
+    rule_record_id: UUID,
     body: WordingCreate,
     ctx: PolicyManager,
     db: DbSession,
@@ -443,7 +466,13 @@ async def add_policy_wording(
 ) -> PolicyWordingRead:
     revision = expected_version(if_match)
     wording = await policy_bundles.add_wording(
-        db, ctx, policy_bundle_id, revision, rule_id, body, settings.policy_max_items_per_bundle
+        db,
+        ctx,
+        policy_bundle_id,
+        revision,
+        rule_record_id,
+        body,
+        settings.policy_max_items_per_bundle,
     )
     _edited(response, revision)
     return PolicyWordingRead.model_validate(wording)

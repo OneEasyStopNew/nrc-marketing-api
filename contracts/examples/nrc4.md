@@ -13,11 +13,17 @@ All paths are under `/v1/marketing`, tag `policy`.
    extraction had `FAILED`, it is queued again, which is how to retry). Both carry `Location`. Poll `GET /policy-sources/{id}` until `extraction_state` is `EXTRACTED`
    (or `FAILED`, see `extraction_error_code`), then `GET /policy-sources/{id}/clauses`.
 3. `POST /policy-bundles` (`name`, `source_ref`, `is_synthetic`, optional `based_on_bundle_id` to
-   copy a bundle's graph and review into a new draft). The bundle starts as `DRAFT`.
-4. Edit the draft: `POST .../nodes`, `.../rules`, `.../edges`, `.../rules/{rule_id}/wordings`,
-   `PATCH .../nodes/{node_id}`, `PATCH .../rules/{rule_id}`. A rule's `{rule_id}` in paths is
-   `PolicyRuleRead.id` (the record id), not the `rule_id` code. Every new or edited item is
-   `PROPOSED`.
+   copy a bundle's graph and review into a new draft). The bundle starts as `DRAFT`. It needs an
+   `Idempotency-Key` header (8 to 128 characters: letters, digits, `_`, `-`; a new value per
+   intended create, the same value only when retrying it): a retry with the same key and body
+   returns the original bundle with `Idempotent-Replayed: true`, the same key with another body
+   is `409 IDEMPOTENCY_KEY_REUSED`, and a missing or malformed key is `422`.
+4. Edit the draft: `POST .../nodes`, `.../rule-records`, `.../edges`,
+   `.../rule-records/{rule_record_id}/wordings`, `PATCH .../nodes/{node_id}`,
+   `PATCH .../rule-records/{rule_record_id}`. `{rule_record_id}` is `PolicyRuleRead.id` (the
+   record id), not the `rule_id` code. Every new or edited item is `PROPOSED`. (Rules were
+   `.../rules` in an earlier draft of this PR; `GET .../rules` is the older read view and is
+   unchanged.)
 5. Review: `POST .../review-decisions` with `item_kind` (`node`, `edge`, `wording`), `item_id`,
    `decision` (`APPROVED` or `REJECTED`), `note`. Returns the bundle. An approved edge needs a
    source clause or a note.

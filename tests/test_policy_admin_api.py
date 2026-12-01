@@ -78,8 +78,14 @@ class Api:
         json: Any = None,
         if_match: int | str | None = None,
         params: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
     ) -> httpx.Response:
         headers = self.auth(sub, self.tenant_id)
+        if idempotency_key is None and (method, path) == ("POST", "/policy-bundles"):
+            # Creating a bundle needs a key; a test that retries sets its own.
+            idempotency_key = str(uuid4())
+        if idempotency_key is not None:
+            headers["Idempotency-Key"] = idempotency_key
         if if_match is not None:
             headers["If-Match"] = if_match if isinstance(if_match, str) else f'"{if_match}"'
         return await self.client.request(
@@ -159,7 +165,9 @@ async def draft_graph(
         )
     ).json()
     rule = (
-        await api.ok(api.call("POST", f"{path}/rules", json=RULE_BODY, if_match=revision + 1), 201)
+        await api.ok(
+            api.call("POST", f"{path}/rule-records", json=RULE_BODY, if_match=revision + 1), 201
+        )
     ).json()
     edge_body = {
         "edge_type": PolicyEdgeType.SUPPORTED_BY.value,
@@ -174,7 +182,7 @@ async def draft_graph(
         await api.ok(
             api.call(
                 "POST",
-                f"{path}/rules/{rule['id']}/wordings",
+                f"{path}/rule-records/{rule['id']}/wordings",
                 json=WORDING_BODY,
                 if_match=revision + 3,
             ),
@@ -413,13 +421,77 @@ ROUTES: list[tuple[str, str, Any]] = [
     ("GET", f"/policy-bundles/{SOME_ID}/audit", None),
     ("POST", f"/policy-bundles/{SOME_ID}/nodes", WRITE_BODIES["node"]),
     ("PATCH", f"/policy-bundles/{SOME_ID}/nodes/{SOME_ID}", {}),
-    ("POST", f"/policy-bundles/{SOME_ID}/rules", WRITE_BODIES["rule"]),
-    ("PATCH", f"/policy-bundles/{SOME_ID}/rules/{SOME_ID}", {}),
+    ("POST", f"/policy-bundles/{SOME_ID}/rule-records", WRITE_BODIES["rule"]),
+    ("PATCH", f"/policy-bundles/{SOME_ID}/rule-records/{SOME_ID}", {}),
     ("POST", f"/policy-bundles/{SOME_ID}/edges", WRITE_BODIES["edge"]),
-    ("POST", f"/policy-bundles/{SOME_ID}/rules/{SOME_ID}/wordings", WRITE_BODIES["wording"]),
+    ("POST", f"/policy-bundles/{SOME_ID}/rule-records/{SOME_ID}/wordings", WRITE_BODIES["wording"]),
     ("POST", f"/policy-bundles/{SOME_ID}/review-decisions", WRITE_BODIES["review"]),
     ("POST", f"/policy-bundles/{SOME_ID}/transitions", WRITE_BODIES["submit"]),
 ]
+
+
+BUNDLE_BODY: dict[str, Any] = {
+    "name": "[SYNTHETIC] Policy",
+    "source_ref": "synthetic:nrc-4-api",
+    "is_synthetic": True,
+}
+
+
+async def test_a_retried_bundle_create_returns_the_original_and_spends_nothing(api: Api) -> None:
+    # Without the key, a retry makes a second DRAFT: another version number and open-bundle place.
+    first = await api.ok(
+        api.call("POST", "/policy-bundles", json=BUNDLE_BODY, idempotency_key="bundle-key-0001"),
+        201,
+    )
+    retry = await api.ok(
+        api.call("POST", "/policy-bundles", json=BUNDLE_BODY, idempotency_key="bundle-key-0001"),
+        201,
+    )
+
+    assert retry.json()["id"] == first.json()["id"]
+    assert "Idempotent-Replayed" not in first.headers
+    assert retry.headers["Idempotent-Replayed"] == "true"
+    listed = (await api.ok(api.call("GET", "/policy-bundles"))).json()["items"]
+    # Version 1 is the tenant's seeded bundle; a duplicate draft would be a version 3.
+    assert [item["version"] for item in listed] == [2, 1]
+
+
+async def test_a_bundle_create_key_reused_with_another_body_is_a_conflict(api: Api) -> None:
+    await api.ok(
+        api.call("POST", "/policy-bundles", json=BUNDLE_BODY, idempotency_key="bundle-key-0002"),
+        201,
+    )
+
+    reused = await api.call(
+        "POST",
+        "/policy-bundles",
+        json=BUNDLE_BODY | {"name": "[SYNTHETIC] Another"},
+        idempotency_key="bundle-key-0002",
+    )
+
+    assert reused.status_code == 409, reused.text
+    assert reused.json()["code"] == "IDEMPOTENCY_KEY_REUSED"
+
+
+@pytest.mark.parametrize("key", [None, "short", "has spaces in it", "k" * 129])
+async def test_a_bundle_create_needs_a_well_formed_key(api: Api, key: str | None) -> None:
+    headers = api.auth(ADMIN, api.tenant_id)
+    if key is not None:
+        headers["Idempotency-Key"] = key
+
+    response = await api.client.request(
+        "POST", BASE + "/policy-bundles", headers=headers, json=BUNDLE_BODY
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "VALIDATION_FAILED"
+
+
+async def test_a_bundle_create_key_at_the_length_limits_is_accepted(api: Api) -> None:
+    for key in ("k" * 8, "k" * 128):
+        response = await api.call("POST", "/policy-bundles", json=BUNDLE_BODY, idempotency_key=key)
+
+        assert response.status_code == 201, response.text
 
 
 # Writes whose capability never changes need policy:manage on the route itself, so an approver
@@ -509,7 +581,7 @@ async def test_an_approver_cannot_edit_or_register(api: Api, connection: AsyncCo
     attempts = [
         api.call("POST", "/policy-bundles", APPROVER, json=ROUTES[4][2]),
         api.call("POST", f"{path}/nodes", APPROVER, json=node_body(), if_match=1),
-        api.call("POST", f"{path}/rules", APPROVER, json=RULE_BODY, if_match=1),
+        api.call("POST", f"{path}/rule-records", APPROVER, json=RULE_BODY, if_match=1),
         api.call("POST", f"{path}/transitions", APPROVER, json={"command": "submit"}, if_match=1),
     ]
     # Which items an approver may review depends on the item (D-16): see the review tests in
@@ -583,12 +655,12 @@ async def test_another_tenants_reads_are_not_found(
     [
         ("POST", "/policy-bundles/{bundle}/nodes", WRITE_BODIES["node"]),
         ("PATCH", "/policy-bundles/{bundle}/nodes/" + SOME_ID, {}),
-        ("POST", "/policy-bundles/{bundle}/rules", WRITE_BODIES["rule"]),
-        ("PATCH", "/policy-bundles/{bundle}/rules/" + SOME_ID, {}),
+        ("POST", "/policy-bundles/{bundle}/rule-records", WRITE_BODIES["rule"]),
+        ("PATCH", "/policy-bundles/{bundle}/rule-records/" + SOME_ID, {}),
         ("POST", "/policy-bundles/{bundle}/edges", WRITE_BODIES["edge"]),
         (
             "POST",
-            "/policy-bundles/{bundle}/rules/" + SOME_ID + "/wordings",
+            "/policy-bundles/{bundle}/rule-records/" + SOME_ID + "/wordings",
             WRITE_BODIES["wording"],
         ),
         ("POST", "/policy-bundles/{bundle}/review-decisions", WRITE_BODIES["review"]),
@@ -972,7 +1044,7 @@ async def test_study_approved_wording_is_a_pointer_without_text_or_clause(
     clause_id = await add_clause(connection, world.a.tenant_id, source["id"])
     bundle = await new_bundle(api)
     graph = await draft_graph(api, bundle["id"], clause_id)
-    wordings = f"/policy-bundles/{bundle['id']}/rules/{graph['rule']}/wordings"
+    wordings = f"/policy-bundles/{bundle['id']}/rule-records/{graph['rule']}/wordings"
     pointer = {"kind": "STUDY_APPROVED_WORDING", "text": "facts.required_disclosure_records"}
 
     created = await api.call("POST", wordings, json=pointer, if_match=graph["revision"])
@@ -1005,7 +1077,10 @@ async def test_study_approved_wording_must_be_a_bare_pointer(
     body = {"kind": "STUDY_APPROVED_WORDING", "text": "facts.approved_claim_records"} | changes
 
     response = await api.call(
-        "POST", f"/policy-bundles/{bundle['id']}/rules/{SOME_ID}/wordings", json=body, if_match=1
+        "POST",
+        f"/policy-bundles/{bundle['id']}/rule-records/{SOME_ID}/wordings",
+        json=body,
+        if_match=1,
     )
 
     assert response.status_code == 422, response.text
@@ -1143,13 +1218,13 @@ async def test_edits_return_the_item_and_the_next_revision(
     assert patched.headers["ETag"] == '"3"'
     assert patched.json()["channels"] == ["facebook"]
 
-    rule = await api.ok(api.call("POST", f"{path}/rules", json=RULE_BODY, if_match=3), 201)
+    rule = await api.ok(api.call("POST", f"{path}/rule-records", json=RULE_BODY, if_match=3), 201)
     assert rule.headers["ETag"] == '"4"'
     assert rule.json()["node"]["node_key"] == "REC-07"
     rule_patch = await api.ok(
         api.call(
             "PATCH",
-            f"{path}/rules/{rule.json()['id']}",
+            f"{path}/rule-records/{rule.json()['id']}",
             json={"title": "[SYNTHETIC] New title"},
             if_match=4,
         )
@@ -1211,7 +1286,9 @@ async def test_a_window_that_ends_before_it_starts_is_a_validation_error(api: Ap
     responses = [
         await api.call("POST", f"{path}/nodes", json=node_body() | WINDOW_BACKWARDS, if_match=1),
         await api.call("PATCH", f"{path}/nodes/{SOME_ID}", json=WINDOW_BACKWARDS, if_match=1),
-        await api.call("POST", f"{path}/rules", json=RULE_BODY | WINDOW_BACKWARDS, if_match=1),
+        await api.call(
+            "POST", f"{path}/rule-records", json=RULE_BODY | WINDOW_BACKWARDS, if_match=1
+        ),
     ]
 
     for response in responses:
@@ -1243,7 +1320,7 @@ async def test_one_date_against_the_stored_other_is_a_conflict(
 
 @pytest.mark.parametrize(
     ("path", "body"),
-    [("nodes", {"text": None}), ("nodes", {"channels": None}), ("rules", {"title": None})],
+    [("nodes", {"text": None}), ("nodes", {"channels": None}), ("rule-records", {"title": None})],
 )
 async def test_a_required_field_cannot_be_cleared(
     api: Api, path: str, body: dict[str, Any]
@@ -1266,7 +1343,7 @@ async def test_a_prohibited_phrase_fits_its_column(
     clause_id = await add_clause(connection, world.a.tenant_id, source["id"])
     bundle = await new_bundle(api)
     graph = await draft_graph(api, bundle["id"], clause_id)
-    wordings = f"/policy-bundles/{bundle['id']}/rules/{graph['rule']}/wordings"
+    wordings = f"/policy-bundles/{bundle['id']}/rule-records/{graph['rule']}/wordings"
 
     over = await api.call(
         "POST",

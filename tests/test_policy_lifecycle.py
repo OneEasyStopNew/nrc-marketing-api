@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -21,6 +21,7 @@ from app.core.errors import (
     PolicyBundleHasIssuesError,
     PolicyBundleStateError,
     PolicyItemInvalidError,
+    PolicyLimitError,
     VersionConflictError,
 )
 from app.db.session import TenantSession, bind_tenant
@@ -87,6 +88,9 @@ NO_REASON = TransitionRequest()
 # Bundle and item caps are tested in test_policy_admin_api; these tests stay well under them.
 TEST_MAX_OPEN_BUNDLES = 100
 TEST_MAX_ITEMS = 20_000
+# Race tests wait for a lock waiter, bounded by this, and poll this often.
+LOCK_WAIT_SECONDS = 10.0
+LOCK_POLL_SECONDS = 0.02
 
 
 def ctx_for(tenant_id: UUID, sub: str, role: Role) -> TenantContext:
@@ -131,9 +135,10 @@ class Env:
         body = BundleCreate.model_validate(
             {"name": "[SYNTHETIC] Policy", "source_ref": SOURCE_REF, "is_synthetic": True} | changes
         )
-        return await bundles.create_bundle(
-            self.db, self.admin, body, TEST_MAX_OPEN_BUNDLES, TEST_MAX_ITEMS
+        created, _ = await bundles.create_bundle(
+            self.db, self.admin, body, str(uuid4()), TEST_MAX_OPEN_BUNDLES, TEST_MAX_ITEMS
         )
+        return created
 
     async def draft(self) -> Draft:
         # One rule, supported by a clause node that cites the source clause, with exact wording
@@ -306,9 +311,29 @@ async def test_only_policy_admins_create_bundles(env: Env) -> None:
             env.db,
             env.approver,
             BundleCreate(name="[SYNTHETIC] x", source_ref="synthetic:x", is_synthetic=True),
+            str(uuid4()),
             TEST_MAX_OPEN_BUNDLES,
             TEST_MAX_ITEMS,
         )
+
+
+async def test_replaying_a_create_at_the_open_bundle_cap_returns_the_bundle_not_a_limit_error(
+    env: Env,
+) -> None:
+    body = BundleCreate(name="[SYNTHETIC] x", source_ref="synthetic:x", is_synthetic=True)
+    created, replayed = await bundles.create_bundle(
+        env.db, env.admin, body, "replay-key-0001", 1, TEST_MAX_ITEMS
+    )
+    assert replayed is False
+
+    again, replayed = await bundles.create_bundle(
+        env.db, env.admin, body, "replay-key-0001", 1, TEST_MAX_ITEMS
+    )
+
+    assert (again.id, replayed) == (created.id, True)
+    # The place is taken: a new key is a new bundle and hits the limit.
+    with pytest.raises(PolicyLimitError, match="most draft and in-review"):
+        await bundles.create_bundle(env.db, env.admin, body, "replay-key-0002", 1, TEST_MAX_ITEMS)
 
 
 async def test_a_copy_keeps_the_graph_and_its_review(env: Env) -> None:
@@ -1201,10 +1226,11 @@ async def test_two_editors_with_the_same_revision_one_wins(
                     BundleCreate(
                         name="[SYNTHETIC] race", source_ref="synthetic:race", is_synthetic=True
                     ),
+                    str(uuid4()),
                     TEST_MAX_OPEN_BUNDLES,
                     TEST_MAX_ITEMS,
                 )
-            ).id
+            )[0].id
         results = await asyncio.gather(add("EX-1"), add("EX-2"))
         async with await session() as db:
             revision = await db.scalar(
@@ -1376,6 +1402,13 @@ async def events(env: Env) -> list[dict[str, object]]:
         )
     ).all()
     return [row.payload for row in rows]
+
+
+def test_the_active_bundle_event_is_named_for_what_changed() -> None:
+    # Activate, rollback and retire all send it (payload["action"] says which), so consumers
+    # (NRC-12/13) read one name that doesn't claim an activation. Changing it breaks them.
+    assert bundles.POLICY_BUNDLE_EVENT == "policy_bundle.active_changed"
+    assert bundles.POLICY_BUNDLE_EVENT_VERSION == 1
 
 
 async def test_activation_replaces_the_active_bundle_and_tells_consumers(
@@ -1607,3 +1640,80 @@ async def test_parallel_activations_leave_exactly_one_active_bundle(
 
     assert sorted(states) == [BundleLifecycleState.ACTIVE, BundleLifecycleState.RETIRED]
     assert announced == 2
+
+
+async def test_a_copy_waits_for_an_edit_of_its_base_to_finish(
+    committed_tenant: SeededTenant, test_env: IntegrationEnv
+) -> None:
+    # Every edit takes the bundle row FOR UPDATE first. A copy reads the base in several queries
+    # and joins them by id, so it must wait for such an edit instead of reading around it.
+    tenant_id = committed_tenant.tenant_id
+    owner = create_async_engine(
+        test_env.test_migration_database_url.get_secret_value(), poolclass=NullPool
+    )
+    api = create_async_engine(test_env.test_database_url.get_secret_value(), poolclass=NullPool)
+
+    async def session() -> AsyncSession:
+        db = AsyncSession(api, sync_session_class=TenantSession, expire_on_commit=False)
+        await bind_tenant(db, tenant_id)
+        return db
+
+    async def blocked_query() -> str:
+        # The statement a session is stuck on. Another session's lock wait has no event to
+        # await, so this polls, bounded.
+        async with asyncio.timeout(LOCK_WAIT_SECONDS), owner.connect() as conn:
+            while True:
+                waiting = await conn.scalar(
+                    text(
+                        "SELECT a.query FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
+                        " WHERE NOT l.granted AND a.datname = current_database() LIMIT 1"
+                    )
+                )
+                if waiting:
+                    return str(waiting)
+                await asyncio.sleep(LOCK_POLL_SECONDS)
+
+    try:
+        async with owner.connect() as conn:
+            clause_id = await add_source_clause(conn, tenant_id)
+            await conn.commit()
+        async with await session() as db:
+            base = await Env(db, tenant_id, clause_id).draft()
+
+        editing = await session()
+        await editing.execute(
+            select(PolicyBundle.id).where(PolicyBundle.id == base.id).with_for_update()
+        )
+        copying = await session()
+        copy = asyncio.create_task(
+            bundles.create_bundle(
+                copying,
+                ctx_for(tenant_id, ADMIN, Role.POLICY_ADMIN),
+                BundleCreate(
+                    name="[SYNTHETIC] Copy",
+                    source_ref=SOURCE_REF,
+                    is_synthetic=True,
+                    based_on_bundle_id=base.id,
+                ),
+                str(uuid4()),
+                TEST_MAX_OPEN_BUNDLES,
+                TEST_MAX_ITEMS,
+            )
+        )
+        # It waits at the lookup of the base, before it has read anything. Without the share lock
+        # it would only stop at its final insert (the foreign key to the base), after the reads.
+        waiting_on = await blocked_query()
+        assert "FROM policy_bundles" in waiting_on
+        assert waiting_on.rstrip().endswith("FOR SHARE")
+        assert not copy.done()
+
+        await editing.commit()
+        async with asyncio.timeout(LOCK_WAIT_SECONDS):
+            copied, _ = await copy
+        await editing.close()
+        await copying.close()
+    finally:
+        await api.dispose()
+        await owner.dispose()
+
+    assert copied.based_on_bundle_id == base.id
