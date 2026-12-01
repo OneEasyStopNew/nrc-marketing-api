@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.api.routes.channel_accounts import get_meta_config
@@ -21,6 +21,7 @@ from app.core.errors import AccountNotPublishableError, NotFoundError
 from app.db.session import bind_tenant
 from app.models import ChannelAccount, Membership, MembershipStudy, ThreadsConnectSession
 from app.models.channel_accounts import AccountChannel, AccountState
+from app.services.channel_accounts import MetaConfig
 from app.services.channel_capabilities.threads import RECORD
 from app.services.threads_accounts import (
     ThreadsConfig,
@@ -42,7 +43,6 @@ from tests.fake_threads import (
 )
 from tests.social_world import Api as SocialApi
 from tests.social_world import limits
-from tests.test_channel_accounts import _config as meta_config
 
 API = "/v1/marketing"
 KEY = "k1:" + base64.b64encode(b"7" * 32).decode()
@@ -59,6 +59,20 @@ def _config(mode: str = "development") -> ThreadsConfig:
         web_app_url=WEB,
         ttl=timedelta(minutes=10),
         mode=mode,
+        cipher=TokenCipher(SecretStr(KEY)),
+    )
+
+
+def meta_config() -> MetaConfig:
+    # Meta configured too, so its check and reconnect endpoints reach their channel guard.
+    return MetaConfig(
+        app_id="123456789",
+        redirect_uri="https://api.example.org/webhooks/meta/oauth/callback",
+        login_base_url="https://www.facebook.com",
+        version="v26.0",
+        web_app_url=WEB,
+        ttl=timedelta(minutes=10),
+        mode="development",
         cipher=TokenCipher(SecretStr(KEY)),
     )
 
@@ -859,3 +873,30 @@ async def test_the_publish_gate_lets_a_granted_publisher_send_built_threads_form
     assert all(result["allowed"] is True for result in allowed)
     assert short_video["reason"] == "CONTENT_TYPE_NOT_AVAILABLE"
     assert story["reason"] == "CONTENT_TYPE_NOT_AVAILABLE"
+
+
+async def test_the_sessions_table_is_tenant_isolated_with_least_privilege(
+    connection: AsyncConnection,
+) -> None:
+    rls = (
+        await connection.execute(
+            text(
+                "SELECT relrowsecurity, relforcerowsecurity FROM pg_class"
+                " WHERE relname = 'threads_connect_sessions'"
+            )
+        )
+    ).one()
+    grants = await connection.execute(
+        text(
+            "SELECT grantee, privilege_type FROM information_schema.role_table_grants"
+            " WHERE table_name = 'threads_connect_sessions'"
+            " AND grantee IN ('marketing_app', 'marketing_worker')"
+        )
+    )
+
+    assert (rls.relrowsecurity, rls.relforcerowsecurity) == (True, True)
+    assert {(row.grantee, row.privilege_type) for row in grants} == {
+        ("marketing_app", "SELECT"),
+        ("marketing_app", "INSERT"),
+        ("marketing_app", "UPDATE"),
+    }

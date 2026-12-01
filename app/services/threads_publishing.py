@@ -60,7 +60,9 @@ ALT_TEXT_MAX_CHARS: Final = 1000
 TOPIC_TAG_MAX_CHARS: Final = 50
 
 # Threads' guidance: wait about 30 seconds after creating a container, then check its status
-# about once a minute for no more than five minutes.
+# about once a minute for no more than five minutes. These deadlines are measured in UTC wall
+# time on purpose: they are stored in the progress and checked by whichever worker resumes it,
+# so a process-local monotonic clock cannot carry them.
 FIRST_CHECK_AFTER: Final = timedelta(seconds=30)
 POLL_INTERVAL: Final = timedelta(seconds=60)
 MAX_PROCESSING: Final = timedelta(minutes=5)
