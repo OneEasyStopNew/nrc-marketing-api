@@ -7,6 +7,7 @@ import pytest
 from pydantic import BaseModel
 
 from app.models.enums import JobStage
+from app.schemas.approvals import ApprovalHistory, ApprovalManifestRead, ApprovalRead
 from app.schemas.assets import AssetRead, MediaPage
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import CreativeRead, CreativeVersionPage
@@ -23,6 +24,9 @@ EXAMPLE_FILES = sorted(
 SCHEMAS: dict[str, type[BaseModel]] = {
     model.__name__: model
     for model in (
+        ApprovalHistory,
+        ApprovalManifestRead,
+        ApprovalRead,
         AssetRead,
         ContextRead,
         CreativeRead,
