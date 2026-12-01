@@ -15,11 +15,25 @@ from app.schemas.channel_accounts import (
     MetaConnectionRead,
     MetaConnectStarted,
 )
+from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRegistryRead
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import CreativeRead, CreativeVersionPage
 from app.schemas.jobs import JobAccepted, JobRead
 from app.schemas.policies import GenerationEligibility, PolicyBundleRead
 from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
+from app.schemas.social_access import (
+    AccessEventPage,
+    AccessGroupDetail,
+    AccessGroupPage,
+    AccessGroupRead,
+    GroupGrantRead,
+    GroupMemberRead,
+    PublishCheckRead,
+    SetAccountBinding,
+    SocialLimitsRead,
+    SocialSetPage,
+    SocialSetRead,
+)
 from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.uploads import UploadLimits, UploadPage, UploadRead
 from scripts.export_openapi import CONTRACT_PATH, render
@@ -30,7 +44,13 @@ EXAMPLE_FILES = sorted(
 SCHEMAS: dict[str, type[BaseModel]] = {
     model.__name__: model
     for model in (
+        AccessEventPage,
+        AccessGroupDetail,
+        AccessGroupPage,
+        AccessGroupRead,
+        AccountCapabilityRead,
         AssetRead,
+        CapabilityRegistryRead,
         ChannelAccountList,
         ChannelAccountPage,
         ChannelAccountRead,
@@ -39,6 +59,8 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         CreativeVersionPage,
         ErrorBody,
         GenerationEligibility,
+        GroupGrantRead,
+        GroupMemberRead,
         JobAccepted,
         JobRead,
         MediaPage,
@@ -47,6 +69,11 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         MetaConnectionRead,
         PolicyBundleRead,
         PolicyBundleRulesRead,
+        PublishCheckRead,
+        SetAccountBinding,
+        SocialLimitsRead,
+        SocialSetPage,
+        SocialSetRead,
         UploadLimits,
         UploadPage,
         UploadRead,
