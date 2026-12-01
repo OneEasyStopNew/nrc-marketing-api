@@ -35,6 +35,7 @@ from app.schemas.social_access import (
     SocialSetRead,
 )
 from app.schemas.tenancy import ContextRead, MeRead
+from app.schemas.threads import ThreadsConnectionRead, ThreadsConnectStarted
 from app.schemas.uploads import UploadLimits, UploadPage, UploadRead
 from scripts.export_openapi import CONTRACT_PATH, render
 
@@ -74,6 +75,8 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         SocialLimitsRead,
         SocialSetPage,
         SocialSetRead,
+        ThreadsConnectionRead,
+        ThreadsConnectStarted,
         UploadLimits,
         UploadPage,
         UploadRead,
