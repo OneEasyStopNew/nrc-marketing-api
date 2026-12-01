@@ -163,6 +163,7 @@ CONTAINER_GONE: Final = frozenset({2207006, 2207008, 2207020, 2207053})
 # Instagram's server-error code: after media_publish the post may exist.
 _PUBLISH_AMBIGUOUS: Final = AMBIGUOUS_CODES | {-1}
 _SUBCODE: Final = re.compile(r"(?<![0-9])(2207[0-9]{3})(?![0-9])")
+_STATUS_SCAN_CHARS: Final = 500
 
 
 def classify_instagram(details: ErrorDetails) -> FailureKind:
@@ -186,7 +187,8 @@ def container_phase(status_code: str | None) -> ContainerPhase:
 
 
 def error_subcode(status: str | None) -> int | None:
-    found = None if status is None else _SUBCODE.search(status)
+    # Only the start is read: the subcode comes first ("Error: 2207026") and the text is Meta's.
+    found = None if status is None else _SUBCODE.search(status[:_STATUS_SCAN_CHARS])
     return None if found is None else int(found.group(1))
 
 
@@ -196,7 +198,8 @@ class _Created(GraphModel):
 
 class _Container(GraphModel):
     status_code: str | None = None
-    status: str | None = Field(default=None, max_length=500)
+    # Not length-limited: a long explanation must not make a finished container unreadable.
+    status: str | None = None
 
 
 class _QuotaConfig(GraphModel):

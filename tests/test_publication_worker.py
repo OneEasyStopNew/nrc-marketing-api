@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import delete, func, insert, select, text, update
+from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.api.routes.publications import get_approval_guard
@@ -54,6 +54,8 @@ from tests.publication_world import (
     FakeMeta,
     Scene,
 )
+from tests.publication_world import due_now as _due_now
+from tests.publication_world import expire_leases as _expire_leases
 
 NEW_YORK = ZoneInfo("America/New_York")
 
@@ -87,23 +89,6 @@ async def scene(
     built = Scene(client, auth, connection, world, sessions, guard, FakeMeta(), FakeMedia())
     await built.build()
     return built
-
-
-async def _due_now(connection: AsyncConnection, world: World) -> None:
-    # As if every pending dispatch event's time had come (the lease uses the database clock).
-    await bind_test_tenant(connection, world.a.tenant_id)
-    await connection.execute(
-        update(OutboxEvent)
-        .where(OutboxEvent.processed_at.is_(None))
-        .values(available_at=func.clock_timestamp() - timedelta(seconds=1))
-    )
-
-
-async def _expire_leases(connection: AsyncConnection, world: World) -> None:
-    await bind_test_tenant(connection, world.a.tenant_id)
-    await connection.execute(
-        text("UPDATE outbox_events SET leased_until = clock_timestamp() - interval '1 second'")
-    )
 
 
 async def _read(scene: Scene, publication_id: str) -> dict[str, Any]:

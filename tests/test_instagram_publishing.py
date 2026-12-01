@@ -39,8 +39,9 @@ from tests.publication_world import (
     FakeMedia,
     FakeMeta,
     Scene,
+    due_now,
+    expire_leases,
 )
-from tests.test_publication_worker import _due_now, _expire_leases
 
 API = "/v1/marketing"
 EXAMPLES = Path(__file__).resolve().parents[1] / "contracts" / "examples"
@@ -103,7 +104,12 @@ async def _reel(scene: Scene) -> UUID:
 
 async def _ig_post(scene: Scene, *, content_type: str = "image", **changes: Any) -> dict[str, Any]:
     asset = await (_reel(scene) if content_type == "short_video" else _photo(scene, **changes))
-    return await scene.publish(content_type=content_type, asset_id=asset, account=scene.ig_account)
+    published = await scene.publish(
+        content_type=content_type, asset_id=asset, account=scene.ig_account
+    )
+    # Due by the database clock too (the API stamps dispatch_at with the app clock).
+    await due_now(scene.connection, scene.world)
+    return published
 
 
 # AC1: approved image and Reel publishes return confirmed ids and permalinks.
@@ -146,7 +152,7 @@ async def test_an_instagram_reel_is_submitting_while_its_container_processes_the
 
     await scene.run()
     processing = await _read(scene, published["publication_id"])
-    await _due_now(connection, world)
+    await due_now(connection, world)
     await scene.run()
     done = await _read(scene, published["publication_id"])
 
@@ -220,8 +226,8 @@ async def test_a_restart_after_the_container_resumes_with_it_and_publishes_once(
 
     await scene.run()
     crashed = await scene.attempts(published["publication_id"])
-    await _expire_leases(connection, world)
-    await _due_now(connection, world)
+    await expire_leases(connection, world)
+    await due_now(connection, world)
     await scene.run()
     body = await _read(scene, published["publication_id"])
 
@@ -251,8 +257,8 @@ async def test_a_change_during_the_restart_still_blocks_the_recorded_container(
         )
 
     await scene.owner(expire)
-    await _expire_leases(connection, world)
-    await _due_now(connection, world)
+    await expire_leases(connection, world)
+    await due_now(connection, world)
     await scene.run()
 
     body = await _read(scene, published["publication_id"])
@@ -270,11 +276,11 @@ async def test_a_restart_after_publish_was_requested_is_looked_up_never_resent(
 
     await scene.run()
     crashed = await scene.load(published["publication_id"])
-    await _expire_leases(connection, world)
-    await _due_now(connection, world)
+    await expire_leases(connection, world)
+    await due_now(connection, world)
     await scene.run()
     unknown = await _read(scene, published["publication_id"])
-    await _due_now(connection, world)
+    await due_now(connection, world)
     await scene.run()
     body = await _read(scene, published["publication_id"])
 
@@ -296,7 +302,7 @@ async def test_an_expired_container_is_replaced_before_anything_is_published(
     await scene.run()
     first = (await scene.attempts(published["publication_id"]))[0].provider_container_id
     scene.instagram.status_override = None
-    await _due_now(connection, world)
+    await due_now(connection, world)
     await scene.run()
     body = await _read(scene, published["publication_id"])
 
@@ -520,6 +526,8 @@ async def test_a_failed_instagram_attempt_never_touches_the_facebook_post_of_the
     assert facebook.status_code == instagram.status_code == 202
     fb_id, ig_id = facebook.json()["publication_id"], instagram.json()["publication_id"]
     scene.instagram.status_override = ContainerStatus(ContainerPhase.ERROR, 2207032, "simulated")
+    # Both events due by the database clock (the API stamps them with the app clock).
+    await due_now(connection, world)
 
     await scene.run()
     fb_before = await _read(scene, fb_id)
@@ -529,7 +537,7 @@ async def test_a_failed_instagram_attempt_never_touches_the_facebook_post_of_the
         f"{PUBLICATIONS}/{ig_id}/retry",
         headers=scene.headers(**{"If-Match": f'"{ig_failed["version"]}"'}),
     )
-    await _due_now(connection, world)
+    await due_now(connection, world)
     await scene.run()
     fb_after = await _read(scene, fb_id)
     ig_done = await _read(scene, ig_id)
@@ -587,7 +595,7 @@ async def test_a_lost_publish_answer_is_reconciled_by_the_container_not_resent(
         f"{PUBLICATIONS}/{published['publication_id']}/retry",
         headers=scene.headers(**{"If-Match": f'"{unknown["version"]}"'}),
     )
-    await _due_now(connection, world)
+    await due_now(connection, world)
     await scene.run()
     body = await _read(scene, published["publication_id"])
 
@@ -642,11 +650,11 @@ async def test_a_finished_container_after_a_lost_answer_stays_unknown_for_a_pers
         MetaOutcomeUnknownError("No answer from Meta (ReadTimeout).")
     ]
     await scene.run()
-    await _due_now(connection, world)
+    await due_now(connection, world)
     await scene.run()
     looked_up = await _read(scene, published["publication_id"])
     late = datetime.now(UTC) + timedelta(hours=2)
-    await _due_now(connection, world)
+    await due_now(connection, world)
     await scene.run(now=late)
     stopped = await _read(scene, published["publication_id"])
 

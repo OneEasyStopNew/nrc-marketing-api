@@ -9,20 +9,27 @@ test key.
 import base64
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 from pydantic import SecretStr
-from sqlalchemy import select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.crypto import TokenCipher
 from app.core.errors import AppError, ConflictError, NotFoundError
 from app.db.session import bind_tenant
-from app.models import Asset, ChannelAccount, MediaUpload, Publication, PublicationAttempt
+from app.models import (
+    Asset,
+    ChannelAccount,
+    MediaUpload,
+    OutboxEvent,
+    Publication,
+    PublicationAttempt,
+)
 from app.models.enums import IdentifiablePerson, UploadPurpose, UploadState
 from app.schemas.assets import AssetOrigin
 from app.services.providers.instagram_publisher import (
@@ -43,7 +50,7 @@ from app.services.providers.meta_publisher_simulator import SimulatedMetaPublish
 from app.services.publications import PUBLICATION_EVENT
 from app.workers.connector import run_once
 from app.workers.publications import PublicationDispatchHandler, Publishing
-from tests.conftest import BUCKET, AuthHeaders, Sessions, World, owner_session
+from tests.conftest import BUCKET, AuthHeaders, Sessions, World, bind_test_tenant, owner_session
 from tests.social_world import API, Api, SocialWorld, seed_social_world
 
 PUBLICATIONS = f"{API}/publications"
@@ -506,3 +513,21 @@ class Scene:
                 )
             )
         return upload_id
+
+
+async def due_now(connection: AsyncConnection, world: World) -> None:
+    """As if every pending dispatch event's time had come (the lease uses the database clock)."""
+    await bind_test_tenant(connection, world.a.tenant_id)
+    await connection.execute(
+        update(OutboxEvent)
+        .where(OutboxEvent.processed_at.is_(None))
+        .values(available_at=func.clock_timestamp() - timedelta(seconds=1))
+    )
+
+
+async def expire_leases(connection: AsyncConnection, world: World) -> None:
+    """As if the worker holding the leases had died."""
+    await bind_test_tenant(connection, world.a.tenant_id)
+    await connection.execute(
+        text("UPDATE outbox_events SET leased_until = clock_timestamp() - interval '1 second'")
+    )
