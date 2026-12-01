@@ -27,6 +27,7 @@ from app.models.social_access import (
 )
 from app.models.studies import Study, StudySnapshot
 from app.models.tenancy import Membership, MembershipStudy, Tenant
+from app.models.tiktok import TikTokAccountProfile, TikTokConnectSession
 from app.models.uploads import MediaUpload
 from app.models.validations import ValidationRun
 
@@ -64,5 +65,7 @@ __all__ = [
     "Study",
     "StudySnapshot",
     "Tenant",
+    "TikTokAccountProfile",
+    "TikTokConnectSession",
     "ValidationRun",
 ]

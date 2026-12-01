@@ -21,6 +21,7 @@ from app.api.routes import (
     me,
     policies,
     social_access,
+    tiktok_accounts,
     workflows,
 )
 from app.auth.tokens import JwksClient, LocalJwks, SigningKeyProvider
@@ -33,6 +34,8 @@ from app.services.demo_stubs import DemoStubs
 from app.services.media import configure_pillow
 from app.services.meta_graph import HttpMetaGraph
 from app.services.storage import ObjectStorage
+from app.services.tiktok_accounts import tiktok_config
+from app.services.tiktok_api import HttpTikTokApi
 
 API_PREFIX = "/v1/marketing"
 API_VERSION = "0.1.0"
@@ -74,6 +77,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 if settings.meta_app_id and settings.meta_app_secret
                 else None
             )
+            # Same for TikTok (NRC-35): connecting answers 501 until every setting is there.
+            app.state.tiktok_config = tiktok_config(settings)
+            app.state.tiktok_api = (
+                HttpTikTokApi(
+                    http,
+                    api_base_url=str(settings.tiktok_api_base_url),
+                    client_key=settings.tiktok_client_key,
+                    client_secret=settings.tiktok_client_secret,
+                )
+                if settings.tiktok_client_key and settings.tiktok_client_secret
+                else None
+            )
             yield
     finally:
         await engine.dispose()
@@ -106,10 +121,12 @@ def create_app() -> FastAPI:
         assets.router,
         channel_accounts.router,
         social_access.router,
+        tiktok_accounts.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
     app.include_router(health.router)
     app.include_router(channel_accounts.callback_router)
+    app.include_router(tiktok_accounts.callback_router)
     app.include_router(demo_files.router)
 
     # The last middleware added runs first: CORS stays outermost so error responses carry it.

@@ -45,6 +45,11 @@ MetaGraphDep = Annotated[MetaGraph, Depends(get_meta_graph)]
 _NOT_CONFIGURED: dict[int | str, dict[str, Any]] = {
     501: {"model": ErrorBody, "description": "Meta is not configured here."}
 }
+# NRC-35: Meta's check and reconnect refuse other providers' accounts (details.use names the
+# path that handles them).
+_WRONG_CHANNEL: dict[int | str, dict[str, Any]] = {
+    409: {"model": ErrorBody, "description": "WRONG_CHANNEL: not a Facebook or Instagram account."}
+}
 
 
 @router.get(
@@ -118,7 +123,7 @@ async def bind_meta_accounts(
     summary="Start a Meta login that refreshes one account",
     description="Same browser flow as connect; the callback refreshes this account directly and "
     "redirects with meta_connect=reconnected (or failed).",
-    responses={404: {"model": ErrorBody}, **_NOT_CONFIGURED},
+    responses={404: {"model": ErrorBody}, **_WRONG_CHANNEL, **_NOT_CONFIGURED},
 )
 async def reconnect_channel_account(
     account_id: UUID,
@@ -137,6 +142,7 @@ async def reconnect_channel_account(
     summary="Ask Meta for the account's current access and permissions",
     responses={
         404: {"model": ErrorBody},
+        **_WRONG_CHANNEL,
         503: {"model": ErrorBody, "description": "Meta did not answer."},
         **_NOT_CONFIGURED,
     },

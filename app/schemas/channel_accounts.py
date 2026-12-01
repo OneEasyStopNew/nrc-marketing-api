@@ -1,4 +1,4 @@
-# Connected social accounts and the Meta connect flow (NRC-13).
+# Connected social accounts (NRC-13; TikTok in NRC-35) and the Meta connect flow.
 
 from datetime import datetime
 from typing import Annotated
@@ -18,7 +18,7 @@ class ChannelCapabilities(ApiModel):
     text_only: bool = Field(description="A post with no media is allowed (Facebook Pages only).")
     requires_media: bool
     image: bool
-    video: bool = Field(description="Video publishing is not supported yet on any channel.")
+    video: bool = Field(description="Video can be published here (TikTok only so far).")
     formats: list[PostFormat] = Field(description="Post formats this app can publish here now.")
     image_mime_types: list[str]
     max_image_bytes: int | None
@@ -32,17 +32,27 @@ class ChannelCapabilities(ApiModel):
 class ChannelAccountRead(ApiModel):
     id: UUID
     channel: AccountChannel
-    provider_account_id: str = Field(description="Page id (Facebook) or Instagram user id.")
+    provider_account_id: str = Field(
+        description="Page id (Facebook), Instagram user id, or TikTok open_id."
+    )
     name: str
-    handle: str | None = Field(description="Instagram username; null for Facebook Pages.")
+    handle: str | None = Field(description="Instagram or TikTok username; null for Facebook Pages.")
     state: AccountState
     state_reason: str | None = Field(description="What to do next, for states other than ready.")
-    can_publish: bool = Field(description="True only in CONNECTED, or TEST_ONLY for test accounts.")
-    permissions: list[str] = Field(description="Meta permissions granted for this account.")
+    can_publish: bool = Field(
+        description="True only in CONNECTED, or TEST_ONLY (Meta: the app's test accounts only; "
+        "TikTok: posts stay private to the creator and never count as published)."
+    )
+    permissions: list[str] = Field(
+        description="Meta permissions or TikTok scopes granted for this account."
+    )
     missing_permissions: list[str]
     connected_by: str
     connected_at: datetime
-    expires_at: datetime | None = Field(description="When the token stops working, if Meta says.")
+    expires_at: datetime | None = Field(
+        description="When the token stops working, if the provider says (TikTok: the access "
+        "token, renewed automatically)."
+    )
     last_checked_at: datetime | None
     disconnected_at: datetime | None
     capabilities: ChannelCapabilities

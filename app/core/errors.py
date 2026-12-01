@@ -128,6 +128,20 @@ class NameTakenError(ConflictError):
     default_message = "That name is already used in this tenant."
 
 
+class WrongChannelError(ConflictError):
+    # A provider-specific action on another provider's account (e.g. a Meta check on a TikTok
+    # account). details: channel (the account's) and use (the path that handles it).
+    code = "WRONG_CHANNEL"
+    default_message = "This action is for another kind of account."
+
+
+class AccountNotPublishableError(ConflictError):
+    # Checked again right before dispatch. details.reason: the account state (e.g. REVOKED),
+    # permission_missing, token_expired, token_unreadable or no_token.
+    code = "ACCOUNT_NOT_PUBLISHABLE"
+    default_message = "This account cannot publish now. Check or reconnect it."
+
+
 class JobNotCancellableError(ConflictError):
     # details.state: the job's final state (SUCCEEDED or FAILED).
     code = "JOB_NOT_CANCELLABLE"
