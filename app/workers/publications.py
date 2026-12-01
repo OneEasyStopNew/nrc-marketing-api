@@ -190,7 +190,7 @@ def _message(error: PublicationBlockedError) -> str:
     # Details are codes and ids (stale reasons, availability); kept on the record for the UI.
     if not error.details:
         return error.message[:STATE_MESSAGE_MAX_CHARS]
-    details = json.dumps(error.details, sort_keys=True, default=str, allow_nan=False)
+    details = json.dumps(error.details, sort_keys=True, allow_nan=False)
     return f"{error.message} {details}"[:STATE_MESSAGE_MAX_CHARS]
 
 
@@ -860,7 +860,12 @@ class PublicationDispatchHandler:
         publication = None if ids is None else await _load(db, event.tenant_id, ids.publication_id)
         if publication is None or ids is None or publication.current_attempt_id != ids.attempt_id:
             return
-        attempt = await db.get(PublicationAttempt, ids.attempt_id)
+        attempt = await db.scalar(
+            select(PublicationAttempt).where(
+                PublicationAttempt.tenant_id == event.tenant_id,
+                PublicationAttempt.id == ids.attempt_id,
+            )
+        )
         if attempt is None:
             return
         if publication.state in (PublicationState.SUBMITTING, PublicationState.PROCESSING):
@@ -1036,16 +1041,16 @@ async def repair_schedules(
     for row in rows:
         async with sessions() as db:
             await bind_tenant(db, row.tenant_id)
-            if await _repair_one(db, row.publication_id):
+            if await _repair_one(db, row.tenant_id, row.publication_id):
                 repaired += 1
             await db.commit()
     return repaired
 
 
-async def _repair_one(db: AsyncSession, publication_id: UUID) -> bool:
+async def _repair_one(db: AsyncSession, tenant_id: UUID, publication_id: UUID) -> bool:
     publication = await db.scalar(
         select(Publication)
-        .where(Publication.id == publication_id)
+        .where(Publication.tenant_id == tenant_id, Publication.id == publication_id)
         .with_for_update(skip_locked=True)
         .execution_options(populate_existing=True)
     )

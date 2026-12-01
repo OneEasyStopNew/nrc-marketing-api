@@ -19,8 +19,9 @@ from app.core.errors import ValidationNotPassedError
 from app.models import Asset, Creative, CreativeVersion, MediaUpload, StudySnapshot
 from app.models.enums import Channel, IdentifiablePerson, RecruitmentStatus
 from app.schemas.assets import AssetOrigin
-from app.schemas.channel_capabilities import ContentType
+from app.schemas.channel_capabilities import ContentType, Network
 from app.schemas.uploads import AuthorizationStatus
+from app.services.channel_capabilities import capability_record, format_rule
 from app.services.eligibility import assert_generation_allowed
 from app.services.uploads import authorization_status
 
@@ -43,6 +44,7 @@ class BlockReason(StrEnum):
     CAPTION_MISSING = "CAPTION_MISSING"
     MEDIA_NOT_FOUND = "MEDIA_NOT_FOUND"
     MEDIA_TYPE_MISMATCH = "MEDIA_TYPE_MISMATCH"
+    MEDIA_TOO_LARGE = "MEDIA_TOO_LARGE"
     MEDIA_NOT_FOR_VERSION = "MEDIA_NOT_FOR_VERSION"
     MEDIA_NOT_AUTHORIZED = "MEDIA_NOT_AUTHORIZED"
     MEDIA_AUTHORIZATION_EXPIRED = "MEDIA_AUTHORIZATION_EXPIRED"
@@ -70,6 +72,7 @@ MESSAGES: Final = {
     BlockReason.CAPTION_MISSING: "A text post needs a caption on the approved version.",
     BlockReason.MEDIA_NOT_FOUND: "The media file is not in this tenant's library.",
     BlockReason.MEDIA_TYPE_MISMATCH: "The media file is not the type this post needs.",
+    BlockReason.MEDIA_TOO_LARGE: "The media file is larger than Facebook accepts for this post.",
     BlockReason.MEDIA_NOT_FOR_VERSION: "The media file belongs to another creative or version.",
     BlockReason.MEDIA_NOT_AUTHORIZED: "The media file has no usage authorization for Facebook.",
     BlockReason.MEDIA_AUTHORIZATION_EXPIRED: "The media file's usage authorization has expired.",
@@ -83,11 +86,6 @@ MESSAGES: Final = {
     "the account with the publishing permissions.",
     BlockReason.SCHEDULE_MISSED: "The post was not sent near its scheduled time (worker outage, "
     "pause or restore). Retry it to send it now.",
-}
-# MIME types each content type takes (the Facebook record's rules in NRC-31's registry).
-MEDIA_TYPES: Final = {
-    ContentType.IMAGE: frozenset({"image/jpeg", "image/png"}),
-    ContentType.SHORT_VIDEO: frozenset({"video/mp4"}),
 }
 _USABLE_AUTHORIZATION: Final = frozenset(
     {AuthorizationStatus.NO_PERSON_DECLARED, AuthorizationStatus.RECORDED}
@@ -195,8 +193,13 @@ async def _check_media(
     if found is None:
         raise blocked(BlockReason.MEDIA_NOT_FOUND)
     asset, upload = found
-    if asset.mime_type not in MEDIA_TYPES.get(target.content_type, frozenset()):
+    # Type and size come from the Facebook record in NRC-31's registry, the one source of truth.
+    record = capability_record(Network.FACEBOOK.value)
+    rule = None if record is None else format_rule(record, target.content_type)
+    if rule is None or asset.mime_type not in rule.mime_types:
         raise blocked(BlockReason.MEDIA_TYPE_MISMATCH, mime_type=asset.mime_type)
+    if rule.max_bytes is not None and asset.size_bytes > rule.max_bytes:
+        raise blocked(BlockReason.MEDIA_TOO_LARGE, max_bytes=rule.max_bytes)
     if asset.origin == AssetOrigin.GENERATED.value:
         if (asset.creative_id, asset.creative_version) != (
             target.creative_id,

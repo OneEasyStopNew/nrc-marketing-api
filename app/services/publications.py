@@ -275,8 +275,8 @@ async def create_publication(
     Raises:
         NotFoundError: creative or account not visible to the caller.
         ScheduleTimeInvalidError: the scheduled time cannot be used (422).
-        PublicationNotAllowedError: a scheduling check refused it (details.reason).
-        ConflictError (APPROVAL_NOT_FRESH): the guard found the approval stale.
+        PublicationNotAllowedError: a scheduling check refused it (details.reason), including
+            APPROVAL_NOT_FRESH with the guard's stale_reasons.
         PublicationExistsError: this version already has a publication for the account.
         IdempotencyKeyReusedError: the key was used with another payload.
     """
@@ -787,7 +787,11 @@ async def retry(
     snapshot = (
         await db.execute(
             select(Job.study_snapshot_id, Job.study_snapshot_version)
-            .join(PublicationAttempt, PublicationAttempt.job_id == Job.id)
+            .join(
+                PublicationAttempt,
+                (PublicationAttempt.tenant_id == Job.tenant_id)
+                & (PublicationAttempt.job_id == Job.id),
+            )
             .where(
                 PublicationAttempt.tenant_id == ctx.tenant_id,
                 PublicationAttempt.id == publication.current_attempt_id,

@@ -365,6 +365,7 @@ class Scene:
         reference: str | None = "RELEASE-2026-0142",
         channels: list[str] | None = None,
         expires_at: datetime | None = None,
+        size_bytes: int = 2048,
     ) -> UUID:
         """A READY upload and its asset in study A, with the given media authorization."""
         upload_id = uuid4()
@@ -379,7 +380,7 @@ class Scene:
                     state=UploadState.READY,
                     name="clinic-reel.mp4" if mime_type == "video/mp4" else "clinic.png",
                     declared_mime_type=mime_type,
-                    declared_size_bytes=2048,
+                    declared_size_bytes=size_bytes,
                     declared_checksum_sha256="a" * 64,
                     bucket=BUCKET,
                     s3_key=key,
@@ -410,7 +411,7 @@ class Scene:
                     mime_type=mime_type,
                     width_px=1080,
                     height_px=1920,
-                    size_bytes=2048,
+                    size_bytes=size_bytes,
                     checksum_sha256="a" * 64,
                     created_by="creator-a",
                 )

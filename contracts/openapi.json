@@ -5408,7 +5408,7 @@
             }
           },
           "409": {
-            "description": "PUBLICATION_NOT_ALLOWED (details.reason), APPROVAL_NOT_FRESH (details.stale_reasons), PUBLICATION_EXISTS (details.publication_id), or Idempotency-Key reused.",
+            "description": "PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH with details.stale_reasons), PUBLICATION_EXISTS (details.publication_id), or Idempotency-Key reused.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6075,7 +6075,7 @@
             }
           },
           "409": {
-            "description": "PUBLICATION_STATE_CONFLICT, PUBLICATION_NOT_ALLOWED (details.reason), or APPROVAL_NOT_FRESH.",
+            "description": "PUBLICATION_STATE_CONFLICT, or PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH or APPROVAL_GUARD_UNAVAILABLE).",
             "content": {
               "application/json": {
                 "schema": {

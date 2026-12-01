@@ -95,8 +95,8 @@ def _answer(request: Request, response: Response, publication: PublicationRead) 
         404: {"model": ErrorBody, "description": "Creative or account not found or not visible."},
         409: {
             "model": ErrorBody,
-            "description": "PUBLICATION_NOT_ALLOWED (details.reason), APPROVAL_NOT_FRESH "
-            "(details.stale_reasons), PUBLICATION_EXISTS (details.publication_id), or "
+            "description": "PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH "
+            "with details.stale_reasons), PUBLICATION_EXISTS (details.publication_id), or "
             "Idempotency-Key reused.",
         },
     },
@@ -218,8 +218,8 @@ async def cancel_publication(
         **_VERSIONED,
         409: {
             "model": ErrorBody,
-            "description": "PUBLICATION_STATE_CONFLICT, PUBLICATION_NOT_ALLOWED (details.reason), "
-            "or APPROVAL_NOT_FRESH.",
+            "description": "PUBLICATION_STATE_CONFLICT, or PUBLICATION_NOT_ALLOWED "
+            "(details.reason, e.g. APPROVAL_NOT_FRESH or APPROVAL_GUARD_UNAVAILABLE).",
         },
     },
 )

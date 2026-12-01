@@ -371,8 +371,9 @@ async def test_media_without_a_usable_authorization_is_refused(scene: Scene) -> 
     other_channel = await scene.add_upload(channels=[])
     expired = await scene.add_upload(expires_at=datetime.now(UTC) - timedelta(days=1))
     video_as_image = await scene.add_upload(mime_type="video/mp4")
+    too_large = await scene.add_upload(size_bytes=10 * 1024 * 1024 + 1)
     reasons = []
-    for asset in (missing, other_channel, expired, video_as_image):
+    for asset in (missing, other_channel, expired, video_as_image, too_large):
         creative = await scene.creative()
         response = await scene.post(
             scene.body(
@@ -390,6 +391,7 @@ async def test_media_without_a_usable_authorization_is_refused(scene: Scene) -> 
         "MEDIA_NOT_AUTHORIZED",
         "MEDIA_AUTHORIZATION_EXPIRED",
         "MEDIA_TYPE_MISMATCH",
+        "MEDIA_TOO_LARGE",
     ]
 
 
