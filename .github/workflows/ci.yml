@@ -154,3 +154,31 @@ jobs:
             echo "chart rendered without image.tag" >&2
             exit 1
           fi
+
+      # The parts staging keeps off (KEDA, network policies, the API HPA) must render too.
+      # yq (mikefarah v4) is preinstalled on GitHub's Ubuntu runners.
+      - name: Render the optional parts and check their guards
+        run: |
+          chart=deploy/helm/nrc-marketing-api
+          on="$RUNNER_TEMP/all-on.yaml"
+          helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" \
+            --set image.tag=ci --set api.hpa.enabled=true --set worker.keda.enabled=true \
+            --set networkPolicy.enabled=true \
+            --set 'networkPolicy.apiIngressCIDRs={10.0.0.0/24}' \
+            --set 'networkPolicy.postgres.cidrs={10.0.0.0/16}' > "$on"
+          # KEDA owns the worker's replicas: the only HPA in the chart targets the API.
+          test "$(yq 'select(.kind == "HorizontalPodAutoscaler") | .spec.scaleTargetRef.name' "$on")" = marketing-api
+          test "$(yq 'select(.kind == "ScaledObject") | .spec.scaleTargetRef.name' "$on")" = connector-worker
+          test "$(yq 'select(.kind == "Deployment" and .metadata.name == "connector-worker") | .spec | has("replicas")' "$on")" = false
+          test "$(yq 'select(.kind == "NetworkPolicy") | .metadata.name' "$on" | wc -l)" -eq 4
+          # Network policies need their CIDRs; KEDA can't go past its replica ceiling.
+          if helm template x "$chart" -f "$chart/values-staging.yaml" --set image.tag=ci \
+              --set networkPolicy.enabled=true >/dev/null 2>&1; then
+            echo "network policies rendered without CIDRs" >&2
+            exit 1
+          fi
+          if helm template x "$chart" -f "$chart/values-staging.yaml" --set image.tag=ci \
+              --set worker.keda.enabled=true --set worker.keda.maxReplicas=50 >/dev/null 2>&1; then
+            echo "KEDA rendered above the replica ceiling" >&2
+            exit 1
+          fi

@@ -32,3 +32,41 @@ app.kubernetes.io/component: {{ .component }}
     name: {{ . }}
 {{- end }}
 {{- end -}}
+
+{{/* NetworkPolicy egress every workload needs: cluster DNS and Postgres (RDS Proxy). */}}
+{{- define "nrc.egressBase" -}}
+- to:
+    - namespaceSelector:
+        matchLabels:
+          {{- toYaml .dns.namespaceLabels | nindent 10 }}
+      podSelector:
+        matchLabels:
+          {{- toYaml .dns.podLabels | nindent 10 }}
+  ports:
+    - {protocol: UDP, port: 53}
+    - {protocol: TCP, port: 53}
+- to:
+    {{- range .postgres.cidrs }}
+    - ipBlock: {cidr: {{ . | quote }}}
+    {{- end }}
+  ports:
+    - {protocol: TCP, port: {{ .postgres.port }}}
+{{- end -}}
+{{/* NetworkPolicy egress for the API and the worker: HTTPS (S3, Secrets Manager, Cognito
+JWKS, Bedrock, Higgsfield and its output CDN) and the node's Pod Identity agent (credentials). */}}
+{{- define "nrc.egressAws" -}}
+- to:
+    {{- range .httpsCIDRs }}
+    - ipBlock: {cidr: {{ . | quote }}}
+    {{- end }}
+  ports:
+    - {protocol: TCP, port: 443}
+{{- if .podIdentityAgent.enabled }}
+- to:
+    {{- range .podIdentityAgent.cidrs }}
+    - ipBlock: {cidr: {{ . | quote }}}
+    {{- end }}
+  ports:
+    - {protocol: TCP, port: {{ .podIdentityAgent.port }}}
+{{- end }}
+{{- end -}}

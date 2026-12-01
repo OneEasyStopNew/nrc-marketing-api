@@ -64,3 +64,8 @@ worker:
     # Existing account with the Pod Identity association nrc-stg-pod-connector-worker.
     create: false
     name: connector-worker
+
+# Off until infra confirms the VPC CNI network policy agent is on and gives the internal ALB and
+# RDS Proxy subnet CIDRs (docs/deploy.md, "Network policies").
+networkPolicy:
+  enabled: false

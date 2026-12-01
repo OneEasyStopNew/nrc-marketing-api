@@ -90,6 +90,54 @@ worker:
   terminationGracePeriodSeconds: 90
   nodeSelector: {}
   tolerations: []
+  # KEDA scaling on the outbox backlog (templates/worker-keda.yaml). Off: `replicas` above
+  # applies. Needs KEDA in the cluster, network access from the KEDA operator to RDS Proxy, and
+  # the connection key below in the worker's Secret (the deploy workflow writes it). No HPA may
+  # target the worker besides the one KEDA creates.
+  keda:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 3
+    # Hard upper bound for maxReplicas: each replica holds up to DB_POOL_SIZE + DB_MAX_OVERFLOW
+    # database connections (docs/capacity.md). Raise it only with that budget.
+    replicaCeiling: 6
+    # Due events per replica before KEDA adds one. More replicas never raise the provider cap
+    # (GENERATION_MAX_IN_FLIGHT_PER_PROVIDER is enforced in the database across workers).
+    eventsPerReplica: 5
+    pollingIntervalSeconds: 30
+    # Also the scale-down stabilization window.
+    cooldownPeriodSeconds: 300
+    # The event types the connector worker leases (app.workers.connector.EVENT_HANDLERS).
+    eventTypes: ["job.run"]
+    connection:
+      # Empty: the first of secrets.worker.
+      secretName: ""
+      secretKey: KEDA_DATABASE_URL
+
+# NetworkPolicies (templates/networkpolicies.yaml): default deny for every pod of the release,
+# then only what each workload uses. Off by default: enforcement needs the VPC CNI network
+# policy agent (vpc-cni add-on, enableNetworkPolicy=true), and the CIDRs below come from infra.
+networkPolicy:
+  enabled: false
+  # Required when enabled: the internal ALB's subnet CIDRs, the only source of API traffic.
+  apiIngressCIDRs: []
+  postgres:
+    # Required when enabled: the RDS Proxy subnets (or the VPC CIDR).
+    cidrs: []
+    port: 5432
+  # HTTPS for S3, Secrets Manager, Cognito JWKS, Bedrock, Higgsfield and its output CDN. These
+  # are public endpoints on changing addresses, so port 443 anywhere; narrow it to VPC endpoint
+  # subnets once every one of them has an endpoint (Higgsfield never will).
+  httpsCIDRs: ["0.0.0.0/0"]
+  dns:
+    namespaceLabels: {kubernetes.io/metadata.name: kube-system}
+    podLabels: {k8s-app: kube-dns}
+  # EKS Pod Identity agent on each node: where the API and the worker get AWS credentials.
+  # IPv6 clusters use fd00:ec2::23/128.
+  podIdentityAgent:
+    enabled: true
+    cidrs: ["169.254.170.23/32"]
+    port: 80
 
 migrations:
   enabled: true

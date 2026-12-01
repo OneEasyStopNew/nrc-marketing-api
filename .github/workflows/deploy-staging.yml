@@ -128,6 +128,10 @@ jobs:
             printf 'postgresql+asyncpg://%s:%s@%s:5432/%s?ssl=require' \
               "$(enc "$1")" "$(enc "$2")" "$DB_HOST" "$DB_NAME"
           }
+          libpq_url() {  # <user> <password>: the form KEDA's PostgreSQL scaler reads
+            printf 'postgresql://%s:%s@%s:5432/%s?sslmode=require' \
+              "$(enc "$1")" "$(enc "$2")" "$DB_HOST" "$DB_NAME"
+          }
           apply_secret() {  # <name>, KEY=VALUE lines on stdin
             local file="$RUNNER_TEMP/$1.env"
             cat > "$file"
@@ -143,6 +147,7 @@ jobs:
           apply_secret marketing-db-worker <<EOF
           DATABASE_URL=$(url "$worker_user" "$worker_pass")
           WORKER_DATABASE_URL=$(url "$worker_user" "$worker_pass")
+          KEDA_DATABASE_URL=$(libpq_url "$worker_user" "$worker_pass")
           EOF
           # The migration job sets these passwords on the two login roles (as SCRAM verifiers),
           # so RDS Proxy, which logs in with the same secrets, keeps working.
