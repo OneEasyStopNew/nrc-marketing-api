@@ -204,6 +204,9 @@ async def get_job(db: AsyncSession, ctx: TenantContext, job_id: UUID) -> JobRead
             .where(
                 Job.tenant_id == ctx.tenant_id,
                 Job.id == job_id,
+                # Publication carrier jobs (NRC-14) are internal: their state is the
+                # publication's, and cancelling one here must not be possible.
+                Job.kind.in_([kind.value for kind in JobKind]),
                 Creative.study_id.in_(ctx.study_ids),
             )
         )

@@ -138,6 +138,9 @@ CreativeReader = Annotated[TenantContext, Depends(require_capability(Capability.
 CreativeWriter = Annotated[TenantContext, Depends(require_capability(Capability.CREATIVE_WRITE))]
 ValidationRunner = Annotated[TenantContext, Depends(require_capability(Capability.VALIDATION_RUN))]
 GenerationRunner = Annotated[TenantContext, Depends(require_capability(Capability.GENERATION_RUN))]
+PublicationManager = Annotated[
+    TenantContext, Depends(require_capability(Capability.PUBLICATION_MANAGE))
+]
 
 IdempotencyKey = Annotated[
     str,

@@ -20,6 +20,7 @@ from app.api.routes import (
     jobs,
     me,
     policies,
+    publications,
     social_access,
     workflows,
 )
@@ -32,6 +33,7 @@ from app.services.channel_accounts import meta_config
 from app.services.demo_stubs import DemoStubs
 from app.services.media import configure_pillow
 from app.services.meta_graph import HttpMetaGraph
+from app.services.publication_approval import build_approval_guard
 from app.services.storage import ObjectStorage
 
 API_PREFIX = "/v1/marketing"
@@ -62,6 +64,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # Without a bucket the asset endpoint answers 503; nothing else needs storage.
             app.state.storage = ObjectStorage(settings) if settings.aws_s3_bucket else None
             # Without every Meta setting, connecting accounts answers 501; listing still works.
+            # None until NRC-12 is wired: new publications are recorded BLOCKED (fail closed).
+            app.state.approval_guard = build_approval_guard()
             app.state.meta_config = meta_config(settings)
             app.state.meta_graph = (
                 HttpMetaGraph(
@@ -106,6 +110,7 @@ def create_app() -> FastAPI:
         assets.router,
         channel_accounts.router,
         social_access.router,
+        publications.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
     app.include_router(health.router)
