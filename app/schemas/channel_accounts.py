@@ -94,7 +94,7 @@ class MetaConnectionRead(ApiModel):
     status: ConnectStatus
     error_code: str | None = Field(
         description="Set when status is FAILED: login_cancelled, state_expired, "
-        "meta_error or no_pages."
+        "meta_error, no_pages, account_not_offered or account_limit_reached."
     )
     expires_at: datetime
     candidates: list[ConnectCandidate]

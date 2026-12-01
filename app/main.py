@@ -20,6 +20,7 @@ from app.api.routes import (
     jobs,
     me,
     policies,
+    social_access,
     workflows,
 )
 from app.auth.tokens import JwksClient, LocalJwks, SigningKeyProvider
@@ -104,6 +105,7 @@ def create_app() -> FastAPI:
         jobs.router,
         assets.router,
         channel_accounts.router,
+        social_access.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
     app.include_router(health.router)
@@ -117,7 +119,7 @@ def create_app() -> FastAPI:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=list(settings.cors_origins),
-            allow_methods=["GET", "POST", "PATCH"],
+            allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
             allow_headers=[
                 "Authorization",
                 "Content-Type",

@@ -42,6 +42,7 @@ from app.schemas.channel_accounts import (
     MetaConnectStart,
     MetaConnectStarted,
 )
+from app.services import account_access
 from app.services.meta_graph import (
     FACEBOOK_SCOPES,
     INSTAGRAM_SCOPES,
@@ -240,10 +241,15 @@ async def list_accounts(
     db: AsyncSession, ctx: TenantContext, *, after: UUID | None, limit: int
 ) -> ChannelAccountPage:
     order = (ChannelAccount.channel, ChannelAccount.name, ChannelAccount.id)
-    query = select(ChannelAccount).where(ChannelAccount.tenant_id == ctx.tenant_id)
+    query = select(ChannelAccount).where(
+        ChannelAccount.tenant_id == ctx.tenant_id, account_access.visible_accounts(ctx)
+    )
     if after is not None:
         # Keyset on (channel, name, id); an unknown cursor is a 404 rather than a silent restart.
-        last = await _account(db, ctx, after)
+        # Looked up with the visibility filter, so a cursor cannot probe other groups' accounts.
+        last = await db.scalar(query.where(ChannelAccount.id == after))
+        if last is None:
+            raise NotFoundError("Account not found.")
         query = query.where(tuple_(*order) > tuple_(last.channel, last.name, last.id))
     rows = list(await db.scalars(query.order_by(*order).limit(limit + 1)))
     items = [to_read(row) for row in rows[:limit]]
@@ -416,6 +422,17 @@ async def _refresh_reconnected(
         session.status = ConnectStatus.FAILED
         session.error_code = "account_not_offered"
         return "failed"
+    # NRC-31: reviving a disconnected account counts against the limit like a new one.
+    if (
+        account.state is AccountState.DISCONNECTED
+        and await account_access.connection_overflow(
+            db, account.tenant_id, [(account.channel.value, account.provider_account_id)]
+        )
+        is not None
+    ):
+        session.status = ConnectStatus.FAILED
+        session.error_code = "account_limit_reached"
+        return "failed"
     _apply_page(config, account, page, granted, session.initiated_by)
     session.status = ConnectStatus.COMPLETED
     session.completed_at = _now()
@@ -546,6 +563,10 @@ async def bind_accounts(
         logger.warning("meta bind failed: code=%s subcode=%s", exc.code, exc.subcode)
         raise DependencyUnavailableError("Meta did not answer; try again.") from None
 
+    # NRC-31: refuse accounts over the tenant's connected-account limit (409, nothing bound).
+    await account_access.ensure_connection_capacity(
+        db, ctx.tenant_id, [(pick.channel.value, pick.provider_account_id) for pick in selections]
+    )
     bound: list[ChannelAccount] = []
     for pick in selections:
         page = _page_for(pages, pick)
