@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.models import ChannelAccount
@@ -433,3 +433,48 @@ async def test_registry_lists_all_eight_networks(
         "pinterest",
         "snapchat",
     ]
+
+
+async def test_new_tables_are_tenant_isolated_with_least_privilege(
+    connection: AsyncConnection,
+) -> None:
+    tables = (
+        "social_sets",
+        "social_set_accounts",
+        "access_groups",
+        "access_group_members",
+        "access_group_grants",
+        "social_entitlements",
+        "social_access_events",
+    )
+    rls = await connection.execute(
+        text(
+            "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class"
+            " WHERE relname = ANY(:tables)"
+        ),
+        {"tables": list(tables)},
+    )
+    grants = await connection.execute(
+        text(
+            "SELECT table_name, privilege_type FROM information_schema.role_table_grants"
+            " WHERE grantee = 'marketing_app' AND table_name = ANY(:tables)"
+        ),
+        {"tables": list(tables)},
+    )
+    granted: dict[str, set[str]] = {}
+    for row in grants:
+        granted.setdefault(row.table_name, set()).add(row.privilege_type)
+
+    assert {
+        row.relname: (row.relrowsecurity, row.relforcerowsecurity) for row in rls
+    } == dict.fromkeys(tables, (True, True))
+    # No deletes on sets, groups or history; limits are read-only to the API.
+    assert granted == {
+        "social_sets": {"SELECT", "INSERT", "UPDATE"},
+        "social_set_accounts": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+        "access_groups": {"SELECT", "INSERT", "UPDATE"},
+        "access_group_members": {"SELECT", "INSERT", "DELETE"},
+        "access_group_grants": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+        "social_entitlements": {"SELECT"},
+        "social_access_events": {"SELECT", "INSERT"},
+    }
