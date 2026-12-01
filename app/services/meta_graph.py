@@ -13,10 +13,13 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 # Minimum permissions for first-pass organic publishing to Pages and Instagram professional
 # accounts through Facebook Login for Business. No inbox, ads or insights permissions.
 FACEBOOK_SCOPES: Final = ("pages_show_list", "pages_read_engagement", "pages_manage_posts")
-INSTAGRAM_SCOPES: Final = ("instagram_basic", "instagram_content_publish")
+# Instagram API with Facebook Login: content publishing also needs pages_read_engagement on the
+# linked Page (IG User Media and Content Publishing references, checked 1 Dec 2026, NRC-15).
+INSTAGRAM_SCOPES: Final = ("instagram_basic", "instagram_content_publish", "pages_read_engagement")
 # Needed to list Pages the person reaches through a Business portfolio.
 SHARED_SCOPES: Final = ("business_management",)
-REQUESTED_SCOPES: Final = SHARED_SCOPES + FACEBOOK_SCOPES + INSTAGRAM_SCOPES
+# Each permission once, in a stable order.
+REQUESTED_SCOPES: Final = tuple(dict.fromkeys(SHARED_SCOPES + FACEBOOK_SCOPES + INSTAGRAM_SCOPES))
 # Page task needed to publish as the Page.
 PUBLISH_TASK: Final = "CREATE_CONTENT"
 

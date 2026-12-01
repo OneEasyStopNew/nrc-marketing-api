@@ -18,7 +18,10 @@ class ChannelCapabilities(ApiModel):
     text_only: bool = Field(description="A post with no media is allowed (Facebook Pages only).")
     requires_media: bool
     image: bool
-    video: bool = Field(description="Short video (a Page Reel) can be published here now.")
+    video: bool = Field(
+        description="Short video (a Facebook Page Reel or an Instagram Reel) can be published "
+        "here now."
+    )
     formats: list[PostFormat] = Field(description="Post formats this app can publish here now.")
     image_mime_types: list[str]
     max_image_bytes: int | None

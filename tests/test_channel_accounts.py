@@ -231,7 +231,10 @@ async def test_admin_connects_a_page_and_its_instagram_account_without_exposing_
     ]
     assert items[0]["capabilities"]["text_only"] is True
     assert items[1]["capabilities"]["requires_media"] is True
-    assert items[1]["capabilities"]["version"] == items[0]["capabilities"]["version"]
+    # Each network has its own record version since NRC-15 enabled Instagram publishing.
+    assert items[0]["capabilities"]["version"] == "meta-v26.0-2026-12-01"
+    assert items[1]["capabilities"]["version"] == "instagram-v26.0-2026-12-01"
+    assert items[1]["capabilities"]["video"] is True
     for body in (found.text, bound.text, listed.text, caplog.text):
         assert USER_TOKEN not in body
         assert PAGE_TOKEN not in body
