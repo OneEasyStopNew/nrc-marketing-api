@@ -418,7 +418,8 @@
       "model": null,
       "created_at": "2026-11-19T10:00:09Z",
       "download_url": "https://storage.example/downloads/2026/11/e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84.png?X-Amz-Signature=placeholder",
-      "download_url_expires_at": "2026-11-19T10:15:00Z"
+      "download_url_expires_at": "2026-11-19T10:15:00Z",
+      "archived": null
     }
   },
   "media_page_with_upload": {
@@ -443,7 +444,8 @@
           "created_by": "creator.demo",
           "created_by_name": null,
           "download_url": "https://storage.example/downloads/2026/11/9e3b5d7f-2a4c-4b61-8d93-1f6a8c0e2b44.png?X-Amz-Signature=placeholder",
-          "download_url_expires_at": "2026-11-09T10:15:00Z"
+          "download_url_expires_at": "2026-11-09T10:15:00Z",
+          "archived": null
         },
         {
           "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
@@ -467,7 +469,8 @@
           "created_by": "creator.demo",
           "created_by_name": "Creator Demo",
           "download_url": "https://storage.example/downloads/2026/11/e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84.png?X-Amz-Signature=placeholder",
-          "download_url_expires_at": "2026-11-19T10:15:00Z"
+          "download_url_expires_at": "2026-11-19T10:15:00Z",
+          "archived": null
         }
       ],
       "next_cursor": null

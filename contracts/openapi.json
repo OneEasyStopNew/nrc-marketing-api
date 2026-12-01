@@ -2336,6 +2336,215 @@
         }
       }
     },
+    "/v1/marketing/assets/{asset_id}/archive": {
+      "post": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "Remove a file from the media library (soft delete)",
+        "description": "Hides the file from GET /media and refuses it for anything new (409 ASSET_ARCHIVED). Nothing is deleted: records that point at it keep working, and POST /assets/{asset_id}/restore brings it back. Safe to repeat. Creators may remove files they added; admins any file. 409 ASSET_IN_USE (details.creatives) while a draft shows it as its current image.",
+        "operationId": "archive_asset",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "asset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Asset Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ArchiveRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role without media:archive, or a creator acting on someone else's file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset not found or not permitted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ASSET_IN_USE: a draft still uses this file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/assets/{asset_id}/restore": {
+      "post": {
+        "tags": [
+          "assets"
+        ],
+        "summary": "Put a removed file back in the media library",
+        "description": "Safe to repeat; restoring a file that is in the library changes nothing.",
+        "operationId": "restore_asset",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "asset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Asset Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Role without media:archive, or a creator acting on someone else's file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset not found or not permitted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/assets/{asset_id}": {
       "get": {
         "tags": [
@@ -2443,7 +2652,7 @@
           "assets"
         ],
         "summary": "Generated images and checked uploads in this tenant, newest first (read-only)",
-        "description": "Only finished images and READY uploads from studies the caller can use; uploads still in progress are in GET /assets/uploads. download_url is short-lived: list again, or GET /assets/{asset_id}, for a fresh one. A page includes all images tied at its last timestamp, so it may exceed limit.",
+        "description": "Only finished images and READY uploads from studies the caller can use; uploads still in progress are in GET /assets/uploads. Files removed from the library are left out unless include_archived=true (needs media:archive). download_url is short-lived: list again, or GET /assets/{asset_id}, for a fresh one. A page includes all images tied at its last timestamp, so it may exceed limit.",
         "operationId": "list_media",
         "security": [
           {
@@ -2483,6 +2692,18 @@
             }
           },
           {
+            "name": "include_archived",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Also list files removed from the library (needs media:archive).",
+              "default": false,
+              "title": "Include Archived"
+            },
+            "description": "Also list files removed from the library (needs media:archive)."
+          },
+          {
             "name": "X-Tenant-Id",
             "in": "header",
             "required": true,
@@ -2517,7 +2738,7 @@
             }
           },
           "403": {
-            "description": "Not a member of the tenant, or role not allowed.",
+            "description": "include_archived without media:archive.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2560,6 +2781,84 @@
           "unresolved"
         ],
         "title": "Applicability"
+      },
+      "ArchiveRequest": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why the file is removed, at most 500 characters. Ignored when the file is already archived."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ArchiveRequest"
+      },
+      "ArchiveState": {
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id"
+          },
+          "archived": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetArchive"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while the file is removed from the library (archived); null otherwise."
+          }
+        },
+        "type": "object",
+        "required": [
+          "asset_id",
+          "archived"
+        ],
+        "title": "ArchiveState"
+      },
+      "AssetArchive": {
+        "properties": {
+          "archived_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Archived At"
+          },
+          "archived_by": {
+            "type": "string",
+            "title": "Archived By"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "archived_at",
+          "archived_by",
+          "reason"
+        ],
+        "title": "AssetArchive",
+        "description": "The file was removed from the library: hidden from GET /media and refused for new uses.\n\nIts bytes and record are kept, so existing records that point at it keep working."
       },
       "AssetOrigin": {
         "type": "string",
@@ -2698,6 +2997,17 @@
               }
             ],
             "title": "Download Url Expires At"
+          },
+          "archived": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetArchive"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while the file is removed from the library (archived); null otherwise."
           }
         },
         "type": "object",
@@ -4293,6 +4603,17 @@
               }
             ],
             "title": "Download Url Expires At"
+          },
+          "archived": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetArchive"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while the file is removed from the library (archived); null otherwise. Listed only with include_archived=true."
           }
         },
         "type": "object",
