@@ -289,6 +289,33 @@ async def test_a_brief_may_fill_the_model_room_exactly(
         assert details == {"reason": "BRIEF_TOO_LONG", "max_brief_chars": limit}
 
 
+@pytest.fixture
+def blank_default_model() -> Iterator[None]:
+    # As in a fresh copy of .env.example: `HIGGSFIELD_MODEL=` and `HIGGSFIELD_MODELS=`, no values.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("HIGGSFIELD_MODEL", "")
+        patch.setenv("HIGGSFIELD_MODELS", "")
+        get_settings.cache_clear()
+        yield
+    get_settings.cache_clear()
+
+
+def test_a_blank_default_model_setting_means_unset() -> None:
+    assert settings(higgsfield_model="").higgsfield_model is None
+    assert settings(higgsfield_model="  ").enabled_image_models == ()
+
+
+@pytest.mark.usefixtures("blank_default_model")
+async def test_a_blank_default_model_still_runs_jobs_in_the_simulator(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+) -> None:
+    creative_id = await _creative(client, auth, world.a)
+
+    response = await _start(client, auth, world, creative_id, None)
+
+    assert response.status_code == 202, response.text
+
+
 async def test_the_model_list_needs_a_token(client: httpx.AsyncClient, world: World) -> None:
     response = await client.get(MODELS, headers={"X-Tenant-Id": str(world.a.tenant_id)})
 

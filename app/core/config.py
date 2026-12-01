@@ -252,10 +252,11 @@ class Settings(RetrievalSettings):
             )
         return types
 
-    @field_validator("dev_jwks_file", mode="before")
+    @field_validator("dev_jwks_file", "higgsfield_model", mode="before")
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
-        # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory.
+        # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
+        # `HIGGSFIELD_MODEL=` means no default model, not a model named "".
         if isinstance(value, str) and not value.strip():
             return None
         return value
