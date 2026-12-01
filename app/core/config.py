@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, HttpUrl, SecretStr, field_validator, model_validator
+from pydantic import Field, HttpUrl, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.core.media_types import IMAGE_EXTENSIONS
@@ -157,8 +157,8 @@ class Settings(RetrievalSettings):
     higgsfield_base_url: str = "https://api.higgsfield.ai"
     # The default image model, used when a job names none.
     higgsfield_model: str | None = None
-    # Models a job may choose, each with approved settings in PINNED_MODELS. Empty means only
-    # HIGGSFIELD_MODEL.
+    # Models a job may choose, each with approved settings in PINNED_MODELS, in this order. Empty
+    # means only HIGGSFIELD_MODEL; otherwise it must include HIGGSFIELD_MODEL, each model once.
     higgsfield_models: Annotated[tuple[str, ...], NoDecode] = ()
     # Sent only to models without pinned settings (the smoke script's estimate probes); a pinned
     # model always sends its own resolution.
@@ -238,6 +238,22 @@ class Settings(RetrievalSettings):
             return tuple(item.strip() for item in value.split(",") if item.strip())
         return value
 
+    @field_validator("higgsfield_models")
+    @classmethod
+    def _enabled_models_are_consistent(
+        cls, value: tuple[str, ...], info: ValidationInfo
+    ) -> tuple[str, ...]:
+        # A field check, not a model_validator: pydantic echoes a model validator's whole input in
+        # its error, which would print HIGGSFIELD_API_KEY at start-up. HIGGSFIELD_MODEL is declared
+        # above, so it is already validated (and absent if it failed).
+        if not value:
+            return value
+        if len(set(value)) != len(value):
+            raise ValueError("HIGGSFIELD_MODELS lists a model twice")
+        if "higgsfield_model" in info.data and info.data["higgsfield_model"] not in value:
+            raise ValueError("HIGGSFIELD_MODELS must include HIGGSFIELD_MODEL (the default model)")
+        return value
+
     @field_validator("upload_image_types")
     @classmethod
     def _upload_types_are_decodable(cls, value: tuple[str, ...]) -> tuple[str, ...]:
@@ -295,7 +311,7 @@ class Settings(RetrievalSettings):
 
     @property
     def enabled_image_models(self) -> tuple[str, ...]:
-        # The models jobs may use, default first when it is listed.
+        # The models jobs may use, in the configured order (the default is marked, not moved).
         if self.higgsfield_models:
             return self.higgsfield_models
         return (self.higgsfield_model,) if self.higgsfield_model else ()

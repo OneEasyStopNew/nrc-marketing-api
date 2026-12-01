@@ -603,8 +603,7 @@ def missing_live_settings(settings: Settings) -> list[str]:
     unpinned = [model for model in settings.enabled_image_models if model not in PINNED_MODELS]
     if unpinned:
         problems.append(f"not in PINNED_MODELS (probe them first): {', '.join(unpinned)}")
-    if settings.higgsfield_model not in settings.enabled_image_models:
-        problems.append("HIGGSFIELD_MODEL (the default) is not listed in HIGGSFIELD_MODELS")
+    # Settings already refuse a HIGGSFIELD_MODELS without the default or with duplicates.
     return problems
 
 

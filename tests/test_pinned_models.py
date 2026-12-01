@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 import pytest
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from app.core.config import Settings, get_settings
 from app.core.errors import GenerationRequestError
@@ -182,19 +182,33 @@ def test_brief_room_leaves_space_for_the_template() -> None:
     assert PINNED_MODELS[STUDIO].max_prompt_chars == 5000
 
 
-@pytest.mark.parametrize(
-    ("overrides", "problem"),
-    [
-        ({"higgsfield_models": (SOUL, "test/unpinned-model")}, "test/unpinned-model"),
-        ({"higgsfield_models": (STUDIO,), "higgsfield_model": SOUL}, "HIGGSFIELD_MODEL"),
-    ],
-)
-def test_live_mode_names_unpinned_or_unlisted_models(
-    overrides: dict[str, Any], problem: str
-) -> None:
-    problems = missing_live_settings(settings(**overrides))
+def test_live_mode_names_unpinned_models() -> None:
+    problems = missing_live_settings(settings(higgsfield_models=(SOUL, "test/unpinned-model")))
 
-    assert any(problem in text for text in problems), problems
+    assert any("test/unpinned-model" in text for text in problems), problems
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"higgsfield_models": (SOUL, STUDIO, SOUL)}, "lists a model twice"),
+        (
+            {"higgsfield_models": (STUDIO,), "higgsfield_model": SOUL},
+            "must include HIGGSFIELD_MODEL",
+        ),
+        ({"higgsfield_models": (SOUL,), "higgsfield_model": None}, "must include HIGGSFIELD_MODEL"),
+    ],
+    ids=["duplicate", "default-not-listed", "no-default"],
+)
+def test_the_enabled_model_list_is_checked_in_every_mode(
+    overrides: dict[str, Any], message: str
+) -> None:
+    # Checked when settings load (simulator too), not only when the live worker starts.
+    with pytest.raises(ValidationError, match=message) as raised:
+        settings(higgsfield_api_key="FAKEID:not-a-real-secret", **overrides)
+
+    # A field check: the error shows the model list, never other settings such as the key.
+    assert "not-a-real-secret" not in str(raised.value)
 
 
 def test_enabled_models_default_to_the_single_configured_model() -> None:

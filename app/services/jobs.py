@@ -429,7 +429,8 @@ async def awaiting_review_details(db: AsyncSession) -> list[AwaitingReview]:
 
 
 def list_generation_models(settings: Settings) -> GenerationModelList:
-    # The enabled models with their approved settings, default first as configured.
+    # The enabled models with their approved settings, in the configured order (is_default marks
+    # the default).
     return GenerationModelList(
         items=[
             GenerationModel(
