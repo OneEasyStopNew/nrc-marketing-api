@@ -36,6 +36,7 @@ from app.schemas.social_access import (
 )
 from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.uploads import UploadLimits, UploadPage, UploadRead
+from app.schemas.youtube import YouTubeConnectionRead, YouTubeConnectStarted
 from scripts.export_openapi import CONTRACT_PATH, render
 
 EXAMPLE_FILES = sorted(
@@ -78,6 +79,8 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         UploadPage,
         UploadRead,
         ValidationContextRead,
+        YouTubeConnectionRead,
+        YouTubeConnectStarted,
     )
 }
 
