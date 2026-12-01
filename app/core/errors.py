@@ -128,6 +128,19 @@ class NameTakenError(ConflictError):
     default_message = "That name is already used in this tenant."
 
 
+class AccountProviderMismatchError(ConflictError):
+    # A provider-specific action on another provider's account (e.g. a Meta check on a LinkedIn
+    # account). details: channel of the account and the endpoint to use instead.
+    code = "ACCOUNT_PROVIDER_MISMATCH"
+    default_message = "This action belongs to another provider's accounts."
+
+
+class AccountNotPublishableError(ConflictError):
+    # Checked again right before dispatch (NRC-36). details: state of the account and why.
+    code = "ACCOUNT_NOT_PUBLISHABLE"
+    default_message = "This account cannot publish now; see its state."
+
+
 class JobNotCancellableError(ConflictError):
     # details.state: the job's final state (SUCCEEDED or FAILED).
     code = "JOB_NOT_CANCELLABLE"

@@ -32,13 +32,17 @@ class ChannelCapabilities(ApiModel):
 class ChannelAccountRead(ApiModel):
     id: UUID
     channel: AccountChannel
-    provider_account_id: str = Field(description="Page id (Facebook) or Instagram user id.")
+    provider_account_id: str = Field(
+        description="Page id (Facebook), Instagram user id, or LinkedIn organization or person id."
+    )
     name: str
-    handle: str | None = Field(description="Instagram username; null for Facebook Pages.")
+    handle: str | None = Field(
+        description="Instagram username or LinkedIn Page vanity name; null otherwise."
+    )
     state: AccountState
     state_reason: str | None = Field(description="What to do next, for states other than ready.")
     can_publish: bool = Field(description="True only in CONNECTED, or TEST_ONLY for test accounts.")
-    permissions: list[str] = Field(description="Meta permissions granted for this account.")
+    permissions: list[str] = Field(description="Provider permissions granted for this account.")
     missing_permissions: list[str]
     connected_by: str
     connected_at: datetime

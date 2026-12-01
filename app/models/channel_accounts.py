@@ -24,6 +24,8 @@ from app.models.enums import enum_column
 class AccountChannel(StrEnum):
     FACEBOOK = "facebook"
     INSTAGRAM = "instagram"
+    # NRC-36: a LinkedIn organization Page or a member's own profile (see provider_account_id).
+    LINKEDIN = "linkedin"
 
 
 class AccountState(StrEnum):
@@ -93,9 +95,11 @@ class ChannelAccount(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
     channel: Mapped[AccountChannel] = mapped_column(enum_column(AccountChannel))
-    # Page id for Facebook, Instagram user id for Instagram.
+    # Page id for Facebook, Instagram user id for Instagram. LinkedIn: the author URN,
+    # urn:li:organization:<id> for a Page or urn:li:person:<id> for a member.
     provider_account_id: Mapped[str] = mapped_column(String(64))
     # The Facebook Page whose token publishes for this account (the linked Page for Instagram).
+    # LinkedIn: the same URN as provider_account_id.
     page_id: Mapped[str] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(300))
     handle: Mapped[str | None] = mapped_column(String(300))

@@ -21,6 +21,7 @@ from app.core.config import Settings
 from app.core.crypto import TokenCipher, TokenDecryptError
 from app.core.errors import (
     AccountNotOfferedError,
+    AccountProviderMismatchError,
     ConnectSessionClosedError,
     DependencyUnavailableError,
     FeatureNotAvailableError,
@@ -43,6 +44,7 @@ from app.schemas.channel_accounts import (
     MetaConnectStarted,
 )
 from app.services import account_access
+from app.services.linkedin_capabilities import CAPABILITIES as LINKEDIN_CAPABILITIES
 from app.services.meta_graph import (
     FACEBOOK_SCOPES,
     INSTAGRAM_SCOPES,
@@ -92,8 +94,11 @@ CAPABILITIES: Final = MappingProxyType(
             schedule=False,
             delete=False,
         ),
+        # NRC-36.
+        **LINKEDIN_CAPABILITIES,
     }
 )
+META_CHANNELS: Final = frozenset({AccountChannel.FACEBOOK, AccountChannel.INSTAGRAM})
 SCOPES_BY_CHANNEL: Final = MappingProxyType(
     {AccountChannel.FACEBOOK: FACEBOOK_SCOPES, AccountChannel.INSTAGRAM: INSTAGRAM_SCOPES}
 )
@@ -268,6 +273,17 @@ async def _account(
     return account
 
 
+def _require_meta(account: ChannelAccount) -> None:
+    # A LinkedIn account's token must never reach Meta; its own endpoints check and reconnect it.
+    if account.channel not in META_CHANNELS:
+        raise AccountProviderMismatchError(
+            details={
+                "channel": account.channel.value,
+                "use": f"/v1/marketing/integrations/linkedin/accounts/{account.id}",
+            }
+        )
+
+
 async def start_connect(
     db: AsyncSession,
     ctx: TenantContext,
@@ -277,7 +293,7 @@ async def start_connect(
     reconnect_account_id: UUID | None = None,
 ) -> MetaConnectStarted:
     if reconnect_account_id is not None:
-        await _account(db, ctx, reconnect_account_id)
+        _require_meta(await _account(db, ctx, reconnect_account_id))
     secret = secrets.token_urlsafe(32)
     session = MetaConnectSession(
         tenant_id=ctx.tenant_id,
@@ -667,6 +683,7 @@ async def check_account(
 ) -> ChannelAccountRead:
     """Ask Meta whether the stored token still works and has the permissions publishing needs."""
     account = await _account(db, ctx, account_id, lock=True)
+    _require_meta(account)
     if account.state is AccountState.DISCONNECTED or account.token_encrypted is None:
         await db.rollback()
         return to_read(account)
