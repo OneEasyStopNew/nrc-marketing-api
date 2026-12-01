@@ -15,6 +15,7 @@ from pydantic import SecretStr
 from app.core.config import Settings, get_settings
 from app.core.errors import GenerationRequestError
 from app.services.jobs import _choose_model
+from app.services.providers import higgsfield
 from app.services.providers.base import (
     HIGGSFIELD_NAME,
     FetchedImage,
@@ -28,7 +29,7 @@ from app.services.providers.higgsfield import (
 )
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
 from app.workers.common import WorkerConfigError
-from app.workers.connector import build_providers, provider_key
+from app.workers.connector import build_providers, close_providers, provider_key
 from tests.conftest import JOBS, AuthHeaders, World, _creative
 
 SOUL = "higgsfield-ai/soul/v2/standard"
@@ -223,6 +224,45 @@ async def test_live_worker_builds_a_provider_for_every_pinned_model() -> None:
         for p in providers.values():
             if isinstance(p, HiggsfieldProvider):
                 await p.aclose()
+
+
+class _CountedClient(httpx.AsyncClient):
+    # A real client that counts how often it is closed; nothing is sent.
+    closes = 0
+
+    async def aclose(self) -> None:
+        self.closes += 1
+        await super().aclose()
+
+
+async def test_live_worker_shares_one_api_client_and_one_fetcher_across_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # One connection pool per host, not one per model; closing every provider closes each once.
+    built: list[_CountedClient] = []
+
+    def counted() -> _CountedClient:
+        built.append(_CountedClient())
+        return built[-1]
+
+    monkeypatch.setattr(higgsfield, "build_api_client", lambda settings: counted())
+    monkeypatch.setattr(higgsfield, "build_fetch_client", counted)
+    live = get_settings().model_copy(
+        update={
+            "generation_mode": "live",
+            "higgsfield_api_key": SecretStr("test-id:test-secret"),
+            "higgsfield_model": SOUL,
+            "higgsfield_models": (SOUL, STUDIO),
+            "higgsfield_output_hosts": ("images.example.test",),
+        }
+    )
+
+    providers = build_providers(live)
+    await close_providers(providers)
+
+    assert len(providers) == len(PINNED_MODELS)
+    assert len(built) == 2  # one API client, one fetch client
+    assert [client.closes for client in built] == [1, 1]
 
 
 def test_live_worker_refuses_an_unpinned_enabled_model() -> None:

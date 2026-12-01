@@ -23,7 +23,7 @@ import json
 import logging
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Annotated, ClassVar, Final, Literal
@@ -208,6 +208,9 @@ class HiggsfieldProvider:
         # pinned model always sends its own PINNED_MODELS params. Soul 2 takes 720p|1080p (else
         # 400 "is not one of"); width/height are silently ignored. None omits resolution.
         resolution: str | None = None,
+        # Closes clients shared with other models' providers (create_providers); None means this
+        # provider owns its client and fetcher and closes them itself.
+        close: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         key_id = api_key_id.get_secret_value()
         key_secret = api_key_secret.get_secret_value()
@@ -230,6 +233,7 @@ class HiggsfieldProvider:
         self._allowed_hosts = allowed_output_hosts
         self._max_bytes = max_output_bytes
         self._resolution = resolution
+        self._close = close
 
     @classmethod
     def from_settings(
@@ -240,6 +244,7 @@ class HiggsfieldProvider:
         *,
         model: str | None = None,
         resolution: str | None = None,
+        close: Callable[[], Awaitable[None]] | None = None,
     ) -> HiggsfieldProvider:
         # An empty HIGGSFIELD_OUTPUT_HOSTS fails closed (no output host is allowed); live mode
         # refuses to start without it (missing_live_settings).
@@ -260,6 +265,7 @@ class HiggsfieldProvider:
             allowed_output_hosts=frozenset(h.lower() for h in settings.higgsfield_output_hosts),
             max_output_bytes=settings.max_generated_image_bytes,
             resolution=resolution if resolution is not None else settings.higgsfield_resolution,
+            close=close,
         )
 
     def __repr__(self) -> str:
@@ -267,6 +273,9 @@ class HiggsfieldProvider:
 
     async def aclose(self) -> None:
         # Closes the API client and the output fetcher's client (worker shutdown).
+        if self._close is not None:
+            await self._close()
+            return
         await self._client.aclose()
         close = getattr(self._fetcher, "aclose", None)
         if close is not None:
@@ -500,24 +509,59 @@ async def _require_https(request: httpx.Request) -> None:
 def create_provider(
     settings: Settings, *, model: str | None = None, resolution: str | None = None
 ) -> HiggsfieldProvider:
-    """The live provider, with its own API client and SSRF-safe output fetcher.
+    """One live provider, with its own API client and SSRF-safe output fetcher.
 
-    The worker calls this once per enabled model (connector.build_providers), and each provider
-    sends that model's pinned settings. The smoke script may also pick an unpinned model and a
-    resolution to probe its estimate. With no model, HIGGSFIELD_MODEL is used. Close it with
-    aclose().
+    The smoke script uses it, and may pick an unpinned model and a resolution to probe its
+    estimate. With no model, HIGGSFIELD_MODEL is used. Close it with aclose(). The worker builds
+    all its providers at once with create_providers instead.
     """
-    # Output downloads run under the worker's lease too.
-    fetch_timeout = min(
-        settings.provider_output_fetch_timeout_seconds, settings.worker_lease_seconds / 2
-    )
     return HiggsfieldProvider.from_settings(
         settings,
         build_api_client(settings),
-        SafeFetcher(build_fetch_client(), timeout_seconds=fetch_timeout),
+        SafeFetcher(build_fetch_client(), timeout_seconds=_fetch_timeout(settings)),
         model=model,
         resolution=resolution,
     )
+
+
+def create_providers(settings: Settings, models: Iterable[str]) -> dict[str, HiggsfieldProvider]:
+    """Live providers for these models (duplicates once), sharing one API client and one fetcher.
+
+    The worker calls this once (connector.build_providers): one connection pool per host instead
+    of one per model. Each provider sends its own model's pinned settings. Closing any provider
+    closes the shared clients; closing the others afterwards does nothing.
+    """
+    shared = _SharedClients(
+        build_api_client(settings),
+        SafeFetcher(build_fetch_client(), timeout_seconds=_fetch_timeout(settings)),
+    )
+    return {
+        model: HiggsfieldProvider.from_settings(
+            settings, shared.api, shared.fetcher, model=model, close=shared.aclose
+        )
+        for model in dict.fromkeys(models)
+    }
+
+
+class _SharedClients:
+    # The clients every model's provider uses in the worker, closed once at shutdown.
+
+    def __init__(self, api: httpx.AsyncClient, fetcher: SafeFetcher) -> None:
+        self.api = api
+        self.fetcher = fetcher
+        self._closed = False
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        await self.api.aclose()
+        await self.fetcher.aclose()
+
+
+def _fetch_timeout(settings: Settings) -> float:
+    # Output downloads run under the worker's lease too.
+    return min(settings.provider_output_fetch_timeout_seconds, settings.worker_lease_seconds / 2)
 
 
 def higgsfield_credentials(settings: Settings) -> tuple[SecretStr, SecretStr]:

@@ -64,7 +64,7 @@ from app.services.providers.base import (
 )
 from app.services.providers.higgsfield import (
     ProviderSecretError,
-    create_provider,
+    create_providers,
     missing_live_settings,
     with_higgsfield_key,
 )
@@ -1082,9 +1082,10 @@ def build_providers(settings: Settings) -> dict[str, ImageProvider]:
     # model, not only HIGGSFIELD_MODELS: that setting limits what the API accepts, and a job
     # accepted before its model was removed must still poll, fetch and cancel. _submit and
     # _reconcile refuse a provider whose model differs from the job's.
+    # They share one API client and one output fetcher, closed once (close_providers).
     return {
-        provider_key(HIGGSFIELD_NAME, model): create_provider(settings, model=model)
-        for model in PINNED_MODELS
+        provider_key(HIGGSFIELD_NAME, model): provider
+        for model, provider in create_providers(settings, PINNED_MODELS).items()
     }
 
 
