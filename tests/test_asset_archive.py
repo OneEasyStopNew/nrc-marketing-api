@@ -4,7 +4,9 @@ Real routes, Postgres/RLS and creatives; only URL signing is replaced. Archive a
 delete bytes or the asset row; they add rows to asset_archive_events.
 """
 
+import json
 import unicodedata
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -409,3 +411,58 @@ async def test_an_archived_file_cannot_be_used_for_anything_new(
         await bind_tenant(db, world.a.tenant_id)
         with pytest.raises(AssetArchivedError, match="removed from the library"):
             await archive.require_usable(db, world.a.tenant_id, asset_id)
+
+
+def _example(name: str) -> dict[str, Any]:
+    path = Path(__file__).resolve().parents[1] / "contracts" / "examples" / "media-archive.json"
+    body: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))[name]["body"]
+    return body
+
+
+async def test_the_contract_examples_match_real_responses(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    # Same keys in the same order, and the same codes and messages, as the API returns.
+    asset_id = await _uploaded(connection, world)
+    archived = (await _archive(client, auth, world, asset_id, json={"reason": "x"})).json()
+    read = await client.get(f"{ASSETS}/{asset_id}", headers=auth("creator-a", world.a.tenant_id))
+    listed = await client.get(
+        MEDIA, headers=auth("creator-a", world.a.tenant_id), params={"include_archived": "true"}
+    )
+    forbidden = await client.get(
+        MEDIA, headers=auth("reviewer-a", world.a.tenant_id), params={"include_archived": "true"}
+    )
+    restored = (await _restore(client, auth, world, asset_id)).json()
+
+    assert list(archived) == list(_example("archive_state_archived"))
+    assert list(archived["archived"]) == list(_example("archive_state_archived")["archived"])
+    assert restored.keys() == _example("archive_state_restored").keys()
+    assert list(read.json()) == list(_example("archived_asset"))
+    item = listed.json()["items"][0]
+    assert list(item) == list(_example("media_page_including_archived")["items"][0])
+    expected_forbidden = _example("error_include_archived_forbidden")
+    assert {k: forbidden.json()[k] for k in ("code", "message", "details", "retryable")} == {
+        k: expected_forbidden[k] for k in ("code", "message", "details", "retryable")
+    }
+
+    creative_id = await _creative(client, auth, world.a)
+    assert (await _post_job(client, auth, world, creative_id)).status_code == 202
+    sink = FakeSink()
+    while await run_once(sessions, {"simulator": ScriptedProvider()}, sink, get_settings()):
+        pass
+    in_use = (await _archive(client, auth, world, sink.stored[0])).json()
+    expected_in_use = _example("error_asset_in_use")
+    assert list(in_use) == list(expected_in_use)
+    assert {k: in_use[k] for k in ("code", "message", "retryable")} == {
+        k: expected_in_use[k] for k in ("code", "message", "retryable")
+    }
+    assert list(in_use["details"]) == list(expected_in_use["details"])
+    expected_archived = _example("error_asset_archived")
+    assert (AssetArchivedError.code, AssetArchivedError.default_message) == (
+        expected_archived["code"],
+        expected_archived["message"],
+    )
