@@ -333,7 +333,7 @@ def _new_run(
         input_kind=body.input_kind,
         state=ExecutionState.SUCCEEDED,
         outcome=evaluation.outcome,
-        input_hash=_input_hash(body.input_kind, text),
+        input_hash=input_hash(body.input_kind, text),
         policy_bundle_id=policy.policy_bundle_id,
         policy_bundle_version=policy.version,
         study_snapshot_version=target.snapshot_version,
@@ -458,5 +458,6 @@ def _accepted(run_id: UUID) -> ValidationAccepted:
     )
 
 
-def _input_hash(kind: ValidationInputKind, text: str) -> str:
+def input_hash(kind: ValidationInputKind, text: str) -> str:
+    # What a brief or caption run pins; the approval gate (NRC-12) compares it with the text now.
     return hashlib.sha256(f"{kind.value}:{text}".encode()).hexdigest()
