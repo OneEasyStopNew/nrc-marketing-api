@@ -113,7 +113,7 @@ class AssetArchiveEvent(Base):
     action: Mapped[ArchiveAction] = mapped_column(enum_column(ArchiveAction))
     # The token subject of who archived or restored it.
     actor: Mapped[str] = mapped_column(String(128))
-    # Optional, typed by the user: shown to people who can archive, never logged.
+    # Optional, typed by the user: shown with the asset to anyone who can read it; never logged.
     reason: Mapped[str | None] = mapped_column(String(ARCHIVE_REASON_MAX_CHARS))
     # clock_timestamp(), not now(): a request that waited for the per-asset lock began its
     # transaction before the event it follows, and the latest event must sort last.

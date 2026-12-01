@@ -23,7 +23,7 @@ _UPLOAD_ONLY = "Set for uploads; null for generated images."
 
 
 def _archive_reason(value: str) -> str:
-    # Shown to people who can archive; never logged.
+    # Shown with the asset to anyone who can read it; never logged.
     value = unicodedata.normalize("NFC", value).strip()
     if not value:
         raise ValueError("must not be blank")
