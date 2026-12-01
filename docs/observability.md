@@ -62,6 +62,7 @@ All from the OpenTelemetry project (Apache-2.0, CNCF), locked in `uv.lock`, pip-
 | `opentelemetry-api`, `opentelemetry-sdk` | spans, context propagation, sampling, batching |
 | `opentelemetry-exporter-otlp-proto-http` | OTLP over HTTP; chosen over the gRPC exporter to avoid `grpcio`. Brings `protobuf` and `requests`, which run only on the exporter thread |
 | `opentelemetry-instrumentation-fastapi`, `-sqlalchemy`, `-httpx`, `-botocore` | request, SQL, Higgsfield/download and AWS spans without hand-written wrappers |
+| `opentelemetry-instrumentation` | their shared base; the worker imports `suppress_instrumentation` from it, so it is declared directly |
 
 The SQLAlchemy instrumentation declares SQLAlchemy < 2.1; we run 2.1, so it is enabled with
 `skip_dep_check` (it only uses engine events, which 2.1 keeps). The test above fails if it ever
