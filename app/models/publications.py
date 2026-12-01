@@ -1,5 +1,5 @@
-# Publications (NRC-14): one approved creative version sent to one connected channel account,
-# its dispatch attempts, the tenant's emergency pause and per-account backoff.
+# Publications (NRC-14, Instagram NRC-15): one approved creative version sent to one connected
+# channel account, its dispatch attempts, the tenant's emergency pause and per-account backoff.
 
 from datetime import datetime
 from enum import StrEnum
@@ -199,6 +199,13 @@ class PublicationAttempt(Base):
     provider_post_id: Mapped[str | None] = mapped_column(String(PROVIDER_ID_MAX_CHARS))
     # Photo id (image) or video id (video), recorded before anything else is sent.
     provider_media_id: Mapped[str | None] = mapped_column(String(PROVIDER_ID_MAX_CHARS))
+    # Instagram (NRC-15): the media container, committed before it is polled or published, so a
+    # restart resumes with it and a lost publish answer is looked up by it. provider_post_id is
+    # the IG media id once media_publish answered.
+    provider_container_id: Mapped[str | None] = mapped_column(String(PROVIDER_ID_MAX_CHARS))
+    # Committed right before media_publish: from then on the post may be live, so this attempt
+    # is reconciled, never published again. Null means nothing can be visible yet.
+    publish_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # x-fb-trace-id of the last provider answer, for redacted traces and Meta support.
     provider_trace_id: Mapped[str | None] = mapped_column(String(PROVIDER_ID_MAX_CHARS))
     failure_code: Mapped[str | None] = mapped_column(String(64))

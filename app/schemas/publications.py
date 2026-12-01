@@ -23,7 +23,9 @@ TIME_ZONE_PATTERN = r"^[A-Za-z][A-Za-z0-9_+-]{0,30}(/[A-Za-z0-9_+-]{1,30}){0,2}$
 
 
 class PublicationContentType(StrEnum):
-    """What this app can publish to a Facebook Page now (values of NRC-31's ContentType)."""
+    """What this app can publish now (values of NRC-31's ContentType). Which ones a given account
+    takes is in its capabilities: Facebook Pages text, image and short video; Instagram image
+    and short video (a Reel)."""
 
     TEXT = ContentType.TEXT.value
     IMAGE = ContentType.IMAGE.value
@@ -33,7 +35,8 @@ class PublicationContentType(StrEnum):
 class ReconcileResolution(StrEnum):
     # Look the recorded provider ids up again (needs an id).
     LOOKUP = "lookup"
-    # A person found the post on the Page: give its id; it is verified with Meta before use.
+    # A person found the post on the Page or Instagram account: give its id (Facebook post id or
+    # Instagram media id); it is verified with Meta before use.
     CONFIRMED_PUBLISHED = "confirmed_published"
     # A person checked the Page and the post is not there: ends the attempt as FAILED.
     CONFIRMED_NOT_PUBLISHED = "confirmed_not_published"
@@ -145,8 +148,16 @@ class PublicationAttemptRead(ApiModel):
     submitted_at: datetime | None
     finished_at: datetime | None
     due_to_submit_ms: int | None = Field(description="Delay from due time to the provider call.")
-    provider_post_id: str | None
-    provider_media_id: str | None
+    provider_post_id: str | None = Field(
+        description="Facebook post id, or the Instagram media id once Instagram published it."
+    )
+    provider_media_id: str | None = Field(description="Facebook photo or video id.")
+    provider_container_id: str | None = Field(
+        description="Instagram media container, recorded before it is polled or published."
+    )
+    publish_requested_at: datetime | None = Field(
+        description="Instagram: when media_publish was sent. Set means the post may be live."
+    )
     provider_trace_id: str | None = Field(description="Meta's x-fb-trace-id, for support.")
     failure_code: str | None
     failure_message: str | None
@@ -175,7 +186,10 @@ class PublicationSummary(ApiModel):
     timezone: str | None
     dispatch_at: datetime = Field(description="When it is due, UTC.")
     provider_post_id: str | None
-    permalink_url: str | None = Field(description="Set only once Meta confirmed the post.")
+    permalink_url: str | None = Field(
+        description="Set only once Meta confirmed the post. An Instagram post confirmed only by "
+        "its container status (lost publish answer) has none."
+    )
     published_at: datetime | None
     unknown_since: datetime | None
     created_by: str

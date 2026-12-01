@@ -1,8 +1,9 @@
-"""Shared setup for the NRC-14 publication tests.
+"""Shared setup for the NRC-14 (Facebook) and NRC-15 (Instagram) publication tests.
 
-Meta is faked (FakeMeta, a SIMULATED publisher with scripted failures); nothing calls the Graph
-API. The NRC-12 approval guard is faked too (FakeGuard), with the real guard's call shape: it
-commits before refusing, as NRC-12's does. Tokens are fake values sealed with a test key.
+Meta is faked (FakeMeta and FakeInstagram, SIMULATED publishers with scripted failures); nothing
+calls the Graph API. The NRC-12 approval guard is faked too (FakeGuard), with the real guard's
+call shape: it commits before refusing, as NRC-12's does. Tokens are fake values sealed with a
+test key.
 """
 
 import base64
@@ -24,6 +25,14 @@ from app.db.session import bind_tenant
 from app.models import Asset, ChannelAccount, MediaUpload, Publication, PublicationAttempt
 from app.models.enums import IdentifiablePerson, UploadPurpose, UploadState
 from app.schemas.assets import AssetOrigin
+from app.services.providers.instagram_publisher import (
+    ContainerKind,
+    ContainerPhase,
+    ContainerStatus,
+    PublishingQuota,
+    PublishReceipt,
+)
+from app.services.providers.instagram_publisher_simulator import SimulatedInstagramPublisher
 from app.services.providers.meta_publisher import (
     PostReceipt,
     PostStatus,
@@ -168,6 +177,77 @@ class FakeMeta(SimulatedMetaPublisher):
 
 
 @dataclass
+class FakeInstagram(SimulatedInstagramPublisher):
+    """SIMULATED Instagram with scripted failures, like FakeMeta: errors[method] are raised in
+    order after the call is recorded; with lose_answer, media_publish publishes and then the
+    answer is lost."""
+
+    calls: list[str] = field(default_factory=list)
+    errors: dict[str, list[Exception]] = field(default_factory=dict)
+    lose_answer: set[str] = field(default_factory=set)
+    # Status every container reports instead of the simulated one (ERROR, EXPIRED, ...).
+    status_override: ContainerStatus | None = None
+    seen_urls: list[str] = field(default_factory=list)
+    seen_captions: list[str | None] = field(default_factory=list)
+    seen_kinds: list[ContainerKind] = field(default_factory=list)
+
+    def _scripted(self, name: str) -> None:
+        self.calls.append(name)
+        queue = self.errors.get(name)
+        if queue:
+            raise queue.pop(0)
+
+    async def create_container(
+        self,
+        ig_user_id: str,
+        token: SecretStr,
+        kind: ContainerKind,
+        media_url: str,
+        caption: str | None,
+    ) -> str:
+        assert token.get_secret_value() == PAGE_TOKEN
+        self.seen_urls.append(media_url)
+        self.seen_captions.append(caption)
+        self.seen_kinds.append(kind)
+        self._scripted("create_container")
+        return await super().create_container(ig_user_id, token, kind, media_url, caption)
+
+    async def container_status(self, container_id: str, token: SecretStr) -> ContainerStatus:
+        self._scripted("container_status")
+        if self.status_override is not None:
+            return self.status_override
+        return await super().container_status(container_id, token)
+
+    async def publishing_quota(self, ig_user_id: str, token: SecretStr) -> PublishingQuota:
+        self._scripted("publishing_quota")
+        return await super().publishing_quota(ig_user_id, token)
+
+    async def publish_container(
+        self, ig_user_id: str, token: SecretStr, container_id: str
+    ) -> PublishReceipt:
+        if "publish_container" in self.lose_answer:
+            # Instagram publishes it, then the answer is lost (the scripted error says how).
+            self.lose_answer.discard("publish_container")
+            self.calls.append("publish_container")
+            await super().publish_container(ig_user_id, token, container_id)
+            queue = self.errors["publish_container"]
+            raise queue.pop(0)
+        self._scripted("publish_container")
+        return await super().publish_container(ig_user_id, token, container_id)
+
+    async def media_status(self, ig_user_id: str, media_id: str, token: SecretStr) -> PostStatus:
+        self._scripted("media_status")
+        return await super().media_status(ig_user_id, media_id, token)
+
+    def sends(self) -> int:
+        # media_publish calls: the only call that can make something visible on Instagram.
+        return self.calls.count("publish_container")
+
+    def published(self) -> int:
+        return sum(1 for c in self.containers.values() if c.phase is ContainerPhase.PUBLISHED)
+
+
+@dataclass
 class FakeMedia:
     bucket: str = BUCKET
     signed: list[str] = field(default_factory=list)
@@ -191,6 +271,7 @@ class Scene:
     media: FakeMedia
     social: SocialWorld | None = None
     set_id: str = ""
+    instagram: FakeInstagram = field(default_factory=FakeInstagram)
 
     @property
     def tenant(self) -> UUID:
@@ -204,13 +285,17 @@ class Scene:
         assert self.social is not None
         return self.social.a_fb
 
+    @property
+    def ig_account(self) -> UUID:
+        assert self.social is not None
+        return self.social.a_ig
+
     async def build(self) -> None:
         self.social = await seed_social_world(self.connection, self.world)
         api = Api(self.client, self.auth, self.tenant)
-        self.set_id, _ = await api.team(
-            "Brand North", [self.social.a_fb, self.social.a_fb2], ["publisher-a"], "publish"
-        )
-        for account in (self.social.a_fb, self.social.a_fb2):
+        accounts = [self.social.a_fb, self.social.a_fb2, self.social.a_ig]
+        self.set_id, _ = await api.team("Brand North", accounts, ["publisher-a"], "publish")
+        for account in accounts:
             await self.seal_token(account)
 
     async def seal_token(self, account: UUID) -> None:
@@ -311,6 +396,7 @@ class Scene:
     def publishing(self, **changes: object) -> Publishing:
         values: dict[str, object] = {
             "publisher": self.meta,
+            "instagram": self.instagram,
             "guard": self.guard,
             "cipher": CIPHER,
             "media": self.media,
@@ -366,10 +452,13 @@ class Scene:
         channels: list[str] | None = None,
         expires_at: datetime | None = None,
         size_bytes: int = 2048,
+        width: int = 1080,
+        height: int = 1920,
     ) -> UUID:
         """A READY upload and its asset in study A, with the given media authorization."""
         upload_id = uuid4()
-        key = f"uploads/2026/12/{upload_id}.{'mp4' if mime_type == 'video/mp4' else 'png'}"
+        extension = {"video/mp4": "mp4", "image/jpeg": "jpg"}.get(mime_type, "png")
+        key = f"uploads/2026/12/{upload_id}.{extension}"
         async with owner_session(self.connection, self.tenant) as db:
             db.add(
                 MediaUpload(
@@ -387,8 +476,8 @@ class Scene:
                     s3_version_id="v1",
                     upload_url_expires_at=datetime(2026, 12, 1, tzinfo=UTC),
                     mime_type=mime_type,
-                    width_px=1080,
-                    height_px=1920,
+                    width_px=width,
+                    height_px=height,
                     identifiable_person=person,
                     usage_authorization_ref=reference,
                     permitted_channels=["facebook"] if channels is None else channels,
@@ -409,8 +498,8 @@ class Scene:
                     s3_key=key,
                     s3_version_id="v1",
                     mime_type=mime_type,
-                    width_px=1080,
-                    height_px=1920,
+                    width_px=width,
+                    height_px=height,
                     size_bytes=size_bytes,
                     checksum_sha256="a" * 64,
                     created_by="creator-a",

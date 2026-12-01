@@ -7406,7 +7406,8 @@
       "Channel": {
         "type": "string",
         "enum": [
-          "facebook"
+          "facebook",
+          "instagram"
         ],
         "title": "Channel"
       },
@@ -7616,7 +7617,7 @@
           "video": {
             "type": "boolean",
             "title": "Video",
-            "description": "Short video (a Page Reel) can be published here now."
+            "description": "Short video (a Facebook Page Reel or an Instagram Reel) can be published here now."
           },
           "formats": {
             "items": {
@@ -9330,7 +9331,7 @@
               "$ref": "#/components/schemas/Channel"
             },
             "type": "array",
-            "maxItems": 1,
+            "maxItems": 2,
             "title": "Permitted Channels",
             "description": "Channels the authorization covers; empty means none recorded."
           },
@@ -10133,7 +10134,8 @@
                 "type": "null"
               }
             ],
-            "title": "Provider Post Id"
+            "title": "Provider Post Id",
+            "description": "Facebook post id, or the Instagram media id once Instagram published it."
           },
           "provider_media_id": {
             "anyOf": [
@@ -10144,7 +10146,33 @@
                 "type": "null"
               }
             ],
-            "title": "Provider Media Id"
+            "title": "Provider Media Id",
+            "description": "Facebook photo or video id."
+          },
+          "provider_container_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Container Id",
+            "description": "Instagram media container, recorded before it is polled or published."
+          },
+          "publish_requested_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publish Requested At",
+            "description": "Instagram: when media_publish was sent. Set means the post may be live."
           },
           "provider_trace_id": {
             "anyOf": [
@@ -10233,6 +10261,8 @@
           "due_to_submit_ms",
           "provider_post_id",
           "provider_media_id",
+          "provider_container_id",
+          "publish_requested_at",
           "provider_trace_id",
           "failure_code",
           "failure_message",
@@ -10251,7 +10281,7 @@
           "short_video"
         ],
         "title": "PublicationContentType",
-        "description": "What this app can publish to a Facebook Page now (values of NRC-31's ContentType)."
+        "description": "What this app can publish now (values of NRC-31's ContentType). Which ones a given account\ntakes is in its capabilities: Facebook Pages text, image and short video; Instagram image\nand short video (a Reel)."
       },
       "PublicationCreate": {
         "properties": {
@@ -10516,7 +10546,7 @@
               }
             ],
             "title": "Permalink Url",
-            "description": "Set only once Meta confirmed the post."
+            "description": "Set only once Meta confirmed the post. An Instagram post confirmed only by its container status (lost publish answer) has none."
           },
           "published_at": {
             "anyOf": [
@@ -10859,7 +10889,7 @@
               }
             ],
             "title": "Permalink Url",
-            "description": "Set only once Meta confirmed the post."
+            "description": "Set only once Meta confirmed the post. An Instagram post confirmed only by its container status (lost publish answer) has none."
           },
           "published_at": {
             "anyOf": [
