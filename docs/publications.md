@@ -3,7 +3,9 @@
 A publisher sends an approved creative version to a connected Facebook Page, now or at a local
 time, and sees the confirmed outcome. Builds on NRC-13 (connected accounts, encrypted Page
 tokens), NRC-31 (social sets, the publish gate, the capability registry) and NRC-6 (the durable
-job/outbox worker). Instagram is NRC-15. Frontend samples: `contracts/examples/publications.json`.
+job/outbox worker). Instagram runs on the same records and worker:
+[instagram-publishing.md](instagram-publishing.md) (NRC-15). Frontend samples:
+`contracts/examples/publications.json` and `instagram_publications.json`.
 
 ## API (role `publisher`, capability `publication:manage`)
 
@@ -161,4 +163,4 @@ When NRC-12 and this branch meet in main:
   deduplication need App Review webhooks setup (the state machine already only moves forward).
   Removing a live post after an edit (`delete` capability) is not built: cancel answers with the
   residual risk instead. Load validation of the 60 s p95 target. Frontend screens (Praneeth).
-- Instagram (NRC-15), Stories and long video (NRC-32).
+- Instagram single image and Reels: NRC-15, [instagram-publishing.md](instagram-publishing.md). Stories, carousels and long video: NRC-32.

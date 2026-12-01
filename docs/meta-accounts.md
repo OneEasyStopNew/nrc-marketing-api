@@ -42,7 +42,8 @@ removed.
   environment (staging and production are separate entries).
 - Permissions, and nothing broader (no inbox, ads or insights):
   `business_management`, `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`,
-  `instagram_basic`, `instagram_content_publish`.
+  `instagram_basic`, `instagram_content_publish`. Instagram accounts need
+  `pages_read_engagement` as well (Instagram API with Facebook Login, NRC-15).
   Meta's docs also show `instagram_content_publishing` for the last one; use the exact name the
   app dashboard lists.
 - Instagram accounts must be professional (business or creator) and linked to a Facebook Page the
@@ -58,8 +59,10 @@ removed.
 approval and publication records keep. Values Meta does not state are `null`, not guessed.
 Instagram image limits (JPEG, up to 8 MB, 4:5 to 1.91:1, 2,200-character captions) come from
 Meta's IG User Media reference. Instagram's daily publishing cap is read per account from
-`content_publishing_limit` when publishing is built (NRC-15), because Meta's docs give two
-different numbers.
+`content_publishing_limit` before every publish (NRC-15), because Meta's docs give two
+different numbers. Since NRC-15 each network has its own version (Facebook
+`meta-v26.0-2026-12-01`, Instagram `instagram-v26.0-2026-12-01`); Instagram publishing:
+[instagram-publishing.md](instagram-publishing.md).
 
 Graph API version: `v26.0` (current as of Nov 2026). Bump `META_GRAPH_VERSION` and
 `CAPABILITY_VERSION` together after checking Meta's changelog.
