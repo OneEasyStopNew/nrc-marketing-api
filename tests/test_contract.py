@@ -35,6 +35,7 @@ from app.schemas.social_access import (
     SocialSetRead,
 )
 from app.schemas.tenancy import ContextRead, MeRead
+from app.schemas.tiktok import TikTokAccountRead, TikTokConnectionRead, TikTokConnectStarted
 from app.schemas.uploads import UploadLimits, UploadPage, UploadRead
 from scripts.export_openapi import CONTRACT_PATH, render
 
@@ -74,6 +75,9 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         SocialLimitsRead,
         SocialSetPage,
         SocialSetRead,
+        TikTokAccountRead,
+        TikTokConnectionRead,
+        TikTokConnectStarted,
         UploadLimits,
         UploadPage,
         UploadRead,
@@ -125,3 +129,25 @@ def test_example_matches_schema(file: str, name: str) -> None:
     model = SCHEMAS[example["schema"]].model_validate(example["body"])
 
     assert model.model_dump(mode="json") == example["body"]
+
+
+def test_tiktok_limits_and_operator_actions_are_in_the_contract() -> None:
+    # NRC-35: what the UI must show for TikTok is published, not only described in the docs.
+    schemas = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))["components"]["schemas"]
+
+    assert schemas["TikTokModeStatus"]["enum"] == [
+        "AVAILABLE",
+        "PRIVATE_ONLY",
+        "NOT_GRANTED",
+        "BLOCKED",
+    ]
+    assert schemas["PrivacyLevel"]["enum"] == [
+        "PUBLIC_TO_EVERYONE",
+        "MUTUAL_FOLLOW_FRIENDS",
+        "FOLLOWER_OF_CREATOR",
+        "SELF_ONLY",
+    ]
+    assert "Music Usage Confirmation" in schemas["TikTokCreatorOptions"]["description"]
+    assert (
+        "ACTION_REQUIRED" in schemas["TikTokCreatorOptions"]["properties"]["upload"]["description"]
+    )
