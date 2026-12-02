@@ -153,6 +153,9 @@ class _VersionRow:
     language: Language
     channel: Channel
     post_format: PostFormat
+    audience: str | None
+    site: str | None
+    destination_url: str | None
     snapshot_id: UUID
     snapshot_version: int
 
@@ -235,6 +238,9 @@ class StateLoader:
                 CreativeVersion.language,
                 CreativeVersion.channel,
                 CreativeVersion.post_format,
+                CreativeVersion.audience,
+                CreativeVersion.site,
+                CreativeVersion.destination_url,
                 StudySnapshot.id.label("snapshot_id"),
                 StudySnapshot.version.label("snapshot_version"),
             )
@@ -266,6 +272,9 @@ class StateLoader:
                 language=row.language,
                 channel=row.channel,
                 post_format=row.post_format,
+                audience=row.audience,
+                site=row.site,
+                destination_url=row.destination_url,
                 snapshot_id=row.snapshot_id,
                 snapshot_version=row.snapshot_version,
             )
@@ -429,12 +438,12 @@ def _version_state(
         placement=ManifestPlacement(
             channel=row.channel,
             post_format=row.post_format,
-            # The reviewer's choice, set by with_channel_account. audience, site and
-            # destination_url come from the row once NRC-2 (#32) adds them to versions.
+            # The reviewer's choice, set by with_channel_account. The rest is the version's
+            # brief (NRC-2, #32).
             channel_account_id=None,
-            audience=None,
-            site=None,
-            destination_url=None,
+            audience=row.audience,
+            site=row.site,
+            destination_url=row.destination_url,
         ),
         asset=None if image is None else image.asset,
         study=ManifestStudy(
