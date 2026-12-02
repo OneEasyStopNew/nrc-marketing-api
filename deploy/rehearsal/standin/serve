@@ -1,0 +1,6 @@
+#!/bin/sh
+# /livez, /readyz (missing in the never-ready variant) and /whoami on :8000; stops on SIGTERM.
+httpd -f -p 8000 -h /www &
+pid=$!
+trap 'kill "$pid"; exit 0' TERM INT
+wait "$pid"

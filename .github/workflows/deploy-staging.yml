@@ -2,16 +2,19 @@ name: Deploy staging
 
 # Manual for now: Actions > Deploy staging > Run workflow, from main. Runs the full CI first,
 # builds one image tagged with the commit, pushes it to ECR, rebuilds the database Secrets from
-# Secrets Manager and upgrades the Helm release. The release's pre-upgrade job syncs the DB login
-# roles and migrates before any new pod starts; --rollback-on-failure puts the previous pods back
-# if the rollout fails (the schema stays, so migrations must be backward compatible).
+# Secrets Manager and upgrades the Helm release (deploy/helm-deploy.sh). The release's
+# pre-upgrade job syncs the DB login roles and migrates before any new pod starts;
+# --rollback-on-failure puts the previous pods back if the rollout fails (the schema stays, so
+# migrations must be backward compatible).
 on:
   workflow_dispatch:
     inputs:
-      remove_old_manifests:
+      first_helm_cutover:
         description: >-
-          First Helm deploy only: delete the marketing-api / connector-worker objects that the
-          old plain manifests (nrc-platform-infra k8s/app) created, so Helm can create its own.
+          First Helm deploy only: hand the marketing-api / connector-worker objects of the old
+          plain manifests (nrc-platform-infra k8s/app) over to the Helm release. The migration
+          runs first and the old pods keep serving until the new ones are ready (docs/deploy.md).
+          Rehearses the cutover on kind first.
         type: boolean
         default: false
 
@@ -26,9 +29,17 @@ jobs:
   checks:
     uses: ./.github/workflows/ci.yml
 
+  # The first cutover runs only after the same script passed its failure rehearsal on kind.
+  rehearsal:
+    if: inputs.first_helm_cutover
+    uses: ./.github/workflows/cutover-rehearsal.yml
+
   deploy:
     name: Build, push and deploy
-    needs: checks
+    needs: [checks, rehearsal]
+    if: >-
+      always() && needs.checks.result == 'success'
+      && (needs.rehearsal.result == 'success' || needs.rehearsal.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The OIDC role trusts only this repository's "staging" environment, which also holds
@@ -46,7 +57,6 @@ jobs:
       RELEASE: nrc-marketing-api
       CHART: deploy/helm/nrc-marketing-api
       IMAGE_TAG: ${{ github.sha }}
-      TARGET_GROUP_ARN: arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-stg-api/cafb35b577afe242
     steps:
       - name: Only main deploys
         if: github.ref != 'refs/heads/main'
@@ -157,46 +167,20 @@ jobs:
           WORKER_DB_PASSWORD=$worker_pass
           EOF
 
-      # Helm can't adopt objects the old plain manifests created. They are only deleted when the
-      # run asks for it (first Helm deploy); otherwise the run stops and lists them.
-      - name: Objects from the old plain manifests
-        env:
-          REMOVE: ${{ inputs.remove_old_manifests }}
+      # What is in the way of the release, read-only. On the first Helm deploy these are the old
+      # plain manifests' objects; the next step hands them over only when the run asks for it.
+      - name: Plan
         run: |
-          set -euo pipefail
-          not_helm='(.metadata.labels["app.kubernetes.io/managed-by"] // "") != "Helm"'
-          old="$(
-            {
-              kubectl -n "$NAMESPACE" get deployment,service -o json \
-                | jq -r "[.items[] | select(.metadata.name == \"marketing-api\" or .metadata.name == \"connector-worker\") | select($not_helm)] | .[] | \"\(.kind | ascii_downcase)/\(.metadata.name)\""
-              kubectl -n "$NAMESPACE" get targetgroupbindings.elbv2.k8s.aws -o json \
-                | jq -r --arg arn "$TARGET_GROUP_ARN" ".items[] | select(.spec.targetGroupARN == \$arn) | select($not_helm) | \"targetgroupbinding.elbv2.k8s.aws/\(.metadata.name)\""
-            }
-          )"
-          others="$(kubectl -n "$NAMESPACE" get deployment -o json \
-            | jq -r ".items[] | select($not_helm) | select(.metadata.name != \"marketing-api\" and .metadata.name != \"connector-worker\") | .metadata.name")"
-          if [ -n "$others" ]; then
-            echo "::warning::Deployments not managed by Helm, left alone: $(echo $others)"
-          fi
-          if [ -z "$old" ]; then
-            echo "Nothing from the old manifests is in the way."
-            exit 0
-          fi
-          echo "Not managed by Helm:"; echo "$old"
-          if [ "$REMOVE" != "true" ]; then
-            echo "Run again with remove_old_manifests ticked to delete them (first Helm deploy)." >&2
-            exit 1
-          fi
-          echo "$old" | xargs kubectl -n "$NAMESPACE" delete --wait=true
+          deploy/helm-deploy.sh plan -f "$CHART/values-staging.yaml" \
+            --set image.repository="$REPOSITORY" --set image.tag="$IMAGE_TAG"
 
+      # deploy/helm-deploy.sh explains the first cutover; the rehearsal runs this same script.
       - name: Upgrade the release
+        env:
+          CUTOVER: ${{ inputs.first_helm_cutover && 'allow' || 'refuse' }}
         run: |
-          helm upgrade --install "$RELEASE" "$CHART" \
-            --namespace "$NAMESPACE" \
-            -f "$CHART/values-staging.yaml" \
-            --set image.repository="$REPOSITORY" \
-            --set image.tag="$IMAGE_TAG" \
-            --rollback-on-failure --wait --timeout 15m
+          deploy/helm-deploy.sh deploy -f "$CHART/values-staging.yaml" \
+            --set image.repository="$REPOSITORY" --set image.tag="$IMAGE_TAG"
 
       - name: Show what is running
         if: always()
