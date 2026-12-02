@@ -80,6 +80,7 @@ class Publication(Base):
             ["channel_accounts.tenant_id", "channel_accounts.id"],
         ),
         ForeignKeyConstraint(["tenant_id", "asset_id"], ["assets.tenant_id", "assets.id"]),
+        ForeignKeyConstraint(["tenant_id", "approval_id"], ["approvals.tenant_id", "approvals.id"]),
         CheckConstraint(
             "(publish_now AND scheduled_local_time IS NULL AND timezone IS NULL)"
             " OR (NOT publish_now AND scheduled_local_time IS NOT NULL AND timezone IS NOT NULL)",
@@ -118,8 +119,8 @@ class Publication(Base):
     tenant_id: Mapped[UUID]
     creative_id: Mapped[UUID]
     creative_version: Mapped[int]
-    # The NRC-12 approval this publishes (approvals.id). No foreign key yet: that table is not on
-    # this branch. The dispatch guard re-checks it and its manifest hash before every send.
+    # The NRC-12 approval this publishes. The dispatch guard re-checks it, its manifest hash and
+    # its placement before every send.
     approval_id: Mapped[UUID]
     approval_manifest_hash: Mapped[str] = mapped_column(String(64))
     channel_account_id: Mapped[UUID]
@@ -149,6 +150,9 @@ class Publication(Base):
     provider_media_id: Mapped[str | None] = mapped_column(String(PROVIDER_ID_MAX_CHARS))
     # Set only from the provider's confirmation of the published post.
     permalink_url: Mapped[str | None] = mapped_column(String(PERMALINK_MAX_CHARS))
+    # True when the last send went to the labelled simulator (PUBLISHING_MODE=simulator, the
+    # demo fallback): nothing was posted to Facebook.
+    simulated: Mapped[bool] = mapped_column(server_default=text("false"))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     unknown_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # X-Request-Id of the request that created it; the worker logs it with every step.
@@ -201,6 +205,8 @@ class PublicationAttempt(Base):
     provider_media_id: Mapped[str | None] = mapped_column(String(PROVIDER_ID_MAX_CHARS))
     # x-fb-trace-id of the last provider answer, for redacted traces and Meta support.
     provider_trace_id: Mapped[str | None] = mapped_column(String(PROVIDER_ID_MAX_CHARS))
+    # True when this attempt was sent to the labelled simulator, not to Facebook.
+    simulated: Mapped[bool] = mapped_column(server_default=text("false"))
     failure_code: Mapped[str | None] = mapped_column(String(64))
     failure_message: Mapped[str | None] = mapped_column(String(STATE_MESSAGE_MAX_CHARS))
     # submit, lookup or operator: what established the final outcome.
