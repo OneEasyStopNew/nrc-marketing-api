@@ -76,6 +76,9 @@ TRANSCRIPT_READERS: Final = frozenset(
     {"A-baseline", "B-rekognition", "C2-nova-pro", "C3-nova-lite"}
 )
 JUDGE_MODEL: Final = "mistral-large-3"
+# Pegasus 1.2 is Legacy in Bedrock (2K context, Prabhu 2 Dec); 1.5 has 256K. Its request fields are
+# assumed to match 1.2's until the first live call shows otherwise (no 1.5 page was found).
+PEGASUS_KEY: Final = "pegasus-1-5"
 # The backend's accepted video codecs (stand-in for the capability configuration the product
 # will read): a clip in another codec is refused before any paid call.
 SUPPORTED_VIDEO_CODECS: Final = frozenset({"h264"})
@@ -662,7 +665,7 @@ def run_b(ctx: Context, clip: ClipLabel) -> OptionRun:
 
 
 def run_pegasus(ctx: Context, clip: ClipLabel) -> OptionRun:
-    option, key = "C1-pegasus", "pegasus-1-2"
+    option, key = "C1-pegasus", PEGASUS_KEY
     entry = ctx.prices.models[key]
     index = ctx.prep.index(clip.id)
     prompt = f"{judge.SYSTEM_PROMPT}\n\n{judge.user_message(ctx.judge_context)}"
@@ -908,7 +911,7 @@ def expected_usd(
         elif name == "B-rekognition":
             total += minutes(clip) * (rates.segment + rates.text + rates.labels) + two_judges
         elif name == "C1-pegasus":
-            entry = prices.models["pegasus-1-2"]
+            entry = prices.models[PEGASUS_KEY]
             total += seconds(clip) * entry.video_usd_per_second + (
                 Decimal(OUTPUT_TOKENS_EXPECTED) * entry.output / _TOKENS_PER_PRICE_UNIT
             )
@@ -1014,6 +1017,7 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=3)
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--dry-run", action="store_true", help="estimate the cost; no AWS calls")
+    parser.add_argument("--upload-only", action="store_true", help="upload the clips and stop")
     parser.add_argument("--out-md", type=Path, default=None)
     parser.add_argument("--out-json", type=Path, default=None, help="every run, for later scoring")
     parser.add_argument("--raw-dir", type=Path, default=None)
@@ -1071,10 +1075,13 @@ def main() -> None:
         raw_dir=args.raw_dir,
         transcript_engine=args.transcript_engine,
     )
-    if needs_s3:
+    if needs_s3 or args.upload_only:
         for clip in clips:
             path = args.clips_dir / clip.file
             aws.ensure_uploaded(clients["s3"], bucket, context.s3_key(clip), path)
+        print(f"clips are in s3://{bucket}/{prefix}")
+    if args.upload_only:
+        return
     transcript_runs = run_transcripts(context, engines, clips, args.workers)
     option_runs = run_options(context, options, clips, args.workers)
     report = render_report(labels, prices, option_runs, transcript_runs, spend)

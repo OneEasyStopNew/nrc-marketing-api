@@ -435,7 +435,7 @@ def test_pegasus_is_priced_by_video_seconds_and_estimated_output(tmp_path: Path)
     client = Pegasus()
     ctx.clients["bedrock-runtime"] = client
     run = ev.run_pegasus(ctx, clip)
-    entry = PRICES.models["pegasus-1-2"]
+    entry = PRICES.models[ev.PEGASUS_KEY]
     assert run.error is None
     assert run.rules["REC-01"].result == PASS
     assert run.cost_usd > ev.seconds(clip) * entry.video_usd_per_second
