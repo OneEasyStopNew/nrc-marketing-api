@@ -30,13 +30,17 @@ class BlockReason(StrEnum):
     """Why a publication is BLOCKED (state_code). The UI branches on these values; NRC-31's
     DispatchBlock values (ROLE_NOT_ALLOWED, ACCOUNT_NOT_IN_SET, ...) appear here too."""
 
-    # Fail closed: no approval guard is wired yet (NRC-12).
+    # Fail closed: the build has no approval guard (NRC-12; wired since NRC-49).
     APPROVAL_GUARD_UNAVAILABLE = "APPROVAL_GUARD_UNAVAILABLE"
     APPROVAL_NOT_FOUND = "APPROVAL_NOT_FOUND"
     # The guard's own refusal code (stale approval); details.stale_reasons says why.
     APPROVAL_NOT_FRESH = "APPROVAL_NOT_FRESH"
     # The approval covers another version, manifest or asset than this publication.
     APPROVAL_MISMATCH = "APPROVAL_MISMATCH"
+    # The guard's placement refusals: the approval or the publication names no channel account,
+    # or the approval covers another account or destination (details.fields).
+    APPROVAL_PLACEMENT_MISSING = "APPROVAL_PLACEMENT_MISSING"
+    APPROVAL_PLACEMENT_MISMATCH = "APPROVAL_PLACEMENT_MISMATCH"
     CREATIVE_EDITED = "CREATIVE_EDITED"
     STUDY_CLOSED = "STUDY_CLOSED"
     # The brief has no PASS against the active policy version (new rules, or never validated).
@@ -65,6 +69,10 @@ MESSAGES: Final = {
     BlockReason.APPROVAL_NOT_FRESH: "The approval no longer covers the creative as it is now. "
     "Get a new approval.",
     BlockReason.APPROVAL_MISMATCH: "The approval is for another version, manifest or asset.",
+    BlockReason.APPROVAL_PLACEMENT_MISSING: "The approval does not name the account this post "
+    "goes to. Get an approval for this account.",
+    BlockReason.APPROVAL_PLACEMENT_MISMATCH: "The approval covers a different account or "
+    "destination. Get an approval for this account.",
     BlockReason.CREATIVE_EDITED: "The creative was edited after this version was approved.",
     BlockReason.STUDY_CLOSED: "The study is closed to recruitment.",
     BlockReason.VALIDATION_NOT_CURRENT: "The brief has not passed validation against the active "

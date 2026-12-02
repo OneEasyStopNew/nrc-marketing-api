@@ -7,7 +7,9 @@ event becomes due at dispatch_at, and schedule_version tells the worker which ev
 """
 
 import logging
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
 from typing import Final
 from uuid import UUID, uuid4
 
@@ -39,7 +41,7 @@ from app.models import (
     TenantPublishingPause,
 )
 from app.models.channel_accounts import AccountChannel
-from app.models.enums import ExecutionState
+from app.models.enums import Channel, ExecutionState
 from app.models.publications import (
     PUBLICATION_JOB_KIND,
     RESOLUTION_NOTE_MAX_CHARS,
@@ -59,9 +61,11 @@ from app.schemas.publications import (
 )
 from app.schemas.social_access import DispatchAuthorization
 from app.services import account_access, creatives, dispatch_gate, idempotency, jobs, scheduling
+from app.services.approval_placement import DispatchPlacement
 from app.services.paging import newest_first_page
 from app.services.publication_approval import ApprovalGuard
 from app.services.publication_checks import (
+    MESSAGES,
     BlockReason,
     ContentTarget,
     PublicationBlockedError,
@@ -100,8 +104,13 @@ RESIDUAL_RISK: Final = (
     "yet); remove it on the Facebook Page if needed."
 )
 OUTCOME_CONFIRMED_NOT_PUBLISHED: Final = "OUTCOME_CONFIRMED_NOT_PUBLISHED"
-APPROVAL_NOT_FRESH_MESSAGE: Final = (
-    "The approval no longer covers the creative as it is now. Get a new approval."
+# The guard's refusal codes and the message a publication shows for each.
+_GUARD_REFUSALS: Final[Mapping[str, BlockReason]] = MappingProxyType(
+    {
+        BlockReason.APPROVAL_NOT_FRESH.value: BlockReason.APPROVAL_NOT_FRESH,
+        BlockReason.APPROVAL_PLACEMENT_MISSING.value: BlockReason.APPROVAL_PLACEMENT_MISSING,
+        BlockReason.APPROVAL_PLACEMENT_MISMATCH.value: BlockReason.APPROVAL_PLACEMENT_MISMATCH,
+    }
 )
 
 
@@ -155,40 +164,63 @@ def _not_allowed(error: PublicationBlockedError) -> PublicationNotAllowedError:
     )
 
 
+def publication_placement(channel: AccountChannel, account_id: UUID) -> DispatchPlacement:
+    """Where a publication posts, in the terms of NRC-12's approval placement.
+
+    NRC-14 posts the caption (and media) only, never a link, so the destination stays null like
+    the approved one; audience and site are null until NRC-2 (#32) adds them to versions.
+
+    Raises:
+        PublicationBlockedError: CHANNEL_NOT_SUPPORTED, for a channel approvals do not cover.
+    """
+    try:
+        approved_channel = Channel(channel.value)
+    except ValueError:
+        raise blocked(BlockReason.CHANNEL_NOT_SUPPORTED, channel=channel.value) from None
+    return DispatchPlacement(channel=approved_channel, channel_account_id=account_id)
+
+
 async def check_approval(
     db: AsyncSession,
     guard: ApprovalGuard,
     tenant_id: UUID,
     publication: Publication | PublicationCreate,
+    placement: DispatchPlacement,
     now: datetime,
 ) -> None:
-    """Run NRC-12's guard and compare what it cleared with what will be published.
+    """Run NRC-12's guard for this placement and compare what it cleared with what will be
+    published.
 
-    Call it before any write in the transaction: on refusal the guard commits its own evidence.
+    Call it before any write in the transaction: on a stale approval the guard commits its own
+    evidence.
 
     Raises:
-        PublicationBlockedError: APPROVAL_NOT_FOUND, APPROVAL_NOT_FRESH (the guard's code and
-            details) or APPROVAL_MISMATCH.
+        PublicationBlockedError: APPROVAL_NOT_FOUND, APPROVAL_NOT_FRESH (with the guard's
+            stale_reasons), APPROVAL_PLACEMENT_MISSING / APPROVAL_PLACEMENT_MISMATCH (with the
+            guard's fields) or APPROVAL_MISMATCH.
     """
     try:
-        clearance = await guard(db, tenant_id, publication.approval_id, now=now)
+        clearance = await guard(
+            db, tenant_id, publication.approval_id, placement=placement, now=now
+        )
     except NotFoundError:
         raise blocked(BlockReason.APPROVAL_NOT_FOUND) from None
     except ConflictError as error:
+        reason = _GUARD_REFUSALS.get(error.code, BlockReason.APPROVAL_NOT_FRESH)
         raise PublicationBlockedError(
-            error.code, APPROVAL_NOT_FRESH_MESSAGE, dict(error.details or {})
+            error.code, MESSAGES[reason], dict(error.details or {})
         ) from None
     cleared = (
         clearance.creative_id,
         clearance.creative_version,
         clearance.manifest_sha256,
-        clearance.asset_id,
+        tuple(clearance.asset_ids),
     )
     wanted = (
         publication.creative_id,
         publication.creative_version,
         publication.approval_manifest_hash,
-        publication.asset_id,
+        () if publication.asset_id is None else (publication.asset_id,),
     )
     if cleared != wanted:
         raise blocked(BlockReason.APPROVAL_MISMATCH)
@@ -286,18 +318,20 @@ async def create_publication(
     if replayed is not None:
         return await get_publication(db, ctx, replayed), True
 
+    # Reads only before the guard: on a stale approval it commits its own evidence.
+    account = await _visible_account(db, ctx, data.channel_account_id)
+    if account.channel is not AccountChannel.FACEBOOK:
+        raise _not_allowed(blocked(BlockReason.CHANNEL_NOT_SUPPORTED, channel=account.channel))
     blocked_by: PublicationBlockedError | None = None
     if guard is None:
         blocked_by = blocked(BlockReason.APPROVAL_GUARD_UNAVAILABLE)
     else:
         try:
-            await check_approval(db, guard, ctx.tenant_id, data, now)
+            placement = publication_placement(account.channel, account.id)
+            await check_approval(db, guard, ctx.tenant_id, data, placement, now)
         except PublicationBlockedError as error:
             raise _not_allowed(error) from None
     creative = await creatives.get_creative(db, ctx, data.creative_id)
-    account = await _visible_account(db, ctx, data.channel_account_id)
-    if account.channel is not AccountChannel.FACEBOOK:
-        raise _not_allowed(blocked(BlockReason.CHANNEL_NOT_SUPPORTED, channel=account.channel))
     dispatch_at = resolve_dispatch_at(data, settings, now)
     content_type = ContentType(data.content_type.value)
     target = ContentTarget(
@@ -770,8 +804,10 @@ async def retry(
     if guard is None:
         raise _not_allowed(blocked(BlockReason.APPROVAL_GUARD_UNAVAILABLE))
     try:
-        # First in the transaction: on refusal the guard commits its own evidence.
-        await check_approval(db, guard, ctx.tenant_id, found, now)
+        # The guard is the first write in the transaction: on a stale approval it commits its
+        # own evidence.
+        placement = publication_placement(found.channel, found.channel_account_id)
+        await check_approval(db, guard, ctx.tenant_id, found, placement, now)
     except PublicationBlockedError as error:
         raise _not_allowed(error) from None
     publication = await _find(db, ctx, publication_id, lock=True)

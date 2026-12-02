@@ -83,6 +83,7 @@ from app.services.publications import (
     WAITING,
     check_approval,
     dispatch_event,
+    publication_placement,
     tenant_paused,
 )
 from app.services.storage import ObjectStorage, StorageError
@@ -371,7 +372,11 @@ class PublicationDispatchHandler:
             return None
         try:
             # First call of this transaction: it may commit its own evidence when it refuses.
-            await check_approval(db, self._p.guard, publication.tenant_id, publication, step.now)
+            # The placement is the publication's own account; the approval must cover it.
+            placement = publication_placement(publication.channel, publication.channel_account_id)
+            await check_approval(
+                db, self._p.guard, publication.tenant_id, publication, placement, step.now
+            )
         except PublicationBlockedError as error:
             await self._finish(db, publication, attempt, PublicationState.BLOCKED, error, step)
             return None
