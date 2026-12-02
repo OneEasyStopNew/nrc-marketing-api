@@ -143,42 +143,85 @@ jobs:
         with:
           version: v4.3.2
 
+      # Every check says what it ran and what it got: a bare `test` or a render sent to /dev/null
+      # fails the step with exit 1 and nothing else in the log.
       - name: Lint and render with the staging values
         run: |
+          set -Eeuo pipefail
+          trap 'echo "::error::Command failed: $BASH_COMMAND"' ERR
           chart=deploy/helm/nrc-marketing-api
+          # refuses <error text> <helm template args...>: the render must fail with that error.
+          refuses() {
+            local want="$1" out
+            shift
+            if out="$(helm template x "$chart" "$@" 2>&1)"; then
+              echo "::error::Rendered, but should have failed with '$want': helm template x $chart $*"
+              exit 1
+            fi
+            if ! grep -qF -- "$want" <<<"$out"; then
+              echo "::error::Failed for another reason than '$want': helm template x $chart $*"
+              echo "$out"
+              exit 1
+            fi
+            echo "Refused as expected: $want"
+          }
           helm lint "$chart" -f "$chart/values-staging.yaml" --set image.tag=ci --strict
           helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" \
             --set image.tag=ci > "$RUNNER_TEMP/staging.yaml"
           # The render must fail without an image tag, so a deploy can't ship ":latest".
-          if helm template x "$chart" -f "$chart/values-staging.yaml" >/dev/null 2>&1; then
-            echo "chart rendered without image.tag" >&2
-            exit 1
-          fi
+          refuses "image.tag is required" -f "$chart/values-staging.yaml"
 
       # The parts staging keeps off (KEDA, network policies, the API HPA) must render too.
       # yq (mikefarah v4) is preinstalled on GitHub's Ubuntu runners.
       - name: Render the optional parts and check their guards
         run: |
+          set -Eeuo pipefail
+          trap 'echo "::error::Command failed: $BASH_COMMAND"' ERR
           chart=deploy/helm/nrc-marketing-api
           on="$RUNNER_TEMP/all-on.yaml"
+          refuses() {
+            local want="$1" out
+            shift
+            if out="$(helm template x "$chart" "$@" 2>&1)"; then
+              echo "::error::Rendered, but should have failed with '$want': helm template x $chart $*"
+              exit 1
+            fi
+            if ! grep -qF -- "$want" <<<"$out"; then
+              echo "::error::Failed for another reason than '$want': helm template x $chart $*"
+              echo "$out"
+              exit 1
+            fi
+            echo "Refused as expected: $want"
+          }
+          # expect <what> <yq expression>, then the expected output (yq ea: all documents as one
+          # stream, so a result never carries "---" document separators).
+          expect() {
+            local got
+            got="$(yq ea "$2" "$on")"
+            if [ "$got" != "$3" ]; then
+              echo "::error::$1: expected [$3], got [$got] from yq ea '$2'"
+              exit 1
+            fi
+            echo "OK: $1"
+          }
           helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" \
             --set image.tag=ci --set api.hpa.enabled=true --set worker.keda.enabled=true \
             --set networkPolicy.enabled=true \
             --set 'networkPolicy.apiIngressCIDRs={10.0.0.0/24}' \
             --set 'networkPolicy.postgres.cidrs={10.0.0.0/16}' > "$on"
           # KEDA owns the worker's replicas: the only HPA in the chart targets the API.
-          test "$(yq 'select(.kind == "HorizontalPodAutoscaler") | .spec.scaleTargetRef.name' "$on")" = marketing-api
-          test "$(yq 'select(.kind == "ScaledObject") | .spec.scaleTargetRef.name' "$on")" = connector-worker
-          test "$(yq 'select(.kind == "Deployment" and .metadata.name == "connector-worker") | .spec | has("replicas")' "$on")" = false
-          test "$(yq 'select(.kind == "NetworkPolicy") | .metadata.name' "$on" | wc -l)" -eq 4
+          expect "the only HPA targets the API" \
+            '[select(.kind == "HorizontalPodAutoscaler") | .spec.scaleTargetRef.name] | join(",")' marketing-api
+          expect "KEDA scales the worker" \
+            '[select(.kind == "ScaledObject") | .spec.scaleTargetRef.name] | join(",")' connector-worker
+          expect "the worker Deployment leaves replicas to KEDA" \
+            '[select(.kind == "Deployment" and .metadata.name == "connector-worker") | .spec | has("replicas")] | join(",")' false
+          expect "one network policy per workload plus the default deny" \
+            '[select(.kind == "NetworkPolicy") | .metadata.name] | sort | join(",")' \
+            connector-worker,marketing-api,nrc-marketing-api-default-deny,nrc-marketing-api-migrations
           # Network policies need their CIDRs; KEDA can't go past its replica ceiling.
-          if helm template x "$chart" -f "$chart/values-staging.yaml" --set image.tag=ci \
-              --set networkPolicy.enabled=true >/dev/null 2>&1; then
-            echo "network policies rendered without CIDRs" >&2
-            exit 1
-          fi
-          if helm template x "$chart" -f "$chart/values-staging.yaml" --set image.tag=ci \
-              --set worker.keda.enabled=true --set worker.keda.maxReplicas=50 >/dev/null 2>&1; then
-            echo "KEDA rendered above the replica ceiling" >&2
-            exit 1
-          fi
+          refuses "networkPolicy.apiIngressCIDRs is required" \
+            -f "$chart/values-staging.yaml" --set image.tag=ci --set networkPolicy.enabled=true
+          refuses "is above worker.keda.replicaCeiling" \
+            -f "$chart/values-staging.yaml" --set image.tag=ci \
+            --set worker.keda.enabled=true --set worker.keda.maxReplicas=50
