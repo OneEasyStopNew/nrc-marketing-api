@@ -23,7 +23,7 @@ from app.core.config import get_settings
 from app.models import Job, ValidationRun
 from app.models.enums import Channel, ExecutionState, Gate, Outcome
 from app.schemas.validations import GateResult
-from app.services import image_validation_jobs, rules, validations
+from app.services import image_validation_jobs, media, rules, validations
 from app.services.image_validation_jobs import _with_media_hold
 from app.services.providers.base import (
     ProviderConfigError,
@@ -1302,13 +1302,14 @@ async def test_hashing_and_decoding_the_image_run_off_the_event_loop(
     rig = _rig()
     queued = await _queued(client, auth, world, connection, rig)
     threads: list[int] = []
-    real = image_validation_jobs.inspect_header
+    real = media.inspect_header
 
     def recording(content: bytes) -> Any:
         threads.append(threading.get_ident())
         return real(content)
 
-    monkeypatch.setattr(image_validation_jobs, "inspect_header", recording)
+    # The job module imported the name, so the lookup it uses is the one to replace.
+    monkeypatch.setattr("app.services.image_validation_jobs.inspect_header", recording)
 
     await _work(sessions, rig)
     done = await _read(client, auth, world, queued.run_id)

@@ -2,6 +2,7 @@
 # verification, the tally, and the spend cap, with fake Bedrock and Textract clients.
 
 import json
+import os
 import threading
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -423,7 +424,8 @@ def test_a_failed_save_leaves_the_ledger_file_whole(
     def crash(source: Path, target: Path) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr(ev.os, "replace", crash)
+    # scripts.eval_image calls os.replace on the shared os module, so patching it there is enough.
+    monkeypatch.setattr(os, "replace", crash)
     with pytest.raises(OSError, match="disk full"):
         spend.add(Decimal("0.50"))
 
