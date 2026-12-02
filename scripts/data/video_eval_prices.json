@@ -1,0 +1,16 @@
+{
+  "_note": "On-demand, us-east-1, regional-rate prices in USD (token prices per 1M tokens) for the NRC-9 video evaluation's cost estimate and spend cap only (scripts.eval_video). Read from the AWS price list files on 2 Dec 2026. Rekognition: the price list has one archived-video rate of $0.10 per minute, used here for text detection and for label detection, and $0.05 per minute each for SHOT and TECHNICAL_CUE segment detection. Transcribe: row USE1-TranscribeAudio, $0.0001 per second; the 15 second minimum per request is an assumption. Pegasus is billed per input video second and per output token. The model ids below are NOT verified until the step 1c access check (aws bedrock list-foundation-models); a wrong id shows up as an error code in the report. Re-check every price before relying on it for a budget.",
+  "source": "https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/{AmazonRekognition,transcribe,AmazonBedrock,AmazonBedrockFoundationModels,AmazonTextract}/current/us-east-1/index.json",
+  "published": "2026-12-02",
+  "textract_usd_per_page": "0.0015",
+  "rekognition_usd_per_minute": {"segment": "0.10", "text": "0.10", "labels": "0.10"},
+  "transcribe": {"usd_per_second": "0.0001", "min_billed_seconds": 15},
+  "models": {
+    "mistral-large-3": {"model_id": "mistral.mistral-large-3-675b-instruct", "input": "0.50", "output": "1.50", "video_usd_per_second": "0"},
+    "nova-2-pro": {"model_id": "us.amazon.nova-2-pro-v1:0", "input": "1.375", "output": "11.00", "video_usd_per_second": "0"},
+    "nova-2-lite": {"model_id": "us.amazon.nova-2-lite-v1:0", "input": "0.33", "output": "2.75", "video_usd_per_second": "0"},
+    "pegasus-1-2": {"model_id": "us.twelvelabs.pegasus-1-2-v1:0", "input": "0", "output": "7.50", "video_usd_per_second": "0.00049"},
+    "voxtral-small": {"model_id": "mistral.voxtral-small-24b-2507", "input": "0.10", "output": "0.30", "video_usd_per_second": "0"},
+    "voxtral-mini": {"model_id": "mistral.voxtral-mini-3b-2507", "input": "0.04", "output": "0.04", "video_usd_per_second": "0"}
+  }
+}
