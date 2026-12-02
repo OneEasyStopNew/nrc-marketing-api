@@ -24,7 +24,9 @@ What one run does, bounded by UPLOAD_CLEANUP_BATCH_SIZE and UPLOAD_CLEANUP_MAX_P
    (storage_keys_referenced()), or, for a key whose READY upload or asset pins one version, any
    other version. References are checked again right before each delete. Each folder's
    position is saved after every page (storage_cleanup_cursors), so the next run continues where
-   this one ran out of pages and starts over only after a full pass.
+   this one ran out of pages and starts over only after a full pass. A version storage
+   refuses is logged by key and version id, counted in failed=, and its page is not left
+   behind: the saved position goes back to the start of the first such page.
 
 dry_run deletes and changes nothing but its own scan position (kept apart from delete mode's):
 it logs what it would delete and a summary. In delete mode every version is first committed as
@@ -259,8 +261,8 @@ async def _clean_upload(run: _Run, upload_id: UUID, tenant_id: UUID) -> None:
     if run.report.dry_run:
         _would_delete(run, reason, versions, upload=upload)
         return
-    deleted = await _delete(run, reason, versions, tenant_id=tenant_id, upload_id=upload_id)
-    if not deleted:
+    refused = await _delete(run, reason, versions, tenant_id=tenant_id, upload_id=upload_id)
+    if refused:
         raise StorageError
     await _finish_if_gone(run, upload)
 
@@ -380,6 +382,9 @@ async def _clean_strays(run: _Run, prefix: str) -> None:
     oldest_allowed = run.now - timedelta(seconds=run.settings.stray_object_min_age_seconds)
     key_marker, version_marker = await _load_cursor(run, prefix)
     resumed = key_marker is not None
+    # Where the first page that kept a refused version began: the saved position goes back
+    # there, so the next run lists that page again and retries it.
+    retry_from: tuple[str | None, str | None] | None = None
     for page_number in range(run.settings.upload_cleanup_max_pages):
         try:
             page = await run.storage.list_versions(
@@ -394,11 +399,11 @@ async def _clean_strays(run: _Run, prefix: str) -> None:
                 await _save_cursor(run, prefix, None, None)
             raise
         old = [v for v in page.versions if v.last_modified <= oldest_allowed]
-        if old:
-            await _clean_stray_versions(run, old)
+        if old and not await _clean_stray_versions(run, old) and retry_from is None:
+            retry_from = (key_marker, version_marker)
         key_marker, version_marker = page.next_key_marker, page.next_version_marker
         # Saved after every page, so a run that dies mid-scan still moves the next one on.
-        await _save_cursor(run, prefix, key_marker, version_marker)
+        await _save_cursor(run, prefix, *(retry_from or (key_marker, version_marker)))
         if key_marker is None:
             return
     run.report.stray_scan_truncated = True
@@ -479,26 +484,33 @@ def _strays(
     return found
 
 
-async def _clean_stray_versions(run: _Run, versions: Sequence[ObjectVersion]) -> None:
+async def _clean_stray_versions(run: _Run, versions: Sequence[ObjectVersion]) -> bool:
+    """Delete the strays among these versions. False when storage refused any of them."""
     keys = {v.key for v in versions}
     planned = _strays(versions, await _referenced(run, keys))
     if not planned:
-        return
+        return True
     if run.report.dry_run:
         for reason, version in planned:
             _would_delete(run, reason, [version])
-        return
+        return True
     # Checked again right before deleting: an upload or asset may have claimed a key meanwhile.
     confirmed = _strays([v for _, v in planned], await _referenced(run, keys))
     batch = run.settings.upload_cleanup_batch_size
+    clean = True
     for reason in (CleanupReason.STRAY_OBJECT, CleanupReason.STRAY_VERSION):
         group = [v for r, v in confirmed if r is reason]
         for start in range(0, len(group), batch):
+            chunk = group[start : start + batch]
             try:
-                await _delete(run, reason, group[start : start + batch])
+                refused = await _delete(run, reason, chunk)
             except StorageError:
-                run.report.failed += 1
+                # The whole call failed: nothing in it was deleted.
+                refused = len(chunk)
                 logger.warning("stray delete failed, retrying next run reason=%s", reason.value)
+            run.report.failed += refused
+            clean = clean and not refused
+    return clean
 
 
 # ---- Deleting, auditing and reporting
@@ -511,8 +523,11 @@ async def _delete(
     *,
     tenant_id: UUID | None = None,
     upload_id: UUID | None = None,
-) -> bool:
-    """Delete these versions by id, each under a committed intent. True when none failed.
+) -> int:
+    """Delete these versions by id, each under a committed intent.
+
+    Returns how many versions storage refused; each is logged by key and version id and stays
+    retryable (its intent is settled NOT_DELETED).
 
     Storage and the database can't commit together, so the intents are committed before
     storage is called and settled (with their audit rows) after. If the process dies in
@@ -521,7 +536,7 @@ async def _delete(
     Raises:
         StorageError: storage could not be reached; this batch's intents stay open.
     """
-    failed = False
+    refused = 0
     batch = run.settings.upload_cleanup_batch_size
     for start in range(0, len(versions), batch):
         chunk = versions[start : start + batch]
@@ -541,9 +556,20 @@ async def _delete(
         ]
         await _record_intents(run, intents)
         result = await run.storage.delete_versions(chunk)
-        failed = failed or bool(result.failed)
+        refused += len(result.failed)
+        for version in result.failed:
+            logger.warning(
+                "object version not deleted, retrying next run reason=%s key=%s version=%s "
+                "upload=%s tenant=%s run=%s",
+                reason.value,
+                version.key,
+                version.version_id,
+                upload_id,
+                tenant_id,
+                run.report.run_id,
+            )
         await _settle(run, intents, gone={(v.key, v.version_id) for v in result.deleted})
-    return not failed
+    return refused
 
 
 async def _record_intents(run: _Run, intents: Sequence[_Intent]) -> None:

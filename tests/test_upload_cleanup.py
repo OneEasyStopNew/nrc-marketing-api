@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.config import Settings
 from app.models.enums import CleanupReason, UploadState
-from app.services.storage import ObjectStorage, StorageError
+from app.services.storage import DeletedVersions, ObjectStorage, StorageError
 from app.workers import cleanup
 from app.workers.cleanup import CleanupConfigError
 from tests.conftest import (
@@ -568,6 +568,117 @@ async def test_an_expired_upload_reads_like_the_contract_example(
     assert (body["status"], body["reason"]) == (expected["status"], expected["reason"])
     assert reissued.status_code == 409
     assert reissued.json()["code"] == "UPLOAD_NOT_PENDING"
+
+
+def _refuse_key(monkeypatch: pytest.MonkeyPatch, refused_key: str) -> None:
+    # Storage deletes everything in a call except this key, which it reports as not deleted.
+    real_delete = ObjectStorage.delete_versions
+
+    async def refuses_one(self: ObjectStorage, versions: Any) -> DeletedVersions:
+        done = await real_delete(self, [v for v in versions if v.key != refused_key])
+        return DeletedVersions(
+            deleted=done.deleted, failed=tuple(v for v in versions if v.key == refused_key)
+        )
+
+    monkeypatch.setattr(ObjectStorage, "delete_versions", refuses_one)
+
+
+async def _intent_outcomes(connection: AsyncConnection, key: str) -> list[str | None]:
+    rows = await _owner(
+        connection,
+        None,
+        "SELECT outcome FROM storage_cleanup_intents WHERE s3_key = :k ORDER BY created_at",
+        {"k": key},
+    )
+    return [row.outcome for row in rows]
+
+
+async def test_a_refused_stray_version_is_reported_and_retried_without_a_second_audit(
+    connection: AsyncConnection,
+    bucket: str,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    deleted_key = f"uploads/2026/12/{uuid4()}.png"
+    refused_key = f"uploads/2026/12/{uuid4()}.png"
+    deleted_version = put_version(bucket, deleted_key)
+    refused_version = put_version(bucket, refused_key)
+    later = datetime.now(UTC) + 8 * DAY
+
+    with monkeypatch.context() as patch, caplog.at_level(logging.WARNING, "app.workers.cleanup"):
+        _refuse_key(patch, refused_key)
+        mixed = await _run(sessions, storage, settings, now=later)
+
+    assert mixed.failed == 1
+    assert mixed.deleted_versions[CleanupReason.STRAY_OBJECT] == 1
+    assert object_versions(bucket, deleted_key) == []
+    assert object_versions(bucket, refused_key) == [refused_version]
+    assert await _audit(connection, deleted_key) == [
+        (CleanupReason.STRAY_OBJECT.value, deleted_version, False)
+    ]
+    assert await _audit(connection, refused_key) == []
+    assert await _intent_outcomes(connection, deleted_key) == ["DELETED"]
+    assert await _intent_outcomes(connection, refused_key) == ["NOT_DELETED"]
+    # Visible: the log names the refused version, and only that one.
+    refusals = [r.getMessage() for r in caplog.records if "not deleted" in r.getMessage()]
+    assert any(refused_key in m and refused_version in m for m in refusals)
+    assert not any(deleted_key in m for m in refusals)
+
+    again = await _run(sessions, storage, settings, now=later)
+
+    assert again.failed == 0
+    assert object_versions(bucket, refused_key) == []
+    assert await _intent_outcomes(connection, refused_key) == ["NOT_DELETED", "DELETED"]
+    assert await _audit(connection, refused_key) == [
+        (CleanupReason.STRAY_OBJECT.value, refused_version, False)
+    ]
+    # Exactly one audit row for the version that did go, however many runs follow.
+    assert await _audit(connection, deleted_key) == [
+        (CleanupReason.STRAY_OBJECT.value, deleted_version, False)
+    ]
+
+
+async def test_the_scan_does_not_move_past_a_page_with_a_refused_version(
+    connection: AsyncConnection,
+    bucket: str,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # One version per page and one page per run.
+    monkeypatch.setattr(cleanup, "STRAY_PAGE_SIZE", 1)
+    one_page = settings.model_copy(update={"upload_cleanup_max_pages": 1})
+    refused_key = f"uploads/2026/12/00000000-{uuid4()}.png"
+    later_key = f"uploads/2026/12/ffffffff-{uuid4()}.png"
+    refused_version = put_version(bucket, refused_key)
+    later_version = put_version(bucket, later_key)
+    later = datetime.now(UTC) + 8 * DAY
+
+    with monkeypatch.context() as patch:
+        _refuse_key(patch, refused_key)
+        refused = await _run(sessions, storage, one_page, now=later)
+
+    # The position stays at the start of that page, so the next run lists it again.
+    assert refused.failed == 1
+    assert await _cursor(connection, bucket) is None
+    assert object_versions(bucket, refused_key) == [refused_version]
+    assert object_versions(bucket, later_key) == [later_version]
+
+    await _run(sessions, storage, one_page, now=later)
+
+    assert object_versions(bucket, refused_key) == []
+    assert await _cursor(connection, bucket) == refused_key
+    assert await _audit(connection, refused_key) == [
+        (CleanupReason.STRAY_OBJECT.value, refused_version, False)
+    ]
+
+    await _run(sessions, storage, one_page, now=later)
+
+    assert object_versions(bucket, later_key) == []
 
 
 async def _cursor(connection: AsyncConnection, bucket: str) -> str | None:
