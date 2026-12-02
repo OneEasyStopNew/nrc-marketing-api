@@ -15,6 +15,14 @@ from app.schemas.policies import GenerationEligibility, PolicyBundleRead
 from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
 from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.uploads import UploadLimits, UploadPage, UploadRead
+from app.schemas.validation_only import (
+    ClientCreativeRead,
+    ClientCreativeVersionRead,
+    CorrectionAccepted,
+    CorrectionProposalPage,
+    RegenerationEstimate,
+    ValidationReportRead,
+)
 from scripts.export_openapi import CONTRACT_PATH, render
 
 EXAMPLE_FILES = sorted(
@@ -24,7 +32,11 @@ SCHEMAS: dict[str, type[BaseModel]] = {
     model.__name__: model
     for model in (
         AssetRead,
+        ClientCreativeRead,
+        ClientCreativeVersionRead,
         ContextRead,
+        CorrectionAccepted,
+        CorrectionProposalPage,
         CreativeRead,
         CreativeVersionPage,
         ErrorBody,
@@ -35,10 +47,12 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         MeRead,
         PolicyBundleRead,
         PolicyBundleRulesRead,
+        RegenerationEstimate,
         UploadLimits,
         UploadPage,
         UploadRead,
         ValidationContextRead,
+        ValidationReportRead,
     )
 }
 
