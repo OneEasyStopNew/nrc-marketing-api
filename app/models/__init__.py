@@ -18,11 +18,23 @@ from app.models.policy_graph import (
 from app.models.studies import Study, StudySnapshot
 from app.models.tenancy import Membership, MembershipStudy, Tenant
 from app.models.uploads import MediaUpload
+from app.models.validation_only import (
+    ClientCreative,
+    ClientCreativeMedia,
+    ClientCreativeVersion,
+    CorrectionProposal,
+    UsageEvent,
+    ValidationReport,
+)
 from app.models.validations import ValidationRun
 
 __all__ = [
     "Asset",
+    "ClientCreative",
+    "ClientCreativeMedia",
+    "ClientCreativeVersion",
     "ContextManifestRecord",
+    "CorrectionProposal",
     "Creative",
     "CreativeVersion",
     "CreditReservation",
@@ -45,5 +57,7 @@ __all__ = [
     "Study",
     "StudySnapshot",
     "Tenant",
+    "UsageEvent",
+    "ValidationReport",
     "ValidationRun",
 ]
