@@ -641,44 +641,71 @@ async def test_a_refused_stray_version_is_reported_and_retried_without_a_second_
     ]
 
 
-async def test_the_scan_does_not_move_past_a_page_with_a_refused_version(
+async def test_a_lasting_refusal_does_not_hold_the_scan_and_is_retried_on_the_next_pass(
     connection: AsyncConnection,
     bucket: str,
     sessions: Sessions,
     storage: ObjectStorage,
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # One version per page and one page per run.
+    # One version per page and one page per run; three pages: the refused key, a middle one and a
+    # later one.
     monkeypatch.setattr(cleanup, "STRAY_PAGE_SIZE", 1)
     one_page = settings.model_copy(update={"upload_cleanup_max_pages": 1})
     refused_key = f"uploads/2026/12/00000000-{uuid4()}.png"
+    middle_key = f"uploads/2026/12/80000000-{uuid4()}.png"
     later_key = f"uploads/2026/12/ffffffff-{uuid4()}.png"
     refused_version = put_version(bucket, refused_key)
+    middle_version = put_version(bucket, middle_key)
     later_version = put_version(bucket, later_key)
     later = datetime.now(UTC) + 8 * DAY
 
-    with monkeypatch.context() as patch:
+    with monkeypatch.context() as patch, caplog.at_level(logging.WARNING, "app.workers.cleanup"):
         _refuse_key(patch, refused_key)
-        refused = await _run(sessions, storage, one_page, now=later)
+        first = await _run(sessions, storage, one_page, now=later)
+        # The refusal is reported, and the position moved past its page.
+        assert first.failed == 1
+        assert await _cursor(connection, bucket) == refused_key
+        assert object_versions(bucket, middle_key) == [middle_version]
 
-    # The position stays at the start of that page, so the next run lists it again.
-    assert refused.failed == 1
-    assert await _cursor(connection, bucket) is None
-    assert object_versions(bucket, refused_key) == [refused_version]
-    assert object_versions(bucket, later_key) == [later_version]
+        second = await _run(sessions, storage, one_page, now=later)
+        third = await _run(sessions, storage, one_page, now=later)
+        # Later pages were reached and each version went exactly once.
+        assert (second.failed, third.failed) == (0, 0)
+        assert object_versions(bucket, middle_key) == []
+        assert object_versions(bucket, later_key) == []
+        assert await _cursor(connection, bucket) is None
+        assert object_versions(bucket, refused_key) == [refused_version]
 
-    await _run(sessions, storage, one_page, now=later)
+        # The refusal outlives a full pass: the next pass lists it again, still refused.
+        fourth = await _run(sessions, storage, one_page, now=later)
+        assert fourth.failed == 1
+        assert await _intent_outcomes(connection, refused_key) == ["NOT_DELETED", "NOT_DELETED"]
+        refusals = [r.getMessage() for r in caplog.records if "not deleted" in r.getMessage()]
+        assert len([m for m in refusals if refused_key in m and refused_version in m]) == 2
+
+    # Storage stops refusing: the pass after the next one reaches it and it goes, once.
+    for _ in range(3):
+        await _run(sessions, storage, one_page, now=later)
 
     assert object_versions(bucket, refused_key) == []
-    assert await _cursor(connection, bucket) == refused_key
     assert await _audit(connection, refused_key) == [
         (CleanupReason.STRAY_OBJECT.value, refused_version, False)
     ]
-
-    await _run(sessions, storage, one_page, now=later)
-
-    assert object_versions(bucket, later_key) == []
+    assert await _intent_outcomes(connection, refused_key) == [
+        "NOT_DELETED",
+        "NOT_DELETED",
+        "DELETED",
+    ]
+    # Every other version still has exactly one audit row.
+    assert await _audit(connection, middle_key) == [
+        (CleanupReason.STRAY_OBJECT.value, middle_version, False)
+    ]
+    assert await _audit(connection, later_key) == [
+        (CleanupReason.STRAY_OBJECT.value, later_version, False)
+    ]
 
 
 async def _cursor(connection: AsyncConnection, bucket: str) -> str | None:

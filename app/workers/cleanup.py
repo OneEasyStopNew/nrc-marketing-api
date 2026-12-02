@@ -25,8 +25,10 @@ What one run does, bounded by UPLOAD_CLEANUP_BATCH_SIZE and UPLOAD_CLEANUP_MAX_P
    other version. References are checked again right before each delete. Each folder's
    position is saved after every page (storage_cleanup_cursors), so the next run continues where
    this one ran out of pages and starts over only after a full pass. A version storage
-   refuses is logged by key and version id, counted in failed=, and its page is not left
-   behind: the saved position goes back to the start of the first such page.
+   refuses is logged by key and version id, counted in failed= and settled NOT_DELETED, but it
+   never holds the scan: the position moves on, so later pages are always reached. The refused
+   version is still in storage, so the next full pass lists it and tries again; with a page
+   limit that is once per pass, and every attempt is logged and counted again.
 
 dry_run deletes and changes nothing but its own scan position (kept apart from delete mode's):
 it logs what it would delete and a summary. In delete mode every version is first committed as
@@ -382,9 +384,6 @@ async def _clean_strays(run: _Run, prefix: str) -> None:
     oldest_allowed = run.now - timedelta(seconds=run.settings.stray_object_min_age_seconds)
     key_marker, version_marker = await _load_cursor(run, prefix)
     resumed = key_marker is not None
-    # Where the first page that kept a refused version began: the saved position goes back
-    # there, so the next run lists that page again and retries it.
-    retry_from: tuple[str | None, str | None] | None = None
     for page_number in range(run.settings.upload_cleanup_max_pages):
         try:
             page = await run.storage.list_versions(
@@ -399,11 +398,12 @@ async def _clean_strays(run: _Run, prefix: str) -> None:
                 await _save_cursor(run, prefix, None, None)
             raise
         old = [v for v in page.versions if v.last_modified <= oldest_allowed]
-        if old and not await _clean_stray_versions(run, old) and retry_from is None:
-            retry_from = (key_marker, version_marker)
+        if old:
+            # A refusal is counted and logged inside; it does not hold the scan on this page.
+            await _clean_stray_versions(run, old)
         key_marker, version_marker = page.next_key_marker, page.next_version_marker
         # Saved after every page, so a run that dies mid-scan still moves the next one on.
-        await _save_cursor(run, prefix, *(retry_from or (key_marker, version_marker)))
+        await _save_cursor(run, prefix, key_marker, version_marker)
         if key_marker is None:
             return
     run.report.stray_scan_truncated = True
@@ -484,20 +484,19 @@ def _strays(
     return found
 
 
-async def _clean_stray_versions(run: _Run, versions: Sequence[ObjectVersion]) -> bool:
-    """Delete the strays among these versions. False when storage refused any of them."""
+async def _clean_stray_versions(run: _Run, versions: Sequence[ObjectVersion]) -> None:
+    """Delete the strays among these versions; versions storage refuses are counted in failed."""
     keys = {v.key for v in versions}
     planned = _strays(versions, await _referenced(run, keys))
     if not planned:
-        return True
+        return
     if run.report.dry_run:
         for reason, version in planned:
             _would_delete(run, reason, [version])
-        return True
+        return
     # Checked again right before deleting: an upload or asset may have claimed a key meanwhile.
     confirmed = _strays([v for _, v in planned], await _referenced(run, keys))
     batch = run.settings.upload_cleanup_batch_size
-    clean = True
     for reason in (CleanupReason.STRAY_OBJECT, CleanupReason.STRAY_VERSION):
         group = [v for r, v in confirmed if r is reason]
         for start in range(0, len(group), batch):
@@ -509,8 +508,6 @@ async def _clean_stray_versions(run: _Run, versions: Sequence[ObjectVersion]) ->
                 refused = len(chunk)
                 logger.warning("stray delete failed, retrying next run reason=%s", reason.value)
             run.report.failed += refused
-            clean = clean and not refused
-    return clean
 
 
 # ---- Deleting, auditing and reporting
