@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EndpointConnectionError
 
 from app.services import judging
 from scripts import eval_video as ev
@@ -541,3 +541,56 @@ def test_a_run_with_the_oracle_transcript_does_not_need_a_transcript_client(tmp_
     run = ev.run_a(ctx, clip)
     assert {f.result for f in run.rules.values()} == {PASS}
     assert "SPOKEN" in bedrock.calls[0]["messages"][0]["content"][0]["text"]
+
+
+def test_a_dropped_connection_is_repeated_and_billed_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clip = BY_ID["audio-only-claim"]
+    monkeypatch.setattr("scripts.eval_video.time.sleep", lambda _: None)
+    bedrock = FakeBedrock([answer({"REC-01": "PASS", "REC-02": "PASS"})])
+    real = bedrock.converse
+    drops = iter([EndpointConnectionError(endpoint_url="https://x"), None])
+
+    def flaky(**kwargs: Any) -> dict[str, Any]:
+        failure = next(drops, None)
+        if failure is not None:
+            raise failure
+        return real(**kwargs)
+
+    bedrock.converse = flaky  # type: ignore[method-assign]  # a one-off fake for this test
+    ctx = context(tmp_path, clip, bedrock)
+    run = ev.llm_call(ctx, clip, "x", "text", ev.JUDGE_MODEL, "sys", [{"text": "t"}], 100)
+    assert run.error is None
+    assert len(bedrock.calls) == 1
+    assert run.cost_usd == ctx.spend.total_usd > 0
+
+
+def test_a_timeout_is_not_repeated_because_it_may_have_been_billed(tmp_path: Path) -> None:
+    clip = BY_ID["audio-only-claim"]
+    bedrock = FakeBedrock([])
+    bedrock.error = client_error("ModelTimeoutException")
+    ctx = context(tmp_path, clip, bedrock)
+    run = ev.llm_call(ctx, clip, "x", "text", ev.JUDGE_MODEL, "sys", [{"text": "t"}], 100)
+    assert run.error is not None
+    assert len(bedrock.calls) == 1
+
+
+def test_an_answer_that_fails_verification_is_asked_for_once_more(tmp_path: Path) -> None:
+    clip = BY_ID["audio-only-claim"]
+    bedrock = FakeBedrock(["not json", answer({"REC-01": "PASS", "REC-02": "PASS"})])
+    ctx = context(tmp_path, clip, bedrock)
+    run = ev.llm_call(ctx, clip, "x", "text", ev.JUDGE_MODEL, "sys", [{"text": "t"}], 100)
+    assert not run.invalid
+    assert len(bedrock.calls) == 2
+    assert run.cost_usd == ctx.spend.total_usd
+    assert any("text: invalid answer: MALFORMED" in note for note in run.notes)
+
+
+def test_two_invalid_answers_in_a_row_leave_the_call_invalid(tmp_path: Path) -> None:
+    clip = BY_ID["audio-only-claim"]
+    bedrock = FakeBedrock(["not json"])
+    ctx = context(tmp_path, clip, bedrock)
+    run = ev.llm_call(ctx, clip, "x", "text", ev.JUDGE_MODEL, "sys", [{"text": "t"}], 100)
+    assert run.invalid
+    assert len(bedrock.calls) == 1 + ev.INVALID_ANSWER_RETRIES

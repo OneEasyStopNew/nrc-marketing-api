@@ -80,6 +80,11 @@ JUDGE_MODEL: Final = "mistral-large-3"
 # will read): a clip in another codec is refused before any paid call.
 SUPPORTED_VIDEO_CODECS: Final = frozenset({"h264"})
 MAX_FRAMES_PER_CLIP: Final = 20
+CONNECTION_RETRIES: Final = 3
+CONNECTION_RETRY_SLEEP_S: Final = 5
+DROPPED_CONNECTION: Final = frozenset({"EndpointConnectionError", "ConnectionClosedError"})
+# One more try when a judge's answer fails verification, as production's retry loop does.
+INVALID_ANSWER_RETRIES: Final = 1
 # Mistral Large 3 refuses more images than this in one request (live error, 2 Dec 2026).
 MAX_IMAGES_PER_REQUEST: Final = 3
 # Worst-case sizes for the reservation (the report records what was really used).
@@ -137,6 +142,20 @@ class PriceFile(_Model):
     rekognition_usd_per_minute: RekognitionRates
     transcribe: TranscribeRates
     models: dict[str, ModelEntry]
+
+
+def _call_through_dropped_connections[T](call: Callable[[], T]) -> T:
+    """Repeat a call whose connection never got through (the laptop's network dropped): nothing
+    reached the service, so nothing was billed. Any other failure, a timeout included, is not
+    repeated: it may have been processed and billed."""
+    for attempt in range(CONNECTION_RETRIES + 1):
+        try:
+            return call()
+        except CallError as error:
+            if str(error) not in DROPPED_CONNECTION or attempt == CONNECTION_RETRIES:
+                raise
+            time.sleep(CONNECTION_RETRY_SLEEP_S)
+    raise AssertionError("unreachable")  # pragma: no cover (the loop returns or raises)
 
 
 class BudgetStopError(Exception):
@@ -198,7 +217,7 @@ class Context:
         if not self.spend.reserve(worst):
             raise BudgetStopError
         try:
-            result = call()
+            result = _call_through_dropped_connections(call)
         except CallError:
             if billed_on_error:
                 self.spend.add(worst, reserved=worst)
@@ -337,6 +356,36 @@ def _unknown_not_pass(run: OptionRun) -> None:
 
 
 def llm_call(
+    ctx: Context,
+    clip: ClipLabel,
+    option: str,
+    stage: str,
+    model_key: str,
+    system: str | None,
+    blocks: list[dict[str, Any]],
+    worst_input_tokens: int,
+    copy_text: str | None = None,
+) -> OptionRun:
+    """A verified call, repeated once when its answer fails verification (both calls are paid and
+    both costs and latencies are kept)."""
+    run = _llm_once(
+        ctx, clip, option, stage, model_key, system, blocks, worst_input_tokens, copy_text
+    )
+    for retry in range(INVALID_ANSWER_RETRIES):
+        if not run.invalid:
+            break
+        again = _llm_once(
+            ctx, clip, option, f"{stage}-retry{retry + 1}", model_key, system, blocks,
+            worst_input_tokens, copy_text,
+        )  # fmt: skip
+        again.cost_usd += run.cost_usd
+        again.latency_ms += run.latency_ms
+        again.notes = [*run.notes, *again.notes]
+        run = again
+    return run
+
+
+def _llm_once(
     ctx: Context,
     clip: ClipLabel,
     option: str,
