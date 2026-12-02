@@ -1,0 +1,373 @@
+"""Video inspection (NRC-3): the signature check, the ffprobe child process and every limit.
+
+The clips are made by the real ffmpeg (synthetic test patterns, nothing recorded), so the checks
+run against what ffprobe really prints. Tests that need the tools skip when they are not
+installed; the CI workflow and the worker image must have them (a skip is not a pass).
+"""
+
+import asyncio
+import shutil
+import subprocess
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from app.core.config import Settings
+from app.services import video_probe
+from app.services.media import MediaRejectedError
+from app.services.video_probe import (
+    MAX_PROBE_OUTPUT_BYTES,
+    VideoProbeTimeoutError,
+    VideoProbeUnavailableError,
+    check_signature,
+    inspect_video,
+    probe_version,
+    run_limited,
+)
+
+needs_ffmpeg = pytest.mark.skipif(
+    shutil.which("ffprobe") is None or shutil.which("ffmpeg") is None,
+    reason="ffmpeg and ffprobe are not installed",
+)
+
+REQUIRED: dict[str, Any] = {
+    "database_url": "postgresql+asyncpg://u:p@localhost/db",
+    "cognito_region": "ap-south-1",
+    "cognito_user_pool_id": "ap-south-1_TESTPOOL",
+    "cognito_client_ids": ("c",),
+    "required_scope": "marketing/api",
+}
+# The generated clip: 2 s, 30 fps, 320x240.
+SECONDS = 2
+FPS = 30
+WIDTH, HEIGHT = 320, 240
+
+
+def _settings(**overrides: Any) -> Settings:
+    return Settings(_env_file=None, **{**REQUIRED, **overrides})
+
+
+def _ffmpeg(*args: str) -> None:
+    subprocess.run(  # noqa: S603
+        ["ffmpeg", "-v", "error", "-y", *args],  # noqa: S607
+        check=True,
+        timeout=120,
+    )
+
+
+def _video_input() -> list[str]:
+    return ["-f", "lavfi", "-i", f"testsrc=duration={SECONDS}:size={WIDTH}x{HEIGHT}:rate={FPS}"]
+
+
+def _audio_input() -> list[str]:
+    return ["-f", "lavfi", "-i", f"sine=frequency=440:duration={SECONDS}"]
+
+
+@pytest.fixture(scope="session")
+def clips(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Path]]:
+    directory = tmp_path_factory.mktemp("clips")
+    made = {
+        "ok": directory / "ok.mp4",
+        "silent": directory / "silent.mp4",
+        "hevc": directory / "hevc.mp4",
+        "mov": directory / "clip.mov",
+        "mkv": directory / "clip.mkv",
+        "two_video": directory / "two_video.mp4",
+        "moov_at_end": directory / "moov_at_end.mp4",
+        "mp3_audio": directory / "mp3_audio.mp4",
+        "opus_audio": directory / "opus_audio.mp4",
+    }
+    if shutil.which("ffmpeg") is None:
+        yield made
+        return
+    h264 = ["-c:v", "libx264", "-pix_fmt", "yuv420p"]
+    _ffmpeg(*_video_input(), *_audio_input(), *h264, "-c:a", "aac", "-shortest", str(made["ok"]))
+    _ffmpeg(*_video_input(), *h264, str(made["silent"]))
+    _ffmpeg(*_video_input(), "-c:v", "libx265", "-pix_fmt", "yuv420p", str(made["hevc"]))
+    _ffmpeg(*_video_input(), *_audio_input(), *h264, "-c:a", "aac", str(made["mov"]))
+    _ffmpeg(*_video_input(), *_audio_input(), *h264, "-c:a", "aac", str(made["mkv"]))
+    _ffmpeg(
+        *_video_input(),
+        *_video_input(),
+        "-map",
+        "0:v",
+        "-map",
+        "1:v",
+        *h264,
+        str(made["two_video"]),
+    )
+    # No faststart: the index is written last, so cutting the file short loses it.
+    _ffmpeg(*_video_input(), *_audio_input(), *h264, "-c:a", "aac", str(made["moov_at_end"]))
+    _ffmpeg(*_video_input(), *_audio_input(), *h264, "-c:a", "libmp3lame", str(made["mp3_audio"]))
+    _ffmpeg(*_video_input(), *_audio_input(), *h264, "-c:a", "libopus", str(made["opus_audio"]))
+    yield made
+
+
+async def _inspect(path: Path, **overrides: Any) -> video_probe.VideoInfo:
+    return await inspect_video(path, _settings(**overrides), inspector_version="test-1.0")
+
+
+# A fragment of each refusal's message, so a raise is matched by what it says.
+MESSAGES = {
+    "VIDEO_TOO_LONG": "longer than the limit",
+    "VIDEO_TOO_MANY_FRAMES": "frame",
+    "MEDIA_TOO_LARGE": "resolution",
+    "VIDEO_UNSUPPORTED_CODEC": "codec",
+    "VIDEO_UNSUPPORTED_CONTAINER": "format is not supported|more than one|too many tracks",
+    "VIDEO_CORRUPT": "not a valid, complete video",
+    "MEDIA_EMPTY": "empty",
+}
+
+
+async def _rejected(path: Path, code: str, **overrides: Any) -> None:
+    with pytest.raises(MediaRejectedError, match=MESSAGES[code]) as raised:
+        await _inspect(path, **overrides)
+    assert raised.value.code == code
+
+
+# ---- What a good file gives
+
+
+@needs_ffmpeg
+async def test_a_valid_clip_reports_everything_inspection_found(clips: dict[str, Path]) -> None:
+    info = await _inspect(clips["ok"])
+
+    assert info.mime_type == "video/mp4"
+    assert info.container == "mp4"
+    assert info.video_codec == "h264"
+    assert info.audio_codec == "aac"
+    assert info.has_audio is True
+    assert info.duration_ms == SECONDS * 1000
+    assert float(info.frame_rate) == FPS
+    assert (info.width_px, info.height_px) == (WIDTH, HEIGHT)
+    assert (info.inspector, info.inspector_version) == ("ffprobe", "test-1.0")
+
+
+@needs_ffmpeg
+async def test_a_silent_clip_is_valid_and_says_so(clips: dict[str, Path]) -> None:
+    info = await _inspect(clips["silent"])
+
+    assert (info.has_audio, info.audio_codec) == (False, None)
+
+
+@needs_ffmpeg
+async def test_the_probe_tool_version_is_read_from_the_tool() -> None:
+    version = await probe_version("ffprobe", timeout_seconds=30)
+
+    assert version
+    assert len(version) <= 64
+
+
+# ---- Limits: at the limit passes, one past it is refused
+
+
+@needs_ffmpeg
+async def test_duration_at_the_limit_passes_and_one_second_less_is_refused(
+    clips: dict[str, Path],
+) -> None:
+    assert (await _inspect(clips["ok"], upload_video_max_seconds=SECONDS)).duration_ms == 2000
+    await _rejected(clips["ok"], "VIDEO_TOO_LONG", upload_video_max_seconds=SECONDS - 1)
+
+
+@needs_ffmpeg
+async def test_frame_rate_at_the_limit_passes_and_one_below_is_refused(
+    clips: dict[str, Path],
+) -> None:
+    await _inspect(clips["ok"], upload_video_max_fps=FPS)
+    await _rejected(clips["ok"], "VIDEO_TOO_MANY_FRAMES", upload_video_max_fps=FPS - 1)
+
+
+@needs_ffmpeg
+async def test_total_frames_at_the_limit_pass_and_one_fewer_is_refused(
+    clips: dict[str, Path],
+) -> None:
+    await _inspect(clips["ok"], upload_video_max_frames=SECONDS * FPS)
+    await _rejected(clips["ok"], "VIDEO_TOO_MANY_FRAMES", upload_video_max_frames=SECONDS * FPS - 1)
+
+
+@needs_ffmpeg
+async def test_pixels_at_the_limit_pass_and_one_fewer_is_refused(clips: dict[str, Path]) -> None:
+    await _inspect(clips["ok"], upload_video_max_pixels=WIDTH * HEIGHT)
+    await _rejected(clips["ok"], "MEDIA_TOO_LARGE", upload_video_max_pixels=WIDTH * HEIGHT - 1)
+
+
+# ---- Hostile and unsupported files
+
+
+@needs_ffmpeg
+async def test_a_codec_outside_the_allowlist_is_refused(clips: dict[str, Path]) -> None:
+    await _rejected(clips["hevc"], "VIDEO_UNSUPPORTED_CODEC")
+
+
+@needs_ffmpeg
+async def test_an_audio_codec_outside_the_allowlist_is_refused(clips: dict[str, Path]) -> None:
+    await _rejected(clips["opus_audio"], "VIDEO_UNSUPPORTED_CODEC")
+
+
+@needs_ffmpeg
+async def test_mp3_audio_is_accepted(clips: dict[str, Path]) -> None:
+    assert (await _inspect(clips["mp3_audio"])).audio_codec == "mp3"
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("name", ["mov", "mkv"])
+async def test_another_container_is_refused_before_the_probe_runs(
+    clips: dict[str, Path], name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A QuickTime file shares ffprobe's mp4 demuxer; only its brand tells it apart.
+    async def never(*args: object, **kwargs: object) -> bytes:
+        raise AssertionError("the probe must not run for this file")
+
+    monkeypatch.setattr(video_probe, "run_limited", never)
+
+    await _rejected(clips[name], "VIDEO_UNSUPPORTED_CONTAINER")
+
+
+@needs_ffmpeg
+async def test_a_second_picture_track_is_refused(clips: dict[str, Path]) -> None:
+    await _rejected(clips["two_video"], "VIDEO_UNSUPPORTED_CONTAINER")
+
+
+@needs_ffmpeg
+async def test_a_file_cut_short_before_its_index_is_corrupt(
+    clips: dict[str, Path], tmp_path: Path
+) -> None:
+    whole = clips["moov_at_end"].read_bytes()
+    cut = tmp_path / "cut.mp4"
+    cut.write_bytes(whole[: len(whole) // 2])
+
+    await _rejected(cut, "VIDEO_CORRUPT")
+
+
+@needs_ffmpeg
+async def test_an_mp4_header_followed_by_garbage_is_corrupt(tmp_path: Path) -> None:
+    fake = tmp_path / "fake.mp4"
+    fake.write_bytes(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2" + bytes(range(256)) * 8)
+
+    await _rejected(fake, "VIDEO_CORRUPT")
+
+
+async def test_an_empty_file_is_refused(tmp_path: Path) -> None:
+    empty = tmp_path / "empty.mp4"
+    empty.write_bytes(b"")
+
+    await _rejected(empty, "MEDIA_EMPTY")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"\x89PNG\r\n\x1a\n" + bytes(64),
+        b"just text, no video here",
+        b"\x00\x00\x00\x18ftyp",
+    ],
+    ids=["png", "text", "short-header"],
+)
+async def test_other_content_is_refused_by_its_signature(tmp_path: Path, content: bytes) -> None:
+    other = tmp_path / "other.mp4"
+    other.write_bytes(content)
+
+    with pytest.raises(MediaRejectedError, match="not supported") as raised:
+        check_signature(other)
+    assert raised.value.code == "VIDEO_UNSUPPORTED_CONTAINER"
+
+
+# ---- The child process
+
+
+async def test_a_probe_that_hangs_is_killed_at_the_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started: list[asyncio.subprocess.Process] = []
+    real = asyncio.create_subprocess_exec
+
+    async def capture(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:
+        proc = await real(*args, **kwargs)
+        started.append(proc)
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", capture)
+
+    with pytest.raises(VideoProbeTimeoutError, match="timed out"):
+        await run_limited(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            timeout_seconds=0.5,
+            max_output=1024,
+        )
+
+    assert len(started) == 1
+    # Killed and reaped, not left running.
+    assert started[0].returncode is not None
+
+
+async def test_output_past_the_cap_stops_and_kills_the_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started: list[asyncio.subprocess.Process] = []
+    real = asyncio.create_subprocess_exec
+
+    async def capture(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:
+        proc = await real(*args, **kwargs)
+        started.append(proc)
+        return proc
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", capture)
+    endless = "import sys\nwhile True:\n    sys.stdout.write('x' * 65536)\n    sys.stdout.flush()"
+
+    with pytest.raises(MediaRejectedError, match="not a valid") as raised:
+        await run_limited([sys.executable, "-c", endless], timeout_seconds=30, max_output=100_000)
+
+    assert raised.value.code == "VIDEO_CORRUPT"
+    assert started[0].returncode is not None
+
+
+async def test_a_probe_that_exits_with_an_error_means_the_file_is_corrupt() -> None:
+    with pytest.raises(MediaRejectedError, match="not a valid") as raised:
+        await run_limited(
+            [sys.executable, "-c", "raise SystemExit(1)"], timeout_seconds=30, max_output=1024
+        )
+
+    assert raised.value.code == "VIDEO_CORRUPT"
+
+
+async def test_a_missing_probe_tool_is_unavailable_not_corrupt(tmp_path: Path) -> None:
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2")
+
+    with pytest.raises(VideoProbeUnavailableError, match="not available"):
+        await inspect_video(
+            clip,
+            _settings(video_probe_binary="no-such-probe-tool"),
+            inspector_version="test-1.0",
+        )
+    with pytest.raises(VideoProbeUnavailableError, match="not available"):
+        await probe_version("no-such-probe-tool", timeout_seconds=5)
+
+
+async def test_the_probe_opens_only_local_files_and_gets_no_secrets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "synthetic-not-a-secret")
+    seen: dict[str, Any] = {}
+
+    async def fake(argv: list[str], *, timeout_seconds: float, max_output: int) -> bytes:
+        seen["argv"] = argv
+        raise VideoProbeUnavailableError(video_probe.PROBE_UNAVAILABLE)
+
+    monkeypatch.setattr(video_probe, "run_limited", fake)
+    with pytest.raises(VideoProbeUnavailableError, match="not available"):
+        await inspect_video(clip, _settings(), inspector_version="test-1.0")
+
+    argv = seen["argv"]
+    assert argv[argv.index("-protocol_whitelist") + 1] == "file"
+    assert argv[argv.index("-i") + 1] == f"file:{clip}"
+    assert "AWS_SECRET_ACCESS_KEY" not in video_probe._child_env()
+
+
+def test_the_probe_output_cap_is_far_above_a_normal_clips_output() -> None:
+    assert MAX_PROBE_OUTPUT_BYTES >= 65_536
