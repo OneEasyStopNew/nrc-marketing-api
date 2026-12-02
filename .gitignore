@@ -24,3 +24,6 @@ htmlcov/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Generated video evaluation clips (NRC-9); the labels next to them are committed
+scripts/data/video_eval/clips/
