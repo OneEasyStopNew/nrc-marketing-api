@@ -37,6 +37,14 @@ commit instead of `helm rollback`.
 
 Then fix forward on `main`; the next deploy carries the fix.
 
+## First Helm deploy
+
+Until the first cutover from the old plain manifests is finished there is no Helm revision to
+roll back to. A failed migration changes nothing. After a failed install the old pods are still
+serving, and `deploy/helm-deploy.sh restore` puts the old Deployments back on them. Steps and
+commands: [deploy.md, First Helm deploy](../deploy.md#first-helm-deploy-cutover-from-the-old-manifests).
+Once the cutover is done, use the rollback above. Never re-apply the old manifests.
+
 ## Rehearsal on staging (to do once, then after any risky migration)
 
 1. Deploy commit A (current `main`). Note the Helm revision and `alembic current`.
