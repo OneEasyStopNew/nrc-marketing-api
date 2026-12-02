@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, HttpUrl, SecretStr, field_validator, model_validator
+from pydantic import Field, HttpUrl, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.core.media_types import IMAGE_EXTENSIONS
@@ -115,9 +115,10 @@ class Settings(RetrievalSettings):
     # Upper bounds on spend limits stop a typo (an extra zero) from lifting the cap entirely.
     generation_daily_credit_ceiling_per_tenant: int = Field(default=20, ge=0, le=1000)
     generation_credits_per_image: int = Field(default=1, ge=1, le=100)
-    # A job whose provider estimate is above this fails before anything is submitted.
-    # One dollar is ten times the default; a still image costing more is a misconfiguration.
-    generation_max_cost_usd_per_image: Decimal = Field(default=Decimal("0.10"), ge=0, le=1)
+    # A job whose provider estimate is above this fails before anything is submitted. $0.09 is
+    # the agreed image budget per generation (17 Nov 2026; images only, video has none yet). One
+    # dollar bounds a typo; a still image costing more is a misconfiguration.
+    generation_max_cost_usd_per_image: Decimal = Field(default=Decimal("0.09"), ge=0, le=1)
     # Cap on provider spend across all tenants (reserved estimates plus committed costs), kept per
     # provider in provider_spend. A job that would pass it fails BUDGET_EXHAUSTED before submit.
     # 250 times the default: room to grow, but a typo cannot remove the cap.
@@ -155,8 +156,13 @@ class Settings(RetrievalSettings):
     # Retry delay for an event whose job has no handler (e.g. a kind deployed before its worker).
     worker_no_handler_retry_seconds: float = Field(default=60, gt=0, le=3600)
     higgsfield_base_url: str = "https://api.higgsfield.ai"
+    # The default image model, used when a job names none.
     higgsfield_model: str | None = None
-    # Sent with every Higgsfield request; a smoke-script candidate may name its own instead.
+    # Models a job may choose, each with approved settings in PINNED_MODELS, in this order. Empty
+    # means only HIGGSFIELD_MODEL; otherwise it must include HIGGSFIELD_MODEL, each model once.
+    higgsfield_models: Annotated[tuple[str, ...], NoDecode] = ()
+    # Sent only to models without pinned settings (the smoke script's estimate probes); a pinned
+    # model always sends its own resolution.
     higgsfield_resolution: Literal["720p", "1080p"] = "1080p"
     # "<key-id>:<key-secret>", the Higgsfield SDK's format. Parsed by
     # app.services.providers.higgsfield.higgsfield_credentials.
@@ -252,6 +258,7 @@ class Settings(RetrievalSettings):
         "cognito_client_ids",
         "cors_origins",
         "higgsfield_output_hosts",
+        "higgsfield_models",
         "upload_image_types",
         "policy_supported_languages",
         mode="before",
@@ -260,6 +267,22 @@ class Settings(RetrievalSettings):
     def _split_comma_separated(cls, value: object) -> object:
         if isinstance(value, str):
             return tuple(item.strip() for item in value.split(",") if item.strip())
+        return value
+
+    @field_validator("higgsfield_models")
+    @classmethod
+    def _enabled_models_are_consistent(
+        cls, value: tuple[str, ...], info: ValidationInfo
+    ) -> tuple[str, ...]:
+        # A field check, not a model_validator: pydantic echoes a model validator's whole input in
+        # its error, which would print HIGGSFIELD_API_KEY at start-up. HIGGSFIELD_MODEL is declared
+        # above, so it is already validated (and absent if it failed).
+        if not value:
+            return value
+        if len(set(value)) != len(value):
+            raise ValueError("HIGGSFIELD_MODELS lists a model twice")
+        if "higgsfield_model" in info.data and info.data["higgsfield_model"] not in value:
+            raise ValueError("HIGGSFIELD_MODELS must include HIGGSFIELD_MODEL (the default model)")
         return value
 
     @field_validator("upload_image_types")
@@ -284,10 +307,11 @@ class Settings(RetrievalSettings):
             return None
         return value
 
-    @field_validator("dev_jwks_file", mode="before")
+    @field_validator("dev_jwks_file", "higgsfield_model", mode="before")
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
-        # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory.
+        # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
+        # `HIGGSFIELD_MODEL=` means no default model, not a model named "".
         if isinstance(value, str) and not value.strip():
             return None
         return value
@@ -323,6 +347,13 @@ class Settings(RetrievalSettings):
                 "set APP_ENV=local (or demo) for development"
             )
         return self
+
+    @property
+    def enabled_image_models(self) -> tuple[str, ...]:
+        # The models jobs may use, in the configured order (the default is marked, not moved).
+        if self.higgsfield_models:
+            return self.higgsfield_models
+        return (self.higgsfield_model,) if self.higgsfield_model else ()
 
     @property
     def cognito_issuer(self) -> str:

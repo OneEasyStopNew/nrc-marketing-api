@@ -384,6 +384,27 @@ async def count_rows(conn: AsyncConnection, model: type[Any]) -> int:
     return int(await conn.scalar(select(func.count()).select_from(model)) or 0)
 
 
+async def live_provider_keys(*enabled: str) -> list[str]:
+    # The provider keys the live worker registers (connector.build_providers) when only these
+    # models are enabled, so worker tests swap fakes into exactly that registration.
+    from app.workers.connector import build_providers, close_providers
+
+    live = get_settings().model_copy(
+        update={
+            "generation_mode": "live",
+            "higgsfield_api_key": SecretStr("test-id:test-secret"),
+            "higgsfield_model": enabled[0],
+            "higgsfield_models": enabled,
+            "higgsfield_output_hosts": ("images.example.test",),
+        }
+    )
+    providers = build_providers(live)
+    try:
+        return sorted(providers)
+    finally:
+        await close_providers(providers)
+
+
 async def add_policy_bundle(
     conn: AsyncConnection,
     tenant_id: UUID,
@@ -671,14 +692,17 @@ async def _post_job(
 class FakeSink:
     # Stands in for generated-image storage: a metadata row without any object.
 
-    def __init__(self) -> None:
+    def __init__(self, provider_name: str = "simulator") -> None:
+        self.provider_name = provider_name
         self.stored: list[UUID] = []
+        self.models: list[str] = []
 
     async def store(
         self, db: AsyncSession, job: Job, image: FetchedImage, provider_name: str, model: str
     ) -> UUID:
         assert image.content.startswith(b"\x89PNG")
-        assert provider_name == "simulator"
+        assert provider_name == self.provider_name
+        self.models.append(model)
         # A real row, because jobs.result_asset_id is a foreign key to assets.
         asset = Asset(
             tenant_id=job.tenant_id,
