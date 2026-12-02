@@ -309,8 +309,9 @@ those two folders are never deleted; an operator can keep a rejected upload's by
   `UPLOAD_CLEANUP_MAX_ATTEMPTS`). Each run reads at most `UPLOAD_CLEANUP_MAX_PAGES` pages per
   folder and saves where it stopped (`storage_cleanup_cursors`, dry runs apart), so the next run
   continues there and starts over after a full pass. A version storage refuses is logged
-  (`object version not deleted`, with key and version id) and counted in `failed=`; the saved
-  position stays at the start of its page, so the next run lists that page again. `stray_scan_truncated=True` in the summary
+  (`object version not deleted`, with key and version id) and counted in `failed=`; it never holds
+  the scan, which moves on to later pages. The version is still in storage, so the next full pass
+  tries it again (once per pass when a page limit applies). `stray_scan_truncated=True` in the summary
   means this run paused a folder; raise the limit or run more often to finish passes sooner.
 
 ## Staging prerequisites
