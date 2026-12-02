@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 from pydantic import SecretStr
-from sqlalchemy import select, tuple_
+from sqlalchemy import select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -99,6 +99,8 @@ SCOPES_BY_CHANNEL: Final = MappingProxyType(
 PUBLISHABLE: Final = frozenset({AccountState.CONNECTED, AccountState.TEST_ONLY})
 TASK_MISSING: Final = "page_task:CREATE_CONTENT"
 CALLBACK_PATH: Final = "/webhooks/meta/oauth/callback"
+# error_code of a reconnect closed because the account was disconnected while it waited for Meta.
+ACCOUNT_DISCONNECTED: Final = "account_disconnected"
 
 
 @dataclass(frozen=True, slots=True)
@@ -627,7 +629,22 @@ async def disconnect(db: AsyncSession, ctx: TenantContext, account_id: UUID) -> 
 
     Posts already live stay live; this does not and cannot remove them. Publications that are
     queued but not sent will be paused by the dispatcher's state check (NRC-14).
+
+    Reconnects of this account still waiting for Meta are closed, so a callback that arrives
+    later cannot undo the disconnect; a reconnect started afterwards works as usual.
     """
+    # Sessions before the account: the callback locks in the same order, so the two can't
+    # deadlock. No session object is loaded here, so nothing in memory needs syncing.
+    await db.execute(
+        update(MetaConnectSession)
+        .where(
+            MetaConnectSession.tenant_id == ctx.tenant_id,
+            MetaConnectSession.reconnect_account_id == account_id,
+            MetaConnectSession.status == ConnectStatus.WAITING_FOR_META,
+        )
+        .values(status=ConnectStatus.FAILED, error_code=ACCOUNT_DISCONNECTED)
+        .execution_options(synchronize_session=False)
+    )
     account = await _account(db, ctx, account_id, lock=True)
     if account.state is not AccountState.DISCONNECTED:
         account.state = AccountState.DISCONNECTED

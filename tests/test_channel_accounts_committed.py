@@ -174,6 +174,45 @@ async def _stored_token(test_env: IntegrationEnv, account_id: str) -> str | None
     return token
 
 
+async def test_a_reconnect_started_before_a_disconnect_cannot_undo_it(
+    http: httpx.AsyncClient,
+    tenant: SeededTenant,
+    signing_key: RSAPrivateKey,
+    test_env: IntegrationEnv,
+) -> None:
+    headers = AuthHeaders(signing_key)(ADMIN, tenant.tenant_id)
+    account_id = await _connected_page_id(http, headers)
+    stale_id, stale = await _reconnect(http, headers, account_id)
+    disconnected = await http.post(
+        f"/v1/marketing/channel-accounts/{account_id}/disconnect", headers=headers
+    )
+
+    late = await _callback(http, stale)
+    listed = await http.get("/v1/marketing/channel-accounts", headers=headers)
+    closed = await http.get(
+        f"/v1/marketing/integrations/meta/connections/{stale_id}", headers=headers
+    )
+
+    assert late == {"meta_connect": ["failed"], "reason": ["invalid_state"]}
+    assert (closed.json()["status"], closed.json()["error_code"]) == (
+        "FAILED",
+        "account_disconnected",
+    )
+    assert listed.json()["items"] == [disconnected.json()]
+    assert listed.json()["items"][0]["state"] == "DISCONNECTED"
+    assert await _stored_token(test_env, account_id) is None
+
+    # A reconnect started after the disconnect still works.
+    _, fresh_state = await _reconnect(http, headers, account_id)
+    fresh = await _callback(http, fresh_state)
+    after = (await http.get("/v1/marketing/channel-accounts", headers=headers)).json()["items"]
+
+    assert fresh["meta_connect"] == ["reconnected"]
+    assert after[0]["state"] == "TEST_ONLY"
+    assert after[0]["disconnected_at"] is None
+    assert await _stored_token(test_env, account_id) is not None
+
+
 async def test_check_after_disconnect_answers_disconnected_without_asking_meta(
     http: httpx.AsyncClient,
     tenant: SeededTenant,
