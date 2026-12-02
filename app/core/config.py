@@ -8,7 +8,7 @@ from typing import Annotated, Final, Literal, Self
 from pydantic import Field, HttpUrl, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-from app.core.media_types import IMAGE_EXTENSIONS
+from app.core.media_types import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 
 AppEnv = Literal["local", "demo", "staging", "production"]
 # Environments where simulated data and locally signed tokens are allowed.
@@ -18,6 +18,7 @@ LEASE_MIN_SECONDS = 5
 LEASE_MAX_SECONDS = 600
 # The types app.services.media can decode (app.core.media_types).
 SUPPORTED_UPLOAD_IMAGE_TYPES: Final[frozenset[str]] = frozenset(IMAGE_EXTENSIONS)
+SUPPORTED_UPLOAD_VIDEO_TYPES: Final[frozenset[str]] = frozenset(VIDEO_EXTENSIONS)
 
 
 class EmbeddingSettings(BaseSettings):
@@ -197,6 +198,20 @@ class Settings(RetrievalSettings):
     upload_image_max_bytes: int = Field(default=20_971_520, ge=1024, le=52_428_800)
     # Accepted MIME types, comma-separated in the environment.
     upload_image_types: Annotated[tuple[str, ...], NoDecode] = ("image/png", "image/jpeg")
+    # Client videos. The file goes to a temp file on the worker (never into memory), so the
+    # ceiling is disk, not RAM. Final numbers come from the product owner (Vishnu).
+    upload_video_max_bytes: int = Field(default=104_857_600, ge=1024, le=524_288_000)
+    upload_video_types: Annotated[tuple[str, ...], NoDecode] = ("video/mp4",)
+    # Longest accepted clip, and the guards against files that are small but expand into a
+    # lot of work: pixels per frame, frames per second and frames in total.
+    upload_video_max_seconds: int = Field(default=90, ge=1, le=600)
+    upload_video_max_pixels: int = Field(default=2_073_600, ge=1, le=8_294_400)
+    upload_video_max_fps: int = Field(default=60, ge=1, le=120)
+    upload_video_max_frames: int = Field(default=5_400, ge=1, le=100_000)
+    # The probe runs in a child process that is killed when this runs out.
+    video_inspect_timeout_seconds: int = Field(default=30, ge=5, le=300)
+    # The probe tool the worker runs (ffprobe). A path or a name on PATH.
+    video_probe_binary: str = Field(default="ffprobe", min_length=1, max_length=255)
     # Uploads one tenant may have in progress: waiting in quarantine or inspection, or awaiting
     # their file while the upload URL is still valid. Bounds storage growth until the cleanup job
     # (NRC-3 item 8) exists.
@@ -247,6 +262,7 @@ class Settings(RetrievalSettings):
         "cors_origins",
         "higgsfield_output_hosts",
         "upload_image_types",
+        "upload_video_types",
         mode="before",
     )
     @classmethod
@@ -266,6 +282,20 @@ class Settings(RetrievalSettings):
             raise ValueError(
                 f"upload_image_types has unsupported type(s): {', '.join(unsupported)}; "
                 f"supported: {', '.join(sorted(SUPPORTED_UPLOAD_IMAGE_TYPES))}"
+            )
+        return types
+
+    @field_validator("upload_video_types")
+    @classmethod
+    def _upload_video_types_are_inspectable(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        types = tuple(item.strip().lower() for item in value)
+        if not types:
+            raise ValueError("upload_video_types must list at least one MIME type")
+        unsupported = sorted(set(types) - SUPPORTED_UPLOAD_VIDEO_TYPES)
+        if unsupported:
+            raise ValueError(
+                f"upload_video_types has unsupported type(s): {', '.join(unsupported)}; "
+                f"supported: {', '.join(sorted(SUPPORTED_UPLOAD_VIDEO_TYPES))}"
             )
         return types
 
