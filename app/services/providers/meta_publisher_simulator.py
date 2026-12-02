@@ -6,6 +6,7 @@ never be mistaken for a real one. Settings refuse this mode outside APP_ENV=loca
 """
 
 import itertools
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Final
 
@@ -21,6 +22,7 @@ from app.services.providers.meta_publisher import (
 )
 
 SIMULATED_PERMALINK_BASE: Final = "https://simulated-facebook.invalid/posts"
+SIMULATED_STORY_BASE: Final = "https://simulated-facebook.invalid/stories"
 # Status polls a simulated reel reports as still in progress before it is published.
 _REEL_POLLS: Final = 1
 
@@ -32,6 +34,12 @@ class SimulatedMetaPublisher:
     posts: dict[str, bool] = field(default_factory=dict)
     reels: dict[str, int] = field(default_factory=dict)
     reel_posts: dict[str, str] = field(default_factory=dict)
+    # Unpublished photo id -> page id (NRC-32 multi-photo posts and photo Stories).
+    unpublished: dict[str, str] = field(default_factory=dict)
+    # Story post id -> its photo or video id.
+    stories: dict[str, str] = field(default_factory=dict)
+    # Multi-photo post id -> its photo ids in order.
+    albums: dict[str, tuple[str, ...]] = field(default_factory=dict)
     _ids: itertools.count[int] = field(default_factory=lambda: itertools.count(1))
 
     @property
@@ -98,3 +106,57 @@ class SimulatedMetaPublisher:
             permalink_url=f"{SIMULATED_PERMALINK_BASE}/{post_id}" if published else None,
             trace_id="simulated",
         )
+
+    async def upload_unpublished_photo(self, page_id: str, token: SecretStr, image_url: str) -> str:
+        photo_id = self._next_id()
+        self.unpublished[photo_id] = page_id
+        return photo_id
+
+    def _require_photos(self, page_id: str, photo_ids: Sequence[str]) -> None:
+        if not photo_ids or any(self.unpublished.get(p) != page_id for p in photo_ids):
+            raise MetaPublishError(FailureKind.REJECTED, "Unknown simulated photo.", code=100)
+
+    async def publish_multi_photo(
+        self, page_id: str, token: SecretStr, photo_ids: Sequence[str], message: str | None
+    ) -> PostReceipt:
+        self._require_photos(page_id, photo_ids)
+        post_id = self._new_post(page_id)
+        self.albums[post_id] = tuple(photo_ids)
+        return PostReceipt(post_id=post_id, media_id=None, trace_id="simulated")
+
+    async def publish_photo_story(
+        self, page_id: str, token: SecretStr, photo_id: str
+    ) -> PostReceipt:
+        self._require_photos(page_id, [photo_id])
+        post_id = f"{page_id}_{self._next_id()}"
+        self.stories[post_id] = photo_id
+        return PostReceipt(post_id=post_id, media_id=photo_id, trace_id="simulated")
+
+    async def start_video_story(self, page_id: str, token: SecretStr) -> str:
+        # An upload session like a Reel's: the file must be uploaded before finish.
+        video_id = self._next_id()
+        self.reels[video_id] = -1
+        return video_id
+
+    async def finish_video_story(
+        self, page_id: str, token: SecretStr, video_id: str
+    ) -> PostReceipt:
+        if self.reels.get(video_id, -1) < 0:
+            raise MetaPublishError(
+                FailureKind.REJECTED, "The simulated upload is missing.", code=100
+            )
+        post_id = f"{page_id}_{self._next_id()}"
+        self.stories[post_id] = video_id
+        return PostReceipt(post_id=post_id, media_id=video_id, trace_id="simulated")
+
+    async def story_status(
+        self, page_id: str, token: SecretStr, *, post_id: str | None, media_id: str | None
+    ) -> PostStatus:
+        for story_post, story_media in self.stories.items():
+            if story_post == post_id or (media_id is not None and story_media == media_id):
+                return PostStatus(
+                    is_published=True,
+                    permalink_url=f"{SIMULATED_STORY_BASE}/{story_post}",
+                    trace_id="simulated",
+                )
+        return PostStatus(is_published=False, permalink_url=None, trace_id="simulated")
