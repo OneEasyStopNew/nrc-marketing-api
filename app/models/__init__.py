@@ -20,6 +20,7 @@ from app.models.publications import (
     Publication,
     PublicationAccountBackoff,
     PublicationAttempt,
+    PublicationItem,
     TenantPublishingPause,
 )
 from app.models.social_access import (
@@ -66,6 +67,7 @@ __all__ = [
     "Publication",
     "PublicationAccountBackoff",
     "PublicationAttempt",
+    "PublicationItem",
     "SocialAccessEvent",
     "SocialEntitlement",
     "SocialSet",
