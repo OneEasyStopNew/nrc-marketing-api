@@ -326,8 +326,8 @@ async def create_publication(
 ) -> tuple[PublicationRead, bool]:
     """Record one publication, its first attempt, carrier job and dispatch event; commit.
 
-    Without an approval guard (NRC-12 not wired) it is recorded BLOCKED with
-    APPROVAL_GUARD_UNAVAILABLE and nothing is queued: dispatch fails closed.
+    In a build without an approval guard it is recorded BLOCKED with APPROVAL_GUARD_UNAVAILABLE
+    and nothing is queued: dispatch fails closed.
 
     Raises:
         NotFoundError: creative or account not visible to the caller.

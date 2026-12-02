@@ -3,7 +3,7 @@
 They read the source tables, never the publication's own copy, so an edit, a study closure, a
 new policy or an expired media authorization after scheduling blocks unsent content. The
 approval guard (NRC-12) and the publish gate (NRC-31) run next to these; this module covers what
-neither owns and keeps the publication safe on its own while NRC-12 is not wired.
+neither owns.
 """
 
 from dataclasses import dataclass

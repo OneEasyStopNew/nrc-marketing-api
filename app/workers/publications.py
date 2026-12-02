@@ -140,7 +140,8 @@ class Publishing:
 
     # None: PUBLISHING_MODE=off, every due publication is BLOCKED (PUBLISHING_DISABLED).
     publisher: MetaPublisher | None
-    # None: NRC-12 not wired, every dispatch is BLOCKED (APPROVAL_GUARD_UNAVAILABLE).
+    # NRC-12's guard; None (a build without it): every dispatch is BLOCKED
+    # (APPROVAL_GUARD_UNAVAILABLE).
     guard: ApprovalGuard | None
     cipher: TokenCipher | None
     media: MediaLinks | None

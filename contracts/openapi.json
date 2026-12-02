@@ -5695,7 +5695,7 @@
           "publications"
         ],
         "summary": "Publish an approved creative version now or at a local time",
-        "description": "Records the publication and its first attempt, then answers; the worker sends it when due. scheduled_local_time is a wall-clock time in timezone (IANA); a time that does not exist or happens twice at a DST change is refused (422 SCHEDULE_TIME_INVALID). Until approvals (NRC-12) are connected it is recorded BLOCKED with APPROVAL_GUARD_UNAVAILABLE and nothing is sent. A retry with the same Idempotency-Key and body returns the original with Idempotent-Replayed: true.",
+        "description": "Records the publication and its first attempt, then answers; the worker sends it when due. scheduled_local_time is a wall-clock time in timezone (IANA); a time that does not exist or happens twice at a DST change is refused (422 SCHEDULE_TIME_INVALID). NRC-12's approval guard re-checks the approval for this exact account first; the worker runs it again right before sending. A retry with the same Idempotency-Key and body returns the original with Idempotent-Replayed: true.",
         "operationId": "create_publication",
         "security": [
           {
@@ -5792,7 +5792,7 @@
             }
           },
           "409": {
-            "description": "PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH with details.stale_reasons), PUBLICATION_EXISTS (details.publication_id), or Idempotency-Key reused.",
+            "description": "PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH with details.stale_reasons, or APPROVAL_PLACEMENT_MISMATCH with details.fields when the approval is for another account or link), PUBLICATION_EXISTS (details.publication_id), or Idempotency-Key reused.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6459,7 +6459,7 @@
             }
           },
           "409": {
-            "description": "PUBLICATION_STATE_CONFLICT, or PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH or APPROVAL_GUARD_UNAVAILABLE).",
+            "description": "PUBLICATION_STATE_CONFLICT, or PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH or APPROVAL_PLACEMENT_MISMATCH).",
             "content": {
               "application/json": {
                 "schema": {
@@ -6921,14 +6921,14 @@
             }
           },
           "404": {
+            "description": "Creative or version not found, or a channel account the caller can't use (not in their groups, not connected, another channel or tenant).",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
               }
-            },
-            "description": "Not Found"
+            }
           }
         }
       }
@@ -7026,7 +7026,7 @@
             }
           },
           "404": {
-            "description": "Creative or version not found.",
+            "description": "Creative or version not found, or a channel account the caller can't use.",
             "content": {
               "application/json": {
                 "schema": {

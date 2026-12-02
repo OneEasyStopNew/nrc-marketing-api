@@ -21,7 +21,7 @@ what the server has now.
 
 | Refusal | When |
 |---|---|
-| 404 | creative or version not visible to the caller (other tenant, guessed id) |
+| 404 | creative or version not visible to the caller (other tenant, guessed id), or a channel account the reviewer can't use (unknown, other tenant, not in their groups, not connected, other channel) |
 | 403 `FORBIDDEN` | role without `approval:decide` (creator, admin, policy admin, publisher) |
 | 403 `SELF_APPROVAL_NOT_ALLOWED` | the approver wrote any version up to this one or generated its image |
 | 409 `APPROVAL_MANIFEST_MISMATCH` | the hash differs from the manifest built now (also: loaded for another account) |
@@ -56,7 +56,7 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
 |---|---|
 | `creative` | id, version, `authors` (version writers and image generator) |
 | `content` | prompt, caption, language, `script` (null: no video yet) |
-| `placement` | channel, post_format, `channel_account_id` (the reviewer's choice), `audience`, `site`, `destination_url` (null until NRC-2, #32) |
+| `placement` | channel, post_format, `channel_account_id` (the reviewer's choice), and the version's `audience`, `site` and `destination_url` (NRC-2 brief, #32) |
 | `asset` | id, checksum, S3 version id, mime type, size, width, height |
 | `study` | study id, pinned snapshot id and version |
 | `policy` | active bundle id and version |
@@ -140,22 +140,19 @@ transaction advisory lock (`app.services.study_locks`). Anything that inserts a 
   and cannot be approved. There is no switch to skip this.
 - #30 (Firoz): outbox events need a nullable `job_id`; approval and invalidation events come
   after it. Until then invalidation is synchronous on edit plus the reconcile script.
-- NRC-13 (#33): the channel account id is taken as the reviewer sends it and bound by the hash,
-  but not yet checked against connected accounts (there are none on this branch). A dispatch can
-  only use it for that exact id, and NRC-14 publications can only name real accounts, so an
-  unknown id clears nothing. When #33 is in main, binding the real account is one step: in
-  `approvals.get_manifest` and `approvals.decide`, before `with_channel_account`, load the
-  account (tenant, visible to the caller through NRC-31 groups, connected, same channel as the
-  version) and answer 404 otherwise.
-- NRC-2 (#32): audience, site and destination are null in the manifest. When #32 is in main,
-  `approval_gate._version_state` reads them from the version row (`row.audience`, `row.site`,
-  `row.destination_url`); the guard already compares them. The study import must call
-  `lock_study_for_change` before inserting a snapshot.
+- NRC-13 / NRC-31 (done in NRC-49): `get_manifest` and `decide` accept only a channel account
+  in the tenant, visible to the reviewer through NRC-31's groups, connected (`CONNECTED`, or
+  `TEST_ONLY` while the Meta app is in development mode) and on the version's channel; anything
+  else is 404, like another tenant's id.
+- NRC-2 (#32, done in NRC-49): the manifest's audience, site and destination come from the
+  version row. The study import (`scripts.import_study_snapshot`) takes `lock_study_for_change`
+  before adding a snapshot to an existing study.
 - Uploaded media: an upload can't be attached to a creative version yet (assets lineage check),
   so `media_authorizations` is always empty. The expiry and channel rules are in place for when
   it can.
-- NRC-14: scheduling calls the dispatch guard; if it dispatches from the worker, the worker role
-  needs SELECT on approvals, INSERT on approval_invalidations and UPDATE on creatives. Its
-  `ApprovalGuard` port must add the `placement` keyword (built from the publication: channel,
-  `channel_account_id`, and the link it posts) and treat `APPROVAL_PLACEMENT_MISSING` /
-  `APPROVAL_PLACEMENT_MISMATCH` like `APPROVAL_NOT_FRESH` (blocked, nothing sent).
+- NRC-14 (done in NRC-49): scheduling, retry and the worker call the dispatch guard with the
+  publication's placement (channel, account, the version's audience and site, and the link it
+  posts: none yet). The worker role has SELECT on approvals, SELECT and INSERT on
+  approval_invalidations and UPDATE on `creatives.updated_at` (for the row lock), migration
+  `d8a41f6c2b37`. Placement refusals block the publication like `APPROVAL_NOT_FRESH`; nothing is
+  sent. See docs/publications.md.

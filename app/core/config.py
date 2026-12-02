@@ -214,8 +214,9 @@ class Settings(RetrievalSettings):
 
     # Publishing to Facebook Pages (NRC-14). See docs/publications.md.
     # off: nothing is sent; a due publication is BLOCKED (PUBLISHING_DISABLED). simulator: a
-    # labelled simulated Meta, local and demo only. live: the Graph API, which the worker refuses
-    # until the approval guard (NRC-12) is wired; turning it on is the operational enablement.
+    # labelled simulated Meta, local and demo only (the demo fallback). live: the Graph API, the
+    # operational enablement; the worker refuses it without the approval guard (NRC-12) or the
+    # Meta and storage settings.
     publishing_mode: Literal["off", "simulator", "live"] = "off"
     # Global emergency pause: due publications wait (nothing is sent) while it is true. Set it
     # before workers start after a database restore (restore-time pause): an environment value

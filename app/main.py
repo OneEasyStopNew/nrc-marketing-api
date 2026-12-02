@@ -66,7 +66,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # Without a bucket the asset endpoint answers 503; nothing else needs storage.
             app.state.storage = ObjectStorage(settings) if settings.aws_s3_bucket else None
             # Without every Meta setting, connecting accounts answers 501; listing still works.
-            # None until NRC-12 is wired: new publications are recorded BLOCKED (fail closed).
+            # NRC-12's dispatch guard (None only in a build without it: publications fail closed).
             app.state.approval_guard = build_approval_guard()
             app.state.meta_config = meta_config(settings)
             app.state.meta_graph = (
