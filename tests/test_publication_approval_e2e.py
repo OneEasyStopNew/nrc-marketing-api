@@ -1,0 +1,206 @@
+# NRC-49: create -> validate -> approve -> publish with NRC-12's real dispatch guard (no FakeGuard),
+# in the API (marketing_app) and in the worker (marketing_worker, so its grants are exercised).
+# Meta is faked (FakeMeta, no network). Image validation (NRC-8) is not stored by the API yet, so
+# the image's validation run is inserted exactly as NRC-8 will store it (tests/approval_flow.py).
+
+from collections.abc import Callable
+from typing import Any
+from uuid import UUID
+
+import httpx
+import pytest
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
+
+from app.api.routes.publications import get_approval_guard
+from app.db.session import bind_tenant
+from app.models import ApprovalInvalidation, Publication
+from app.services.publication_approval import build_approval_guard
+from tests.approval_flow import (
+    add_image,
+    create_creative,
+    decide,
+    get_manifest,
+    image_run,
+    validate,
+)
+from tests.conftest import AuthHeaders, Sessions, World, owner_session
+from tests.publication_world import PUBLICATIONS, FakeGuard, FakeMedia, FakeMeta, Scene
+from tests.social_world import Api
+
+# add_image stores generated images in this bucket; the worker signs URLs only for its own one.
+IMAGE_BUCKET = "synthetic-test"
+
+
+@pytest.fixture
+def app_overrides() -> dict[Callable[..., object], Callable[..., object]]:
+    # The API's guard comes from the production builder: NRC-12's assert_dispatch_allowed.
+    return {get_approval_guard: build_approval_guard}
+
+
+@pytest.fixture
+async def scene(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    connection: AsyncConnection,
+    world: World,
+    sessions: Sessions,
+) -> Scene:
+    # The FakeGuard is never used here: it stays empty, which proves the real guard ran.
+    built = Scene(
+        client,
+        auth,
+        connection,
+        world,
+        sessions,
+        FakeGuard(),
+        FakeMeta(),
+        FakeMedia(bucket=IMAGE_BUCKET),
+    )
+    await built.build()
+    # The reviewer sees the brand's Pages through a view-only group (NRC-31).
+    api = Api(client, auth, world.a.tenant_id)
+    group = await api.new_group("Brand North reviewers")
+    await api.member(group, "reviewer-a")
+    await api.grant(group, built.set_id, "view")
+    return built
+
+
+async def _approved_image(scene: Scene, account: UUID) -> dict[str, Any]:
+    """A creative with brief, caption and image validated, approved by reviewer-a for account.
+    Returns the creative id, image id, approval id and manifest hash."""
+    tenant = scene.world.a
+    creative = await create_creative(scene.client, scene.auth, tenant)
+    for kind in ("brief", "text"):
+        await validate(scene.client, scene.auth, tenant.tenant_id, creative["id"], 1, kind)
+    async with owner_session(scene.connection, tenant.tenant_id) as db:
+        asset_id, checksum = await add_image(db, tenant, creative["id"], 1)
+        db.add(image_run(tenant, creative["id"], 1, checksum))
+    view = await get_manifest(
+        scene.client, scene.auth, tenant.tenant_id, creative["id"], account=account
+    )
+    assert view["approvable"], view["blockers"]
+    response = await decide(scene.client, scene.auth, tenant.tenant_id, view)
+    assert response.status_code == 201, response.text
+    return {
+        "creative_id": UUID(creative["id"]),
+        "asset_id": asset_id,
+        "approval_id": UUID(response.json()["approval_id"]),
+        "manifest_sha256": view["manifest_sha256"],
+    }
+
+
+def _publication(scene: Scene, approved: dict[str, Any], account: UUID) -> dict[str, object]:
+    body = scene.body(
+        approved["creative_id"],
+        approved["approval_id"],
+        content_type="image",
+        asset_id=approved["asset_id"],
+        account=account,
+    )
+    body["approval_manifest_hash"] = approved["manifest_sha256"]
+    return body
+
+
+async def _read(scene: Scene, publication_id: str) -> dict[str, Any]:
+    response = await scene.client.get(f"{PUBLICATIONS}/{publication_id}", headers=scene.headers())
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def _invalidations(scene: Scene) -> set[tuple[str, str]]:
+    async with scene.sessions() as db:
+        await bind_tenant(db, scene.tenant)
+        rows = await db.execute(select(ApprovalInvalidation.reason, ApprovalInvalidation.source))
+        return {(str(reason), str(source)) for reason, source in rows}
+
+
+def _real_guard(scene: Scene) -> Any:
+    guard = build_approval_guard()
+    assert guard is not None
+    return scene.publishing(guard=guard)
+
+
+async def test_an_approved_image_is_published_to_the_approved_page_through_the_real_guard(
+    scene: Scene,
+) -> None:
+    approved = await _approved_image(scene, scene.account)
+
+    created = await scene.post(_publication(scene, approved, scene.account))
+    assert created.status_code == 202, created.text
+    assert created.json()["state"] == "QUEUED"
+
+    assert await scene.run(publishing=_real_guard(scene)) == 1
+
+    body = await _read(scene, created.json()["publication_id"])
+    assert (body["state"], body["state_code"], body["simulated"]) == ("PUBLISHED", None, False)
+    assert body["permalink_url"] is not None
+    assert scene.meta.calls == ["publish_photo", "post_status"]
+    assert len(scene.media.signed) == 1  # one signed URL for the approved image
+    # The real guard ran at scheduling (API role) and at dispatch (worker role); the fake never.
+    assert scene.guard.calls == []
+    assert await _invalidations(scene) == set()
+
+
+async def test_an_approval_for_one_page_cannot_publish_to_another(scene: Scene) -> None:
+    assert scene.social is not None
+    approved = await _approved_image(scene, scene.account)
+
+    response = await scene.post(_publication(scene, approved, scene.social.a_fb2))
+
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "PUBLICATION_NOT_ALLOWED"
+    details = response.json()["details"]
+    assert details["reason"] == "APPROVAL_PLACEMENT_MISMATCH"
+    assert details["fields"] == ["channel_account_id"]
+    assert details["approval_id"] == str(approved["approval_id"])
+    async with scene.sessions() as db:
+        await bind_tenant(db, scene.tenant)
+        assert list(await db.scalars(select(Publication.id))) == []
+    assert scene.meta.calls == []
+
+
+async def test_a_dispatch_redirected_to_another_page_is_blocked_by_the_worker(
+    scene: Scene,
+) -> None:
+    assert scene.social is not None
+    other_page = scene.social.a_fb2
+    approved = await _approved_image(scene, scene.account)
+    created = await scene.post(_publication(scene, approved, scene.account))
+    assert created.status_code == 202, created.text
+
+    async def redirect(db: AsyncSession) -> None:
+        # The row points at another Page after scheduling (a bug or a hand edit).
+        await db.execute(
+            update(Publication)
+            .where(Publication.id == UUID(created.json()["publication_id"]))
+            .values(channel_account_id=other_page)
+        )
+
+    await scene.owner(redirect)
+    await scene.run(publishing=_real_guard(scene))
+
+    body = await _read(scene, created.json()["publication_id"])
+    assert (body["state"], body["state_code"]) == ("BLOCKED", "APPROVAL_PLACEMENT_MISMATCH")
+    assert scene.meta.sends() == 0
+
+
+async def test_an_approval_invalidated_after_scheduling_blocks_the_dispatch(
+    scene: Scene,
+) -> None:
+    approved = await _approved_image(scene, scene.account)
+    created = await scene.post(_publication(scene, approved, scene.account))
+    assert created.status_code == 202, created.text
+
+    # A new image is generated for the approved version: the approval no longer covers it.
+    async with owner_session(scene.connection, scene.tenant) as db:
+        await add_image(db, scene.world.a, str(approved["creative_id"]), 1)
+    await scene.run(publishing=_real_guard(scene))
+
+    body = await _read(scene, created.json()["publication_id"])
+    assert (body["state"], body["state_code"]) == ("BLOCKED", "APPROVAL_NOT_FRESH")
+    assert '"ASSET_CHANGED"' in body["state_message"]
+    assert scene.meta.sends() == 0
+    # The worker (marketing_worker) recorded the evidence through the guard.
+    assert ("ASSET_CHANGED", "dispatch") in await _invalidations(scene)
