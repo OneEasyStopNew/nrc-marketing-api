@@ -220,9 +220,9 @@ async def seed_tenant(
         ]
     )
     await db.flush()
-    for study, status, snap_id in (
-        (study_id, RecruitmentStatus.RECRUITING, snapshot_id),
-        (closed_study_id, RecruitmentStatus.CLOSED, uuid4()),
+    for study, title, status, snap_id in (
+        (study_id, "[SYNTHETIC] Open study", RecruitmentStatus.RECRUITING, snapshot_id),
+        (closed_study_id, "[SYNTHETIC] Closed study", RecruitmentStatus.CLOSED, uuid4()),
     ):
         db.add(
             StudySnapshot(
@@ -230,6 +230,7 @@ async def seed_tenant(
                 tenant_id=tenant_id,
                 study_id=study,
                 version=1,
+                title=title,
                 recruitment_status=status,
                 language=Language.EN,
                 facts=SYNTHETIC_FACTS,
