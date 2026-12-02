@@ -10,6 +10,7 @@ options and changes nothing.
 
 import difflib
 import re
+from datetime import datetime
 from decimal import Decimal
 from typing import Final
 from uuid import UUID, uuid4
@@ -37,6 +38,7 @@ from app.schemas.validation_only import (
 )
 from app.schemas.validations import Finding
 from app.services import idempotency
+from app.services.paging import newest_first_page
 from app.services.validation_only import creatives, orchestration, reports, usage, versions
 from app.services.validation_only.errors import (
     AutomatedEditUnsupportedError,
@@ -55,7 +57,9 @@ from app.services.validation_only.ports import (
 PROPOSE_ROUTE: Final = "POST /client-creatives/{id}/correction-proposals"
 ACCEPT_ROUTE: Final = "POST /client-creatives/{id}/correction-proposals/{pid}/accept"
 REJECT_ROUTE: Final = "POST /client-creatives/{id}/correction-proposals/{pid}/reject"
+# Proposals stored per report, and the largest page of the list.
 MAX_PROPOSALS: Final = 100
+MAX_PAGE: Final = 100
 # Picture repairs: offered only as manual replacement or an explicit paid regeneration.
 PICTURE_REPAIRS: Final = frozenset({ProposalTarget.IMAGE_REPAIR, ProposalTarget.VIDEO_REPAIR})
 _MEDIA_TEXT: Final = frozenset({ProposalTarget.IMAGE_OVERLAY, ProposalTarget.VIDEO_SUBTITLE})
@@ -96,6 +100,17 @@ async def request_proposals(
     report = await reports.latest_report(db, ctx, creative_id, version)
     if report is None or report.outcome is None:
         raise ReportRequiredError()
+    already = await db.scalar(
+        select(CorrectionProposal.id)
+        .where(
+            CorrectionProposal.tenant_id == ctx.tenant_id,
+            CorrectionProposal.report_id == report.id,
+        )
+        .limit(1)
+    )
+    if already is not None:
+        # The engine is asked once per report; its proposals are already stored.
+        return await list_proposals(db, ctx, creative_id, ports), False
     loaded = await versions.load_version(db, ctx, creative_id, version)
     subject = versions.subject_of(ctx, loaded, await versions.active_policy(db, ctx))
     findings: list[Finding] = [
@@ -148,30 +163,35 @@ async def list_proposals(
     ports: ValidationOnlyPorts,
     *,
     version: int | None = None,
+    before: datetime | None = None,
+    limit: int = MAX_PAGE,
 ) -> CorrectionProposalPage:
-    """Proposals made for one version (default: the current one), oldest first.
+    """Proposals made for one version (default: the current one), newest first.
 
     Raises:
         NotFoundError: no such creative visible to the caller.
     """
     creative = await versions.load_creative(db, ctx, creative_id)
-    rows = (
-        await db.scalars(
-            select(CorrectionProposal)
-            .where(
-                CorrectionProposal.tenant_id == ctx.tenant_id,
-                CorrectionProposal.creative_id == creative_id,
-                CorrectionProposal.base_version == (version or creative.current_version),
-            )
-            .order_by(CorrectionProposal.created_at, CorrectionProposal.id)
-            .limit(MAX_PROPOSALS)
-        )
-    ).all()
+    query = select(CorrectionProposal).where(
+        CorrectionProposal.tenant_id == ctx.tenant_id,
+        CorrectionProposal.creative_id == creative_id,
+        CorrectionProposal.base_version == (version or creative.current_version),
+    )
+    page, next_cursor = await newest_first_page(
+        db,
+        query,
+        created_at=CorrectionProposal.created_at,
+        row_id=CorrectionProposal.id,
+        sort_key=lambda row: (row[0].created_at, row[0].id),
+        before=before,
+        limit=limit,
+    )
     available = ports.corrections.available
     return CorrectionProposalPage(
-        items=[_read(row) for row in rows],
+        items=[_read(row[0]) for row in page],
         available=available,
         unavailable_reason=None if available else CorrectionsNotAvailableError.default_message,
+        next_cursor=next_cursor,
     )
 
 

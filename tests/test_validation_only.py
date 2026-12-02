@@ -840,12 +840,14 @@ async def test_accepting_a_correction_keeps_the_original_and_revalidates(
 async def test_rejecting_a_correction_changes_nothing(
     client: httpx.AsyncClient, world: World, auth: AuthHeaders, ports: Ports
 ) -> None:
-    ports.corrections = FakeCorrections(caption_fix)
+    engine = FakeCorrections(caption_fix)
+    ports.corrections = engine
     created = await _created(client, auth, world, caption=NO_DISCLOSURE)
     await _reported(client, auth, world, created["id"])
     items = (await _post(client, auth, world, f"{created['id']}/correction-proposals")).json()[
         "items"
     ]
+    asked_again = await _post(client, auth, world, f"{created['id']}/correction-proposals")
     path = f"{created['id']}/correction-proposals/{items[0]['proposal_id']}"
 
     rejected = await _post(client, auth, world, f"{path}/reject", {"note": "Keep ours"})
@@ -857,6 +859,11 @@ async def test_rejecting_a_correction_changes_nothing(
     assert rejected.json()["decided_by"] == "creator-a"
     assert twice.status_code == 409
     assert creative["version"] == 1
+    # The engine is asked once per report; asking again lists what it proposed.
+    assert engine.proposed == [1]
+    assert {item["proposal_id"] for item in asked_again.json()["items"]} == {
+        item["proposal_id"] for item in items
+    }
 
 
 async def test_picture_repair_offers_safe_options_and_changes_nothing(

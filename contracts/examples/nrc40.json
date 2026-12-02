@@ -570,7 +570,8 @@
     "body": {
       "items": [],
       "available": false,
-      "unavailable_reason": "Correction proposals (NRC-11) are not available yet."
+      "unavailable_reason": "Correction proposals (NRC-11) are not available yet.",
+      "next_cursor": null
     }
   },
   "correction_proposed": {
@@ -619,7 +620,8 @@
         }
       ],
       "available": true,
-      "unavailable_reason": null
+      "unavailable_reason": null,
+      "next_cursor": null
     }
   },
   "correction_accepted": {

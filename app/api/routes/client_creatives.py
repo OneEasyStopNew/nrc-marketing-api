@@ -5,6 +5,7 @@ from typing import Annotated, Any, Final
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Path, Query, Response, status
+from pydantic import AwareDatetime
 
 from app.api.deps import (
     ContextProviderDep,
@@ -233,8 +234,14 @@ async def list_correction_proposals(
     db: DbSession,
     ports: PortsDep,
     version: Annotated[int | None, Query(ge=1)] = None,
+    cursor: Annotated[
+        AwareDatetime | None, Query(description="next_cursor from the last page.")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=corrections.MAX_PAGE)] = 50,
 ) -> CorrectionProposalPage:
-    return await corrections.list_proposals(db, ctx, creative_id, ports, version=version)
+    return await corrections.list_proposals(
+        db, ctx, creative_id, ports, version=version, before=cursor, limit=limit
+    )
 
 
 @router.post(

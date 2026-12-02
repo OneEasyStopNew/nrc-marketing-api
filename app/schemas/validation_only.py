@@ -272,6 +272,9 @@ class CorrectionProposalPage(ApiModel):
     items: list[CorrectionProposalRead]
     available: bool = Field(description="False until NRC-11 proposals are wired.")
     unavailable_reason: str | None
+    next_cursor: datetime | None = Field(
+        default=None, description="Pass as cursor for the next (older) page."
+    )
 
 
 class CorrectionAccepted(ApiModel):
