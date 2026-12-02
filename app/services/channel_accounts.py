@@ -160,6 +160,11 @@ def _account_context(tenant_id: UUID, account_id: UUID) -> str:
     return f"channel-account:{tenant_id}:{account_id}"
 
 
+def seal_account_token(cipher: TokenCipher, account: ChannelAccount, token: str) -> str:
+    """The account's Page token encrypted at rest, bound to the tenant and account."""
+    return cipher.encrypt(token, context=_account_context(account.tenant_id, account.id))
+
+
 def decrypt_account_token(cipher: TokenCipher, account: ChannelAccount) -> SecretStr:
     """The account's Page token, for the publishing worker (NRC-14). Never log or return it.
 
@@ -475,9 +480,8 @@ def _apply_page(
         account.name = page.name
     # Page tokens made from a long-lived user token have no fixed expiry; check_account() asks
     # Meta for the real status.
-    account.token_encrypted = config.cipher.encrypt(
-        page.access_token.get_secret_value(),
-        context=_account_context(account.tenant_id, account.id),
+    account.token_encrypted = seal_account_token(
+        config.cipher, account, page.access_token.get_secret_value()
     )
     account.token_expires_at = None
     account.capability_version = CAPABILITY_VERSION

@@ -9,13 +9,17 @@ from uuid import UUID
 
 import httpx
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.api.routes.publications import get_approval_guard
+from app.core.config import get_settings
 from app.db.session import bind_tenant
 from app.models import ApprovalInvalidation, Publication
+from app.services.providers.meta_publisher_simulator import SimulatedMetaPublisher
 from app.services.publication_approval import build_approval_guard
+from scripts.seed_simulated_page import seed_simulated_page
 from tests.approval_flow import (
     add_image,
     create_creative,
@@ -25,7 +29,7 @@ from tests.approval_flow import (
     validate,
 )
 from tests.conftest import AuthHeaders, Sessions, World, owner_session
-from tests.publication_world import PUBLICATIONS, FakeGuard, FakeMedia, FakeMeta, Scene
+from tests.publication_world import KEY, PUBLICATIONS, FakeGuard, FakeMedia, FakeMeta, Scene
 from tests.social_world import Api
 
 # add_image stores generated images in this bucket; the worker signs URLs only for its own one.
@@ -204,3 +208,34 @@ async def test_an_approval_invalidated_after_scheduling_blocks_the_dispatch(
     assert scene.meta.sends() == 0
     # The worker (marketing_worker) recorded the evidence through the guard.
     assert ("ASSET_CHANGED", "dispatch") in await _invalidations(scene)
+
+
+async def test_the_demo_fallback_publishes_to_a_simulated_page_and_says_so(scene: Scene) -> None:
+    # PUBLISHING_MODE=simulator with the seeded Page: same approval and guard path, labelled.
+    settings = get_settings().model_copy(
+        update={
+            "app_env": "demo",
+            "publishing_mode": "simulator",
+            "token_encryption_key": SecretStr(KEY),
+        }
+    )
+    async with owner_session(scene.connection, scene.tenant) as db:
+        page, _ = await seed_simulated_page(db, settings, scene.tenant, by="ops-demo")
+    api = Api(scene.client, scene.auth, scene.tenant)
+    added = await api.put_account(scene.set_id, page.id)
+    assert added.status_code == 200, added.text
+    approved = await _approved_image(scene, page.id)
+    created = await scene.post(_publication(scene, approved, page.id))
+    assert created.status_code == 202, created.text
+
+    simulator = scene.publishing(guard=build_approval_guard(), publisher=SimulatedMetaPublisher())
+    await scene.run(publishing=simulator)
+
+    body = await _read(scene, created.json()["publication_id"])
+    assert (body["state"], body["state_code"], body["simulated"]) == (
+        "PUBLISHED",
+        "SIMULATED",
+        True,
+    )
+    assert body["permalink_url"].startswith("https://simulated-facebook.invalid/posts/9000")
+    assert scene.guard.calls == []

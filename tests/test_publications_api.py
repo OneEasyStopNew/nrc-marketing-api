@@ -567,6 +567,21 @@ async def test_publishers_pause_and_resume_their_tenant(scene: Scene, auth: Auth
     assert resumed.json()["tenant_paused"] is False
 
 
+async def test_publishing_controls_say_when_posts_are_simulated(
+    scene: Scene, settings_box: list[Settings]
+) -> None:
+    controls = "/v1/marketing/publishing-controls"
+    off = await scene.client.get(controls, headers=scene.headers())
+    settings_box[0] = get_settings().model_copy(
+        update={"app_env": "demo", "publishing_mode": "simulator"}
+    )
+
+    simulated = await scene.client.get(controls, headers=scene.headers())
+
+    assert off.json()["publishing_mode"] == "off"
+    assert simulated.json()["publishing_mode"] == "simulator"
+
+
 async def test_a_rule_change_after_validation_refuses_scheduling(
     scene: Scene, world: World
 ) -> None:
