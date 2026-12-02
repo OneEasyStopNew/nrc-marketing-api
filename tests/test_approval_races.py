@@ -49,6 +49,7 @@ from tests.approval_flow import (
     get_manifest,
     history,
     image_run,
+    review_accounts,
     validate,
 )
 from tests.conftest import AuthHeaders, IntegrationEnv, SeededTenant, StaticKeys
@@ -94,6 +95,7 @@ async def tenant(committed_tenant: SeededTenant, owner_engine: AsyncEngine) -> S
             )
             for study in (committed_tenant.study_id, committed_tenant.closed_study_id)
         )
+        db.add_all(review_accounts(committed_tenant.tenant_id))
         await db.commit()
     return committed_tenant
 
@@ -216,6 +218,7 @@ def _closed_snapshot(tenant: SeededTenant) -> StudySnapshot:
         tenant_id=tenant.tenant_id,
         study_id=tenant.study_id,
         version=2,
+        title="[SYNTHETIC] Open study",
         recruitment_status=RecruitmentStatus.CLOSED,
         language=Language.EN,
         facts=SYNTHETIC_FACTS,

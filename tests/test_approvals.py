@@ -21,16 +21,20 @@ from app.db.session import bind_tenant
 from app.models import (
     Approval,
     ApprovalInvalidation,
+    ChannelAccount,
     Membership,
     MembershipStudy,
     PolicyBundle,
     StudySnapshot,
 )
+from app.models.channel_accounts import AccountChannel, AccountState
 from app.models.enums import BundleLifecycleState, Channel, Language, Outcome, RecruitmentStatus
+from app.models.social_access import SocialSet, SocialSetAccount
 from app.schemas.validations import RuleResultValue
 from app.services import approvals
 from app.services.approval_placement import DispatchPlacement
 from app.services.approvals import ApprovalRules
+from app.services.channel_accounts import CAPABILITY_VERSION
 from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.approval_flow import (
     ACCOUNT_ID,
@@ -46,6 +50,7 @@ from tests.approval_flow import (
     get_manifest,
     history,
     image_run,
+    review_accounts,
     validate,
 )
 from tests.conftest import (
@@ -57,6 +62,7 @@ from tests.conftest import (
     bind_test_tenant,
     owner_session,
 )
+from tests.social_world import FAKE_TOKEN
 
 # Extra members of tenant A, on top of the world's creator-a and reviewer-a.
 EXTRA_MEMBERS = {
@@ -93,6 +99,7 @@ def app_overrides(knobs: Knobs) -> dict[Callable[..., object], Callable[..., obj
 @pytest.fixture(autouse=True)
 async def extra_members(connection: AsyncConnection, world: World) -> None:
     async with owner_session(connection, world.a.tenant_id) as db:
+        db.add_all(review_accounts(world.a.tenant_id))
         db.add_all(
             Membership(tenant_id=world.a.tenant_id, user_sub=sub, roles=roles)
             for sub, roles in EXTRA_MEMBERS.items()
@@ -824,6 +831,7 @@ async def _new_snapshot(
                 tenant_id=world.a.tenant_id,
                 study_id=world.a.study_id,
                 version=2,
+                title="[SYNTHETIC] Open study",
                 recruitment_status=status,
                 language=Language.EN,
                 facts=SYNTHETIC_FACTS,
@@ -991,6 +999,105 @@ async def test_a_manifest_shown_for_one_account_cannot_approve_another(
     assert response.json()["code"] == "APPROVAL_MANIFEST_MISMATCH"
     assert response.json()["details"]["manifest_sha256"] == other["manifest_sha256"]
     assert await _count(connection, world.a.tenant_id, Approval) == 0
+
+
+async def _account(
+    connection: AsyncConnection,
+    tenant_id: UUID,
+    *,
+    channel: AccountChannel = AccountChannel.FACEBOOK,
+    state: AccountState = AccountState.CONNECTED,
+    in_ungranted_set: bool = False,
+) -> UUID:
+    # A channel account like NRC-13 stores it; optionally in a social set no group is granted.
+    account_id = uuid4()
+    async with owner_session(connection, tenant_id) as db:
+        db.add(
+            ChannelAccount(
+                id=account_id,
+                tenant_id=tenant_id,
+                channel=channel,
+                provider_account_id=str(account_id.int)[:15],
+                page_id=str(account_id.int)[:15],
+                name="Synthetic Clinic East",
+                state=state,
+                token_encrypted=None if state is AccountState.DISCONNECTED else FAKE_TOKEN,
+                capability_version=CAPABILITY_VERSION,
+                connected_by="admin-a",
+                connected_at=datetime(2026, 11, 30, tzinfo=UTC),
+            )
+        )
+        if in_ungranted_set:
+            social_set = SocialSet(
+                tenant_id=tenant_id, name="Brand East", name_key="brand east", created_by="admin-a"
+            )
+            db.add(social_set)
+            await db.flush()
+            db.add(
+                SocialSetAccount(
+                    tenant_id=tenant_id,
+                    account_id=account_id,
+                    social_set_id=social_set.id,
+                    added_by="admin-a",
+                )
+            )
+    return account_id
+
+
+async def _unusable_account(connection: AsyncConnection, world: World, case: str) -> UUID:
+    match case:
+        case "unknown":
+            return uuid4()
+        case "other-tenant":
+            return await _account(connection, world.b.tenant_id)
+        case "disconnected":
+            return await _account(connection, world.a.tenant_id, state=AccountState.DISCONNECTED)
+        case "instagram":
+            return await _account(connection, world.a.tenant_id, channel=AccountChannel.INSTAGRAM)
+        case "not-granted":
+            return await _account(connection, world.a.tenant_id, in_ungranted_set=True)
+        case _:
+            raise ValueError(case)
+
+
+@pytest.mark.parametrize(
+    "case", ["unknown", "other-tenant", "disconnected", "instagram", "not-granted"]
+)
+async def test_an_account_the_reviewer_cannot_publish_to_is_not_found(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    case: str,
+) -> None:
+    creative = await _prepare(client, auth, connection, world)
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    account = await _unusable_account(connection, world, case)
+
+    manifest = await client.get(
+        f"{API}/creatives/{creative['id']}/approval-manifest",
+        headers=auth("reviewer-a", world.a.tenant_id),
+        params={"channel_account_id": str(account)},
+    )
+    response = await decide(client, auth, world.a.tenant_id, view, account=account)
+
+    assert manifest.status_code == 404, manifest.text
+    assert response.status_code == 404, response.text
+    assert response.json()["code"] == "NOT_FOUND"
+    assert await _count(connection, world.a.tenant_id, Approval) == 0
+
+
+async def test_a_page_of_a_meta_app_in_development_mode_can_be_approved_for(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    creative = await _prepare(client, auth, connection, world)
+    account = await _account(connection, world.a.tenant_id, state=AccountState.TEST_ONLY)
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"], account=account)
+    response = await decide(client, auth, world.a.tenant_id, view)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["manifest"]["placement"]["channel_account_id"] == str(account)
 
 
 ELSEWHERE: list[Any] = [
