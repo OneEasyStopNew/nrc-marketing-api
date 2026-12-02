@@ -9,7 +9,7 @@ approval_invalidations by the edit, the next decision, the reconcile and the dis
 """
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -343,6 +343,7 @@ async def assert_dispatch_allowed(
     *,
     placement: DispatchPlacement,
     now: datetime | None = None,
+    clock: Callable[[], datetime] = utc_now,
 ) -> DispatchClearance:
     """The fresh gate check final dispatch (NRC-14) runs, first thing in its transaction.
 
@@ -351,6 +352,10 @@ async def assert_dispatch_allowed(
     transaction and commits. The session must be bound to the tenant and its role needs UPDATE
     on creatives (marketing_app has it; NRC-14 must grant the worker the same if it dispatches
     from there).
+
+    Freshness is judged at the time read from clock once the locks are held, right before the
+    check, so expiry while waiting for a lock counts. now, when given, is the caller's dispatch
+    time and a lower bound: the later of the two is used.
 
     placement is where the dispatch will publish. It must name the channel account and match
     the approved placement exactly (channel, account, audience, site, link); clearance for one
@@ -368,7 +373,6 @@ async def assert_dispatch_allowed(
         ApprovalPlacementMismatchError: the dispatch goes elsewhere than approved
             (details.fields).
     """
-    now = utc_now() if now is None else now
     approval = await db.scalar(
         select(Approval).where(Approval.tenant_id == tenant_id, Approval.id == approval_id)
     )
@@ -388,7 +392,9 @@ async def assert_dispatch_allowed(
     )
     latest = await _latest_decision(db, tenant_id, approval.creative_id)
     recorded = (await _invalidations(db, tenant_id, [approval.id])).get(approval.id, [])
-    findings = _findings(approval, current, 0 if latest is None else latest.sequence, now)
+    # Sampled only now: the time spent queued behind the locks above must count.
+    checked_at = clock() if now is None else max(now, clock())
+    findings = _findings(approval, current, 0 if latest is None else latest.sequence, checked_at)
     reasons = _ordered({f.reason for f in findings} | {item.reason for item in recorded})
     if reasons:
         await record(db, tenant_id, approval.id, findings, InvalidationSource.DISPATCH)

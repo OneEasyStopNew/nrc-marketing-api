@@ -1,10 +1,11 @@
 # Approval races on committed data with independent connections (NRC-12): approve against edit,
-# and dispatch against study closure. Each race is forced into one order by holding a lock and
-# waiting until the contenders queue behind it, so both orders are tested every run.
+# dispatch against study closure, and dispatch against the clock. Each race is forced into one
+# order by holding a lock and waiting until the contenders queue behind it, so both orders are
+# tested every run.
 
 import asyncio
 from collections.abc import AsyncIterator, Callable, Coroutine
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -27,9 +28,15 @@ from app.core.config import get_settings
 from app.core.errors import ApprovalNotFreshError
 from app.db.session import TenantSession, bind_tenant, create_engine, create_sessionmaker
 from app.main import create_app
-from app.models import ApprovalInvalidation, Membership, MembershipStudy, StudySnapshot
+from app.models import (
+    Approval,
+    ApprovalInvalidation,
+    Membership,
+    MembershipStudy,
+    StudySnapshot,
+)
 from app.models.enums import Language, RecruitmentStatus
-from app.services.approvals import DispatchClearance, assert_dispatch_allowed
+from app.services.approvals import DispatchClearance, assert_dispatch_allowed, utc_now
 from app.services.study_locks import lock_study_for_change
 from scripts.reconcile_approvals import reconcile
 from scripts.seed_demo import SYNTHETIC_FACTS
@@ -232,12 +239,15 @@ async def _dispatch(
     sessions: async_sessionmaker[AsyncSession],
     tenant: SeededTenant,
     approval_id: UUID,
+    *,
+    now: datetime | None = None,
+    clock: Callable[[], datetime] = utc_now,
 ) -> Outcome:
     async with sessions() as db:
         await bind_tenant(db, tenant.tenant_id)
         try:
             clearance = await assert_dispatch_allowed(
-                db, tenant.tenant_id, approval_id, placement=PLACEMENT
+                db, tenant.tenant_id, approval_id, placement=PLACEMENT, now=now, clock=clock
             )
         except ApprovalNotFreshError as refused:
             return refused
@@ -312,6 +322,51 @@ async def test_a_study_closure_waits_for_a_dispatch_in_progress(
 
     assert clearance.approval_id == approval_id
     assert "STUDY_CLOSED" in _stale_reasons(after)
+
+
+async def test_an_approval_expiring_while_the_dispatch_waits_for_the_lock_is_refused(
+    http: httpx.AsyncClient,
+    tenant: SeededTenant,
+    signing_key: RSAPrivateKey,
+    test_env: IntegrationEnv,
+    owner_engine: AsyncEngine,
+    app_sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    approval_id = await _approved(http, AuthHeaders(signing_key), tenant, owner_engine)
+    async with AsyncSession(owner_engine, sync_session_class=TenantSession) as db:
+        await bind_tenant(db, tenant.tenant_id)
+        creative_id, expires_at = (
+            await db.execute(
+                select(Approval.creative_id, Approval.expires_at).where(Approval.id == approval_id)
+            )
+        ).one()
+    assert expires_at is not None
+    # The dispatcher's clock: one second before expiry when it starts, as NRC-14 samples it.
+    clock_reading = [expires_at - timedelta(seconds=1)]
+
+    async with owner_engine.connect() as blocker:
+        await blocker.execute(
+            text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(tenant.tenant_id)}
+        )
+        await blocker.execute(
+            text("SELECT 1 FROM creatives WHERE id = :c FOR UPDATE"), {"c": creative_id}
+        )
+        async with asyncio.TaskGroup() as group:
+            dispatch = group.create_task(
+                _dispatch(
+                    app_sessions,
+                    tenant,
+                    approval_id,
+                    now=clock_reading[0],
+                    clock=lambda: clock_reading[0],
+                )
+            )
+            await _until_waiting(test_env, 1)
+            # The approval expires while the dispatch is queued behind the edit's lock.
+            clock_reading[0] = expires_at + timedelta(seconds=1)
+            await blocker.commit()
+
+    assert _stale_reasons(dispatch.result()) == ["EXPIRED"]
 
 
 async def test_the_reconcile_script_records_invalidations_once(
