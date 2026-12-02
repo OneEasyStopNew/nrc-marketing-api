@@ -251,6 +251,9 @@ async def test_limits_come_from_settings(
         "video_types": ["video/mp4"],
         "video_max_bytes": 4096,
         "video_max_seconds": 30,
+        "video_max_long_edge_px": 1920,
+        "video_max_short_edge_px": 1080,
+        "video_max_fps": 60,
         "upload_url_ttl_seconds": 120,
     }
 
@@ -269,6 +272,9 @@ async def test_limits_default_values_and_reviewers_can_read(
         "video_types": list(configured.upload_video_types),
         "video_max_bytes": configured.upload_video_max_bytes,
         "video_max_seconds": configured.upload_video_max_seconds,
+        "video_max_long_edge_px": configured.upload_video_max_long_edge,
+        "video_max_short_edge_px": configured.upload_video_max_short_edge,
+        "video_max_fps": configured.upload_video_max_fps,
         "upload_url_ttl_seconds": configured.upload_url_ttl_seconds,
     }
 

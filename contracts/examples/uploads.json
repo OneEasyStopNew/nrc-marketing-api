@@ -15,7 +15,10 @@
         "video/mp4"
       ],
       "video_max_bytes": 104857600,
-      "video_max_seconds": 90
+      "video_max_seconds": 90,
+      "video_max_long_edge_px": 1920,
+      "video_max_short_edge_px": 1080,
+      "video_max_fps": 60
     }
   },
   "upload_created": {
@@ -778,7 +781,7 @@
       "status": "REJECTED",
       "reason": {
         "code": "VIDEO_UNSUPPORTED_CODEC",
-        "message": "The video or audio codec is not supported. Export it as H.264 video in an MP4.",
+        "message": "The video or audio codec is not supported. Export it as an MP4 with H.264 video (AAC or MP3 audio) and upload that file.",
         "retryable": false
       },
       "name": "clip.mp4",
@@ -815,7 +818,7 @@
       "status": "REJECTED",
       "reason": {
         "code": "VIDEO_UNSUPPORTED_CONTAINER",
-        "message": "This video format is not supported. Export it as an MP4 with one video track.",
+        "message": "This video format is not supported (for example an iPhone MOV). Export it as an MP4 with H.264 video and one video track, and upload that file.",
         "retryable": false
       },
       "name": "clip.mp4",

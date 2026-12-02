@@ -89,9 +89,23 @@ class _Format(BaseModel):
     tags: _Tags | None = None
 
 
+class _SideData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    # ffprobe 5 and later: the display matrix's rotation in degrees.
+    rotation: float | None = None
+
+
+class _StreamTags(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    # Older ffprobe and some writers: rotation as a tag.
+    rotate: str | None = None
+
+
 class _Stream(BaseModel):
     model_config = ConfigDict(extra="ignore")
     codec_type: str | None = None
+    side_data_list: list[_SideData] | None = None
+    tags: _StreamTags | None = None
     codec_name: str | None = None
     width: int | None = None
     height: int | None = None
@@ -225,6 +239,41 @@ def _single_video(streams: list[_Stream]) -> _Stream:
     return video[0]
 
 
+def _quarter_turns(video: _Stream) -> int:
+    # How many quarter turns the player applies to the picture: phones record landscape and
+    # mark the clip rotated. Only multiples of 90 degrees are meaningful.
+    angle: float | None = None
+    for data in video.side_data_list or []:
+        if data.rotation is not None:
+            angle = data.rotation
+            break
+    if angle is None and video.tags is not None and video.tags.rotate is not None:
+        try:
+            angle = float(video.tags.rotate)
+        except ValueError:
+            raise _corrupt() from None
+    if angle is None:
+        return 0
+    if not math.isfinite(angle) or abs(angle - round(angle)) > 0.01 or round(angle) % 90 != 0:
+        raise _corrupt()
+    return (round(angle) // 90) % 4
+
+
+def _displayed_size(video: _Stream, settings: Settings) -> tuple[int, int]:
+    # Width and height as the viewer sees them, checked against the long and short edge limits.
+    width, height = video.width, video.height
+    if width is None or height is None or width <= 0 or height <= 0:
+        raise _corrupt()
+    if _quarter_turns(video) % 2 == 1:
+        width, height = height, width
+    if (
+        max(width, height) > settings.upload_video_max_long_edge
+        or min(width, height) > settings.upload_video_max_short_edge
+    ):
+        raise MediaRejectedError("MEDIA_TOO_LARGE", "The video resolution is above the limit")
+    return width, height
+
+
 def _duration_ms(probe: _Probe, video: _Stream, settings: Settings) -> tuple[int, Decimal]:
     container = _seconds(probe.format.duration)
     if container is None or container == 0:
@@ -259,11 +308,7 @@ def evaluate(output: bytes, settings: Settings, *, inspector_version: str) -> Vi
     audio = next((s for s in probe.streams if s.codec_type == "audio"), None)
     if audio is not None and audio.codec_name not in ALLOWED_AUDIO_CODECS:
         raise MediaRejectedError("VIDEO_UNSUPPORTED_CODEC", "This audio codec is not supported")
-    width, height = video.width, video.height
-    if width is None or height is None or width <= 0 or height <= 0:
-        raise _corrupt()
-    if width * height > settings.upload_video_max_pixels:
-        raise MediaRejectedError("MEDIA_TOO_LARGE", "The video resolution is above the limit")
+    width, height = _displayed_size(video, settings)
     duration_ms, seconds = _duration_ms(probe, video, settings)
     rate = _frame_rate(video.r_frame_rate)
     if rate <= 0 or rate > settings.upload_video_max_fps:

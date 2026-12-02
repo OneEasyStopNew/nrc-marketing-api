@@ -129,11 +129,26 @@ def clips(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, bytes]
         "ok": [*video, *audio, *h264, "-c:a", "aac", "-shortest"],
         "silent": [*video, *h264],
         "hevc": [*video, "-c:v", "libx265", "-pix_fmt", "yuv420p"],
+        "portrait": ["-f", "lavfi", "-i", "testsrc=duration=1:size=1080x1920:rate=5", *h264],
     }
     for name, args in specs.items():
         target = directory / f"{name}.mp4"
         _ffmpeg(*args, str(target))
         made[name] = target.read_bytes()
+    # A landscape recording a phone marked as rotated: displayed as portrait.
+    rotated = directory / "rotated.mp4"
+    landscape = ["-f", "lavfi", "-i", "testsrc=duration=1:size=1920x1080:rate=5", *h264]
+    _ffmpeg(*landscape, str(directory / "landscape.mp4"))
+    _ffmpeg(
+        "-display_rotation",
+        "90",
+        "-i",
+        str(directory / "landscape.mp4"),
+        "-c",
+        "copy",
+        str(rotated),
+    )
+    made["rotated"] = rotated.read_bytes()
     yield made
 
 
@@ -405,6 +420,35 @@ async def test_a_silent_video_is_ready_and_says_it_has_no_audio(
 
 @needs_seaweedfs
 @needs_ffmpeg
+@pytest.mark.parametrize("name", ["portrait", "rotated"])
+async def test_a_portrait_video_is_ready_with_the_size_the_viewer_sees(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    simulator: SimulatedScanner,
+    settings: Settings,
+    inspector_version: str,
+    clips: dict[str, bytes],
+    name: str,
+) -> None:
+    asset_id = await _quarantined(client, auth, world.a, clips[name])
+
+    assert await _run(sessions, storage, simulator, settings, inspector_version) == 1
+
+    body = await _status(client, auth, world.a, asset_id)
+    assert body["status"] == "READY"
+    assert (body["width_px"], body["height_px"]) == (1080, 1920)
+    row = await _row(connection, world.a, asset_id)
+    assert (row.width_px, row.height_px) == (1080, 1920)
+    assets = await _asset_rows(connection, world.a)
+    assert [(asset.width_px, asset.height_px) for asset in assets] == [(1080, 1920)]
+
+
+@needs_seaweedfs
+@needs_ffmpeg
 async def test_a_second_run_finds_nothing_to_inspect_and_adds_no_asset(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
@@ -626,6 +670,8 @@ async def test_the_limits_endpoint_reports_the_video_limits(
     body = response.json()
     assert body["video_types"] == [MP4]
     assert (body["video_max_bytes"], body["video_max_seconds"]) == (4096, 30)
+    assert (body["video_max_long_edge_px"], body["video_max_short_edge_px"]) == (1920, 1080)
+    assert body["video_max_fps"] == 60
     assert body["image_max_bytes"] == small_video_cap.upload_image_max_bytes
 
 
@@ -667,6 +713,8 @@ async def test_a_video_type_outside_the_setting_is_not_accepted(
     assert response.status_code == 422
     assert response.json()["details"]["field"] == "mime_type"
     assert MP4 in response.json()["details"]["accepted"]
+    # The way out is in the message: export an MP4 and upload that.
+    assert "Export it as an MP4" in response.json()["message"]
 
 
 # ---- Library, tenants and permissions

@@ -51,6 +51,13 @@ class UploadLimits(ApiModel):
     video_types: list[str] = Field(default_factory=list, examples=[["video/mp4"]])
     video_max_bytes: int | None = Field(default=None, examples=[104_857_600])
     video_max_seconds: int | None = Field(default=None, examples=[90])
+    video_max_long_edge_px: int | None = Field(
+        default=None, description="Longest edge of the displayed picture.", examples=[1920]
+    )
+    video_max_short_edge_px: int | None = Field(
+        default=None, description="Shortest edge of the displayed picture.", examples=[1080]
+    )
+    video_max_fps: int | None = Field(default=None, examples=[60])
     upload_url_ttl_seconds: int = Field(examples=[600])
 
 

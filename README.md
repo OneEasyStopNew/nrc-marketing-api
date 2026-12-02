@@ -273,7 +273,10 @@ on Windows) or set `VIDEO_PROBE_BINARY`. The worker refuses to start without the
 records its version with every video. The file is streamed to a private temp directory (never held
 in memory) and removed afterwards, so the pod needs ephemeral storage of at least twice
 `UPLOAD_VIDEO_MAX_BYTES`. Limits are `UPLOAD_VIDEO_*`; the defaults are proposals until the product
-owner confirms them. Inspection reads headers, not every frame: a clip with damaged picture data
+owner confirms them: today they are pilot limits agreed on 2 Dec 2026 for the first NRC-9 demo
+and staging candidate (MP4, H.264, optional AAC or MP3, 100 MiB, 90 s, 60 fps, long edge 1920 and
+short edge 1080 as displayed), configurable and pending NRC's confirmation for production.
+Inspection reads headers, not every frame: a clip with damaged picture data
 can still be `READY`. The worker image is the `worker` target of the Dockerfile
 (`docker build --target worker`), the one with ffmpeg; the default target is the API image.
 

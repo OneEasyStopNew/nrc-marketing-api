@@ -101,11 +101,13 @@ REASONS: Final[Mapping[UploadReasonCode, ReasonText]] = MappingProxyType(
             "The video is longer than the limit. See the upload limits.", False
         ),
         UploadReasonCode.VIDEO_UNSUPPORTED_CODEC: ReasonText(
-            "The video or audio codec is not supported. Export it as H.264 video in an MP4.",
+            "The video or audio codec is not supported. Export it as an MP4 with H.264 video "
+            "(AAC or MP3 audio) and upload that file.",
             False,
         ),
         UploadReasonCode.VIDEO_UNSUPPORTED_CONTAINER: ReasonText(
-            "This video format is not supported. Export it as an MP4 with one video track.",
+            "This video format is not supported (for example an iPhone MOV). Export it as an MP4 "
+            "with H.264 video and one video track, and upload that file.",
             False,
         ),
         UploadReasonCode.VIDEO_TOO_MANY_FRAMES: ReasonText(
@@ -128,6 +130,9 @@ def upload_limits(settings: Settings) -> UploadLimits:
         video_types=list(settings.upload_video_types),
         video_max_bytes=settings.upload_video_max_bytes,
         video_max_seconds=settings.upload_video_max_seconds,
+        video_max_long_edge_px=settings.upload_video_max_long_edge,
+        video_max_short_edge_px=settings.upload_video_max_short_edge,
+        video_max_fps=settings.upload_video_max_fps,
         upload_url_ttl_seconds=settings.upload_url_ttl_seconds,
     )
 
@@ -290,8 +295,15 @@ def _check_uploader(ctx: TenantContext, upload: MediaUpload) -> None:
 def _check_limits(body: UploadCreate, settings: Settings) -> None:
     accepted = (*settings.upload_image_types, *settings.upload_video_types)
     if body.mime_type not in accepted:
+        # A video in another format (an iPhone MOV, WebM) gets the way out, not just a refusal.
+        message = (
+            "This video format is not accepted. Export it as an MP4 with H.264 video and upload "
+            "that file."
+            if body.mime_type.startswith("video/")
+            else "This file type is not accepted."
+        )
         raise UploadNotAcceptedError(
-            "This file type is not accepted.",
+            message,
             details={"field": "mime_type", "accepted": list(accepted)},
         )
     max_bytes = (

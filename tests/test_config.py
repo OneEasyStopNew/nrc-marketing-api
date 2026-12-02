@@ -115,7 +115,10 @@ def test_video_upload_defaults_are_separate_from_the_image_limits() -> None:
     assert settings.upload_video_max_bytes == 100 * 1024 * 1024
     assert settings.upload_video_max_bytes != settings.upload_image_max_bytes
     assert settings.upload_video_max_seconds == 90
-    assert settings.upload_video_max_pixels == 1920 * 1080
+    assert (settings.upload_video_max_long_edge, settings.upload_video_max_short_edge) == (
+        1920,
+        1080,
+    )
     assert settings.upload_video_max_fps == 60
     assert settings.upload_video_max_frames == 90 * 60
     assert settings.video_inspect_timeout_seconds == 30
@@ -127,7 +130,7 @@ def test_video_upload_defaults_are_separate_from_the_image_limits() -> None:
     [
         ("upload_video_max_bytes", 524_288_000, 524_288_001),
         ("upload_video_max_seconds", 600, 601),
-        ("upload_video_max_pixels", 8_294_400, 8_294_401),
+        ("upload_video_max_long_edge", 7680, 7681),
         ("upload_video_max_fps", 120, 121),
         ("upload_video_max_frames", 100_000, 100_001),
         ("video_inspect_timeout_seconds", 300, 301),
@@ -146,7 +149,8 @@ def test_video_limits_are_bounded_at_exactly_the_limit(
     [
         ("upload_video_max_bytes", 1023),
         ("upload_video_max_seconds", 0),
-        ("upload_video_max_pixels", 0),
+        ("upload_video_max_long_edge", 0),
+        ("upload_video_max_short_edge", 0),
         ("upload_video_max_fps", 0),
         ("upload_video_max_frames", 0),
         ("video_inspect_timeout_seconds", 4),
@@ -155,6 +159,20 @@ def test_video_limits_are_bounded_at_exactly_the_limit(
 def test_video_limits_cannot_be_zero_or_negative(field: str, too_small: int) -> None:
     with pytest.raises(ValidationError, match=field):
         _settings(**{field: too_small})
+
+
+def test_the_short_edge_is_bounded_at_exactly_its_limit() -> None:
+    settings = _settings(upload_video_max_long_edge=7680, upload_video_max_short_edge=4320)
+
+    assert settings.upload_video_max_short_edge == 4320
+    with pytest.raises(ValidationError, match="upload_video_max_short_edge"):
+        _settings(upload_video_max_long_edge=7680, upload_video_max_short_edge=4321)
+
+
+def test_the_short_edge_cannot_be_above_the_long_edge() -> None:
+    assert _settings(upload_video_max_long_edge=1000, upload_video_max_short_edge=1000)
+    with pytest.raises(ValidationError, match="max_short_edge must not be above the long edge"):
+        _settings(upload_video_max_long_edge=1000, upload_video_max_short_edge=1001)
 
 
 def test_upload_video_types_are_normalised() -> None:

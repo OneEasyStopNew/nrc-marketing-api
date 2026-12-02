@@ -6,6 +6,7 @@ installed; the CI workflow and the worker image must have them (a skip is not a 
 """
 
 import asyncio
+import os
 import shutil
 import subprocess
 import sys
@@ -58,6 +59,33 @@ def _ffmpeg(*args: str) -> None:
     )
 
 
+# Clips for the picture-size limits: coded width, coded height and a rotation in degrees that
+# the player applies (phones record landscape and mark the clip rotated). Even sizes, because
+# the pixel format needs them; short and slow so they are cheap to make.
+SIZED_CLIPS: dict[str, tuple[int, int, int]] = {
+    "landscape_max": (1920, 1080, 0),
+    "portrait_max": (1080, 1920, 0),
+    "rotated_to_portrait": (1920, 1080, 90),
+    "rotated_to_landscape": (1080, 1920, 270),
+    "long_edge_over": (1922, 1080, 0),
+    "short_edge_over": (1920, 1082, 0),
+    "portrait_long_over": (1080, 1922, 0),
+    "portrait_short_over": (1082, 1920, 0),
+    "rotated_long_edge_over": (1922, 1080, 90),
+}
+
+
+def _sized_clip(target: Path, width: int, height: int, degrees: int) -> None:
+    source = f"testsrc=duration=1:size={width}x{height}:rate=5"
+    encoded = target.with_name(target.stem + "-unrotated.mp4")
+    _ffmpeg("-f", "lavfi", "-i", source, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(encoded))
+    if degrees == 0:
+        encoded.replace(target)
+        return
+    # Rotation is only a display matrix on the stream: the coded size stays as encoded.
+    _ffmpeg("-display_rotation", str(degrees), "-i", str(encoded), "-c", "copy", str(target))
+
+
 def _video_input() -> list[str]:
     return ["-f", "lavfi", "-i", f"testsrc=duration={SECONDS}:size={WIDTH}x{HEIGHT}:rate={FPS}"]
 
@@ -103,6 +131,9 @@ def clips(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Path]]
     _ffmpeg(*_video_input(), *_audio_input(), *h264, "-c:a", "aac", str(made["moov_at_end"]))
     _ffmpeg(*_video_input(), *_audio_input(), *h264, "-c:a", "libmp3lame", str(made["mp3_audio"]))
     _ffmpeg(*_video_input(), *_audio_input(), *h264, "-c:a", "libopus", str(made["opus_audio"]))
+    for name, (width, height, turns) in SIZED_CLIPS.items():
+        made[name] = directory / f"{name}.mp4"
+        _sized_clip(made[name], width, height, turns)
     yield made
 
 
@@ -126,6 +157,15 @@ async def _rejected(path: Path, code: str, **overrides: Any) -> None:
     with pytest.raises(MediaRejectedError, match=MESSAGES[code]) as raised:
         await _inspect(path, **overrides)
     assert raised.value.code == code
+
+
+def test_the_video_tools_are_installed_when_running_in_ci() -> None:
+    # Every inspection test above skips without the tools, and a skip is not a pass: on CI the
+    # missing tools must fail the run instead.
+    if os.environ.get("CI") is None:
+        pytest.skip("not running in CI")
+    assert shutil.which("ffprobe") is not None
+    assert shutil.which("ffmpeg") is not None
 
 
 # ---- What a good file gives
@@ -189,9 +229,63 @@ async def test_total_frames_at_the_limit_pass_and_one_fewer_is_refused(
 
 
 @needs_ffmpeg
-async def test_pixels_at_the_limit_pass_and_one_fewer_is_refused(clips: dict[str, Path]) -> None:
-    await _inspect(clips["ok"], upload_video_max_pixels=WIDTH * HEIGHT)
-    await _rejected(clips["ok"], "MEDIA_TOO_LARGE", upload_video_max_pixels=WIDTH * HEIGHT - 1)
+async def test_each_picture_edge_at_the_limit_passes_and_one_pixel_less_is_refused(
+    clips: dict[str, Path],
+) -> None:
+    await _inspect(
+        clips["ok"], upload_video_max_long_edge=WIDTH, upload_video_max_short_edge=HEIGHT
+    )
+    await _rejected(
+        clips["ok"],
+        "MEDIA_TOO_LARGE",
+        upload_video_max_long_edge=WIDTH - 1,
+        upload_video_max_short_edge=HEIGHT - 1,
+    )
+    await _rejected(
+        clips["ok"],
+        "MEDIA_TOO_LARGE",
+        upload_video_max_long_edge=WIDTH,
+        upload_video_max_short_edge=HEIGHT - 1,
+    )
+
+
+# ---- The pilot limits as shipped: landscape up to 1920x1080, portrait up to 1080x1920
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(
+    ("name", "displayed"),
+    [
+        ("landscape_max", (1920, 1080)),
+        ("portrait_max", (1080, 1920)),
+        # Coded landscape but marked rotated: reported as the viewer sees it.
+        ("rotated_to_portrait", (1080, 1920)),
+        ("rotated_to_landscape", (1920, 1080)),
+    ],
+)
+async def test_the_default_limits_accept_landscape_and_portrait_at_their_maximum(
+    clips: dict[str, Path], name: str, displayed: tuple[int, int]
+) -> None:
+    info = await _inspect(clips[name])
+
+    assert (info.width_px, info.height_px) == displayed
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(
+    "name",
+    [
+        "long_edge_over",
+        "short_edge_over",
+        "portrait_long_over",
+        "portrait_short_over",
+        "rotated_long_edge_over",
+    ],
+)
+async def test_one_step_past_the_default_picture_limits_is_refused(
+    clips: dict[str, Path], name: str
+) -> None:
+    await _rejected(clips[name], "MEDIA_TOO_LARGE")
 
 
 # ---- Hostile and unsupported files

@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, HttpUrl, SecretStr, field_validator, model_validator
+from pydantic import Field, HttpUrl, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.core.media_types import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
@@ -199,13 +199,20 @@ class Settings(RetrievalSettings):
     # Accepted MIME types, comma-separated in the environment.
     upload_image_types: Annotated[tuple[str, ...], NoDecode] = ("image/png", "image/jpeg")
     # Client videos. The file goes to a temp file on the worker (never into memory), so the
-    # ceiling is disk, not RAM. Final numbers come from the product owner (Vishnu).
+    # ceiling is disk, not RAM. The defaults are the pilot limits Vishnu agreed on 2 Dec 2026 for
+    # the first NRC-9 demo and staging candidate: configurable, not a production decision.
+    # Temporary (owner Firoz): when NRC confirms the production limits, set the defaults to them
+    # and drop "pilot" from this comment, .env.example and contracts/examples/uploads.md; the
+    # boundary tests in tests/test_video_probe.py then move to the new numbers.
     upload_video_max_bytes: int = Field(default=104_857_600, ge=1024, le=524_288_000)
     upload_video_types: Annotated[tuple[str, ...], NoDecode] = ("video/mp4",)
     # Longest accepted clip, and the guards against files that are small but expand into a
-    # lot of work: pixels per frame, frames per second and frames in total.
+    # lot of work: picture size, frames per second and frames in total. The picture size is
+    # checked as it is displayed (rotation applied): the long edge up to 1920 and the short edge
+    # up to 1080 accept landscape 1920x1080 and portrait 1080x1920 alike.
     upload_video_max_seconds: int = Field(default=90, ge=1, le=600)
-    upload_video_max_pixels: int = Field(default=2_073_600, ge=1, le=8_294_400)
+    upload_video_max_long_edge: int = Field(default=1920, ge=1, le=7680)
+    upload_video_max_short_edge: int = Field(default=1080, ge=1, le=4320)
     upload_video_max_fps: int = Field(default=60, ge=1, le=120)
     upload_video_max_frames: int = Field(default=5_400, ge=1, le=100_000)
     # The probe runs in a child process that is killed when this runs out.
@@ -298,6 +305,16 @@ class Settings(RetrievalSettings):
                 f"supported: {', '.join(sorted(SUPPORTED_UPLOAD_VIDEO_TYPES))}"
             )
         return types
+
+    @field_validator("upload_video_max_short_edge")
+    @classmethod
+    def _short_edge_is_not_above_the_long_edge(cls, value: int, info: ValidationInfo) -> int:
+        # A field validator, not a model validator: pydantic echoes a model validator's whole
+        # input in its error, which would put secrets in start-up logs.
+        long_edge = info.data.get("upload_video_max_long_edge")
+        if long_edge is not None and value > long_edge:
+            raise ValueError("upload_video_max_short_edge must not be above the long edge")
+        return value
 
     @field_validator("dev_jwks_file", mode="before")
     @classmethod

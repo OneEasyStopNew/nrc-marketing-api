@@ -5714,6 +5714,50 @@
               90
             ]
           },
+          "video_max_long_edge_px": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Max Long Edge Px",
+            "description": "Longest edge of the displayed picture.",
+            "examples": [
+              1920
+            ]
+          },
+          "video_max_short_edge_px": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Max Short Edge Px",
+            "description": "Shortest edge of the displayed picture.",
+            "examples": [
+              1080
+            ]
+          },
+          "video_max_fps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Max Fps",
+            "examples": [
+              60
+            ]
+          },
           "upload_url_ttl_seconds": {
             "type": "integer",
             "title": "Upload Url Ttl Seconds",

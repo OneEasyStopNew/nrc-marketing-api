@@ -53,6 +53,17 @@ video rules are in "Videos" below.
 - Send `mime_type: video/mp4` (see `video_types` in the limits). The same endpoints and states
   apply; the size limit is `video_max_bytes`, and a video is checked after upload, so allow for a
   longer `QUARANTINED`/`SCANNING` stage than an image.
+- These are pilot limits for the first demo and staging candidate, configurable and not yet
+  confirmed by NRC for production: MP4 with H.264 video and optional AAC or MP3 audio, up to
+  100 MiB, 90 seconds and 60 fps; landscape up to 1920x1080 and portrait up to 1080x1920 (read
+  `video_max_long_edge_px`, `video_max_short_edge_px`, `video_max_seconds`, `video_max_fps` and
+  `video_max_bytes` from the limits; never hard-code them). Silent clips are valid.
+- A native iPhone MOV is not accepted. Show the API's message as is: it tells the user to export
+  an MP4 and upload that. Offer that hint before upload too, when the chosen file is not an MP4.
+  Create answers 422 for such a type, and an MP4 with another codec or container is rejected
+  after upload with `VIDEO_UNSUPPORTED_CODEC` or `VIDEO_UNSUPPORTED_CONTAINER` and the same advice.
+- `width_px` and `height_px` are the picture as the viewer sees it: a landscape recording that a
+  phone marked as rotated is reported as portrait.
 - A READY video has `kind: "video"` and a `video` object (duration, frame rate, container, codecs,
   `has_audio`, and the tool and version that read the file). Images have `kind: "image"` and
   `video: null`. A video with no audio is valid: `has_audio: false`, `audio_codec: null`.
