@@ -80,3 +80,11 @@ merging both gives two heads. The tables don't overlap. Every branch stacked on 
 Checked on a test DB: one head, and upgrade/downgrade run cleanly from empty. A database that
 already ran `c4e81a7d93f2` on the old parent would report head after the re-point but never get
 #35's migrations, so check `alembic current` on the dev DB before applying it there.
+
+### With #43 (NRC-12) in the same line
+
+NRC-12's `e3b9c41d7a52` (approvals) also revises `4b7d2e9f1a63`. The NRC-49 branch merges #33,
+#43 and #44 together and re-points `c4e81a7d93f2` to `e3b9c41d7a52` (no alembic merge revision),
+so there is one chain: `4b7d2e9f1a63 → e3b9c41d7a52 → c4e81a7d93f2 → b7d1e4a9c352 →
+2f8f82d7391c`. When the PRs land in main, do the same: merge #43 first, then set this file's
+`down_revision` to main's head at that point. The `alembic current` warning above applies too.

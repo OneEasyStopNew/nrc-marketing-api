@@ -7,6 +7,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 MAX_PROMPT_CHARS = 4000
 MAX_CAPTION_CHARS = 2200  # Instagram's limit, the stricter of the two first-pass channels
+MAX_REVIEW_TEXT_CHARS = 2000
 
 
 class ApiModel(BaseModel):
@@ -44,4 +45,8 @@ PromptText = Annotated[
 ]
 CaptionText = Annotated[
     str, Field(min_length=1, max_length=MAX_CAPTION_CHARS), AfterValidator(_normalize_text)
+]
+# A reviewer's free-text reason or evidence note.
+ReviewText = Annotated[
+    str, Field(min_length=1, max_length=MAX_REVIEW_TEXT_CHARS), AfterValidator(_normalize_text)
 ]
