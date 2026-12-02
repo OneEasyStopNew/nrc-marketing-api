@@ -1,6 +1,7 @@
 # Studies a member may use, their approved snapshots, and the formats and limits drafts follow.
 
 from datetime import UTC, datetime
+from types import MappingProxyType
 from typing import Final
 from uuid import UUID
 
@@ -36,12 +37,14 @@ from app.schemas.tenancy import PostFormatOption, StudyFacts, StudySnapshotRead
 
 STUDY_NOT_FOUND = "Study not found."
 
-_AVAILABILITY: Final = {
-    RecruitmentPhase.FUTURE: StudyAvailability.NOT_YET_RECRUITING,
-    RecruitmentPhase.ACTIVE: StudyAvailability.RECRUITING,
-    RecruitmentPhase.PAST: StudyAvailability.RECRUITMENT_ENDED,
-    RecruitmentPhase.CLOSED: StudyAvailability.CLOSED,
-}
+_AVAILABILITY: Final = MappingProxyType(
+    {
+        RecruitmentPhase.FUTURE: StudyAvailability.NOT_YET_RECRUITING,
+        RecruitmentPhase.ACTIVE: StudyAvailability.RECRUITING,
+        RecruitmentPhase.PAST: StudyAvailability.RECRUITMENT_ENDED,
+        RecruitmentPhase.CLOSED: StudyAvailability.CLOSED,
+    }
+)
 
 
 async def list_studies(

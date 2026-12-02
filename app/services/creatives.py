@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from types import MappingProxyType
 from typing import Any, Final
 from uuid import UUID, uuid4
 
@@ -299,11 +300,13 @@ async def _latest_open_snapshot(
     return snapshot
 
 
-_RECRUITMENT_OVER_MESSAGES: Final = {
-    RecruitmentPhase.CLOSED: StudyClosedError.default_message,
-    RecruitmentPhase.PAST: "Recruitment for this study has ended, so new creatives cannot be "
-    "started.",
-}
+_RECRUITMENT_OVER_MESSAGES: Final = MappingProxyType(
+    {
+        RecruitmentPhase.CLOSED: StudyClosedError.default_message,
+        RecruitmentPhase.PAST: "Recruitment for this study has ended, so new creatives cannot "
+        "be started.",
+    }
+)
 
 
 _BRIEF_NAMES: Final = frozenset(field.value for field in BriefField)
