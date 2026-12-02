@@ -68,6 +68,7 @@ from app.db.session import TenantSession, bind_tenant
 from app.models import Study, StudySnapshot, Tenant
 from app.models.enums import Language, RecruitmentStatus
 from app.schemas.tenancy import WORDING_KEY_PATTERN, ApprovedWording, StudyFacts, wording_sha256
+from app.services.study_locks import lock_study_for_change
 from scripts.grant_access import UnknownTenantError
 
 MAX_FILE_BYTES: Final = 256 * 1024
@@ -306,6 +307,9 @@ async def import_snapshot(
         facts = stored_facts(doc, earlier=[])
         return await _add_snapshot(db, study, doc, facts, version=1, result=ImportResult.CREATED)
 
+    # A new snapshot makes approvals of this study stale (NRC-12): wait for approval decisions
+    # and dispatches in progress, and hold new ones off until this import commits.
+    await lock_study_for_change(db, study.id)
     snapshots = list(
         await db.scalars(
             select(StudySnapshot)
