@@ -29,10 +29,10 @@ DOCS = Path(__file__).resolve().parents[1] / "docs" / "social-accounts.md"
 # (version, fingerprint of the whole record). Changing a record without bumping its version
 # fails here. After bumping, put the new pair here (print it with _fingerprint).
 KNOWN = {
-    # Bumped by NRC-14: Facebook text and short video (Page Reel) are built.
-    Network.FACEBOOK: ("meta-v26.0-2026-12-01", "a04ed5168ceeafeb"),
-    # Bumped by NRC-15: Instagram image and short video (Reel) are built; its own version.
-    Network.INSTAGRAM: ("instagram-v26.0-2026-12-01", "684e0f5ce6ad4bba"),
+    # Bumped by NRC-14 (text, Page Reel) and NRC-32 (multi-photo posts, Page Stories).
+    Network.FACEBOOK: ("meta-v26.0-2026-12-02", "d40f03ffdfe061a6"),
+    # Bumped by NRC-15 (image, Reel; its own version) and NRC-32 (carousels, Stories).
+    Network.INSTAGRAM: ("instagram-v26.0-2026-12-02", "d600739dd1f6ffc7"),
     Network.THREADS: ("threads-v1.0-2026-12-01", "02f60ab31ad27ebe"),
     Network.TIKTOK: ("tiktok-v2-2026-12-01", "222f08d419028d7f"),
     Network.LINKEDIN: ("linkedin-202611-2026-12-01", "fc741aef3f8e0d91"),
@@ -127,7 +127,13 @@ def test_each_account_state_has_its_own_availability(
 
     assert availability(state, facebook) is expected
     publishable = expected in {Availability.AVAILABLE, Availability.TEST_ONLY}
-    built = [ContentType.TEXT, ContentType.IMAGE, ContentType.SHORT_VIDEO]
+    built = [
+        ContentType.TEXT,
+        ContentType.IMAGE,
+        ContentType.MULTI_IMAGE,
+        ContentType.SHORT_VIDEO,
+        ContentType.STORY,
+    ]
     assert publishable_types(state, facebook) == (built if publishable else [])
 
 
