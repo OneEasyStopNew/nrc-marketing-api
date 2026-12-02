@@ -378,8 +378,8 @@ class PublicationDispatchHandler:
             await self._finish(db, publication, attempt, PublicationState.BLOCKED, error, step)
             return None
         try:
-            # First call of this transaction: it may commit its own evidence when it refuses.
-            # The placement is the publication's own account; the approval must cover it.
+            # The guard is the first write of this transaction (the placement is a read): it may
+            # commit its own evidence when it refuses. The approval must cover this account.
             placement = await publication_placement(
                 db, publication.tenant_id, publication, publication.channel
             )

@@ -19,6 +19,7 @@ from app.db.session import bind_tenant
 from app.models import ApprovalInvalidation, Publication
 from app.services.providers.meta_publisher_simulator import SimulatedMetaPublisher
 from app.services.publication_approval import build_approval_guard
+from app.workers.publications import Publishing
 from scripts.seed_simulated_page import seed_simulated_page
 from tests.approval_flow import (
     add_image,
@@ -120,7 +121,7 @@ async def _invalidations(scene: Scene) -> set[tuple[str, str]]:
         return {(str(reason), str(source)) for reason, source in rows}
 
 
-def _real_guard(scene: Scene) -> Any:
+def _real_guard(scene: Scene) -> Publishing:
     guard = build_approval_guard()
     assert guard is not None
     return scene.publishing(guard=guard)
