@@ -18,6 +18,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 from app.models.enums import (
+    CleanupOutcome,
     CleanupReason,
     IdentifiablePerson,
     UploadPurpose,
@@ -140,3 +141,56 @@ class StorageCleanupAudit(Base):
     size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     reason: Mapped[CleanupReason] = mapped_column(enum_column(CleanupReason))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class StorageCleanupIntent(Base):
+    """An object version the cleanup job is about to delete, written and committed first.
+
+    Storage and the database can't commit together, so the job records what it will delete
+    before calling storage and settles the intent afterwards (writing the audit row in the same
+    transaction). A run that died in between leaves the intent open; the next run checks storage
+    and settles it. Not tenant data: no RLS, like the audit. marketing_worker may select, insert
+    and set the outcome only.
+    """
+
+    __tablename__ = "storage_cleanup_intents"
+    __table_args__ = (
+        Index(
+            "ix_storage_cleanup_intents_open",
+            "bucket",
+            "created_at",
+            postgresql_where=text("settled_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    run_id: Mapped[UUID]
+    tenant_id: Mapped[UUID | None]
+    upload_id: Mapped[UUID | None]
+    bucket: Mapped[str] = mapped_column(String(63))
+    s3_key: Mapped[str] = mapped_column(String(1024))
+    s3_version_id: Mapped[str] = mapped_column(String(1024))
+    is_delete_marker: Mapped[bool]
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    reason: Mapped[CleanupReason] = mapped_column(enum_column(CleanupReason))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[CleanupOutcome | None] = mapped_column(enum_column(CleanupOutcome))
+
+
+class StorageCleanupCursor(Base):
+    """Where the stray scan of one folder stopped, so the next run continues from there.
+
+    Both markers NULL means the next run starts the folder from the beginning (a full pass
+    finished, or none started). Dry runs keep their own position so a dry run never moves the
+    delete run's. Not tenant data: no RLS. marketing_worker may select, insert and update.
+    """
+
+    __tablename__ = "storage_cleanup_cursors"
+
+    bucket: Mapped[str] = mapped_column(String(63), primary_key=True)
+    prefix: Mapped[str] = mapped_column(String(64), primary_key=True)
+    dry_run: Mapped[bool] = mapped_column(primary_key=True)
+    key_marker: Mapped[str | None] = mapped_column(String(1024))
+    version_marker: Mapped[str | None] = mapped_column(String(1024))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

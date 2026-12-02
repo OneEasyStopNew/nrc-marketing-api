@@ -7,6 +7,8 @@ UPLOAD_CLEANUP_MODE=delete until NRC confirms its retention policy.
 
 What one run does, bounded by UPLOAD_CLEANUP_BATCH_SIZE and UPLOAD_CLEANUP_MAX_PAGES:
 
+0. Deletion intents an earlier run left open (delete mode only): each is settled from what
+   storage now holds, so a run that died after storage deleted still leaves an audit row.
 1. Uploads due for cleanup (upload_cleanup_candidates(), creative media only):
    - an unfinished upload whose last URL expired more than the pending retention ago becomes
      EXPIRED (UPLOAD_EXPIRED). The update is guarded on the state and the expiry, so a complete
@@ -20,10 +22,14 @@ What one run does, bounded by UPLOAD_CLEANUP_BATCH_SIZE and UPLOAD_CLEANUP_MAX_P
 2. Strays under uploads/ and generated-images/ (nothing else is listed): an object version older
    than STRAY_OBJECT_MIN_AGE_SECONDS whose key no upload or asset of any tenant uses
    (storage_keys_referenced()), or, for a key whose READY upload or asset pins one version, any
-   other version. References are checked again right before each delete.
+   other version. References are checked again right before each delete. Each folder's
+   position is saved after every page (storage_cleanup_cursors), so the next run continues where
+   this one ran out of pages and starts over only after a full pass.
 
-dry_run deletes and changes nothing: it logs what it would delete and a summary. delete mode
-writes one storage_cleanup_audit row per deleted version. Storage failures count
+dry_run deletes and changes nothing but its own scan position (kept apart from delete mode's):
+it logs what it would delete and a summary. In delete mode every version is first committed as
+a storage_cleanup_intents row, then deleted, then settled together with its
+storage_cleanup_audit row. Storage failures count
 cleanup_attempts and are retried on the next run; at UPLOAD_CLEANUP_MAX_ATTEMPTS an error is
 logged. Only one run at a time: a second one finds the lock taken and exits. Logs carry ids,
 keys and version ids only: never contents or URLs.
@@ -40,14 +46,26 @@ from typing import Final
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, insert, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db.session import bind_tenant, create_engine, create_sessionmaker
-from app.models import MediaUpload, StorageCleanupAudit
-from app.models.enums import CleanupReason, UploadReasonCode, UploadState
-from app.services.storage import CLEANUP_PREFIXES, ObjectStorage, ObjectVersion, StorageError
+from app.models import (
+    MediaUpload,
+    StorageCleanupAudit,
+    StorageCleanupCursor,
+    StorageCleanupIntent,
+)
+from app.models.enums import CleanupOutcome, CleanupReason, UploadReasonCode, UploadState
+from app.services.storage import (
+    CLEANUP_PREFIXES,
+    DELETE_BATCH_MAX,
+    ObjectStorage,
+    ObjectVersion,
+    StorageError,
+)
 from app.services.uploads import reason_columns
 from app.workers.common import WorkerConfigError, worker_database_url
 
@@ -62,6 +80,8 @@ _CANDIDATES = text(
 _REFERENCED = text(
     "SELECT s3_key, s3_version_id, keep_all FROM storage_keys_referenced(:bucket, :keys)"
 )
+# Versions per stray listing page (the S3 maximum). A module constant so a test can page by one.
+STRAY_PAGE_SIZE: Final = DELETE_BATCH_MAX
 # States whose bytes the per-upload cleanup may delete; every other state keeps them.
 _DELETABLE: Final = (UploadState.EXPIRED, UploadState.REJECTED)
 
@@ -82,12 +102,57 @@ class CleanupReport:
     # Uploads confirmed to have no bytes left (bytes_deleted_at set).
     finished_uploads: int = 0
     failed: int = 0
-    # A stray folder had more pages than UPLOAD_CLEANUP_MAX_PAGES; the rest waits for later runs.
+    # A stray folder had more pages than UPLOAD_CLEANUP_MAX_PAGES; the next run continues it.
     stray_scan_truncated: bool = False
+    # Open deletion intents from earlier runs that this run settled.
+    reconciled: int = 0
 
-    def count(self, reason: CleanupReason, versions: Sequence[ObjectVersion]) -> None:
-        self.deleted_versions[reason] += len(versions)
-        self.deleted_bytes[reason] += sum(v.size_bytes or 0 for v in versions)
+    def count(self, reason: CleanupReason, sizes: Sequence[int | None]) -> None:
+        self.deleted_versions[reason] += len(sizes)
+        self.deleted_bytes[reason] += sum(size or 0 for size in sizes)
+
+
+@dataclass(frozen=True, slots=True)
+class _Intent:
+    # One version the job means to delete (a storage_cleanup_intents row).
+    id: UUID
+    run_id: UUID
+    tenant_id: UUID | None
+    upload_id: UUID | None
+    reason: CleanupReason
+    s3_key: str
+    s3_version_id: str
+    is_delete_marker: bool
+    size_bytes: int | None
+
+    @classmethod
+    def of(cls, row: StorageCleanupIntent) -> _Intent:
+        return cls(
+            id=row.id,
+            run_id=row.run_id,
+            tenant_id=row.tenant_id,
+            upload_id=row.upload_id,
+            reason=row.reason,
+            s3_key=row.s3_key,
+            s3_version_id=row.s3_version_id,
+            is_delete_marker=row.is_delete_marker,
+            size_bytes=row.size_bytes,
+        )
+
+
+def _columns(intent: _Intent) -> dict[str, object]:
+    # The columns an intent and its audit row share.
+    return {
+        "id": intent.id,
+        "run_id": intent.run_id,
+        "tenant_id": intent.tenant_id,
+        "upload_id": intent.upload_id,
+        "reason": intent.reason,
+        "s3_key": intent.s3_key,
+        "s3_version_id": intent.s3_version_id,
+        "is_delete_marker": intent.is_delete_marker,
+        "size_bytes": intent.size_bytes,
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +192,8 @@ async def run_once(
         if not await lock_db.scalar(_SINGLE_RUN):
             logger.info("upload cleanup skipped: another run is in progress")
             return None
+        if not dry_run:
+            await _reconcile(run)
         await _clean_uploads(run)
         for prefix in CLEANUP_PREFIXES:
             try:
@@ -311,24 +378,79 @@ async def _failed(run: _Run, upload_id: UUID, tenant_id: UUID) -> None:
 
 async def _clean_strays(run: _Run, prefix: str) -> None:
     oldest_allowed = run.now - timedelta(seconds=run.settings.stray_object_min_age_seconds)
-    key_marker: str | None = None
-    version_marker: str | None = None
-    for _ in range(run.settings.upload_cleanup_max_pages):
-        page = await run.storage.list_versions(
-            prefix, key_marker=key_marker, version_marker=version_marker
-        )
+    key_marker, version_marker = await _load_cursor(run, prefix)
+    resumed = key_marker is not None
+    for page_number in range(run.settings.upload_cleanup_max_pages):
+        try:
+            page = await run.storage.list_versions(
+                prefix,
+                key_marker=key_marker,
+                version_marker=version_marker,
+                max_keys=STRAY_PAGE_SIZE,
+            )
+        except StorageError:
+            if resumed and page_number == 0:
+                # A saved position storage refuses must not stall the scan for good.
+                await _save_cursor(run, prefix, None, None)
+            raise
         old = [v for v in page.versions if v.last_modified <= oldest_allowed]
         if old:
             await _clean_stray_versions(run, old)
-        if page.next_key_marker is None:
-            return
         key_marker, version_marker = page.next_key_marker, page.next_version_marker
+        # Saved after every page, so a run that dies mid-scan still moves the next one on.
+        await _save_cursor(run, prefix, key_marker, version_marker)
+        if key_marker is None:
+            return
     run.report.stray_scan_truncated = True
-    logger.warning(
-        "stray scan stopped at the page limit prefix=%s pages=%s",
+    logger.info(
+        "stray scan paused at the page limit, continuing next run prefix=%s pages=%s",
         prefix,
         run.settings.upload_cleanup_max_pages,
     )
+
+
+async def _load_cursor(run: _Run, prefix: str) -> tuple[str | None, str | None]:
+    async with run.sessions() as db:
+        row = (
+            await db.execute(
+                select(StorageCleanupCursor.key_marker, StorageCleanupCursor.version_marker).where(
+                    StorageCleanupCursor.bucket == run.storage.bucket,
+                    StorageCleanupCursor.prefix == prefix,
+                    StorageCleanupCursor.dry_run == run.report.dry_run,
+                )
+            )
+        ).one_or_none()
+        await db.commit()
+    return (row.key_marker, row.version_marker) if row else (None, None)
+
+
+async def _save_cursor(
+    run: _Run, prefix: str, key_marker: str | None, version_marker: str | None
+) -> None:
+    # Both None: the next run starts this folder from the beginning.
+    statement = pg_insert(StorageCleanupCursor).values(
+        bucket=run.storage.bucket,
+        prefix=prefix,
+        dry_run=run.report.dry_run,
+        key_marker=key_marker,
+        version_marker=version_marker,
+    )
+    async with run.sessions() as db:
+        await db.execute(
+            statement.on_conflict_do_update(
+                index_elements=[
+                    StorageCleanupCursor.bucket,
+                    StorageCleanupCursor.prefix,
+                    StorageCleanupCursor.dry_run,
+                ],
+                set_={
+                    "key_marker": statement.excluded.key_marker,
+                    "version_marker": statement.excluded.version_marker,
+                    "updated_at": func.now(),
+                },
+            )
+        )
+        await db.commit()
 
 
 async def _referenced(run: _Run, keys: set[str]) -> dict[str, set[str | None]]:
@@ -390,52 +512,129 @@ async def _delete(
     tenant_id: UUID | None = None,
     upload_id: UUID | None = None,
 ) -> bool:
-    """Delete these versions by id and audit each deleted one. True when none failed.
+    """Delete these versions by id, each under a committed intent. True when none failed.
 
-    Storage and the database can't commit together: each deleted version is logged first, so
-    if the audit insert then fails (or the process dies) the log still records the deletion.
+    Storage and the database can't commit together, so the intents are committed before
+    storage is called and settled (with their audit rows) after. If the process dies in
+    between, or storage raises, the intents stay open and the next run settles them.
+
+    Raises:
+        StorageError: storage could not be reached; this batch's intents stay open.
     """
     failed = False
     batch = run.settings.upload_cleanup_batch_size
     for start in range(0, len(versions), batch):
-        result = await run.storage.delete_versions(versions[start : start + batch])
-        failed = failed or bool(result.failed)
-        if not result.deleted:
-            continue
-        run.report.count(reason, result.deleted)
-        for version in result.deleted:
-            logger.info(
-                "deleted object version reason=%s key=%s version=%s upload=%s tenant=%s run=%s",
-                reason.value,
-                version.key,
-                version.version_id,
-                upload_id,
-                tenant_id,
-                run.report.run_id,
+        chunk = versions[start : start + batch]
+        intents = [
+            _Intent(
+                id=uuid4(),
+                run_id=run.report.run_id,
+                tenant_id=tenant_id,
+                upload_id=upload_id,
+                reason=reason,
+                s3_key=version.key,
+                s3_version_id=version.version_id,
+                is_delete_marker=version.is_delete_marker,
+                size_bytes=version.size_bytes,
             )
-        async with run.sessions() as db:
-            # A plain INSERT: the worker may insert audit rows but not read them back, so no
-            # RETURNING (the ORM would fetch created_at).
+            for version in chunk
+        ]
+        await _record_intents(run, intents)
+        result = await run.storage.delete_versions(chunk)
+        failed = failed or bool(result.failed)
+        await _settle(run, intents, gone={(v.key, v.version_id) for v in result.deleted})
+    return not failed
+
+
+async def _record_intents(run: _Run, intents: Sequence[_Intent]) -> None:
+    async with run.sessions() as db:
+        # Core INSERT without RETURNING, like the audit rows.
+        await db.execute(
+            insert(StorageCleanupIntent),
+            [{**_columns(intent), "bucket": run.storage.bucket} for intent in intents],
+        )
+        await db.commit()
+
+
+async def _settle(run: _Run, intents: Sequence[_Intent], *, gone: set[tuple[str, str]]) -> None:
+    """Close these intents: DELETED (with an audit row) when storage no longer has the version.
+
+    Idempotent: only intents still open are closed and audited, so a repeat changes nothing.
+    """
+    deleted = [i for i in intents if (i.s3_key, i.s3_version_id) in gone]
+    kept = [i for i in intents if (i.s3_key, i.s3_version_id) not in gone]
+    async with run.sessions() as db:
+        closed = await _close(db, deleted, CleanupOutcome.DELETED)
+        await _close(db, kept, CleanupOutcome.NOT_DELETED)
+        audited = [i for i in deleted if i.id in closed]
+        if audited:
+            # A plain INSERT: the worker may insert audit rows but not read them back.
             await db.execute(
                 insert(StorageCleanupAudit),
-                [
-                    {
-                        "id": uuid4(),
-                        "run_id": run.report.run_id,
-                        "tenant_id": tenant_id,
-                        "upload_id": upload_id,
-                        "bucket": run.storage.bucket,
-                        "s3_key": version.key,
-                        "s3_version_id": version.version_id,
-                        "is_delete_marker": version.is_delete_marker,
-                        "size_bytes": version.size_bytes,
-                        "reason": reason,
-                    }
-                    for version in result.deleted
-                ],
+                [{**_columns(i), "id": uuid4(), "bucket": run.storage.bucket} for i in audited],
             )
-            await db.commit()
-    return not failed
+        await db.commit()
+    for intent in audited:
+        run.report.count(intent.reason, [intent.size_bytes])
+        logger.info(
+            "deleted object version reason=%s key=%s version=%s upload=%s tenant=%s run=%s",
+            intent.reason.value,
+            intent.s3_key,
+            intent.s3_version_id,
+            intent.upload_id,
+            intent.tenant_id,
+            intent.run_id,
+        )
+
+
+async def _close(
+    db: AsyncSession, intents: Sequence[_Intent], outcome: CleanupOutcome
+) -> set[UUID]:
+    if not intents:
+        return set()
+    closed = await db.scalars(
+        update(StorageCleanupIntent)
+        .where(
+            StorageCleanupIntent.id.in_([i.id for i in intents]),
+            StorageCleanupIntent.settled_at.is_(None),
+        )
+        .values(outcome=outcome, settled_at=func.now())
+        .returning(StorageCleanupIntent.id)
+        .execution_options(synchronize_session=False)
+    )
+    return set(closed)
+
+
+async def _reconcile(run: _Run) -> None:
+    # Intents an earlier run left open (it died between storage and the settle, or storage
+    # failed): storage now says what happened. A version still there was not deleted; a later
+    # run deletes it again if it is still due.
+    async with run.sessions() as db:
+        rows = (
+            await db.scalars(
+                select(StorageCleanupIntent)
+                .where(
+                    StorageCleanupIntent.bucket == run.storage.bucket,
+                    StorageCleanupIntent.settled_at.is_(None),
+                )
+                .order_by(StorageCleanupIntent.created_at, StorageCleanupIntent.id)
+                .limit(run.settings.upload_cleanup_batch_size)
+            )
+        ).all()
+        await db.commit()
+    by_key: dict[str, list[_Intent]] = {}
+    for row in rows:
+        by_key.setdefault(row.s3_key, []).append(_Intent.of(row))
+    for key, intents in by_key.items():
+        try:
+            present = {v.version_id for v in await _versions_of(run.storage, key)}
+        except StorageError:
+            run.report.failed += 1
+            logger.warning("open deletion intents not settled, retrying next run key=%s", key)
+            continue
+        gone = {(key, i.s3_version_id) for i in intents if i.s3_version_id not in present}
+        await _settle(run, intents, gone=gone)
+        run.report.reconciled += len(intents)
 
 
 def _would_delete(
@@ -445,7 +644,7 @@ def _would_delete(
     *,
     upload: MediaUpload | None = None,
 ) -> None:
-    run.report.count(reason, versions)
+    run.report.count(reason, [v.size_bytes for v in versions])
     for version in versions:
         logger.info(
             "would delete object version reason=%s key=%s version=%s size=%s upload=%s "
@@ -467,12 +666,13 @@ def _log_summary(report: CleanupReport) -> None:
     )
     logger.info(
         "upload cleanup finished run=%s dry_run=%s expired=%s finished_uploads=%s failed=%s "
-        "stray_scan_truncated=%s %s",
+        "reconciled=%s stray_scan_truncated=%s %s",
         report.run_id,
         report.dry_run,
         report.expired,
         report.finished_uploads,
         report.failed,
+        report.reconciled,
         report.stray_scan_truncated,
         per_reason,
     )

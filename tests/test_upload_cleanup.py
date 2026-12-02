@@ -570,7 +570,18 @@ async def test_an_expired_upload_reads_like_the_contract_example(
     assert reissued.json()["code"] == "UPLOAD_NOT_PENDING"
 
 
-async def test_a_deletion_is_logged_even_when_its_audit_row_fails(
+async def _cursor(connection: AsyncConnection, bucket: str) -> str | None:
+    rows = await _owner(
+        connection,
+        None,
+        "SELECT key_marker FROM storage_cleanup_cursors"
+        " WHERE bucket = :b AND prefix = 'uploads/' AND NOT dry_run",
+        {"b": bucket},
+    )
+    return rows[0].key_marker if rows else None
+
+
+async def test_an_orphan_past_a_retained_first_page_is_reached_on_a_later_run(
     connection: AsyncConnection,
     world: World,
     bucket: str,
@@ -578,34 +589,66 @@ async def test_a_deletion_is_logged_even_when_its_audit_row_fails(
     storage: ObjectStorage,
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    # Storage and the database can't commit together: the log is written before the audit.
-    _, key = await _upload(
+    # One version per page and one page per run: the first page is a file that must stay.
+    monkeypatch.setattr(cleanup, "STRAY_PAGE_SIZE", 1)
+    one_page = settings.model_copy(update={"upload_cleanup_max_pages": 1})
+    retained = f"uploads/2026/12/00000000-{uuid4()}.png"
+    pinned = put_version(bucket, retained)
+    upload_id, _ = await _upload(connection, world.a, bucket, UploadState.READY, pinned=pinned)
+    await _owner(
         connection,
-        world.a,
-        bucket,
-        UploadState.REJECTED,
-        rejected_ago=timedelta(seconds=1),
-        reason="MALWARE_DETECTED",
+        world.a.tenant_id,
+        "UPDATE media_uploads SET s3_key = :k WHERE id = :id",
+        {"k": retained, "id": upload_id},
     )
-    version = put_version(bucket, key)
+    orphan = f"uploads/2026/12/ffffffff-{uuid4()}.png"
+    orphan_version = put_version(bucket, orphan)
+    later = datetime.now(UTC) + 8 * DAY
 
-    def broken_insert(*args: object, **kwargs: object) -> None:
-        raise RuntimeError("synthetic audit failure")
+    first = await _run(sessions, storage, one_page, now=later)
 
-    monkeypatch.setattr(cleanup, "insert", broken_insert)
-    with caplog.at_level(logging.INFO, logger="app.workers.cleanup"):
-        report = await _run(sessions, storage, settings)
+    assert first.stray_scan_truncated
+    assert object_versions(bucket, orphan) == [orphan_version]
+    assert await _cursor(connection, bucket) == retained
 
-    assert object_versions(bucket, key) == []
+    await _run(sessions, storage, one_page, now=later)
+
+    assert object_versions(bucket, orphan) == []
+    assert await _audit(connection, orphan) == [
+        (CleanupReason.STRAY_OBJECT.value, orphan_version, False)
+    ]
+    # A full pass ended: the next run starts the folder from the beginning again.
+    assert await _cursor(connection, bucket) is None
+    assert object_versions(bucket, retained) == [pinned]
+
+
+async def test_a_saved_position_storage_refuses_starts_the_folder_over(
+    connection: AsyncConnection,
+    bucket: str,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cleanup, "STRAY_PAGE_SIZE", 1)
+    one_page = settings.model_copy(update={"upload_cleanup_max_pages": 1})
+    for _ in range(2):
+        put_version(bucket, f"uploads/2026/12/{uuid4()}.png")
+    await _run(sessions, storage, one_page)
+    assert await _cursor(connection, bucket) is not None
+    real_list = ObjectStorage.list_versions
+
+    async def refuses_markers(self: ObjectStorage, prefix: str, **kwargs: Any) -> Any:
+        if kwargs.get("key_marker") is not None:
+            raise StorageError
+        return await real_list(self, prefix, **kwargs)
+
+    monkeypatch.setattr(ObjectStorage, "list_versions", refuses_markers)
+    report = await _run(sessions, storage, one_page)
+
     assert report.failed == 1
-    assert any(
-        r.getMessage().startswith("deleted object version")
-        and key in r.getMessage()
-        and version in r.getMessage()
-        for r in caplog.records
-    )
+    assert await _cursor(connection, bucket) is None
 
 
 async def test_a_failed_stray_listing_skips_that_folder_only(

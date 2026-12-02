@@ -236,7 +236,8 @@ class Settings(RetrievalSettings):
     stray_object_min_age_seconds: int = Field(default=604_800, ge=86_400, le=7_776_000)
     # Uploads per batch, and keys per delete call (S3 DeleteObjects takes at most 1,000).
     upload_cleanup_batch_size: int = Field(default=100, ge=1, le=1_000)
-    # Listing pages (up to 1,000 versions each) one run reads per stray prefix.
+    # Listing pages (up to 1,000 versions each) one run reads per stray prefix; the next run
+    # continues where it stopped.
     upload_cleanup_max_pages: int = Field(default=10, ge=1, le=100)
     # Failed cleanups of one upload before it is logged as an error (it keeps being retried).
     upload_cleanup_max_attempts: int = Field(default=5, ge=1, le=20)

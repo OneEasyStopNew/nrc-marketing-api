@@ -83,8 +83,13 @@ async def owner(test_env: IntegrationEnv, bucket: str) -> AsyncIterator[Any]:
     try:
         yield execute
     finally:
-        # Audit rows of strays carry no tenant, so the tenant cleanup doesn't remove them.
-        await execute("DELETE FROM storage_cleanup_audit WHERE bucket = :b", b=bucket)
+        # The job's own rows carry no tenant, so the tenant cleanup doesn't remove them.
+        for table in (
+            "storage_cleanup_audit",
+            "storage_cleanup_intents",
+            "storage_cleanup_cursors",
+        ):
+            await execute(f"DELETE FROM {table} WHERE bucket = :b", b=bucket)  # noqa: S608
         await engine.dispose()
 
 
@@ -285,3 +290,94 @@ async def test_a_stray_claimed_between_the_check_and_the_delete_is_kept(
     assert calls == 2
     assert object_versions(bucket, stray) == [version]
     assert sum(report.deleted_versions.values()) == 0
+
+
+class _ProcessLost(BaseException):
+    # Stands for the worker process dying: nothing in the job catches it.
+    pass
+
+
+async def _intents(owner: Any, key: str) -> list[tuple[str | None, str]]:
+    rows = await owner(
+        "SELECT outcome, s3_version_id FROM storage_cleanup_intents WHERE s3_key = :k"
+        " ORDER BY created_at",
+        k=key,
+    )
+    return [(row.outcome, row.s3_version_id) for row in rows]
+
+
+async def _audit(owner: Any, key: str) -> list[tuple[str, str]]:
+    rows = await owner(
+        "SELECT reason, s3_version_id FROM storage_cleanup_audit WHERE s3_key = :k", k=key
+    )
+    return [(row.reason, row.s3_version_id) for row in rows]
+
+
+async def test_a_restart_after_storage_deleted_but_before_the_settle_keeps_the_audit(
+    owner: Any,
+    bucket: str,
+    storage: ObjectStorage,
+    settings: Settings,
+    worker_sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stray = f"uploads/2026/12/{uuid4()}.png"
+    version = put_version(bucket, stray, BODY)
+    later = datetime.now(UTC) + timedelta(days=8)
+    real_delete = ObjectStorage.delete_versions
+
+    async def deletes_then_dies(self: ObjectStorage, versions: Any) -> Any:
+        await real_delete(self, versions)
+        raise _ProcessLost
+
+    monkeypatch.setattr(ObjectStorage, "delete_versions", deletes_then_dies)
+    with pytest.raises(_ProcessLost):
+        await cleanup.run_once(worker_sessions, storage, settings, dry_run=False, now=later)
+
+    # Storage deleted it and nothing was settled: only the committed intent records it.
+    assert object_versions(bucket, stray) == []
+    assert await _audit(owner, stray) == []
+    assert await _intents(owner, stray) == [(None, version)]
+
+    monkeypatch.setattr(ObjectStorage, "delete_versions", real_delete)
+    report = await cleanup.run_once(worker_sessions, storage, settings, dry_run=False, now=later)
+
+    assert report is not None
+    assert report.reconciled == 1
+    assert await _audit(owner, stray) == [("STRAY_OBJECT", version)]
+    assert await _intents(owner, stray) == [("DELETED", version)]
+    again = await cleanup.run_once(worker_sessions, storage, settings, dry_run=False, now=later)
+    assert again is not None
+    assert again.reconciled == 0
+    assert len(await _audit(owner, stray)) == 1
+
+
+async def test_an_intent_whose_delete_never_ran_is_settled_and_retried(
+    owner: Any,
+    bucket: str,
+    storage: ObjectStorage,
+    settings: Settings,
+    worker_sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stray = f"uploads/2026/12/{uuid4()}.png"
+    version = put_version(bucket, stray, BODY)
+    later = datetime.now(UTC) + timedelta(days=8)
+    real_delete = ObjectStorage.delete_versions
+
+    async def dies_first(self: ObjectStorage, versions: Any) -> Any:
+        raise _ProcessLost
+
+    monkeypatch.setattr(ObjectStorage, "delete_versions", dies_first)
+    with pytest.raises(_ProcessLost):
+        await cleanup.run_once(worker_sessions, storage, settings, dry_run=False, now=later)
+    monkeypatch.setattr(ObjectStorage, "delete_versions", real_delete)
+
+    report = await cleanup.run_once(worker_sessions, storage, settings, dry_run=False, now=later)
+
+    # Still in storage, so not deleted; the same run then deletes it under a new intent.
+    assert report is not None
+    assert report.reconciled == 1
+    assert object_versions(bucket, stray) == []
+    assert await _intents(owner, stray) == [("NOT_DELETED", version), ("DELETED", version)]
+    assert await _audit(owner, stray) == [("STRAY_OBJECT", version)]

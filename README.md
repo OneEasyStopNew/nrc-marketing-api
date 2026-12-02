@@ -285,13 +285,17 @@ those two folders are never deleted; an operator can keep a rejected upload's by
 - `--dry-run`, or `UPLOAD_CLEANUP_MODE=dry_run` (the default), deletes nothing: each version it
   would delete is logged as `would delete object version ...`, then one
   `upload cleanup finished ...` summary with counts and bytes per reason.
-- `UPLOAD_CLEANUP_MODE=delete` deletes every version and delete marker by version id and records
-  each one in `storage_cleanup_audit` (read it as the table owner). Production refuses `delete`
-  until NRC confirms the retention policy.
+- `UPLOAD_CLEANUP_MODE=delete` deletes every version and delete marker by version id. Each one is
+  first committed to `storage_cleanup_intents`, then deleted, then settled together with its row
+  in `storage_cleanup_audit` (read both as the table owner). A run that dies in between leaves the
+  intent open (`settled_at` NULL); the next run checks storage and settles it (`reconciled=` in
+  the summary). Production refuses `delete` until NRC confirms the retention policy.
 - It refuses an unversioned bucket, runs one at a time (a second run logs that it skipped) and
   retries storage failures on the next run (`upload cleanup keeps failing` at
-  `UPLOAD_CLEANUP_MAX_ATTEMPTS`). `stray_scan_truncated=True` in the summary means a folder has
-  more than `UPLOAD_CLEANUP_MAX_PAGES` pages; raise it or run more often.
+  `UPLOAD_CLEANUP_MAX_ATTEMPTS`). Each run reads at most `UPLOAD_CLEANUP_MAX_PAGES` pages per
+  folder and saves where it stopped (`storage_cleanup_cursors`, dry runs apart), so the next run
+  continues there and starts over after a full pass. `stray_scan_truncated=True` in the summary
+  means this run paused a folder; raise the limit or run more often to finish passes sooner.
 
 ## Staging prerequisites
 

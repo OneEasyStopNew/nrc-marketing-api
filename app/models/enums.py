@@ -238,6 +238,13 @@ class CleanupReason(StrEnum):
     STRAY_VERSION = "STRAY_VERSION"
 
 
+class CleanupOutcome(StrEnum):
+    # How a deletion intent (storage_cleanup_intents) was settled; NULL while still open.
+    DELETED = "DELETED"
+    # Storage still held the version: the delete never ran or failed. A later run retries it.
+    NOT_DELETED = "NOT_DELETED"
+
+
 class ArchiveAction(StrEnum):
     # One row of asset_archive_events. Archiving hides a file from the library and blocks new
     # uses; it never deletes the bytes or the asset row.

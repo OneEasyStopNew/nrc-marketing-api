@@ -306,6 +306,61 @@ async def test_the_deletion_audit_is_append_only_for_the_worker(
     }
 
 
+@pytest.mark.usefixtures("world")
+async def test_deletion_intents_can_only_be_recorded_and_settled_by_the_worker(
+    connection: AsyncConnection,
+) -> None:
+    statements = {
+        "select": "SELECT count(*) FROM storage_cleanup_intents",
+        "insert": (
+            "INSERT INTO storage_cleanup_intents (id, run_id, bucket, s3_key, s3_version_id,"
+            " is_delete_marker, reason) VALUES (gen_random_uuid(), gen_random_uuid(),"
+            " 'b', 'uploads/x.png', 'v1', false, 'STRAY_OBJECT')"
+        ),
+        "settle": ("UPDATE storage_cleanup_intents SET outcome = 'DELETED', settled_at = now()"),
+        "rewrite": "UPDATE storage_cleanup_intents SET s3_key = s3_key",
+        "delete": "DELETE FROM storage_cleanup_intents",
+    }
+    denied: dict[str, dict[str, bool]] = {}
+    for role in (APP_ROLE, WORKER_ROLE):
+        await as_role(connection, role)
+        denied[role] = {name: await _denied(connection, sql) for name, sql in statements.items()}
+
+    assert all(denied[APP_ROLE].values())
+    assert denied[WORKER_ROLE] == {
+        "select": False,
+        "insert": False,
+        "settle": False,
+        "rewrite": True,
+        "delete": True,
+    }
+
+
+@pytest.mark.usefixtures("world")
+async def test_stray_scan_cursors_belong_to_the_worker(connection: AsyncConnection) -> None:
+    statements = {
+        "select": "SELECT count(*) FROM storage_cleanup_cursors",
+        "insert": (
+            "INSERT INTO storage_cleanup_cursors (bucket, prefix, dry_run)"
+            " VALUES ('b', 'uploads/', false)"
+        ),
+        "update": "UPDATE storage_cleanup_cursors SET key_marker = NULL",
+        "delete": "DELETE FROM storage_cleanup_cursors",
+    }
+    denied: dict[str, dict[str, bool]] = {}
+    for role in (APP_ROLE, WORKER_ROLE):
+        await as_role(connection, role)
+        denied[role] = {name: await _denied(connection, sql) for name, sql in statements.items()}
+
+    assert all(denied[APP_ROLE].values())
+    assert denied[WORKER_ROLE] == {
+        "select": False,
+        "insert": False,
+        "update": False,
+        "delete": True,
+    }
+
+
 async def test_new_upload_columns_default_to_no_hold_and_no_cleanup(
     connection: AsyncConnection, world: World
 ) -> None:

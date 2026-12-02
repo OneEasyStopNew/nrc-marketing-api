@@ -17,7 +17,12 @@ from app.models.policy_graph import (
 )
 from app.models.studies import Study, StudySnapshot
 from app.models.tenancy import Membership, MembershipStudy, Tenant
-from app.models.uploads import MediaUpload, StorageCleanupAudit
+from app.models.uploads import (
+    MediaUpload,
+    StorageCleanupAudit,
+    StorageCleanupCursor,
+    StorageCleanupIntent,
+)
 from app.models.validations import ValidationRun
 
 __all__ = [
@@ -44,6 +49,8 @@ __all__ = [
     "PolicySourceClause",
     "ProviderSpend",
     "StorageCleanupAudit",
+    "StorageCleanupCursor",
+    "StorageCleanupIntent",
     "Study",
     "StudySnapshot",
     "Tenant",
