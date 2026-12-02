@@ -153,7 +153,9 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
-            "(change = 'INITIAL' AND parent_version IS NULL AND version = 1) OR (change <> 'INITIAL' AND parent_version IS NOT NULL AND parent_version < version)",
+            "(change = 'INITIAL' AND parent_version IS NULL AND version = 1)"
+            " OR (change <> 'INITIAL' AND parent_version IS NOT NULL"
+            " AND parent_version < version)",
             name=op.f("ck_client_creative_versions_lineage_matches_change"),
         ),
         sa.CheckConstraint(
