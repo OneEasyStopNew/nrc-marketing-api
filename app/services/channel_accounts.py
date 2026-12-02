@@ -647,8 +647,11 @@ async def check_account(
     """Ask Meta whether the stored token still works and has the permissions publishing needs."""
     account = await _account(db, ctx, account_id, lock=True)
     if account.state is AccountState.DISCONNECTED or account.token_encrypted is None:
+        # Read it before the rollback: rollback expires the instance, and reloading an expired
+        # attribute would need I/O that an AsyncSession can't do implicitly.
+        current = to_read(account)
         await db.rollback()
-        return to_read(account)
+        return current
     try:
         token = SecretStr(
             config.cipher.decrypt(
