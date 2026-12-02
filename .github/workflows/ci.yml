@@ -143,14 +143,57 @@ jobs:
         with:
           version: v4.3.2
 
+      # Every check says what it ran and what it got: a bare `test` or a render sent to /dev/null
+      # fails the step with exit 1 and nothing else in the log.
+      # yq (mikefarah v4) is preinstalled on GitHub's Ubuntu runners.
       - name: Lint and render with the staging values
         run: |
+          set -Eeuo pipefail
+          trap 'echo "::error::Command failed: $BASH_COMMAND"' ERR
           chart=deploy/helm/nrc-marketing-api
+          staging="$RUNNER_TEMP/staging.yaml"
+          # refuses <error text> <helm template args...>: the render must fail with that error.
+          refuses() {
+            local want="$1" out
+            shift
+            if out="$(helm template x "$chart" "$@" 2>&1)"; then
+              echo "::error::Rendered, but should have failed with '$want': helm template x $chart $*"
+              exit 1
+            fi
+            if ! grep -qF -- "$want" <<<"$out"; then
+              echo "::error::Failed for another reason than '$want': helm template x $chart $*"
+              echo "$out"
+              exit 1
+            fi
+            echo "Refused as expected: $want"
+          }
+          # expect <what> <yq expression> <expected>, on the staging render (yq ea: all documents
+          # as one stream, so a result never carries "---" document separators).
+          expect() {
+            local got
+            got="$(yq ea "$2" "$staging")"
+            if [ "$got" != "$3" ]; then
+              echo "::error::$1: expected [$3], got [$got] from yq ea '$2'"
+              exit 1
+            fi
+            echo "OK: $1"
+          }
           helm lint "$chart" -f "$chart/values-staging.yaml" --set image.tag=ci --strict
           helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" \
-            --set image.tag=ci > "$RUNNER_TEMP/staging.yaml"
+            --set image.tag=ci > "$staging"
           # The render must fail without an image tag, so a deploy can't ship ":latest".
-          if helm template x "$chart" -f "$chart/values-staging.yaml" >/dev/null 2>&1; then
-            echo "chart rendered without image.tag" >&2
-            exit 1
-          fi
+          refuses "image.tag is required" -f "$chart/values-staging.yaml"
+          # The first cutover (deploy/helm-deploy.sh) relies on these: Helm never deletes the
+          # Service or the binding, and the Service reaches the old pods' unnamed port too.
+          expect "Service and binding are never deleted by Helm" \
+            '[select(.kind == "Service" or .kind == "TargetGroupBinding") | .kind + "=" + .metadata.annotations."helm.sh/resource-policy"] | join(",")' \
+            Service=keep,TargetGroupBinding=keep
+          expect "Service targets container port 8000 by number" \
+            '[select(.kind == "Service") | .spec.ports[].targetPort] | join(",")' 8000
+          expect "binding on Service marketing-api:8000" \
+            '[select(.kind == "TargetGroupBinding") | .metadata.name + " " + .spec.serviceRef.name + ":" + (.spec.serviceRef.port | tostring)] | join(",")' \
+            "marketing-api marketing-api:8000"
+          helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" --set image.tag=ci \
+            --set api.targetGroupBinding.name=old-binding > "$staging"
+          expect "binding name can match an existing binding" \
+            '[select(.kind == "TargetGroupBinding") | .metadata.name] | join(",")' old-binding
