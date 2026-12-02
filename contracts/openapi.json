@@ -9617,7 +9617,7 @@
               }
             ],
             "title": "Error Code",
-            "description": "Set when status is FAILED: login_cancelled, state_expired, meta_error, no_pages, account_not_offered or account_limit_reached."
+            "description": "Set when status is FAILED: login_cancelled, state_expired, meta_error, no_pages, account_not_offered (reconnect), account_disconnected (reconnect closed by a disconnect) or account_limit_reached."
           },
           "expires_at": {
             "type": "string",
