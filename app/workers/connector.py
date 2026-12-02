@@ -68,10 +68,11 @@ from app.services.providers.base import (
 from app.services.providers.embeddings import embedding_provider_from_settings
 from app.services.providers.higgsfield import (
     ProviderSecretError,
-    create_provider,
+    create_providers,
     missing_live_settings,
     with_higgsfield_key,
 )
+from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.providers.simulator import SIMULATOR_NAME, SimulatedImageProvider
 from app.services.providers.text_judge import (
     TextJudge,
@@ -254,7 +255,7 @@ class ImageGenerationHandler:
         if job.deadline_at <= step.now and not accepted:
             await _give_up(db, job, DEADLINE_EXCEEDED, "The job did not finish in time.")
             return None
-        provider = step.providers.get(job.provider or "")
+        provider = _provider_for_job(step.providers, job)
         if provider is None:
             # Live mode never falls back to the simulator, and the simulator never runs live jobs.
             await _give_up(db, job, PROVIDER_NOT_CONFIGURED, "No provider for this job.")
@@ -682,10 +683,11 @@ class JobRunHandler:
         if job is None or handler is None:
             raise NoHandlerError
         if job.state is ExecutionState.CANCEL_REQUESTED:
+            # The job's own model's provider, as for any other step: never another model's.
             return await finish_cancel(
                 db,
                 job,
-                step.providers.get(job.provider or ""),
+                _provider_for_job(step.providers, job),
                 settings=step.settings,
                 now=step.now,
                 event_attempts=step.event_attempts,
@@ -1177,7 +1179,27 @@ def build_providers(settings: Settings) -> dict[str, ImageProvider]:
     if settings.generation_mode == "simulator":
         return {SIMULATOR_NAME: SimulatedImageProvider()}
     check_live_mode(settings)
-    return {HIGGSFIELD_NAME: create_provider(settings)}
+    # One provider per pinned model, each holding that model's pinned settings. Every pinned
+    # model, not only HIGGSFIELD_MODELS: that setting limits what the API accepts, and a job
+    # accepted before its model was removed must still poll, fetch and cancel. _submit and
+    # _reconcile refuse a provider whose model differs from the job's.
+    # They share one API client and one output fetcher, closed once (close_providers).
+    return {
+        provider_key(HIGGSFIELD_NAME, model): provider
+        for model, provider in create_providers(settings, PINNED_MODELS).items()
+    }
+
+
+def provider_key(name: str, model: str) -> str:
+    # Providers are registered per model, so a job runs only on the model it was accepted for.
+    return f"{name}:{model}"
+
+
+def _provider_for_job(providers: Mapping[str, ImageProvider], job: Job) -> ImageProvider | None:
+    # A provider registered under its name alone serves one model (the simulator, test fakes);
+    # _submit still fails the job MODEL_CHANGED if that model differs. Never another model.
+    name, model = job.provider or "", job.model or ""
+    return providers.get(provider_key(name, model)) or providers.get(name)
 
 
 def prepare_validation(settings: Settings) -> None:

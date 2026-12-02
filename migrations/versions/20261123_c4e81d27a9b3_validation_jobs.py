@@ -5,13 +5,14 @@ its prompt version, the model calls made, the evaluation version) and a reuse ke
 on (tenant_id, reuse_key). Expand-only: no existing column changes. validation_runs stays
 insert-only: nobody gets UPDATE.
 
-marketing_worker reads what a check needs (the creative, the study snapshot and the approved
-policy graph) and writes the policy context manifest and the validation run. All of these tables
+marketing_worker reads the creative and the study snapshot and writes the policy context manifest
+and the validation run. Its rights on the policy tables (the approved graph it reads) belong to
+the policy-ingestion revision (8e41b6d0a7c3), the one place that grants them. All of these tables
 already force row-level security with the tenant_isolation policy, which applies to the worker
 as to marketing_app, so it sees and writes only the tenant its session binds.
 
 Revision ID: c4e81d27a9b3
-Revises: 4b7d2e9f1a63
+Revises: c4e7a2b9d150
 Create Date: 2026-11-23 10:00:00.000000
 """
 
@@ -21,7 +22,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c4e81d27a9b3"
-down_revision: str | None = "4b7d2e9f1a63"
+down_revision: str | None = "c4e7a2b9d150"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -29,14 +30,6 @@ WORKER_ROLE = "marketing_worker"
 WORKER_GRANTS = {
     "creatives": "SELECT",
     "study_snapshots": "SELECT",
-    "policy_bundles": "SELECT",
-    "policy_sources": "SELECT",
-    "policy_source_clauses": "SELECT",
-    "policy_nodes": "SELECT",
-    "policy_rules": "SELECT",
-    "policy_edges": "SELECT",
-    "policy_node_embeddings": "SELECT",
-    "policy_index_builds": "SELECT",
     # Insert-only, like for marketing_app.
     "context_manifests": "SELECT, INSERT",
     "validation_runs": "SELECT, INSERT",
