@@ -16,7 +16,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.api.deps import get_approval_rules, get_request_time
-from app.core.errors import ApprovalNotFreshError
+from app.core.errors import ApprovalNotFreshError, ConflictError
 from app.db.session import bind_tenant
 from app.models import (
     Approval,
@@ -26,13 +26,17 @@ from app.models import (
     PolicyBundle,
     StudySnapshot,
 )
-from app.models.enums import BundleLifecycleState, Language, Outcome, RecruitmentStatus
+from app.models.enums import BundleLifecycleState, Channel, Language, Outcome, RecruitmentStatus
 from app.schemas.validations import RuleResultValue
 from app.services import approvals
+from app.services.approval_placement import DispatchPlacement
 from app.services.approvals import ApprovalRules
 from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.approval_flow import (
+    ACCOUNT_ID,
     API,
+    OTHER_ACCOUNT_ID,
+    PLACEMENT,
     REASON,
     RISKY_PROMPT,
     add_image,
@@ -170,11 +174,17 @@ async def _invalidations(connection: AsyncConnection, tenant_id: UUID) -> set[tu
 
 
 async def _dispatch(
-    connection: AsyncConnection, tenant_id: UUID, approval_id: str, now: datetime | None = None
+    connection: AsyncConnection,
+    tenant_id: UUID,
+    approval_id: str,
+    now: datetime | None = None,
+    placement: DispatchPlacement = PLACEMENT,
 ) -> approvals.DispatchClearance:
     async with app_session(connection) as db:
         await bind_tenant(db, tenant_id)
-        return await approvals.assert_dispatch_allowed(db, tenant_id, UUID(approval_id), now=now)
+        return await approvals.assert_dispatch_allowed(
+            db, tenant_id, UUID(approval_id), placement=placement, now=now
+        )
 
 
 def _codes(body: dict[str, Any]) -> list[str]:
@@ -201,7 +211,7 @@ async def test_reviewer_approves_the_validated_version_and_the_history_shows_it(
     manifest = view["manifest"]
     assert manifest["manifest_schema"] == "approval-manifest-v1"
     assert [run["input_kind"] for run in manifest["validation_runs"]] == ["brief", "text", "image"]
-    assert manifest["placement"]["channel_account"] is None
+    assert manifest["placement"]["channel_account_id"] == str(ACCOUNT_ID)
     assert manifest["content"]["script"] is None
     assert manifest["media_authorizations"] == []
     assert manifest["creative"]["authors"] == ["creator-a"]
@@ -327,8 +337,14 @@ async def test_another_tenants_creative_is_not_found(
     }
     reviewer = auth("reviewer-a", world.a.tenant_id)
 
-    decision = await decide(client, auth, world.a.tenant_id, view)
-    guessed = await decide(client, auth, world.a.tenant_id, {**view, "creative_id": str(uuid4())})
+    decision = await decide(client, auth, world.a.tenant_id, view, account=ACCOUNT_ID)
+    guessed = await decide(
+        client,
+        auth,
+        world.a.tenant_id,
+        {**view, "creative_id": str(uuid4())},
+        account=ACCOUNT_ID,
+    )
     manifest = await client.get(
         f"{API}/creatives/{foreign['id']}/approval-manifest", headers=reviewer
     )
@@ -922,6 +938,8 @@ async def test_the_dispatch_guard_clears_exactly_the_approved_image(
     assert clearance.creative_version == 1
     assert clearance.manifest_sha256 == approval["manifest_sha256"]
     assert str(clearance.asset_id) == approval["manifest"]["asset"]["asset_id"]
+    assert clearance.asset_ids == (clearance.asset_id,)
+    assert clearance.placement == PLACEMENT
     assert await _invalidations(connection, world.a.tenant_id) == set()
 
 
@@ -936,6 +954,102 @@ async def test_the_dispatch_guard_refuses_a_rejection(
 
     with pytest.raises(ApprovalNotFreshError, match="not an approval"):
         await _dispatch(connection, world.a.tenant_id, rejected.json()["approval_id"])
+
+
+# ---- Placement: an approval covers one channel account and destination.
+
+
+async def test_a_manifest_without_a_channel_account_cannot_be_approved(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    creative = await _prepare(client, auth, connection, world)
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"], account=None)
+
+    response = await decide(client, auth, world.a.tenant_id, view)
+
+    assert view["manifest"]["placement"]["channel_account_id"] is None
+    assert (view["approvable"], _codes(view)) == (False, ["PLACEMENT_MISSING"])
+    assert response.status_code == 409
+    assert response.json()["code"] == "APPROVAL_NOT_ALLOWED"
+    assert _codes(response.json()["details"]) == ["PLACEMENT_MISSING"]
+    assert await _count(connection, world.a.tenant_id, Approval) == 0
+
+
+async def test_a_manifest_shown_for_one_account_cannot_approve_another(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    creative = await _prepare(client, auth, connection, world)
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    other = await get_manifest(
+        client, auth, world.a.tenant_id, creative["id"], account=OTHER_ACCOUNT_ID
+    )
+
+    response = await decide(client, auth, world.a.tenant_id, view, account=OTHER_ACCOUNT_ID)
+
+    assert other["manifest_sha256"] != view["manifest_sha256"]
+    assert response.status_code == 409
+    assert response.json()["code"] == "APPROVAL_MANIFEST_MISMATCH"
+    assert response.json()["details"]["manifest_sha256"] == other["manifest_sha256"]
+    assert await _count(connection, world.a.tenant_id, Approval) == 0
+
+
+ELSEWHERE: list[Any] = [
+    pytest.param(
+        DispatchPlacement(Channel.FACEBOOK, OTHER_ACCOUNT_ID),
+        "APPROVAL_PLACEMENT_MISMATCH",
+        ["channel_account_id"],
+        id="other-account",
+    ),
+    pytest.param(
+        DispatchPlacement(
+            Channel.FACEBOOK, ACCOUNT_ID, destination_url="https://example.org/other-study"
+        ),
+        "APPROVAL_PLACEMENT_MISMATCH",
+        ["destination_url"],
+        id="other-destination",
+    ),
+    pytest.param(
+        DispatchPlacement(Channel.FACEBOOK, ACCOUNT_ID, audience="Adults over 65"),
+        "APPROVAL_PLACEMENT_MISMATCH",
+        ["audience"],
+        id="other-audience",
+    ),
+    pytest.param(
+        DispatchPlacement(Channel.FACEBOOK, ACCOUNT_ID, site="Leeds"),
+        "APPROVAL_PLACEMENT_MISMATCH",
+        ["site"],
+        id="other-site",
+    ),
+    pytest.param(
+        DispatchPlacement(Channel.FACEBOOK, None),
+        "APPROVAL_PLACEMENT_MISSING",
+        ["channel_account_id"],
+        id="no-account",
+    ),
+]
+
+
+@pytest.mark.parametrize(("target", "code", "fields"), ELSEWHERE)
+async def test_clearance_for_one_account_or_destination_does_not_authorise_another(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    target: DispatchPlacement,
+    code: str,
+    fields: list[str],
+) -> None:
+    _, approval = await _approved(client, auth, connection, world)
+
+    with pytest.raises(ConflictError) as refused:
+        await _dispatch(connection, world.a.tenant_id, approval["approval_id"], placement=target)
+    cleared = await _dispatch(connection, world.a.tenant_id, approval["approval_id"])
+
+    assert refused.value.code == code
+    assert (refused.value.details or {})["fields"] == fields
+    # The approval stays good for its own placement: nothing is recorded against it.
+    assert cleared.placement.channel_account_id == ACCOUNT_ID
+    assert await _invalidations(connection, world.a.tenant_id) == set()
 
 
 async def test_reconcile_records_each_invalidation_once(

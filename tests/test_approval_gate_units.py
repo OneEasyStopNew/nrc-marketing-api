@@ -1,13 +1,16 @@
-# Pure parts of the approval gate (NRC-12) that the API can't reach yet: media authorizations.
-# In main an uploaded image can't be attached to a creative version, so these rules are checked
-# here directly until that link exists.
+# Pure parts of the approval gate (NRC-12) that the API can't reach yet: media authorizations,
+# placements an approval can't hold through the API, and text-only clearances. In main an uploaded
+# image can't be attached to a creative version and every format is an image, so these rules are
+# checked here directly until those exist.
 
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
+from app.models import Approval
 from app.models.enums import (
+    ApprovalDecision,
     Channel,
     IdentifiablePerson,
     Language,
@@ -30,6 +33,14 @@ from app.services.approval_gate import (
     media_blockers,
     stale_findings,
 )
+from app.services.approval_placement import (
+    DispatchPlacement,
+    MissingFrom,
+    PlacementField,
+    PlacementRefusal,
+    placement_refusal,
+)
+from app.services.approvals import DispatchClearance
 
 NOW = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 
@@ -89,7 +100,7 @@ def _state(media: list[ManifestMediaAuthorization]) -> VersionState:
         placement=ManifestPlacement(
             channel=Channel.FACEBOOK,
             post_format=PostFormat.FEED_IMAGE,
-            channel_account=None,
+            channel_account_id=None,
             audience=None,
             site=None,
             destination_url=None,
@@ -128,3 +139,74 @@ def test_the_manifest_hash_changes_with_any_field() -> None:
 
     assert manifest_sha256(state.manifest) == manifest_sha256(state.manifest.model_copy())
     assert manifest_sha256(changed) != manifest_sha256(state.manifest)
+
+
+ACCOUNT = UUID("6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7")
+APPROVED = DispatchPlacement(
+    Channel.FACEBOOK, ACCOUNT, destination_url="https://example.org/bp-study"
+)
+
+
+@pytest.mark.parametrize(
+    ("approved", "target", "refusal"),
+    [
+        pytest.param(APPROVED, APPROVED, None, id="same-placement"),
+        pytest.param(
+            DispatchPlacement(Channel.FACEBOOK, None),
+            DispatchPlacement(Channel.FACEBOOK, ACCOUNT),
+            PlacementRefusal(MissingFrom.APPROVAL, [PlacementField.CHANNEL_ACCOUNT_ID]),
+            id="approval-names-no-account",
+        ),
+        pytest.param(
+            APPROVED,
+            DispatchPlacement(Channel.FACEBOOK, None, destination_url=APPROVED.destination_url),
+            PlacementRefusal(MissingFrom.DISPATCH, [PlacementField.CHANNEL_ACCOUNT_ID]),
+            id="dispatch-names-no-account",
+        ),
+        pytest.param(
+            APPROVED,
+            DispatchPlacement(Channel.FACEBOOK, ACCOUNT),
+            PlacementRefusal(None, [PlacementField.DESTINATION_URL]),
+            id="link-dropped",
+        ),
+        pytest.param(
+            APPROVED,
+            DispatchPlacement(Channel.FACEBOOK, uuid4(), audience="Adults over 65"),
+            PlacementRefusal(
+                None,
+                [
+                    PlacementField.CHANNEL_ACCOUNT_ID,
+                    PlacementField.AUDIENCE,
+                    PlacementField.DESTINATION_URL,
+                ],
+            ),
+            id="everything-else",
+        ),
+    ],
+)
+def test_a_dispatch_must_go_exactly_where_the_approval_allows(
+    approved: DispatchPlacement, target: DispatchPlacement, refusal: PlacementRefusal | None
+) -> None:
+    assert placement_refusal(approved, target) == refusal
+
+
+def test_a_text_clearance_carries_no_media() -> None:
+    manifest = _state([]).manifest.model_copy(
+        update={
+            "placement": _state([]).manifest.placement.model_copy(
+                update={"channel_account_id": ACCOUNT}
+            )
+        }
+    )
+    approval = Approval(
+        id=uuid4(),
+        creative_id=manifest.creative.creative_id,
+        creative_version=1,
+        decision=ApprovalDecision.APPROVE,
+        manifest_sha256=manifest_sha256(manifest),
+    )
+
+    clearance = DispatchClearance.of(approval, manifest)
+
+    assert (clearance.asset_id, clearance.asset_ids) == (None, ())
+    assert clearance.placement == DispatchPlacement(Channel.FACEBOOK, ACCOUNT)

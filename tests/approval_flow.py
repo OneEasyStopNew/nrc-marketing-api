@@ -15,8 +15,9 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Asset, Job, ValidationRun
-from app.models.enums import ExecutionState, Outcome, ValidationInputKind
+from app.models.enums import Channel, ExecutionState, Outcome, ValidationInputKind
 from app.schemas.validations import RuleResultValue
+from app.services.approval_placement import DispatchPlacement
 from tests.conftest import AuthHeaders, SeededTenant
 
 API = "/v1/marketing"
@@ -26,6 +27,12 @@ RISKY_PROMPT = "Guaranteed results! Try this new drug for free treatment."
 # The image rules of the synthetic policy, and whether each is mandatory.
 IMAGE_RULES: Mapping[str, bool] = {"REC-01": True, "REC-04": True, "REC-06": False, "REC-09": True}
 REASON = "Checked the image against the approved study materials; it shows no outcome claim."
+# The Facebook Page a reviewer approves posts for, and another one. Channel accounts (NRC-13) are
+# not on this branch, so these are just the ids the reviewer and the dispatch name.
+ACCOUNT_ID = UUID("6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7")
+OTHER_ACCOUNT_ID = UUID("0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d")
+# Where a dispatch of an approval for ACCOUNT_ID publishes.
+PLACEMENT = DispatchPlacement(channel=Channel.FACEBOOK, channel_account_id=ACCOUNT_ID)
 
 
 async def create_creative(
@@ -210,8 +217,13 @@ async def get_manifest(
     *,
     sub: str = "reviewer-a",
     version: int | None = None,
+    account: UUID | None = ACCOUNT_ID,
 ) -> dict[str, Any]:
-    params = {} if version is None else {"version": version}
+    params: dict[str, str | int] = {}
+    if version is not None:
+        params["version"] = version
+    if account is not None:
+        params["channel_account_id"] = str(account)
     response = await http.get(
         f"{API}/creatives/{creative_id}/approval-manifest",
         headers=auth(sub, tenant_id),
@@ -235,11 +247,16 @@ async def decide(
     adjudications: list[dict[str, Any]] | None = None,
     expected_sequence: int | None = None,
     manifest_sha256: str | None = None,
+    account: UUID | None = None,
 ) -> httpx.Response:
-    # Decide on what the reviewer was shown (view: a GET approval-manifest body).
+    # Decide on what the reviewer was shown (view: a GET approval-manifest body), for the channel
+    # account it was loaded with unless account says otherwise.
     body: dict[str, Any] = {
         "creative_id": view["creative_id"],
         "creative_version": view["creative_version"],
+        "channel_account_id": view["manifest"]["placement"]["channel_account_id"]
+        if account is None
+        else str(account),
         "manifest_sha256": manifest_sha256 or view["manifest_sha256"],
         "decision": decision,
         "expected_sequence": view["latest_sequence"]

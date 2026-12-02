@@ -13,7 +13,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Self
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
@@ -24,6 +24,8 @@ from app.core.errors import (
     ApprovalManifestMismatchError,
     ApprovalNotAllowedError,
     ApprovalNotFreshError,
+    ApprovalPlacementMismatchError,
+    ApprovalPlacementMissingError,
     DecisionConflictError,
     NotFoundError,
     SelfApprovalError,
@@ -55,9 +57,12 @@ from app.services.approval_gate import (
     VersionState,
     evaluate,
     manifest_sha256,
+    placement_blockers,
     stale_findings,
+    with_channel_account,
 )
 from app.services.approval_invalidations import StaleFinding, record, record_many
+from app.services.approval_placement import DispatchPlacement, placement_refusal
 from app.services.creatives import visible_to
 from app.services.study_locks import share_study_lock
 
@@ -81,12 +86,37 @@ class ApprovalRules:
 
 @dataclass(frozen=True, slots=True)
 class DispatchClearance:
-    # What the dispatch may publish: exactly the approved version and image.
+    """What the dispatch may publish: exactly the approved version, media and placement.
+
+    Satisfies NRC-14's ApprovalClearance port (app.services.publication_approval), including
+    NRC-32's asset_ids: every approved media item in the approved order, one item for an image
+    post and none for text. asset_id is the first of them.
+    """
+
     approval_id: UUID
     creative_id: UUID
     creative_version: int
     manifest_sha256: str
     asset_id: UUID | None
+    asset_ids: tuple[UUID, ...]
+    placement: DispatchPlacement
+
+    @classmethod
+    def of(cls, approval: Approval, manifest: ApprovalManifest) -> Self:
+        asset_ids = () if manifest.asset is None else (manifest.asset.asset_id,)
+        return cls(
+            approval_id=approval.id,
+            creative_id=approval.creative_id,
+            creative_version=approval.creative_version,
+            manifest_sha256=approval.manifest_sha256,
+            asset_id=asset_ids[0] if asset_ids else None,
+            asset_ids=asset_ids,
+            placement=DispatchPlacement.approved(manifest.placement),
+        )
+
+
+def utc_now() -> datetime:
+    return datetime.now(tz=UTC)
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,9 +126,16 @@ class _Creative:
 
 
 async def get_manifest(
-    db: AsyncSession, ctx: TenantContext, creative_id: UUID, version: int | None, now: datetime
+    db: AsyncSession,
+    ctx: TenantContext,
+    creative_id: UUID,
+    version: int | None,
+    now: datetime,
+    *,
+    channel_account_id: UUID | None = None,
 ) -> ApprovalManifestRead:
-    """The manifest a reviewer approves, its hash, and what blocks approving it.
+    """The manifest a reviewer approves for one channel account, its hash, and what blocks
+    approving it (PLACEMENT_MISSING without an account).
 
     Raises:
         NotFoundError: no such creative or version visible to the caller.
@@ -109,7 +146,8 @@ async def get_manifest(
         creative_id,
         creative.current_version if version is None else version,
     )
-    evaluation = evaluate(state, now)
+    state = with_channel_account(state, channel_account_id)
+    evaluation = _decision_gate(state, now)
     latest = await _latest_decision(db, ctx.tenant_id, creative_id)
     return ApprovalManifestRead(
         creative_id=creative_id,
@@ -151,8 +189,11 @@ async def decide(
 
     creative = await _lock_creative(db, ctx, body.creative_id)
     await share_study_lock(db, creative.study_id)
-    state = await _version_state(
-        StateLoader(db, ctx.tenant_id), body.creative_id, body.creative_version
+    state = with_channel_account(
+        await _version_state(
+            StateLoader(db, ctx.tenant_id), body.creative_id, body.creative_version
+        ),
+        body.channel_account_id,
     )
     approving = body.decision is ApprovalDecision.APPROVE
     if (
@@ -166,7 +207,7 @@ async def decide(
         raise ApprovalManifestMismatchError(
             details={"manifest_sha256": sha, "current_version": state.current_version}
         )
-    evaluation = evaluate(state, now)
+    evaluation = _decision_gate(state, now)
     latest = await _latest_decision(db, ctx.tenant_id, body.creative_id)
     if latest is not None and await _repeats(db, latest, body, ctx, sha, evaluation, now):
         await idempotency.complete(db, ctx.tenant_id, DECIDE_ROUTE, idempotency_key, latest.id)
@@ -296,7 +337,12 @@ async def list_approvals(
 
 
 async def assert_dispatch_allowed(
-    db: AsyncSession, tenant_id: UUID, approval_id: UUID, *, now: datetime | None = None
+    db: AsyncSession,
+    tenant_id: UUID,
+    approval_id: UUID,
+    *,
+    placement: DispatchPlacement,
+    now: datetime | None = None,
 ) -> DispatchClearance:
     """The fresh gate check final dispatch (NRC-14) runs, first thing in its transaction.
 
@@ -306,14 +352,23 @@ async def assert_dispatch_allowed(
     on creatives (marketing_app has it; NRC-14 must grant the worker the same if it dispatches
     from there).
 
-    On refusal it records the invalidations it found (source dispatch) and commits them, since
-    the transaction has nothing else to keep, then raises.
+    placement is where the dispatch will publish. It must name the channel account and match
+    the approved placement exactly (channel, account, audience, site, link); clearance for one
+    account or destination never covers another.
+
+    On a stale approval it records the invalidations it found (source dispatch) and commits them,
+    since the transaction has nothing else to keep, then raises. A placement refusal records
+    nothing (the approval is still good for its own placement); the caller rolls back.
 
     Raises:
         NotFoundError: no such approval in the tenant.
         ApprovalNotFreshError: not an approval, or stale (details.stale_reasons).
+        ApprovalPlacementMissingError: the approval or the dispatch names no channel account
+            (details.missing_from, details.fields).
+        ApprovalPlacementMismatchError: the dispatch goes elsewhere than approved
+            (details.fields).
     """
-    now = datetime.now(tz=UTC) if now is None else now
+    now = utc_now() if now is None else now
     approval = await db.scalar(
         select(Approval).where(Approval.tenant_id == tenant_id, Approval.id == approval_id)
     )
@@ -332,21 +387,33 @@ async def assert_dispatch_allowed(
         StateLoader(db, tenant_id), approval.creative_id, creative.current_version
     )
     latest = await _latest_decision(db, tenant_id, approval.creative_id)
-    findings = _findings(approval, current, 0 if latest is None else latest.sequence, now)
     recorded = (await _invalidations(db, tenant_id, [approval.id])).get(approval.id, [])
+    findings = _findings(approval, current, 0 if latest is None else latest.sequence, now)
     reasons = _ordered({f.reason for f in findings} | {item.reason for item in recorded})
     if reasons:
         await record(db, tenant_id, approval.id, findings, InvalidationSource.DISPATCH)
         await db.commit()
         raise ApprovalNotFreshError(details={**details, "stale_reasons": reasons})
-    manifest = ApprovalManifest.model_validate(approval.manifest)
-    return DispatchClearance(
-        approval_id=approval.id,
-        creative_id=approval.creative_id,
-        creative_version=approval.creative_version,
-        manifest_sha256=approval.manifest_sha256,
-        asset_id=None if manifest.asset is None else manifest.asset.asset_id,
-    )
+    clearance = DispatchClearance.of(approval, ApprovalManifest.model_validate(approval.manifest))
+    _check_placement(approval.id, clearance.placement, placement)
+    return clearance
+
+
+def _check_placement(
+    approval_id: UUID, approved: DispatchPlacement, target: DispatchPlacement
+) -> None:
+    refusal = placement_refusal(approved, target)
+    if refusal is None:
+        return
+    details: dict[str, object] = {
+        "approval_id": str(approval_id),
+        "fields": [field.value for field in refusal.fields],
+    }
+    if refusal.missing_from is not None:
+        raise ApprovalPlacementMissingError(
+            details={**details, "missing_from": refusal.missing_from.value}
+        )
+    raise ApprovalPlacementMismatchError(details=details)
 
 
 async def reconcile_approvals(
@@ -358,7 +425,7 @@ async def reconcile_approvals(
     Only approvals without any recorded invalidation are checked: once stale, always stale.
     Returns the number of invalidations recorded.
     """
-    now = datetime.now(tz=UTC) if now is None else now
+    now = utc_now() if now is None else now
     loader = StateLoader(db, tenant_id)
     recorded = 0
     after: UUID | None = None
@@ -432,6 +499,15 @@ def _findings(
     if approval.sequence != latest_sequence:
         findings.append(StaleFinding(StaleReason.SUPERSEDED, {"by_sequence": latest_sequence}))
     return findings
+
+
+def _decision_gate(state: VersionState, now: datetime) -> Evaluation:
+    # The content gate plus the placement: a decision names the channel account it covers.
+    evaluation = evaluate(state, now)
+    return Evaluation(
+        evaluation.blockers + placement_blockers(state.manifest.placement),
+        evaluation.adjudications_required,
+    )
 
 
 async def _repeats(

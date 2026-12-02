@@ -34,6 +34,7 @@ from app.services.study_locks import lock_study_for_change
 from scripts.reconcile_approvals import reconcile
 from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.approval_flow import (
+    PLACEMENT,
     add_image,
     create_creative,
     decide,
@@ -228,12 +229,16 @@ async def _close_study(owner_engine: AsyncEngine, tenant: SeededTenant) -> None:
 
 
 async def _dispatch(
-    sessions: async_sessionmaker[AsyncSession], tenant: SeededTenant, approval_id: UUID
+    sessions: async_sessionmaker[AsyncSession],
+    tenant: SeededTenant,
+    approval_id: UUID,
 ) -> Outcome:
     async with sessions() as db:
         await bind_tenant(db, tenant.tenant_id)
         try:
-            clearance = await assert_dispatch_allowed(db, tenant.tenant_id, approval_id)
+            clearance = await assert_dispatch_allowed(
+                db, tenant.tenant_id, approval_id, placement=PLACEMENT
+            )
         except ApprovalNotFreshError as refused:
             return refused
         await db.commit()
@@ -294,7 +299,9 @@ async def test_a_study_closure_waits_for_a_dispatch_in_progress(
 
     async with app_sessions() as db:
         await bind_tenant(db, tenant.tenant_id)
-        clearance = await assert_dispatch_allowed(db, tenant.tenant_id, approval_id)
+        clearance = await assert_dispatch_allowed(
+            db, tenant.tenant_id, approval_id, placement=PLACEMENT
+        )
         async with asyncio.TaskGroup() as group:
             closure = group.create_task(_close_study(owner_engine, tenant))
             await _until_waiting(test_env, 1)

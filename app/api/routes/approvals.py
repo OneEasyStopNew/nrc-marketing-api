@@ -30,9 +30,11 @@ router = APIRouter(tags=["approvals"])
     summary="What a reviewer approves, and what blocks it",
     description="The canonical manifest of one creative version (default: the current one): "
     "content, placement, image, study snapshot, active policy, latest validation runs and media "
-    "authorizations, with its SHA-256. Show the manifest and send manifest_sha256 and "
-    "latest_sequence back in POST /approvals. approvable is false while any blocker remains; "
-    "every adjudications_required item must be answered with a reason to approve.",
+    "authorizations, with its SHA-256. An approval covers one channel account: ask for the "
+    "manifest with the account the post goes to, show it, and send channel_account_id, "
+    "manifest_sha256 and latest_sequence back in POST /approvals. approvable is false while any "
+    "blocker remains (PLACEMENT_MISSING without an account); every adjudications_required item "
+    "must be answered with a reason to approve.",
     responses={404: {"model": ErrorBody}},
 )
 async def get_approval_manifest(
@@ -41,8 +43,13 @@ async def get_approval_manifest(
     db: DbSession,
     now: RequestTime,
     version: Annotated[int | None, Query(ge=1, description="Defaults to the current one.")] = None,
+    channel_account_id: Annotated[
+        UUID | None, Query(description="The channel account the post goes to.")
+    ] = None,
 ) -> ApprovalManifestRead:
-    return await approvals.get_manifest(db, ctx, creative_id, version, now)
+    return await approvals.get_manifest(
+        db, ctx, creative_id, version, now, channel_account_id=channel_account_id
+    )
 
 
 @router.post(
@@ -52,8 +59,10 @@ async def get_approval_manifest(
     description="Reviewers only. The server rebuilds the manifest under a lock on the creative "
     "and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), "
     "whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, "
-    "details.current_sequence) or, for APPROVE, that has blockers or does not adjudicate "
-    "exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). Authors of the "
+    "details.current_sequence) or, for APPROVE, that names no channel account, has blockers or "
+    "does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). "
+    "The manifest hash covers the channel account, so a manifest loaded for one account cannot "
+    "approve another (409 APPROVAL_MANIFEST_MISMATCH). Authors of the "
     "content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on "
     "the same manifest again, or the same Idempotency-Key, returns the recorded decision with "
     "Idempotent-Replayed: true.",

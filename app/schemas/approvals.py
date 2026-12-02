@@ -51,12 +51,19 @@ class ManifestContent(ApiModel):
 
 
 class ManifestPlacement(ApiModel):
+    """Where the post appears and who sees it. An approval covers this placement only."""
+
     channel: Channel
     post_format: PostFormat
-    channel_account: str | None = Field(description="Not modelled yet (NRC-13); null in v1.")
-    audience: str | None = Field(description="Not modelled yet (NRC-2); null in v1.")
-    site: str | None = Field(description="Not modelled yet (NRC-2); null in v1.")
-    destination_url: str | None = Field(description="Not modelled yet (NRC-2); null in v1.")
+    channel_account_id: UUID | None = Field(
+        description="The account the post goes to, as chosen by the reviewer. Required to "
+        "approve; null in a manifest asked for without one."
+    )
+    audience: str | None = Field(description="From the version once NRC-2 (#32) lands; null now.")
+    site: str | None = Field(description="From the version once NRC-2 (#32) lands; null now.")
+    destination_url: str | None = Field(
+        description="From the version once NRC-2 (#32) lands; null now."
+    )
 
 
 class ManifestAsset(ApiModel):
@@ -137,6 +144,8 @@ class BlockerCode(StrEnum):
     MEDIA_AUTHORIZATION_MISSING = "MEDIA_AUTHORIZATION_MISSING"
     MEDIA_AUTHORIZATION_EXPIRED = "MEDIA_AUTHORIZATION_EXPIRED"
     MEDIA_CHANNEL_NOT_PERMITTED = "MEDIA_CHANNEL_NOT_PERMITTED"
+    # No channel account chosen: an approval must say where the post goes.
+    PLACEMENT_MISSING = "PLACEMENT_MISSING"
 
 
 class ApprovalBlocker(ApiModel):
@@ -201,6 +210,11 @@ class ApprovalCreate(RequestModel):
     creative_id: UUID
     creative_version: int = Field(ge=1)
     manifest_sha256: str = Field(pattern=SHA256_PATTERN)
+    channel_account_id: UUID | None = Field(
+        default=None,
+        description="The channel account the reviewer approves the post for: the same one the "
+        "manifest was loaded with. Required for APPROVE.",
+    )
     decision: ApprovalDecision
     reason: ReviewText | None = Field(
         default=None,

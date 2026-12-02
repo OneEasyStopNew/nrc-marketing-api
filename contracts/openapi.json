@@ -2555,7 +2555,7 @@
           "approvals"
         ],
         "summary": "What a reviewer approves, and what blocks it",
-        "description": "The canonical manifest of one creative version (default: the current one): content, placement, image, study snapshot, active policy, latest validation runs and media authorizations, with its SHA-256. Show the manifest and send manifest_sha256 and latest_sequence back in POST /approvals. approvable is false while any blocker remains; every adjudications_required item must be answered with a reason to approve.",
+        "description": "The canonical manifest of one creative version (default: the current one): content, placement, image, study snapshot, active policy, latest validation runs and media authorizations, with its SHA-256. An approval covers one channel account: ask for the manifest with the account the post goes to, show it, and send channel_account_id, manifest_sha256 and latest_sequence back in POST /approvals. approvable is false while any blocker remains (PLACEMENT_MISSING without an account); every adjudications_required item must be answered with a reason to approve.",
         "operationId": "get_approval_manifest",
         "security": [
           {
@@ -2591,6 +2591,25 @@
               "title": "Version"
             },
             "description": "Defaults to the current one."
+          },
+          {
+            "name": "channel_account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The channel account the post goes to.",
+              "title": "Channel Account Id"
+            },
+            "description": "The channel account the post goes to."
           },
           {
             "name": "X-Tenant-Id",
@@ -2665,7 +2684,7 @@
           "approvals"
         ],
         "summary": "Approve, reject or request changes on the exact version shown",
-        "description": "Reviewers only. The server rebuilds the manifest under a lock on the creative and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, details.current_sequence) or, for APPROVE, that has blockers or does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). Authors of the content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on the same manifest again, or the same Idempotency-Key, returns the recorded decision with Idempotent-Replayed: true.",
+        "description": "Reviewers only. The server rebuilds the manifest under a lock on the creative and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, details.current_sequence) or, for APPROVE, that names no channel account, has blockers or does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). The manifest hash covers the channel account, so a manifest loaded for one account cannot approve another (409 APPROVAL_MANIFEST_MISMATCH). Authors of the content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on the same manifest again, or the same Idempotency-Key, returns the recorded decision with Idempotent-Replayed: true.",
         "operationId": "create_approval",
         "security": [
           {
@@ -3066,6 +3085,19 @@
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
             "title": "Manifest Sha256"
+          },
+          "channel_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Account Id",
+            "description": "The channel account the reviewer approves the post for: the same one the manifest was loaded with. Required for APPROVE."
           },
           "decision": {
             "$ref": "#/components/schemas/ApprovalDecision"
@@ -3652,7 +3684,8 @@
           "IMAGE_NOT_VALIDATED",
           "MEDIA_AUTHORIZATION_MISSING",
           "MEDIA_AUTHORIZATION_EXPIRED",
-          "MEDIA_CHANNEL_NOT_PERMITTED"
+          "MEDIA_CHANNEL_NOT_PERMITTED",
+          "PLACEMENT_MISSING"
         ],
         "title": "BlockerCode"
       },
@@ -5218,17 +5251,18 @@
           "post_format": {
             "$ref": "#/components/schemas/PostFormat"
           },
-          "channel_account": {
+          "channel_account_id": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "uuid"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Channel Account",
-            "description": "Not modelled yet (NRC-13); null in v1."
+            "title": "Channel Account Id",
+            "description": "The account the post goes to, as chosen by the reviewer. Required to approve; null in a manifest asked for without one."
           },
           "audience": {
             "anyOf": [
@@ -5240,7 +5274,7 @@
               }
             ],
             "title": "Audience",
-            "description": "Not modelled yet (NRC-2); null in v1."
+            "description": "From the version once NRC-2 (#32) lands; null now."
           },
           "site": {
             "anyOf": [
@@ -5252,7 +5286,7 @@
               }
             ],
             "title": "Site",
-            "description": "Not modelled yet (NRC-2); null in v1."
+            "description": "From the version once NRC-2 (#32) lands; null now."
           },
           "destination_url": {
             "anyOf": [
@@ -5264,19 +5298,20 @@
               }
             ],
             "title": "Destination Url",
-            "description": "Not modelled yet (NRC-2); null in v1."
+            "description": "From the version once NRC-2 (#32) lands; null now."
           }
         },
         "type": "object",
         "required": [
           "channel",
           "post_format",
-          "channel_account",
+          "channel_account_id",
           "audience",
           "site",
           "destination_url"
         ],
-        "title": "ManifestPlacement"
+        "title": "ManifestPlacement",
+        "description": "Where the post appears and who sees it. An approval covers this placement only."
       },
       "ManifestPolicy": {
         "properties": {

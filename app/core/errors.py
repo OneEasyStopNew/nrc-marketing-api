@@ -132,6 +132,21 @@ class ApprovalNotFreshError(ConflictError):
     default_message = "This approval no longer covers the creative as it is now."
 
 
+class ApprovalPlacementMissingError(ConflictError):
+    # Raised by the dispatch guard: the approval or the dispatch does not name a placement field
+    # every post needs (the channel account). details: approval_id, missing_from (approval or
+    # dispatch) and fields.
+    code = "APPROVAL_PLACEMENT_MISSING"
+    default_message = "The approval or the dispatch does not say where the post goes."
+
+
+class ApprovalPlacementMismatchError(ConflictError):
+    # Raised by the dispatch guard: the dispatch goes somewhere the approval does not cover
+    # (another channel, account, audience, site or link). details: approval_id and fields.
+    code = "APPROVAL_PLACEMENT_MISMATCH"
+    default_message = "This approval covers a different account or destination."
+
+
 class ExportNotReadyError(ConflictError):
     code = "EXPORT_NOT_READY"
     default_message = "Generate an image for the current version before exporting."

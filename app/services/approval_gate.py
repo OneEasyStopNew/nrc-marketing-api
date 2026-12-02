@@ -19,7 +19,7 @@ import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from types import MappingProxyType
 from typing import Final
@@ -67,6 +67,7 @@ from app.schemas.policies import PolicySummary
 from app.schemas.validations import RuleResult, RuleResultValue
 from app.services import policies
 from app.services.approval_invalidations import StaleFinding
+from app.services.approval_placement import DispatchPlacement, missing_fields
 from app.services.validations import input_hash
 
 # Formats published as an image: the version needs a validated image to be approved.
@@ -95,6 +96,8 @@ BLOCKER_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
         BlockerCode.MEDIA_AUTHORIZATION_EXPIRED: "A media usage authorization has expired.",
         BlockerCode.MEDIA_CHANNEL_NOT_PERMITTED: "A media usage authorization does not cover "
         "this channel.",
+        BlockerCode.PLACEMENT_MISSING: "Choose the channel account the post goes to. An "
+        "approval covers that account only.",
     }
 )
 
@@ -426,7 +429,9 @@ def _version_state(
         placement=ManifestPlacement(
             channel=row.channel,
             post_format=row.post_format,
-            channel_account=None,
+            # The reviewer's choice, set by with_channel_account. audience, site and
+            # destination_url come from the row once NRC-2 (#32) adds them to versions.
+            channel_account_id=None,
             audience=None,
             site=None,
             destination_url=None,
@@ -460,6 +465,25 @@ def _version_state(
         runs=required_runs,
         latest_snapshot=latest_snapshot,
     )
+
+
+def with_channel_account(state: VersionState, channel_account_id: UUID | None) -> VersionState:
+    """The state with the manifest placed on the channel account the reviewer chose."""
+    manifest = state.manifest
+    placement = ManifestPlacement.model_validate(
+        manifest.placement.model_dump() | {"channel_account_id": channel_account_id}
+    )
+    return replace(
+        state,
+        manifest=ApprovalManifest.model_validate(manifest.model_dump() | {"placement": placement}),
+    )
+
+
+def placement_blockers(placement: ManifestPlacement) -> list[ApprovalBlocker]:
+    """An approval must name every required placement field (the channel account)."""
+    if missing_fields(DispatchPlacement.approved(placement)):
+        return [_blocker(BlockerCode.PLACEMENT_MISSING)]
+    return []
 
 
 def required_kinds(
