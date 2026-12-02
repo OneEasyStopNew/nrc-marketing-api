@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import Field, NaiveDatetime, StringConstraints, model_validator
@@ -148,6 +148,10 @@ class PublicationAttemptRead(ApiModel):
     provider_post_id: str | None
     provider_media_id: str | None
     provider_trace_id: str | None = Field(description="Meta's x-fb-trace-id, for support.")
+    simulated: bool = Field(
+        description="Sent to the labelled simulator (PUBLISHING_MODE=simulator, the demo "
+        "fallback), not to Facebook."
+    )
     failure_code: str | None
     failure_message: str | None
     outcome_source: str | None = Field(description="submit, lookup or operator.")
@@ -176,6 +180,11 @@ class PublicationSummary(ApiModel):
     dispatch_at: datetime = Field(description="When it is due, UTC.")
     provider_post_id: str | None
     permalink_url: str | None = Field(description="Set only once Meta confirmed the post.")
+    simulated: bool = Field(
+        description="The last send went to the labelled simulator (PUBLISHING_MODE=simulator, "
+        "the demo fallback): nothing was posted to Facebook, and the post id and permalink are "
+        "not real. A simulated PUBLISHED publication also has state_code SIMULATED."
+    )
     published_at: datetime | None
     unknown_since: datetime | None
     created_by: str
@@ -197,6 +206,11 @@ class PublicationPage(ApiModel):
 
 
 class PublishingControlsRead(ApiModel):
+    publishing_mode: Literal["off", "simulator", "live"] = Field(
+        description="Operator setting PUBLISHING_MODE. off: nothing is sent. simulator: the "
+        "demo fallback, posts are SIMULATED and never reach Facebook (show it on screen). live: "
+        "the Graph API."
+    )
     global_paused: bool = Field(description="Operator setting PUBLISHING_PAUSED (all tenants).")
     tenant_paused: bool
     reason: str | None

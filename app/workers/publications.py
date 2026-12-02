@@ -108,6 +108,12 @@ OUTCOME_UNKNOWN: Final = "PROVIDER_OUTCOME_UNKNOWN"
 SUBMIT_INTERRUPTED: Final = "SUBMIT_INTERRUPTED"
 PROCESSING_TIMEOUT: Final = "PROCESSING_TIMEOUT"
 CONFIRMATION_UNAVAILABLE: Final = "CONFIRMATION_UNAVAILABLE"
+# state_code of a PUBLISHED publication whose send went to the simulator.
+SIMULATED: Final = "SIMULATED"
+SIMULATED_MESSAGE: Final = (
+    "SIMULATED: PUBLISHING_MODE=simulator (demo fallback). Nothing was posted to Facebook; the "
+    "post id and link are not real."
+)
 _DAY: Final = timedelta(hours=24)
 _MAX_BACKOFF_EXPONENT: Final = 20
 _RECONCILE_BATCH: Final = 100
@@ -373,7 +379,9 @@ class PublicationDispatchHandler:
         try:
             # First call of this transaction: it may commit its own evidence when it refuses.
             # The placement is the publication's own account; the approval must cover it.
-            placement = publication_placement(publication.channel, publication.channel_account_id)
+            placement = await publication_placement(
+                db, publication.tenant_id, publication, publication.channel
+            )
             await check_approval(
                 db, self._p.guard, publication.tenant_id, publication, placement, step.now
             )
@@ -425,11 +433,13 @@ class PublicationDispatchHandler:
             # entry is kept; the next try records another.
             return backoff_seconds(step.event_attempts, step.settings)
         lag = _ms(step.now - locked.dispatch_at)
+        simulated = ready.publisher.simulated
         if not await _move(
             db,
             locked,
             PublicationState.SUBMITTING,
             allowed_from=frozenset({PublicationState.VALIDATING}),
+            simulated=simulated,
         ):
             return None
         await _update_attempt(
@@ -438,7 +448,16 @@ class PublicationDispatchHandler:
             state=PublicationState.SUBMITTING,
             submitted_at=step.now,
             due_to_submit_ms=lag,
+            simulated=simulated,
         )
+        if simulated:
+            logger.warning(
+                "publication SIMULATED (PUBLISHING_MODE=simulator, demo fallback): nothing is "
+                "sent to Facebook publication=%s tenant=%s account=%s",
+                locked.id,
+                locked.tenant_id,
+                locked.channel_account_id,
+            )
         await _job(db, attempt, ExecutionState.RUNNING, stage=JobStage.SUBMITTING)
         _metric("publication.due_to_submit_lag_ms", lag, locked, attempt)
         # Committed before the call: after a crash this attempt is reconciled, never resent.
@@ -796,11 +815,14 @@ class PublicationDispatchHandler:
         source: str,
         step: Step,
     ) -> None:
+        # A simulated post is labelled on the record itself, not only in the logs.
         moved = await _move(
             db,
             publication,
             PublicationState.PUBLISHED,
             allowed_from=frozenset({PublicationState.PROCESSING, PublicationState.UNKNOWN}),
+            code=SIMULATED if attempt.simulated else None,
+            message=SIMULATED_MESSAGE if attempt.simulated else None,
             permalink_url=permalink,
             published_at=step.now,
             provider_post_id=attempt.provider_post_id,
@@ -1138,7 +1160,10 @@ def build_publishing(settings: Settings, http: httpx.AsyncClient) -> Publishing:
                 app_secret=settings.meta_app_secret,
             )
     elif settings.publishing_mode == "simulator":
-        logger.warning("PUBLISHING_MODE=simulator: Facebook posts are SIMULATED in memory")
+        logger.warning(
+            "PUBLISHING_MODE=simulator (demo fallback): Facebook posts are SIMULATED in this "
+            "worker's memory and nothing reaches Facebook; run one worker replica"
+        )
         publisher = SimulatedMetaPublisher()
     return Publishing(
         publisher=publisher,

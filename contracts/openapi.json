@@ -11318,7 +11318,7 @@
               }
             ],
             "title": "Audience",
-            "description": "From the version once NRC-2 (#32) lands; null now."
+            "description": "The version's audience (NRC-2 brief)."
           },
           "site": {
             "anyOf": [
@@ -11330,7 +11330,7 @@
               }
             ],
             "title": "Site",
-            "description": "From the version once NRC-2 (#32) lands; null now."
+            "description": "The version's study site (NRC-2 brief)."
           },
           "destination_url": {
             "anyOf": [
@@ -11342,7 +11342,7 @@
               }
             ],
             "title": "Destination Url",
-            "description": "From the version once NRC-2 (#32) lands; null now."
+            "description": "The version's link (NRC-2 brief). A dispatch must post exactly this link; Facebook publishing (NRC-14) posts no link yet, so a version with one cannot be published (APPROVAL_PLACEMENT_MISMATCH)."
           }
         },
         "type": "object",
@@ -12468,6 +12468,11 @@
             "title": "Provider Trace Id",
             "description": "Meta's x-fb-trace-id, for support."
           },
+          "simulated": {
+            "type": "boolean",
+            "title": "Simulated",
+            "description": "Sent to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback), not to Facebook."
+          },
           "failure_code": {
             "anyOf": [
               {
@@ -12544,6 +12549,7 @@
           "provider_post_id",
           "provider_media_id",
           "provider_trace_id",
+          "simulated",
           "failure_code",
           "failure_message",
           "outcome_source",
@@ -12828,6 +12834,11 @@
             "title": "Permalink Url",
             "description": "Set only once Meta confirmed the post."
           },
+          "simulated": {
+            "type": "boolean",
+            "title": "Simulated",
+            "description": "The last send went to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback): nothing was posted to Facebook, and the post id and permalink are not real. A simulated PUBLISHED publication also has state_code SIMULATED."
+          },
           "published_at": {
             "anyOf": [
               {
@@ -12919,6 +12930,7 @@
           "dispatch_at",
           "provider_post_id",
           "permalink_url",
+          "simulated",
           "published_at",
           "unknown_since",
           "created_by",
@@ -13171,6 +13183,11 @@
             "title": "Permalink Url",
             "description": "Set only once Meta confirmed the post."
           },
+          "simulated": {
+            "type": "boolean",
+            "title": "Simulated",
+            "description": "The last send went to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback): nothing was posted to Facebook, and the post id and permalink are not real. A simulated PUBLISHED publication also has state_code SIMULATED."
+          },
           "published_at": {
             "anyOf": [
               {
@@ -13243,6 +13260,7 @@
           "dispatch_at",
           "provider_post_id",
           "permalink_url",
+          "simulated",
           "published_at",
           "unknown_since",
           "created_by",
@@ -13326,6 +13344,16 @@
       },
       "PublishingControlsRead": {
         "properties": {
+          "publishing_mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "simulator",
+              "live"
+            ],
+            "title": "Publishing Mode",
+            "description": "Operator setting PUBLISHING_MODE. off: nothing is sent. simulator: the demo fallback, posts are SIMULATED and never reach Facebook (show it on screen). live: the Graph API."
+          },
           "global_paused": {
             "type": "boolean",
             "title": "Global Paused",
@@ -13372,6 +13400,7 @@
         },
         "type": "object",
         "required": [
+          "publishing_mode",
           "global_paused",
           "tenant_paused",
           "reason",

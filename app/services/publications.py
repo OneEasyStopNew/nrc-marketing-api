@@ -33,6 +33,7 @@ from app.core.errors import (
 from app.models import (
     ChannelAccount,
     Creative,
+    CreativeVersion,
     IdempotencyRecord,
     Job,
     OutboxEvent,
@@ -164,11 +165,20 @@ def _not_allowed(error: PublicationBlockedError) -> PublicationNotAllowedError:
     )
 
 
-def publication_placement(channel: AccountChannel, account_id: UUID) -> DispatchPlacement:
-    """Where a publication posts, in the terms of NRC-12's approval placement.
+async def publication_placement(
+    db: AsyncSession,
+    tenant_id: UUID,
+    publication: Publication | PublicationCreate,
+    channel: AccountChannel,
+) -> DispatchPlacement:
+    """Where a publication posts, in the terms of NRC-12's approval placement. A read only, so
+    it may run before the guard.
 
-    NRC-14 posts the caption (and media) only, never a link, so the destination stays null like
-    the approved one; audience and site are null until NRC-2 (#32) adds them to versions.
+    The channel and account are the publication's. Audience and site are the version's brief
+    (NRC-2): a Page post has no targeting of its own, it is published for what the version says.
+    The destination is the link the post carries, and NRC-14 posts none, so an approval whose
+    version has a link does not cover it (APPROVAL_PLACEMENT_MISMATCH) until posting the link
+    is built.
 
     Raises:
         PublicationBlockedError: CHANNEL_NOT_SUPPORTED, for a channel approvals do not cover.
@@ -177,7 +187,22 @@ def publication_placement(channel: AccountChannel, account_id: UUID) -> Dispatch
         approved_channel = Channel(channel.value)
     except ValueError:
         raise blocked(BlockReason.CHANNEL_NOT_SUPPORTED, channel=channel.value) from None
-    return DispatchPlacement(channel=approved_channel, channel_account_id=account_id)
+    brief = (
+        await db.execute(
+            select(CreativeVersion.audience, CreativeVersion.site).where(
+                CreativeVersion.tenant_id == tenant_id,
+                CreativeVersion.creative_id == publication.creative_id,
+                CreativeVersion.version == publication.creative_version,
+            )
+        )
+    ).one_or_none()
+    return DispatchPlacement(
+        channel=approved_channel,
+        channel_account_id=publication.channel_account_id,
+        audience=None if brief is None else brief.audience,
+        site=None if brief is None else brief.site,
+        destination_url=None,
+    )
 
 
 async def check_approval(
@@ -327,7 +352,7 @@ async def create_publication(
         blocked_by = blocked(BlockReason.APPROVAL_GUARD_UNAVAILABLE)
     else:
         try:
-            placement = publication_placement(account.channel, account.id)
+            placement = await publication_placement(db, ctx.tenant_id, data, account.channel)
             await check_approval(db, guard, ctx.tenant_id, data, placement, now)
         except PublicationBlockedError as error:
             raise _not_allowed(error) from None
@@ -392,6 +417,7 @@ async def create_publication(
             dispatch_authorization=authorization.model_dump(mode="json"),
             current_attempt_id=attempt_id,
             attempt_count=1,
+            simulated=False,
             correlation_id=correlation_id,
             created_by=ctx.principal.sub,
         )
@@ -486,6 +512,7 @@ def _new_attempt(
         trigger=trigger,
         due_at=due_at,
         submit_tries=0,
+        simulated=False,
         created_by=ctx.principal.sub,
     )
 
@@ -551,6 +578,7 @@ def to_summary(publication: Publication) -> PublicationSummary:
         dispatch_at=publication.dispatch_at,
         provider_post_id=publication.provider_post_id,
         permalink_url=publication.permalink_url,
+        simulated=publication.simulated,
         published_at=publication.published_at,
         unknown_since=publication.unknown_since,
         created_by=publication.created_by,
@@ -574,6 +602,7 @@ def _attempt_read(attempt: PublicationAttempt) -> PublicationAttemptRead:
         provider_post_id=attempt.provider_post_id,
         provider_media_id=attempt.provider_media_id,
         provider_trace_id=attempt.provider_trace_id,
+        simulated=attempt.simulated,
         failure_code=attempt.failure_code,
         failure_message=attempt.failure_message,
         outcome_source=attempt.outcome_source,
@@ -806,7 +835,7 @@ async def retry(
     try:
         # The guard is the first write in the transaction: on a stale approval it commits its
         # own evidence.
-        placement = publication_placement(found.channel, found.channel_account_id)
+        placement = await publication_placement(db, ctx.tenant_id, found, found.channel)
         await check_approval(db, guard, ctx.tenant_id, found, placement, now)
     except PublicationBlockedError as error:
         raise _not_allowed(error) from None
@@ -861,6 +890,8 @@ async def retry(
     publication.current_attempt_id = attempt_id
     publication.attempt_count = number
     publication.unknown_since = None
+    # The next send says again whether it is simulated.
+    publication.simulated = False
     publication.dispatch_authorization = authorization.model_dump(mode="json")
     publication.capability_version = authorization.capability_version
     _bump(publication, schedule=True)
@@ -986,6 +1017,7 @@ async def publishing_controls(
         select(TenantPublishingPause).where(TenantPublishingPause.tenant_id == ctx.tenant_id)
     )
     return PublishingControlsRead(
+        publishing_mode=settings.publishing_mode,
         global_paused=settings.publishing_paused,
         tenant_paused=pause is not None and pause.paused,
         reason=None if pause is None else pause.reason,

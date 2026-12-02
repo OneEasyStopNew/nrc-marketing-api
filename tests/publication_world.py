@@ -1,8 +1,10 @@
 """Shared setup for the NRC-14 publication tests.
 
 Meta is faked (FakeMeta, a SIMULATED publisher with scripted failures); nothing calls the Graph
-API. The NRC-12 approval guard is faked too (FakeGuard), with the real guard's call shape: it
-commits before refusing, as NRC-12's does. Tokens are fake values sealed with a test key.
+API. The NRC-12 approval guard is faked too (FakeGuard) where a test is about something else,
+with the real guard's call shape: it commits before refusing, as NRC-12's does. Approvals are
+still real rows (publications have a foreign key to them). Tokens are fake values sealed with a
+test key.
 """
 
 import base64
@@ -14,16 +16,24 @@ from uuid import UUID, uuid4
 
 import httpx
 from pydantic import SecretStr
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.crypto import TokenCipher
-from app.core.errors import AppError, ConflictError, NotFoundError
+from app.core.errors import AppError, NotFoundError
 from app.db.session import bind_tenant
-from app.models import Asset, ChannelAccount, MediaUpload, Publication, PublicationAttempt
-from app.models.enums import IdentifiablePerson, UploadPurpose, UploadState
+from app.models import (
+    Approval,
+    Asset,
+    ChannelAccount,
+    MediaUpload,
+    Publication,
+    PublicationAttempt,
+)
+from app.models.enums import ApprovalDecision, IdentifiablePerson, UploadPurpose, UploadState
 from app.schemas.assets import AssetOrigin
+from app.services.approval_placement import DispatchPlacement
 from app.services.providers.meta_publisher import (
     PostReceipt,
     PostStatus,
@@ -45,34 +55,32 @@ MANIFEST = "4c1f" + "0" * 60
 CAPTION = "Adults with high blood pressure may be able to join a research study near you."
 
 
-class ApprovalNotFreshError(ConflictError):
-    # Stand-in for NRC-12's error class (same code), which is not on this branch.
-    code = "APPROVAL_NOT_FRESH"
-
-
 @dataclass(frozen=True, slots=True)
 class Clearance:
     approval_id: UUID
     creative_id: UUID
     creative_version: int
     manifest_sha256: str
-    asset_id: UUID | None
+    asset_ids: tuple[UUID, ...]
 
 
 @dataclass
 class FakeGuard:
-    """NRC-12's assert_dispatch_allowed, faked: same arguments, same refusal behaviour."""
+    """NRC-12's assert_dispatch_allowed, faked for tests about something else: same arguments,
+    same refusal behaviour. tests/test_publication_approval_e2e.py runs the real guard."""
 
     approvals: dict[UUID, Clearance] = field(default_factory=dict)
     calls: list[UUID] = field(default_factory=list)
+    placements: list[DispatchPlacement] = field(default_factory=list)
     refusal: AppError | None = None
 
-    def approve(self, creative_id: UUID, version: int = 1, asset_id: UUID | None = None) -> UUID:
-        approval_id = uuid4()
+    def allow(
+        self, approval_id: UUID, creative_id: UUID, version: int, asset_id: UUID | None
+    ) -> None:
+        asset_ids = () if asset_id is None else (asset_id,)
         self.approvals[approval_id] = Clearance(
-            approval_id, creative_id, version, MANIFEST, asset_id
+            approval_id, creative_id, version, MANIFEST, asset_ids
         )
-        return approval_id
 
     async def __call__(
         self,
@@ -80,9 +88,11 @@ class FakeGuard:
         tenant_id: UUID,
         approval_id: UUID,
         *,
+        placement: DispatchPlacement,
         now: datetime | None = None,
     ) -> Clearance:
         self.calls.append(approval_id)
+        self.placements.append(placement)
         if self.refusal is not None:
             # NRC-12 records its evidence and commits before raising.
             await db.commit()
@@ -95,8 +105,9 @@ class FakeGuard:
 
 @dataclass
 class FakeMeta(SimulatedMetaPublisher):
-    """SIMULATED Meta with scripted failures: errors[method] are raised in order, after the
-    call is recorded (and, with lose_answer, after the simulated post was created)."""
+    """Meta for the tests, with scripted failures: errors[method] are raised in order, after the
+    call is recorded (and, with lose_answer, after the simulated post was created). It stands
+    in for the live Graph API, so it does not report itself as the simulator."""
 
     calls: list[str] = field(default_factory=list)
     errors: dict[str, list[Exception]] = field(default_factory=dict)
@@ -159,6 +170,10 @@ class FakeMeta(SimulatedMetaPublisher):
     async def post_status(self, post_id: str, token: SecretStr) -> PostStatus:
         self._scripted("post_status")
         return await super().post_status(post_id, token)
+
+    @property
+    def simulated(self) -> bool:
+        return False
 
     def sends(self) -> int:
         # Calls that can make something visible on the Page.
@@ -224,6 +239,40 @@ class Scene:
                     )
                 )
             )
+
+    async def approve(
+        self, creative_id: UUID, version: int = 1, asset_id: UUID | None = None
+    ) -> UUID:
+        """A recorded APPROVE decision (publications reference approvals by foreign key) that
+        the fake guard clears. Its manifest is a placeholder: only the real guard reads it."""
+        approval_id = uuid4()
+        async with owner_session(self.connection, self.tenant) as db:
+            sequence = await db.scalar(
+                select(func.coalesce(func.max(Approval.sequence), 0) + 1).where(
+                    Approval.creative_id == creative_id
+                )
+            )
+            db.add(
+                Approval(
+                    id=approval_id,
+                    tenant_id=self.tenant,
+                    creative_id=creative_id,
+                    creative_version=version,
+                    sequence=sequence,
+                    decision=ApprovalDecision.APPROVE,
+                    manifest={},
+                    manifest_schema="test-placeholder",
+                    manifest_sha256=MANIFEST,
+                    approver_sub="reviewer-a",
+                    approver_roles=["reviewer"],
+                    reason=None,
+                    adjudications=[],
+                    permission_policy={},
+                    expires_at=datetime(2099, 1, 1, tzinfo=UTC),
+                )
+            )
+        self.guard.allow(approval_id, creative_id, version, asset_id)
+        return approval_id
 
     async def creative(self, *, caption: str | None = CAPTION) -> UUID:
         # Written by creator-a, brief validated against the active policy (the NRC-7 gate).
@@ -293,7 +342,7 @@ class Scene:
         creative_id: UUID | None = None,
     ) -> dict[str, Any]:
         creative = creative_id or await self.creative()
-        approval = self.guard.approve(creative, 1, asset_id)
+        approval = await self.approve(creative, 1, asset_id)
         response = await self.post(
             self.body(
                 creative,

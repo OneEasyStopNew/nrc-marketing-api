@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.api.routes.publications import get_approval_guard
 from app.core.config import Settings, get_settings
+from app.core.errors import ApprovalNotFreshError
 from app.models import Job, OutboxEvent, PolicyBundle
 from app.models.publications import PUBLICATION_JOB_KIND
 from app.services.publications import PUBLICATION_EVENT
@@ -21,7 +22,6 @@ from tests.conftest import AuthHeaders, Sessions, World, bind_test_tenant
 from tests.publication_world import (
     MANIFEST,
     PUBLICATIONS,
-    ApprovalNotFreshError,
     FakeGuard,
     FakeMedia,
     FakeMeta,
@@ -102,7 +102,7 @@ async def test_publish_now_records_publication_attempt_job_and_event_before_answ
     scene: Scene, connection: AsyncConnection, world: World
 ) -> None:
     creative = await scene.creative()
-    approval = scene.guard.approve(creative)
+    approval = await scene.approve(creative)
 
     response = await scene.post(scene.body(creative, approval))
 
@@ -169,7 +169,7 @@ async def test_a_local_time_inside_a_dst_change_is_refused(
     settings_box[0] = get_settings().model_copy(update={"publication_max_schedule_days": 365})
     local = _upcoming(rule)
     creative = await scene.creative()
-    approval = scene.guard.approve(creative)
+    approval = await scene.approve(creative)
 
     response = await scene.post(
         scene.body(
@@ -221,7 +221,7 @@ async def test_unusable_schedule_times_are_refused_with_a_reason(
     scene: Scene, schedule: dict[str, object], reason: str
 ) -> None:
     creative = await scene.creative()
-    approval = scene.guard.approve(creative)
+    approval = await scene.approve(creative)
 
     response = await scene.post(scene.body(creative, approval, schedule=schedule))
 
@@ -253,7 +253,7 @@ async def test_malformed_requests_are_rejected_before_anything_is_recorded(
     scene: Scene, connection: AsyncConnection, world: World, change: dict[str, object]
 ) -> None:
     creative = await scene.creative()
-    body = {**scene.body(creative, scene.guard.approve(creative)), **change}
+    body = {**scene.body(creative, await scene.approve(creative)), **change}
 
     response = await scene.post(body)
 
@@ -267,7 +267,7 @@ async def test_without_the_approval_guard_it_is_recorded_blocked_and_nothing_is_
     guard_box[0] = None
     creative = await scene.creative()
 
-    response = await scene.post(scene.body(creative, uuid4()))
+    response = await scene.post(scene.body(creative, await scene.approve(creative)))
 
     assert response.status_code == 202, response.text
     assert response.json()["state"] == "BLOCKED"
@@ -285,7 +285,7 @@ async def test_a_retried_request_returns_the_original_and_a_reused_key_is_refuse
     scene: Scene, connection: AsyncConnection, world: World
 ) -> None:
     creative = await scene.creative()
-    body = scene.body(creative, scene.guard.approve(creative))
+    body = scene.body(creative, await scene.approve(creative))
     key = uuid4().hex
 
     first = await scene.post(body, key=key)
@@ -306,7 +306,7 @@ async def test_a_second_publication_of_the_same_version_to_the_same_page_is_refu
     scene: Scene,
 ) -> None:
     creative = await scene.creative()
-    approval = scene.guard.approve(creative)
+    approval = await scene.approve(creative)
     first = await scene.post(scene.body(creative, approval))
 
     second = await scene.post(scene.body(creative, approval))
@@ -318,7 +318,7 @@ async def test_a_second_publication_of_the_same_version_to_the_same_page_is_refu
 
 async def test_a_stale_approval_is_refused_with_the_guards_reasons(scene: Scene) -> None:
     creative = await scene.creative()
-    approval = scene.guard.approve(creative)
+    approval = await scene.approve(creative)
     scene.guard.refusal = ApprovalNotFreshError(details={"stale_reasons": ["CONTENT_CHANGED"]})
 
     response = await scene.post(scene.body(creative, approval))
@@ -334,7 +334,7 @@ async def test_a_stale_approval_is_refused_with_the_guards_reasons(scene: Scene)
 @pytest.mark.parametrize("field", ["creative_version", "approval_manifest_hash", "approval_id"])
 async def test_an_approval_of_something_else_is_refused(scene: Scene, field: str) -> None:
     creative = await scene.creative()
-    approval = scene.guard.approve(creative)
+    approval = await scene.approve(creative)
     body = scene.body(creative, approval)
     body[field] = {
         "creative_version": 2,
@@ -359,8 +359,8 @@ async def test_checks_at_scheduling_refuse_unpublishable_content(scene: Scene) -
     )
     assert patched.status_code == 200, patched.text
 
-    text_only = await scene.post(scene.body(no_caption, scene.guard.approve(no_caption)))
-    stale = await scene.post(scene.body(edited, scene.guard.approve(edited)))
+    text_only = await scene.post(scene.body(no_caption, await scene.approve(no_caption)))
+    stale = await scene.post(scene.body(edited, await scene.approve(edited)))
 
     assert text_only.json()["details"]["reason"] == "CAPTION_MISSING"
     assert stale.json()["details"]["reason"] == "CREATIVE_EDITED"
@@ -378,7 +378,7 @@ async def test_media_without_a_usable_authorization_is_refused(scene: Scene) -> 
         response = await scene.post(
             scene.body(
                 creative,
-                scene.guard.approve(creative, 1, asset),
+                await scene.approve(creative, 1, asset),
                 content_type="image",
                 asset_id=asset,
             )
@@ -399,7 +399,7 @@ async def test_only_publishers_with_publish_access_can_schedule(
     scene: Scene, auth: AuthHeaders, world: World
 ) -> None:
     creative = await scene.creative()
-    body = scene.body(creative, scene.guard.approve(creative))
+    body = scene.body(creative, await scene.approve(creative))
     assert scene.social is not None
 
     creator = await scene.post(body, sub="creator-a")
@@ -428,7 +428,7 @@ async def test_instagram_accounts_wait_for_their_own_ticket(scene: Scene) -> Non
     creative = await scene.creative()
 
     response = await scene.post(
-        scene.body(creative, scene.guard.approve(creative), account=scene.social.a_ig)
+        scene.body(creative, await scene.approve(creative), account=scene.social.a_ig)
     )
 
     assert response.status_code == 409
@@ -571,7 +571,7 @@ async def test_a_rule_change_after_validation_refuses_scheduling(
     scene: Scene, world: World
 ) -> None:
     creative = await scene.creative()
-    approval = scene.guard.approve(creative)
+    approval = await scene.approve(creative)
 
     async def new_policy(db: AsyncSession) -> None:
         await db.execute(

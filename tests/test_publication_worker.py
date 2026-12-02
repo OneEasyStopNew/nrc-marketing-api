@@ -1,5 +1,6 @@
 # Publication dispatch in the connector worker (NRC-14). Meta is a SIMULATED fake with scripted
-# failures, NRC-12's guard is faked; nothing calls the Graph API.
+# failures and NRC-12's guard is faked (the real guard runs in test_publication_approval_e2e.py);
+# nothing calls the Graph API.
 
 import logging
 from collections.abc import Awaitable, Callable
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.api.routes.publications import get_approval_guard
 from app.core.config import Settings, get_settings
+from app.core.errors import ApprovalNotFreshError
 from app.db.session import bind_tenant
 from app.models import (
     ChannelAccount,
@@ -29,18 +31,24 @@ from app.models import (
     StudySnapshot,
 )
 from app.models.channel_accounts import AccountState
-from app.models.enums import RecruitmentStatus
+from app.models.enums import Channel, RecruitmentStatus
 from app.models.publications import PublicationState
+from app.services.approval_placement import DispatchPlacement
+from app.services.approvals import assert_dispatch_allowed
 from app.services.providers.meta_publisher import (
     FailureKind,
+    HttpMetaPublisher,
     MetaOutcomeUnknownError,
     MetaPublishError,
     ReelPhase,
 )
+from app.services.providers.meta_publisher_simulator import SimulatedMetaPublisher
+from app.services.publication_approval import APPROVAL_GUARD_WIRED
 from app.services.publications import PUBLICATION_EVENT
 from app.workers.common import WorkerConfigError
 from app.workers.publications import (
     build_publishing,
+    check_live_publishing,
     check_publishing_settings,
     repair_schedules,
 )
@@ -48,7 +56,6 @@ from tests.conftest import APP_ROLE, AuthHeaders, Sessions, World, as_role, bind
 from tests.publication_world import (
     CAPTION,
     PUBLICATIONS,
-    ApprovalNotFreshError,
     FakeGuard,
     FakeMedia,
     FakeMeta,
@@ -137,8 +144,31 @@ async def test_a_text_post_is_published_with_meta_ids_and_a_confirmed_permalink(
     assert "metric=publication.delivery_confirmed" in logs
     assert f"publication={published['publication_id']}" in logs
     assert "page-token-SECRET" not in logs
-    # The approval guard ran right before sending, and the publish gate recorded its check.
+    # The approval guard ran at scheduling and right before sending, for this Page only.
     assert scene.guard.calls == [UUID(published["approval_id"])] * 2
+    assert scene.guard.placements == [DispatchPlacement(Channel.FACEBOOK, scene.account)] * 2
+    assert (body["simulated"], attempt["simulated"], body["state_code"]) == (False, False, None)
+
+
+async def test_a_simulator_post_is_labelled_on_the_record_and_in_the_logs(
+    scene: Scene, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING)
+    published = await scene.publish()
+
+    await scene.run(publishing=scene.publishing(publisher=SimulatedMetaPublisher()))
+
+    body = await _read(scene, published["publication_id"])
+    assert (body["state"], body["state_code"], body["simulated"]) == (
+        "PUBLISHED",
+        "SIMULATED",
+        True,
+    )
+    assert body["state_message"].startswith("SIMULATED: PUBLISHING_MODE=simulator (demo fallback)")
+    assert body["attempts"][0]["simulated"] is True
+    assert body["permalink_url"].startswith("https://simulated-facebook.invalid/")
+    assert "nothing is sent to Facebook" in caplog.text
+    assert f"publication={published['publication_id']}" in caplog.text
 
 
 async def test_dispatch_records_the_publish_gate_outcome_and_finishes_the_carrier_job(
@@ -707,20 +737,41 @@ async def test_cancel_is_refused_once_the_post_may_be_live(scene: Scene) -> None
     assert "remove it on the Facebook Page" in response.json()["details"]["residual_risk"]
 
 
-async def test_live_publishing_is_refused_until_the_approval_guard_is_wired() -> None:
-    settings = get_settings().model_copy(
-        update={
-            "publishing_mode": "live",
-            "meta_app_secret": SecretStr("app-secret"),
-            "token_encryption_key": SecretStr("k1:" + "A" * 43 + "="),
-        }
-    )
+def _live_settings(**changes: object) -> Settings:
+    values: dict[str, object] = {
+        "publishing_mode": "live",
+        "meta_app_secret": SecretStr("app-secret"),
+        "token_encryption_key": SecretStr("k1:" + "A" * 43 + "="),
+        "aws_s3_bucket": "synthetic-test",
+        **changes,
+    }
+    return get_settings().model_copy(update=values)
 
+
+async def test_live_publishing_starts_with_nrc12s_guard_wired() -> None:
+    settings = _live_settings()
+
+    check_publishing_settings(settings)
+    async with httpx.AsyncClient() as http:
+        live = build_publishing(settings, http)
+
+    assert APPROVAL_GUARD_WIRED
+    assert live.guard is assert_dispatch_allowed
+    assert isinstance(live.publisher, HttpMetaPublisher)
+    assert not live.publisher.simulated
+
+
+async def test_live_publishing_is_refused_without_a_guard_or_its_secrets() -> None:
     with pytest.raises(WorkerConfigError, match=r"approval guard \(NRC-12\) is not wired"):
-        check_publishing_settings(settings)
+        check_live_publishing(_live_settings(), None)
+    with pytest.raises(WorkerConfigError, match="missing TOKEN_ENCRYPTION_KEY"):
+        check_publishing_settings(_live_settings(token_encryption_key=None))
 
 
-async def test_the_simulator_is_labelled_and_off_publishes_nothing() -> None:
+async def test_the_simulator_is_labelled_and_off_publishes_nothing(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.WARNING)
     async with httpx.AsyncClient() as http:
         off = build_publishing(get_settings(), http)
         simulated = build_publishing(
@@ -728,9 +779,11 @@ async def test_the_simulator_is_labelled_and_off_publishes_nothing() -> None:
         )
 
     assert off.publisher is None
-    assert off.guard is None
+    assert off.guard is simulated.guard is assert_dispatch_allowed
     assert simulated.publisher is not None
     assert simulated.publisher.simulated
+    assert "PUBLISHING_MODE=simulator (demo fallback)" in caplog.text
+    assert "nothing reaches Facebook" in caplog.text
 
 
 async def test_worker_role_cannot_see_another_tenants_publications(
