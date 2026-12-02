@@ -1,5 +1,5 @@
-"""Publications (NRC-14, Instagram NRC-15): schedule, reschedule, cancel, retry and reconcile,
-plus the pause.
+"""Publications (NRC-14, Instagram NRC-15, carousels and Stories NRC-32): schedule, reschedule,
+cancel, retry and reconcile, plus the pause.
 
 The API only records intent: every command commits the publication, its attempt, the attempt's
 carrier job and the dispatch outbox event in one transaction and answers; the connector worker
@@ -8,6 +8,7 @@ event becomes due at dispatch_at, and schedule_version tells the worker which ev
 """
 
 import logging
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Final
 from uuid import UUID, uuid4
@@ -37,6 +38,7 @@ from app.models import (
     OutboxEvent,
     Publication,
     PublicationAttempt,
+    PublicationItem,
     TenantPublishingPause,
 )
 from app.models.channel_accounts import AccountChannel
@@ -169,10 +171,13 @@ async def check_approval(
     tenant_id: UUID,
     publication: Publication | PublicationCreate,
     now: datetime,
+    asset_ids: tuple[UUID, ...],
 ) -> None:
     """Run NRC-12's guard and compare what it cleared with what will be published.
 
     Call it before any write in the transaction: on refusal the guard commits its own evidence.
+    asset_ids are the publication's media in order; the approval must cover exactly those, in
+    that order (a carousel shown in another order is another post).
 
     Raises:
         PublicationBlockedError: APPROVAL_NOT_FOUND, APPROVAL_NOT_FRESH (the guard's code and
@@ -191,12 +196,14 @@ async def check_approval(
         clearance.creative_version,
         clearance.manifest_sha256,
         clearance.asset_id,
+        tuple(clearance.asset_ids),
     )
     wanted = (
         publication.creative_id,
         publication.creative_version,
         publication.approval_manifest_hash,
-        publication.asset_id,
+        asset_ids[0] if asset_ids else None,
+        asset_ids,
     )
     if cleared != wanted:
         raise blocked(BlockReason.APPROVAL_MISMATCH)
@@ -294,12 +301,13 @@ async def create_publication(
     if replayed is not None:
         return await get_publication(db, ctx, replayed), True
 
+    media = data.media_ids
     blocked_by: PublicationBlockedError | None = None
     if guard is None:
         blocked_by = blocked(BlockReason.APPROVAL_GUARD_UNAVAILABLE)
     else:
         try:
-            await check_approval(db, guard, ctx.tenant_id, data, now)
+            await check_approval(db, guard, ctx.tenant_id, data, now, media)
         except PublicationBlockedError as error:
             raise _not_allowed(error) from None
     creative = await creatives.get_creative(db, ctx, data.creative_id)
@@ -313,7 +321,7 @@ async def create_publication(
         data.creative_id,
         data.creative_version,
         content_type,
-        data.asset_id,
+        media,
         Network(account.channel.value),
     )
     try:
@@ -357,7 +365,7 @@ async def create_publication(
             channel_account_id=account.id,
             channel=account.channel,
             content_type=content_type,
-            asset_id=data.asset_id,
+            asset_id=media[0] if media else None,
             state=state,
             state_code=None if blocked_by is None else blocked_by.reason,
             state_message=None if blocked_by is None else blocked_by.message,
@@ -382,6 +390,17 @@ async def create_publication(
         await db.rollback()
         await _refuse_duplicate(db, ctx.tenant_id, data)
         raise
+    if data.asset_ids is not None:
+        # The carousel's items in the approved order; position 0 is also asset_id.
+        db.add_all(
+            PublicationItem(
+                tenant_id=ctx.tenant_id,
+                publication_id=publication_id,
+                position=position,
+                asset_id=asset_id,
+            )
+            for position, asset_id in enumerate(data.asset_ids)
+        )
     db.add(_new_attempt(ctx, attempt_id, publication_id, 1, job_id, state, "create", dispatch_at))
     if blocked_by is None:
         db.add(dispatch_event(ctx.tenant_id, job_id, publication_id, attempt_id, 1, dispatch_at))
@@ -511,7 +530,45 @@ def residual_risk(state: PublicationState, channel: AccountChannel) -> str | Non
     return INSTAGRAM_RESIDUAL_RISK if channel is AccountChannel.INSTAGRAM else RESIDUAL_RISK
 
 
-def to_summary(publication: Publication) -> PublicationSummary:
+async def media_by_publication(
+    db: AsyncSession, tenant_id: UUID, publications: Sequence[Publication]
+) -> dict[UUID, tuple[UUID, ...]]:
+    """Each publication's media in the approved order, in one query for the whole batch.
+
+    Carousels and multi-photo posts read publication_items; a single image or video is its
+    asset_id; text has none.
+    """
+    several = {p.id for p in publications if p.content_type is ContentType.MULTI_IMAGE}
+    items: dict[UUID, list[UUID]] = {}
+    if several:
+        rows = await db.execute(
+            select(PublicationItem.publication_id, PublicationItem.asset_id)
+            .where(
+                PublicationItem.tenant_id == tenant_id,
+                PublicationItem.publication_id.in_(several),
+            )
+            .order_by(PublicationItem.publication_id, PublicationItem.position)
+        )
+        for row in rows:
+            items.setdefault(row.publication_id, []).append(row.asset_id)
+    media: dict[UUID, tuple[UUID, ...]] = {}
+    for publication in publications:
+        if publication.id in several:
+            media[publication.id] = tuple(items.get(publication.id, ()))
+        elif publication.asset_id is not None:
+            media[publication.id] = (publication.asset_id,)
+        else:
+            media[publication.id] = ()
+    return media
+
+
+async def media_ids(db: AsyncSession, publication: Publication) -> tuple[UUID, ...]:
+    """One publication's media in the approved order (see media_by_publication)."""
+    found = await media_by_publication(db, publication.tenant_id, [publication])
+    return found[publication.id]
+
+
+def to_summary(publication: Publication, asset_ids: tuple[UUID, ...]) -> PublicationSummary:
     return PublicationSummary(
         publication_id=publication.id,
         creative_id=publication.creative_id,
@@ -522,6 +579,7 @@ def to_summary(publication: Publication) -> PublicationSummary:
         channel=publication.channel,
         content_type=publication.content_type,
         asset_id=publication.asset_id,
+        asset_ids=list(asset_ids),
         state=publication.state,
         state_code=publication.state_code,
         state_message=publication.state_message,
@@ -555,6 +613,7 @@ def _attempt_read(attempt: PublicationAttempt) -> PublicationAttemptRead:
         provider_post_id=attempt.provider_post_id,
         provider_media_id=attempt.provider_media_id,
         provider_container_id=attempt.provider_container_id,
+        provider_child_ids=list(attempt.provider_child_ids or ()),
         publish_requested_at=attempt.publish_requested_at,
         provider_trace_id=attempt.provider_trace_id,
         failure_code=attempt.failure_code,
@@ -580,7 +639,7 @@ async def get_publication(
         .execution_options(populate_existing=True)
     )
     return PublicationRead(
-        **to_summary(publication).model_dump(),
+        **to_summary(publication, await media_ids(db, publication)).model_dump(),
         residual_risk=residual_risk(publication.state, publication.channel),
         attempts=[_attempt_read(attempt) for attempt in attempts],
     )
@@ -612,7 +671,12 @@ async def list_publications(
         before=before,
         limit=limit,
     )
-    return PublicationPage(items=[to_summary(row[0]) for row in rows], next_before=next_before)
+    found = [row[0] for row in rows]
+    media = await media_by_publication(db, ctx.tenant_id, found)
+    return PublicationPage(
+        items=[to_summary(publication, media[publication.id]) for publication in found],
+        next_before=next_before,
+    )
 
 
 def _check_version(publication: Publication, expected: int) -> None:
@@ -787,8 +851,9 @@ async def retry(
     if guard is None:
         raise _not_allowed(blocked(BlockReason.APPROVAL_GUARD_UNAVAILABLE))
     try:
-        # First in the transaction: on refusal the guard commits its own evidence.
-        await check_approval(db, guard, ctx.tenant_id, found, now)
+        # First write in the transaction: on refusal the guard commits its own evidence.
+        approved = await media_ids(db, found)
+        await check_approval(db, guard, ctx.tenant_id, found, now, approved)
     except PublicationBlockedError as error:
         raise _not_allowed(error) from None
     publication = await _find(db, ctx, publication_id, lock=True)

@@ -18,6 +18,12 @@ plus a migration granting marketing_worker what the guard touches (SELECT on app
 approval_invalidations, UPDATE on creatives for the row lock). Then APPROVAL_GUARD_WIRED becomes
 true and the worker accepts PUBLISHING_MODE=live.
 
+NRC-32 (carousels, multi-photo posts) adds one field the clearance must carry: ``asset_ids``, every
+approved media item in the approved order (``(asset_id,)`` for one image or video, ``()`` for
+text). NRC-12's DispatchClearance has only ``asset_id`` today, so its manifest must approve an
+ordered list of media before a carousel can be wired; until then the type check fails at wiring
+rather than a carousel going out with items nobody approved.
+
 Until then there is no guard, and dispatch fails closed: every publication is BLOCKED with
 APPROVAL_GUARD_UNAVAILABLE and nothing is sent.
 """
@@ -50,6 +56,11 @@ class ApprovalClearance(Protocol):
 
     @property
     def asset_id(self) -> UUID | None: ...
+
+    @property
+    def asset_ids(self) -> tuple[UUID, ...]:
+        """Every approved media item in the approved order (NRC-32)."""
+        ...
 
 
 class ApprovalGuard(Protocol):

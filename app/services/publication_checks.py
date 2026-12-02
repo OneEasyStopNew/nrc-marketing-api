@@ -4,6 +4,10 @@ They read the source tables, never the publication's own copy, so an edit, a stu
 new policy or an expired media authorization after scheduling blocks unsent content. The
 approval guard (NRC-12) and the publish gate (NRC-31) run next to these; this module covers what
 neither owns and keeps the publication safe on its own while NRC-12 is not wired.
+
+A carousel or multi-photo post (NRC-32) is checked item by item, in the approved order, before
+anything is sent: every item must pass the same lineage, authorization, type, size and shape
+checks, and the item count must be within the network's limits.
 """
 
 import re
@@ -24,7 +28,7 @@ from app.core.errors import ValidationNotPassedError
 from app.models import Asset, Creative, CreativeVersion, MediaUpload, StudySnapshot
 from app.models.enums import IdentifiablePerson, RecruitmentStatus
 from app.schemas.assets import AssetOrigin
-from app.schemas.channel_capabilities import ContentType, FormatRule, Network
+from app.schemas.channel_capabilities import CapabilityRecord, ContentType, FormatRule, Network
 from app.schemas.uploads import AuthorizationStatus
 from app.services.channel_capabilities import capability_record, format_rule, instagram
 from app.services.eligibility import assert_generation_allowed
@@ -52,6 +56,8 @@ class BlockReason(StrEnum):
     CAPTION_TOO_MANY_HASHTAGS = "CAPTION_TOO_MANY_HASHTAGS"
     CAPTION_TOO_MANY_MENTIONS = "CAPTION_TOO_MANY_MENTIONS"
     MEDIA_NOT_FOUND = "MEDIA_NOT_FOUND"
+    # A carousel or multi-photo post with fewer or more items than the network takes (NRC-32).
+    MEDIA_ITEM_COUNT = "MEDIA_ITEM_COUNT"
     MEDIA_TYPE_MISMATCH = "MEDIA_TYPE_MISMATCH"
     MEDIA_TOO_LARGE = "MEDIA_TOO_LARGE"
     MEDIA_ASPECT_RATIO = "MEDIA_ASPECT_RATIO"
@@ -86,8 +92,11 @@ MESSAGES: Final = {
     BlockReason.CAPTION_TOO_MANY_MENTIONS: "The caption has more @mentions than this network "
     "accepts.",
     BlockReason.MEDIA_NOT_FOUND: "The media file is not in this tenant's library.",
+    BlockReason.MEDIA_ITEM_COUNT: "This post has fewer or more media items than this network "
+    "takes for it.",
     BlockReason.MEDIA_TYPE_MISMATCH: "The media file is not a type this network accepts for "
-    "this post (Instagram takes JPEG images and MP4/MOV video).",
+    "this post (Instagram takes JPEG images and MP4/MOV video; Facebook multi-photo posts take "
+    "JPEG and PNG photos).",
     BlockReason.MEDIA_TOO_LARGE: "The media file is larger than this network accepts for this "
     "post.",
     BlockReason.MEDIA_ASPECT_RATIO: "The media's width:height is outside what this network "
@@ -113,6 +122,9 @@ _USABLE_AUTHORIZATION: Final = frozenset(
 _CAPTION_TAG_LIMITS: Final[Mapping[Network, tuple[int, int]]] = MappingProxyType(
     {Network.INSTAGRAM: (instagram.CAPTION_MAX_HASHTAGS, instagram.CAPTION_MAX_MENTIONS)}
 )
+# Content types whose items may be images or videos: each item also meets the network's own
+# image or video rule (size; a carousel item also its shape).
+_MIXED_ITEMS: Final = frozenset({ContentType.MULTI_IMAGE, ContentType.STORY})
 # A hashtag is # and word characters (any script); a mention is @ and an Instagram username
 # (letters, digits, periods, underscores). Not counted inside words or e-mail addresses.
 _HASHTAG: Final = re.compile(r"(?<![\w#])#\w+")
@@ -139,7 +151,8 @@ class ContentTarget:
     creative_id: UUID
     creative_version: int
     content_type: ContentType
-    asset_id: UUID | None
+    # Every media item in the approved order; empty for text, one for a single image or video.
+    asset_ids: tuple[UUID, ...]
     # The account's network: its capability record decides media and caption limits.
     network: Network
 
@@ -156,8 +169,25 @@ class MediaObject:
 @dataclass(frozen=True, slots=True)
 class PublishContent:
     study_id: UUID
+    # The caption that is sent (None for a Story: the Stories APIs take none).
     caption: str | None
-    media: MediaObject | None
+    # Every media item, in the approved order.
+    items: tuple[MediaObject, ...]
+
+    @property
+    def media(self) -> MediaObject | None:
+        # The single (or first) media item.
+        return self.items[0] if self.items else None
+
+
+@dataclass(frozen=True, slots=True)
+class ItemLimits:
+    """What one media item of a post must meet, from the network's capability record."""
+
+    mime_types: tuple[str, ...]
+    max_bytes: int | None
+    min_aspect_ratio: str | None
+    max_aspect_ratio: str | None
 
 
 async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) -> PublishContent:
@@ -198,40 +228,130 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
         raise blocked(
             BlockReason.VALIDATION_NOT_CURRENT, status=(error.details or {}).get("status")
         ) from None
-    check_caption(target.network, row.caption)
+    story = target.content_type is ContentType.STORY
+    if not story:
+        # A Story is sent without its caption, so the caption limits do not apply to it.
+        check_caption(target.network, row.caption)
     if target.content_type is ContentType.TEXT:
         if not (row.caption or "").strip():
             raise blocked(BlockReason.CAPTION_MISSING)
-        return PublishContent(study_id=row.study_id, caption=row.caption, media=None)
-    media = await _check_media(db, target, row.study_id, now)
-    return PublishContent(study_id=row.study_id, caption=row.caption, media=media)
+        return PublishContent(study_id=row.study_id, caption=row.caption, items=())
+    items = await _check_media(db, target, row.study_id, now)
+    return PublishContent(
+        study_id=row.study_id, caption=None if story else row.caption, items=items
+    )
+
+
+def item_limits(
+    record: CapabilityRecord, content_type: ContentType, mime_type: str
+) -> ItemLimits | None:
+    """The limits one media item of this content type must meet on this network.
+
+    The content type's rule says which file types it takes. A carousel or multi-photo item also
+    meets the network's single image (or video) rule: size and shape. A Story item meets the
+    Story rule and the single image or video size; the Story's stated shape is for video only.
+    None when the network has no rule for the content type.
+    """
+    rule = format_rule(record, content_type)
+    if rule is None:
+        return None
+    if content_type not in _MIXED_ITEMS:
+        return ItemLimits(
+            rule.mime_types, rule.max_bytes, rule.min_aspect_ratio, rule.max_aspect_ratio
+        )
+    image = mime_type.startswith("image/")
+    single = format_rule(record, ContentType.IMAGE if image else ContentType.VIDEO)
+    max_bytes = _smaller(rule.max_bytes, None if single is None else single.max_bytes)
+    # Which rule's width:height applies: a carousel item keeps the single image or video shape;
+    # a Story's stated shape is for video, and a Story image has none.
+    shape: FormatRule | None = single
+    if content_type is ContentType.STORY:
+        shape = rule if not image else None
+    return ItemLimits(
+        rule.mime_types,
+        max_bytes,
+        None if shape is None else shape.min_aspect_ratio,
+        None if shape is None else shape.max_aspect_ratio,
+    )
+
+
+def _smaller(first: int | None, second: int | None) -> int | None:
+    if first is None:
+        return second
+    return first if second is None else min(first, second)
+
+
+def check_item_count(record: CapabilityRecord, content_type: ContentType, count: int) -> None:
+    """Refuse a post whose item count is outside the rule's min_items and max_items.
+
+    Raises:
+        PublicationBlockedError: MEDIA_ITEM_COUNT, with the count and the limits in details.
+    """
+    rule = format_rule(record, content_type)
+    if rule is None:
+        return
+    too_few = rule.min_items is not None and count < rule.min_items
+    too_many = rule.max_items is not None and count > rule.max_items
+    if too_few or too_many:
+        raise blocked(
+            BlockReason.MEDIA_ITEM_COUNT,
+            count=count,
+            min_items=rule.min_items,
+            max_items=rule.max_items,
+        )
 
 
 async def _check_media(
     db: AsyncSession, target: ContentTarget, study_id: UUID, now: datetime
-) -> MediaObject:
-    found = (
+) -> tuple[MediaObject, ...]:
+    # Type, size and shape come from the network's record in NRC-31's registry, the one source
+    # of truth. Video duration and codecs are not known here; the provider checks them.
+    record = capability_record(target.network.value)
+    if record is None or not target.asset_ids:
+        raise blocked(BlockReason.MEDIA_TYPE_MISMATCH)
+    check_item_count(record, target.content_type, len(target.asset_ids))
+    rows = (
         await db.execute(
             select(Asset, MediaUpload)
             .outerjoin(
                 MediaUpload,
                 (MediaUpload.tenant_id == Asset.tenant_id) & (MediaUpload.id == Asset.upload_id),
             )
-            .where(Asset.tenant_id == target.tenant_id, Asset.id == target.asset_id)
+            .where(Asset.tenant_id == target.tenant_id, Asset.id.in_(target.asset_ids))
         )
-    ).one_or_none()
+    ).all()
+    found: dict[UUID, tuple[Asset, MediaUpload | None]] = {
+        row[0].id: (row[0], row[1]) for row in rows
+    }
+    several = len(target.asset_ids) > 1
+    items: list[MediaObject] = []
+    # Every item in the approved order; the first refusal names the item's position.
+    for position, asset_id in enumerate(target.asset_ids):
+        try:
+            items.append(_check_item(target, record, study_id, found.get(asset_id), now))
+        except PublicationBlockedError as error:
+            if several:
+                error.details["position"] = position
+            raise
+    return tuple(items)
+
+
+def _check_item(
+    target: ContentTarget,
+    record: CapabilityRecord,
+    study_id: UUID,
+    found: tuple[Asset, MediaUpload | None] | None,
+    now: datetime,
+) -> MediaObject:
     if found is None:
         raise blocked(BlockReason.MEDIA_NOT_FOUND)
     asset, upload = found
-    # Type, size and shape come from the network's record in NRC-31's registry, the one source
-    # of truth. Video duration and codecs are not known here; the provider checks them.
-    record = capability_record(target.network.value)
-    rule = None if record is None else format_rule(record, target.content_type)
-    if rule is None or asset.mime_type not in rule.mime_types:
+    limits = item_limits(record, target.content_type, asset.mime_type)
+    if limits is None or asset.mime_type not in limits.mime_types:
         raise blocked(BlockReason.MEDIA_TYPE_MISMATCH, mime_type=asset.mime_type)
-    if rule.max_bytes is not None and asset.size_bytes > rule.max_bytes:
-        raise blocked(BlockReason.MEDIA_TOO_LARGE, max_bytes=rule.max_bytes)
-    _check_shape(rule, asset.width_px, asset.height_px)
+    if limits.max_bytes is not None and asset.size_bytes > limits.max_bytes:
+        raise blocked(BlockReason.MEDIA_TOO_LARGE, max_bytes=limits.max_bytes)
+    _check_shape(limits, asset.width_px, asset.height_px)
     if asset.origin == AssetOrigin.GENERATED.value:
         if (asset.creative_id, asset.creative_version) != (
             target.creative_id,
@@ -303,18 +423,18 @@ def _ratio(value: str) -> Fraction:
         raise ValueError(f"invalid aspect ratio in the capability registry: {value!r}") from error
 
 
-def _check_shape(rule: FormatRule, width: int, height: int) -> None:
-    if rule.min_aspect_ratio is None and rule.max_aspect_ratio is None:
+def _check_shape(limits: ItemLimits, width: int, height: int) -> None:
+    if limits.min_aspect_ratio is None and limits.max_aspect_ratio is None:
         return
     unusable = width <= 0 or height <= 0
     shape = Fraction(max(width, 1), max(height, 1))
-    too_narrow = rule.min_aspect_ratio is not None and shape < _ratio(rule.min_aspect_ratio)
-    too_wide = rule.max_aspect_ratio is not None and shape > _ratio(rule.max_aspect_ratio)
+    too_narrow = limits.min_aspect_ratio is not None and shape < _ratio(limits.min_aspect_ratio)
+    too_wide = limits.max_aspect_ratio is not None and shape > _ratio(limits.max_aspect_ratio)
     if unusable or too_narrow or too_wide:
         raise blocked(
             BlockReason.MEDIA_ASPECT_RATIO,
             width_px=width,
             height_px=height,
-            min_aspect_ratio=rule.min_aspect_ratio,
-            max_aspect_ratio=rule.max_aspect_ratio,
+            min_aspect_ratio=limits.min_aspect_ratio,
+            max_aspect_ratio=limits.max_aspect_ratio,
         )
