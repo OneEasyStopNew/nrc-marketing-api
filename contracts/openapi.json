@@ -10159,7 +10159,15 @@
               }
             ],
             "title": "Provider Container Id",
-            "description": "Instagram media container, recorded before it is polled or published."
+            "description": "Instagram media container (the carousel container for a carousel), recorded before it is polled or published."
+          },
+          "provider_child_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Provider Child Ids",
+            "description": "Provider id of each media item, in item order: Instagram carousel item containers or Facebook unpublished photos. Empty for single-media posts."
           },
           "publish_requested_at": {
             "anyOf": [
@@ -10172,7 +10180,7 @@
               }
             ],
             "title": "Publish Requested At",
-            "description": "Instagram: when media_publish was sent. Set means the post may be live."
+            "description": "When the call that can make the post visible was sent (Instagram media_publish, Facebook multi-photo feed post or Page Story). Set means the post may be live."
           },
           "provider_trace_id": {
             "anyOf": [
@@ -10262,6 +10270,7 @@
           "provider_post_id",
           "provider_media_id",
           "provider_container_id",
+          "provider_child_ids",
           "publish_requested_at",
           "provider_trace_id",
           "failure_code",
@@ -10278,10 +10287,12 @@
         "enum": [
           "text",
           "image",
-          "short_video"
+          "multi_image",
+          "short_video",
+          "story"
         ],
         "title": "PublicationContentType",
-        "description": "What this app can publish now (values of NRC-31's ContentType). Which ones a given account\ntakes is in its capabilities: Facebook Pages text, image and short video; Instagram image\nand short video (a Reel)."
+        "description": "What this app can publish now (values of NRC-31's ContentType). Which ones a given account\ntakes is in its capabilities: Facebook Pages text, image, short video, multi-photo posts and\nPage Stories; Instagram image, short video (a Reel), carousels and Stories."
       },
       "PublicationCreate": {
         "properties": {
@@ -10366,7 +10377,25 @@
               }
             ],
             "title": "Asset Id",
-            "description": "The approved image or video; required unless content is text."
+            "description": "The approved image or video of an image, short_video or story post."
+          },
+          "asset_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array",
+                "maxItems": 20,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Ids",
+            "description": "multi_image only: the approved media in the order they are shown. The account's network sets how many it takes (capabilities: min_items, max_items)."
           }
         },
         "additionalProperties": false,
@@ -10458,7 +10487,17 @@
                 "type": "null"
               }
             ],
-            "title": "Asset Id"
+            "title": "Asset Id",
+            "description": "The single media item, or the first of several."
+          },
+          "asset_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Asset Ids",
+            "description": "Every media item in the approved order (one for a single image or video, none for text)."
           },
           "state": {
             "$ref": "#/components/schemas/PublicationState"
@@ -10629,6 +10668,7 @@
           "channel",
           "content_type",
           "asset_id",
+          "asset_ids",
           "state",
           "state_code",
           "state_message",
@@ -10801,7 +10841,17 @@
                 "type": "null"
               }
             ],
-            "title": "Asset Id"
+            "title": "Asset Id",
+            "description": "The single media item, or the first of several."
+          },
+          "asset_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Asset Ids",
+            "description": "Every media item in the approved order (one for a single image or video, none for text)."
           },
           "state": {
             "$ref": "#/components/schemas/PublicationState"
@@ -10953,6 +11003,7 @@
           "channel",
           "content_type",
           "asset_id",
+          "asset_ids",
           "state",
           "state_code",
           "state_message",

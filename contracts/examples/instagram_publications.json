@@ -16,20 +16,22 @@
         "pages_read_engagement"
       ],
       "missing_permissions": [],
-      "capability_version": "instagram-v26.0-2026-12-01",
-      "connected_under_version": "instagram-v26.0-2026-12-01",
+      "capability_version": "instagram-v26.0-2026-12-02",
+      "connected_under_version": "instagram-v26.0-2026-12-02",
       "capability_stale": false,
       "social_set_id": "b4f6d8e0-2c3a-4b7d-9f1e-3a5b7d9f1c22",
       "publishable_content_types": [
         "image",
-        "short_video"
+        "multi_image",
+        "short_video",
+        "story"
       ],
       "record": {
         "network": "instagram",
         "display_name": "Instagram professional account",
-        "version": "instagram-v26.0-2026-12-01",
+        "version": "instagram-v26.0-2026-12-02",
         "api_version": "Graph API v26.0 (Instagram API with Facebook Login)",
-        "verified_on": "2026-12-01",
+        "verified_on": "2026-12-02",
         "account_types": [
           "instagram_business",
           "instagram_creator"
@@ -77,14 +79,16 @@
           {
             "content_type": "multi_image",
             "support": "supported",
-            "enabled": false,
-            "note": "Carousel of images and/or videos; cropped to the first item's ratio. NRC-32.",
-            "max_items": 20,
+            "enabled": true,
+            "note": "Carousel of 2-10 items (Meta allows 20; this app sends at most 10): JPEG images and MP4/MOV videos in any mix, each within the image or video rule. Item containers (is_carousel_item), then a CAROUSEL container (children, caption), status FINISHED, quota (a carousel is one post), media_publish. Instagram crops every image to the first item's ratio; captions go on the carousel only. Built by NRC-32.",
+            "max_items": 10,
             "min_items": 2,
             "mime_types": [
-              "image/jpeg"
+              "image/jpeg",
+              "video/mp4",
+              "video/quicktime"
             ],
-            "max_bytes": 8388608,
+            "max_bytes": null,
             "min_duration_seconds": null,
             "max_duration_seconds": null,
             "min_aspect_ratio": null,
@@ -127,16 +131,20 @@
           {
             "content_type": "story",
             "support": "supported",
-            "enabled": false,
-            "note": "Image JPEG 8 MB; video 3-60 s, 100 MB. NRC-32.",
+            "enabled": true,
+            "note": "Story: container (media_type STORIES, image_url or video_url), status FINISHED, media_publish. Image JPEG 8 MB (9:16 suggested); video MP4/MOV, 3-60 s, 100 MB, 0.1:1 to 10:1. The Stories API takes no caption, so none is sent. Stories disappear after 24 h. Built by NRC-32.",
             "max_items": 1,
             "min_items": null,
-            "mime_types": [],
+            "mime_types": [
+              "image/jpeg",
+              "video/mp4",
+              "video/quicktime"
+            ],
             "max_bytes": 104857600,
             "min_duration_seconds": 3,
             "max_duration_seconds": 60,
-            "min_aspect_ratio": null,
-            "max_aspect_ratio": null
+            "min_aspect_ratio": "0.1:1",
+            "max_aspect_ratio": "10:1"
           },
           {
             "content_type": "link",
@@ -163,8 +171,8 @@
           "Meta App Review and Advanced Access, as for Facebook Pages.",
           "Account must be a professional (business or creator) account linked to a Page; the person needs the Page's MANAGE or CREATE_CONTENT task.",
           "Cap: the content_publishing_limit reference shows 50 API-published posts per 24 h, the content publishing guide 100; the worker reads the account's quota before each publish.",
-          "Media must be reachable by Instagram at a public URL (a short-lived signed S3 URL); containers expire after 24 h.",
-          "No native scheduling: the NRC-14 scheduler holds the post. Update covers only comment_enabled. Delete needs instagram_manage_contents (not requested yet)."
+          "Media must be reachable by Instagram at a public URL (a short-lived signed S3 URL); containers expire after 24 h; an account may create 400 containers per 24 h (each carousel item is one).",
+          "No native scheduling: the NRC-14 scheduler holds the post. Update covers only comment_enabled. Delete needs instagram_manage_contents (not requested; removing a live post is not built)."
         ],
         "connector_ticket": "NRC-15",
         "evidence": [
@@ -194,6 +202,9 @@
       "channel": "instagram",
       "content_type": "short_video",
       "asset_id": "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d",
+      "asset_ids": [
+        "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d"
+      ],
       "state": "SUBMITTING",
       "state_code": "INSTAGRAM_CONTAINER_IN_PROGRESS",
       "state_message": null,
@@ -225,6 +236,7 @@
           "provider_post_id": null,
           "provider_media_id": null,
           "provider_container_id": "17889455560059876",
+          "provider_child_ids": [],
           "publish_requested_at": null,
           "provider_trace_id": "AxYz81QwErTy",
           "failure_code": null,
@@ -251,6 +263,9 @@
       "channel": "instagram",
       "content_type": "image",
       "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+      "asset_ids": [
+        "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a"
+      ],
       "state": "PUBLISHED",
       "state_code": null,
       "state_message": null,
@@ -282,6 +297,7 @@
           "provider_post_id": "17912345678901234",
           "provider_media_id": null,
           "provider_container_id": "17889455560051234",
+          "provider_child_ids": [],
           "publish_requested_at": "2026-12-10T14:30:05Z",
           "provider_trace_id": "AxYz81QwErTy",
           "failure_code": null,
@@ -308,6 +324,9 @@
       "channel": "instagram",
       "content_type": "image",
       "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+      "asset_ids": [
+        "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a"
+      ],
       "state": "UNKNOWN",
       "state_code": "PROVIDER_OUTCOME_UNKNOWN",
       "state_message": "No answer from Meta (ReadTimeout).",
@@ -339,6 +358,7 @@
           "provider_post_id": null,
           "provider_media_id": null,
           "provider_container_id": "17889455560051234",
+          "provider_child_ids": [],
           "publish_requested_at": "2026-12-10T14:30:05Z",
           "provider_trace_id": "AxYz81QwErTy",
           "failure_code": "PROVIDER_OUTCOME_UNKNOWN",
@@ -365,6 +385,9 @@
       "channel": "instagram",
       "content_type": "image",
       "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+      "asset_ids": [
+        "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a"
+      ],
       "state": "QUEUED",
       "state_code": "PROVIDER_DAILY_LIMIT",
       "state_message": "Instagram's daily publishing limit for this account is used up; it waits.",
@@ -396,6 +419,7 @@
           "provider_post_id": null,
           "provider_media_id": null,
           "provider_container_id": "17889455560051234",
+          "provider_child_ids": [],
           "publish_requested_at": null,
           "provider_trace_id": "AxYz81QwErTy",
           "failure_code": null,
@@ -424,6 +448,9 @@
           "channel": "instagram",
           "content_type": "image",
           "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+          "asset_ids": [
+            "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a"
+          ],
           "state": "FAILED",
           "state_code": "PROVIDER_PROCESSING_FAILED",
           "state_message": "Instagram could not create the media. It is retried. {\"meta_subcode\": 2207032}",
@@ -451,6 +478,9 @@
           "channel": "facebook",
           "content_type": "image",
           "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+          "asset_ids": [
+            "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a"
+          ],
           "state": "PUBLISHED",
           "state_code": null,
           "state_message": null,
