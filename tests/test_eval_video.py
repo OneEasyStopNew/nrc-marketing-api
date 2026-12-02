@@ -13,6 +13,7 @@ from botocore.exceptions import ClientError
 from app.services import judging
 from scripts import eval_video as ev
 from scripts import eval_video_aws as aws
+from scripts import eval_video_judge as judge_module
 from scripts.eval_image import Spend, call_cost
 from scripts.eval_video_scoring import (
     FAIL,
@@ -318,11 +319,45 @@ def test_a_native_video_model_gets_the_whole_clip_and_is_priced_by_tokens(tmp_pa
     (tmp_path / clip.file).write_bytes(b"mp4 bytes")
     bedrock = FakeBedrock([answer({"REC-01": "PASS", "REC-02": "PASS"})], tokens=(5000, 300))
     ctx = context(tmp_path, clip, bedrock)
+    with_transcript(ctx, clip)
     run = ev.OPTION_RUNNERS["C2-nova-pro"](ctx, clip)
-    block = bedrock.calls[0]["messages"][0]["content"][0]
-    assert block == {"video": {"format": "mp4", "source": {"bytes": b"mp4 bytes"}}}
-    assert bedrock.calls[0]["modelId"] == PRICES.models["nova-2-pro"].model_id
-    assert run.cost_usd == call_cost(PRICES.models["nova-2-pro"].price(), 5000, 300)
+    video_block, text_block = bedrock.calls[0]["messages"][0]["content"]
+    assert video_block == {"video": {"format": "mp4", "source": {"bytes": b"mp4 bytes"}}}
+    # Nova ignores a video's audio, so the transcript goes in as text.
+    assert "SPOKEN" in text_block["text"]
+    assert bedrock.calls[0]["modelId"] == PRICES.models["nova-pro"].model_id
+    assert run.cost_usd == call_cost(PRICES.models["nova-pro"].price(), 5000, 300)
+
+
+def test_a_native_video_model_without_a_transcript_cannot_pass_a_clip_with_audio(
+    tmp_path: Path,
+) -> None:
+    clip = BY_ID["audio-only-claim"]
+    (tmp_path / clip.file).write_bytes(b"x")
+    bedrock = FakeBedrock([answer({"REC-01": "PASS", "REC-02": "PASS"})])
+    ctx = context(tmp_path, clip, bedrock)
+    ctx.transcript_engine = ev.NO_TRANSCRIPT
+    run = ev.OPTION_RUNNERS["C3-nova-lite"](ctx, clip)
+    assert {f.result for f in run.rules.values()} == {UNABLE}
+    assert any("NotRequested" in note for note in run.notes)
+    assert (
+        "the transcript could not be made" in bedrock.calls[0]["messages"][0]["content"][1]["text"]
+    )
+
+
+def test_an_engine_without_word_times_gives_its_text_untimed() -> None:
+    index = ClipIndex(
+        video_codec="h264",
+        has_audio=True,
+        audio_decodes=True,
+        frame_ms=FRAMES,
+        scene_cuts_ms=[],
+        selection_a_ms=[0],
+    )
+    heard = TranscriptRun("voxtral-small", "c", text=" hello there ")
+    spoken, notes, gaps = ev._spoken_notes(heard, index)
+    assert (spoken, gaps) == ([], set())
+    assert notes == ["SPEECH (no times): hello there"]
 
 
 def test_a_validation_error_from_a_model_counts_as_the_file_being_refused(tmp_path: Path) -> None:
@@ -331,6 +366,7 @@ def test_a_validation_error_from_a_model_counts_as_the_file_being_refused(tmp_pa
     bedrock = FakeBedrock([])
     bedrock.error = client_error("ValidationException")
     ctx = context(tmp_path, clip, bedrock)
+    with_transcript(ctx, clip)
     run = ev.OPTION_RUNNERS["C3-nova-lite"](ctx, clip)
     assert run.refused
     assert run.error is not None
@@ -345,6 +381,7 @@ def test_access_denied_stops_an_option_after_the_first_clip(tmp_path: Path) -> N
     bedrock.error = client_error("AccessDeniedException")
     ctx = context(tmp_path, first, bedrock)
     ctx.prep = prepared_both(tmp_path, first, second)
+    with_transcript(ctx, first)
     runs = ev.run_options(ctx, ["C3-nova-lite"], [first, second], workers=1)["C3-nova-lite"]
     assert [r.error for r in runs] == [
         "AccessDeniedException",
@@ -394,7 +431,9 @@ def test_pegasus_is_priced_by_video_seconds_and_estimated_output(tmp_path: Path)
     assert run.error is None
     assert run.rules["REC-01"].result == PASS
     assert run.cost_usd > ev.seconds(clip) * entry.video_usd_per_second
-    assert "base64String" in json.loads(client.calls[0]["body"])["mediaSource"]
+    sent = json.loads(client.calls[0]["body"])
+    assert "base64String" in sent["mediaSource"]
+    assert sent["maxOutputTokens"] == judge_module.MAX_TOKENS
 
 
 # ---- the estimate and report -----------------------------------------------------------------

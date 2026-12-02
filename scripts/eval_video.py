@@ -65,6 +65,13 @@ DEFAULT_PRICES: Final = Path(__file__).parent / "data" / "video_eval_prices.json
 DEFAULT_BUDGET_USD: Final = Decimal("5.0")
 OPTION_NAMES: Final = ("A-baseline", "B-rekognition", "C1-pegasus", "C2-nova-pro", "C3-nova-lite")
 TRANSCRIPT_NAMES: Final = ("transcribe", "voxtral-small", "voxtral-mini")
+# --transcript-engine value for a run of the pipelines without any transcript: every clip with
+# audio then cannot PASS (AC5), so the audio rules stay UNABLE_TO_ASSESS.
+NO_TRANSCRIPT: Final = "none"
+# The options that read a transcript (Pegasus hears the audio itself).
+TRANSCRIPT_READERS: Final = frozenset(
+    {"A-baseline", "B-rekognition", "C2-nova-pro", "C3-nova-lite"}
+)
 JUDGE_MODEL: Final = "mistral-large-3"
 # The backend's accepted video codecs (stand-in for the capability configuration the product
 # will read): a clip in another codec is refused before any paid call.
@@ -167,6 +174,8 @@ class Context:
     prefix: str
     run_id: str
     raw_dir: Path | None = None
+    # The transcript the pipelines and the hybrid video options read (an engine or NO_TRANSCRIPT).
+    transcript_engine: str = "transcribe"
     lock: threading.Lock = field(default_factory=threading.Lock)
     transcripts: dict[tuple[str, str], TranscriptRun] = field(default_factory=dict)
     denied: set[str] = field(default_factory=set)
@@ -373,7 +382,10 @@ def get_transcript(ctx: Context, clip: ClipLabel, engine: str = "transcribe") ->
         cached = ctx.transcripts.get((engine, clip.id))
     if cached is not None:
         return cached
-    made = run_transcript(ctx, clip, engine)
+    if engine == NO_TRANSCRIPT:
+        made = TranscriptRun(engine, clip.id, error="NotRequested")
+    else:
+        made = run_transcript(ctx, clip, engine)
     with ctx.lock:
         return ctx.transcripts.setdefault((engine, clip.id), made)
 
@@ -395,7 +407,15 @@ def _spoken_notes(
     if transcript.languages and transcript.languages - {ENGLISH}:
         gaps.add(GapKind.LANGUAGE_NOT_SUPPORTED)
         notes.append("NOTE: speech in a language other than English was detected: do not judge it")
+    if not transcript.words and transcript.text.strip():
+        # An engine without word times (Voxtral): the text is given untimed.
+        notes.append(f"SPEECH (no times): {transcript.text.strip()}")
     return sentences(transcript.words), notes, gaps
+
+
+def transcript_failed(index: ClipIndex, transcript: TranscriptRun) -> bool:
+    """Speech exists and decodes, but no transcript came back: the spoken half is unknown."""
+    return index.has_audio and index.audio_decodes and transcript.error is not None
 
 
 def run_pipeline(
@@ -410,7 +430,7 @@ def run_pipeline(
 ) -> OptionRun:
     """The text judge over the timeline plus the vision judge over the frames, merged."""
     index = ctx.prep.index(clip.id)
-    transcript = get_transcript(ctx, clip)
+    transcript = get_transcript(ctx, clip, ctx.transcript_engine)
     spoken, notes, gaps = _spoken_notes(transcript, index)
     timeline = build_timeline(ocr, spoken, [*notes, *extra_notes])
     user = judge.user_message(ctx.judge_context)
@@ -448,7 +468,7 @@ def run_pipeline(
     run.gaps |= gaps
     run.cost_usd += base_cost + transcript.cost_usd
     run.latency_ms += base_latency_ms + transcript.latency_ms
-    if index.has_audio and index.audio_decodes and transcript.error is not None:
+    if transcript_failed(index, transcript):
         # Failed transcript extraction cannot become a PASS (AC5): the spoken half is unknown.
         run.notes.append(f"transcript failed: {transcript.error}")
         _unknown_not_pass(run)
@@ -547,7 +567,7 @@ def run_pegasus(ctx: Context, clip: ClipLabel) -> OptionRun:
         reply, cost = ctx.paid(
             worst,
             lambda: aws.invoke_pegasus(
-                ctx.clients["bedrock-runtime"], entry.model_id, prompt, video
+                ctx.clients["bedrock-runtime"], entry.model_id, prompt, video, judge.MAX_TOKENS
             ),
             cost_of,
         )
@@ -566,19 +586,32 @@ def run_pegasus(ctx: Context, clip: ClipLabel) -> OptionRun:
 
 def run_nova(model_key: str, option: str) -> Callable[[Context, ClipLabel], OptionRun]:
     def run(ctx: Context, clip: ClipLabel) -> OptionRun:
+        # Nova does not process a video's audio track (Nova 2 user guide), so the transcript is
+        # given as text: this is a hybrid of video and transcript, not a native audio test.
         index = ctx.prep.index(clip.id)
+        transcript = get_transcript(ctx, clip, ctx.transcript_engine)
+        spoken, notes, gaps = _spoken_notes(transcript, index)
+        speech = build_timeline([], spoken, notes)
         data = (ctx.clips_dir / clip.file).read_bytes()
         suffix = Path(clip.file).suffix
+        rules = judge.user_message(ctx.judge_context)
+        text = f"{rules}\n\nSPEECH (the audio is not in the video):\n{speech}"
         blocks: list[dict[str, Any]] = [
             {"video": {"format": VIDEO_FORMATS.get(suffix, "mp4"), "source": {"bytes": data}}},
-            {"text": judge.user_message(ctx.judge_context)},
+            {"text": text},
         ]
         worst_tokens = int(seconds(clip) * NOVA_VIDEO_TOKENS_PER_SECOND_WORST) + _tokens_for(
-            len(judge.SYSTEM_PROMPT) + len(blocks[1]["text"])
+            len(judge.SYSTEM_PROMPT) + len(text)
         )
         run = llm_call(
             ctx, clip, option, "video", model_key, judge.SYSTEM_PROMPT, blocks, worst_tokens
         )
+        run.gaps |= gaps
+        run.cost_usd += transcript.cost_usd
+        run.latency_ms += transcript.latency_ms
+        if transcript_failed(index, transcript):
+            run.notes.append(f"transcript failed: {transcript.error}")
+            _unknown_not_pass(run)
         return finalize(run, index)
 
     return run
@@ -590,7 +623,8 @@ OPTION_RUNNERS: Final[dict[str, OptionRunner]] = {
     "A-baseline": run_a,
     "B-rekognition": run_b,
     "C1-pegasus": run_pegasus,
-    "C2-nova-pro": run_nova("nova-2-pro", "C2-nova-pro"),
+    # Nova 2 Pro is not in the Bedrock catalogue (checked 2 Dec): Nova Pro 1.0 takes video.
+    "C2-nova-pro": run_nova("nova-pro", "C2-nova-pro"),
     "C3-nova-lite": run_nova("nova-2-lite", "C3-nova-lite"),
 }
 
@@ -762,7 +796,7 @@ def expected_usd(
                 Decimal(OUTPUT_TOKENS_EXPECTED) * entry.output / _TOKENS_PER_PRICE_UNIT
             )
         else:
-            entry = prices.models["nova-2-pro" if name == "C2-nova-pro" else "nova-2-lite"]
+            entry = prices.models["nova-pro" if name == "C2-nova-pro" else "nova-2-lite"]
             tokens_in = int(seconds(clip) * NOVA_VIDEO_TOKENS_PER_SECOND_EXPECTED)
             total += call_cost(
                 entry.price(),
@@ -839,6 +873,12 @@ def main() -> None:
     )
     parser.add_argument("--options", default=",".join(OPTION_NAMES))
     parser.add_argument("--transcripts", default=",".join(TRANSCRIPT_NAMES))
+    parser.add_argument(
+        "--transcript-engine",
+        default="transcribe",
+        choices=[*TRANSCRIPT_NAMES, NO_TRANSCRIPT],
+        help="the transcript options A, B, C2 and C3 read (none: audio rules stay unassessed)",
+    )
     parser.add_argument("--clips", default="", help="comma-separated clip ids (default: all)")
     parser.add_argument("--clips-dir", type=Path, default=DEFAULT_CLIPS_DIR)
     parser.add_argument("--prep-dir", type=Path, default=DEFAULT_PREP_DIR)
@@ -873,9 +913,20 @@ def main() -> None:
     print(f"expected total: ${total:.4f} against a ${args.budget_usd} cap")
     if args.dry_run:
         return
-    if prep is None or not args.s3_uri:
-        raise SystemExit("a live run needs --s3-uri and prepared frames (--prep-dir)")
-    bucket, prefix = _parse_s3(args.s3_uri)
+    if prep is None:
+        raise SystemExit("a live run needs the prepared frames (--prep-dir)")
+    # Rekognition Video and Transcribe read a video only from S3; every other option sends bytes.
+    reads_transcript = bool(set(options) & TRANSCRIPT_READERS) and (
+        args.transcript_engine == "transcribe"
+    )
+    needs_s3 = "B-rekognition" in options or "transcribe" in engines or reads_transcript
+    bucket, prefix = _parse_s3(args.s3_uri) if args.s3_uri else ("", "")
+    if needs_s3 and not bucket:
+        raise SystemExit(
+            "these options need --s3-uri s3://bucket/prefix/ (Rekognition and Transcribe read "
+            "only from S3); or leave out B-rekognition and transcribe, and use "
+            "--transcript-engine voxtral-small or none"
+        )
     spend = Spend(args.budget_usd, args.spend_file)
     clients = {
         name: aws.make_client(name, args.profile, args.region, args.timeout)
@@ -897,9 +948,12 @@ def main() -> None:
         prefix=prefix,
         run_id=datetime.now(UTC).strftime("%Y%m%d%H%M%S"),
         raw_dir=args.raw_dir,
+        transcript_engine=args.transcript_engine,
     )
-    for clip in clips:
-        aws.ensure_uploaded(clients["s3"], bucket, context.s3_key(clip), args.clips_dir / clip.file)
+    if needs_s3:
+        for clip in clips:
+            path = args.clips_dir / clip.file
+            aws.ensure_uploaded(clients["s3"], bucket, context.s3_key(clip), path)
     transcript_runs = run_transcripts(context, engines, clips, args.workers)
     option_runs = run_options(context, options, clips, args.workers)
     report = render_report(labels, prices, option_runs, transcript_runs, spend)

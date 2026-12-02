@@ -144,9 +144,10 @@ class _PegasusResponse(_Loose):
     finishReason: str | None = None
 
 
-def invoke_pegasus(client: Any, model_id: str, prompt: str, video: bytes) -> Reply:
+def invoke_pegasus(client: Any, model_id: str, prompt: str, video: bytes, max_tokens: int) -> Reply:
     body = {
         "inputPrompt": prompt,
+        "maxOutputTokens": max_tokens,
         "mediaSource": {"base64String": base64.b64encode(video).decode("ascii")},
         "temperature": 0,
     }

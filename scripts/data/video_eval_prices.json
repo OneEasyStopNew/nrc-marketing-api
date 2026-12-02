@@ -7,7 +7,7 @@
   "transcribe": {"usd_per_second": "0.0001", "min_billed_seconds": 15},
   "models": {
     "mistral-large-3": {"model_id": "mistral.mistral-large-3-675b-instruct", "input": "0.50", "output": "1.50", "video_usd_per_second": "0"},
-    "nova-2-pro": {"model_id": "us.amazon.nova-2-pro-v1:0", "input": "1.375", "output": "11.00", "video_usd_per_second": "0"},
+    "nova-pro": {"model_id": "amazon.nova-pro-v1:0", "input": "0.80", "output": "3.20", "video_usd_per_second": "0"},
     "nova-2-lite": {"model_id": "us.amazon.nova-2-lite-v1:0", "input": "0.33", "output": "2.75", "video_usd_per_second": "0"},
     "pegasus-1-2": {"model_id": "us.twelvelabs.pegasus-1-2-v1:0", "input": "0", "output": "7.50", "video_usd_per_second": "0.00049"},
     "voxtral-small": {"model_id": "mistral.voxtral-small-24b-2507", "input": "0.10", "output": "0.30", "video_usd_per_second": "0"},
