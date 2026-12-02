@@ -254,6 +254,56 @@ async def test_a_stuck_or_expired_run_is_not_joined(
     assert await _jobs(connection, world) == 2
 
 
+async def test_a_slow_run_a_worker_still_holds_is_joined(
+    committed_tenant: SeededTenant,
+    signing_key: RSAPrivateKey,
+    test_env: IntegrationEnv,
+) -> None:
+    # Committed data and separate connections: row locks only conflict between connections.
+    app = create_app()
+    app.dependency_overrides[get_signing_keys] = lambda: StaticKeys(signing_key)
+    auth = AuthHeaders(signing_key)
+    engine = create_async_engine(
+        test_env.test_migration_database_url.get_secret_value(), poolclass=NullPool
+    )
+    try:
+        async with (
+            LifespanManager(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as http,
+        ):
+            creative = await _creative(http, auth, committed_tenant, EMPHASISED)
+            first = await _validate_caption(http, auth, committed_tenant, creative)
+            async with engine.begin() as setup:
+                await setup.execute(
+                    text(
+                        "UPDATE outbox_events SET lease_owner = 'worker',"
+                        " leased_until = now() - interval '1 second' WHERE job_id = :id"
+                    ),
+                    {"id": first["validation_run_id"]},
+                )
+
+            # A worker in the middle of the step holds the event row in an open transaction. Its
+            # lease renewals are invisible here, so leased_until looks expired but the run lives.
+            async with engine.connect() as worker:
+                held = await worker.execute(
+                    text("SELECT id FROM outbox_events WHERE job_id = :id FOR UPDATE"),
+                    {"id": first["validation_run_id"]},
+                )
+                assert held.one_or_none() is not None
+                while_held = await _validate_caption(http, auth, committed_tenant, creative)
+                await worker.rollback()
+
+            # Same expired lease with nobody holding the row: a crashed worker, not joined.
+            after_release = await _validate_caption(http, auth, committed_tenant, creative)
+    finally:
+        await engine.dispose()
+
+    assert while_held["validation_run_id"] == first["validation_run_id"]
+    assert after_release["validation_run_id"] != first["validation_run_id"]
+
+
 async def test_another_creative_with_the_same_text_is_not_joined(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:

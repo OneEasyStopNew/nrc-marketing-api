@@ -65,8 +65,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    for table in WORKER_GRANTS:
-        op.execute(f"REVOKE ALL ON {table} FROM {WORKER_ROLE}")
+    # Revoke only what upgrade() granted: another revision (e.g. policy ingestion) may give the
+    # worker more rights on the same tables, and revoking every privilege would take those too.
+    for table, privileges in WORKER_GRANTS.items():
+        op.execute(f"REVOKE {privileges} ON {table} FROM {WORKER_ROLE}")
     op.drop_index(
         "ix_validation_runs_reuse",
         table_name="validation_runs",

@@ -641,19 +641,12 @@ async def joinable(
 
     Only the same creative version: a run of another creative with equal text may not be
     visible to the caller, and its is_current follows that creative. A job past its deadline,
-    or whose event a worker leased and stopped renewing (crashed or hung), is not joined.
+    or whose event's lease ran out with no worker holding the row (crashed or hung), is not
+    joined. A worker renews its lease inside its open transaction, which this session never
+    sees, so the lease column alone can't tell a slow healthy run from a dead one: a locked event
+    row means a live worker.
     """
-    stale_lease = (
-        select(OutboxEvent.id)
-        .where(
-            OutboxEvent.tenant_id == Job.tenant_id,
-            OutboxEvent.job_id == Job.id,
-            OutboxEvent.processed_at.is_(None),
-            OutboxEvent.leased_until < func.now(),
-        )
-        .exists()
-    )
-    return await db.scalar(
+    candidates = await db.scalars(
         select(Job)
         .where(
             Job.tenant_id == tenant_id,
@@ -662,11 +655,27 @@ async def joinable(
             Job.creative_version == creative_version,
             Job.state.in_((ExecutionState.QUEUED, ExecutionState.RUNNING)),
             Job.deadline_at > func.now(),
-            ~stale_lease,
         )
         .order_by(Job.created_at.desc(), Job.id.desc())
-        .limit(1)
     )
+    jobs = candidates.all()
+    if not jobs:
+        return None
+    # SKIP LOCKED, as in jobs._record_cancel: a row a worker holds is not returned, so only an
+    # expired lease that nobody holds counts as stale. Event rows first, never the job rows.
+    stale_job_ids = set(
+        await db.scalars(
+            select(OutboxEvent.job_id)
+            .where(
+                OutboxEvent.tenant_id == tenant_id,
+                OutboxEvent.job_id.in_([job.id for job in jobs]),
+                OutboxEvent.processed_at.is_(None),
+                OutboxEvent.leased_until < func.now(),
+            )
+            .with_for_update(skip_locked=True)
+        )
+    )
+    return next((job for job in jobs if job.id not in stale_job_ids), None)
 
 
 async def check_active_limit(
