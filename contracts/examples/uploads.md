@@ -1,11 +1,12 @@
 # Client uploads: frontend guide (NRC-3, NRC-18, NRC-41)
 
-Examples are in `uploads.json`. All data is synthetic. Images only (PNG, JPEG) for now; video
-comes later.
+Examples are in `uploads.json`. All data is synthetic. Images (PNG, JPEG) and videos (MP4); the
+video rules are in "Videos" below.
 
 ## The flow
 
-1. `GET /v1/marketing/assets/upload-limits`: read the accepted types, max bytes and URL lifetime.
+1. `GET /v1/marketing/assets/upload-limits`: read the accepted types, max bytes and URL lifetime
+   (`image_*` and `video_*` are separate; never reuse one kind's limit for the other).
 2. Hash the file in the browser with SHA-256 (`crypto.subtle.digest`). Send it as lower-case hex.
 3. `POST /v1/marketing/assets/uploads`: send study, name, mime type, size, checksum and the
    authorization block. Keep `asset_id` and `upload`.
@@ -47,6 +48,25 @@ comes later.
 - `scan.simulated: true` means no real malware scan ran. Show a visible "simulated scan" label
   next to the status. Never hide it.
 
+## Videos
+
+- Send `mime_type: video/mp4` (see `video_types` in the limits). The same endpoints and states
+  apply; the size limit is `video_max_bytes`, and a video is checked after upload, so allow for a
+  longer `QUARANTINED`/`SCANNING` stage than an image.
+- A READY video has `kind: "video"` and a `video` object (duration, frame rate, container, codecs,
+  `has_audio`, and the tool and version that read the file). Images have `kind: "image"` and
+  `video: null`. A video with no audio is valid: `has_audio: false`, `audio_codec: null`.
+- `width_px` and `height_px` are the picture size, as for images.
+- Rejections are final and carry a safe `reason`: `VIDEO_TOO_LONG` (see `video_max_seconds`),
+  `VIDEO_UNSUPPORTED_CODEC` (H.264 video, AAC or MP3 audio only), `VIDEO_UNSUPPORTED_CONTAINER` (an
+  MP4 with one picture track), `VIDEO_TOO_MANY_FRAMES` (frame rate or total frames over the limit),
+  `MEDIA_TOO_LARGE` (resolution over the limit), `VIDEO_CORRUPT`. `VIDEO_INSPECTOR_UNAVAILABLE`
+  is retryable: keep polling.
+- Inspection reads the file's headers, not every frame. A clip with damaged picture data can still
+  be READY; the later step that extracts frames reports it.
+- `GET /media` returns images by default. Ask for videos with `?kind=video`; do not assume every
+  item is an image. `GET /assets/{id}` returns either kind, with `kind` and `video`.
+
 ## Secrets and URLs
 
 - `upload.url` and every `download_url` are secret. Do not log, store, cache or put them in
@@ -67,6 +87,7 @@ comes later.
 - `creative_id` and `creative_version` can be null in `AssetRead` and `MediaItem`. Uploads not
   tied to a draft have no creative. Handle null before showing or linking them.
 - `study_id`, `name` and `authorization` are null for generated images.
+- `video` is null for images and for a video still being inspected.
 
 ## Examples in uploads.json
 
@@ -84,6 +105,14 @@ comes later.
 - `uploads_page`
 - `ready_upload_as_asset`
 - `media_page_with_upload`
+- `upload_video_ready`
+- `upload_video_ready_without_audio`
+- `upload_video_rejected_too_long`
+- `upload_video_rejected_codec`
+- `upload_video_rejected_container`
+- `upload_video_waiting_for_inspector`
+- `ready_video_as_asset`
+- `media_page_with_video`
 - `error_upload_not_accepted`
 - `error_upload_not_received`
 - `error_upload_not_pending`

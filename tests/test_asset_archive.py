@@ -68,7 +68,11 @@ async def _owner_sql(
 
 
 async def _uploaded(
-    connection: AsyncConnection, world: World, *, created_by: str = "creator-a"
+    connection: AsyncConnection,
+    world: World,
+    *,
+    created_by: str = "creator-a",
+    video: bool = False,
 ) -> UUID:
     # A READY upload and its asset in tenant A's open study.
     asset_id = uuid4()
@@ -77,8 +81,10 @@ async def _uploaded(
         "tenant": world.a.tenant_id,
         "study": world.a.study_id,
         "checksum": CHECKSUM,
-        "key": f"uploads/2026/12/{asset_id}.png",
+        "key": f"uploads/2026/12/{asset_id}.{'mp4' if video else 'png'}",
         "by": created_by,
+        "mime": "video/mp4" if video else "image/png",
+        "video": video,
     }
     await _owner_sql(
         connection,
@@ -87,16 +93,22 @@ async def _uploaded(
         " declared_mime_type, declared_size_bytes, declared_checksum_sha256, bucket, s3_key,"
         " upload_url_expires_at, identifiable_person, created_by)"
         " VALUES (:id, :tenant, :study, 'creative_media', 'READY', '[SYNTHETIC] photo.png',"
-        " 'image/png', 1024, :checksum, 'synthetic-bucket', :key, now(), 'no', :by)",
+        " :mime, 1024, :checksum, 'synthetic-bucket', :key, now(), 'no', :by)",
         params,
     )
     await _owner_sql(
         connection,
         world.a.tenant_id,
         "INSERT INTO assets (id, tenant_id, origin, upload_id, study_id, name, bucket, s3_key,"
-        " mime_type, width_px, height_px, size_bytes, checksum_sha256, created_by)"
+        " mime_type, width_px, height_px, size_bytes, checksum_sha256, created_by,"
+        " duration_ms, frame_rate, container, video_codec, audio_codec, has_audio, inspector,"
+        " inspector_version)"
         " VALUES (:id, :tenant, 'uploaded', :id, :study, '[SYNTHETIC] photo.png',"
-        " 'synthetic-bucket', :key, 'image/png', 10, 10, 1024, :checksum, :by)",
+        " 'synthetic-bucket', :key, :mime, 10, 10, 1024, :checksum, :by,"
+        " CASE WHEN :video THEN 2000 END, CASE WHEN :video THEN 30 END,"
+        " CASE WHEN :video THEN 'mp4' END, CASE WHEN :video THEN 'h264' END,"
+        " CASE WHEN :video THEN 'aac' END, CASE WHEN :video THEN true END,"
+        " CASE WHEN :video THEN 'ffprobe' END, CASE WHEN :video THEN 'synthetic' END)",
         params,
     )
     return asset_id
@@ -198,6 +210,37 @@ async def test_archive_hides_a_file_from_the_library_and_restore_brings_it_back(
         {"a": asset_id},
     )
     assert rows[0].n == 1
+
+
+async def test_a_video_is_archived_and_restored_like_an_image(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
+) -> None:
+    asset_id = await _uploaded(connection, world, video=True)
+    headers = auth("creator-a", world.a.tenant_id)
+
+    async def videos(**params: str) -> list[dict[str, Any]]:
+        response = await client.get(MEDIA, params={"kind": "video", **params}, headers=headers)
+        assert response.status_code == 200, response.text
+        items: list[dict[str, Any]] = response.json()["items"]
+        return items
+
+    assert [item["asset_id"] for item in await videos()] == [str(asset_id)]
+    assert str(asset_id) not in await _listed(client, auth, world)
+
+    archived = await _archive(client, auth, world, asset_id, json={"reason": "Old cut"})
+
+    assert archived.status_code == 200, archived.text
+    assert await videos() == []
+    shown = await videos(include_archived="true")
+    assert [item["asset_id"] for item in shown] == [str(asset_id)]
+    assert shown[0]["archived"]["reason"] == "Old cut"
+    assert shown[0]["video"]["duration_ms"] == 2000
+    read = await client.get(f"{ASSETS}/{asset_id}", headers=headers)
+    assert (read.json()["kind"], read.json()["archived"]["reason"]) == ("video", "Old cut")
+
+    assert (await _restore(client, auth, world, asset_id)).status_code == 200
+    assert [item["asset_id"] for item in await videos()] == [str(asset_id)]
+    assert await _events(connection, world, asset_id) == ["archived", "restored"]
 
 
 async def test_repeating_archive_or_restore_changes_nothing(

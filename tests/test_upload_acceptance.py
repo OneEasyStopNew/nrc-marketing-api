@@ -16,6 +16,7 @@ import struct
 import zlib
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -29,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.api.deps import get_optional_storage, get_storage
 from app.core.config import Settings, get_settings
 from app.services.scanning import SimulatedScanner
-from app.services.storage import ObjectStorage
+from app.services.storage import DownloadedObject, ObjectStorage
 from app.workers.media import run_once
 from tests.conftest import (
     APP_ROLE,
@@ -513,13 +514,17 @@ async def test_the_worker_rejects_an_object_that_differs_from_the_declaration(
 ) -> None:
     # Storage would have refused these bytes, so the object read back is swapped to simulate
     # an object that changed after the PUT.
-    async def other_bytes(self: ObjectStorage, key: str, *, version_id: str | None = None) -> bytes:
-        return swap(_image("PNG", 20))
+    async def other_bytes(
+        self: ObjectStorage, path: Path, key: str, *, version_id: str | None, max_bytes: int
+    ) -> DownloadedObject:
+        data = swap(_image("PNG", 20))
+        await asyncio.to_thread(path.write_bytes, data)
+        return DownloadedObject(size_bytes=len(data), sha256_hex=hashlib.sha256(data).hexdigest())
 
     upload = await _created(client, auth, world.a, _image("PNG", 20))
     assert (await _put(upload["upload"], _image("PNG", 20))).status_code == 200
     assert (await _complete(client, auth, world.a, upload["asset_id"])).status_code == 202
-    monkeypatch.setattr(ObjectStorage, "read", other_bytes)
+    monkeypatch.setattr(ObjectStorage, "download_to", other_bytes)
 
     assert await _worker(sessions, storage, scanner, settings) == 1
 

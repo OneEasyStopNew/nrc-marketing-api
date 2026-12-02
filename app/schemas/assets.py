@@ -9,8 +9,9 @@ from uuid import UUID
 from pydantic import AfterValidator, Field
 
 from app.models.assets import ARCHIVE_REASON_MAX_CHARS
+from app.models.enums import MediaKind
 from app.schemas.common import ApiModel, RequestModel
-from app.schemas.uploads import MediaAuthorization
+from app.schemas.uploads import MediaAuthorization, VideoInfo
 from app.schemas.validations import ValidationRunSummary
 
 
@@ -20,6 +21,7 @@ class AssetOrigin(StrEnum):
 
 
 _UPLOAD_ONLY = "Set for uploads; null for generated images."
+_VIDEO_ONLY = "Set for videos; null for images."
 
 
 def _archive_reason(value: str) -> str:
@@ -78,8 +80,10 @@ class AssetRead(ApiModel):
     name: str | None = Field(default=None, description=_UPLOAD_ONLY)
     authorization: MediaAuthorization | None = Field(default=None, description=_UPLOAD_ONLY)
     mime_type: str
+    kind: MediaKind = Field(default=MediaKind.IMAGE, description="From the stored type.")
     width_px: int
     height_px: int
+    video: VideoInfo | None = Field(default=None, description=_VIDEO_ONLY)
     size_bytes: int
     checksum_sha256: str
     provider: str | None
@@ -101,8 +105,10 @@ class MediaItem(ApiModel):
     name: str | None = Field(default=None, description=_UPLOAD_ONLY)
     authorization: MediaAuthorization | None = Field(default=None, description=_UPLOAD_ONLY)
     mime_type: str
+    kind: MediaKind = Field(default=MediaKind.IMAGE, description="From the stored type.")
     width_px: int
     height_px: int
+    video: VideoInfo | None = Field(default=None, description=_VIDEO_ONLY)
     size_bytes: int
     created_at: datetime
     created_by: str

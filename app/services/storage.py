@@ -8,6 +8,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 from uuid import uuid4
 
@@ -16,7 +17,7 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.core.config import Settings
-from app.core.media_types import IMAGE_EXTENSIONS
+from app.core.media_types import IMAGE_EXTENSIONS, UPLOAD_EXTENSIONS
 
 # Type stubs are a dev dependency only; never import them at runtime.
 if TYPE_CHECKING:
@@ -42,6 +43,8 @@ _MISSING_OBJECT_CODES = frozenset({"404", "NoSuchKey", "NoSuchVersion", "NotFoun
 CLEANUP_PREFIXES: Final = (f"{UPLOAD_FOLDER}/", f"{GENERATED_IMAGE_FOLDER}/")
 # S3 DeleteObjects takes at most this many keys per call.
 DELETE_BATCH_MAX: Final = 1000
+# download_to reads and writes in chunks of this size.
+DOWNLOAD_CHUNK_BYTES: Final = 1_048_576
 
 
 class StorageNotConfiguredError(RuntimeError):
@@ -52,6 +55,17 @@ class StorageError(RuntimeError):
     # Fixed message on purpose: boto3 errors can carry the bucket, key or a URL.
     def __init__(self) -> None:
         super().__init__("Object storage request failed")
+
+
+class ObjectTooLargeError(Exception):
+    # download_to stopped at its byte cap; the object is not read further.
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class DownloadedObject:
+    size_bytes: int
+    sha256_hex: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,7 +142,7 @@ def _full_object_sha256(checksum: str | None) -> str | None:
 
 def new_upload_key(content_type: str) -> str:
     # Callers validate the type first; this guards a programming error, not a job path.
-    ext = IMAGE_EXTENSIONS.get(content_type)
+    ext = UPLOAD_EXTENSIONS.get(content_type)
     if ext is None:
         raise ValueError(f"No upload extension for content type {content_type!r}")
     now = datetime.now(UTC)
@@ -232,6 +246,48 @@ class ObjectStorage:
                 body.close()
         except BotoCoreError, ClientError:
             raise StorageError from None
+
+    async def download_to(
+        self, path: Path, key: str, *, version_id: str | None, max_bytes: int
+    ) -> DownloadedObject:
+        """Stream one object version into path, never holding it in memory.
+
+        The size is checked from the response header and again while streaming, so an object
+        larger than max_bytes (or one that grew) stops at the cap and leaves a partial file for
+        the caller to remove.
+
+        Raises:
+            ObjectTooLargeError: the object is larger than max_bytes.
+            StorageError: storage could not be reached or the object is gone.
+        """
+        return await asyncio.to_thread(self._download_to, path, key, version_id, max_bytes)
+
+    def _download_to(
+        self, path: Path, key: str, version_id: str | None, max_bytes: int
+    ) -> DownloadedObject:
+        params: dict[str, Any] = {"Bucket": self._bucket, "Key": key}
+        if version_id:
+            params["VersionId"] = version_id
+        try:
+            response = self._client.get_object(**params)
+            body = response["Body"]
+            try:
+                if response["ContentLength"] > max_bytes:
+                    raise ObjectTooLargeError
+                digest = hashlib.sha256()
+                size = 0
+                with path.open("wb") as out:
+                    for chunk in body.iter_chunks(DOWNLOAD_CHUNK_BYTES):
+                        size += len(chunk)
+                        if size > max_bytes:
+                            raise ObjectTooLargeError
+                        digest.update(chunk)
+                        out.write(chunk)
+            finally:
+                body.close()
+        except BotoCoreError, ClientError:
+            raise StorageError from None
+        return DownloadedObject(size_bytes=size, sha256_hex=digest.hexdigest())
 
     async def presigned_put(
         self,

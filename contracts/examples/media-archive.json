@@ -34,8 +34,10 @@
       "name": "product-shot-01.png",
       "authorization": null,
       "mime_type": "image/png",
+      "kind": "image",
       "width_px": 1080,
       "height_px": 1080,
+      "video": null,
       "size_bytes": 1843200,
       "checksum_sha256": "9f86d00000000000000000000000000000000000000000000000000000000000",
       "provider": null,
@@ -65,8 +67,10 @@
           "name": "product-shot-01.png",
           "authorization": null,
           "mime_type": "image/png",
+          "kind": "image",
           "width_px": 1080,
           "height_px": 1080,
+          "video": null,
           "size_bytes": 1843200,
           "created_at": "2026-11-19T10:00:09Z",
           "created_by": "creator.demo",
@@ -91,7 +95,11 @@
       "code": "ASSET_IN_USE",
       "message": "This file is in use. Remove it from the drafts that use it first.",
       "request_id": "req-example-0101",
-      "details": {"creatives": ["4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02"]},
+      "details": {
+        "creatives": [
+          "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02"
+        ]
+      },
       "retryable": false
     }
   },
