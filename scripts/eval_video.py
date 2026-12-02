@@ -210,19 +210,21 @@ class Context:
         call: Callable[[], T],
         cost_of: Callable[[T], Decimal],
         *,
-        billed_on_error: bool = False,
+        job: bool = False,
     ) -> tuple[T, Decimal]:
-        """Reserve the worst case, make the call, settle the real cost. billed_on_error is for
-        asynchronous jobs that may have started (and be billed) before they failed."""
+        """Reserve the worst case, make the call, settle the real cost. job is for asynchronous
+        jobs: they are never repeated (a second start is a second bill), and a JobStartedError
+        (a failure after the service accepted the job) is billed at the worst case. A single
+        request whose connection dropped is repeated, and any other failure is not billed."""
         if not self.spend.reserve(worst):
             raise BudgetStopError
         try:
-            result = _call_through_dropped_connections(call)
+            result = call() if job else _call_through_dropped_connections(call)
+        except aws.JobStartedError:
+            self.spend.add(worst, reserved=worst)
+            raise
         except CallError:
-            if billed_on_error:
-                self.spend.add(worst, reserved=worst)
-            else:
-                self.spend.release(worst)
+            self.spend.release(worst)
             raise
         cost = cost_of(result)
         self.spend.add(cost, reserved=worst)
@@ -581,10 +583,20 @@ def _refuse(clip: ClipLabel, option: str, why: str) -> OptionRun:
     return OptionRun(option=option, clip_id=clip.id, refused=True, notes=[why])
 
 
+def capability_refusal(ctx: Context, clip: ClipLabel, option: str) -> OptionRun | None:
+    """The backend's own check, the same for every option and before any paid call: a codec it
+    does not accept is refused whatever a provider would have done with it."""
+    codec = ctx.prep.index(clip.id).video_codec
+    if codec in SUPPORTED_VIDEO_CODECS:
+        return None
+    return _refuse(clip, option, f"codec {codec} is not supported")
+
+
 def run_a(ctx: Context, clip: ClipLabel) -> OptionRun:
     index = ctx.prep.index(clip.id)
-    if index.video_codec not in SUPPORTED_VIDEO_CODECS:
-        return _refuse(clip, "A-baseline", f"codec {index.video_codec} is not supported")
+    refused = capability_refusal(ctx, clip, "A-baseline")
+    if refused is not None:
+        return refused
     ocr: list[tuple[int, list[str]]] = []
     cost, latency = Decimal(0), 0
     per_page = ctx.prices.textract_usd_per_page
@@ -601,9 +613,12 @@ def run_a(ctx: Context, clip: ClipLabel) -> OptionRun:
         try:
             lines, spent = ctx.paid(per_page, read_frame, page_cost)
         except BudgetStopError:
-            return OptionRun("A-baseline", clip.id, error="BUDGET")
+            return OptionRun("A-baseline", clip.id, error="BUDGET", cost_usd=cost)
         except CallError as error:
-            return OptionRun("A-baseline", clip.id, error=fail_code(error))
+            # The pages already paid for stay in this run's cost.
+            return OptionRun(
+                "A-baseline", clip.id, error=fail_code(error), cost_usd=cost, latency_ms=latency
+            )
         latency += round((time.monotonic() - started) * MS_PER_SECOND)
         cost += spent
         ocr.append((ms, lines))
@@ -621,7 +636,7 @@ def run_b(ctx: Context, clip: ClipLabel) -> OptionRun:
             worst,
             lambda: aws.rekognition_video(ctx.clients["rekognition"], ctx.bucket, ctx.s3_key(clip)),
             lambda _: minutes(clip) * per_minute,
-            billed_on_error=True,
+            job=True,
         )
     except BudgetStopError:
         return OptionRun(option, clip.id, error="BUDGET")
@@ -755,7 +770,7 @@ def _transcribe(ctx: Context, clip: ClipLabel, run: TranscriptRun) -> Transcript
                 out_key=f"{ctx.prefix}transcripts/{job}.json",
             ),
             lambda _: cost,
-            billed_on_error=True,
+            job=True,
         )
     except BudgetStopError:
         run.error = "BUDGET"
@@ -831,7 +846,8 @@ def run_options(
             def failed(code: str) -> OptionRun:
                 return OptionRun(name, clip.id, error=code)
 
-            return _run_one(ctx, name, clip, runner, failed)
+            refused = capability_refusal(ctx, clip, name)
+            return refused or _run_one(ctx, name, clip, runner, failed)
 
         with ThreadPoolExecutor(max_workers=workers) as pool:
             out[name] = list(pool.map(one, clips))

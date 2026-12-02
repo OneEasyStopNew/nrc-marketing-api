@@ -196,8 +196,16 @@ def test_a_failed_call_gives_its_reservation_back_and_a_started_job_is_billed(
     with pytest.raises(aws.CallError, match="Throttling"):
         ctx.paid(Decimal("0.5"), boom, lambda _: Decimal(0))
     assert (ctx.spend.total_usd, ctx.spend.reserved_usd) == (Decimal(0), Decimal(0))
+    # A job that failed before the service accepted it is not billed either.
     with pytest.raises(aws.CallError, match="Throttling"):
-        ctx.paid(Decimal("0.5"), boom, lambda _: Decimal(0), billed_on_error=True)
+        ctx.paid(Decimal("0.5"), boom, lambda _: Decimal(0), job=True)
+    assert (ctx.spend.total_usd, ctx.spend.reserved_usd) == (Decimal(0), Decimal(0))
+
+    def boom_after_start() -> int:
+        raise aws.JobStartedError("JobTimeout")
+
+    with pytest.raises(aws.JobStartedError, match="JobTimeout"):
+        ctx.paid(Decimal("0.5"), boom_after_start, lambda _: Decimal(0), job=True)
     assert (ctx.spend.total_usd, ctx.spend.reserved_usd) == (Decimal("0.5"), Decimal(0))
 
 
@@ -594,3 +602,106 @@ def test_two_invalid_answers_in_a_row_leave_the_call_invalid(tmp_path: Path) -> 
     run = ev.llm_call(ctx, clip, "x", "text", ev.JUDGE_MODEL, "sys", [{"text": "t"}], 100)
     assert run.invalid
     assert len(bedrock.calls) == 1 + ev.INVALID_ANSWER_RETRIES
+
+
+# ---- review fixes: jobs are never repeated, phantom spend, upload on 403, one codec check -----
+
+
+def test_a_job_is_not_repeated_when_its_connection_drops(tmp_path: Path) -> None:
+    clip = BY_ID["clean-15s"]
+    ctx = context(tmp_path, clip, FakeBedrock([]))
+    calls: list[int] = []
+
+    def start() -> int:
+        calls.append(1)
+        raise aws.CallError("EndpointConnectionError")
+
+    with pytest.raises(aws.CallError, match="EndpointConnectionError"):
+        ctx.paid(Decimal("0.5"), start, lambda _: Decimal(0), job=True)
+    assert len(calls) == 1
+
+
+class FakeRekognition:
+    """Starts jobs, then fails the second start the way a dropped connection would."""
+
+    def __init__(self, fail_first: bool = False, fail_second: bool = False) -> None:
+        self.fail_first, self.fail_second = fail_first, fail_second
+        self.started: list[str] = []
+
+    def start_segment_detection(self, **kwargs: Any) -> dict[str, Any]:
+        if self.fail_first:
+            raise client_error("AccessDeniedException")
+        self.started.append("segment")
+        return {"JobId": "job-1"}
+
+    def start_text_detection(self, **kwargs: Any) -> dict[str, Any]:
+        if self.fail_second:
+            raise EndpointConnectionError(endpoint_url="https://x")
+        self.started.append("text")
+        return {"JobId": "job-2"}
+
+
+def test_a_start_refused_by_the_service_is_not_billed_but_a_started_job_is() -> None:
+    denied = FakeRekognition(fail_first=True)
+    with pytest.raises(aws.CallError, match="AccessDeniedException") as refused:
+        aws.rekognition_video(denied, "b", "k.mp4")
+    assert not isinstance(refused.value, aws.JobStartedError)
+    half = FakeRekognition(fail_second=True)
+    with pytest.raises(aws.JobStartedError, match="EndpointConnectionError"):
+        aws.rekognition_video(half, "b", "k.mp4")
+    assert half.started == ["segment"]
+
+
+def test_a_missing_key_that_answers_403_is_uploaded_not_fatal(tmp_path: Path) -> None:
+    uploads: list[str] = []
+
+    class S3:
+        def head_object(self, **kwargs: Any) -> None:
+            raise client_error("403")
+
+        def upload_file(self, **kwargs: Any) -> None:
+            uploads.append(kwargs["Key"])
+
+    aws.ensure_uploaded(S3(), "bucket", "eval/a.mp4", tmp_path / "a.mp4")
+    assert uploads == ["eval/a.mp4"]
+
+
+def test_any_other_head_error_stops_the_upload(tmp_path: Path) -> None:
+    class S3:
+        def head_object(self, **kwargs: Any) -> None:
+            raise client_error("InternalError")
+
+    with pytest.raises(aws.CallError, match="InternalError"):
+        aws.ensure_uploaded(S3(), "bucket", "eval/a.mp4", tmp_path / "a.mp4")
+
+
+def test_the_codec_check_applies_to_every_option_before_any_paid_call(tmp_path: Path) -> None:
+    clip = BY_ID["unsupported-codec"]
+    (tmp_path / clip.file).write_bytes(b"mov")
+    bedrock = FakeBedrock([answer({"REC-01": "PASS", "REC-02": "PASS"})])
+    ctx = context(tmp_path, clip, bedrock, video_codec="prores")
+    runs = ev.run_options(ctx, ["C2-nova-pro", "C3-nova-lite", "C1-pegasus"], [clip], workers=1)
+    assert all(r[0].refused for r in runs.values())
+    assert bedrock.calls == []
+    assert ctx.spend.total_usd == 0
+
+
+def test_the_pages_already_paid_stay_in_the_cost_of_a_failed_ocr_run(tmp_path: Path) -> None:
+    clip = BY_ID["audio-only-claim"]
+    bedrock = FakeBedrock([])
+    ctx = context(tmp_path, clip, bedrock)
+    textract = ctx.clients["textract"]
+    real = textract.detect_document_text
+    answers = iter([True, False])
+
+    def second_fails(**kwargs: Any) -> dict[str, Any]:
+        if next(answers):
+            reply: dict[str, Any] = real(**kwargs)
+            return reply
+        raise client_error("ThrottlingException")
+
+    textract.detect_document_text = second_fails
+    with_transcript(ctx, clip)
+    run = ev.run_a(ctx, clip)
+    assert run.error is not None
+    assert run.cost_usd == PRICES.textract_usd_per_page == ctx.spend.total_usd

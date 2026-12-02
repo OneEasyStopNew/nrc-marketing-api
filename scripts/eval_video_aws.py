@@ -37,6 +37,10 @@ class CallError(Exception):
     """A failed call: the error code only."""
 
 
+class JobStartedError(CallError):
+    """An asynchronous job failed after the service accepted it, so it may have been billed."""
+
+
 def make_client(service: str, profile: str | None, region: str, timeout: int) -> Any:
     # The evaluation owns retries (none): a throttled call is reported, not repeated and billed.
     config = Config(connect_timeout=10, read_timeout=timeout, retries={"total_max_attempts": 1})
@@ -288,10 +292,22 @@ def rekognition_video(
     segment_job = _call(
         client.start_segment_detection, Video=video, SegmentTypes=["TECHNICAL_CUE", "SHOT"]
     )["JobId"]
-    text_job = _call(client.start_text_detection, Video=video)["JobId"]
-    label_job = _call(
-        client.start_label_detection, Video=video, MinConfidence=MIN_LABEL_CONFIDENCE
-    )["JobId"]
+    # From here a job is running (and billed) on the service side: any failure is a JobStartedError.
+    try:
+        text_job = _call(client.start_text_detection, Video=video)["JobId"]
+        label_job = _call(
+            client.start_label_detection, Video=video, MinConfidence=MIN_LABEL_CONFIDENCE
+        )["JobId"]
+        result = _collect_rekognition(client, segment_job, text_job, label_job, deadline, poll_s)
+    except CallError as error:
+        raise JobStartedError(str(error)) from None
+    result.latency_ms = round((time.monotonic() - started) * MS)
+    return result
+
+
+def _collect_rekognition(
+    client: Any, segment_job: str, text_job: str, label_job: str, deadline: float, poll_s: float
+) -> RekognitionResult:
     result = RekognitionResult()
     for page in _pages(client.get_segment_detection, _SegmentPage, segment_job, deadline, poll_s):
         for seg in page.Segments:
@@ -305,7 +321,6 @@ def rekognition_video(
         ]
     for lpage in _pages(client.get_label_detection, _LabelPage, label_job, deadline, poll_s):
         result.labels += [(item.Timestamp, item.Label.Name) for item in lpage.Labels]
-    result.latency_ms = round((time.monotonic() - started) * MS)
     return result
 
 
@@ -359,6 +374,31 @@ class TranscribeResult:
     latency_ms: int = 0
 
 
+def _wait_for_transcript(
+    transcribe: Any,
+    s3: Any,
+    job_name: str,
+    out_bucket: str,
+    out_key: str,
+    deadline: float,
+    poll_s: float,
+) -> _TranscribeResults:
+    while True:
+        job = _parse(
+            _JobResponse,
+            _call(transcribe.get_transcription_job, TranscriptionJobName=job_name),
+        ).TranscriptionJob
+        if job.TranscriptionJobStatus in _DONE:
+            break
+        if job.TranscriptionJobStatus in _FAILED:
+            raise CallError(f"JobFailed: {(job.FailureReason or '')[:80]}")
+        if time.monotonic() > deadline:
+            raise CallError("JobTimeout")
+        time.sleep(poll_s)
+    body = _call(s3.get_object, Bucket=out_bucket, Key=out_key)["Body"].read()
+    return _parse_json(_TranscribeFile, body).results
+
+
 def transcribe_video(
     transcribe: Any,
     s3: Any,
@@ -382,21 +422,12 @@ def transcribe_video(
         IdentifyMultipleLanguages=True,
         LanguageOptions=LANGUAGE_OPTIONS,
     )
-    deadline = started + timeout_s
-    while True:
-        job = _parse(
-            _JobResponse,
-            _call(transcribe.get_transcription_job, TranscriptionJobName=job_name),
-        ).TranscriptionJob
-        if job.TranscriptionJobStatus in _DONE:
-            break
-        if job.TranscriptionJobStatus in _FAILED:
-            raise CallError(f"JobFailed: {(job.FailureReason or '')[:80]}")
-        if time.monotonic() > deadline:
-            raise CallError("JobTimeout")
-        time.sleep(poll_s)
-    body = _call(s3.get_object, Bucket=out_bucket, Key=out_key)["Body"].read()
-    data = _parse_json(_TranscribeFile, body).results
+    try:
+        data = _wait_for_transcript(
+            transcribe, s3, job_name, out_bucket, out_key, started + timeout_s, poll_s
+        )
+    except CallError as error:
+        raise JobStartedError(str(error)) from None
     codes = {c.language_code.split("-")[0] for c in data.language_codes if c.language_code}
     if data.language_code:
         codes.add(data.language_code.split("-")[0])
@@ -411,7 +442,7 @@ def transcribe_video(
         try:
             start, end = round(float(item.start_time) * MS), round(float(item.end_time) * MS)
         except ValueError:
-            raise CallError("BadResponse") from None
+            raise JobStartedError("BadResponse") from None
         text = item.alternatives[0].content if item.alternatives else ""
         result.words.append(HeardWord(text, start, end))
     return result
@@ -421,11 +452,14 @@ def transcribe_video(
 
 
 def ensure_uploaded(s3: Any, bucket: str, key: str, path: Any) -> None:
-    """Upload a clip unless the object already exists (clips are immutable per run)."""
+    """Upload a clip unless the object already exists (clips are immutable per run). Without
+    s3:ListBucket a missing key answers 403, not 404, so a 403 also goes on to the upload, which
+    reports its own error if the role may not write."""
     try:
         s3.head_object(Bucket=bucket, Key=key)
         return
     except ClientError as error:
-        if str(error.response.get("Error", {}).get("Code")) not in {"404", "NoSuchKey", "NotFound"}:
-            raise CallError(str(error.response.get("Error", {}).get("Code", "Unknown"))) from None
+        code = str(error.response.get("Error", {}).get("Code"))
+        if code not in {"404", "403", "NoSuchKey", "NotFound", "Forbidden"}:
+            raise CallError(code) from None
     _call(s3.upload_file, Filename=str(path), Bucket=bucket, Key=key)
