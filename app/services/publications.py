@@ -62,7 +62,7 @@ from app.schemas.publications import (
 )
 from app.schemas.social_access import DispatchAuthorization
 from app.services import account_access, creatives, dispatch_gate, idempotency, jobs, scheduling
-from app.services.approval_placement import DispatchPlacement
+from app.services.approval_placement import DispatchPlacement, placement_refusal
 from app.services.paging import newest_first_page
 from app.services.publication_approval import ApprovalGuard
 from app.services.publication_checks import (
@@ -222,7 +222,7 @@ async def check_approval(
     Raises:
         PublicationBlockedError: APPROVAL_NOT_FOUND, APPROVAL_NOT_FRESH (with the guard's
             stale_reasons), APPROVAL_PLACEMENT_MISSING / APPROVAL_PLACEMENT_MISMATCH (with the
-            guard's fields) or APPROVAL_MISMATCH.
+            guard's fields, or when the cleared placement is not this one) or APPROVAL_MISMATCH.
     """
     try:
         clearance = await guard(
@@ -249,6 +249,21 @@ async def check_approval(
     )
     if cleared != wanted:
         raise blocked(BlockReason.APPROVAL_MISMATCH)
+    # NRC-12 refuses a dispatch elsewhere itself; comparing the placement it cleared keeps that
+    # true here even if a guard stopped checking (defence in depth, same rules).
+    refusal = placement_refusal(clearance.placement, placement)
+    if refusal is not None:
+        details: dict[str, object] = {
+            "approval_id": str(clearance.approval_id),
+            "fields": [field.value for field in refusal.fields],
+        }
+        if refusal.missing_from is not None:
+            raise blocked(
+                BlockReason.APPROVAL_PLACEMENT_MISSING,
+                **details,
+                missing_from=refusal.missing_from.value,
+            )
+        raise blocked(BlockReason.APPROVAL_PLACEMENT_MISMATCH, **details)
 
 
 async def _replayed(db: AsyncSession, tenant_id: UUID, key: str, fingerprint: str) -> UUID | None:

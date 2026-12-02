@@ -16,7 +16,9 @@ from app.api.routes.publications import get_approval_guard
 from app.core.config import Settings, get_settings
 from app.core.errors import ApprovalNotFreshError
 from app.models import Job, OutboxEvent, PolicyBundle
+from app.models.enums import Channel
 from app.models.publications import PUBLICATION_JOB_KIND
+from app.services.approval_placement import DispatchPlacement
 from app.services.publications import PUBLICATION_EVENT
 from tests.conftest import AuthHeaders, Sessions, World, bind_test_tenant
 from tests.publication_world import (
@@ -347,6 +349,25 @@ async def test_an_approval_of_something_else_is_refused(scene: Scene, field: str
     assert response.status_code == 409
     reason = "APPROVAL_NOT_FOUND" if field == "approval_id" else "APPROVAL_MISMATCH"
     assert response.json()["details"]["reason"] == reason
+
+
+async def test_a_clearance_for_another_page_is_refused_even_if_the_guard_passed_it(
+    scene: Scene,
+) -> None:
+    # check_approval compares the placement the guard cleared, not only what it was asked.
+    assert scene.social is not None
+    creative = await scene.creative()
+    approval = await scene.approve(creative)
+    scene.guard.cleared_placement = DispatchPlacement(Channel.FACEBOOK, scene.social.a_fb2)
+
+    response = await scene.post(scene.body(creative, approval))
+
+    assert response.status_code == 409, response.text
+    details = response.json()["details"]
+    assert details["reason"] == "APPROVAL_PLACEMENT_MISMATCH"
+    assert details["fields"] == ["channel_account_id"]
+    assert scene.guard.placements == [DispatchPlacement(Channel.FACEBOOK, scene.account)]
+    assert await _events(scene.connection, scene.world) == []
 
 
 async def test_checks_at_scheduling_refuse_unpublishable_content(scene: Scene) -> None:

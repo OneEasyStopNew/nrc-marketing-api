@@ -31,7 +31,8 @@ APPROVAL_GUARD_WIRED: Final = True
 
 
 class ApprovalClearance(Protocol):
-    """What the guard says may be published: exactly the approved version and media."""
+    """What the guard says may be published: exactly the approved version, media and placement
+    (NRC-14 compares all of them with the publication)."""
 
     @property
     def approval_id(self) -> UUID: ...
@@ -47,6 +48,9 @@ class ApprovalClearance(Protocol):
 
     @property
     def asset_ids(self) -> Sequence[UUID]: ...
+
+    @property
+    def placement(self) -> DispatchPlacement: ...
 
 
 class ApprovalGuard(Protocol):

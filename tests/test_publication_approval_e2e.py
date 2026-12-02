@@ -148,22 +148,46 @@ async def test_an_approved_image_is_published_to_the_approved_page_through_the_r
     assert await _invalidations(scene) == set()
 
 
-async def test_an_approval_for_one_page_cannot_publish_to_another(scene: Scene) -> None:
+async def test_of_two_pages_the_publisher_may_use_only_the_reviewed_one_is_eligible(
+    scene: Scene,
+) -> None:
     assert scene.social is not None
-    approved = await _approved_image(scene, scene.account)
+    page_a, page_b = scene.account, scene.social.a_fb2
+    # NRC-31 lets publisher-a publish images to both Pages of the brand.
+    for page in (page_a, page_b):
+        check = await scene.client.post(
+            "/v1/marketing/publish-checks",
+            headers=scene.headers(),
+            json={
+                "account_id": str(page),
+                "content_type": "image",
+                "study_id": str(scene.world.a.study_id),
+            },
+        )
+        assert check.status_code == 200, check.text
+        assert check.json()["allowed"] is True, check.json()
+    approved = await _approved_image(scene, page_a)
 
-    response = await scene.post(_publication(scene, approved, scene.social.a_fb2))
+    to_b = await scene.post(_publication(scene, approved, page_b))
 
-    assert response.status_code == 409, response.text
-    assert response.json()["code"] == "PUBLICATION_NOT_ALLOWED"
-    details = response.json()["details"]
+    assert to_b.status_code == 409, to_b.text
+    assert to_b.json()["code"] == "PUBLICATION_NOT_ALLOWED"
+    details = to_b.json()["details"]
     assert details["reason"] == "APPROVAL_PLACEMENT_MISMATCH"
     assert details["fields"] == ["channel_account_id"]
     assert details["approval_id"] == str(approved["approval_id"])
     async with scene.sessions() as db:
         await bind_tenant(db, scene.tenant)
         assert list(await db.scalars(select(Publication.id))) == []
-    assert scene.meta.calls == []
+
+    to_a = await scene.post(_publication(scene, approved, page_a))
+    assert to_a.status_code == 202, to_a.text
+    await scene.run(publishing=_real_guard(scene))
+
+    body = await _read(scene, to_a.json()["publication_id"])
+    assert (body["state"], body["channel_account_id"]) == ("PUBLISHED", str(page_a))
+    assert scene.meta.calls == ["publish_photo", "post_status"]
+    assert scene.guard.calls == []
 
 
 async def test_a_dispatch_redirected_to_another_page_is_blocked_by_the_worker(

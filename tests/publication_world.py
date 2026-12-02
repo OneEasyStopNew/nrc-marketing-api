@@ -9,7 +9,7 @@ test key.
 
 import base64
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -31,7 +31,13 @@ from app.models import (
     Publication,
     PublicationAttempt,
 )
-from app.models.enums import ApprovalDecision, IdentifiablePerson, UploadPurpose, UploadState
+from app.models.enums import (
+    ApprovalDecision,
+    Channel,
+    IdentifiablePerson,
+    UploadPurpose,
+    UploadState,
+)
 from app.schemas.assets import AssetOrigin
 from app.services.approval_placement import DispatchPlacement
 from app.services.providers.meta_publisher import (
@@ -62,6 +68,7 @@ class Clearance:
     creative_version: int
     manifest_sha256: str
     asset_ids: tuple[UUID, ...]
+    placement: DispatchPlacement
 
 
 @dataclass
@@ -73,13 +80,18 @@ class FakeGuard:
     calls: list[UUID] = field(default_factory=list)
     placements: list[DispatchPlacement] = field(default_factory=list)
     refusal: AppError | None = None
+    # The placement it reports as approved; None: the one it was asked about (as NRC-12's guard
+    # does when it clears).
+    cleared_placement: DispatchPlacement | None = None
 
     def allow(
         self, approval_id: UUID, creative_id: UUID, version: int, asset_id: UUID | None
     ) -> None:
         asset_ids = () if asset_id is None else (asset_id,)
+        # The placement is filled in per call (see cleared_placement).
+        unplaced = DispatchPlacement(Channel.FACEBOOK, None)
         self.approvals[approval_id] = Clearance(
-            approval_id, creative_id, version, MANIFEST, asset_ids
+            approval_id, creative_id, version, MANIFEST, asset_ids, unplaced
         )
 
     async def __call__(
@@ -100,7 +112,7 @@ class FakeGuard:
         clearance = self.approvals.get(approval_id)
         if clearance is None:
             raise NotFoundError("Approval not found.")
-        return clearance
+        return replace(clearance, placement=self.cleared_placement or placement)
 
 
 @dataclass
