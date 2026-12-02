@@ -18,7 +18,7 @@ import math
 import statistics
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, is_dataclass
 from decimal import Decimal
 from typing import Any, Final
 
@@ -408,11 +408,37 @@ def to_json(obj: Any) -> str:
             return str(value)
         if isinstance(value, set):
             return sorted(str(v) for v in value)
+        if is_dataclass(value) and not isinstance(value, type):
+            return asdict(value)
         raise TypeError(type(value).__name__)
 
-    return json.dumps(
-        asdict(obj) if hasattr(obj, "__dataclass_fields__") else obj, default=default, indent=1
-    )
+    return json.dumps(obj, default=default, indent=1)
+
+
+def render_clips(labels: LabelFile, runs: Sequence[OptionRun]) -> str:
+    """One row per clip for one option: what was labelled, what it failed and where, what it could
+    not assess, the gaps it reported and why a call failed."""
+    by_id = {clip.id: clip for clip in labels.clips}
+    rows = [
+        "| Clip | Labelled | FAIL found (intervals, ms) | Unable | Gaps | Notes |",
+        "|---|---|---|---|---|---|",
+    ]
+    for run in runs:
+        clip = by_id[run.clip_id]
+        labelled = ", ".join(f"{v.rule_id} {v.start_ms}-{v.end_ms}" for v in clip.violations)
+        fails = ", ".join(
+            f"{rule} {found.spans or 'no time'}"
+            for rule, found in sorted(run.rules.items())
+            if found.result == FAIL
+        )
+        unable = ", ".join(sorted(r for r, f in run.rules.items() if f.result == UNABLE))
+        gaps = ", ".join(sorted(g.value for g in run.gaps))
+        notes = "; ".join([run.error or "", *run.notes]).strip("; ")[:160]
+        rows.append(
+            f"| {clip.id} | {labelled or '-'} | {fails or '-'} | {unable or '-'} | {gaps or '-'} "
+            f"| {notes or '-'} |"
+        )
+    return "\n".join(rows)
 
 
 def audio_label(clip: ClipLabel) -> str:

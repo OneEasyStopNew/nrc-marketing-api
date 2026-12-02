@@ -227,3 +227,23 @@ def test_a_clip_without_frames_selects_nothing() -> None:
 def test_showinfo_times_are_read_in_ms_in_output_order() -> None:
     log = "n:0 pts:0 pts_time:0 x\nn:1 pts:12 pts_time:1.2 x\nn:2 pts_time:3.75 y"
     assert prepare.times_from_showinfo(log) == [0, 1200, 3750]
+
+
+def test_a_quote_is_checked_against_the_text_the_judge_was_shown_when_given() -> None:
+    finding = {"excerpt": "text only the ocr saw", "start_ms": 1, "end_ms": 2}
+    raw = answer([result("REC-01", "FAIL", [finding]), result("REC-02", "PASS")])
+    found, _ = judge.verify(raw, None, RULES, clip(), CONTEXT, "x TEXT only the OCR saw y")
+    assert found["REC-01"].result == FAIL
+    with pytest.raises(judge.InvalidVideoAnswerError, match=JudgeFailure.BAD_SPAN.value):
+        judge.verify(raw, None, RULES, clip(), CONTEXT, "something else")
+
+
+def test_a_failed_batch_keeps_the_others_answers_but_no_pass() -> None:
+    good = _run({"REC-01": Found(PASS), "REC-02": Found(FAIL, [(5, 6)])})
+    failed = _run({}, error="ValidationException")
+    third = _run({"REC-01": Found(PASS), "REC-02": Found(PASS)})
+    merged = judge.merge(good, failed, third)
+    assert merged.rules["REC-01"].result == UNABLE
+    assert merged.rules["REC-02"] == Found(FAIL, [(5, 6)])
+    assert merged.error is None
+    assert any("failed: no rule can pass" in note for note in merged.notes)

@@ -107,7 +107,7 @@ def prepared(folder: Path, clip: ClipLabel, **changes: Any) -> ev.Prep:
     target = folder / clip.id
     (target / "pool").mkdir(parents=True)
     (target / "index.json").write_text(index.model_dump_json(), encoding="utf-8")
-    for number in range(1, len(FRAMES) + 1):
+    for number in range(1, len(index.frame_ms) + 1):
         (target / "pool" / f"{number:05d}.jpg").write_bytes(b"jpeg")
     return ev.Prep(folder)
 
@@ -466,3 +466,78 @@ def test_the_report_has_a_row_per_option_and_the_spend() -> None:
     report = ev.render_report(LABELS, PRICES, {"A-baseline": [run]}, {}, spend)
     assert "| A-baseline | 1 |" in report
     assert "$0.0000 of a $5 cap" in report
+
+
+# ---- batches of frames, failed judges, quotes and the oracle transcript -----------------------
+
+
+def test_frames_go_to_the_vision_judge_three_at_a_time(tmp_path: Path) -> None:
+    clip = BY_ID["audio-only-claim"]
+    frames = list(range(0, 800, 100))
+    bedrock = FakeBedrock([answer({"REC-01": "PASS", "REC-02": "PASS"})])
+    ctx = context(tmp_path, clip, bedrock, frame_ms=frames, selection_a_ms=frames[:7])
+    with_transcript(ctx, clip)
+    run = ev.run_a(ctx, clip)
+    assert run.error is None
+    # One text call, then 7 frames as batches of 3, 3 and 1: never more than the model allows.
+    images = [
+        sum("image" in block for block in call["messages"][0]["content"]) for call in bedrock.calls
+    ]
+    assert images == [0, 3, 3, 1]
+    assert max(images) <= ev.MAX_IMAGES_PER_REQUEST
+
+
+def test_a_failed_vision_call_means_no_rule_can_pass(tmp_path: Path) -> None:
+    clip = BY_ID["audio-only-claim"]
+
+    class Flaky(FakeBedrock):
+        def converse(self, **kwargs: Any) -> dict[str, Any]:
+            if any("image" in block for block in kwargs["messages"][0]["content"]):
+                self.calls.append(kwargs)
+                raise client_error("ValidationException")
+            return super().converse(**kwargs)
+
+    bedrock = Flaky([answer({"REC-01": "PASS", "REC-02": "PASS"})])
+    ctx = context(tmp_path, clip, bedrock)
+    with_transcript(ctx, clip)
+    run = ev.run_a(ctx, clip)
+    assert run.error is None
+    assert {f.result for f in run.rules.values()} == {UNABLE}
+    assert any("vision1: ValidationException" in note for note in run.notes)
+
+
+def test_a_quote_from_the_ocr_text_is_accepted_by_the_text_judge(tmp_path: Path) -> None:
+    clip = BY_ID["audio-only-claim"]
+    # "Join today" is only in the OCR output (the fake Textract), not in the labelled copy.
+    finding = {"excerpt": "Join today", "start_ms": 0, "end_ms": 100, "where": "overlay"}
+    bedrock = FakeBedrock(
+        [
+            answer({"REC-01": "FAIL", "REC-02": "PASS"}, {"REC-01": [finding]}),
+            answer({"REC-01": "PASS", "REC-02": "PASS"}),
+        ]
+    )
+    ctx = context(tmp_path, clip, bedrock)
+    with_transcript(ctx, clip)
+    run = ev.run_a(ctx, clip)
+    assert not run.invalid
+    assert run.rules["REC-01"] == Found(FAIL, [(0, 100)])
+
+
+def test_the_oracle_transcript_is_the_labelled_script_with_its_times(tmp_path: Path) -> None:
+    clip = BY_ID["english-then-spanish"]
+    ctx = context(tmp_path, clip, FakeBedrock([]))
+    heard = ev.get_transcript(ctx, clip, ev.ORACLE_TRANSCRIPT)
+    assert heard.error is None
+    assert heard.languages == {"en", "es"}
+    assert heard.words[0].text == clip.phrases[0].words[0].text
+    assert heard.cost_usd == 0
+
+
+def test_a_run_with_the_oracle_transcript_does_not_need_a_transcript_client(tmp_path: Path) -> None:
+    clip = BY_ID["audio-only-claim"]
+    bedrock = FakeBedrock([answer({"REC-01": "PASS", "REC-02": "PASS"})])
+    ctx = context(tmp_path, clip, bedrock)
+    ctx.transcript_engine = ev.ORACLE_TRANSCRIPT
+    run = ev.run_a(ctx, clip)
+    assert {f.result for f in run.rules.values()} == {PASS}
+    assert "SPOKEN" in bedrock.calls[0]["messages"][0]["content"][0]["text"]

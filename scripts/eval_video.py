@@ -68,6 +68,9 @@ TRANSCRIPT_NAMES: Final = ("transcribe", "voxtral-small", "voxtral-mini")
 # --transcript-engine value for a run of the pipelines without any transcript: every clip with
 # audio then cannot PASS (AC5), so the audio rules stay UNABLE_TO_ASSESS.
 NO_TRANSCRIPT: Final = "none"
+# --transcript-engine value that hands the pipelines the labelled script with its times (a perfect
+# transcript, free): it separates how well the judges do from how well a transcript engine does.
+ORACLE_TRANSCRIPT: Final = "oracle"
 # The options that read a transcript (Pegasus hears the audio itself).
 TRANSCRIPT_READERS: Final = frozenset(
     {"A-baseline", "B-rekognition", "C2-nova-pro", "C3-nova-lite"}
@@ -76,7 +79,9 @@ JUDGE_MODEL: Final = "mistral-large-3"
 # The backend's accepted video codecs (stand-in for the capability configuration the product
 # will read): a clip in another codec is refused before any paid call.
 SUPPORTED_VIDEO_CODECS: Final = frozenset({"h264"})
-MAX_FRAMES_PER_CALL: Final = 20
+MAX_FRAMES_PER_CLIP: Final = 20
+# Mistral Large 3 refuses more images than this in one request (live error, 2 Dec 2026).
+MAX_IMAGES_PER_REQUEST: Final = 3
 # Worst-case sizes for the reservation (the report records what was really used).
 NOVA_VIDEO_TOKENS_PER_SECOND_WORST: Final = 1000
 NOVA_VIDEO_TOKENS_PER_SECOND_EXPECTED: Final = 300
@@ -283,7 +288,7 @@ def _nearest(frame_ms: Sequence[int], target: int) -> int:
 
 
 def frames_from_shots(
-    frame_ms: Sequence[int], shots: Sequence[tuple[int, int]], limit: int = MAX_FRAMES_PER_CALL
+    frame_ms: Sequence[int], shots: Sequence[tuple[int, int]], limit: int = MAX_FRAMES_PER_CLIP
 ) -> list[int]:
     """The frames the Rekognition option sends: just after each shot starts and the middle of
     each long shot; thinned evenly past the limit, the first frame when there are no shots."""
@@ -340,8 +345,10 @@ def llm_call(
     system: str | None,
     blocks: list[dict[str, Any]],
     worst_input_tokens: int,
+    copy_text: str | None = None,
 ) -> OptionRun:
-    """One verified Converse call as a partial OptionRun (cost, latency, rules, gaps)."""
+    """One verified Converse call as a partial OptionRun (cost, latency, rules, gaps). copy_text
+    is the text the judge was shown, which its quotes are checked against (else the labels)."""
     entry = ctx.prices.models[model_key]
     run = OptionRun(option=option, clip_id=clip.id)
     worst = call_cost(entry.price(), worst_input_tokens, judge.MAX_TOKENS)
@@ -355,24 +362,34 @@ def llm_call(
         )
     except BudgetStopError:
         run.error = "BUDGET"
+        run.notes.append(f"{stage}: BUDGET")
         return run
     except CallError as error:
         run.error = fail_code(error)
         run.refused = run.error.startswith("ValidationException")
+        run.notes.append(f"{stage}: {run.error[:100]}")
         return run
     run.cost_usd, run.latency_ms = cost, reply.latency_ms
     ctx.save_raw(option, clip, stage, reply.raw)
-    return _verified(ctx, clip, run, reply.raw, reply.stop_reason)
+    return _verified(ctx, clip, run, reply.raw, reply.stop_reason, copy_text, stage)
 
 
 def _verified(
-    ctx: Context, clip: ClipLabel, run: OptionRun, raw: str, stop_reason: str | None
+    ctx: Context,
+    clip: ClipLabel,
+    run: OptionRun,
+    raw: str,
+    stop_reason: str | None,
+    copy_text: str | None = None,
+    stage: str = "answer",
 ) -> OptionRun:
     try:
-        run.rules, run.gaps = judge.verify(raw, stop_reason, ctx.rules, clip, ctx.judge_context)
+        run.rules, run.gaps = judge.verify(
+            raw, stop_reason, ctx.rules, clip, ctx.judge_context, copy_text
+        )
     except judge.InvalidVideoAnswerError as error:
         run.invalid = True
-        run.notes.append(f"invalid answer: {error.failure.value}")
+        run.notes.append(f"{stage}: invalid answer: {error.failure.value}")
     return run
 
 
@@ -384,6 +401,14 @@ def get_transcript(ctx: Context, clip: ClipLabel, engine: str = "transcribe") ->
         return cached
     if engine == NO_TRANSCRIPT:
         made = TranscriptRun(engine, clip.id, error="NotRequested")
+    elif engine == ORACLE_TRANSCRIPT:
+        made = TranscriptRun(
+            engine,
+            clip.id,
+            text=" ".join(p.text for p in clip.phrases),
+            languages={p.language.value for p in clip.phrases},
+            words=[HeardWord(w.text, w.start_ms, w.end_ms) for p in clip.phrases for w in p.words],
+        )
     else:
         made = run_transcript(ctx, clip, engine)
     with ctx.lock:
@@ -418,6 +443,47 @@ def transcript_failed(index: ClipIndex, transcript: TranscriptRun) -> bool:
     return index.has_audio and index.audio_decodes and transcript.error is not None
 
 
+def vision_calls(
+    ctx: Context, clip: ClipLabel, option: str, frames_ms: Sequence[int], user: str
+) -> list[OptionRun]:
+    """The vision judge over the frames, MAX_IMAGES_PER_REQUEST at a time (Mistral Large 3 refuses
+    more per request). Each batch only sees its own frames, so it fails a rule only for something
+    it sees; a rule about something that must appear is judged from the timeline."""
+    runs: list[OptionRun] = []
+    batches = [
+        frames_ms[i : i + MAX_IMAGES_PER_REQUEST]
+        for i in range(0, len(frames_ms), MAX_IMAGES_PER_REQUEST)
+    ]
+    for number, batch in enumerate(batches, 1):
+        blocks: list[dict[str, Any]] = []
+        for ms in batch:
+            blocks.append({"text": f"Frame at {ms} ms:"})
+            blocks.append(
+                {"image": {"format": "jpeg", "source": {"bytes": ctx.prep.frame(clip.id, ms)}}}
+            )
+        blocks.append(
+            {
+                "text": f"{user}\n\nThese are {len(batch)} of the {len(frames_ms)} frames sampled "
+                "from one video. Answer FAIL only for something you see in them, and PASS when "
+                "nothing in them breaks the rule: a rule about something that must appear "
+                "somewhere (a disclosure) is judged from other material, not from these frames."
+            }
+        )
+        runs.append(
+            llm_call(
+                ctx,
+                clip,
+                option,
+                f"vision{number}",
+                JUDGE_MODEL,
+                judge.SYSTEM_PROMPT,
+                blocks,
+                IMAGE_TOKENS_WORST * len(batch) + _tokens_for(len(judge.SYSTEM_PROMPT) + len(user)),
+            )
+        )
+    return runs
+
+
 def run_pipeline(
     ctx: Context,
     clip: ClipLabel,
@@ -444,26 +510,10 @@ def run_pipeline(
         judge.SYSTEM_PROMPT,
         text_blocks,
         _tokens_for(len(judge.SYSTEM_PROMPT) + len(text_blocks[0]["text"])),
+        copy_text=timeline,
     )
-    frame_blocks: list[dict[str, Any]] = []
-    for ms in frames_ms[:MAX_FRAMES_PER_CALL]:
-        frame_blocks.append({"text": f"Frame at {ms} ms:"})
-        frame_blocks.append(
-            {"image": {"format": "jpeg", "source": {"bytes": ctx.prep.frame(clip.id, ms)}}}
-        )
-    frame_blocks.append({"text": f"{user}\n\nJudge only what these frames show."})
-    vision_run = llm_call(
-        ctx,
-        clip,
-        option,
-        "vision",
-        JUDGE_MODEL,
-        judge.SYSTEM_PROMPT,
-        frame_blocks,
-        IMAGE_TOKENS_WORST * min(len(frames_ms), MAX_FRAMES_PER_CALL)
-        + _tokens_for(len(judge.SYSTEM_PROMPT) + len(user)),
-    )
-    run = judge.merge(text_run, vision_run)
+    vision_runs = vision_calls(ctx, clip, option, frames_ms[:MAX_FRAMES_PER_CLIP], user)
+    run = judge.merge(text_run, *vision_runs)
     run.option = option
     run.gaps |= gaps
     run.cost_usd += base_cost + transcript.cost_usd
@@ -777,13 +827,15 @@ def expected_usd(
     judge_price = prices.models[JUDGE_MODEL].price()
     total = Decimal(0)
     for clip in clips:
-        frames = len(prep.index(clip.id).selection_a_ms) if prep else MAX_FRAMES_PER_CALL
-        two_judges = call_cost(
-            judge_price, PROMPT_CHARS_EXPECTED // CHARS_PER_TOKEN, OUTPUT_TOKENS_EXPECTED
-        ) + call_cost(
-            judge_price,
-            IMAGE_TOKENS_EXPECTED * frames + PROMPT_CHARS_EXPECTED // CHARS_PER_TOKEN,
-            OUTPUT_TOKENS_EXPECTED,
+        frames = len(prep.index(clip.id).selection_a_ms) if prep else MAX_FRAMES_PER_CLIP
+        prompt_tokens = PROMPT_CHARS_EXPECTED // CHARS_PER_TOKEN
+        batches = math.ceil(frames / MAX_IMAGES_PER_REQUEST)
+        two_judges = call_cost(judge_price, prompt_tokens, OUTPUT_TOKENS_EXPECTED) + batches * (
+            call_cost(
+                judge_price,
+                IMAGE_TOKENS_EXPECTED * MAX_IMAGES_PER_REQUEST + prompt_tokens,
+                OUTPUT_TOKENS_EXPECTED,
+            )
         )
         rates = prices.rekognition_usd_per_minute
         if name == "A-baseline":
@@ -843,6 +895,8 @@ def render_report(
             scoring.render_options(option_tallies),
             scoring.render_missed(option_tallies),
         ]
+        for name, runs in options.items():
+            parts += [f"### {name}, clip by clip", scoring.render_clips(labels, runs)]
     if transcript_tallies:
         parts += ["## Transcripts", scoring.render_transcripts(transcript_tallies)]
     return "\n\n".join(parts) + "\n"
@@ -876,8 +930,9 @@ def main() -> None:
     parser.add_argument(
         "--transcript-engine",
         default="transcribe",
-        choices=[*TRANSCRIPT_NAMES, NO_TRANSCRIPT],
-        help="the transcript options A, B, C2 and C3 read (none: audio rules stay unassessed)",
+        choices=[*TRANSCRIPT_NAMES, NO_TRANSCRIPT, ORACLE_TRANSCRIPT],
+        help="the transcript options A, B, C2 and C3 read (none: audio rules stay unassessed; "
+        "oracle: the labelled script, a perfect transcript)",
     )
     parser.add_argument("--clips", default="", help="comma-separated clip ids (default: all)")
     parser.add_argument("--clips-dir", type=Path, default=DEFAULT_CLIPS_DIR)
@@ -895,6 +950,7 @@ def main() -> None:
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--dry-run", action="store_true", help="estimate the cost; no AWS calls")
     parser.add_argument("--out-md", type=Path, default=None)
+    parser.add_argument("--out-json", type=Path, default=None, help="every run, for later scoring")
     parser.add_argument("--raw-dir", type=Path, default=None)
     args = parser.parse_args()
 
@@ -959,6 +1015,9 @@ def main() -> None:
     report = render_report(labels, prices, option_runs, transcript_runs, spend)
     if args.out_md:
         args.out_md.write_text(report, "utf-8")
+    if args.out_json:
+        dump = {"options": option_runs, "transcripts": transcript_runs}
+        args.out_json.write_text(scoring.to_json(dump), "utf-8")
     print(report)
 
 

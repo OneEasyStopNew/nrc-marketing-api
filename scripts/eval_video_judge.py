@@ -131,10 +131,13 @@ def user_message(context: judging.JudgeContext) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=1)
 
 
-def _copy_of(clip: ClipLabel) -> str:
+def _padded(text: str) -> str:
     # Padded with spaces so a quote must match whole words ("cure" is not in "secure").
-    parts = [o.text for o in clip.overlays] + [p.text for p in clip.phrases]
-    return " " + " ".join(" ".join(tokens(part)) for part in parts) + " "
+    return " " + " ".join(tokens(text)) + " "
+
+
+def _copy_of(clip: ClipLabel) -> str:
+    return _padded(" ".join([o.text for o in clip.overlays] + [p.text for p in clip.phrases]))
 
 
 def _span(finding: VideoFinding, duration_ms: int) -> Span | None:
@@ -150,8 +153,11 @@ def verify(
     rule_ids: Sequence[str],
     clip: ClipLabel,
     context: judging.JudgeContext,
+    copy_text: str | None = None,
 ) -> tuple[dict[str, Found], set[GapKind]]:
-    """The answer by rule id and the gaps the model reported, or InvalidVideoAnswerError."""
+    """The answer by rule id and the gaps the model reported, or InvalidVideoAnswerError. A quote
+    must be in copy_text when given (the text the judge was shown, as production checks against
+    the OCR text and transcript), else in the clip's labelled copy."""
     if stop_reason in _TRUNCATED:
         raise InvalidVideoAnswerError(JudgeFailure.TRUNCATED)
     try:
@@ -161,7 +167,7 @@ def verify(
     ids = [item.rule_id for item in answer.results]
     if len(ids) != len(set(ids)) or set(ids) != set(rule_ids):
         raise InvalidVideoAnswerError(JudgeFailure.WRONG_RULES)
-    copy = _copy_of(clip)
+    copy = _padded(copy_text) if copy_text is not None else _copy_of(clip)
     found: dict[str, Found] = {}
     for item in answer.results:
         if not set(item.evidence_node_keys) <= context.evidence.keys():
@@ -183,19 +189,23 @@ def verify(
     return found, {gap.kind for gap in answer.not_assessed}
 
 
-def merge(first: OptionRun, second: OptionRun) -> OptionRun:
-    """Two judges over one clip: the stricter answer wins per rule (FAIL, then UNABLE, then PASS),
-    findings and gaps are joined, costs and latencies add (the calls run one after the other)."""
+def merge(first: OptionRun, *rest: OptionRun) -> OptionRun:
+    """Several judges over one clip: the stricter answer wins per rule (FAIL, then UNABLE, then
+    PASS), findings and gaps are joined, costs and latencies add (the calls run one after the
+    other). A judge that failed or gave an invalid answer leaves its part of the clip unknown, so
+    no rule can PASS then (a failed check is never a PASS)."""
+    runs = [first, *rest]
     merged = OptionRun(option=first.option, clip_id=first.clip_id)
-    merged.cost_usd = first.cost_usd + second.cost_usd
-    merged.latency_ms = first.latency_ms + second.latency_ms
-    merged.gaps = first.gaps | second.gaps
-    merged.notes = [*first.notes, *second.notes]
-    answered = [r for r in (first, second) if r.error is None and not r.invalid]
+    for run in runs:
+        merged.cost_usd += run.cost_usd
+        merged.latency_ms += run.latency_ms
+        merged.gaps |= run.gaps
+        merged.notes += run.notes
+    answered = [r for r in runs if r.error is None and not r.invalid]
     if not answered:
-        merged.error = first.error or second.error
-        merged.invalid = first.invalid and second.invalid
-        merged.refused = first.refused or second.refused
+        merged.error = next((r.error for r in runs if r.error), None)
+        merged.invalid = all(r.invalid for r in runs)
+        merged.refused = any(r.refused for r in runs)
         return merged
     for run in answered:
         for rule, found in run.rules.items():
@@ -206,4 +216,10 @@ def merge(first: OptionRun, second: OptionRun) -> OptionRun:
             if _ORDER[found.result] > _ORDER[have.result]:
                 have.result = found.result
             have.spans.extend(found.spans)
+    failed = [r for r in runs if r.error is not None or r.invalid]
+    if failed:
+        merged.notes.append(f"{len(failed)} judge call(s) failed: no rule can pass")
+        for found in merged.rules.values():
+            if found.result == PASS:
+                found.result = UNABLE
     return merged

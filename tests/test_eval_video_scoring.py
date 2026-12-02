@@ -234,3 +234,21 @@ def test_the_report_tables_render_a_row_per_option() -> None:
     run = OptionRun("opt-a", brief.id, rules={brief.violations[0].rule_id: Found(PASS)})
     table = scoring.render_options([scoring.tally("opt-a", LABELS, [run])])
     assert "| opt-a | 1 | 1 | 1 |" in table
+
+
+def test_the_clip_table_lists_the_labelled_violation_and_what_was_found() -> None:
+    label = clip("brief-forbidden-overlay")
+    violation = label.violations[0]
+    run = run_for(label, rules={violation.rule_id: Found(FAIL, [(9900, 10000)])})
+    table = scoring.render_clips(LABELS, [run])
+    assert f"{violation.rule_id} {violation.start_ms}-{violation.end_ms}" in table
+    assert f"{violation.rule_id} [(9900, 10000)]" in table
+
+
+def test_runs_serialise_to_json_with_decimals_sets_and_nested_findings() -> None:
+    label = clip("silent-video")
+    run = run_for(label, rules={"REC-01": Found(PASS)}, gaps={GapKind.NO_AUDIO})
+    run.cost_usd = Decimal("0.0123")
+    text = scoring.to_json({"options": {"x": [run]}})
+    assert '"cost_usd": "0.0123"' in text
+    assert "no_audio" in text
