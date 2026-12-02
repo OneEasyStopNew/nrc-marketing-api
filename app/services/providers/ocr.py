@@ -14,6 +14,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Protocol
 
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
 from app.core.config import Settings
 from app.schemas.validations import ImageRegion
 from app.services.providers.base import ProviderOutputError
@@ -99,45 +101,80 @@ class OcrProvider(Protocol):
         ...
 
 
+class _Box(BaseModel):
+    # Textract's boxes can lie a little outside 0..1 for rotated text; the union clamps them.
+    model_config = ConfigDict(extra="ignore", frozen=True)
+    Left: float = Field(ge=-1, le=2, allow_inf_nan=False)
+    Top: float = Field(ge=-1, le=2, allow_inf_nan=False)
+    Width: float = Field(ge=0, le=2, allow_inf_nan=False)
+    Height: float = Field(ge=0, le=2, allow_inf_nan=False)
+
+
+class _Geometry(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
+    BoundingBox: _Box
+
+
+class _Relationship(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
+    Type: str | None = None
+    Ids: list[str] | None = None
+
+
+class _Block(BaseModel):
+    # Only the fields the parser reads; a block the response leaves a field out of, or sets to
+    # null, is checked where it is used (a WORD needs its text and box).
+    model_config = ConfigDict(extra="ignore", frozen=True)
+    Id: str | None = None
+    BlockType: str | None = None
+    Text: str | None = None
+    Confidence: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+    Geometry: _Geometry | None = None
+    Relationships: list[_Relationship] | None = None
+
+
+class _Response(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
+    Blocks: list[_Block]
+
+
 def parse_textract(response: Mapping[str, Any]) -> OcrResult:
     """Lines of words with fraction boxes from a DetectDocumentText response.
 
     Raises:
-        ProviderOutputError: the response has no readable block list (a malformed answer).
+        ProviderOutputError: the response is not the shape Textract documents (no block list, a
+            null where a value is needed, a box or confidence that is not a finite number in
+            range). The job fails at once: another try gives the same answer.
     """
-    blocks = response.get("Blocks")
-    if not isinstance(blocks, list):
-        raise ProviderOutputError("The OCR response has no blocks")
-    by_id = {block["Id"]: block for block in blocks if isinstance(block, dict) and "Id" in block}
+    try:
+        blocks = _Response.model_validate(response).Blocks
+    except ValidationError:
+        # Not chained: pydantic's message echoes the input, which holds the image's text.
+        raise ProviderOutputError("The OCR response is not in the expected shape") from None
+    by_id = {block.Id: block for block in blocks if block.Id is not None}
     lines: list[tuple[OcrWord, ...]] = []
     for block in blocks:
-        if not isinstance(block, dict) or block.get("BlockType") != "LINE":
+        if block.BlockType != "LINE":
             continue
-        words = []
-        for relation in block.get("Relationships", []):
-            if relation.get("Type") != "CHILD":
+        words: list[OcrWord] = []
+        for relation in block.Relationships or []:
+            if relation.Type != "CHILD":
                 continue
-            for child_id in relation.get("Ids", []):
+            for child_id in relation.Ids or []:
                 child = by_id.get(child_id)
-                if child is not None and child.get("BlockType") == "WORD":
+                if child is not None and child.BlockType == "WORD":
                     words.append(_word(child))
         if words:
             lines.append(tuple(words))
     return OcrResult(lines=tuple(lines), engine_version=TEXTRACT_ENGINE_VERSION)
 
 
-def _word(block: Mapping[str, Any]) -> OcrWord:
-    try:
-        raw = block["Geometry"]["BoundingBox"]
-        left, top = float(raw["Left"]), float(raw["Top"])
-        box = (left, top, left + float(raw["Width"]), top + float(raw["Height"]))
-        text = str(block["Text"])
-    except KeyError, TypeError, ValueError:
-        raise ProviderOutputError("The OCR response has a word without a box") from None
-    confidence = block.get("Confidence")
-    return OcrWord(
-        text=text, box=box, confidence=float(confidence) if confidence is not None else None
-    )
+def _word(block: _Block) -> OcrWord:
+    if block.Text is None or block.Geometry is None:
+        raise ProviderOutputError("The OCR response has a word without a box")
+    raw = block.Geometry.BoundingBox
+    box = (raw.Left, raw.Top, raw.Left + raw.Width, raw.Top + raw.Height)
+    return OcrWord(text=block.Text, box=box, confidence=block.Confidence)
 
 
 class SimulatedOcr:
@@ -152,6 +189,16 @@ class SimulatedOcr:
             OcrWord(text=part, box=(0.05, 0.05, 0.95, 0.1)) for part in SIMULATED_TEXT.split()
         )
         return OcrResult(lines=(words,), engine_version=self.engine_version, is_simulated=True)
+
+
+def engine_version_for(settings: Settings) -> str | None:
+    """The engine version an image job pins for IMAGE_VALIDATION_MODE: a simulator run is never
+    recorded (or reused) as a Textract run."""
+    if settings.image_validation_mode == "live":
+        return TEXTRACT_ENGINE_VERSION
+    if settings.image_validation_mode == "simulator":
+        return SIMULATED_ENGINE_VERSION
+    return None
 
 
 def ocr_from_settings(settings: Settings) -> OcrProvider | None:

@@ -227,6 +227,10 @@ class Settings(RetrievalSettings):
     # Image validations queued or running at once per tenant (separate from the text limit: each
     # one costs an OCR page and two model calls).
     image_validation_max_active_jobs_per_tenant: int = Field(default=5, ge=1, le=50)
+    # Image validations a tenant may queue in 24 hours (reused results don't count): each pays for
+    # an OCR page and up to two model calls, and the active-jobs cap only bounds concurrency.
+    # The default is a placeholder until the product owner sets the real figure.
+    image_validation_max_jobs_per_tenant_per_day: int = Field(default=200, ge=1, le=100000)
     # Connect and read timeout per judge call (one attempt: BEDROCK_MAX_RETRIES doesn't apply,
     # the job retries), and the cap on the answer's tokens.
     validation_model_timeout_seconds: float = Field(default=30, gt=0, le=120)

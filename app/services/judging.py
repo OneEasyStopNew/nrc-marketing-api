@@ -42,9 +42,8 @@ from app.services.providers.text_judge import (
 # part of the reuse key, so an old result is never reused under new instructions). v2 (2 Dec):
 # a scene brief with nothing relevant passes instead of being "not marketing copy" (F76).
 PROMPT_TEMPLATE_VERSION: Final = "judge-prompt-v2"
-# The vision judge's prompt (NRC-8). The prompt itself is added with the worker pipeline (step 3);
-# the version exists now because it is part of an image validation's reuse key. Change it whenever
-# that prompt or its answer layout changes.
+# The vision judge's prompt (app.services.image_judging.IMAGE_SYSTEM_PROMPT), recorded on each
+# image run and part of its reuse key. Change it whenever that prompt or its answer layout changes.
 IMAGE_PROMPT_TEMPLATE_VERSION: Final = "image-judge-prompt-v1"
 # Bounds on what one prompt carries: the rules' own evidence first, then search matches.
 MAX_EVIDENCE_ITEMS: Final = 40

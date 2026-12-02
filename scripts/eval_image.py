@@ -29,6 +29,7 @@ only; nothing is printed that could be a credential.
 import argparse
 import json
 import math
+import os
 import re
 import threading
 import time
@@ -175,11 +176,17 @@ class InvalidImageAnswerError(Exception):
 
 @dataclass
 class Spend:
-    """The total spent in USD, shared by every thread and kept in a file across runs."""
+    """The total spent in USD, shared by every thread and kept in a file across runs.
+
+    A call reserves its worst case before it is made, under the lock, and swaps the reservation
+    for its actual cost afterwards: without that, every thread passes the check at once and the
+    budget is overshot.
+    """
 
     budget_usd: Decimal
     path: Path | None = None
     total_usd: Decimal = Decimal(0)
+    reserved_usd: Decimal = Decimal(0)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def __post_init__(self) -> None:
@@ -187,15 +194,33 @@ class Spend:
             self.total_usd = _Ledger.model_validate_json(self.path.read_text("utf-8")).total_usd
 
     def reserve(self, worst_case: Decimal) -> bool:
-        """True when a call that could cost up to worst_case still fits the budget."""
+        """True, and the amount held, when a call that could cost up to worst_case still fits the
+        budget with what is spent and held by calls in flight. Settle it with add or release."""
         with self._lock:
-            return self.total_usd + worst_case <= self.budget_usd
+            if self.total_usd + self.reserved_usd + worst_case > self.budget_usd:
+                return False
+            self.reserved_usd += worst_case
+            return True
 
-    def add(self, cost: Decimal) -> None:
+    def release(self, reserved: Decimal) -> None:
+        """Give back a reservation whose call cost nothing (it failed before being billed)."""
         with self._lock:
+            self.reserved_usd -= reserved
+
+    def add(self, cost: Decimal, reserved: Decimal = Decimal(0)) -> None:
+        """Record what a call cost, and drop the reservation it was made under."""
+        with self._lock:
+            self.reserved_usd -= reserved
             self.total_usd += cost
             if self.path is not None:
-                self.path.write_text(json.dumps({"total_usd": str(self.total_usd)}), "utf-8")
+                self._save(self.path)
+
+    def _save(self, path: Path) -> None:
+        # Written beside the ledger and moved over it: a crash mid-write leaves the old file whole,
+        # never one that won't parse (which invites deleting it and resetting the total).
+        scratch = path.with_name(f"{path.name}.tmp")
+        scratch.write_text(json.dumps({"total_usd": str(self.total_usd)}), "utf-8")
+        os.replace(scratch, path)
 
 
 # ---- geometry and text matching -------------------------------------------------------------
@@ -633,12 +658,14 @@ def run_model(
         image = (image_dir / label.file).read_bytes()
         result = ImageResult(image_id=label.id)
         results.append(result)
-        if not spend.reserve(worst_case_call(price, prompt_chars, JUDGE_MAX_TOKENS)):
+        worst_case = worst_case_call(price, prompt_chars, JUDGE_MAX_TOKENS)
+        if not spend.reserve(worst_case):
             result.error = "BUDGET"
             break
         try:
             reply = converse(client, model_id, IMAGE_SYSTEM_PROMPT, user, image, JUDGE_MAX_TOKENS)
         except CallError as error:
+            spend.release(worst_case)
             result.error = str(error)
             if on_result:
                 on_result(model_id, result)
@@ -651,13 +678,14 @@ def run_model(
         result.latency_ms = reply.latency_ms
         result.input_tokens, result.output_tokens = reply.input_tokens, reply.output_tokens
         result.cost_usd = call_cost(price, reply.input_tokens, reply.output_tokens)
-        spend.add(result.cost_usd)
+        spend.add(result.cost_usd, reserved=worst_case)
         result.raw = reply.raw
         score_judge_answer(result, reply.raw, reply.stop_reason, label, context)
-        if transcribe and spend.reserve(
-            worst_case_call(price, len(TRANSCRIBE_PROMPT), TRANSCRIBE_MAX_TOKENS)
-        ):
-            _transcribe(client, model_id, price, label, image, spend, result)
+        transcribe_worst_case = worst_case_call(
+            price, len(TRANSCRIBE_PROMPT), TRANSCRIBE_MAX_TOKENS
+        )
+        if transcribe and spend.reserve(transcribe_worst_case):
+            _transcribe(client, model_id, price, label, image, spend, result, transcribe_worst_case)
         if on_result:
             on_result(model_id, result)
     return results
@@ -671,16 +699,18 @@ def _transcribe(
     image: bytes,
     spend: Spend,
     result: ImageResult,
+    reserved: Decimal,
 ) -> None:
     try:
         reply = converse(client, model_id, None, TRANSCRIBE_PROMPT, image, TRANSCRIBE_MAX_TOKENS)
     except CallError as error:
+        spend.release(reserved)
         result.t_error = str(error)
         return
     result.t_latency_ms = reply.latency_ms
     result.t_input_tokens, result.t_output_tokens = reply.input_tokens, reply.output_tokens
     result.t_cost_usd = call_cost(price, reply.input_tokens, reply.output_tokens)
-    spend.add(result.t_cost_usd)
+    spend.add(result.t_cost_usd, reserved=reserved)
     result.t_raw = reply.raw
     transcript = parse_transcript(reply.raw)
     if transcript is not None and reply.stop_reason not in _TRUNCATED:
@@ -695,19 +725,24 @@ def run_textract(
     out: dict[str, dict[str, Any]] = {}
     for label in labels:
         image = (image_dir / label.file).read_bytes()
+        if not spend.reserve(per_page):
+            out[label.id] = {"error": "BUDGET"}
+            break
         started = time.monotonic()
         try:
             response = client.detect_document_text(Document={"Bytes": image})
         except ClientError as error:
+            spend.release(per_page)
             code = str(error.response.get("Error", {}).get("Code", "Unknown"))
             out[label.id] = {"error": code}
             if code in {"AccessDeniedException", "UnrecognizedClientException"}:
                 break  # the login lacks access; every image would fail the same way
             continue
         except BotoCoreError as error:
+            spend.release(per_page)
             out[label.id] = {"error": type(error).__name__}
             continue
-        spend.add(per_page)
+        spend.add(per_page, reserved=per_page)
         ocr = parse_textract(response)
         out[label.id] = {
             "latency_ms": round((time.monotonic() - started) * 1000),

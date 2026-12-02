@@ -16,6 +16,7 @@ from app.core.config import get_settings
 from app.models import Asset, Job, OutboxEvent
 from app.models.enums import ExecutionState
 from app.services import validations
+from app.services.providers.ocr import SIMULATED_ENGINE_VERSION
 from app.services.providers.text_judge import SIMULATED_IMAGE_JUDGE_MODEL_ID
 from tests.conftest import (
     AuthHeaders,
@@ -224,7 +225,7 @@ async def test_an_upload_of_the_creatives_study_is_queued_with_its_exact_version
     assert str(job.asset_id) == asset
     assert job.asset_checksum_sha256 == CHECKSUM
     assert job.asset_s3_version_id == "v1"
-    assert job.ocr_engine_version == validations.OCR_ENGINE_VERSION
+    assert job.ocr_engine_version == SIMULATED_ENGINE_VERSION
     assert job.reuse_key is not None
     async with as_tenant_owner(connection, world.a.tenant_id):
         events = await connection.scalar(
@@ -387,7 +388,7 @@ async def _store_finished_run(
         )
 
 
-async def test_a_finished_pass_is_reused_without_a_new_job_and_keeps_its_asset(
+async def test_a_finished_pass_is_reused_without_a_new_job_and_names_the_asset_asked_about(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
     creative = await _creative(client, auth, world.a)
@@ -408,8 +409,18 @@ async def test_a_finished_pass_is_reused_without_a_new_job_and_keeps_its_asset(
         f"{API}/validations/{reused['validation_run_id']}",
         headers=auth("creator-a", world.a.tenant_id),
     )
-    assert read.json()["asset_id"] == asset
+    # The same bytes in another asset row: the result names the asset the caller asked about, and
+    # the copy records the run it came from.
+    assert read.json()["asset_id"] == again_asset
     assert read.json()["outcome"] == "PASS"
+    async with as_tenant_owner(connection, world.a.tenant_id):
+        copy = await connection.execute(
+            text("SELECT source_run_id, asset_id FROM validation_runs WHERE id = :id"),
+            {"id": reused["validation_run_id"]},
+        )
+    source_run_id, copied_asset = copy.one()
+    assert str(source_run_id) == first["validation_run_id"]
+    assert str(copied_asset) == again_asset
 
 
 async def test_a_finished_pass_is_not_reused_for_an_edited_image(
@@ -516,3 +527,55 @@ async def test_a_full_text_limit_does_not_block_images(
         response = await _post(client, auth, world.a, creative, asset)
 
     assert response.status_code == 202, response.text
+
+
+@pytest.fixture
+async def daily_limit_of_two() -> AsyncIterator[None]:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("IMAGE_VALIDATION_MAX_JOBS_PER_TENANT_PER_DAY", "2")
+        get_settings.cache_clear()
+        yield
+    get_settings.cache_clear()
+
+
+@pytest.mark.usefixtures("daily_limit_of_two")
+async def test_a_tenant_has_a_daily_quota_of_image_validations_exactly_at_it_and_one_over(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
+) -> None:
+    creative = await _creative(client, auth, world.a)
+    checksums = ["11" * 32, "22" * 32, "33" * 32]
+    assets = [await seed_uploaded_asset(connection, world.a, checksum=c) for c in checksums]
+
+    responses = [await _post(client, auth, world.a, creative, asset) for asset in assets]
+    async with as_tenant_owner(connection, world.a.tenant_id):
+        # A job that finished (or failed) still counts: it may already have paid.
+        await connection.execute(
+            text("UPDATE jobs SET state = 'SUCCEEDED' WHERE kind = 'image_validation'")
+        )
+    after_finish = await _post(client, auth, world.a, creative, assets[2])
+
+    assert [r.status_code for r in responses] == [202, 202, 429]
+    assert responses[2].json()["code"] == "VALIDATION_LIMIT_REACHED"
+    assert after_finish.status_code == 429
+    assert len(await _image_jobs(connection, world.a)) == 2
+
+
+@pytest.mark.usefixtures("daily_limit_of_two")
+async def test_the_daily_quota_is_per_tenant_and_a_reused_result_does_not_use_it(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
+) -> None:
+    creative = await _creative(client, auth, world.a)
+    first = await seed_uploaded_asset(connection, world.a, checksum="11" * 32)
+    second = await seed_uploaded_asset(connection, world.a, checksum="22" * 32)
+    await _post(client, auth, world.a, creative, first)
+    [job] = await _image_jobs(connection, world.a)
+    await _store_finished_run(connection, world, job, "PASS")
+    copy = await seed_uploaded_asset(connection, world.a, checksum="11" * 32)
+
+    # The same bytes again is answered from the stored run: no job, nothing counted.
+    reused = await _post(client, auth, world.a, creative, copy)
+    queued = await _post(client, auth, world.a, creative, second)
+
+    assert reused.json()["state"] == "SUCCEEDED"
+    assert queued.status_code == 202
+    assert len(await _image_jobs(connection, world.a)) == 2

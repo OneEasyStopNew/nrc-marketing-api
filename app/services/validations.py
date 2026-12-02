@@ -16,7 +16,8 @@ versions) is copied instead of checked again.
 
 Runs are insert-only: a run is written once, finished. Image validation (NRC-8) is admitted here:
 POST pins the exact asset version and queues a job of its own kind with its own per-tenant limit
-(IMAGE_VALIDATION_MODE off answers 501); the worker pipeline that runs it is NRC-8 step 3.
+(IMAGE_VALIDATION_MODE off answers 501); the worker pipeline that runs it is
+app.services.image_validation_jobs.
 """
 
 import hashlib
@@ -90,6 +91,7 @@ from app.services.policy_context import (
     StoredManifest,
 )
 from app.services.policy_context.manifest import MAX_STATEMENT_CHARS, ContextManifest, Statement
+from app.services.providers.ocr import engine_version_for
 from app.services.providers.text_judge import image_judge_model_id, judge_model_id
 from app.services.uploads import authorization_status
 
@@ -113,9 +115,6 @@ INPUT_BY_JOB_KIND: Final = MappingProxyType({v: k for k, v in JOB_KIND_BY_INPUT.
 # The job kind of an image validation (NRC-8): its own kind, handler and per-tenant limit, never
 # in VALIDATION_JOB_KINDS (the text limit and the text worker handler).
 IMAGE_JOB_KIND: Final = "image_validation"
-# The OCR engine and the version of how its output is used, pinned on each image job and run and
-# part of the reuse key. Change it with the OCR call (NRC-8 step 3).
-OCR_ENGINE_VERSION: Final = "textract-detect-document-text-v1"
 # The job of a text set that proposes rewrites once its fields are checked (app.services.
 # text_suggestions); its id is the set's id. It runs on the same event and counts toward the
 # same per-tenant limit.
@@ -308,6 +307,7 @@ async def create_validation(
                 kinds=(IMAGE_JOB_KIND,),
                 limit=settings.image_validation_max_active_jobs_per_tenant,
             )
+            await check_daily_image_quota(db, ctx.tenant_id, settings, now)
         else:
             await check_active_limit(db, ctx.tenant_id, settings)
         run_id = await queue(
@@ -326,7 +326,7 @@ async def create_validation(
         await idempotency.complete(db, ctx.tenant_id, VALIDATE_ROUTE, idempotency_key, run_id)
         await db.commit()
         return _accepted(run_id, ExecutionState.QUEUED), False
-    run = copy_run(reused, ctx, body.creative_id, body.creative_version)
+    run = copy_run(reused, ctx, body.creative_id, body.creative_version, asset)
     db.add(run)
     await idempotency.complete(db, ctx.tenant_id, VALIDATE_ROUTE, idempotency_key, run.id)
     await db.commit()
@@ -599,7 +599,12 @@ def reuse_key(
             "s3_version_id": asset.s3_version_id,
             "authorization": asset.authorization,
         }
-        parts["ocr"] = OCR_ENGINE_VERSION
+        # The engine, and the confidence below which a run can't pass: a PASS stored under a
+        # looser threshold is never reused under a stricter one.
+        parts["ocr"] = {
+            "engine": engine_version_for(settings),
+            "min_word_confidence": settings.ocr_min_word_confidence,
+        }
         parts["image_judge"] = {
             "model": image_judge_model_id(settings),
             "fallback": settings.bedrock_image_fallback_model_id,
@@ -751,6 +756,7 @@ def new_run(
     reuse_key: str | None,
     asset: AssetPin | None = None,
     ocr_engine_version: str | None = None,
+    vision: Judged | None = None,
 ) -> ValidationRun:
     return ValidationRun(
         id=run_id,
@@ -774,6 +780,9 @@ def new_run(
         judge_model_id=judged.model_id,
         judge_prompt_version=judged.prompt_version,
         judge_attempts=judged.attempts,
+        vision_model_id=None if vision is None else vision.model_id,
+        vision_prompt_version=None if vision is None else vision.prompt_version,
+        vision_attempts=None if vision is None else vision.attempts,
         evaluation_version=rules.EVALUATION_VERSION,
         reuse_key=reuse_key,
         result=StoredResult(
@@ -888,6 +897,29 @@ async def check_active_limit(
         raise ValidationLimitError()
 
 
+async def check_daily_image_quota(
+    db: AsyncSession, tenant_id: UUID, settings: Settings, now: datetime
+) -> None:
+    # Each image job pays for an OCR page and up to two model calls, so a tenant's spend over a
+    # day is bounded, not only how many run at once. Counts the jobs queued in the last 24 hours
+    # whatever their state (a failed job may already have paid); a reused result queues nothing
+    # and is never counted. Called with the admission lock held, so two requests can't both take
+    # the last slot.
+    queued = await db.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(
+            Job.tenant_id == tenant_id,
+            Job.kind == IMAGE_JOB_KIND,
+            Job.created_at > now - timedelta(days=1),
+        )
+    )
+    if (queued or 0) >= settings.image_validation_max_jobs_per_tenant_per_day:
+        raise ValidationLimitError(
+            "The daily limit of image validations is reached. Try again tomorrow."
+        )
+
+
 async def queue(
     db: AsyncSession,
     ctx: TenantContext,
@@ -925,7 +957,7 @@ async def queue(
             asset_id=None if asset is None else asset.asset_id,
             asset_checksum_sha256=None if asset is None else asset.checksum_sha256,
             asset_s3_version_id=None if asset is None else asset.s3_version_id,
-            ocr_engine_version=None if asset is None else OCR_ENGINE_VERSION,
+            ocr_engine_version=None if asset is None else engine_version_for(settings),
             created_by=ctx.principal.sub,
             # The instant the reuse key's day came from: the worker derives the stored run's key
             # from it, so the two can't straddle midnight.
@@ -962,10 +994,17 @@ async def reusable(db: AsyncSession, tenant_id: UUID, key: str) -> ValidationRun
 
 
 def copy_run(
-    source: ValidationRun, ctx: TenantContext, creative_id: UUID, creative_version: int
+    source: ValidationRun,
+    ctx: TenantContext,
+    creative_id: UUID,
+    creative_version: int,
+    asset: AssetPin | None = None,
 ) -> ValidationRun:
     # The same result for this creative version: same content, configuration and dependency
-    # versions (equal reuse key), so no model call and no second charge. Provenance is kept.
+    # versions (equal reuse key), so no model call and no second charge. Provenance is kept, and
+    # source_run_id names the run it came from. An image result names the asset the caller asked
+    # about (the same bytes can sit in another asset row), so the frontend matches it to the
+    # image it shows.
     logger.info("validation reused run=%s tenant=%s", source.id, ctx.tenant_id)
     return ValidationRun(
         id=uuid4(),
@@ -976,7 +1015,7 @@ def copy_run(
         state=ExecutionState.SUCCEEDED,
         outcome=source.outcome,
         input_hash=source.input_hash,
-        asset_id=source.asset_id,
+        asset_id=source.asset_id if asset is None else asset.asset_id,
         asset_checksum_sha256=source.asset_checksum_sha256,
         asset_s3_version_id=source.asset_s3_version_id,
         ocr_engine_version=source.ocr_engine_version,
@@ -988,6 +1027,10 @@ def copy_run(
         judge_model_id=source.judge_model_id,
         judge_prompt_version=source.judge_prompt_version,
         judge_attempts=source.judge_attempts,
+        vision_model_id=source.vision_model_id,
+        vision_prompt_version=source.vision_prompt_version,
+        vision_attempts=source.vision_attempts,
+        source_run_id=source.id,
         evaluation_version=source.evaluation_version,
         reuse_key=source.reuse_key,
         result=source.result,

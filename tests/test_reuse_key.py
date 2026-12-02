@@ -16,6 +16,7 @@ from app.models.enums import Channel, Language, PostFormat, ValidationInputKind
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
 from app.services import judging, rules, validations
+from app.services.providers import ocr as ocr_module
 from app.services.providers.text_judge import (
     CLAUDE_SONNET_4_6_MODEL_ID,
     MISTRAL_LARGE_3_MODEL_ID,
@@ -209,6 +210,8 @@ IMAGE_CHANGES: dict[str, Callable[[], str]] = {
         asset=replace(ASSET, authorization="EXPIRED/permitted")
     ),
     "asset generated": lambda: _image_key(asset=replace(ASSET, authorization=None)),
+    # A PASS stored under a looser confidence threshold is never reused under a stricter one.
+    "ocr min word confidence": lambda: _image_key(ocr_min_word_confidence=95.0),
     "image_judge model": lambda: _image_key(bedrock_image_model_id=CLAUDE_SONNET_4_6_MODEL_ID),
     "image_judge fallback": lambda: _image_key(
         bedrock_image_fallback_model_id=CLAUDE_SONNET_4_6_MODEL_ID
@@ -270,7 +273,7 @@ def test_a_new_ocr_or_image_prompt_version_changes_the_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     base = _image_key()
-    monkeypatch.setattr(validations, "OCR_ENGINE_VERSION", f"{validations.OCR_ENGINE_VERSION}-next")
+    monkeypatch.setattr(ocr_module, "TEXTRACT_ENGINE_VERSION", "textract-next")
     ocr = _image_key()
     monkeypatch.setattr(
         judging,
@@ -295,6 +298,7 @@ def test_every_part_of_an_image_key_has_a_test_above(monkeypatch: pytest.MonkeyP
     [parts] = seen
     assert {"asset", "ocr", "image_judge"} <= set(parts)
     assert set(parts["asset"]) == {"sha256", "s3_version_id", "authorization"}
+    assert set(parts["ocr"]) == {"engine", "min_word_confidence"}
     assert set(parts["image_judge"]) == {"model", "fallback", "prompt"}
     # The asset id is deliberately absent: equal bytes give an equal result.
     assert "asset_id" not in json.dumps(parts)

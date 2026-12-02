@@ -89,6 +89,8 @@ class Job(Base):
             name="fk_jobs_asset_id_assets",
         ),
         Index("ix_jobs_tenant_id_state", "tenant_id", "state"),
+        # The asset's foreign key is checked on every asset delete; never a full scan.
+        Index("ix_jobs_tenant_id_asset_id", "tenant_id", "asset_id"),
         # provider_in_flight() runs under a lock every submit waits on: never a full scan.
         Index(
             "ix_jobs_provider_in_flight",

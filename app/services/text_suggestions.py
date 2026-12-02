@@ -446,6 +446,7 @@ async def ask(
     fallback = judge.fallback if isinstance(judge, FallbackTextJudge) else None
     total = max_attempts + (1 if fallback is not None else 0)
     answered_by = judge.model_id
+    calls = 0
     for attempt in range(1, total + 1):
         if before_call is not None:
             await before_call()
@@ -456,9 +457,10 @@ async def ask(
             reply = await fallback.judge(request)
         else:
             reply = await judge.judge(request)
+        calls += 1
         answered_by = reply.model_id
         try:
-            return verify(reply.raw, judging.truncated(reply), flagged), attempt, answered_by
+            return verify(reply.raw, judging.truncated(reply), flagged), calls, answered_by
         except InvalidSuggestionError as error:
             # Ids and the reason only: never the prompt, the text or the reply.
             logger.warning(
@@ -467,7 +469,7 @@ async def ask(
                 attempt,
                 error,
             )
-    return None, min(total, attempt), answered_by
+    return None, calls, answered_by
 
 
 def verify(raw: str, cut_off: bool, flagged: Sequence[_Field]) -> SuggestAnswer:

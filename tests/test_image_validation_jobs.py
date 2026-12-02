@@ -2,7 +2,10 @@
 # OCR reads its text, the text rules and the vision judge check it, and the run is stored. The OCR
 # engine, the judges and storage are scripted: nothing here touches the network.
 
+import asyncio
 import json
+import os
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -28,7 +31,7 @@ from app.services.providers.base import (
     ProviderRateLimitedError,
     ProviderRejectedError,
 )
-from app.services.providers.ocr import OcrResult, OcrWord, SimulatedOcr
+from app.services.providers.ocr import SIMULATED_ENGINE_VERSION, OcrResult, OcrWord, SimulatedOcr
 from app.services.providers.text_judge import (
     FallbackTextJudge,
     JudgeReply,
@@ -77,8 +80,12 @@ def modes_on() -> Iterator[None]:
 
 
 def _png(color: int = 255) -> bytes:
+    return _png_of(20, 10, color)
+
+
+def _png_of(width: int, height: int, color: int = 255) -> bytes:
     out = BytesIO()
-    Image.new("RGB", (20, 10), (color, color, color)).save(out, format="PNG")
+    Image.new("RGB", (width, height), (color, color, color)).save(out, format="PNG")
     return out.getvalue()
 
 
@@ -323,9 +330,17 @@ async def test_a_clean_image_passes_and_the_run_records_its_pins(
     run = await _run_row(sessions, queued.run_id)
     assert run is not None
     assert run.asset_checksum_sha256 == done["input_hash"]
-    assert run.ocr_engine_version == validations.OCR_ENGINE_VERSION
-    assert run.judge_model_id == "image-model"
-    assert run.judge_prompt_version == "image-judge-prompt-v1"
+    # The engine that read the image, and both judges: the text judge over the OCR text and the
+    # vision judge over the picture.
+    assert run.ocr_engine_version == "test-ocr"
+    assert (run.judge_model_id, run.judge_prompt_version) == ("text-model", "judge-prompt-v1")
+    assert run.judge_attempts == 1
+    assert (run.vision_model_id, run.vision_prompt_version) == (
+        "image-model",
+        "image-judge-prompt-v1",
+    )
+    assert run.vision_attempts == 1
+    assert run.source_run_id is None
 
 
 async def test_the_worker_reads_the_exact_stored_version_and_hands_the_bytes_on(
@@ -606,7 +621,8 @@ async def test_the_vision_fallback_answers_when_the_first_model_is_denied_and_is
 
     assert done["outcome"] == "PASS"
     assert run is not None
-    assert run.judge_model_id == "image-fallback"
+    assert run.vision_model_id == "image-fallback"
+    assert run.judge_model_id == "text-model"
 
 
 async def test_a_pass_is_not_trusted_when_the_image_text_addresses_the_checker(
@@ -899,7 +915,8 @@ async def test_the_worker_builds_the_simulated_engines_from_the_settings(
     assert any("SIMULATED" in gap["reason"] for gap in done["coverage_gaps"])
     run = await _run_row(sessions, queued.run_id)
     assert run is not None
-    assert run.judge_model_id == "simulator:image-judge-v1"
+    assert run.vision_model_id == "simulator:image-judge-v1"
+    assert run.ocr_engine_version == SIMULATED_ENGINE_VERSION
     assert isinstance(SimulatedTextJudge(), SimulatedTextJudge)
 
 
@@ -1197,6 +1214,7 @@ async def test_a_job_past_its_deadline_says_so_and_reads_nothing(
     reasons = {r["reason"] for r in done["rule_results"]}
     assert reasons == {image_validation_jobs.DEADLINE_REASON}
     assert rig.ocr.images == []
+    assert rig.storage.reads == []
 
 
 async def test_the_vision_box_is_not_put_on_a_finding_the_text_judge_reported(
@@ -1220,3 +1238,226 @@ async def test_the_vision_box_is_not_put_on_a_finding_the_text_judge_reported(
 
     finding = next(f for f in done["findings"] if f["rule_id"] == "REC-04")
     assert (finding["image_region"], finding["region_source"]) == (None, None)
+
+
+# ---- review findings (api#36): transactions, threads, deadlines, provider limits
+
+
+async def _idle_in_transaction(sessions: Sessions) -> int:
+    # Other sessions of this database that sit in an open transaction, apart from the worker's
+    # advisory-lock connection (it holds its lock in one on purpose).
+    async with sessions() as probe:
+        count = await probe.scalar(
+            text(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
+                " AND pid <> pg_backend_pid() AND state = 'idle in transaction'"
+                " AND query NOT ILIKE '%advisory%'"
+            )
+        )
+    return int(count or 0)
+
+
+async def test_no_transaction_is_open_while_storage_ocr_or_a_judge_is_called(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rig = _rig()
+    queued = await _queued(client, auth, world, connection, rig)
+    baseline = await _idle_in_transaction(sessions)
+    seen: dict[str, int] = {}
+
+    def probed(name: str, call: Any) -> Any:
+        async def wrapper(*args: Any, **kwargs: Any) -> Any:
+            seen[name] = await _idle_in_transaction(sessions)
+            return await call(*args, **kwargs)
+
+        return wrapper
+
+    monkeypatch.setattr(rig.storage, "read", probed("storage", rig.storage.read))
+    monkeypatch.setattr(rig.ocr, "read", probed("ocr", rig.ocr.read))
+    monkeypatch.setattr(rig.text_judge, "judge", probed("text judge", rig.text_judge.judge))
+    monkeypatch.setattr(rig.image_judge, "judge", probed("vision judge", rig.image_judge.judge))
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert done["outcome"] == "PASS"
+    # Every call that reaches outside the database saw none of the job's transactions open.
+    assert seen == dict.fromkeys(("storage", "ocr", "text judge", "vision judge"), baseline)
+    assert await _idle_in_transaction(sessions) == baseline
+
+
+async def test_hashing_and_decoding_the_image_run_off_the_event_loop(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rig = _rig()
+    queued = await _queued(client, auth, world, connection, rig)
+    threads: list[int] = []
+    real = image_validation_jobs.inspect_header
+
+    def recording(content: bytes) -> Any:
+        threads.append(threading.get_ident())
+        return real(content)
+
+    monkeypatch.setattr(image_validation_jobs, "inspect_header", recording)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert done["outcome"] == "PASS"
+    assert len(threads) == 1
+    assert threads[0] != threading.get_ident()
+
+
+def _noise_png(width: int, height: int) -> bytes:
+    # Random pixels do not compress, so the file is about as large as its pixels.
+    out = BytesIO()
+    Image.frombytes("RGB", (width, height), os.urandom(width * height * 3)).save(out, format="PNG")
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param(_noise_png(1300, 1000), id="over 3.75 MB"),
+        pytest.param(_png_of(8200, 400), id="over 8000 px a side"),
+    ],
+)
+async def test_an_image_over_the_vision_models_limits_is_sent_to_it_as_a_smaller_copy(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    data: bytes,
+) -> None:
+    rig = _rig()
+    queued = await _queued(client, auth, world, connection, rig, content=data)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert done["outcome"] == "PASS"
+    # OCR reads the stored bytes; the vision model gets a copy inside its limits.
+    assert rig.ocr.images == [data]
+    [request] = rig.image_judge.requests
+    assert request.image is not None
+    assert request.image.format == "jpeg"
+    assert len(request.image.content) <= image_validation_jobs.CONVERSE_MAX_IMAGE_BYTES
+    with Image.open(BytesIO(request.image.content)) as sent, Image.open(BytesIO(data)) as stored:
+        assert max(sent.size) <= image_validation_jobs.CONVERSE_MAX_SIDE_PX
+        assert sent.size[0] / sent.size[1] == pytest.approx(
+            stored.size[0] / stored.size[1], rel=0.02
+        )
+
+
+async def test_an_image_within_the_vision_models_limits_is_sent_unchanged(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig()
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+
+    [request] = rig.image_judge.requests
+    assert request.image is not None
+    assert (request.image.content, request.image.format) == (queued.content, "png")
+
+
+async def test_an_image_over_the_ocr_size_limit_is_not_read_and_needs_review(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig()
+    data = _noise_png(2000, 1700)
+    assert len(data) > image_validation_jobs.TEXTRACT_MAX_IMAGE_BYTES
+    queued = await _queued(client, auth, world, connection, rig, content=data)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert {r["reason"] for r in done["rule_results"]} == {
+        image_validation_jobs.OCR_TOO_LARGE_REASON
+    }
+    # No paid call was made for an image no provider would read.
+    assert rig.ocr.images == []
+    assert rig.text_judge.requests == []
+    assert rig.image_judge.requests == []
+
+
+async def test_a_job_past_its_deadline_still_holds_the_media_gate(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig()
+    queued = await _queued(client, auth, world, connection, rig, person="yes")
+    async with sessions() as db:
+        await db.execute(
+            text("UPDATE jobs SET deadline_at = now() - interval '1 second' WHERE id = :id"),
+            {"id": queued.run_id},
+        )
+        await db.commit()
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert done["outcome"] == "NEEDS_REVIEW"
+    assert _gates(done)["media"] == "NEEDS_REVIEW"
+    assert any("authorization is MISSING" in gap["reason"] for gap in done["coverage_gaps"])
+    # Nothing was read from storage for a job that was already late.
+    assert rig.storage.reads == []
+
+
+async def test_a_deadline_that_passes_while_the_text_is_read_stops_every_later_paid_call(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rig = _rig()
+    queued = await _queued(client, auth, world, connection, rig, person="yes")
+    async with sessions() as db:
+        await db.execute(
+            text("UPDATE jobs SET deadline_at = now() + interval '2 seconds' WHERE id = :id"),
+            {"id": queued.run_id},
+        )
+        await db.commit()
+    read = rig.ocr.read
+
+    async def slow(image: bytes) -> OcrResult:
+        await asyncio.sleep(2.3)
+        return await read(image)
+
+    monkeypatch.setattr(rig.ocr, "read", slow)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert rig.text_judge.requests == []
+    assert rig.image_judge.requests == []
+    assert any("DEADLINE_PASSED" in r["reason"] for r in done["rule_results"])
+    # The hold is on this path too.
+    assert _gates(done)["media"] == "NEEDS_REVIEW"

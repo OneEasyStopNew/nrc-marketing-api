@@ -2,6 +2,7 @@
 # verification, the tally, and the spend cap, with fake Bedrock and Textract clients.
 
 import json
+import threading
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -378,6 +379,56 @@ def test_spend_refuses_a_call_that_could_pass_the_budget(tmp_path: Path) -> None
 
     assert spend.reserve(Decimal("0.10"))
     assert not spend.reserve(Decimal("0.1001"))
+
+
+def test_reservations_count_against_the_budget_until_they_are_settled() -> None:
+    spend = ev.Spend(budget_usd=Decimal("1.00"))
+
+    assert spend.reserve(Decimal("0.60"))
+    # The first call is still in flight: a second whose worst case would pass the budget waits.
+    assert not spend.reserve(Decimal("0.60"))
+    spend.add(Decimal("0.20"), reserved=Decimal("0.60"))
+    assert (spend.total_usd, spend.reserved_usd) == (Decimal("0.20"), Decimal(0))
+    assert spend.reserve(Decimal("0.80"))
+    spend.release(Decimal("0.80"))
+    assert spend.reserved_usd == Decimal(0)
+
+
+def test_threads_cannot_all_pass_the_check_and_overshoot_the_budget() -> None:
+    spend = ev.Spend(budget_usd=Decimal("1.00"))
+    granted: list[bool] = []
+    start = threading.Barrier(12)
+
+    def call() -> None:
+        start.wait()
+        granted.append(spend.reserve(Decimal("0.30")))
+
+    threads = [threading.Thread(target=call) for _ in range(12)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert granted.count(True) == 3
+    assert spend.reserved_usd == Decimal("0.90")
+
+
+def test_a_failed_save_leaves_the_ledger_file_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "spend.json"
+    spend = ev.Spend(budget_usd=Decimal(3), path=path)
+    spend.add(Decimal("0.25"))
+
+    def crash(source: Path, target: Path) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ev.os, "replace", crash)
+    with pytest.raises(OSError, match="disk full"):
+        spend.add(Decimal("0.50"))
+
+    # The file the next run reads is still the last whole one.
+    assert ev.Spend(budget_usd=Decimal(3), path=path).total_usd == Decimal("0.25")
 
 
 def test_spend_survives_a_restart(tmp_path: Path) -> None:

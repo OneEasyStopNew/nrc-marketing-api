@@ -189,7 +189,36 @@ def test_a_line_with_no_word_children_is_skipped() -> None:
     [{}, {"Blocks": "no"}, {"Blocks": None}],
 )
 def test_a_response_without_a_block_list_is_a_malformed_answer(response: dict[str, Any]) -> None:
-    with pytest.raises(ProviderOutputError, match="no blocks"):
+    with pytest.raises(ProviderOutputError, match="expected shape"):
+        parse_textract(response)
+
+
+def test_a_null_relationships_list_is_an_empty_line_not_a_crash() -> None:
+    response = {"Blocks": [_block("l", "LINE", Text="x", Relationships=None)]}
+
+    assert parse_textract(response).lines == ()
+
+
+@pytest.mark.parametrize("confidence", ["high", float("nan"), float("inf"), -1.0, 100.5])
+def test_a_confidence_that_is_not_a_number_in_range_is_a_malformed_answer(
+    confidence: object,
+) -> None:
+    response = _response()
+    response["Blocks"][2]["Confidence"] = confidence
+
+    with pytest.raises(ProviderOutputError, match="expected shape") as caught:
+        parse_textract(response)
+
+    # The text of the image is not copied into the error.
+    assert "Free" not in str(caught.value)
+
+
+@pytest.mark.parametrize("left", ["x", None, float("nan")])
+def test_a_box_edge_that_is_not_a_finite_number_is_a_malformed_answer(left: object) -> None:
+    response = _response()
+    response["Blocks"][2]["Geometry"]["BoundingBox"]["Left"] = left
+
+    with pytest.raises(ProviderOutputError, match="expected shape"):
         parse_textract(response)
 
 

@@ -21,7 +21,7 @@ reviews anything unresolved; it is never a claim of pixel-perfect detection.
    creative version and the policy, as for text.
 
 Errors: `404` for an asset that is not an image of this creative's study (or one generated for it)
-or that you cannot see, and for another tenant's run; `429` when too many image checks are queued
+or that you cannot see, and for another tenant's run; `429` when too many image checks are queued, or a tenant has used its daily number of them
 (retry later); `409` for an `Idempotency-Key` reused with a different body; `501` while image
 validation is switched off for the environment.
 

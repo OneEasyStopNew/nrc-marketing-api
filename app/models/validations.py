@@ -48,6 +48,7 @@ class ValidationRun(Base):
             ["assets.tenant_id", "assets.id"],
             name="fk_validation_runs_asset_id_assets",
         ),
+        Index("ix_validation_runs_tenant_id_asset_id", "tenant_id", "asset_id"),
         # Latest run of one version and kind: the generation gate and the UI read it.
         Index(
             "ix_validation_runs_latest",
@@ -91,6 +92,14 @@ class ValidationRun(Base):
     judge_prompt_version: Mapped[str | None] = mapped_column(String(40))
     # Model calls made for this run; NULL when none.
     judge_attempts: Mapped[int | None]
+    # Image runs only: the vision judge (judge_* above is the text judge). The model that
+    # answered is recorded, which is the fallback when the configured one did not.
+    vision_model_id: Mapped[str | None] = mapped_column(String(100))
+    vision_prompt_version: Mapped[str | None] = mapped_column(String(40))
+    vision_attempts: Mapped[int | None]
+    # The run this one was copied from when an equal earlier result was reused; NULL when the
+    # worker produced it.
+    source_run_id: Mapped[UUID | None]
     # Version of the code checks and merge logic that produced the result.
     evaluation_version: Mapped[str | None] = mapped_column(String(40))
     # sha256 hex of the content and every dependency version; reuse only on an equal key.
