@@ -157,8 +157,14 @@ Consequences to know for the demo:
   empty for demo creatives, or build link posting.
 - Approving an image needs its stored image validation (NRC-8, `IMAGE_NOT_VALIDATED` otherwise).
 
+NRC-14 also compares the placement the guard cleared with the publication's (same rules), so a
+guard that stopped checking still could not send elsewhere.
+
 Tests: `tests/test_publication_approval_e2e.py` runs the real guard in the API and the worker
-(as `marketing_worker`). The other publication tests keep `FakeGuard`.
+(as `marketing_worker`), including two Pages the publisher may use where only the reviewed one is
+eligible. `tests/test_publication_guard_races.py` lets the approval expire while the dispatch
+waits for the creative's row lock (committed data, the guard's clock injected through
+`Publishing.guard`): BLOCKED, nothing sent. The other publication tests keep `FakeGuard`.
 
 ## Demo fallback: PUBLISHING_MODE=simulator
 
