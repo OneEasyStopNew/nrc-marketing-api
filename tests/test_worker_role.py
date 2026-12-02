@@ -189,6 +189,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # per-account backoff, and re-reads what dispatch depends on.
         "publications": {"SELECT", "UPDATE"},
         "publication_attempts": {"SELECT", "UPDATE"},
+        # NRC-32: dispatch re-reads every item of a carousel or multi-photo post.
+        "publication_items": {"SELECT"},
         "tenant_publishing_pauses": {"SELECT"},
         "publication_account_backoff": {"SELECT", "INSERT", "UPDATE"},
         "creatives": {"SELECT"},

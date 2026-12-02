@@ -389,7 +389,7 @@ async def test_account_capabilities_name_each_state(
         availability,
         can_publish,
     )
-    built = ["text", "image", "short_video"]
+    built = ["text", "image", "multi_image", "short_video", "story"]
     assert body["publishable_content_types"] == (built if can_publish else [])
     assert body["capability_stale"] is False
     assert body["record"]["network"] == "facebook"
@@ -413,10 +413,16 @@ async def test_capabilities_flag_an_account_connected_under_an_older_record(
 
     assert body["capability_stale"] is True
     assert body["connected_under_version"] == "meta-v25.0-old"
-    # Instagram publishing is built since NRC-15: single image and Reels, never text.
+    # Instagram publishing: single image and Reels (NRC-15), carousels and Stories (NRC-32),
+    # never text.
     assert instagram.json()["availability"] == "available"
     assert instagram.json()["can_publish"] is True
-    assert instagram.json()["publishable_content_types"] == ["image", "short_video"]
+    assert instagram.json()["publishable_content_types"] == [
+        "image",
+        "multi_image",
+        "short_video",
+        "story",
+    ]
     assert instagram.json()["capability_stale"] is False
 
 
