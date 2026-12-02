@@ -13,7 +13,13 @@ from app.schemas.creatives import CreativeRead, CreativeVersionPage
 from app.schemas.jobs import JobAccepted, JobRead
 from app.schemas.policies import GenerationEligibility, PolicyBundleRead
 from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
-from app.schemas.studies import PlatformCapabilities, StudyPage, StudySnapshotPage
+from app.schemas.studies import (
+    PlatformCapabilities,
+    StudyAvailability,
+    StudyPage,
+    StudyRead,
+    StudySnapshotPage,
+)
 from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.uploads import UploadLimits, UploadPage, UploadRead
 from scripts.export_openapi import CONTRACT_PATH, render
@@ -38,6 +44,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PolicyBundleRead,
         PolicyBundleRulesRead,
         StudyPage,
+        StudyRead,
         StudySnapshotPage,
         UploadLimits,
         UploadPage,
@@ -70,6 +77,30 @@ def test_job_stage_is_a_published_enum() -> None:
         "output_ready",
         "fetching_output",
         "stored",
+    ]
+
+
+def test_study_snapshots_publish_their_approved_title_and_recruitment_dates() -> None:
+    # The effective-date decision is part of the contract: per-snapshot title, nullable source
+    # dates (null = unknown, never filled in) and the availability values the UI switches on.
+    schemas = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))["components"]["schemas"]
+    snapshot = schemas["StudySnapshotRead"]
+
+    for name in ("recruitment_starts_at", "recruitment_ends_at"):
+        assert name in snapshot["required"]
+        assert snapshot["properties"][name]["anyOf"] == [
+            {"type": "string", "format": "date-time"},
+            {"type": "null"},
+        ]
+        assert "Null when the source gave" in snapshot["properties"][name]["description"]
+    assert "later rename does not change it" in snapshot["properties"]["study_title"]["description"]
+    assert schemas["StudyAvailability"]["enum"] == [value.value for value in StudyAvailability]
+    assert [value.value for value in StudyAvailability] == [
+        "recruiting",
+        "not_yet_recruiting",
+        "recruitment_ended",
+        "closed",
+        "no_approved_snapshot",
     ]
 
 

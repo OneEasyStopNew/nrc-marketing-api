@@ -13,6 +13,7 @@ import asyncio
 import json
 import re
 from datetime import UTC, datetime
+from typing import Final
 from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
@@ -70,6 +71,7 @@ SYNTHETIC_FACTS = {
 # Demo rules paraphrased from public FDA guidance on recruitment advertising ("Recruiting Study
 # Subjects", FDA information sheet). They are not the client's approved policy.
 _FDA_SOURCE = "fda:information-sheet:recruiting-study-subjects"
+STUDY_TITLE: Final = "[SYNTHETIC] Staging study"
 DEMO_POLICY_NAME = "[SYNTHETIC] Staging recruitment advertising rules"
 DEMO_POLICY_SOURCE_REF = "synthetic:staging-policy-v1 (paraphrased public FDA guidance)"
 DEMO_POLICY_RULES: tuple[dict[str, object], ...] = (
@@ -217,7 +219,7 @@ async def seed(
             db.add(Tenant(id=tenant_id, name=tenant_name))
             await db.flush()
             db.add_all(Membership(tenant_id=tenant_id, user_sub=s, roles=r) for s, r in members)
-            db.add(Study(id=study_id, tenant_id=tenant_id, title="[SYNTHETIC] Staging study"))
+            db.add(Study(id=study_id, tenant_id=tenant_id, title=STUDY_TITLE))
             db.add(
                 PolicyBundle(
                     id=policy_id,
@@ -248,6 +250,7 @@ async def seed(
                     tenant_id=tenant_id,
                     study_id=study_id,
                     version=1,
+                    title=STUDY_TITLE,
                     recruitment_status=RecruitmentStatus.RECRUITING,
                     language=Language.EN,
                     facts=SYNTHETIC_FACTS,

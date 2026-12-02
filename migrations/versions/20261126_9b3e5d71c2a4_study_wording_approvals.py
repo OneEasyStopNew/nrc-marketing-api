@@ -20,7 +20,7 @@ Downgrade removes the two record lists; the texts stay.
 The logic is copied here, not imported from the app, so this migration never changes.
 
 Revision ID: 9b3e5d71c2a4
-Revises: 5d8f1c2a9e47
+Revises: 5711036cd794
 Create Date: 2026-11-26 12:00:00.000000
 """
 
@@ -35,7 +35,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "9b3e5d71c2a4"
-down_revision: str | None = "5d8f1c2a9e47"
+down_revision: str | None = "5711036cd794"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

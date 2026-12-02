@@ -1,5 +1,8 @@
 # Studies a member may use, their approved snapshots, and the formats and limits drafts follow.
 
+from datetime import UTC, datetime
+from types import MappingProxyType
+from typing import Final
 from uuid import UUID
 
 from sqlalchemy import select, tuple_
@@ -10,7 +13,7 @@ from sqlalchemy.orm import aliased
 from app.auth.access import TenantContext
 from app.core.errors import NotFoundError
 from app.models import Study, StudySnapshot
-from app.models.enums import FORMAT_SPECS, BriefField, CallToAction, Language, RecruitmentStatus
+from app.models.enums import FORMAT_SPECS, BriefField, CallToAction, Language, RecruitmentPhase
 from app.schemas.common import (
     MAX_AUDIENCE_CHARS,
     MAX_CAPTION_CHARS,
@@ -33,6 +36,15 @@ from app.schemas.studies import (
 from app.schemas.tenancy import PostFormatOption, StudyFacts, StudySnapshotRead
 
 STUDY_NOT_FOUND = "Study not found."
+
+_AVAILABILITY: Final = MappingProxyType(
+    {
+        RecruitmentPhase.FUTURE: StudyAvailability.NOT_YET_RECRUITING,
+        RecruitmentPhase.ACTIVE: StudyAvailability.RECRUITING,
+        RecruitmentPhase.PAST: StudyAvailability.RECRUITMENT_ENDED,
+        RecruitmentPhase.CLOSED: StudyAvailability.CLOSED,
+    }
+)
 
 
 async def list_studies(
@@ -65,7 +77,8 @@ async def list_studies(
             return StudyPage(items=[], next_cursor=None)
         query = query.where(tuple_(Study.title, Study.id) > tuple_(cursor_title, after))
     rows = (await db.execute(query)).all()
-    items = [_study_read(study, latest_snapshot) for study, latest_snapshot in rows[:limit]]
+    now = datetime.now(UTC)
+    items = [_study_read(study, latest, now) for study, latest in rows[:limit]]
     next_cursor = items[-1].study_id if len(rows) > limit else None
     return StudyPage(items=items, next_cursor=next_cursor)
 
@@ -78,7 +91,7 @@ async def get_study(db: AsyncSession, ctx: TenantContext, study_id: UUID) -> Stu
         .order_by(StudySnapshot.version.desc())
         .limit(1)
     )
-    return _study_read(study, latest)
+    return _study_read(study, latest, datetime.now(UTC))
 
 
 async def list_snapshots(
@@ -95,7 +108,8 @@ async def list_snapshots(
     if before is not None:
         query = query.where(StudySnapshot.version < before)
     snapshots = (await db.scalars(query)).all()
-    items = [snapshot_read(s, study.title, study.external_ref) for s in snapshots[:limit]]
+    # Each snapshot reports the title it was approved with, not the study's current one.
+    items = [snapshot_read(s, study.external_ref) for s in snapshots[:limit]]
     next_cursor = items[-1].version if len(snapshots) > limit else None
     return StudySnapshotPage(items=items, next_cursor=next_cursor)
 
@@ -133,14 +147,16 @@ def post_format_options() -> list[PostFormatOption]:
     ]
 
 
-def snapshot_read(snapshot: StudySnapshot, title: str, ref: str | None) -> StudySnapshotRead:
+def snapshot_read(snapshot: StudySnapshot, ref: str | None) -> StudySnapshotRead:
     return StudySnapshotRead(
         study_id=snapshot.study_id,
-        study_title=title,
+        study_title=snapshot.title,
         study_external_ref=ref,
         snapshot_id=snapshot.id,
         version=snapshot.version,
         recruitment_status=snapshot.recruitment_status,
+        recruitment_starts_at=snapshot.recruitment_starts_at,
+        recruitment_ends_at=snapshot.recruitment_ends_at,
         language=snapshot.language,
         facts=StudyFacts.model_validate(snapshot.facts),
         source_ref=snapshot.source_ref,
@@ -162,19 +178,19 @@ async def _visible_study(db: AsyncSession, ctx: TenantContext, study_id: UUID) -
     return study
 
 
-def _study_read(study: Study, latest: StudySnapshot | None) -> StudyRead:
+def _study_read(study: Study, latest: StudySnapshot | None, at: datetime) -> StudyRead:
     if latest is None:
-        availability = StudyAvailability.NO_APPROVED_SNAPSHOT
-    elif latest.recruitment_status is RecruitmentStatus.CLOSED:
-        availability = StudyAvailability.CLOSED
-    else:
-        availability = StudyAvailability.RECRUITING
+        return StudyRead(
+            study_id=study.id,
+            title=study.title,
+            external_ref=study.external_ref,
+            availability=StudyAvailability.NO_APPROVED_SNAPSHOT,
+            latest_snapshot=None,
+        )
     return StudyRead(
         study_id=study.id,
         title=study.title,
         external_ref=study.external_ref,
-        availability=availability,
-        latest_snapshot=(
-            snapshot_read(latest, study.title, study.external_ref) if latest is not None else None
-        ),
+        availability=_AVAILABILITY[latest.recruitment_phase(at)],
+        latest_snapshot=snapshot_read(latest, study.external_ref),
     )

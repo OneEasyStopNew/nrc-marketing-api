@@ -10,8 +10,18 @@ from sqlalchemy import Enum
 
 
 class RecruitmentStatus(StrEnum):
+    # The source's explicit decision. Closed wins over any dates.
     RECRUITING = "recruiting"
     CLOSED = "closed"
+
+
+class RecruitmentPhase(StrEnum):
+    """Where recruitment stands at a moment: the snapshot's status read against its dates."""
+
+    FUTURE = "future"  # recruiting, but the approved start is still ahead
+    ACTIVE = "active"  # recruiting and inside the approved dates (an unknown bound does not limit)
+    PAST = "past"  # recruiting, but the approved end has passed
+    CLOSED = "closed"  # the source closed recruitment explicitly
 
 
 class Language(StrEnum):

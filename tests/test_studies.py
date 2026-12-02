@@ -2,20 +2,30 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.db.session import bind_tenant
 from app.models import MembershipStudy, Study, StudySnapshot
-from app.models.enums import Language, RecruitmentStatus
+from app.models.enums import Language, RecruitmentPhase, RecruitmentStatus
+from app.models.studies import recruitment_phase
 from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.conftest import AuthHeaders, World, _session
 
 STUDIES = "/v1/marketing/studies"
+CREATIVES = "/v1/marketing/creatives"
+DRAFT: dict[str, Any] = {
+    "prompt": "Invite adults with high blood pressure to learn about the study.",
+    "language": "en",
+    "channel": "facebook",
+    "post_format": "feed_image",
+}
 
 
 @asynccontextmanager
@@ -34,6 +44,9 @@ async def _add_snapshot(
     study_id: UUID,
     version: int,
     status: RecruitmentStatus,
+    *,
+    starts_at: datetime | None = None,
+    ends_at: datetime | None = None,
 ) -> None:
     async with _as_owner(connection), _session(connection) as db:
         await bind_tenant(db, tenant_id)
@@ -42,7 +55,10 @@ async def _add_snapshot(
                 tenant_id=tenant_id,
                 study_id=study_id,
                 version=version,
+                title="[SYNTHETIC] Open study",
                 recruitment_status=status,
+                recruitment_starts_at=starts_at,
+                recruitment_ends_at=ends_at,
                 language=Language.EN,
                 facts=SYNTHETIC_FACTS,
                 source_ref=f"synthetic:test-fixture:v{version}",
@@ -223,6 +239,153 @@ async def test_closing_a_study_blocks_new_drafts_but_keeps_existing_ones(
     assert new.status_code == 409
     assert new.json()["code"] == "STUDY_CLOSED"
     assert new.json()["message"]
+
+
+START = datetime(2026, 11, 1, tzinfo=UTC)
+END = datetime(2026, 12, 1, tzinfo=UTC)
+TICK = timedelta(microseconds=1)
+
+
+@pytest.mark.parametrize(
+    ("status", "starts_at", "ends_at", "at", "phase"),
+    [
+        (RecruitmentStatus.RECRUITING, START, END, START - TICK, RecruitmentPhase.FUTURE),
+        (RecruitmentStatus.RECRUITING, START, END, START, RecruitmentPhase.ACTIVE),
+        (RecruitmentStatus.RECRUITING, START, END, END - TICK, RecruitmentPhase.ACTIVE),
+        (RecruitmentStatus.RECRUITING, START, END, END, RecruitmentPhase.PAST),
+        (
+            RecruitmentStatus.RECRUITING,
+            START,
+            None,
+            START + timedelta(days=3650),
+            RecruitmentPhase.ACTIVE,
+        ),
+        (RecruitmentStatus.RECRUITING, None, END, END - TICK, RecruitmentPhase.ACTIVE),
+        (RecruitmentStatus.RECRUITING, None, None, END, RecruitmentPhase.ACTIVE),
+        (RecruitmentStatus.CLOSED, START, END, START, RecruitmentPhase.CLOSED),
+        (RecruitmentStatus.CLOSED, START, END, START - TICK, RecruitmentPhase.CLOSED),
+        (RecruitmentStatus.CLOSED, None, None, END, RecruitmentPhase.CLOSED),
+    ],
+    ids=[
+        "just-before-start",
+        "at-start",
+        "just-before-end",
+        "at-end",
+        "open-ended",
+        "unknown-start",
+        "no-dates",
+        "closed-inside-dates",
+        "closed-before-start",
+        "closed-without-dates",
+    ],
+)
+def test_recruitment_phase_reads_the_status_against_the_approved_dates(
+    status: RecruitmentStatus,
+    starts_at: datetime | None,
+    ends_at: datetime | None,
+    at: datetime,
+    phase: RecruitmentPhase,
+) -> None:
+    # Half-open window: the start instant is active, the end instant is already past.
+    assert recruitment_phase(status, starts_at, ends_at, at) is phase
+
+
+async def _draft(client: httpx.AsyncClient, auth: AuthHeaders, world: World) -> httpx.Response:
+    return await client.post(
+        CREATIVES,
+        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={**DRAFT, "study_id": str(world.a.study_id)},
+    )
+
+
+async def test_a_study_whose_approved_end_passed_takes_no_new_drafts_and_keeps_its_history(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    existing = await _draft(client, auth, world)
+    await _add_snapshot(
+        connection,
+        world.a.tenant_id,
+        world.a.study_id,
+        2,
+        RecruitmentStatus.RECRUITING,
+        starts_at=START,
+        ends_at=datetime.now(UTC) - timedelta(minutes=1),
+    )
+    headers = auth("creator-a", world.a.tenant_id)
+
+    study = await client.get(f"{STUDIES}/{world.a.study_id}", headers=headers)
+    history = await client.get(f"{STUDIES}/{world.a.study_id}/snapshots", headers=headers)
+    read = await client.get(f"{CREATIVES}/{existing.json()['id']}", headers=headers)
+    new = await _draft(client, auth, world)
+
+    assert study.json()["availability"] == "recruitment_ended"
+    assert study.json()["latest_snapshot"]["recruitment_status"] == "recruiting"
+    assert [
+        (s["version"], s["recruitment_starts_at"] is None, s["recruitment_ends_at"] is None)
+        for s in history.json()["items"]
+    ] == [(2, False, False), (1, True, True)]
+    assert read.status_code == 200
+    assert read.json()["study_snapshot_version"] == 1
+    assert new.status_code == 409
+    assert new.json()["code"] == "STUDY_CLOSED"
+    assert new.json()["details"] == {"recruitment": "past"}
+
+
+async def test_a_study_whose_approved_start_is_ahead_is_not_yet_recruiting_but_takes_drafts(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    starts_at = datetime.now(UTC) + timedelta(days=30)
+    await _add_snapshot(
+        connection,
+        world.a.tenant_id,
+        world.a.study_id,
+        2,
+        RecruitmentStatus.RECRUITING,
+        starts_at=starts_at,
+    )
+
+    study = await client.get(
+        f"{STUDIES}/{world.a.study_id}", headers=auth("creator-a", world.a.tenant_id)
+    )
+    draft = await _draft(client, auth, world)
+
+    assert study.json()["availability"] == "not_yet_recruiting"
+    latest = study.json()["latest_snapshot"]
+    assert datetime.fromisoformat(latest["recruitment_starts_at"]) == starts_at
+    assert latest["recruitment_ends_at"] is None
+    # Drafts can be prepared before recruitment opens.
+    assert draft.status_code == 201, draft.text
+    assert draft.json()["study_snapshot_version"] == 2
+
+
+async def test_an_explicit_close_wins_over_dates_that_are_still_open(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    existing = await _draft(client, auth, world)
+    await _add_snapshot(
+        connection,
+        world.a.tenant_id,
+        world.a.study_id,
+        2,
+        RecruitmentStatus.CLOSED,
+        starts_at=START,
+        ends_at=datetime.now(UTC) + timedelta(days=365),
+    )
+    headers = auth("creator-a", world.a.tenant_id)
+
+    study = await client.get(f"{STUDIES}/{world.a.study_id}", headers=headers)
+    history = await client.get(f"{STUDIES}/{world.a.study_id}/snapshots", headers=headers)
+    read = await client.get(f"{CREATIVES}/{existing.json()['id']}", headers=headers)
+    new = await _draft(client, auth, world)
+
+    assert study.json()["availability"] == "closed"
+    assert [(s["version"], s["recruitment_status"]) for s in history.json()["items"]] == [
+        (2, "closed"),
+        (1, "recruiting"),
+    ]
+    assert read.status_code == 200
+    assert new.status_code == 409
+    assert new.json()["details"] == {"recruitment": "closed"}
 
 
 async def test_other_tenants_study_is_not_found_or_listed(

@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.db.session import TenantSession, bind_tenant
 from app.models import MembershipStudy, Study, StudySnapshot
-from app.models.enums import Language
+from app.models.enums import Language, RecruitmentStatus
 from app.schemas.tenancy import ApprovedWording, StudyFacts
 from scripts.grant_access import UnknownTenantError
 from scripts.import_study_snapshot import (
@@ -175,8 +175,10 @@ async def test_a_new_source_version_adds_the_next_snapshot_and_keeps_the_old_one
         {"recruitment_status": "closed"},
         {"approved_by": "someone.else@example.org"},
         {"title": "[SYNTHETIC] Renamed study"},
+        {"recruitment_starts_at": "2026-11-02T00:00:00+00:00"},
+        {"recruitment_ends_at": "2027-06-30T00:00:00+00:00"},
     ],
-    ids=["status", "approver", "title"],
+    ids=["status", "approver", "title", "start-date", "end-date"],
 )
 async def test_a_source_version_cannot_change_its_content(
     connection: AsyncConnection, changes: dict[str, Any]
@@ -304,6 +306,22 @@ async def test_an_unknown_tenant_is_refused(connection: AsyncConnection) -> None
         ({"approved_by": ""}, "at least 1 character"),
         ({"source_ref": None}, "string_type"),
         ({"language": "fr"}, "enum"),
+        (
+            {
+                "recruitment_starts_at": "2027-01-01T00:00:00+00:00",
+                "recruitment_ends_at": "2026-12-01T00:00:00+00:00",
+            },
+            "recruitment_ends_at must be after recruitment_starts_at",
+        ),
+        (
+            {
+                "recruitment_starts_at": "2027-01-01T00:00:00+00:00",
+                "recruitment_ends_at": "2027-01-01T00:00:00+00:00",
+            },
+            "recruitment_ends_at must be after recruitment_starts_at",
+        ),
+        ({"recruitment_starts_at": "2027-01-01T00:00:00"}, "timezone"),
+        ({"recruitment_ends_at": "2027-01-01"}, "timezone"),
     ],
     ids=[
         "unknown-fact",
@@ -324,6 +342,10 @@ async def test_an_unknown_tenant_is_refused(connection: AsyncConnection) -> None
         "no-approver",
         "no-source-version",
         "unsupported-language",
+        "dates-inverted",
+        "dates-equal",
+        "naive-start",
+        "date-without-time",
     ],
 )
 def test_an_invalid_file_is_refused(changes: dict[str, Any], message: str) -> None:
@@ -649,3 +671,149 @@ def test_the_backfill_gives_the_same_wording_in_another_language_a_new_approval(
         r["text_sha256"]
         for r in (*first["approved_claim_records"], *first["required_disclosure_records"])
     ]
+
+
+async def test_each_snapshot_keeps_the_title_it_was_approved_with(
+    connection: AsyncConnection,
+) -> None:
+    async with _owner_session(connection) as db:
+        tenant = await _tenant(db)
+        first = await import_snapshot(db, tenant.tenant_id, _doc())
+        await import_snapshot(
+            db,
+            tenant.tenant_id,
+            _doc(source_ref=f"study-management:{SOURCE_ID}:v8", title="[SYNTHETIC] BP study"),
+        )
+
+        study = await db.get(Study, first.study_id)
+        snapshots = await _snapshots(db, first.study_id)
+    assert [(s.version, s.title) for s in snapshots] == [
+        (1, "[SYNTHETIC] Blood pressure study"),
+        (2, "[SYNTHETIC] BP study"),
+    ]
+    assert study is not None
+    assert study.title == "[SYNTHETIC] BP study"
+
+
+async def test_recruitment_dates_are_stored_as_given_and_absent_ones_stay_unknown(
+    connection: AsyncConnection,
+) -> None:
+    async with _owner_session(connection) as db:
+        tenant = await _tenant(db)
+        no_dates = await import_snapshot(db, tenant.tenant_id, _doc())
+        open_ended = await import_snapshot(
+            db,
+            tenant.tenant_id,
+            _doc(
+                source_ref=f"study-management:{SOURCE_ID}:v8",
+                recruitment_starts_at="2026-11-02T08:00:00+05:30",
+            ),
+        )
+        bounded = await import_snapshot(
+            db,
+            tenant.tenant_id,
+            _doc(
+                source_ref=f"study-management:{SOURCE_ID}:v9",
+                recruitment_starts_at="2026-11-02T08:00:00+05:30",
+                recruitment_ends_at="2027-06-30T00:00:00+00:00",
+            ),
+        )
+
+        snapshots = {s.version: s for s in await _snapshots(db, no_dates.study_id)}
+    start = datetime(2026, 11, 2, 2, 30, tzinfo=UTC)
+    assert (no_dates.version, open_ended.version, bounded.version) == (1, 2, 3)
+    assert [(s.recruitment_starts_at, s.recruitment_ends_at) for s in snapshots.values()] == [
+        (None, None),
+        (start, None),
+        (start, datetime(2027, 6, 30, tzinfo=UTC)),
+    ]
+
+
+async def test_the_database_refuses_an_end_not_after_the_start(
+    connection: AsyncConnection,
+) -> None:
+    # The file check refuses it first; the constraint keeps any other writer honest.
+    async with _owner_session(connection) as db:
+        tenant = await _tenant(db)
+        await bind_tenant(db, tenant.tenant_id)
+        moment = datetime(2027, 1, 1, tzinfo=UTC)
+        db.add(
+            StudySnapshot(
+                tenant_id=tenant.tenant_id,
+                study_id=tenant.study_id,
+                version=2,
+                title="[SYNTHETIC] Open study",
+                recruitment_status=RecruitmentStatus.RECRUITING,
+                recruitment_starts_at=moment,
+                recruitment_ends_at=moment,
+                language=Language.EN,
+                facts={},
+                source_ref="synthetic:test-fixture:v2",
+                approved_by="synthetic-fixture",
+                approved_at=datetime(2026, 11, 20, tzinfo=UTC),
+                is_synthetic=True,
+            )
+        )
+
+        with pytest.raises(IntegrityError, match="ck_study_snapshots_recruitment_dates_in_order"):
+            await db.flush()
+
+
+async def test_a_rename_leaves_history_and_pinned_drafts_with_the_approved_title(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    # v1 is approved as "Blood pressure study", a draft is pinned to it, then v2 renames the
+    # study and closes it with an approved end date. Every read of v1 keeps the v1 title.
+    async with _as_owner(connection), _session(connection) as db:
+        v1 = await import_snapshot(db, world.a.tenant_id, _doc())
+        db.add(
+            MembershipStudy(tenant_id=world.a.tenant_id, user_sub="creator-a", study_id=v1.study_id)
+        )
+        await db.commit()
+    headers = auth("creator-a", world.a.tenant_id)
+    draft = await client.post(
+        "/v1/marketing/creatives",
+        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={
+            "study_id": str(v1.study_id),
+            "prompt": "Invite adults with high blood pressure to learn about the study.",
+            "language": "en",
+            "channel": "facebook",
+            "post_format": "feed_image",
+        },
+    )
+    async with _as_owner(connection), _session(connection) as db:
+        v2 = await import_snapshot(
+            db,
+            world.a.tenant_id,
+            _doc(
+                source_ref=f"study-management:{SOURCE_ID}:v8",
+                title="[SYNTHETIC] Hypertension study",
+                recruitment_status="closed",
+                recruitment_starts_at="2026-11-02T00:00:00+00:00",
+                recruitment_ends_at="2026-11-25T00:00:00+00:00",
+            ),
+        )
+        await db.commit()
+
+    study = await client.get(f"/v1/marketing/studies/{v1.study_id}", headers=headers)
+    history = await client.get(f"/v1/marketing/studies/{v1.study_id}/snapshots", headers=headers)
+    pinned = await client.get(f"/v1/marketing/creatives/{draft.json()['id']}", headers=headers)
+    context = await client.get("/v1/marketing/context", headers=headers)
+
+    assert draft.status_code == 201, draft.text
+    assert study.json()["title"] == "[SYNTHETIC] Hypertension study"
+    assert study.json()["availability"] == "closed"
+    assert study.json()["latest_snapshot"]["study_title"] == "[SYNTHETIC] Hypertension study"
+    titles = {s["snapshot_id"]: s["study_title"] for s in history.json()["items"]}
+    assert titles == {
+        str(v2.snapshot_id): "[SYNTHETIC] Hypertension study",
+        str(v1.snapshot_id): "[SYNTHETIC] Blood pressure study",
+    }
+    # The draft stays on v1, and v1 still reads with its own title and no invented dates.
+    assert pinned.status_code == 200
+    assert pinned.json()["study_snapshot_id"] == str(v1.snapshot_id)
+    [v1_read] = [s for s in history.json()["items"] if s["snapshot_id"] == str(v1.snapshot_id)]
+    assert (v1_read["recruitment_starts_at"], v1_read["recruitment_ends_at"]) == (None, None)
+    [in_context] = [s for s in context.json()["studies"] if s["study_id"] == str(v1.study_id)]
+    assert in_context["study_title"] == "[SYNTHETIC] Hypertension study"

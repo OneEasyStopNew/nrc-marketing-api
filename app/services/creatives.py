@@ -1,6 +1,8 @@
 # Creative drafts: explicit creation, immutable versions and optimistic concurrency.
 
 from collections.abc import Mapping
+from datetime import UTC, datetime
+from types import MappingProxyType
 from typing import Any, Final
 from uuid import UUID, uuid4
 
@@ -16,7 +18,8 @@ from app.core.errors import (
     VersionConflictError,
 )
 from app.models import Asset, Creative, CreativeVersion, Membership, StudySnapshot
-from app.models.enums import BriefField, RecruitmentStatus
+from app.models.enums import BriefField, RecruitmentPhase
+from app.models.studies import RECRUITMENT_OVER
 from app.schemas.creatives import (
     CreativeCreate,
     CreativeRead,
@@ -288,9 +291,22 @@ async def _latest_open_snapshot(
     )
     if snapshot is None:
         raise StudySnapshotMissingError()
-    if snapshot.recruitment_status is RecruitmentStatus.CLOSED:
-        raise StudyClosedError()
+    phase = snapshot.recruitment_phase(datetime.now(UTC))
+    if phase in RECRUITMENT_OVER:
+        # details.recruitment tells an explicit close from an approved end date that passed.
+        raise StudyClosedError(
+            _RECRUITMENT_OVER_MESSAGES[phase], details={"recruitment": phase.value}
+        )
     return snapshot
+
+
+_RECRUITMENT_OVER_MESSAGES: Final = MappingProxyType(
+    {
+        RecruitmentPhase.CLOSED: StudyClosedError.default_message,
+        RecruitmentPhase.PAST: "Recruitment for this study has ended, so new creatives cannot "
+        "be started.",
+    }
+)
 
 
 _BRIEF_NAMES: Final = frozenset(field.value for field in BriefField)
