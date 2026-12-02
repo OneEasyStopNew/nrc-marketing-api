@@ -258,6 +258,7 @@ async def _new_snapshot_with_sites(
                 tenant_id=tenant_id,
                 study_id=study_id,
                 version=2,
+                title="[SYNTHETIC] Open study",
                 recruitment_status=RecruitmentStatus.RECRUITING,
                 language=Language.EN,
                 facts={**SYNTHETIC_FACTS, "sites": sites},

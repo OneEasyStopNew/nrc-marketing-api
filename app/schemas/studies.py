@@ -11,19 +11,28 @@ from app.schemas.tenancy import PostFormatOption, StudySnapshotRead
 
 
 class StudyAvailability(StrEnum):
-    # Closed is a decision about the study; no_approved_snapshot means its facts are not in yet.
+    # The latest snapshot's status read against its approved dates, at the time of the request.
+    # closed is the source's explicit decision; recruitment_ended means the approved end date
+    # passed; no_approved_snapshot means the study's facts are not in yet.
     RECRUITING = "recruiting"
+    NOT_YET_RECRUITING = "not_yet_recruiting"
+    RECRUITMENT_ENDED = "recruitment_ended"
     CLOSED = "closed"
     NO_APPROVED_SNAPSHOT = "no_approved_snapshot"
 
 
 class StudyRead(ApiModel):
     study_id: UUID
-    title: str
+    title: str = Field(
+        description="The current title (the latest snapshot's). Older snapshots keep the title "
+        "they were approved with."
+    )
     external_ref: str | None
     availability: StudyAvailability = Field(
-        description="Only recruiting studies accept new drafts. Existing drafts of closed "
-        "studies stay readable."
+        description="The latest snapshot's recruitment_status read against its recruitment "
+        "dates now. recruiting and not_yet_recruiting studies accept new drafts; "
+        "recruitment_ended and closed studies do not, and their drafts and snapshot history "
+        "stay readable."
     )
     latest_snapshot: StudySnapshotRead | None = Field(
         description="Null until an approved snapshot is imported."

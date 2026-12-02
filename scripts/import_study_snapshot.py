@@ -8,6 +8,12 @@ The file names the study in the source system (external_ref), the source version
 fills in or changes a study fact. The file holds marketing-safe study facts only, never patient
 data, and unknown fields are refused.
 
+Each snapshot keeps the title it was approved with; the study shows the latest one. The optional
+recruitment_starts_at / recruitment_ends_at are the source's approved recruitment dates (aware
+timestamps, half-open window). A date the file leaves out stays unknown (null), never filled in;
+leaving out the end gives an open-ended study. An end not after the start is refused.
+recruitment_status "closed" is the source's explicit close and wins over the dates.
+
 Results:
     created      a new study, with snapshot version 1
     new_version  the next snapshot version of an existing study
@@ -128,6 +134,13 @@ class SnapshotDocument(BaseModel):
     source_ref: Annotated[str, _ref(300)] = Field(description="The source version of these facts.")
     title: Annotated[str, AfterValidator(_text(300))]
     recruitment_status: RecruitmentStatus
+    recruitment_starts_at: AwareDatetime | None = Field(
+        default=None, description="Approved start of recruitment; leave out when unknown."
+    )
+    recruitment_ends_at: AwareDatetime | None = Field(
+        default=None,
+        description="Approved end of recruitment; leave out for an open-ended or unknown end.",
+    )
     language: Language
     facts: SnapshotFacts
     approved_by: Annotated[str, _ref(200)]
@@ -138,6 +151,12 @@ class SnapshotDocument(BaseModel):
     def _checked(self) -> Self:
         if self.approved_at > datetime.now(UTC):
             raise ValueError("approved_at must not be in the future")
+        if (
+            self.recruitment_starts_at is not None
+            and self.recruitment_ends_at is not None
+            and self.recruitment_ends_at <= self.recruitment_starts_at
+        ):
+            raise ValueError("recruitment_ends_at must be after recruitment_starts_at")
         # Synthetic fixtures are labelled where users see them, and real studies never are.
         if self.is_synthetic != self.title.startswith(SYNTHETIC_LABEL):
             raise ValueError(
@@ -199,14 +218,34 @@ def load_document(raw: bytes) -> SnapshotDocument:
     return SnapshotDocument.model_validate(parsed)
 
 
-def _content(
-    status: RecruitmentStatus,
-    language: Language,
-    facts: dict[str, object],
-    approved_by: str,
-    approved_at: datetime,
-) -> tuple[object, ...]:
-    return (status, language, facts, approved_by, approved_at.astimezone(UTC))
+def _utc(value: datetime | None) -> datetime | None:
+    return None if value is None else value.astimezone(UTC)
+
+
+def _stored_content(snapshot: StudySnapshot) -> tuple[object, ...]:
+    return (
+        snapshot.title,
+        snapshot.recruitment_status,
+        _utc(snapshot.recruitment_starts_at),
+        _utc(snapshot.recruitment_ends_at),
+        snapshot.language,
+        snapshot.facts,
+        snapshot.approved_by,
+        _utc(snapshot.approved_at),
+    )
+
+
+def _file_content(doc: SnapshotDocument, facts: dict[str, object]) -> tuple[object, ...]:
+    return (
+        doc.title,
+        doc.recruitment_status,
+        _utc(doc.recruitment_starts_at),
+        _utc(doc.recruitment_ends_at),
+        doc.language,
+        facts,
+        doc.approved_by,
+        _utc(doc.approved_at),
+    )
 
 
 async def import_snapshot(
@@ -261,20 +300,14 @@ async def import_snapshot(
                 f"source version {doc.source_ref!r} is snapshot {same_source.version}, older than "
                 f"the latest ({snapshots[0].version}); import a new source version instead"
             )
-        same = _content(
-            same_source.recruitment_status,
-            same_source.language,
-            same_source.facts,
-            same_source.approved_by,
-            same_source.approved_at,
-        ) == _content(doc.recruitment_status, doc.language, facts, doc.approved_by, doc.approved_at)
-        if not same or study.title != doc.title:
+        if _stored_content(same_source) != _file_content(doc, facts):
             raise SnapshotImportRefusedError(
                 f"source version {doc.source_ref!r} was imported with different content; a "
                 "source version never changes, so give the new facts a new source version"
             )
         return ImportOutcome(ImportResult.UNCHANGED, study.id, same_source.id, same_source.version)
 
+    # The study shows the newest title; older snapshots keep the one they were approved with.
     study.title = doc.title
     version = (latest.version if latest is not None else 0) + 1
     return await _add_snapshot(
@@ -296,7 +329,10 @@ async def _add_snapshot(
         tenant_id=study.tenant_id,
         study_id=study.id,
         version=version,
+        title=doc.title,
         recruitment_status=doc.recruitment_status,
+        recruitment_starts_at=doc.recruitment_starts_at,
+        recruitment_ends_at=doc.recruitment_ends_at,
         language=doc.language,
         facts=facts,
         source_ref=doc.source_ref,

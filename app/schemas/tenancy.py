@@ -47,11 +47,25 @@ class StudyFacts(ApiModel):
 
 class StudySnapshotRead(ApiModel):
     study_id: UUID
-    study_title: str
+    study_title: str = Field(
+        description="The title approved with this snapshot. A later rename does not change it."
+    )
     study_external_ref: str | None
     snapshot_id: UUID
     version: int
-    recruitment_status: RecruitmentStatus
+    recruitment_status: RecruitmentStatus = Field(
+        description="The source's explicit decision. closed wins over the recruitment dates."
+    )
+    recruitment_starts_at: datetime | None = Field(
+        description="Approved start of recruitment, from the source. Null when the source gave "
+        "none: unknown, never filled in. The window is half-open, so recruiting starts at this "
+        "instant."
+    )
+    recruitment_ends_at: datetime | None = Field(
+        description="Approved end of recruitment, from the source; always after "
+        "recruitment_starts_at. Null when the source gave none (open-ended or unknown). "
+        "Recruitment has ended at this instant."
+    )
     language: Language
     facts: StudyFacts
     source_ref: str

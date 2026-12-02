@@ -98,7 +98,7 @@ async def get_context(db: AsyncSession, ctx: TenantContext) -> ContextRead:
         await db.execute(select(Tenant.name).where(Tenant.id == ctx.tenant_id))
     ).scalar_one()
     rows = await db.execute(
-        select(StudySnapshot, Study.title, Study.external_ref)
+        select(StudySnapshot, Study.external_ref)
         .join(
             Study,
             and_(Study.tenant_id == StudySnapshot.tenant_id, Study.id == StudySnapshot.study_id),
@@ -108,7 +108,7 @@ async def get_context(db: AsyncSession, ctx: TenantContext) -> ContextRead:
         .order_by(StudySnapshot.study_id, StudySnapshot.version.desc())
     )
     snapshots = sorted(
-        (studies.snapshot_read(snapshot, title, ref) for snapshot, title, ref in rows),
+        (studies.snapshot_read(snapshot, ref) for snapshot, ref in rows),
         key=lambda study: study.study_title,
     )
     return ContextRead(
