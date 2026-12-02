@@ -5822,6 +5822,8 @@
         "type": "string",
         "enum": [
           "recruiting",
+          "not_yet_recruiting",
+          "recruitment_ended",
           "closed",
           "no_approved_snapshot"
         ],
@@ -5957,7 +5959,8 @@
           },
           "title": {
             "type": "string",
-            "title": "Title"
+            "title": "Title",
+            "description": "The current title (the latest snapshot's). Older snapshots keep the title they were approved with."
           },
           "external_ref": {
             "anyOf": [
@@ -5972,7 +5975,7 @@
           },
           "availability": {
             "$ref": "#/components/schemas/StudyAvailability",
-            "description": "Only recruiting studies accept new drafts. Existing drafts of closed studies stay readable."
+            "description": "The latest snapshot's recruitment_status read against its recruitment dates now. recruiting and not_yet_recruiting studies accept new drafts; recruitment_ended and closed studies do not, and their drafts and snapshot history stay readable."
           },
           "latest_snapshot": {
             "anyOf": [
@@ -6034,7 +6037,8 @@
           },
           "study_title": {
             "type": "string",
-            "title": "Study Title"
+            "title": "Study Title",
+            "description": "The title approved with this snapshot. A later rename does not change it."
           },
           "study_external_ref": {
             "anyOf": [
@@ -6057,7 +6061,34 @@
             "title": "Version"
           },
           "recruitment_status": {
-            "$ref": "#/components/schemas/RecruitmentStatus"
+            "$ref": "#/components/schemas/RecruitmentStatus",
+            "description": "The source's explicit decision. closed wins over the recruitment dates."
+          },
+          "recruitment_starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recruitment Starts At",
+            "description": "Approved start of recruitment, from the source. Null when the source gave none: unknown, never filled in. The window is half-open, so recruiting starts at this instant."
+          },
+          "recruitment_ends_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recruitment Ends At",
+            "description": "Approved end of recruitment, from the source; always after recruitment_starts_at. Null when the source gave none (open-ended or unknown). Recruitment has ended at this instant."
           },
           "language": {
             "$ref": "#/components/schemas/Language"
@@ -6092,6 +6123,8 @@
           "snapshot_id",
           "version",
           "recruitment_status",
+          "recruitment_starts_at",
+          "recruitment_ends_at",
           "language",
           "facts",
           "source_ref",

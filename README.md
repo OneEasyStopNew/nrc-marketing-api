@@ -63,6 +63,7 @@ uv run python -m scripts.import_study_snapshot --tenant-id <tenant-uuid> --file 
   "source_ref": "study-management:SM-2026-0142:v7",
   "title": "[SYNTHETIC] Blood pressure study",
   "recruitment_status": "recruiting",
+  "recruitment_starts_at": "2026-11-24T00:00:00+00:00",
   "language": "en",
   "facts": {
     "condition": "high blood pressure",
@@ -85,6 +86,17 @@ uv run python -m scripts.import_study_snapshot --tenant-id <tenant-uuid> --file 
   the source version of these facts.
 - A new `source_ref` adds the next snapshot version. A new version with `"recruitment_status":
   "closed"` closes the study: no new drafts, and existing ones stay readable.
+- Each snapshot keeps the `title` it was approved with. A new version with another title renames
+  the study, but older versions in the history (and drafts pinned to them) keep their own title.
+- `recruitment_starts_at` and `recruitment_ends_at` are the approved recruitment dates from the
+  source, as timestamps with a time zone. Both are optional: a date left out stays unknown (null
+  in the API), and no end means an open-ended study. An end that is not after the start is
+  refused. The window is half-open: recruiting from the start instant, ended at the end instant.
+- Study `availability` reads the latest snapshot now: `closed` when the source closed it
+  (whatever the dates say), `not_yet_recruiting` before the start, `recruitment_ended` from the
+  end, otherwise `recruiting`. New drafts and image generation stop for `closed` and
+  `recruitment_ended` (`409 STUDY_CLOSED`, `details.recruitment` = `closed` or `past`); a study
+  that has not started yet can still be prepared. History and existing drafts stay readable.
 - Importing the same file again changes nothing. A `source_ref` that was already imported with
   different content, an older `source_ref`, or mixing synthetic and real snapshots is refused
   (exit code 2) and nothing is written.
