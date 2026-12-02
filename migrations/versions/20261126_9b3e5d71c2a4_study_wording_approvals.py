@@ -6,8 +6,9 @@ and who approved it and when. The plain text lists stay as they are, so readers 
 don't change.
 
 Existing snapshots get records built from what they already hold: keys claim-1, claim-2, ... and
-disclosure-1, ... by position; per study and key, the version goes up when the text changes from
-one snapshot to the next, and the approval is the snapshot's own (approved_by, approved_at).
+disclosure-1, ... by position; per study and key, the version goes up when the text or the
+language changes from one snapshot to the next (the importer's rule), and the approval is the
+snapshot's own (language, approved_by, approved_at).
 Snapshots that already have records are left alone, so a re-run changes nothing.
 
 study_snapshots forces row level security, so even the owner only sees the current tenant's
@@ -70,7 +71,13 @@ def with_records(
             earlier = latest.get(f"{records_field}/{key}")
             digest = _sha256(text)
             record: Mapping[str, Any]
-            if earlier is not None and earlier["text_sha256"] == digest:
+            # Same rule as the importer: a record carries over only when both the text and the
+            # language match. The same literal in another language is a new approval.
+            if (
+                earlier is not None
+                and earlier["text_sha256"] == digest
+                and earlier["language"] == language
+            ):
                 record = earlier
             else:
                 record = {

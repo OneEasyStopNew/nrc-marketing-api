@@ -616,3 +616,36 @@ def test_the_backfill_keys_existing_wording_by_position_and_versions_changes() -
         ("disclosure-1", 2, "second@example.org"),
         ("disclosure-2", 1, "second@example.org"),
     ]
+
+
+def test_the_backfill_gives_the_same_wording_in_another_language_a_new_approval() -> None:
+    # Two older snapshots with identical claim and disclosure text, approved in different
+    # languages by different people. The second must not inherit the first one's approval.
+    backfill = _backfill_module()
+    facts = {"approved_claims": ["Claim."], "required_disclosures": [_VOLUNTARY]}
+
+    first, latest = backfill.with_records(
+        facts,
+        language="en",
+        approved_by="first@example.org",
+        approved_at=datetime(2026, 11, 1, tzinfo=UTC),
+        previous={},
+    )
+    second, _ = backfill.with_records(
+        facts,
+        language="es",
+        approved_by="second@example.org",
+        approved_at=datetime(2026, 11, 2, tzinfo=UTC),
+        previous=latest,
+    )
+
+    records = [*second["approved_claim_records"], *second["required_disclosure_records"]]
+    assert [(r["key"], r["version"], r["language"], r["approved_by"]) for r in records] == [
+        ("claim-1", 2, "es", "second@example.org"),
+        ("disclosure-1", 2, "es", "second@example.org"),
+    ]
+    assert {r["approved_at"] for r in records} == {"2026-11-02T00:00:00+00:00"}
+    assert [r["text_sha256"] for r in records] == [
+        r["text_sha256"]
+        for r in (*first["approved_claim_records"], *first["required_disclosure_records"])
+    ]
