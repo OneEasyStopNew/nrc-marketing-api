@@ -21,7 +21,7 @@ from app.core.errors import ValidationJobError
 from app.main import create_app
 from app.models import Job, ValidationRun
 from app.models.enums import ExecutionState, JudgeFailure, ModelCheckFailure, PolicyLanguage
-from app.services import rules, validation_jobs, validations
+from app.services import judging, rules, validation_jobs, validations
 from app.services.jobs import RUN_EVENT, transition
 from app.services.policy_context import AuroraPolicyContextProvider
 from app.services.providers import text_judge
@@ -171,7 +171,7 @@ async def test_the_run_records_the_model_prompt_and_versions(
         )
     ).one()
     assert run.judge_model_id == SIMULATED_JUDGE_MODEL_ID
-    assert run.judge_prompt_version == "judge-prompt-v1"
+    assert run.judge_prompt_version == judging.PROMPT_TEMPLATE_VERSION
     assert run.judge_attempts == 1
     assert run.evaluation_version == rules.EVALUATION_VERSION
     assert run.reuse_key is not None

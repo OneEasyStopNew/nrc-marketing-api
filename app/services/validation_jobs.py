@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.errors import AppError, ValidationJobError
 from app.models import Creative, Job
-from app.models.enums import ExecutionState, JobStage, ModelCheckFailure
+from app.models.enums import ExecutionState, JobStage, ModelCheckFailure, ValidationInputKind
 from app.services import judging, policies, rules, validations
 from app.services.jobs import transition
 from app.services.policy_context import PolicyContextProvider, StoredManifest
@@ -98,7 +98,17 @@ async def run(
         review = None
         if open_rules and judge is not None:
             outcome = await _review(
-                db, job, judge, text, open_rules, stored, settings, now, heartbeat, retry_delay
+                db,
+                job,
+                judge,
+                kind,
+                text,
+                open_rules,
+                stored,
+                settings,
+                now,
+                heartbeat,
+                retry_delay,
             )
             if outcome is None or isinstance(outcome, float):
                 return outcome
@@ -152,6 +162,7 @@ async def _review(
     db: AsyncSession,
     job: Job,
     judge: TextJudge,
+    kind: ValidationInputKind,
     text: str,
     open_rules: list[rules.GraphRule],
     stored: StoredManifest,
@@ -175,6 +186,7 @@ async def _review(
             judge,
             text,
             context,
+            kind=kind,
             max_output_tokens=settings.validation_model_max_output_tokens,
             max_attempts=settings.validation_model_max_attempts,
             before_call=lambda: heartbeat(db),

@@ -4,11 +4,12 @@
 import json
 from collections.abc import Mapping
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from app.models.enums import CheckType, Gate, Severity
+from app.models.enums import CheckType, Gate, Severity, ValidationInputKind
 from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import SourceReference
 from app.services import judging, rules
@@ -91,9 +92,12 @@ async def _run(
     return eval_judge.build_report(judge.model_id, cases, results, mandatory)
 
 
-def test_the_case_file_is_valid_and_every_text_leaves_its_rules_to_the_model() -> None:
+@pytest.mark.parametrize(
+    "path", [eval_judge.DEFAULT_CASES, eval_judge.SCENE_CASES], ids=lambda path: path.name
+)
+def test_the_case_file_is_valid_and_every_text_leaves_its_rules_to_the_model(path: Path) -> None:
     # A prohibited phrase would be caught by code and never reach the model in production.
-    cases = eval_judge.load_cases(eval_judge.DEFAULT_CASES)
+    cases = eval_judge.load_cases(path)
     graph = load_synthetic_graph()
     by_id = {rule.rule_id: rule for rule in graph.rules}
     graph_rules = [
@@ -120,6 +124,28 @@ def test_the_case_file_is_valid_and_every_text_leaves_its_rules_to_the_model() -
     for case in cases.cases:
         sent = rules.rules_for_model(case.text, graph_rules, facts)
         assert [rule.rule_id for rule in sent] == cases.rules, case.id
+
+
+def test_the_scene_file_covers_briefs_and_captions_with_clean_and_violating_cases() -> None:
+    cases = eval_judge.load_cases(eval_judge.SCENE_CASES).cases
+
+    briefs = [case for case in cases if case.input_kind is ValidationInputKind.BRIEF]
+    captions = [case for case in cases if case.input_kind is ValidationInputKind.TEXT]
+    assert len(cases) >= 12
+    assert briefs
+    assert captions
+    assert any(case.expect_fail for case in briefs)
+    assert any(not case.expect_fail and not case.unreadable for case in briefs)
+    assert any(case.unreadable for case in briefs)
+
+
+def test_every_case_is_sent_under_the_instructions_of_its_own_field() -> None:
+    cases = eval_judge.load_cases(eval_judge.SCENE_CASES)
+    context = eval_judge.judge_context(load_synthetic_graph(), cases.rules)
+
+    for case in cases.cases:
+        request = judging.build_request(case.text, case.input_kind, context, 1000)
+        assert request.system == judging.system_prompt(case.input_kind), case.id
 
 
 def test_labels_must_name_the_evaluated_rules() -> None:
