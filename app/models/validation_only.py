@@ -47,7 +47,7 @@ class VersionChange(StrEnum):
 
 class MediaKind(StrEnum):
     IMAGE = "image"
-    # NRC-3 accepts images only today; video is in the contract so its component can wait for it.
+    # NRC-3 accepts MP4 video (#54); its component answers NOT_AVAILABLE until NRC-9 is wired.
     VIDEO = "video"
 
 

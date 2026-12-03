@@ -39,7 +39,7 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
 |---|---|---|
 | caption | there is a caption | Wired: NRC-5 policy context + NRC-7 code checks of the rules it selects |
 | image | an image is attached | NOT_AVAILABLE (NRC-8) |
-| video | a video is attached | NOT_AVAILABLE (NRC-9); NRC-3 takes images only, so never yet |
+| video | a video is attached | NOT_AVAILABLE (NRC-9). NRC-3 accepts MP4 since #54; a video is never read as an image |
 | disclosures | always | Wired: disclosure rules over every text read |
 | cross_media | caption + media, or 2+ media | NOT_AVAILABLE (needs NRC-8/9 text) |
 
@@ -121,7 +121,7 @@ and the generation handoff. Production wiring uses the NotAvailable stand-ins.
 |---|---|---|
 | Image OCR/visual component | Firoz | NRC-8, PR #36 not merged. Its jobs need a `creative_id`; an adapter must take an uploaded asset plus pins, or jobs must allow these creatives. |
 | Text judge for captions | Dinesh / Firoz | NRC-7 (#31) judges captions in a worker job; these captions are checked in the request, so the model check needs a validation job for client content. |
-| Video component | Firoz | NRC-9 not started; NRC-3 takes no video yet. |
+| Video component | Firoz | NRC-9 not started. NRC-3 (#54) now stores READY MP4s with probe metadata; NRC-9 needs a transcript/scene validator behind the `video` port, and a video post format (`feed_image` is the only one). |
 | Cross-media contradictions | Firoz | Needs NRC-8 OCR text and NRC-9 transcripts. |
 | Correction proposals and overlay rendering | Firoz | NRC-11 not started. Port: `CorrectionEngine`. |
 | Carousel | Firoz / Dinesh | No carousel post format in main (NRC-32). `feed_image` takes 1 item. |

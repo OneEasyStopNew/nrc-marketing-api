@@ -4,10 +4,12 @@ Validators that main does not have yet (NRC-8 image, NRC-9 video, cross-media) a
 correction engine are replaced only where a test says so, by SIMULATED fakes defined here.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from decimal import Decimal
+from types import MappingProxyType
+from typing import Any, Final
 from uuid import UUID, uuid4
 
 import httpx
@@ -56,6 +58,19 @@ API = "/v1/marketing/client-creatives"
 CLEAN = "Learn about a research study near you. Taking part is voluntary."
 RISKY = "Guaranteed results with this new drug. Learn more today."
 NO_DISCLOSURE = "Learn about a study near you."
+# What the NRC-3 probe records for a READY H.264/AAC clip (app.services.video_probe).
+VIDEO_PROBE: Final[Mapping[str, object]] = MappingProxyType(
+    {
+        "duration_ms": 15_000,
+        "frame_rate": Decimal("30.000"),
+        "container": "mp4",
+        "video_codec": "h264",
+        "audio_codec": "aac",
+        "has_audio": True,
+        "inspector": "ffprobe",
+        "inspector_version": "7.1",
+    }
+)
 TABLES = (
     "client_creatives",
     "client_creative_versions",
@@ -215,9 +230,14 @@ async def _upload(
 ) -> UUID:
     # A READY NRC-3 upload and its asset, as the media worker leaves them. A versioned bucket
     # gives every stored object its own version id; versioned=False is a bucket without one.
+    # A video carries what the probe found (the assets CHECK video_fields_match_type needs it).
     asset_id = uuid4()
     digest = checksum or uuid4().hex * 2
     s3_version_id = version_id or (f"v-{uuid4().hex}" if versioned else None)
+    is_video = mime_type.startswith("video/")
+    extension = "mp4" if is_video else "png"
+    name = "clip.mp4" if is_video else "poster.png"
+    probed = VIDEO_PROBE if is_video else {}
     async with as_tenant_owner(connection, tenant_id):
         await connection.execute(
             insert(MediaUpload).values(
@@ -226,16 +246,17 @@ async def _upload(
                 study_id=study_id,
                 purpose=UploadPurpose.CREATIVE_MEDIA,
                 state=UploadState.READY,
-                name="poster.png",
+                name=name,
                 declared_mime_type=mime_type,
                 declared_size_bytes=2048,
                 declared_checksum_sha256=digest,
                 bucket="nrc-test-media",
-                s3_key=f"uploads/{asset_id}.png",
+                s3_key=f"uploads/{asset_id}.{extension}",
                 s3_version_id=s3_version_id,
                 upload_url_expires_at=datetime(2026, 12, 1, tzinfo=UTC),
                 identifiable_person=IdentifiablePerson.NO,
                 created_by="creator-a",
+                **probed,
             )
         )
         await connection.execute(
@@ -244,10 +265,10 @@ async def _upload(
                 tenant_id=tenant_id,
                 study_id=study_id,
                 upload_id=asset_id,
-                name="poster.png",
+                name=name,
                 origin="uploaded",
                 bucket="nrc-test-media",
-                s3_key=f"uploads/{asset_id}.png",
+                s3_key=f"uploads/{asset_id}.{extension}",
                 s3_version_id=s3_version_id,
                 mime_type=mime_type,
                 width_px=1080,
@@ -255,6 +276,7 @@ async def _upload(
                 size_bytes=2048,
                 checksum_sha256=digest,
                 created_by="creator-a",
+                **probed,
             )
         )
     return asset_id
@@ -429,6 +451,32 @@ async def test_uploaded_image_blocks_readiness_until_image_validation_is_wired(
     assert {("COMPONENT_NOT_AVAILABLE", "image"), ("COMPONENT_NOT_AVAILABLE", "cross_media")} <= (
         _blockers(report)
     )
+
+
+async def test_uploaded_video_is_checked_as_video_and_blocks_readiness_until_nrc9(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, connection: AsyncConnection
+) -> None:
+    # A READY NRC-3 video: never read as an image, and its check is NOT_AVAILABLE until NRC-9.
+    asset = await _upload(connection, world.a.tenant_id, world.a.study_id, mime_type="video/mp4")
+    created = await _created(client, auth, world, media=[asset])
+
+    report = await _reported(client, auth, world, created["id"])
+
+    components = _components(report)
+    assert created["current"]["media"][0]["kind"] == "video"
+    assert components["video"]["mandatory"] is True
+    assert components["video"]["status"] == "NOT_AVAILABLE"
+    assert components["video"]["outcome"] is None
+    assert "NRC-9" in components["video"]["waits_on"]
+    assert components["image"]["mandatory"] is False
+    assert components["image"]["status"] == "NOT_APPLICABLE"
+    assert report["outcome"] == "NEEDS_REVIEW"
+    assert report["ready_for_approval"] is False
+    blockers = _blockers(report)
+    assert {("COMPONENT_NOT_AVAILABLE", "video"), ("COMPONENT_NOT_AVAILABLE", "cross_media")} <= (
+        blockers
+    )
+    assert ("COMPONENT_NOT_AVAILABLE", "image") not in blockers
 
 
 async def test_image_without_caption_cannot_confirm_the_disclosure(
