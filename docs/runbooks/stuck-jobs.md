@@ -25,7 +25,7 @@ kubectl -n nrc-marketing logs deploy/connector-worker --since=30m | grep -E '"le
 The backlog KEDA scales on (due, unprocessed events; as `marketing_worker`):
 
 ```sql
-SELECT outbox_backlog(ARRAY['job.run']);
+SELECT outbox_backlog(ARRAY['job.run', 'validation.run']);
 ```
 
 A backlog that grows while workers run means every lease is failing: look for

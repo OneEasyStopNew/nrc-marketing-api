@@ -1,6 +1,9 @@
 # outbox_backlog() (NRC-26): the number KEDA scales the connector worker on. A count across tenants
 # that only marketing_worker may read, and nothing but a count.
 
+import json
+import re
+
 import httpx
 import pytest
 from sqlalchemy import text
@@ -11,9 +14,10 @@ from app.core.config import get_settings
 from app.db.session import bind_tenant
 from app.services.assets import ASSET_GENERATED_EVENT
 from app.services.jobs import RUN_EVENT
-from app.workers.connector import run_once
+from app.workers.connector import EVENT_HANDLERS, run_once
 from tests.conftest import (
     APP_ROLE,
+    ROOT,
     AuthHeaders,
     FakeSink,
     ScriptedProvider,
@@ -27,6 +31,7 @@ from tests.conftest import (
 # What the chart's ScaledObject runs (deploy/helm/nrc-marketing-api/templates/worker-keda.yaml).
 BACKLOG = text("SELECT outbox_backlog(CAST(:types AS text[]))")
 FUNCTION = "outbox_backlog(text[])"
+CHART_VALUES = ROOT / "deploy" / "helm" / "nrc-marketing-api" / "values.yaml"
 
 
 async def _backlog(sessions: Sessions, world: World, *event_types: str) -> int:
@@ -35,6 +40,16 @@ async def _backlog(sessions: Sessions, world: World, *event_types: str) -> int:
         await bind_tenant(db, world.b.tenant_id)
         count = await db.scalar(BACKLOG, {"types": list(event_types)})
     return int(count or 0)
+
+
+def test_the_chart_scales_on_every_event_type_the_worker_leases() -> None:
+    # A type the worker leases but KEDA doesn't count (validation.run, NRC-7) would never wake a
+    # worker scaled to its minimum, so its jobs would wait.
+    values = CHART_VALUES.read_text(encoding="utf-8")
+    match = re.search(r"^ {4}eventTypes: (\[.*\])$", values, re.MULTILINE)
+
+    assert match is not None
+    assert sorted(json.loads(match.group(1))) == sorted(EVENT_HANDLERS)
 
 
 async def test_backlog_counts_due_events_of_the_asked_types_across_tenants(

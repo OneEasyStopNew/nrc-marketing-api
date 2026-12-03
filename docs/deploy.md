@@ -161,9 +161,11 @@ pod in another namespace can't reach `marketing-api:8000`.
 ## Worker scaling with KEDA (off in staging)
 
 `worker.keda.enabled` replaces the worker's fixed replica count with a KEDA ScaledObject. KEDA's
-PostgreSQL scaler runs `SELECT outbox_backlog(ARRAY['job.run'])` (due, unprocessed events; a
-count only, see migration `292d90b00062`) as `marketing_worker`, using `KEDA_DATABASE_URL` from
-`marketing-db-worker` (a libpq URL, which the deploy workflow writes). One replica per 5 due
+PostgreSQL scaler runs `SELECT outbox_backlog(ARRAY['job.run', 'validation.run'])` (due,
+unprocessed generation and validation events; a count only, see migration `292d90b00062`) as
+`marketing_worker`, using `KEDA_DATABASE_URL` from `marketing-db-worker` (a libpq URL, which the
+deploy workflow writes). `worker.keda.eventTypes` must list every key of the worker's
+`EVENT_HANDLERS`, or work of a missing type never scales a worker up. One replica per 5 due
 events, between `minReplicas` (1) and `maxReplicas` (3), never above `replicaCeiling` (6); one
 replica removed a minute at most. The API keeps its CPU HPA; no HPA targets the worker. More
 workers clear a backlog of polls and downloads faster but never send more to Higgsfield than

@@ -26,9 +26,9 @@ alerts:
 
   - name: OutboxBacklogHigh
     severity: warning
-    what: Due job.run events are piling up; workers are down, stuck or too few.
+    what: Due job.run and validation.run events are piling up; workers are down, stuck or too few.
     signal:
-      sql: SELECT outbox_backlog(ARRAY['job.run'])   # as marketing_worker; KEDA reads the same number
+      sql: SELECT outbox_backlog(ARRAY['job.run', 'validation.run'])   # as marketing_worker; KEDA reads the same number
     threshold: "> 20"
     for: 10m
     status: sql

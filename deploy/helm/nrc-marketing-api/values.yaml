@@ -110,8 +110,9 @@ worker:
     pollingIntervalSeconds: 30
     # Also the scale-down stabilization window.
     cooldownPeriodSeconds: 300
-    # The event types the connector worker leases (app.workers.connector.EVENT_HANDLERS).
-    eventTypes: ["job.run"]
+    # The event types the connector worker leases (app.workers.connector.EVENT_HANDLERS):
+    # generation jobs and, since NRC-7, validation jobs (tests/test_outbox_backlog.py checks it).
+    eventTypes: ["job.run", "validation.run"]
     connection:
       # Empty: the first of secrets.worker.
       secretName: ""
