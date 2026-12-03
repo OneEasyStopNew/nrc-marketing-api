@@ -26,6 +26,7 @@ from app.core.errors import (
     UnknownTimeZoneError,
     UploadLimitError,
     UploadNotAcceptedError,
+    ValidationLimitError,
     VersionConflictError,
     VersionRequiredError,
 )
@@ -46,6 +47,7 @@ STATUS_BY_ERROR: Final[Mapping[type, int]] = MappingProxyType(
         UploadNotAcceptedError: 422,
         UnknownTimeZoneError: 422,
         GenerationLimitError: 429,
+        ValidationLimitError: 429,
         UploadLimitError: 429,
         FeatureNotAvailableError: 501,
         DependencyUnavailableError: 503,

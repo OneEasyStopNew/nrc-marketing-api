@@ -3,12 +3,26 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKeyConstraint, Index, String, UniqueConstraint, func
+from sqlalchemy import (
+    DateTime,
+    ForeignKeyConstraint,
+    Index,
+    String,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
-from app.models.enums import ExecutionState, Outcome, ValidationInputKind, enum_column
+from app.models.enums import (
+    ExecutionState,
+    Outcome,
+    SuggestionState,
+    ValidationInputKind,
+    enum_column,
+)
 
 
 class ValidationRun(Base):
@@ -37,6 +51,13 @@ class ValidationRun(Base):
             "input_kind",
             "created_at",
         ),
+        # A later run may reuse this one's result only when its reuse_key is equal.
+        Index(
+            "ix_validation_runs_reuse",
+            "tenant_id",
+            "reuse_key",
+            postgresql_where=text("reuse_key IS NOT NULL"),
+        ),
         # Analytics (NRC-45) reads one tenant's runs over a created_at range.
         Index("ix_validation_runs_tenant_id_created_at", "tenant_id", "created_at"),
     )
@@ -52,12 +73,71 @@ class ValidationRun(Base):
     policy_bundle_id: Mapped[UUID]
     policy_bundle_version: Mapped[int]
     study_snapshot_version: Mapped[int]
-    # The policy context gathered for this run (NRC-5): evidence only until NRC-7 judges with it.
+    # The policy context gathered for this run (NRC-5); the outcome comes from its rules.
     context_manifest_id: Mapped[UUID | None]
     # The manifest's content hash when the run used it, so later changes to its JSON show.
     context_manifest_sha256: Mapped[str | None] = mapped_column(String(64))
+    # The model that judged the semantic rules (e.g. simulator:judge-v1); NULL when no model ran.
+    judge_model_id: Mapped[str | None] = mapped_column(String(100))
+    judge_prompt_version: Mapped[str | None] = mapped_column(String(40))
+    # Model calls made for this run; NULL when none.
+    judge_attempts: Mapped[int | None]
+    # Version of the code checks and merge logic that produced the result.
+    evaluation_version: Mapped[str | None] = mapped_column(String(40))
+    # sha256 hex of the content and every dependency version; reuse only on an equal key.
+    reuse_key: Mapped[str | None] = mapped_column(String(64))
     # gates, rule_results, findings and coverage_gaps; validated by the API schemas on read.
     result: Mapped[dict[str, object]] = mapped_column(JSONB)
     created_by: Mapped[str] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TextValidationSet(Base):
+    # One click of "validate all text" (NRC-7): the validation run of each field that has text,
+    # and the id of the job that suggests rewrites (id = that job's id). Insert-only.
+
+    __tablename__ = "text_validation_sets"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        ForeignKeyConstraint(["tenant_id", "creative_id"], ["creatives.tenant_id", "creatives.id"]),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[UUID]
+    creative_id: Mapped[UUID]
+    creative_version: Mapped[int]
+    # {input kind: validation run id} for the fields that had text. JSONB, so a new text field
+    # (image text, F64) needs no column; validated by app.services.text_sets on read.
+    field_runs: Mapped[dict[str, str]] = mapped_column(JSONB)
+    created_by: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TextSuggestion(Base):
+    # The rewrite suggestions of a text set, stored once by the worker (id = the set's id).
+
+    __tablename__ = "text_suggestions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "id"], ["text_validation_sets.tenant_id", "text_validation_sets.id"]
+        ),
+        # A later set may reuse this one's suggestions only when its reuse_key is equal.
+        Index(
+            "ix_text_suggestions_reuse",
+            "tenant_id",
+            "reuse_key",
+            postgresql_where=text("reuse_key IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[UUID]
+    state: Mapped[SuggestionState] = mapped_column(enum_column(SuggestionState))
+    # items and failure; validated by the API schemas on read.
+    result: Mapped[dict[str, object]] = mapped_column(JSONB)
+    model_id: Mapped[str | None] = mapped_column(String(100))
+    prompt_version: Mapped[str | None] = mapped_column(String(40))
+    attempts: Mapped[int | None]
+    reuse_key: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

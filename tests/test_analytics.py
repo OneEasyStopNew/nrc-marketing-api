@@ -42,6 +42,7 @@ from tests.conftest import (
     _spend,
     as_role,
     as_tenant_owner,
+    store_validations,
 )
 
 GENERATION = "/v1/marketing/analytics/generation"
@@ -803,7 +804,7 @@ async def test_replays_and_redelivered_events_do_not_double_count(
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    creative_id = await _creative(client, auth, world.a)
+    creative_id = await _creative(client, auth, world.a, sessions)
     key = uuid4().hex
     accepted = await _post_job(client, auth, world, creative_id, key=key)
     replayed = await _post_job(client, auth, world, creative_id, key=key)
@@ -833,7 +834,7 @@ async def test_replays_and_redelivered_events_do_not_double_count(
 
 
 async def test_validation_replay_counts_one_run(
-    client: httpx.AsyncClient, auth: AuthHeaders, world: World, members: None
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, members: None, sessions: Sessions
 ) -> None:
     creative = await client.post(
         "/v1/marketing/creatives",
@@ -855,6 +856,8 @@ async def test_validation_replay_counts_one_run(
             json=body,
         )
         assert sent.status_code == 202
+    # The worker stores the run (NRC-7); the replay joined the same job, so one run.
+    assert await store_validations(sessions) == 1
 
     figures = (
         await _get(client, auth, VALIDATION, "reviewer-a", world.a, **_today_window())
@@ -878,12 +881,14 @@ async def test_spend_reconciles_with_the_provider_spend_ledger(
     # Below the $0.09 per-image cap (NRC-10), so the job reaches submit.
     provider.cost_usd = Decimal("0.084")
     sink = FakeSink()
-    estimate_only = await _creative(client, auth, world.a)
+    estimate_only = await _creative(client, auth, world.a, sessions)
     assert (await _post_job(client, auth, world, estimate_only)).status_code == 202
     assert await run_once(sessions, {"simulator": provider}, sink, get_settings()) == 1
     # The second generation's provider states its cost.
     provider.actual_cost_usd = Decimal("0.081")
-    reported = await _creative(client, auth, world.a, prompt="Adults 40-65 may be eligible.")
+    reported = await _creative(
+        client, auth, world.a, sessions, prompt="Adults 40-65 may be eligible."
+    )
     assert (await _post_job(client, auth, world, reported)).status_code == 202
     assert await run_once(sessions, {"simulator": provider}, sink, get_settings()) == 1
     reserved_after, committed_after = await _spend(connection)
