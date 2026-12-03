@@ -119,8 +119,9 @@ Docs checked 1 Dec 2026: developers.facebook.com/docs/pages-api/posts,
   (`publishing_mode`) so the UI can show a simulator banner.
 - The worker now needs `TOKEN_ENCRYPTION_KEY` (to open Page tokens) and the bucket (to sign media
   URLs); on staging both come from Secrets Manager / the IAM role like the API's.
-- Migration `2f8f82d7391c` (after NRC-31's `b7d1e4a9c352`): four tables with RLS, worker reads on
-  `creatives`, `study_snapshots`, `policy_bundles`, `validation_runs`. Rollback: `alembic downgrade
+- Migration `2f8f82d7391c` (after NRC-31's `b7d1e4a9c352`): four tables with RLS. The worker's
+  reads on `creatives`, `study_snapshots`, `validation_runs` (NRC-7) and `policy_bundles` (NRC-4)
+  come from those revisions; this one leaves them alone. Rollback: `alembic downgrade
   b7d1e4a9c352` drops the publication history; live posts stay on Facebook.
 - Migration `d8a41f6c2b37` (NRC-49, after `2f8f82d7391c`): the worker grants for the approval
   guard, the `publications.approval_id` foreign key (added `NOT VALID`, see the migration) and the

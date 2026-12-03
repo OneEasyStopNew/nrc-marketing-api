@@ -3,10 +3,12 @@
 Same tenant pattern as the other tables (RLS on app.tenant_id, ENABLE + FORCE). Grants:
 - marketing_app (the API) creates publications and attempts (with their carrier job and outbox
   event, already granted) and records the tenant pause. It never deletes them.
-- marketing_worker dispatches: it moves publications and attempts on, keeps the per-account
-  backoff, and reads what the dispatch checks need from the source tables: creatives (current
-  version), study snapshots (closure), policy bundles and validation runs (rule changes). Channel
-  accounts (NRC-31), media uploads and assets it can already read.
+- marketing_worker dispatches: it moves publications and attempts on and keeps the per-account
+  backoff. What the dispatch checks re-read it can already read: creatives (current version),
+  study snapshots (closure) and validation runs (rule changes) from NRC-7's validation worker
+  (c4e81d27a9b3), policy bundles from NRC-4's policy worker (8e41b6d0a7c3), channel accounts
+  from NRC-31, media uploads and assets. This revision neither grants nor revokes them, so a
+  rollback can't take them from those workers.
 
 publications_needing_dispatch() is the schedule reconciler's only cross-tenant read: a SECURITY
 DEFINER function returning ids of due publications that have no pending dispatch event for their
@@ -53,9 +55,6 @@ WORKER_GRANTS = {
     "tenant_publishing_pauses": "SELECT",
     "publication_account_backoff": "SELECT, INSERT, UPDATE",
 }
-# Existing tables the dispatch checks read; the worker had no grant on them before.
-READ = "SELECT"
-WORKER_READS = ("creatives", "study_snapshots", "policy_bundles", "validation_runs")
 OWNER_POLICY = "publication_schedule"
 FUNCTION = "publications_needing_dispatch(integer)"
 STATES = (
@@ -287,8 +286,6 @@ def upgrade() -> None:
         op.execute(f"GRANT {privileges} ON {table} TO {APP_ROLE}")
     for table, privileges in WORKER_GRANTS.items():
         op.execute(f"GRANT {privileges} ON {table} TO {WORKER_ROLE}")
-    for table in WORKER_READS:
-        op.execute(f"GRANT {READ} ON {table} TO {WORKER_ROLE}")
     # Read-only and only for the migration owner, which owns the function.
     for table in ("publications", "publication_attempts"):
         op.execute(
@@ -303,8 +300,6 @@ def downgrade() -> None:
     # Destroys every publication record and its delivery history; posts already live on Facebook
     # stay live.
     op.execute(f"DROP FUNCTION {FUNCTION}")
-    for table in WORKER_READS:
-        op.execute(f"REVOKE {READ} ON {table} FROM {WORKER_ROLE}")
     op.drop_table("publication_account_backoff")
     op.drop_table("tenant_publishing_pauses")
     op.drop_table("publication_attempts")
