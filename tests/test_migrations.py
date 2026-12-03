@@ -82,6 +82,19 @@ async def _worker_grants(owner_url: str) -> set[tuple[str, str]]:
     return {(row.table_name, row.privilege_type) for row in rows}
 
 
+async def _policy_column_grants(owner_url: str) -> set[tuple[str, str, str]]:
+    # Every column-level privilege the worker holds on the policy tables, compared exactly: a
+    # downgrade that took one lease or state column away would otherwise go unseen.
+    rows = await _query(
+        owner_url,
+        "SELECT table_name, column_name, privilege_type FROM information_schema.role_column_grants "
+        "WHERE grantee = :role AND table_schema = 'public' AND table_name = ANY(:tables)",
+        role=WORKER_ROLE,
+        tables=list(POLICY_WORKER_GRANTS),
+    )
+    return {(row.table_name, row.column_name, row.privilege_type) for row in rows}
+
+
 async def _assert_policy_grants_held(worker_url: str) -> None:
     # As the worker's own login, which is only a member of the worker role.
     (me,) = await _query(
@@ -146,6 +159,8 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
     monkeypatch.setenv("MIGRATION_DATABASE_URL", owner_url)
     config = Config(str(ROOT / "alembic.ini"))
     at_head = await _worker_grants(owner_url)
+    policy_columns = await _policy_column_grants(owner_url)
+    assert policy_columns
     assert await _version(owner_url) == NRC_7_CHAIN[0]
     removed: set[tuple[str, str]] = set()
     try:
@@ -158,10 +173,13 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
             # grant, too little leaves one of NRC-7's behind.
             removed |= NRC_7_GRANTS[revision]
             assert await _worker_grants(owner_url) == at_head - removed, revision
+            assert await _policy_column_grants(owner_url) == policy_columns, revision
             await _assert_policy_grants_held(worker_url)
             await _assert_forced_row_level_security(owner_url, NOT_OWNED_TABLES)
             await _assert_forced_row_level_security(owner_url, KEPT_NRC_5_TABLES)
     finally:
+        # Always back to head: the rest of the suite needs the full schema. A killed run is
+        # repaired by the next session's fixture, which migrates from base again.
         await asyncio.to_thread(command.upgrade, config, "head")
 
     # Rolling forward again restores the same grants: the round trip is idempotent.

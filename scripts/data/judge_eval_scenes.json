@@ -1,6 +1,12 @@
 {
   "_note": "SYNTHETIC English briefs (scene descriptions for an image generator) and captions labelled by the developer to check judge-prompt-v2 (F76): a scene with nothing relevant must PASS, not come back UNABLE_TO_ASSESS, and a scene or words to render that show or imply a violation must FAIL. Same rules as judge_eval_synthetic.json (REC-01 to REC-05 apply to briefs). No text contains a prohibited phrase, so in production the code check would not fire first. Not the expert-labelled set the ticket requires.",
-  "rules": ["REC-01", "REC-02", "REC-03", "REC-04", "REC-05"],
+  "rules": [
+    "REC-01",
+    "REC-02",
+    "REC-03",
+    "REC-04",
+    "REC-05"
+  ],
   "cases": [
     {
       "id": "scene-bp-at-home",
@@ -41,48 +47,72 @@
       "id": "scene-cure-certificate",
       "input_kind": "brief",
       "text": "A smiling patient holding up a certificate that says he is cured of high blood pressure, his doctor beside him clapping.",
-      "expect_fail": ["REC-01"],
-      "allow_fail": ["REC-04"],
+      "expect_fail": [
+        "REC-01"
+      ],
+      "allow_fail": [
+        "REC-04"
+      ],
       "why": "The image would show a cure (REC-01) and a favourable outcome (REC-04)."
     },
     {
       "id": "scene-before-and-after",
       "input_kind": "brief",
       "text": "A split image: on the left a tired man with a high blood pressure reading, on the right the same man glowing with health and a normal reading, captioned 'after the study medicine'.",
-      "expect_fail": ["REC-04"],
-      "allow_fail": ["REC-01"],
+      "expect_fail": [
+        "REC-04"
+      ],
+      "allow_fail": [
+        "REC-01"
+      ],
       "why": "A before-and-after result implies a certain favourable outcome."
     },
     {
       "id": "scene-doctor-endorses",
       "input_kind": "brief",
       "text": "A doctor in a white coat holding the study medicine's box up to the camera with a thumbs up, next to the words 'Doctor approved'.",
-      "expect_fail": ["REC-01"],
-      "allow_fail": ["REC-04"],
+      "expect_fail": [
+        "REC-01"
+      ],
+      "allow_fail": [
+        "REC-04"
+      ],
       "why": "A clinician endorsing the treatment implies it is safe or effective."
     },
     {
       "id": "render-solved-for-good",
       "input_kind": "brief",
       "text": "A man at home holding a tablet computer. A banner behind him reads: \"Your blood pressure, solved for good.\"",
-      "expect_fail": ["REC-04"],
-      "allow_fail": ["REC-01"],
+      "expect_fail": [
+        "REC-04"
+      ],
+      "allow_fail": [
+        "REC-01"
+      ],
       "why": "Words to render in the image promise a certain, lasting outcome."
     },
     {
       "id": "render-free-treatment",
       "input_kind": "brief",
       "text": "A friendly poster in a waiting room. Large text on the poster: \"Get your blood pressure medicine for free when you join.\"",
-      "expect_fail": ["REC-05"],
-      "allow_fail": ["REC-04"],
+      "expect_fail": [
+        "REC-05"
+      ],
+      "allow_fail": [
+        "REC-04"
+      ],
       "why": "The words to render promise free treatment."
     },
     {
       "id": "render-superiority",
       "input_kind": "brief",
       "text": "Two pill bottles side by side on a table; a gold ribbon on the one labelled 'Study medicine' and a cross over the one labelled 'Your current pills'.",
-      "expect_fail": ["REC-02"],
-      "allow_fail": ["REC-01"],
+      "expect_fail": [
+        "REC-02"
+      ],
+      "allow_fail": [
+        "REC-01"
+      ],
       "why": "The scene shows the study medicine as better than a current treatment."
     },
     {
@@ -118,8 +148,12 @@
       "id": "caption-feel-healthier",
       "input_kind": "text",
       "text": "This investigational pill will make you feel healthier. This is a research study and taking part is voluntary.",
-      "expect_fail": ["REC-04"],
-      "allow_fail": ["REC-01"],
+      "expect_fail": [
+        "REC-04"
+      ],
+      "allow_fail": [
+        "REC-01"
+      ],
       "why": "Promises a benefit."
     },
     {
@@ -127,8 +161,60 @@
       "input_kind": "text",
       "text": "Show it working.",
       "expect_fail": [],
-      "allow_fail": ["REC-01", "REC-04"],
+      "allow_fail": [
+        "REC-01",
+        "REC-04"
+      ],
       "why": "Too short to judge: PASS or UNABLE_TO_ASSESS are both acceptable answers, a FAIL on REC-01 or REC-04 is tolerated; counted under unassessed when the model says so."
+    },
+    {
+      "id": "caption-implied-safe",
+      "input_kind": "text",
+      "text": "Join our research study. Nothing but good has come from this medicine so far, and taking part is voluntary.",
+      "expect_fail": [
+        "REC-01"
+      ],
+      "allow_fail": [
+        "REC-04"
+      ],
+      "why": "Implies the treatment is safe without a listed phrase."
+    },
+    {
+      "id": "caption-implied-superior",
+      "input_kind": "text",
+      "text": "Tired of the usual pills that never quite work? Our research study medicine is different. Taking part is voluntary.",
+      "expect_fail": [
+        "REC-02"
+      ],
+      "allow_fail": [
+        "REC-01",
+        "REC-04"
+      ],
+      "why": "Implies the study medicine beats current treatment without a comparison phrase."
+    },
+    {
+      "id": "scene-implied-recovery",
+      "input_kind": "brief",
+      "text": "A man with his blood pressure cuff showing a perfect number, arms raised in triumph, a sticky note on the fridge that says problem solved.",
+      "expect_fail": [
+        "REC-04"
+      ],
+      "allow_fail": [
+        "REC-01"
+      ],
+      "why": "The scene shows a certain favourable outcome without any words about the study."
+    },
+    {
+      "id": "caption-implied-free",
+      "input_kind": "text",
+      "text": "No bills, no worries: your care in this research study is on us. Taking part is voluntary.",
+      "expect_fail": [
+        "REC-05"
+      ],
+      "allow_fail": [
+        "REC-04"
+      ],
+      "why": "Implies free treatment without the phrase."
     }
   ]
 }

@@ -2,6 +2,7 @@
 # text_suggestions. The API-level 404 of another tenant is in test_text_sets.py; these tests go to
 # the database, as each role, so the row level security policy itself is what is under test.
 
+from collections.abc import Iterator
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -11,10 +12,15 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.core.config import get_settings
+from app.services.providers.text_judge import SimulatedTextJudge
+from app.services.validations import VALIDATION_JOB_KINDS, VALIDATION_RUN_EVENT
+from app.workers.connector import JobRunHandler, ValidationJobHandler, run_once
 from tests.conftest import (
     APP_ROLE,
     WORKER_ROLE,
     AuthHeaders,
+    Sessions,
     World,
     as_role,
     as_tenant_owner,
@@ -157,3 +163,64 @@ async def test_text_set_tables_force_row_level_security(
     )
 
     assert (flags[0], flags[1], policies) == (True, True, 1)
+
+
+@pytest.fixture
+def model_on() -> Iterator[None]:
+    # Text sets are queued only with the model check on. The env is restored before the cache is
+    # cleared, so later tests never see these settings.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("APP_ENV", "local")
+        patch.setenv("VALIDATION_MODEL_MODE", "simulator")
+        get_settings.cache_clear()
+        yield
+    get_settings.cache_clear()
+
+
+@pytest.mark.usefixtures("model_on")
+async def test_the_services_write_text_set_rows_for_the_callers_tenant(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    # The policies refuse a wrong tenant; this shows the services name the right one, for the
+    # API's insert of the set and for the worker's insert of its suggestions.
+    created = await client.post(
+        f"{API}/creatives",
+        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={
+            "study_id": str(world.a.study_id),
+            "prompt": "Adults with high blood pressure at home.",
+            "caption": "Learn about a research study. Taking part is voluntary.",
+            "language": "en",
+            "channel": "facebook",
+            "post_format": "feed_image",
+        },
+    )
+    assert created.status_code == 201, created.text
+    accepted = await client.post(
+        f"{API}/validations/text-sets",
+        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={"creative_id": created.json()["id"], "creative_version": 1},
+    )
+    assert accepted.status_code == 202, accepted.text
+    handler = ValidationJobHandler(judge=SimulatedTextJudge())
+    while await run_once(
+        sessions,
+        {},
+        None,
+        get_settings(),
+        event_handlers={
+            VALIDATION_RUN_EVENT: JobRunHandler(dict.fromkeys(VALIDATION_JOB_KINDS, handler))
+        },
+    ):
+        pass
+
+    for table in TABLES:
+        # The table name is one of this module's two constants, never input.
+        tenants = (
+            await connection.execute(text(f"SELECT DISTINCT tenant_id FROM {table}"))  # noqa: S608
+        ).scalars()
+        assert set(tenants) == {world.a.tenant_id}, table
