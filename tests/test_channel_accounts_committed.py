@@ -268,11 +268,11 @@ async def _until_waiting_or_done(test_env: IntegrationEnv, other: asyncio.Task[A
 def _pause_after_account_lock(
     monkeypatch: pytest.MonkeyPatch,
     *,
-    for_update: bool,
+    disconnect: bool,
     meanwhile: Callable[[], Awaitable[None]],
 ) -> None:
-    # Runs `meanwhile` once, inside the request that has just locked the account (FOR UPDATE:
-    # the disconnect; FOR SHARE: the reconnect start) and before it writes anything else.
+    # Runs `meanwhile` once, inside the disconnect (or the reconnect start) right after it has
+    # read and locked the account, before it writes anything else.
     real = channel_accounts._account
     fired: list[bool] = []
 
@@ -280,7 +280,7 @@ def _pause_after_account_lock(
         db: AsyncSession, ctx: Any, account_id: UUID, *, lock: bool = False, share: bool = False
     ) -> ChannelAccount:
         account = await real(db, ctx, account_id, lock=lock, share=share)
-        if not fired and (lock if for_update else share):
+        if not fired and lock is disconnect:
             fired.append(True)
             await meanwhile()
         return account
@@ -329,7 +329,7 @@ async def test_a_disconnect_during_a_reconnect_start_closes_that_reconnect(
         )
         waited.append(await _until_waiting_or_done(test_env, disconnects[0]))
 
-    _pause_after_account_lock(monkeypatch, for_update=False, meanwhile=disconnect_now)
+    _pause_after_account_lock(monkeypatch, disconnect=False, meanwhile=disconnect_now)
     connection_id, state = await _reconnect(http, headers, account_id)
     async with asyncio.timeout(RACE_WAIT_SECONDS):
         disconnected = await disconnects[0]
@@ -337,12 +337,12 @@ async def test_a_disconnect_during_a_reconnect_start_closes_that_reconnect(
     late = await _callback(http, state)
     listed = await http.get("/v1/marketing/channel-accounts", headers=headers)
 
-    assert waited == [True]
     assert disconnected.status_code == 200, disconnected.text
     assert await _session_status(test_env, connection_id) == ("FAILED", "account_disconnected")
     assert late == {"meta_connect": ["failed"], "reason": ["invalid_state"]}
     assert listed.json()["items"][0]["state"] == "DISCONNECTED"
     assert await _stored_token(test_env, account_id) is None
+    assert waited == [True]
 
 
 async def test_a_reconnect_started_during_a_disconnect_starts_after_it(
@@ -372,7 +372,7 @@ async def test_a_reconnect_started_during_a_disconnect_starts_after_it(
         )
         waited.append(await _until_waiting_or_done(test_env, starts[0]))
 
-    _pause_after_account_lock(monkeypatch, for_update=True, meanwhile=reconnect_now)
+    _pause_after_account_lock(monkeypatch, disconnect=True, meanwhile=reconnect_now)
     disconnected = await http.post(
         f"/v1/marketing/channel-accounts/{account_id}/disconnect", headers=headers
     )
@@ -414,7 +414,7 @@ async def test_a_callback_during_a_disconnect_waits_and_then_fails_without_deadl
         )
         waited.append(await _until_waiting_or_done(test_env, callbacks[0]))
 
-    _pause_after_account_lock(monkeypatch, for_update=True, meanwhile=callback_now)
+    _pause_after_account_lock(monkeypatch, disconnect=True, meanwhile=callback_now)
     disconnected = await http.post(
         f"/v1/marketing/channel-accounts/{account_id}/disconnect", headers=headers
     )
