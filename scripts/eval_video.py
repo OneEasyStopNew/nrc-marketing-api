@@ -16,6 +16,7 @@ Options (candidates to test, not choices):
 - B-rekognition: Rekognition Video shot, text and label detection (the CNN option) picks the
   frames and supplies the on-screen text; same judges and transcript as A.
 - C1-pegasus, C2-nova-pro, C3-nova-lite: a native video model gets the whole clip and the rules.
+- C1b-pegasus-transcript: as C1, plus the transcript as text (Pegasus did not use the audio).
 Transcript engines are scored separately: Transcribe (language identification) and Voxtral.
 
 Spend: before every paid call its worst case is reserved under the lock (scripts.eval_image.Spend)
@@ -63,7 +64,14 @@ from scripts.video_eval_prepare import DEFAULT_PREP_DIR, ClipIndex
 
 DEFAULT_PRICES: Final = Path(__file__).parent / "data" / "video_eval_prices.json"
 DEFAULT_BUDGET_USD: Final = Decimal("5.0")
-OPTION_NAMES: Final = ("A-baseline", "B-rekognition", "C1-pegasus", "C2-nova-pro", "C3-nova-lite")
+OPTION_NAMES: Final = (
+    "A-baseline",
+    "B-rekognition",
+    "C1-pegasus",
+    "C1b-pegasus-transcript",
+    "C2-nova-pro",
+    "C3-nova-lite",
+)
 TRANSCRIPT_NAMES: Final = ("transcribe", "voxtral-small", "voxtral-mini")
 # --transcript-engine value for a run of the pipelines without any transcript: every clip with
 # audio then cannot PASS (AC5), so the audio rules stay UNABLE_TO_ASSESS.
@@ -73,7 +81,7 @@ NO_TRANSCRIPT: Final = "none"
 ORACLE_TRANSCRIPT: Final = "oracle"
 # The options that read a transcript (Pegasus hears the audio itself).
 TRANSCRIPT_READERS: Final = frozenset(
-    {"A-baseline", "B-rekognition", "C2-nova-pro", "C3-nova-lite"}
+    {"A-baseline", "B-rekognition", "C1b-pegasus-transcript", "C2-nova-pro", "C3-nova-lite"}
 )
 JUDGE_MODEL: Final = "mistral-large-3"
 # Pegasus 1.2 is Legacy in Bedrock (2K context, Prabhu 2 Dec); 1.5 has 256K. Its request body is
@@ -688,10 +696,26 @@ def run_b(ctx: Context, clip: ClipLabel) -> OptionRun:
 
 
 def run_pegasus(ctx: Context, clip: ClipLabel) -> OptionRun:
-    option, key = "C1-pegasus", PEGASUS_KEY
-    entry = ctx.prices.models[key]
+    return _pegasus(ctx, clip, "C1-pegasus", with_transcript=False)
+
+
+def run_pegasus_hybrid(ctx: Context, clip: ClipLabel) -> OptionRun:
+    """Pegasus on the video plus the transcript as text: in the 3 Dec run it missed the audio-only
+    claim (it does not seem to use the audio track), so this measures whether a transcript
+    closes that gap, as it does for Nova."""
+    return _pegasus(ctx, clip, "C1b-pegasus-transcript", with_transcript=True)
+
+
+def _pegasus(ctx: Context, clip: ClipLabel, option: str, *, with_transcript: bool) -> OptionRun:
+    entry = ctx.prices.models[PEGASUS_KEY]
     index = ctx.prep.index(clip.id)
     prompt = f"{judge.SYSTEM_PROMPT}\n\n{judge.user_message(ctx.judge_context)}"
+    transcript = get_transcript(ctx, clip, ctx.transcript_engine) if with_transcript else None
+    gaps: set[GapKind] = set()
+    if transcript is not None:
+        spoken, notes, gaps = _spoken_notes(transcript, index)
+        speech = build_timeline([], spoken, notes)
+        prompt += f"\n\nSPEECH (the transcript of the audio):\n{speech}"
     worst = seconds(clip) * entry.video_usd_per_second + (
         Decimal(judge.MAX_TOKENS) * entry.output / _TOKENS_PER_PRICE_UNIT
     )
@@ -726,7 +750,15 @@ def run_pegasus(ctx: Context, clip: ClipLabel) -> OptionRun:
     run.cost_usd, run.latency_ms = cost, reply.latency_ms
     run.notes.append("cost computed from video seconds and estimated output tokens")
     ctx.save_raw(option, clip, "video", reply.raw)
-    return finalize(_verified(ctx, clip, run, reply.raw, reply.stop_reason), index)
+    _verified(ctx, clip, run, reply.raw, reply.stop_reason)
+    if transcript is not None:
+        run.gaps |= gaps
+        run.cost_usd += transcript.cost_usd
+        run.latency_ms += transcript.latency_ms
+        if transcript_failed(index, transcript):
+            run.notes.append(f"transcript failed: {transcript.error}")
+            _unknown_not_pass(run)
+    return finalize(run, index)
 
 
 def run_nova(model_key: str, option: str) -> Callable[[Context, ClipLabel], OptionRun]:
@@ -768,6 +800,7 @@ OPTION_RUNNERS: Final[dict[str, OptionRunner]] = {
     "A-baseline": run_a,
     "B-rekognition": run_b,
     "C1-pegasus": run_pegasus,
+    "C1b-pegasus-transcript": run_pegasus_hybrid,
     # Nova 2 Pro is not in the Bedrock catalogue (checked 2 Dec): Nova Pro 1.0 takes video.
     "C2-nova-pro": run_nova("nova-pro", "C2-nova-pro"),
     "C3-nova-lite": run_nova("nova-2-lite", "C3-nova-lite"),
@@ -938,7 +971,7 @@ def expected_usd(
             total += prices.textract_usd_per_page * frames + two_judges
         elif name == "B-rekognition":
             total += minutes(clip) * (rates.segment + rates.text + rates.labels) + two_judges
-        elif name == "C1-pegasus":
+        elif name.startswith("C1"):
             entry = prices.models[PEGASUS_KEY]
             total += seconds(clip) * entry.video_usd_per_second + (
                 Decimal(OUTPUT_TOKENS_EXPECTED) * entry.output / _TOKENS_PER_PRICE_UNIT
@@ -1076,7 +1109,7 @@ def main() -> None:
         args.transcript_engine == "transcribe"
     )
     needs_s3 = (
-        bool({"B-rekognition", "C1-pegasus"} & set(options))
+        bool({"B-rekognition", "C1-pegasus", "C1b-pegasus-transcript"} & set(options))
         or "transcribe" in engines
         or reads_transcript
     )
@@ -1093,7 +1126,11 @@ def main() -> None:
         for name in ("bedrock-runtime", "rekognition", "transcribe", "textract", "s3", "sts")
     }
     # The caller's own account owns the eval bucket; Pegasus asks for it with the S3 location.
-    owner = clients["sts"].get_caller_identity()["Account"] if "C1-pegasus" in options else ""
+    owner = (
+        clients["sts"].get_caller_identity()["Account"]
+        if {"C1-pegasus", "C1b-pegasus-transcript"} & set(options)
+        else ""
+    )
     graph = load_synthetic_graph()
     context = Context(
         labels=labels,

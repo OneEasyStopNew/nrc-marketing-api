@@ -769,3 +769,36 @@ def test_an_unknown_clip_id_stops_the_run_before_anything_is_spent(
     monkeypatch.setattr("sys.argv", ["eval_video", "--dry-run", "--clips", "cleen-15s"])
     with pytest.raises(SystemExit, match="unknown clip id"):
         ev.main()
+
+
+def test_pegasus_with_a_transcript_gets_the_speech_and_a_failed_one_cannot_pass(
+    tmp_path: Path,
+) -> None:
+    clip = BY_ID["audio-only-claim"]
+    (tmp_path / clip.file).write_bytes(b"x")
+    ctx = context(tmp_path, clip, FakeBedrock([]))
+    body = json.dumps(
+        {"message": answer({"REC-01": "PASS", "REC-02": "PASS"}), "finishReason": "stop"}
+    ).encode()
+
+    class Body:
+        def read(self) -> bytes:
+            return body
+
+    class Pegasus:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, Any]] = []
+
+        def invoke_model(self, **kwargs: Any) -> dict[str, Any]:
+            self.calls.append(kwargs)
+            return {"body": Body()}
+
+    client = Pegasus()
+    ctx.clients["bedrock-runtime"] = client
+    with_transcript(ctx, clip)
+    run = ev.run_pegasus_hybrid(ctx, clip)
+    assert "SPEECH" in json.loads(client.calls[0]["body"])["inputPrompt"]
+    assert {f.result for f in run.rules.values()} == {PASS}
+    ctx.transcripts[("transcribe", clip.id)] = TranscriptRun("transcribe", clip.id, error="X")
+    failed = ev.run_pegasus_hybrid(ctx, clip)
+    assert {f.result for f in failed.rules.values()} == {UNABLE}
