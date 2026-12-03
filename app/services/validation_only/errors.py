@@ -1,7 +1,18 @@
 # Domain errors of the validation-only flow. Each subclasses a mapped AppError, so the API layer
 # picks the HTTP status from the class hierarchy (app.api.errors).
 
-from app.core.errors import ConflictError, FeatureNotAvailableError, UploadNotAcceptedError
+from app.core.errors import (
+    AppError,
+    ConflictError,
+    FeatureNotAvailableError,
+    UploadNotAcceptedError,
+)
+
+
+class ReplayMissingError(AppError):
+    # 500: a completed Idempotency-Key always has its stored response; a missing one is a fault.
+    code = "REPLAY_MISSING"
+    default_message = "The original response of this request could not be found."
 
 
 class CorrectionsNotAvailableError(FeatureNotAvailableError):

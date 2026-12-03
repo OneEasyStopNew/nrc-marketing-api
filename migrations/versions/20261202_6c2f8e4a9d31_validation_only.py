@@ -13,6 +13,8 @@ New tables, all tenant data with RLS ENABLE + FORCE and the tenant_isolation pol
 - correction_proposals: NRC-11 proposals (a media target pins its item) and the person's
   accept/reject decision.
 - usage_events: insert-only usage log by category (validation, correction, generation).
+- client_creative_replays: insert-only, the response each idempotent command committed, so a
+  retry with the same key gets exactly that response back.
 
 No grants to marketing_worker: nothing here runs in the worker yet.
 
@@ -48,6 +50,7 @@ GRANTS: dict[str, str] = {
         "SELECT, INSERT, UPDATE (status, decided_by, decided_at, decision_note, result_version)"
     ),
     "usage_events": "SELECT, INSERT",
+    "client_creative_replays": "SELECT, INSERT",
 }
 
 
@@ -406,6 +409,32 @@ def upgrade() -> None:
         ),
     )
 
+    op.create_table(
+        "client_creative_replays",
+        sa.Column("tenant_id", sa.Uuid(), nullable=False),
+        sa.Column("route", sa.String(length=100), nullable=False),
+        sa.Column("key", sa.String(length=128), nullable=False),
+        sa.Column("response", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(
+            ["tenant_id", "route", "key"],
+            [
+                "idempotency_records.tenant_id",
+                "idempotency_records.route",
+                "idempotency_records.key",
+            ],
+            name=op.f("fk_client_creative_replays_tenant_id_idempotency_records"),
+        ),
+        sa.PrimaryKeyConstraint(
+            "tenant_id", "route", "key", name=op.f("pk_client_creative_replays")
+        ),
+    )
+
     for table, privileges in GRANTS.items():
         op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
         op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
@@ -418,6 +447,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Dropping a table also drops its policy and grants.
+    op.drop_table("client_creative_replays")
     op.drop_table("client_creative_media")
     op.drop_index("ix_correction_proposals_creative", table_name="correction_proposals")
     op.drop_table("correction_proposals")

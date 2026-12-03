@@ -314,6 +314,33 @@ class CorrectionProposal(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class ClientCreativeReplay(Base):
+    """The response a validation-only command committed, for retries with the same key.
+
+    Written in the command's own transaction and insert-only, so a retry answers exactly what
+    the first request answered, never the creative's later state.
+    """
+
+    __tablename__ = "client_creative_replays"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "route", "key"],
+            [
+                "idempotency_records.tenant_id",
+                "idempotency_records.route",
+                "idempotency_records.key",
+            ],
+        ),
+    )
+
+    tenant_id: Mapped[UUID] = mapped_column(primary_key=True)
+    route: Mapped[str] = mapped_column(String(100), primary_key=True)
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    # The response body as sent (JSON mode); the route's schema validates it on replay.
+    response: Mapped[dict[str, object]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class UsageEvent(Base):
     # Insert-only usage log per category; Higgsfield appears only under GENERATION after opt-in.
 

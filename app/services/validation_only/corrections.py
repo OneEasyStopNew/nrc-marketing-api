@@ -40,7 +40,14 @@ from app.schemas.validation_only import (
 from app.schemas.validations import Finding
 from app.services import idempotency
 from app.services.paging import newest_first_page
-from app.services.validation_only import creatives, orchestration, reports, usage, versions
+from app.services.validation_only import (
+    creatives,
+    orchestration,
+    replays,
+    reports,
+    usage,
+    versions,
+)
 from app.services.validation_only.errors import (
     AutomatedEditUnsupportedError,
     CorrectionNotApplicableError,
@@ -82,20 +89,22 @@ async def request_proposals(
 ) -> tuple[CorrectionProposalPage, bool]:
     """Ask the correction engine for proposals on the current version's latest report.
 
+    A replay returns the page the first request committed, even if proposals were decided since.
+
     Raises:
         NotFoundError: no such creative visible to the caller.
         CorrectionsNotAvailableError: NRC-11 is not wired (nothing is stored).
-        ReportRequiredError: the current version has no finished report.
+        ReportRequiredError: the current version has no finished report of exactly its content.
         IdempotencyKeyReusedError: the key was used before for another creative.
     """
+    fingerprint = idempotency.request_hash(f"{ctx.principal.sub}|{creative_id}", _NoBody())
+    replay = await replays.claim(
+        db, ctx, PROPOSE_ROUTE, idempotency_key, fingerprint, CorrectionProposalPage
+    )
+    if replay is not None:
+        return replay, True
     if not ports.corrections.available:
         raise CorrectionsNotAvailableError()
-    fingerprint = idempotency.request_hash(f"{ctx.principal.sub}|{creative_id}", _NoBody())
-    existing = await idempotency.claim(
-        db, ctx.tenant_id, PROPOSE_ROUTE, idempotency_key, fingerprint
-    )
-    if existing is not None:
-        return await list_proposals(db, ctx, creative_id, ports), True
 
     creative = await versions.load_creative(db, ctx, creative_id, lock=True)
     version = creative.current_version
@@ -114,7 +123,7 @@ async def request_proposals(
     )
     if already is not None:
         # The engine is asked once per report; its proposals are already stored.
-        return await list_proposals(db, ctx, creative_id, ports), False
+        return await _complete_proposals(db, ctx, creative_id, report.id, idempotency_key, ports)
     subject = versions.subject_of(ctx, loaded, await versions.active_policy(db, ctx))
     pins = {item.position: item.pin for item in loaded.media}
     findings: list[Finding] = [
@@ -161,9 +170,21 @@ async def request_proposals(
         reference_id=report.id,
         units=len(proposed[:MAX_PROPOSALS]),
     )
-    await idempotency.complete(db, ctx.tenant_id, PROPOSE_ROUTE, idempotency_key, report.id)
+    return await _complete_proposals(db, ctx, creative_id, report.id, idempotency_key, ports)
+
+
+async def _complete_proposals(
+    db: AsyncSession,
+    ctx: TenantContext,
+    creative_id: UUID,
+    report_id: UUID,
+    idempotency_key: str,
+    ports: ValidationOnlyPorts,
+) -> tuple[CorrectionProposalPage, bool]:
+    page = await list_proposals(db, ctx, creative_id, ports)
+    await replays.complete(db, ctx, PROPOSE_ROUTE, idempotency_key, report_id, page)
     await db.commit()
-    return await list_proposals(db, ctx, creative_id, ports), False
+    return page, False
 
 
 async def list_proposals(
@@ -219,6 +240,9 @@ async def accept(
 ) -> tuple[CorrectionAccepted, bool]:
     """Apply one proposal as a new version and revalidate it.
 
+    A replay returns the version, report and proposal this request committed, even after newer
+    versions exist.
+
     Raises:
         NotFoundError: no such creative or proposal visible to the caller.
         VersionConflictError: expected_version is not current (details.current_version).
@@ -230,11 +254,11 @@ async def accept(
     fingerprint = idempotency.request_hash(
         f"{ctx.principal.sub}|{creative_id}|{proposal_id}|{expected_version}", body
     )
-    existing = await idempotency.claim(
-        db, ctx.tenant_id, ACCEPT_ROUTE, idempotency_key, fingerprint
+    replay = await replays.claim(
+        db, ctx, ACCEPT_ROUTE, idempotency_key, fingerprint, CorrectionAccepted
     )
-    if existing is not None:
-        return await _accepted(db, ctx, creative_id, proposal_id, ports), True
+    if replay is not None:
+        return replay, True
 
     proposal = await _load(db, ctx, creative_id, proposal_id)
     _require_open(proposal)
@@ -306,10 +330,15 @@ async def accept(
         creative_id=creative_id,
         reference_id=proposal_id,
     )
-    await reports.validate_version(db, ctx, creative_id, new_version, ports)
-    await idempotency.complete(db, ctx.tenant_id, ACCEPT_ROUTE, idempotency_key, proposal_id)
+    report = await reports.validate_version(db, ctx, creative_id, new_version, ports)
+    accepted = CorrectionAccepted(
+        proposal=_read(await _load(db, ctx, creative_id, proposal_id, fresh=True)),
+        creative=await creatives.get(db, ctx, creative_id),
+        report=await reports.get_report(db, ctx, creative_id, report.id, ports),
+    )
+    await replays.complete(db, ctx, ACCEPT_ROUTE, idempotency_key, proposal_id, accepted)
     await db.commit()
-    return await _accepted(db, ctx, creative_id, proposal_id, ports), False
+    return accepted, False
 
 
 async def reject(
@@ -328,11 +357,11 @@ async def reject(
         IdempotencyKeyReusedError: the key was used before with a different request.
     """
     fingerprint = idempotency.request_hash(f"{ctx.principal.sub}|{creative_id}|{proposal_id}", body)
-    existing = await idempotency.claim(
-        db, ctx.tenant_id, REJECT_ROUTE, idempotency_key, fingerprint
+    replay = await replays.claim(
+        db, ctx, REJECT_ROUTE, idempotency_key, fingerprint, CorrectionProposalRead
     )
-    if existing is not None:
-        return _read(await _load(db, ctx, creative_id, proposal_id)), True
+    if replay is not None:
+        return replay, True
 
     proposal = await _load(db, ctx, creative_id, proposal_id)
     decided = await db.scalar(
@@ -354,9 +383,10 @@ async def reject(
     if decided is None:
         current = await _load(db, ctx, creative_id, proposal_id, fresh=True)
         raise CorrectionNotOpenError(details={"status": current.status.value})
-    await idempotency.complete(db, ctx.tenant_id, REJECT_ROUTE, idempotency_key, proposal_id)
+    rejected = _read(await _load(db, ctx, creative_id, proposal_id, fresh=True))
+    await replays.complete(db, ctx, REJECT_ROUTE, idempotency_key, proposal_id, rejected)
     await db.commit()
-    return _read(await _load(db, ctx, creative_id, proposal_id, fresh=True)), False
+    return rejected, False
 
 
 async def _apply_to_media(
@@ -473,27 +503,6 @@ async def _load(
     if proposal is None:
         raise NotFoundError("Correction proposal not found.")
     return proposal
-
-
-async def _accepted(
-    db: AsyncSession,
-    ctx: TenantContext,
-    creative_id: UUID,
-    proposal_id: UUID,
-    ports: ValidationOnlyPorts,
-) -> CorrectionAccepted:
-    proposal = await _load(db, ctx, creative_id, proposal_id, fresh=True)
-    creative = await creatives.get(db, ctx, creative_id)
-    version = proposal.result_version
-    report = None if version is None else await reports.latest_report(db, ctx, creative_id, version)
-    if report is None:
-        # Accepted proposals always have a version and its report; anything else is corrupt.
-        raise NotFoundError("Correction result not found.")
-    return CorrectionAccepted(
-        proposal=_read(proposal),
-        creative=creative,
-        report=await reports.get_report(db, ctx, creative_id, report.id, ports),
-    )
 
 
 def word_diff(before: str | None, after: str | None) -> list[DiffOp]:

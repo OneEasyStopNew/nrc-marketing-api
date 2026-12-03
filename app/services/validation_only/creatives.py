@@ -22,7 +22,7 @@ from app.schemas.validation_only import (
     ManualReplacement,
 )
 from app.services import idempotency
-from app.services.validation_only import reports, versions
+from app.services.validation_only import replays, reports, versions
 from app.services.validation_only.errors import ContentNotAcceptedError
 from app.services.validation_only.ports import ValidationOnlyPorts
 
@@ -35,6 +35,8 @@ async def create(
 ) -> tuple[ClientCreativeRead, bool]:
     """Store version 1. Returns the creative and whether this was a replay.
 
+    A replay returns the response the first request committed, not the creative's current state.
+
     A study without an approved snapshot is accepted: its reports need review (missing study
     context) instead of failing here.
 
@@ -43,11 +45,11 @@ async def create(
         IdempotencyKeyReusedError: the key was used before with a different body.
     """
     fingerprint = idempotency.request_hash(ctx.principal.sub, body)
-    existing_id = await idempotency.claim(
-        db, ctx.tenant_id, CREATE_ROUTE, idempotency_key, fingerprint
+    replay = await replays.claim(
+        db, ctx, CREATE_ROUTE, idempotency_key, fingerprint, ClientCreativeRead
     )
-    if existing_id is not None:
-        return await get(db, ctx, existing_id), True
+    if replay is not None:
+        return replay, True
 
     media = await versions.resolve_media(db, ctx, body.study_id, body.media_asset_ids)
     snapshot_id = await versions.latest_snapshot_id(db, ctx, body.study_id)
@@ -79,9 +81,10 @@ async def create(
         ),
         change=VersionChange.INITIAL,
     )
-    await idempotency.complete(db, ctx.tenant_id, CREATE_ROUTE, idempotency_key, creative_id)
+    created = await get(db, ctx, creative_id)
+    await replays.complete(db, ctx, CREATE_ROUTE, idempotency_key, creative_id, created)
     await db.commit()
-    return await get(db, ctx, creative_id), False
+    return created, False
 
 
 async def get(db: AsyncSession, ctx: TenantContext, creative_id: UUID) -> ClientCreativeRead:
@@ -131,7 +134,8 @@ async def replace_manually(
 ) -> tuple[ClientCreativeRead, bool]:
     """A new version from a new caption and/or replacement uploads, validated at once.
 
-    The earlier version and its bytes stay as they were; its reports are invalidated.
+    The earlier version and its bytes stay as they were; its reports are invalidated. A replay
+    (same key and request) returns the version this request made, even after newer ones exist.
 
     Raises:
         NotFoundError: no such creative, or an asset unknown or not visible.
@@ -141,11 +145,11 @@ async def replace_manually(
     fingerprint = idempotency.request_hash(
         f"{ctx.principal.sub}|{creative_id}|{expected_version}", body
     )
-    existing_id = await idempotency.claim(
-        db, ctx.tenant_id, REPLACE_ROUTE, idempotency_key, fingerprint
+    replay = await replays.claim(
+        db, ctx, REPLACE_ROUTE, idempotency_key, fingerprint, ClientCreativeRead
     )
-    if existing_id is not None:
-        return await get(db, ctx, creative_id), True
+    if replay is not None:
+        return replay, True
 
     creative = await versions.load_creative(db, ctx, creative_id)
     if creative.current_version != expected_version:
@@ -180,6 +184,7 @@ async def replace_manually(
     )
     await versions.supersede_older(db, ctx, creative_id, new_version, ports)
     await reports.validate_version(db, ctx, creative_id, new_version, ports)
-    await idempotency.complete(db, ctx.tenant_id, REPLACE_ROUTE, idempotency_key, creative_id)
+    replaced = await get(db, ctx, creative_id)
+    await replays.complete(db, ctx, REPLACE_ROUTE, idempotency_key, creative_id, replaced)
     await db.commit()
-    return await get(db, ctx, creative_id), False
+    return replaced, False

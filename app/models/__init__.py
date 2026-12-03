@@ -23,6 +23,7 @@ from app.models.uploads import MediaUpload
 from app.models.validation_only import (
     ClientCreative,
     ClientCreativeMedia,
+    ClientCreativeReplay,
     ClientCreativeVersion,
     CorrectionProposal,
     UsageEvent,
@@ -34,6 +35,7 @@ __all__ = [
     "Asset",
     "ClientCreative",
     "ClientCreativeMedia",
+    "ClientCreativeReplay",
     "ClientCreativeVersion",
     "ContextManifestRecord",
     "CorrectionProposal",

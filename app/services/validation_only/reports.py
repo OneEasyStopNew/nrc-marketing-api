@@ -29,7 +29,7 @@ from app.schemas.validation_only import (
     ValidationReportSummary,
 )
 from app.services import idempotency
-from app.services.validation_only import orchestration, usage, versions
+from app.services.validation_only import orchestration, replays, usage, versions
 from app.services.validation_only.errors import ReportInputsChangedError
 from app.services.validation_only.ports import ComponentResult, ValidationOnlyPorts
 
@@ -46,17 +46,19 @@ async def create_report(
 ) -> tuple[ValidationReportRead, bool]:
     """Validate the current version. Returns the report and whether this was a replay.
 
+    A replay returns the report as the first request committed it.
+
     Raises:
         NotFoundError: no such creative visible to the caller.
         VersionConflictError: body.version is not the current version.
         IdempotencyKeyReusedError: the key was used before with a different request.
     """
     fingerprint = idempotency.request_hash(f"{ctx.principal.sub}|{creative_id}", body)
-    existing_id = await idempotency.claim(
-        db, ctx.tenant_id, CREATE_ROUTE, idempotency_key, fingerprint
+    replay = await replays.claim(
+        db, ctx, CREATE_ROUTE, idempotency_key, fingerprint, ValidationReportRead
     )
-    if existing_id is not None:
-        return await get_report(db, ctx, creative_id, existing_id, ports), True
+    if replay is not None:
+        return replay, True
 
     # FOR SHARE: a concurrent change waits, so the report can't be stored for a version that
     # was replaced while it ran.
@@ -64,9 +66,10 @@ async def create_report(
     if creative.current_version != body.version:
         raise VersionConflictError(details={"current_version": creative.current_version})
     report = await validate_version(db, ctx, creative_id, body.version, ports)
-    await idempotency.complete(db, ctx.tenant_id, CREATE_ROUTE, idempotency_key, report.id)
+    created = await get_report(db, ctx, creative_id, report.id, ports)
+    await replays.complete(db, ctx, CREATE_ROUTE, idempotency_key, report.id, created)
     await db.commit()
-    return await get_report(db, ctx, creative_id, report.id, ports), False
+    return created, False
 
 
 async def validate_version(

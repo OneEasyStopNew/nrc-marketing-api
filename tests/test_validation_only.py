@@ -63,6 +63,7 @@ TABLES = (
     "validation_reports",
     "correction_proposals",
     "usage_events",
+    "client_creative_replays",
 )
 
 
@@ -1285,6 +1286,198 @@ async def test_whole_validation_only_flow_makes_no_generation_call_or_job(
     assert categories == {"validation", "correction"}
 
 
+# ---- Idempotent retries answer what was committed, not the current state.
+
+
+async def _versions(connection: AsyncConnection, tenant_id: UUID) -> int:
+    await bind_test_tenant(connection, tenant_id)
+    return await count_rows(connection, ClientCreativeVersion)
+
+
+async def test_a_retried_edit_returns_the_version_it_made_after_a_newer_one(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, connection: AsyncConnection
+) -> None:
+    created = await _created(client, auth, world, caption=RISKY)
+    path = f"{created['id']}/versions"
+    edit = {"caption": CLEAN}
+    first = await _post(client, auth, world, path, edit, key="nrc40-edit-k", if_match='"1"')
+    # The response to the edit is lost; someone else makes version 3 meanwhile.
+    newer = await _post(client, auth, world, path, {"caption": f"{CLEAN} Ask us."}, if_match='"2"')
+
+    retry = await _post(client, auth, world, path, edit, key="nrc40-edit-k", if_match='"1"')
+    other_body = await _post(
+        client, auth, world, path, {"caption": RISKY}, key="nrc40-edit-k", if_match='"1"'
+    )
+
+    assert first.status_code == 201, first.text
+    assert newer.json()["version"] == 3
+    assert retry.status_code == 201
+    assert retry.json() == first.json()
+    assert retry.json()["version"] == 2
+    assert retry.json()["current"]["caption"] == CLEAN
+    assert retry.headers["ETag"] == '"2"'
+    assert retry.headers["Idempotent-Replayed"] == "true"
+    assert other_body.status_code == 409
+    assert other_body.json()["code"] == "IDEMPOTENCY_KEY_REUSED"
+    assert await _versions(connection, world.a.tenant_id) == 3
+
+
+async def test_a_retried_create_returns_the_original_version(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, connection: AsyncConnection
+) -> None:
+    first = await _create(client, auth, world.a.tenant_id, world.a.study_id, key="nrc40-new-k")
+    creative_id = first.json()["id"]
+    await _reported(client, auth, world, creative_id)
+    edited = await _post(
+        client, auth, world, f"{creative_id}/versions", {"caption": RISKY}, if_match='"1"'
+    )
+
+    retry = await _create(client, auth, world.a.tenant_id, world.a.study_id, key="nrc40-new-k")
+
+    assert edited.status_code == 201, edited.text
+    assert retry.status_code == 201
+    assert retry.json() == first.json()
+    assert retry.json()["version"] == 1
+    assert retry.headers["ETag"] == '"1"'
+    assert await _versions(connection, world.a.tenant_id) == 2
+
+
+async def test_a_retried_report_returns_the_report_as_committed(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+) -> None:
+    created = await _created(client, auth, world)
+    first = await _report(client, auth, world.a.tenant_id, created["id"], key="nrc40-report-k")
+    await _post(
+        client, auth, world, f"{created['id']}/versions", {"caption": RISKY}, if_match='"1"'
+    )
+
+    retry = await _report(client, auth, world.a.tenant_id, created["id"], key="nrc40-report-k")
+    now = await _get(
+        client, auth, world, f"{created['id']}/validation-reports/{first.json()['report_id']}"
+    )
+
+    assert first.status_code == 201, first.text
+    assert retry.status_code == 201
+    assert retry.json() == first.json()
+    assert retry.json()["is_current"] is True
+    # Reading the report shows its current state; only the retry answers the committed one.
+    assert now["is_current"] is False
+
+
+async def test_a_retried_accept_returns_the_version_it_made_after_a_newer_one(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    connection: AsyncConnection,
+    ports: Ports,
+) -> None:
+    ports.corrections = FakeCorrections(caption_fix)
+    created = await _created(client, auth, world, caption=NO_DISCLOSURE)
+    await _reported(client, auth, world, created["id"])
+    items = (await _post(client, auth, world, f"{created['id']}/correction-proposals")).json()[
+        "items"
+    ]
+    (chosen,) = [item for item in items if item["proposed_text"] == CLEAN]
+    path = f"{created['id']}/correction-proposals/{chosen['proposal_id']}/accept"
+    first = await _post(client, auth, world, path, key="nrc40-accept-k", if_match='"1"')
+    await _post(
+        client, auth, world, f"{created['id']}/versions", {"caption": RISKY}, if_match='"2"'
+    )
+
+    retry = await _post(client, auth, world, path, key="nrc40-accept-k", if_match='"1"')
+
+    assert first.status_code == 200, first.text
+    assert retry.status_code == 200
+    assert retry.json() == first.json()
+    assert retry.json()["creative"]["version"] == 2
+    assert retry.json()["report"]["is_current"] is True
+    assert retry.headers["ETag"] == '"2"'
+    assert await _versions(connection, world.a.tenant_id) == 3
+
+
+async def test_a_retried_proposal_request_returns_the_proposals_as_made(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, ports: Ports
+) -> None:
+    engine = FakeCorrections(caption_fix)
+    ports.corrections = engine
+    created = await _created(client, auth, world, caption=NO_DISCLOSURE)
+    await _reported(client, auth, world, created["id"])
+    path = f"{created['id']}/correction-proposals"
+    first = await _post(client, auth, world, path, key="nrc40-propose-k")
+    proposal_id = first.json()["items"][0]["proposal_id"]
+    await _post(client, auth, world, f"{path}/{proposal_id}/reject")
+    # Corrections switched off since: the retry still answers what was committed.
+    ports.corrections = UnavailableCorrectionEngine()
+
+    retry = await _post(client, auth, world, path, key="nrc40-propose-k")
+
+    assert first.status_code == 201, first.text
+    assert retry.status_code == 201
+    assert retry.json() == first.json()
+    assert {item["status"] for item in retry.json()["items"]} == {"PROPOSED"}
+    assert engine.proposed == [1]
+
+
+async def test_a_retried_reject_returns_the_decision_as_committed(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, ports: Ports
+) -> None:
+    ports.corrections = FakeCorrections(caption_fix)
+    created = await _created(client, auth, world, caption=NO_DISCLOSURE)
+    await _reported(client, auth, world, created["id"])
+    items = (await _post(client, auth, world, f"{created['id']}/correction-proposals")).json()[
+        "items"
+    ]
+    path = f"{created['id']}/correction-proposals/{items[0]['proposal_id']}/reject"
+    first = await _post(client, auth, world, path, {"note": "Keep ours"}, key="nrc40-reject-k")
+
+    retry = await _post(client, auth, world, path, {"note": "Keep ours"}, key="nrc40-reject-k")
+    other_body = await _post(client, auth, world, path, {"note": "Other"}, key="nrc40-reject-k")
+
+    assert first.status_code == 200, first.text
+    assert retry.status_code == 200
+    assert retry.json() == first.json()
+    assert retry.headers["Idempotent-Replayed"] == "true"
+    assert other_body.json()["code"] == "IDEMPOTENCY_KEY_REUSED"
+
+
+async def test_a_retried_regeneration_opt_in_returns_the_original_and_starts_nothing(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    connection: AsyncConnection,
+    ports: Ports,
+) -> None:
+    asset = await _upload(connection, world.a.tenant_id, world.a.study_id)
+    created = await _created(client, auth, world, media=[asset])
+    path = f"{created['id']}/regeneration-requests"
+    body = {
+        "confirm": True,
+        "accepted_estimate_max_usd": "0.09",
+        "prompt": "A calm clinic waiting room, no people.",
+        "media_position": 0,
+    }
+    handoff = FakeHandoff()
+    ports.regeneration = handoff
+    first = await _post(client, auth, world, path, body, key="nrc40-regen-k", if_match='"1"')
+    await _post(
+        client, auth, world, f"{created['id']}/versions", {"caption": RISKY}, if_match='"1"'
+    )
+    # The handoff went away since; a retry must neither fail nor start a second generation.
+    ports.regeneration = UnavailableRegenerationHandoff()
+
+    retry = await _post(client, auth, world, path, body, key="nrc40-regen-k", if_match='"1"')
+
+    assert first.status_code == 202, first.text
+    assert retry.status_code == 202, retry.text
+    assert retry.json() == first.json()
+    assert retry.json()["creative_version"] == 1
+    assert len(handoff.started) == 1
+    generation = [
+        row for row in await _usage(connection, world.a.tenant_id) if row[0] == "generation"
+    ]
+    assert len(generation) == 1
+
+
 # ---- Database guarantees.
 
 
@@ -1311,6 +1504,8 @@ async def test_new_tables_force_row_level_security(connection: AsyncConnection) 
         "UPDATE client_creative_media SET position = 5",
         "UPDATE validation_reports SET content_sha256 = 'x'",
         "UPDATE usage_events SET units = 0",
+        "UPDATE client_creative_replays SET response = '{}'",
+        "DELETE FROM client_creative_replays",
         "UPDATE client_creatives SET study_id = gen_random_uuid()",
         "DELETE FROM client_creative_versions",
         "DELETE FROM validation_reports",
