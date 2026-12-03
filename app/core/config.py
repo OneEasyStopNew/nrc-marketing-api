@@ -8,7 +8,7 @@ from typing import Annotated, Final, Literal, Self
 from pydantic import Field, HttpUrl, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-from app.core.media_types import IMAGE_EXTENSIONS
+from app.core.media_types import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from app.models.enums import PolicyLanguage
 
 AppEnv = Literal["local", "demo", "staging", "production"]
@@ -19,6 +19,7 @@ LEASE_MIN_SECONDS = 5
 LEASE_MAX_SECONDS = 600
 # The types app.services.media can decode (app.core.media_types).
 SUPPORTED_UPLOAD_IMAGE_TYPES: Final[frozenset[str]] = frozenset(IMAGE_EXTENSIONS)
+SUPPORTED_UPLOAD_VIDEO_TYPES: Final[frozenset[str]] = frozenset(VIDEO_EXTENSIONS)
 
 
 class EmbeddingSettings(BaseSettings):
@@ -266,6 +267,38 @@ class Settings(RetrievalSettings):
     upload_image_max_bytes: int = Field(default=20_971_520, ge=1024, le=52_428_800)
     # Accepted MIME types, comma-separated in the environment.
     upload_image_types: Annotated[tuple[str, ...], NoDecode] = ("image/png", "image/jpeg")
+    # Client videos. The file goes to a temp file on the worker (never into memory), so the
+    # ceiling is disk, not RAM. The defaults are the pilot limits Vishnu agreed on 2 Dec 2026 for
+    # the first NRC-9 demo and staging candidate: configurable, not a production decision.
+    # Temporary (owner Firoz): when NRC confirms the production limits, set the defaults to them
+    # and drop "pilot" from this comment, .env.example and contracts/examples/uploads.md; the
+    # boundary tests in tests/test_video_probe.py then move to the new numbers.
+    upload_video_max_bytes: int = Field(default=104_857_600, ge=1024, le=524_288_000)
+    upload_video_types: Annotated[tuple[str, ...], NoDecode] = ("video/mp4",)
+    # Longest accepted clip, and the guards against files that are small but expand into a
+    # lot of work: picture size, frames per second and frames in total. The picture size is
+    # checked as it is displayed (rotation applied): the long edge up to 1920 and the short edge
+    # up to 1080 accept landscape 1920x1080 and portrait 1080x1920 alike.
+    upload_video_max_seconds: int = Field(default=90, ge=1, le=600)
+    upload_video_max_long_edge: int = Field(default=1920, ge=1, le=7680)
+    upload_video_max_short_edge: int = Field(default=1080, ge=1, le=4320)
+    upload_video_max_fps: int = Field(default=60, ge=1, le=120)
+    upload_video_max_frames: int = Field(default=5_400, ge=1, le=100_000)
+    # The probe runs in a child process that is killed when this runs out.
+    video_inspect_timeout_seconds: int = Field(default=30, ge=5, le=300)
+    # The probe tool the worker runs (ffprobe). A path or a name on PATH.
+    video_probe_binary: str = Field(default="ffprobe", min_length=1, max_length=255)
+    # After the headers pass, the whole clip is decoded once (ffmpeg, to nowhere) so damaged
+    # picture or sound data is refused here and not in a later step. A clip within the limits
+    # above is at most 5,400 frames, so this bounds a normal run; killed at the timeout.
+    video_decode_binary: str = Field(default="ffmpeg", min_length=1, max_length=255)
+    video_decode_timeout_seconds: int = Field(default=120, ge=10, le=900)
+    # Address-space limit for each probe or decode child (POSIX workers; ignored on Windows,
+    # where local development runs). The pod's own limit stays the outer bound.
+    video_tool_memory_bytes: int = Field(default=2_147_483_648, ge=268_435_456, le=17_179_869_184)
+    # Streaming one object to the worker's temp file must finish within this, so a stalled or
+    # trickling connection cannot hold the worker (the upload is retried like any outage).
+    media_download_timeout_seconds: int = Field(default=300, ge=10, le=3_600)
     # Uploads one tenant may have in progress: waiting in quarantine or inspection, or awaiting
     # their file while the upload URL is still valid. Bounds storage growth until the cleanup job
     # (NRC-3 item 8) exists.
@@ -346,6 +379,7 @@ class Settings(RetrievalSettings):
         "higgsfield_output_hosts",
         "higgsfield_models",
         "upload_image_types",
+        "upload_video_types",
         "policy_supported_languages",
         mode="before",
     )
@@ -384,6 +418,30 @@ class Settings(RetrievalSettings):
                 f"supported: {', '.join(sorted(SUPPORTED_UPLOAD_IMAGE_TYPES))}"
             )
         return types
+
+    @field_validator("upload_video_types")
+    @classmethod
+    def _upload_video_types_are_inspectable(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        types = tuple(item.strip().lower() for item in value)
+        if not types:
+            raise ValueError("upload_video_types must list at least one MIME type")
+        unsupported = sorted(set(types) - SUPPORTED_UPLOAD_VIDEO_TYPES)
+        if unsupported:
+            raise ValueError(
+                f"upload_video_types has unsupported type(s): {', '.join(unsupported)}; "
+                f"supported: {', '.join(sorted(SUPPORTED_UPLOAD_VIDEO_TYPES))}"
+            )
+        return types
+
+    @field_validator("upload_video_max_short_edge")
+    @classmethod
+    def _short_edge_is_not_above_the_long_edge(cls, value: int, info: ValidationInfo) -> int:
+        # A field validator, not a model validator: pydantic echoes a model validator's whole
+        # input in its error, which would put secrets in start-up logs.
+        long_edge = info.data.get("upload_video_max_long_edge")
+        if long_edge is not None and value > long_edge:
+            raise ValueError("upload_video_max_short_edge must not be above the long edge")
+        return value
 
     @field_validator("policy_source_bucket", mode="before")
     @classmethod
