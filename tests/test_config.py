@@ -375,11 +375,87 @@ def test_video_validation_quotas_are_bounded(field: str, bad_value: int) -> None
         _settings(**{field: bad_value})
 
 
-def test_video_validation_is_off_by_default_and_has_no_live_mode() -> None:
+def test_video_validation_is_off_by_default_and_live_is_a_mode() -> None:
     assert _settings().video_validation_mode == "off"
+    # Live loads in every environment; what it lacks is reported by missing_live_video_settings.
+    assert _settings(video_validation_mode="live").video_validation_mode == "live"
 
     with pytest.raises(ValidationError, match="video_validation_mode"):
-        _settings(video_validation_mode="live")
+        _settings(video_validation_mode="mock")
+
+
+def test_video_provider_defaults() -> None:
+    settings = _settings()
+
+    assert settings.bedrock_video_model_id is None
+    assert settings.video_transcript_s3_prefix == "video-transcripts/"
+    assert settings.video_transcribe_timeout_seconds == 600
+    assert settings.video_model_timeout_seconds == 120
+    assert settings.video_model_max_output_tokens == 4000
+
+
+@pytest.mark.parametrize(
+    ("field", "accepted", "refused"),
+    [
+        ("video_transcribe_timeout_seconds", (30, 1800), (29, 1801)),
+        ("video_model_timeout_seconds", (0.001, 300), (0, 300.001)),
+        ("video_model_max_output_tokens", (256, 8000), (255, 8001)),
+    ],
+)
+def test_video_provider_limits_accept_exactly_their_limits(
+    field: str, accepted: tuple[float, ...], refused: tuple[float, ...]
+) -> None:
+    for value in accepted:
+        assert getattr(_settings(**{field: value}), field) == value
+    for value in refused:
+        with pytest.raises(ValidationError, match=field):
+            _settings(**{field: value})
+
+
+@pytest.mark.parametrize("prefix", ["video-transcripts/", "a/", "a.b_c-d/", "team/video/v1/"])
+def test_the_transcript_prefix_accepts_a_folder(prefix: str) -> None:
+    assert _settings(video_transcript_s3_prefix=prefix).video_transcript_s3_prefix == prefix
+
+
+def test_the_transcript_prefix_is_accepted_at_200_characters_and_refused_at_201() -> None:
+    at_limit = "a" * 199 + "/"
+    assert _settings(video_transcript_s3_prefix=at_limit).video_transcript_s3_prefix == at_limit
+
+    with pytest.raises(ValidationError, match="video_transcript_s3_prefix must be a folder"):
+        _settings(video_transcript_s3_prefix="a" * 200 + "/")
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "",
+        "/",
+        "no-trailing-slash",
+        "/leading/",
+        "a//b/",
+        "../",
+        "a/../b/",
+        "./",
+        "a b/",
+        "a\n/",
+        "tränscripts/",
+        "a?b/",
+    ],
+)
+def test_the_transcript_prefix_refuses_anything_but_a_folder(prefix: str) -> None:
+    with pytest.raises(ValidationError, match="video_transcript_s3_prefix must be a folder") as e:
+        _settings(video_transcript_s3_prefix=prefix)
+
+    # A field check, not a model validator: the rest of the input (the database URL) isn't echoed.
+    assert "u:p@localhost" not in str(e.value)
+
+
+def test_a_blank_video_model_id_means_unset() -> None:
+    # BEDROCK_VIDEO_MODEL_ID= in .env.example reads as "", which must not become a model named "".
+    for mode in ("off", "simulator"):
+        settings = _settings(app_env="local", video_validation_mode=mode, bedrock_video_model_id="")
+        assert settings.bedrock_video_model_id is None
+    assert _settings(bedrock_video_model_id="  ").bedrock_video_model_id is None
 
 
 @pytest.mark.parametrize("app_env", ["local", "demo"])

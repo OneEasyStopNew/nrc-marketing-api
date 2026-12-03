@@ -1,5 +1,6 @@
 # Application settings, loaded from the environment (see .env.example).
 
+import re
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -20,6 +21,8 @@ LEASE_MAX_SECONDS = 600
 # The types app.services.media can decode (app.core.media_types).
 SUPPORTED_UPLOAD_IMAGE_TYPES: Final[frozenset[str]] = frozenset(IMAGE_EXTENSIONS)
 SUPPORTED_UPLOAD_VIDEO_TYPES: Final[frozenset[str]] = frozenset(VIDEO_EXTENSIONS)
+# A folder prefix in S3 (1 to 200 characters): safe-character segments, each followed by "/".
+_S3_FOLDER_PREFIX: Final = re.compile(r"(?=.{1,200}\Z)[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/")
 
 
 class EmbeddingSettings(BaseSettings):
@@ -232,10 +235,22 @@ class Settings(RetrievalSettings):
     # an OCR page and up to two model calls, and the active-jobs cap only bounds concurrency.
     # The default is a placeholder until the product owner sets the real figure.
     image_validation_max_jobs_per_tenant_per_day: int = Field(default=200, ge=1, le=100000)
-    # Video validation (NRC-9): "off" answers 501; "simulator" (local and demo only) admits the
-    # request and queues a job, but no worker handler runs it yet, so it stays QUEUED. "live" is
-    # added with the provider step.
-    video_validation_mode: Literal["off", "simulator"] = "off"
+    # Video validation (NRC-9): "off" answers 501; "simulator" (labelled SIMULATED, local and demo
+    # only) and "live" (Amazon Transcribe, Textract and a Bedrock video model, never falling back
+    # to the simulator) admit the request and queue a job. Live needs AWS_S3_BUCKET,
+    # VALIDATION_MODEL_MODE=live and BEDROCK_VIDEO_MODEL_ID (app.services.providers.video).
+    video_validation_mode: Literal["off", "simulator", "live"] = "off"
+    # One of app.services.providers.video.SUPPORTED_BEDROCK_VIDEO_MODEL_IDS.
+    bedrock_video_model_id: str | None = None
+    # Where Amazon Transcribe writes its result JSON, in AWS_S3_BUCKET. Ends with "/".
+    video_transcript_s3_prefix: str = "video-transcripts/"
+    # How long one transcription may take, polling included. A job still running at the deadline
+    # fails retryably, and the retry finds the same Transcribe job by its name.
+    video_transcribe_timeout_seconds: int = Field(default=600, ge=30, le=1800)
+    # Connect and read timeout per video model call (one attempt: the job retries), and the cap on
+    # the answer's tokens.
+    video_model_timeout_seconds: float = Field(default=120, gt=0, le=300)
+    video_model_max_output_tokens: int = Field(default=4000, ge=256, le=8000)
     # Video validations queued or running at once per tenant (separate from the image limit: a
     # video runs ffmpeg, transcription and several model calls, so it is far heavier).
     # The default is a pilot placeholder until the product owner (Vishnu) sets the real quota.
@@ -457,13 +472,27 @@ class Settings(RetrievalSettings):
             return None
         return value
 
-    @field_validator("dev_jwks_file", "higgsfield_model", mode="before")
+    @field_validator("dev_jwks_file", "higgsfield_model", "bedrock_video_model_id", mode="before")
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
         # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
         # `HIGGSFIELD_MODEL=` means no default model, not a model named "".
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator("video_transcript_s3_prefix")
+    @classmethod
+    def _transcript_prefix_is_a_folder(cls, value: str) -> str:
+        # The prefix is joined to a Transcribe job name to make the output key, so it must be a
+        # folder: no leading slash, no empty or dot segments, a trailing slash, safe characters.
+        if not _S3_FOLDER_PREFIX.fullmatch(value) or any(
+            part in {".", ".."} for part in value.split("/")
+        ):
+            raise ValueError(
+                "video_transcript_s3_prefix must be a folder such as 'video-transcripts/': "
+                "letters, digits, '.', '_' and '-', separated by '/', ending with '/'"
+            )
         return value
 
     @model_validator(mode="after")

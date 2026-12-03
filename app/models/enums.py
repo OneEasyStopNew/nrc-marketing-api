@@ -284,6 +284,23 @@ class JudgeFailure(StrEnum):
     TOO_MANY_RULES = "TOO_MANY_RULES"
 
 
+class VideoGapKind(StrEnum):
+    """What the video judge reports it could not assess (app.services.video_judging). The values
+    are the words its prompt asks for; the frontend branches on them."""
+
+    NO_AUDIO = "no_audio"
+    LANGUAGE_NOT_SUPPORTED = "language_not_supported"
+    AUDIO_UNDECODABLE = "audio_undecodable"
+
+
+class VideoFindingSource(StrEnum):
+    """Where a video finding is: on-screen text, speech, or a picture (the prompt's wording)."""
+
+    OVERLAY = "overlay"
+    AUDIO = "audio"
+    VISUAL = "visual"
+
+
 class ModelCheckFailure(StrEnum):
     """Why a validation job finished without the model's answer. Shown like JudgeFailure."""
 
