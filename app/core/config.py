@@ -198,6 +198,62 @@ class Settings(RetrievalSettings):
     # The S3 standard caps presigned links at 15 minutes.
     asset_url_ttl_seconds: int = Field(default=900, ge=60, le=900)
 
+    # Meta (Facebook Pages and Instagram professional accounts, NRC-13). Connecting accounts
+    # answers 501 until the app id, secret, callback URL, web URL and token key are all set.
+    meta_app_id: str | None = Field(default=None, pattern=r"^[0-9]{5,32}$")
+    meta_app_secret: SecretStr | None = None
+    # Pinned Graph API version; bump it only after checking Meta's changelog.
+    meta_graph_version: str = Field(default="v26.0", pattern=r"^v[0-9]{2}\.[0-9]$")
+    meta_graph_base_url: HttpUrl = HttpUrl("https://graph.facebook.com")
+    meta_login_base_url: HttpUrl = HttpUrl("https://www.facebook.com")
+    # Where Meta sends the browser back: this API's /webhooks/meta/oauth/callback, as registered
+    # in the Meta app's "Valid OAuth Redirect URIs". https only outside local.
+    meta_oauth_redirect_uri: HttpUrl | None = None
+    # development: only people with a role on the Meta app can connect and publish (TEST_ONLY).
+    # in_review: permissions are submitted for App Review, publishing stays blocked.
+    # live: Advanced Access granted.
+    meta_app_mode: Literal["development", "in_review", "live"] = "development"
+    meta_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # The web app's address; after the callback the browser lands on its accounts page.
+    web_app_url: HttpUrl | None = None
+    # 32-byte AES key, base64, prefixed with a key id: "<key-id>:<base64>". Encrypts provider
+    # tokens at rest. Staging and production read it from Secrets Manager into the env.
+    token_encryption_key: SecretStr | None = None
+
+    # Publishing to Facebook Pages (NRC-14). See docs/publications.md.
+    # off: nothing is sent; a due publication is BLOCKED (PUBLISHING_DISABLED). simulator: a
+    # labelled simulated Meta, local and demo only. live: the Graph API, which the worker refuses
+    # until the approval guard (NRC-12) is wired; turning it on is the operational enablement.
+    publishing_mode: Literal["off", "simulator", "live"] = "off"
+    # Global emergency pause: due publications wait (nothing is sent) while it is true. Set it
+    # before workers start after a database restore (restore-time pause): an environment value
+    # survives the restore, a pause stored in the database may not.
+    publishing_paused: bool = False
+    # A scheduled time must be at least this far ahead and at most this many days ahead.
+    publication_min_lead_seconds: int = Field(default=120, ge=0, le=3600)
+    publication_max_schedule_days: int = Field(default=90, ge=1, le=365)
+    # A dispatch this late (worker down, restore, long pause) is BLOCKED (SCHEDULE_MISSED) for a
+    # person to retry, instead of posting at an unexpected time.
+    publication_missed_window_seconds: int = Field(default=3600, ge=60, le=86_400)
+    # Posts submitted per channel account in a rolling 24 hours; more wait. Meta allows 30 API
+    # reels per Page per 24 hours; the default keeps room for posts made by hand.
+    publication_max_per_account_per_day: int = Field(default=25, ge=1, le=1000)
+    # Per-account backoff after throttling or a transient refusal: doubles from base to max.
+    publication_account_backoff_base_seconds: float = Field(default=60, gt=0, le=3600)
+    publication_account_backoff_max_seconds: float = Field(default=3600, gt=0, le=86_400)
+    # Submits refused before acceptance (throttling, connect errors) before the attempt FAILS.
+    publication_max_submit_tries: int = Field(default=5, ge=1, le=20)
+    # Expired leases (worker crashes) per dispatch event before it is given up.
+    publication_max_failed_leases: int = Field(default=3, ge=1, le=10)
+    # Accepted but unconfirmed (video still processing) this long: UNKNOWN, for review.
+    publication_processing_timeout_seconds: int = Field(default=3600, ge=60, le=86_400)
+    # How often a paused or over-quota dispatch looks again, and the status poll while
+    # PROCESSING.
+    publication_pause_recheck_seconds: float = Field(default=30, gt=0, le=3600)
+    publication_poll_seconds: float = Field(default=10, gt=0, le=600)
+    # How often the worker's schedule reconciler repairs lost dispatch events.
+    publication_reconcile_interval_seconds: float = Field(default=30, gt=0, le=3600)
+
     # Text judge for policy validation (NRC-7). "off" uses no model judge, "simulator" returns
     # labelled SIMULATED answers (local and demo only), "live" calls Amazon Bedrock and never
     # falls back to the simulator. The Bedrock region is AWS_REGION and the client retries are
@@ -409,11 +465,21 @@ class Settings(RetrievalSettings):
             return None
         return value
 
-    @field_validator("dev_jwks_file", "higgsfield_model", mode="before")
+    @field_validator(
+        "dev_jwks_file",
+        "higgsfield_model",
+        "meta_app_id",
+        "meta_app_secret",
+        "meta_oauth_redirect_uri",
+        "web_app_url",
+        "token_encryption_key",
+        mode="before",
+    )
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
         # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
-        # `HIGGSFIELD_MODEL=` means no default model, not a model named "".
+        # `HIGGSFIELD_MODEL=` means no default model, not a model named ""; an empty Meta value
+        # means "Meta not configured", not an invalid one.
         if isinstance(value, str) and not value.strip():
             return None
         return value
@@ -440,6 +506,7 @@ class Settings(RetrievalSettings):
                 ("DEMO_STUBS", self.demo_stubs),
                 ("DEV_JWKS_FILE", self.dev_jwks_file),
                 ("MALWARE_SCAN_MODE=simulator", self.malware_scan_mode == "simulator"),
+                ("PUBLISHING_MODE=simulator", self.publishing_mode == "simulator"),
             )
             if on
         ]

@@ -28,7 +28,11 @@ class PolicyLanguage(StrEnum):
 
 
 class Channel(StrEnum):
+    # Networks a creative is made for and a media authorization can cover. A creative's
+    # post format decides its channel (FORMAT_SPECS); Instagram has no generated post format
+    # yet, so it appears only on media authorizations (NRC-15).
     FACEBOOK = "facebook"
+    INSTAGRAM = "instagram"
 
 
 class PostFormat(StrEnum):

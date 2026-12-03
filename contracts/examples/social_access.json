@@ -1,0 +1,893 @@
+{
+  "_note": "NRC-31 sample responses: social sets, access groups, grants, limits, history, publish checks and channel capabilities. All data is synthetic. Validated against the API schemas by tests/test_contract.py. Covers an empty group, partial permissions (view on one set, publish on another), an app-review-pending account, a test-only account and a stale capability version.",
+  "social_sets_for_a_publisher": {
+    "request": "GET /v1/marketing/social-sets  (publisher: view on Brand North, publish on Brand South)",
+    "status": 200,
+    "schema": "SocialSetPage",
+    "body": {
+      "items": [
+        {
+          "id": "a3e5c7d9-1b2f-4a6c-8e0d-2f4a6c8e0b11",
+          "name": "Brand North",
+          "description": "Clinics in the northern region",
+          "account_count": 2,
+          "permission": "view",
+          "created_by": "11111111-2222-3333-4444-555555555555",
+          "created_at": "2026-12-01T09:30:00Z",
+          "updated_at": "2026-12-01T09:30:00Z"
+        },
+        {
+          "id": "b4f6d8e0-2c3a-4b7d-9f1e-3a5b7d9f1c22",
+          "name": "Brand South",
+          "description": null,
+          "account_count": 1,
+          "permission": "publish",
+          "created_by": "11111111-2222-3333-4444-555555555555",
+          "created_at": "2026-12-01T09:30:00Z",
+          "updated_at": "2026-12-01T09:30:00Z"
+        }
+      ],
+      "next_cursor": null
+    }
+  },
+  "access_group_empty": {
+    "request": "GET /v1/marketing/access-groups/c5a7e9f1-3d4b-4c8e-8a2f-4b6c8e0a2d33  (just created: no members, no grants)",
+    "status": 200,
+    "schema": "AccessGroupDetail",
+    "body": {
+      "id": "c5a7e9f1-3d4b-4c8e-8a2f-4b6c8e0a2d33",
+      "name": "Agency reviewers",
+      "description": null,
+      "member_count": 0,
+      "grant_count": 0,
+      "created_by": "11111111-2222-3333-4444-555555555555",
+      "created_at": "2026-12-01T09:30:00Z",
+      "updated_at": "2026-12-01T09:30:00Z",
+      "members": [],
+      "grants": []
+    }
+  },
+  "access_group_partial_permissions": {
+    "request": "GET /v1/marketing/access-groups/d6b8f0a2-4e5c-4d9f-9b3a-5c7d9f1b3e44",
+    "status": 200,
+    "schema": "AccessGroupDetail",
+    "body": {
+      "id": "d6b8f0a2-4e5c-4d9f-9b3a-5c7d9f1b3e44",
+      "name": "North marketing team",
+      "description": "Sees Brand North, publishes to Brand South",
+      "member_count": 1,
+      "grant_count": 2,
+      "created_by": "11111111-2222-3333-4444-555555555555",
+      "created_at": "2026-12-01T09:30:00Z",
+      "updated_at": "2026-12-01T09:30:00Z",
+      "members": [
+        {
+          "user_sub": "66666666-7777-4888-9999-aaaaaaaaaaaa",
+          "display_name": "Priya Shah",
+          "added_by": "11111111-2222-3333-4444-555555555555",
+          "added_at": "2026-12-01T09:30:00Z"
+        }
+      ],
+      "grants": [
+        {
+          "social_set_id": "a3e5c7d9-1b2f-4a6c-8e0d-2f4a6c8e0b11",
+          "social_set_name": "Brand North",
+          "permission": "view",
+          "granted_by": "11111111-2222-3333-4444-555555555555",
+          "granted_at": "2026-12-01T09:30:00Z"
+        },
+        {
+          "social_set_id": "b4f6d8e0-2c3a-4b7d-9f1e-3a5b7d9f1c22",
+          "social_set_name": "Brand South",
+          "permission": "publish",
+          "granted_by": "11111111-2222-3333-4444-555555555555",
+          "granted_at": "2026-12-01T09:30:00Z"
+        }
+      ]
+    }
+  },
+  "account_moved_between_sets": {
+    "request": "PUT /v1/marketing/social-sets/b4f6d8e0-2c3a-4b7d-9f1e-3a5b7d9f1c22/accounts/d4a2b8c1-5e6f-4a7b-9c8d-2e3f4a5b6c71",
+    "status": 200,
+    "schema": "SetAccountBinding",
+    "body": {
+      "social_set_id": "b4f6d8e0-2c3a-4b7d-9f1e-3a5b7d9f1c22",
+      "account_id": "d4a2b8c1-5e6f-4a7b-9c8d-2e3f4a5b6c71",
+      "moved_from": "a3e5c7d9-1b2f-4a6c-8e0d-2f4a6c8e0b11",
+      "added_by": "11111111-2222-3333-4444-555555555555",
+      "added_at": "2026-12-01T09:30:00Z"
+    }
+  },
+  "account_capabilities_test_only": {
+    "request": "GET /v1/marketing/channel-accounts/d4a2b8c1-5e6f-4a7b-9c8d-2e3f4a5b6c71/capabilities  (META_APP_MODE=development)",
+    "status": 200,
+    "schema": "AccountCapabilityRead",
+    "body": {
+      "account_id": "d4a2b8c1-5e6f-4a7b-9c8d-2e3f4a5b6c71",
+      "network": "facebook",
+      "account_state": "TEST_ONLY",
+      "availability": "test_only",
+      "can_publish": true,
+      "granted_scopes": [
+        "pages_manage_posts",
+        "pages_read_engagement",
+        "pages_show_list"
+      ],
+      "missing_permissions": [],
+      "capability_version": "meta-v26.0-2026-11-25",
+      "connected_under_version": "meta-v26.0-2026-11-25",
+      "capability_stale": false,
+      "social_set_id": "b4f6d8e0-2c3a-4b7d-9f1e-3a5b7d9f1c22",
+      "publishable_content_types": [
+        "image"
+      ],
+      "record": {
+        "network": "facebook",
+        "display_name": "Facebook Page",
+        "version": "meta-v26.0-2026-11-25",
+        "api_version": "Graph API v26.0",
+        "verified_on": "2026-12-01",
+        "account_types": [
+          "facebook_page"
+        ],
+        "scopes": [
+          "pages_show_list",
+          "pages_read_engagement",
+          "pages_manage_posts"
+        ],
+        "pkce": "not_documented",
+        "access_expiry": "Long-lived user token about 60 days, no refresh token; Page tokens made from it have no expiry but can be invalidated (password change, removed task).",
+        "text_max_chars": null,
+        "daily_post_cap": null,
+        "formats": [
+          {
+            "content_type": "text",
+            "support": "supported",
+            "enabled": false,
+            "note": "message on /{page}/feed. Built by NRC-14.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "image",
+            "support": "supported",
+            "enabled": true,
+            "note": "/{page}/photos. The feed_image post format.",
+            "max_items": 1,
+            "min_items": null,
+            "mime_types": [
+              "image/jpeg",
+              "image/png"
+            ],
+            "max_bytes": 10485760,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "multi_image",
+            "support": "supported",
+            "enabled": false,
+            "note": "Unpublished photos attached to one /feed post; Meta states no maximum count.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [
+              "image/jpeg",
+              "image/png"
+            ],
+            "max_bytes": 10485760,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "video",
+            "support": "supported",
+            "enabled": false,
+            "note": "/{page}/videos, resumable upload. Size and duration not stated. NRC-32.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "short_video",
+            "support": "supported",
+            "enabled": false,
+            "note": "Reels via /{page}/video_reels; 30 API-published Reels per Page per 24 h. NRC-32.",
+            "max_items": 1,
+            "min_items": null,
+            "mime_types": [
+              "video/mp4"
+            ],
+            "max_bytes": null,
+            "min_duration_seconds": 3,
+            "max_duration_seconds": 90,
+            "min_aspect_ratio": "9:16",
+            "max_aspect_ratio": "9:16"
+          },
+          {
+            "content_type": "story",
+            "support": "supported",
+            "enabled": false,
+            "note": "Page Stories API, photo or video (video 3-60 s). NRC-32.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": 3,
+            "max_duration_seconds": 60,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "link",
+            "support": "supported",
+            "enabled": false,
+            "note": "link on /{page}/feed. Built by NRC-14.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          }
+        ],
+        "operations": {
+          "schedule": "supported",
+          "update": "supported",
+          "delete": "supported",
+          "analytics": "supported"
+        },
+        "restrictions": [
+          "Meta App Review and Advanced Access are needed before people without a role on the Meta app can connect (NRC-13 shows TEST_ONLY / PENDING_APP_REVIEW until then).",
+          "The person needs the Page's Create content task.",
+          "Scheduling window: 10 minutes to 30 days in the Pages API guide, 75 days in the page/feed reference; use the shorter one.",
+          "Graph API v27.0 is current; this app pins v26.0 (META_GRAPH_VERSION)."
+        ],
+        "connector_ticket": "NRC-14",
+        "evidence": [
+          "https://developers.facebook.com/docs/pages-api/posts",
+          "https://developers.facebook.com/docs/graph-api/reference/page/feed",
+          "https://developers.facebook.com/docs/graph-api/reference/page/photos",
+          "https://developers.facebook.com/docs/video-api/guides/publishing",
+          "https://developers.facebook.com/docs/video-api/guides/reels-publishing",
+          "https://developers.facebook.com/docs/page-stories-api",
+          "https://developers.facebook.com/docs/facebook-login/guides/access-tokens/get-long-lived"
+        ]
+      }
+    }
+  },
+  "account_capabilities_app_review_pending": {
+    "request": "GET /v1/marketing/channel-accounts/d4a2b8c1-5e6f-4a7b-9c8d-2e3f4a5b6c71/capabilities  (META_APP_MODE=in_review)",
+    "status": 200,
+    "schema": "AccountCapabilityRead",
+    "body": {
+      "account_id": "d4a2b8c1-5e6f-4a7b-9c8d-2e3f4a5b6c71",
+      "network": "facebook",
+      "account_state": "PENDING_APP_REVIEW",
+      "availability": "app_review_pending",
+      "can_publish": false,
+      "granted_scopes": [
+        "pages_manage_posts",
+        "pages_read_engagement",
+        "pages_show_list"
+      ],
+      "missing_permissions": [],
+      "capability_version": "meta-v26.0-2026-11-25",
+      "connected_under_version": "meta-v26.0-2026-11-25",
+      "capability_stale": false,
+      "social_set_id": "b4f6d8e0-2c3a-4b7d-9f1e-3a5b7d9f1c22",
+      "publishable_content_types": [],
+      "record": {
+        "network": "facebook",
+        "display_name": "Facebook Page",
+        "version": "meta-v26.0-2026-11-25",
+        "api_version": "Graph API v26.0",
+        "verified_on": "2026-12-01",
+        "account_types": [
+          "facebook_page"
+        ],
+        "scopes": [
+          "pages_show_list",
+          "pages_read_engagement",
+          "pages_manage_posts"
+        ],
+        "pkce": "not_documented",
+        "access_expiry": "Long-lived user token about 60 days, no refresh token; Page tokens made from it have no expiry but can be invalidated (password change, removed task).",
+        "text_max_chars": null,
+        "daily_post_cap": null,
+        "formats": [
+          {
+            "content_type": "text",
+            "support": "supported",
+            "enabled": false,
+            "note": "message on /{page}/feed. Built by NRC-14.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "image",
+            "support": "supported",
+            "enabled": true,
+            "note": "/{page}/photos. The feed_image post format.",
+            "max_items": 1,
+            "min_items": null,
+            "mime_types": [
+              "image/jpeg",
+              "image/png"
+            ],
+            "max_bytes": 10485760,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "multi_image",
+            "support": "supported",
+            "enabled": false,
+            "note": "Unpublished photos attached to one /feed post; Meta states no maximum count.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [
+              "image/jpeg",
+              "image/png"
+            ],
+            "max_bytes": 10485760,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "video",
+            "support": "supported",
+            "enabled": false,
+            "note": "/{page}/videos, resumable upload. Size and duration not stated. NRC-32.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "short_video",
+            "support": "supported",
+            "enabled": false,
+            "note": "Reels via /{page}/video_reels; 30 API-published Reels per Page per 24 h. NRC-32.",
+            "max_items": 1,
+            "min_items": null,
+            "mime_types": [
+              "video/mp4"
+            ],
+            "max_bytes": null,
+            "min_duration_seconds": 3,
+            "max_duration_seconds": 90,
+            "min_aspect_ratio": "9:16",
+            "max_aspect_ratio": "9:16"
+          },
+          {
+            "content_type": "story",
+            "support": "supported",
+            "enabled": false,
+            "note": "Page Stories API, photo or video (video 3-60 s). NRC-32.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": 3,
+            "max_duration_seconds": 60,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "link",
+            "support": "supported",
+            "enabled": false,
+            "note": "link on /{page}/feed. Built by NRC-14.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          }
+        ],
+        "operations": {
+          "schedule": "supported",
+          "update": "supported",
+          "delete": "supported",
+          "analytics": "supported"
+        },
+        "restrictions": [
+          "Meta App Review and Advanced Access are needed before people without a role on the Meta app can connect (NRC-13 shows TEST_ONLY / PENDING_APP_REVIEW until then).",
+          "The person needs the Page's Create content task.",
+          "Scheduling window: 10 minutes to 30 days in the Pages API guide, 75 days in the page/feed reference; use the shorter one.",
+          "Graph API v27.0 is current; this app pins v26.0 (META_GRAPH_VERSION)."
+        ],
+        "connector_ticket": "NRC-14",
+        "evidence": [
+          "https://developers.facebook.com/docs/pages-api/posts",
+          "https://developers.facebook.com/docs/graph-api/reference/page/feed",
+          "https://developers.facebook.com/docs/graph-api/reference/page/photos",
+          "https://developers.facebook.com/docs/video-api/guides/publishing",
+          "https://developers.facebook.com/docs/video-api/guides/reels-publishing",
+          "https://developers.facebook.com/docs/page-stories-api",
+          "https://developers.facebook.com/docs/facebook-login/guides/access-tokens/get-long-lived"
+        ]
+      }
+    }
+  },
+  "account_capabilities_stale_version": {
+    "request": "GET /v1/marketing/channel-accounts/f6c4d0e3-7a8b-4c9d-9e0f-4a5b6c7d8e93/capabilities  (connected under an older record)",
+    "status": 200,
+    "schema": "AccountCapabilityRead",
+    "body": {
+      "account_id": "f6c4d0e3-7a8b-4c9d-9e0f-4a5b6c7d8e93",
+      "network": "facebook",
+      "account_state": "CONNECTED",
+      "availability": "available",
+      "can_publish": true,
+      "granted_scopes": [
+        "pages_manage_posts",
+        "pages_read_engagement",
+        "pages_show_list"
+      ],
+      "missing_permissions": [],
+      "capability_version": "meta-v26.0-2026-11-25",
+      "connected_under_version": "meta-v25.0-2026-10-01",
+      "capability_stale": true,
+      "social_set_id": "a3e5c7d9-1b2f-4a6c-8e0d-2f4a6c8e0b11",
+      "publishable_content_types": [
+        "image"
+      ],
+      "record": {
+        "network": "facebook",
+        "display_name": "Facebook Page",
+        "version": "meta-v26.0-2026-11-25",
+        "api_version": "Graph API v26.0",
+        "verified_on": "2026-12-01",
+        "account_types": [
+          "facebook_page"
+        ],
+        "scopes": [
+          "pages_show_list",
+          "pages_read_engagement",
+          "pages_manage_posts"
+        ],
+        "pkce": "not_documented",
+        "access_expiry": "Long-lived user token about 60 days, no refresh token; Page tokens made from it have no expiry but can be invalidated (password change, removed task).",
+        "text_max_chars": null,
+        "daily_post_cap": null,
+        "formats": [
+          {
+            "content_type": "text",
+            "support": "supported",
+            "enabled": false,
+            "note": "message on /{page}/feed. Built by NRC-14.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "image",
+            "support": "supported",
+            "enabled": true,
+            "note": "/{page}/photos. The feed_image post format.",
+            "max_items": 1,
+            "min_items": null,
+            "mime_types": [
+              "image/jpeg",
+              "image/png"
+            ],
+            "max_bytes": 10485760,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "multi_image",
+            "support": "supported",
+            "enabled": false,
+            "note": "Unpublished photos attached to one /feed post; Meta states no maximum count.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [
+              "image/jpeg",
+              "image/png"
+            ],
+            "max_bytes": 10485760,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "video",
+            "support": "supported",
+            "enabled": false,
+            "note": "/{page}/videos, resumable upload. Size and duration not stated. NRC-32.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "short_video",
+            "support": "supported",
+            "enabled": false,
+            "note": "Reels via /{page}/video_reels; 30 API-published Reels per Page per 24 h. NRC-32.",
+            "max_items": 1,
+            "min_items": null,
+            "mime_types": [
+              "video/mp4"
+            ],
+            "max_bytes": null,
+            "min_duration_seconds": 3,
+            "max_duration_seconds": 90,
+            "min_aspect_ratio": "9:16",
+            "max_aspect_ratio": "9:16"
+          },
+          {
+            "content_type": "story",
+            "support": "supported",
+            "enabled": false,
+            "note": "Page Stories API, photo or video (video 3-60 s). NRC-32.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": 3,
+            "max_duration_seconds": 60,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "link",
+            "support": "supported",
+            "enabled": false,
+            "note": "link on /{page}/feed. Built by NRC-14.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          }
+        ],
+        "operations": {
+          "schedule": "supported",
+          "update": "supported",
+          "delete": "supported",
+          "analytics": "supported"
+        },
+        "restrictions": [
+          "Meta App Review and Advanced Access are needed before people without a role on the Meta app can connect (NRC-13 shows TEST_ONLY / PENDING_APP_REVIEW until then).",
+          "The person needs the Page's Create content task.",
+          "Scheduling window: 10 minutes to 30 days in the Pages API guide, 75 days in the page/feed reference; use the shorter one.",
+          "Graph API v27.0 is current; this app pins v26.0 (META_GRAPH_VERSION)."
+        ],
+        "connector_ticket": "NRC-14",
+        "evidence": [
+          "https://developers.facebook.com/docs/pages-api/posts",
+          "https://developers.facebook.com/docs/graph-api/reference/page/feed",
+          "https://developers.facebook.com/docs/graph-api/reference/page/photos",
+          "https://developers.facebook.com/docs/video-api/guides/publishing",
+          "https://developers.facebook.com/docs/video-api/guides/reels-publishing",
+          "https://developers.facebook.com/docs/page-stories-api",
+          "https://developers.facebook.com/docs/facebook-login/guides/access-tokens/get-long-lived"
+        ]
+      }
+    }
+  },
+  "publish_check_allowed": {
+    "request": "POST /v1/marketing/publish-checks  {\"account_id\": \"d4a2b8c1-5e6f-4a7b-9c8d-2e3f4a5b6c71\", \"content_type\": \"image\", \"study_id\": \"0c9d8e7f-6a5b-4c3d-8e2f-1a0b9c8d7e6f\"}",
+    "status": 200,
+    "schema": "PublishCheckRead",
+    "body": {
+      "allowed": true,
+      "reason": null,
+      "message": "Allowed.",
+      "details": {},
+      "authorization": {
+        "tenant_id": "7b0e6a52-3c1d-4e8f-9a2b-5c6d7e8f9a01",
+        "actor_sub": "66666666-7777-4888-9999-aaaaaaaaaaaa",
+        "account_id": "d4a2b8c1-5e6f-4a7b-9c8d-2e3f4a5b6c71",
+        "social_set_id": "b4f6d8e0-2c3a-4b7d-9f1e-3a5b7d9f1c22",
+        "study_id": "0c9d8e7f-6a5b-4c3d-8e2f-1a0b9c8d7e6f",
+        "content_type": "image",
+        "capability_version": "meta-v26.0-2026-11-25",
+        "authorized_at": "2026-12-01T09:30:00Z"
+      }
+    }
+  },
+  "publish_check_view_only": {
+    "request": "POST /v1/marketing/publish-checks  (account in Brand North, where the caller's group has view)",
+    "status": 200,
+    "schema": "PublishCheckRead",
+    "body": {
+      "allowed": false,
+      "reason": "GROUP_PERMISSION_MISSING",
+      "message": "None of the user's access groups may publish to this account's social set.",
+      "details": {
+        "social_set_id": "a3e5c7d9-1b2f-4a6c-8e0d-2f4a6c8e0b11",
+        "permission": "view"
+      },
+      "authorization": null
+    }
+  },
+  "social_limits_over": {
+    "request": "GET /v1/marketing/social-limits  (set limit lowered from 5 to 3 while 4 sets exist)",
+    "status": 200,
+    "schema": "SocialLimitsRead",
+    "body": {
+      "limits": {
+        "max_connected_accounts": 10,
+        "max_social_sets": 3,
+        "max_accounts_per_set": null
+      },
+      "usage": {
+        "connected_accounts": 6,
+        "social_sets": 4
+      },
+      "overages": [
+        {
+          "limit": "max_social_sets",
+          "configured": 3,
+          "used": 4,
+          "over_by": 1,
+          "social_set_id": null,
+          "remedy": "Reuse an existing social set, or ask your account manager to raise the social-set limit."
+        }
+      ]
+    }
+  },
+  "account_history": {
+    "request": "GET /v1/marketing/social-access-events?account_id=d4a2b8c1-5e6f-4a7b-9c8d-2e3f4a5b6c71",
+    "status": 200,
+    "schema": "AccessEventPage",
+    "body": {
+      "items": [
+        {
+          "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c61",
+          "occurred_at": "2026-12-01T10:05:00Z",
+          "actor": null,
+          "action": "DISPATCH_BLOCKED",
+          "account_id": "d4a2b8c1-5e6f-4a7b-9c8d-2e3f4a5b6c71",
+          "social_set_id": "b4f6d8e0-2c3a-4b7d-9f1e-3a5b7d9f1c22",
+          "group_id": null,
+          "subject_sub": "66666666-7777-4888-9999-aaaaaaaaaaaa",
+          "details": {
+            "publication_ref": "pub-2f1c",
+            "reason": "CAPABILITY_CHANGED",
+            "content_type": "image",
+            "capability_version": "meta-v26.0-2026-11-25",
+            "scheduled_version": "meta-v26.0-2026-11-25",
+            "current_version": "meta-v27.0-2026-12-15"
+          }
+        },
+        {
+          "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c62",
+          "occurred_at": "2026-12-01T09:45:00Z",
+          "actor": "11111111-2222-3333-4444-555555555555",
+          "action": "ACCOUNT_MOVED",
+          "account_id": "d4a2b8c1-5e6f-4a7b-9c8d-2e3f4a5b6c71",
+          "social_set_id": "b4f6d8e0-2c3a-4b7d-9f1e-3a5b7d9f1c22",
+          "group_id": null,
+          "subject_sub": null,
+          "details": {
+            "from_social_set_id": "a3e5c7d9-1b2f-4a6c-8e0d-2f4a6c8e0b11"
+          }
+        },
+        {
+          "id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c63",
+          "occurred_at": "2026-11-25T09:30:00Z",
+          "actor": "11111111-2222-3333-4444-555555555555",
+          "action": "ACCOUNT_CONNECTED",
+          "account_id": "d4a2b8c1-5e6f-4a7b-9c8d-2e3f4a5b6c71",
+          "social_set_id": null,
+          "group_id": null,
+          "subject_sub": null,
+          "details": {
+            "channel": "facebook",
+            "provider_account_id": "104857600123456",
+            "from_state": "DISCONNECTED",
+            "to_state": "TEST_ONLY",
+            "missing_permissions": [],
+            "capability_version": "meta-v26.0-2026-11-25"
+          }
+        }
+      ],
+      "next_cursor": null
+    }
+  },
+  "channel_capabilities_threads": {
+    "request": "GET /v1/marketing/channel-capabilities  (trimmed to the Threads record)",
+    "status": 200,
+    "schema": "CapabilityRegistryRead",
+    "body": {
+      "items": [
+        {
+          "network": "threads",
+          "display_name": "Threads profile",
+          "version": "threads-v1.0-2026-12-01",
+          "api_version": "Threads API v1.0",
+          "verified_on": "2026-12-01",
+          "account_types": [
+            "threads_profile"
+          ],
+          "scopes": [
+            "threads_basic",
+            "threads_content_publish"
+          ],
+          "pkce": "not_documented",
+          "access_expiry": "Short-lived 1 h; long-lived 60 days, refreshed with th_refresh_token once at least 24 h old (each refresh restarts the 60 days).",
+          "text_max_chars": 500,
+          "daily_post_cap": 250,
+          "formats": [
+            {
+              "content_type": "text",
+              "support": "supported",
+              "enabled": false,
+              "note": null,
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "image",
+              "support": "supported",
+              "enabled": false,
+              "note": null,
+              "max_items": 1,
+              "min_items": null,
+              "mime_types": [
+                "image/jpeg",
+                "image/png"
+              ],
+              "max_bytes": 8388608,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": "10:1"
+            },
+            {
+              "content_type": "multi_image",
+              "support": "supported",
+              "enabled": false,
+              "note": "Carousel of images and/or videos; counts as one post.",
+              "max_items": 20,
+              "min_items": 2,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "video",
+              "support": "supported",
+              "enabled": false,
+              "note": null,
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [
+                "video/mp4",
+                "video/quicktime"
+              ],
+              "max_bytes": 1073741824,
+              "min_duration_seconds": null,
+              "max_duration_seconds": 300,
+              "min_aspect_ratio": "0.01:1",
+              "max_aspect_ratio": "10:1"
+            },
+            {
+              "content_type": "short_video",
+              "support": "supported",
+              "enabled": false,
+              "note": "No separate type: a vertical video post.",
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": 300,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "story",
+              "support": "unsupported",
+              "enabled": false,
+              "note": null,
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            },
+            {
+              "content_type": "link",
+              "support": "supported",
+              "enabled": false,
+              "note": "link_attachment on text posts; at most 5 links per post.",
+              "max_items": null,
+              "min_items": null,
+              "mime_types": [],
+              "max_bytes": null,
+              "min_duration_seconds": null,
+              "max_duration_seconds": null,
+              "min_aspect_ratio": null,
+              "max_aspect_ratio": null
+            }
+          ],
+          "operations": {
+            "schedule": "unsupported",
+            "update": "unsupported",
+            "delete": "supported",
+            "analytics": "supported"
+          },
+          "restrictions": [
+            "Without Advanced Access for threads_content_publish the app posts only for Threads testers.",
+            "Caps per 24 h: 250 posts, 1,000 replies, 100 deletions. Delete needs threads_delete; insights need threads_manage_insights.",
+            "Text length counts emoji by UTF-8 bytes. Wait about 30 s between container and publish."
+          ],
+          "connector_ticket": "NRC-34",
+          "evidence": [
+            "https://developers.facebook.com/docs/threads/posts",
+            "https://developers.facebook.com/docs/threads/overview",
+            "https://developers.facebook.com/docs/threads/get-started/long-lived-tokens",
+            "https://developers.facebook.com/docs/threads/insights"
+          ]
+        }
+      ]
+    }
+  }
+}
