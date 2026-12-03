@@ -94,6 +94,15 @@ jobs:
           uv run alembic check
           test "$(uv run alembic heads | wc -l)" -eq 1
 
+      # ffprobe reads uploaded videos (the media worker's probe); the video tests need it and
+      # ffmpeg, which makes their small synthetic clips. test_video_probe.py fails on CI when
+      # either is missing, so these tests can't be skipped silently.
+      - name: Install ffmpeg (video inspection tests)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffprobe -version | head -n 1
+
       - name: Tests
         run: uv run pytest
 

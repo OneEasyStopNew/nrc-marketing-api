@@ -6,14 +6,18 @@ clean silently: live mode refuses to start without a real scanner, and an implem
 cannot decide raises ScanUnavailableError instead of returning CLEAN.
 """
 
+import asyncio
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import Final, Protocol
 
 from app.core.config import NON_PRODUCTION_ENVS, Settings
 from app.core.errors import AppError
 
 SIMULATED_ENGINE: Final = "SIMULATED"
+# The simulator reads the file in chunks of this size.
+SCAN_CHUNK_BYTES: Final = 1_048_576
 
 # The standard EICAR anti-malware test signature, assembled from pieces so that no source file
 # holds it whole: endpoint protection on developer machines quarantines files that contain it.
@@ -53,9 +57,10 @@ class ScannerNotConfiguredError(Exception):
 class MalwareScanner(Protocol):
     """Decides whether an uploaded object is clean.
 
-    Both the bytes and the exact object version are passed because a managed S3 scanner reports
-    per object version, while a stream scanner reads the bytes. Implementations must raise
-    ScanUnavailableError when they cannot decide, and never return CLEAN by default.
+    The file (a local copy of the object, never loaded whole into memory) and the exact object
+    version are passed because a managed S3 scanner reports per object version, while a stream
+    scanner reads the file. Implementations must raise ScanUnavailableError when they cannot
+    decide, and never return CLEAN by default.
     """
 
     @property
@@ -65,7 +70,7 @@ class MalwareScanner(Protocol):
     def simulated(self) -> bool: ...
 
     async def scan(
-        self, content: bytes, *, bucket: str, key: str, version_id: str | None
+        self, path: Path, *, bucket: str, key: str, version_id: str | None
     ) -> ScanVerdict: ...
 
 
@@ -87,10 +92,23 @@ class SimulatedScanner:
             )
 
     async def scan(
-        self, content: bytes, *, bucket: str, key: str, version_id: str | None
+        self, path: Path, *, bucket: str, key: str, version_id: str | None
     ) -> ScanVerdict:
-        outcome = ScanOutcome.INFECTED if EICAR_TEST_SIGNATURE in content else ScanOutcome.CLEAN
+        found = await asyncio.to_thread(_contains_signature, path)
+        outcome = ScanOutcome.INFECTED if found else ScanOutcome.CLEAN
         return ScanVerdict(outcome=outcome, engine=self.engine, simulated=self.simulated)
+
+
+def _contains_signature(path: Path) -> bool:
+    # Reads in chunks, keeping the tail of each so a signature split across two chunks is found.
+    tail = len(EICAR_TEST_SIGNATURE) - 1
+    previous = b""
+    with path.open("rb") as handle:
+        while chunk := handle.read(SCAN_CHUNK_BYTES):
+            if EICAR_TEST_SIGNATURE in previous + chunk:
+                return True
+            previous = chunk[-tail:]
+    return False
 
 
 def build_scanner(settings: Settings) -> MalwareScanner:

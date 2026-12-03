@@ -28,3 +28,16 @@ EXPOSE 8000
 # Set FORWARDED_ALLOW_IPS to the load balancer's subnet range in the deployment.
 CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", \
      "--proxy-headers", "--timeout-keep-alive", "75", "--timeout-graceful-shutdown", "20"]
+
+# The media worker (python -m app.workers.media) inspects videos with ffprobe, which ships in the
+# ffmpeg package; the API image does not need it. Build it with `--target worker`. The probe's
+# version is recorded with every inspected video, and the worker refuses to start without it.
+FROM runtime AS worker
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+USER app
+
+# Last on purpose: a build without --target still produces the API image.
+FROM runtime AS api
