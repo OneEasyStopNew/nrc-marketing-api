@@ -805,16 +805,21 @@ class Settings(RetrievalSettings):
             )
         return value
 
-    @model_validator(mode="after")
-    def _context_timeout_below_db_timeout(self) -> Self:
+    @field_validator("db_timeout_seconds")
+    @classmethod
+    def _context_timeout_below_db_timeout(cls, value: float, info: ValidationInfo) -> float:
         # Postgres's statement_timeout must fire first: asyncpg's own timeout (DB_TIMEOUT_SECONDS)
         # raises outside SQLAlchemy and would fail the request instead of recording NEEDS_REVIEW.
-        if self.policy_context_timeout_seconds >= self.db_timeout_seconds:
+        # A field check, not a model_validator: pydantic echoes a model validator's whole input in
+        # its error, which would print HIGGSFIELD_API_KEY at start-up. The context timeout is
+        # declared above, so it is already validated (and absent if it failed).
+        context_timeout = info.data.get("policy_context_timeout_seconds")
+        if context_timeout is not None and context_timeout >= value:
             raise ValueError(
                 "POLICY_CONTEXT_TIMEOUT_SECONDS must be below DB_TIMEOUT_SECONDS "
-                f"({self.policy_context_timeout_seconds} >= {self.db_timeout_seconds})"
+                f"({context_timeout} >= {value})"
             )
-        return self
+        return value
 
     @model_validator(mode="after")
     def _shortcuts_only_outside_production(self) -> Self:

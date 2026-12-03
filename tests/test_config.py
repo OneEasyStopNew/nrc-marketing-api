@@ -411,6 +411,17 @@ def test_policy_context_timeout_must_be_below_the_db_timeout() -> None:
         _settings(policy_context_timeout_seconds=10, db_timeout_seconds=10)
 
 
+def test_a_timeout_error_does_not_print_other_settings() -> None:
+    # A model validator's error echoes the whole input, which includes HIGGSFIELD_API_KEY.
+    with pytest.raises(ValidationError, match="must be below DB_TIMEOUT_SECONDS") as raised:
+        _settings(
+            policy_context_timeout_seconds=10,
+            db_timeout_seconds=10,
+            higgsfield_api_key="FAKEID:not-a-real-secret",
+        )
+    assert "not-a-real-secret" not in str(raised.value)
+
+
 def test_policy_context_timeout_is_at_least_a_millisecond() -> None:
     # statement_timeout is whole milliseconds, and 0 would mean no limit at all.
     with pytest.raises(ValidationError, match="policy_context_timeout_seconds"):
