@@ -193,12 +193,16 @@ jobs:
           expect "binding on Service marketing-api:8000" \
             '[select(.kind == "TargetGroupBinding") | .metadata.name + " " + .spec.serviceRef.name + ":" + (.spec.serviceRef.port | tostring)] | join(",")' \
             "marketing-api marketing-api:8000"
+          # The upload cleanup job (NRC-3) stays off until its bucket and AWS role exist.
+          expect "no upload cleanup CronJob in staging yet" \
+            '[select(.kind == "CronJob") | .metadata.name] | join(",")' ""
           helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" --set image.tag=ci \
             --set api.targetGroupBinding.name=old-binding > "$staging"
           expect "binding name can match an existing binding" \
             '[select(.kind == "TargetGroupBinding") | .metadata.name] | join(",")' old-binding
 
-      # The parts staging keeps off (KEDA, network policies, the API HPA) must render too.
+      # The parts staging keeps off (KEDA, network policies, the API HPA, the upload cleanup job)
+      # must render too.
       # yq (mikefarah v4) is preinstalled on GitHub's Ubuntu runners.
       - name: Render the optional parts and check their guards
         run: |
@@ -235,7 +239,8 @@ jobs:
             --set image.tag=ci --set api.hpa.enabled=true --set worker.keda.enabled=true \
             --set networkPolicy.enabled=true \
             --set 'networkPolicy.apiIngressCIDRs={10.0.0.0/24}' \
-            --set 'networkPolicy.postgres.cidrs={10.0.0.0/16}' > "$on"
+            --set 'networkPolicy.postgres.cidrs={10.0.0.0/16}' \
+            --set uploadCleanup.enabled=true > "$on"
           # KEDA owns the worker's replicas: the only HPA in the chart targets the API.
           expect "the only HPA targets the API" \
             '[select(.kind == "HorizontalPodAutoscaler") | .spec.scaleTargetRef.name] | join(",")' marketing-api
@@ -245,7 +250,11 @@ jobs:
             '[select(.kind == "Deployment" and .metadata.name == "connector-worker") | .spec | has("replicas")] | join(",")' false
           expect "one network policy per workload plus the default deny" \
             '[select(.kind == "NetworkPolicy") | .metadata.name] | sort | join(",")' \
-            connector-worker,marketing-api,nrc-marketing-api-default-deny,nrc-marketing-api-migrations
+            connector-worker,marketing-api,nrc-marketing-api-default-deny,nrc-marketing-api-migrations,nrc-marketing-api-upload-cleanup
+          # One cleanup run at a time, never retried in place, under its own service account.
+          expect "the upload cleanup CronJob runs the cleanup job one run at a time" \
+            '[select(.kind == "CronJob") | .metadata.name + " " + .spec.concurrencyPolicy + " " + (.spec.jobTemplate.spec.backoffLimit | tostring) + " " + .spec.jobTemplate.spec.template.spec.serviceAccountName + " " + (.spec.jobTemplate.spec.template.spec.containers[0].command | join(" "))] | join(",")' \
+            "nrc-marketing-api-upload-cleanup Forbid 0 nrc-marketing-upload-cleanup python -m app.workers.cleanup"
           # Network policies need their CIDRs; KEDA can't go past its replica ceiling.
           refuses "networkPolicy.apiIngressCIDRs is required" \
             -f "$chart/values-staging.yaml" --set image.tag=ci --set networkPolicy.enabled=true

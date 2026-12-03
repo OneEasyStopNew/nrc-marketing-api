@@ -11,9 +11,11 @@ without a fixed upper bound, and adding pods never raises provider throughput.
 | API (`marketing-api`) | 2 | 250m | 384Mi / 768Mi | HPA on CPU 70%, 2-4, off in staging |
 | Connector worker (`connector-worker`) | 1 | 250m | 512Mi / 1Gi | KEDA on the outbox backlog, 1-3 (hard ceiling 6), off in staging |
 | Migration job | 1 per deploy | 100m | 256Mi / 512Mi | none |
+| Upload cleanup CronJob (NRC-3) | 1 run an hour, never two at once | 100m | 256Mi / 512Mi | none, off in staging |
 
 No CPU limits (no throttling); memory limits are set. Staging requests in total: 750m CPU and
-about 1.3 GiB; with the HPA and KEDA at their maximums, 1.75 CPU and about 3 GiB. One uvicorn
+about 1.3 GiB; with the HPA and KEDA at their maximums, 1.75 CPU and about 3 GiB (plus 100m and
+256Mi while a cleanup run is going, once it is on). One uvicorn
 process per API pod; the worker runs one event at a time per pod. The worker's memory covers one
 image in flight: up to 10 MiB downloaded (`MAX_GENERATED_IMAGE_BYTES`) and about 100 MB to decode
 it (25 megapixels at 4 bytes).
@@ -35,8 +37,9 @@ proxy sessions, so the proxy can't multiplex them.
 | Connector worker | 1 x 10 = 10 | 3 x 10 = 30 (ceiling 6: 60) |
 | Migration job (during a deploy) | 2 | 2 |
 | KEDA scaler (when on) | 0 | 1 |
+| Upload cleanup CronJob (when on, one run at a time) | 0 | 1 x 10 = 10 |
 | Operator pods, `psql` | 2 | 2 |
-| **Total** | **34** | **75 (105 at the KEDA ceiling)** |
+| **Total** | **34** | **85 (115 at the KEDA ceiling)** |
 
 Rule: the total stays under 80% of the proxy's limit (its `MaxConnectionsPercent` of the
 cluster's `max_connections`). Aurora PostgreSQL's default `max_connections` follows instance

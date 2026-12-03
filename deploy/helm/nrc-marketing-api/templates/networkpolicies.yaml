@@ -60,6 +60,25 @@ spec:
   egress:
     {{- include "nrc.egressBase" $np | nindent 4 }}
     {{- include "nrc.egressAws" $np | nindent 4 }}
+{{- if .Values.uploadCleanup.enabled }}
+---
+# Upload cleanup job: no inbound traffic; out to Postgres, S3 (HTTPS) and the Pod Identity agent.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nrc.uploadCleanupName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: upload-cleanup
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "nrc.selector" (dict "root" . "component" "upload-cleanup") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "nrc.egressBase" $np | nindent 4 }}
+    {{- include "nrc.egressAws" $np | nindent 4 }}
+{{- end }}
 {{- if .Values.migrations.enabled }}
 ---
 # Migration job: DNS and Postgres only (no AWS access). A hook like the job itself, so on a first

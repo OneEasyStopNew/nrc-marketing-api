@@ -1,0 +1,69 @@
+{{- if .Values.uploadCleanup.enabled }}
+{{- $cleanup := .Values.uploadCleanup }}
+{{- $selector := include "nrc.selector" (dict "root" . "component" "upload-cleanup") }}
+# Upload cleanup (NRC-3): one run of `python -m app.workers.cleanup` per schedule, as
+# marketing_worker. Runs never overlap (the job also holds an advisory lock, so a second run would
+# only log that it skipped). A failed run is not retried in place: the job retries storage
+# failures on its next run, settles any deletion intent a killed run left open and resumes its
+# stray scan where it stopped.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "nrc.uploadCleanupName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: upload-cleanup
+spec:
+  schedule: {{ $cleanup.schedule | quote }}
+  timeZone: {{ $cleanup.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ $cleanup.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ $cleanup.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $cleanup.failedJobsHistoryLimit }}
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "nrc.labels" . | nindent 8 }}
+        app.kubernetes.io/component: upload-cleanup
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ $cleanup.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "nrc.labels" . | nindent 12 }}
+            {{- $selector | nindent 12 }}
+          annotations:
+            checksum/env: {{ toYaml .Values.env | sha256sum }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ $cleanup.serviceAccount.name }}
+          automountServiceAccountToken: false
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          {{- with $cleanup.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $cleanup.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: upload-cleanup
+              image: {{ include "nrc.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              # Deletes nothing unless UPLOAD_CLEANUP_MODE=delete (env); dry_run is the default.
+              command: ["python", "-m", "app.workers.cleanup"]
+              envFrom:
+                {{- include "nrc.envFrom" (dict "root" . "secrets" .Values.secrets.worker) | nindent 16 }}
+              resources:
+                {{- toYaml $cleanup.resources | nindent 16 }}
+              securityContext:
+                {{- toYaml .Values.containerSecurityContext | nindent 16 }}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 64Mi}
+{{- end }}

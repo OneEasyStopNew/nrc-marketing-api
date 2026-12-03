@@ -173,6 +173,24 @@ workers clear a backlog of polls and downloads faster but never send more to Hig
 
 Needs KEDA in the cluster and a security group rule from the KEDA operator to RDS Proxy.
 
+## Upload cleanup job (off in staging)
+
+`uploadCleanup.enabled` adds a CronJob that runs `python -m app.workers.cleanup` (NRC-3) once an
+hour at :17 UTC, as `marketing_worker` with `marketing-db-worker`. One run at a time
+(`concurrencyPolicy: Forbid`, and the job's own advisory lock); a failed run is not retried in
+place, because the next run retries storage failures, settles deletion intents a killed run left
+open and resumes the stray scan. A run is stopped after 30 minutes. It deletes nothing unless
+`env.UPLOAD_CLEANUP_MODE` is `delete` (default `dry_run`, which only logs what it would delete);
+production refuses `delete` until NRC confirms the retention policy. The README's "Upload cleanup
+job" section explains the logs and the audit tables.
+
+It runs under its own ServiceAccount (`nrc-marketing-upload-cleanup`, created by the chart), so
+only its role can delete object versions. Before turning it on, infra needs: versioning on
+`nrc-stg-media-694702802041`, and a Pod Identity association for that account with
+`s3:GetBucketVersioning`, `s3:ListBucketVersions` on `uploads/` and `generated-images/`, and
+`s3:DeleteObjectVersion` on those two prefixes only (delete mode). With network policies on, it
+gets the worker's egress (DNS, Postgres, HTTPS, Pod Identity agent) and no ingress.
+
 ## Traces, alerts, runbooks, capacity
 
 - Traces and logs: [observability.md](observability.md) (off until a collector exists).
@@ -185,7 +203,7 @@ Needs KEDA in the cluster and a security group rule from the KEDA operator to RD
 
 ## Not covered yet (rest of NRC-26)
 
-Needs AWS access or infra work: the network policy CIDRs and agent, KEDA in the cluster, a trace
-collector, log shipping and the alarms themselves, the backup/restore drill, the rollback
+Needs AWS access or infra work: the network policy CIDRs and agent, KEDA in the cluster, the
+upload cleanup job's versioned bucket and AWS role, a trace collector, log shipping and the alarms themselves, the backup/restore drill, the rollback
 rehearsal and a load test run on staging, API Gateway/WAF. Also open: separate images per
 service, image signing and scanning gates, Argo CD promotion, and the media worker Deployment.

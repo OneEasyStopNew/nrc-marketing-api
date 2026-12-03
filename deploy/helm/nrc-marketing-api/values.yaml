@@ -118,6 +118,38 @@ worker:
       secretName: ""
       secretKey: KEDA_DATABASE_URL
 
+# Upload cleanup (NRC-3, templates/upload-cleanup-cronjob.yaml): a CronJob that runs
+# `python -m app.workers.cleanup` once per schedule as marketing_worker (WORKER_DATABASE_URL from
+# secrets.worker). Off by default: it needs a versioned bucket and its own Pod Identity role with
+# s3:GetBucketVersioning and s3:ListBucketVersions on uploads/ and generated-images/, plus
+# s3:DeleteObjectVersion there for delete mode (README.md). It deletes nothing unless
+# env.UPLOAD_CLEANUP_MODE is "delete"; the app's default is dry_run, and production refuses
+# delete until NRC confirms the retention policy.
+uploadCleanup:
+  enabled: false
+  # CronJob name; empty means <release>-upload-cleanup.
+  name: ""
+  # Hourly, off the hour. Retentions are hours to days, and a run reads at most
+  # UPLOAD_CLEANUP_MAX_PAGES listing pages per folder, then the next run continues.
+  schedule: "17 * * * *"
+  timeZone: Etc/UTC
+  # A run missed by more than this (cluster down, previous run still going) is skipped.
+  startingDeadlineSeconds: 600
+  # Longest a run may take. A run stopped here leaves open intents the next run settles.
+  activeDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  serviceAccount:
+    # Its own account, so only this job's AWS role may delete object versions.
+    create: true
+    name: nrc-marketing-upload-cleanup
+    annotations: {}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 512Mi}
+  nodeSelector: {}
+  tolerations: []
+
 # NetworkPolicies (templates/networkpolicies.yaml): default deny for every pod of the release,
 # then only what each workload uses. Off by default: enforcement needs the VPC CNI network
 # policy agent (vpc-cni add-on, enableNetworkPolicy=true), and the CIDRs below come from infra.
