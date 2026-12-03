@@ -6,6 +6,7 @@ import pytest
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.services.scanning import (
+    SCAN_CHUNK_BYTES,
     MalwareScanner,
     ScannerNotConfiguredError,
     ScanOutcome,
@@ -36,6 +37,12 @@ LOCATION: dict[str, Any] = {
 }
 
 
+def _file(directory: Path, content: bytes) -> Path:
+    path = directory / "upload.bin"
+    path.write_bytes(content)
+    return path
+
+
 def _settings(**overrides: Any) -> Settings:
     return Settings(_env_file=None, **{**REQUIRED, **overrides})
 
@@ -46,20 +53,20 @@ def _unvalidated(**overrides: Any) -> Settings:
     return Settings.model_construct(**{**dict(base), **overrides})
 
 
-async def test_simulator_passes_clean_content_and_labels_the_verdict() -> None:
+async def test_simulator_passes_clean_content_and_labels_the_verdict(tmp_path: Path) -> None:
     scanner = SimulatedScanner(_settings(app_env="local", malware_scan_mode="simulator"))
 
-    verdict = await scanner.scan(PNG_ISH, **LOCATION)
+    verdict = await scanner.scan(_file(tmp_path, PNG_ISH), **LOCATION)
 
     assert verdict == ScanVerdict(ScanOutcome.CLEAN, engine="SIMULATED", simulated=True)
     assert scanner.engine == "SIMULATED"
     assert scanner.simulated is True
 
 
-async def test_simulator_passes_empty_content() -> None:
+async def test_simulator_passes_empty_content(tmp_path: Path) -> None:
     scanner = SimulatedScanner(_settings(app_env="demo", malware_scan_mode="simulator"))
 
-    verdict = await scanner.scan(b"", **LOCATION)
+    verdict = await scanner.scan(_file(tmp_path, b""), **LOCATION)
 
     assert verdict.outcome is ScanOutcome.CLEAN
 
@@ -69,28 +76,49 @@ async def test_simulator_passes_empty_content() -> None:
     [EICAR, PNG_ISH + EICAR, PNG_ISH + EICAR + PNG_ISH, EICAR + PNG_ISH],
     ids=["only", "at-end", "in-middle", "at-start"],
 )
-async def test_simulator_flags_the_eicar_signature(content: bytes) -> None:
+async def test_simulator_flags_the_eicar_signature(content: bytes, tmp_path: Path) -> None:
     scanner = SimulatedScanner(_settings(app_env="local", malware_scan_mode="simulator"))
 
-    verdict = await scanner.scan(content, **LOCATION)
+    verdict = await scanner.scan(_file(tmp_path, content), **LOCATION)
 
     assert verdict == ScanVerdict(ScanOutcome.INFECTED, engine="SIMULATED", simulated=True)
 
 
-async def test_simulator_does_not_flag_a_partial_signature() -> None:
+async def test_simulator_does_not_flag_a_partial_signature(tmp_path: Path) -> None:
     scanner = SimulatedScanner(_settings(app_env="local", malware_scan_mode="simulator"))
 
-    verdict = await scanner.scan(EICAR[:-1], **LOCATION)
+    verdict = await scanner.scan(_file(tmp_path, EICAR[:-1]), **LOCATION)
 
     assert verdict.outcome is ScanOutcome.CLEAN
 
 
-async def test_build_scanner_returns_the_labelled_simulator_in_development() -> None:
+async def test_simulator_finds_a_signature_split_across_read_chunks(tmp_path: Path) -> None:
+    # The file is read in SCAN_CHUNK_BYTES pieces; the signature straddles the first boundary.
+    scanner = SimulatedScanner(_settings(app_env="local", malware_scan_mode="simulator"))
+    offset = SCAN_CHUNK_BYTES - len(EICAR) // 2
+    content = bytes(offset) + EICAR + bytes(1000)
+
+    verdict = await scanner.scan(_file(tmp_path, content), **LOCATION)
+
+    assert verdict.outcome is ScanOutcome.INFECTED
+
+
+async def test_simulator_reads_a_large_clean_file_in_chunks(tmp_path: Path) -> None:
+    scanner = SimulatedScanner(_settings(app_env="local", malware_scan_mode="simulator"))
+
+    verdict = await scanner.scan(_file(tmp_path, bytes(3 * SCAN_CHUNK_BYTES + 5)), **LOCATION)
+
+    assert verdict.outcome is ScanOutcome.CLEAN
+
+
+async def test_build_scanner_returns_the_labelled_simulator_in_development(
+    tmp_path: Path,
+) -> None:
     scanner: MalwareScanner = build_scanner(
         _settings(app_env="local", malware_scan_mode="simulator")
     )
 
-    verdict = await scanner.scan(PNG_ISH, **LOCATION)
+    verdict = await scanner.scan(_file(tmp_path, PNG_ISH), **LOCATION)
 
     assert isinstance(scanner, SimulatedScanner)
     assert verdict.simulated is True

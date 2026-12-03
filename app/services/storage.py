@@ -5,9 +5,13 @@ import base64
 import binascii
 import hashlib
 import logging
+import threading
+import time
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 from uuid import uuid4
 
@@ -42,6 +46,8 @@ _MISSING_OBJECT_CODES = frozenset({"404", "NoSuchKey", "NoSuchVersion", "NotFoun
 CLEANUP_PREFIXES: Final = (f"{UPLOAD_FOLDER}/", f"{GENERATED_IMAGE_FOLDER}/")
 # S3 DeleteObjects takes at most this many keys per call.
 DELETE_BATCH_MAX: Final = 1000
+# download_to reads and writes in chunks of this size.
+DOWNLOAD_CHUNK_BYTES: Final = 1_048_576
 
 
 class StorageNotConfiguredError(RuntimeError):
@@ -52,6 +58,33 @@ class StorageError(RuntimeError):
     # Fixed message on purpose: boto3 errors can carry the bucket, key or a URL.
     def __init__(self) -> None:
         super().__init__("Object storage request failed")
+
+
+class StorageTimeoutError(StorageError):
+    # download_to ran past its deadline; transient like any other storage failure.
+    pass
+
+
+def _interrupt(body: Any) -> None:
+    # Called by the download's watchdog thread: shut the socket under a blocked read. The raw
+    # stream is urllib3's response (botocore's StreamingBody keeps it as _raw_stream); the socket
+    # may already be closed when the download finished a moment earlier.
+    raw = getattr(body, "_raw_stream", None)
+    shutdown = getattr(raw, "shutdown", None)
+    if callable(shutdown):
+        with suppress(OSError):
+            shutdown()
+
+
+class ObjectTooLargeError(Exception):
+    # download_to stopped at its byte cap; the object is not read further.
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class DownloadedObject:
+    size_bytes: int
+    sha256_hex: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,6 +273,74 @@ class ObjectStorage:
                 body.close()
         except BotoCoreError, ClientError:
             raise StorageError from None
+
+    async def download_to(
+        self,
+        path: Path,
+        key: str,
+        *,
+        version_id: str | None,
+        max_bytes: int,
+        timeout_seconds: float,
+    ) -> DownloadedObject:
+        """Stream one object version into path, never holding it in memory.
+
+        The size is checked from the response header and again while streaming, so an object
+        larger than max_bytes (or one that grew) stops at the cap and leaves a partial file for
+        the caller to remove. The deadline is enforced inside the thread (a thread cannot be
+        cancelled): a watchdog timer shuts the socket when it passes, which ends even a read
+        that is blocked on a trickling connection.
+
+        Raises:
+            ObjectTooLargeError: the object is larger than max_bytes.
+            StorageTimeoutError: the download took longer than timeout_seconds.
+            StorageError: storage could not be reached or the object is gone.
+        """
+        deadline = time.monotonic() + timeout_seconds
+        return await asyncio.to_thread(
+            self._download_to, path, key, version_id, max_bytes, deadline
+        )
+
+    def _download_to(
+        self, path: Path, key: str, version_id: str | None, max_bytes: int, deadline: float
+    ) -> DownloadedObject:
+        params: dict[str, Any] = {"Bucket": self._bucket, "Key": key}
+        if version_id:
+            params["VersionId"] = version_id
+        try:
+            response = self._client.get_object(**params)
+            body = response["Body"]
+            # A read of one chunk blocks until the chunk is full, and each socket read has its own
+            # timeout, so a connection that trickles bytes would never reach a check between
+            # chunks. This timer shuts the socket at the deadline instead; the blocked read then
+            # fails and the deadline check below names it.
+            watchdog = threading.Timer(
+                max(0.0, deadline - time.monotonic()), _interrupt, args=(body,)
+            )
+            watchdog.start()
+            try:
+                if response["ContentLength"] > max_bytes:
+                    raise ObjectTooLargeError
+                digest = hashlib.sha256()
+                size = 0
+                with path.open("wb") as out:
+                    for chunk in body.iter_chunks(DOWNLOAD_CHUNK_BYTES):
+                        size += len(chunk)
+                        if size > max_bytes:
+                            raise ObjectTooLargeError
+                        digest.update(chunk)
+                        out.write(chunk)
+                if size != response["ContentLength"]:
+                    # The read was cut short without an error (the socket was shut at the deadline).
+                    raise StorageTimeoutError if time.monotonic() >= deadline else StorageError
+            finally:
+                watchdog.cancel()
+                body.close()
+        except BotoCoreError, ClientError:
+            if time.monotonic() >= deadline:
+                raise StorageTimeoutError from None
+            raise StorageError from None
+        return DownloadedObject(size_bytes=size, sha256_hex=digest.hexdigest())
 
     async def presigned_put(
         self,

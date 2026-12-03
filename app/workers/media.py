@@ -21,12 +21,14 @@ MEDIA_INSPECTION_RETRY_WINDOW_SECONDS after completion.
 """
 
 import asyncio
-import hashlib
 import logging
+import shutil
+import tempfile
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Final
 from uuid import UUID
 
@@ -48,9 +50,10 @@ from app.services.scanning import (
     ScanVerdict,
     build_scanner,
 )
-from app.services.storage import ObjectStorage, StorageError
+from app.services.storage import ObjectStorage, ObjectTooLargeError, StorageError
 from app.services.upload_purposes import UPLOAD_PURPOSES, InspectedFile
 from app.services.uploads import reason_columns, rejection
+from app.services.video_probe import VideoProbeUnavailableError, probe_version
 from app.workers.common import (
     DEFAULT_OWNER,
     WorkerConfigError,
@@ -82,6 +85,8 @@ class _Run:
     settings: Settings
     owner: str
     lease_seconds: int
+    # The probe tool's version (video_probe.probe_version); None when the worker has no probe.
+    inspector_version: str | None
 
 
 async def run_once(
@@ -93,12 +98,22 @@ async def run_once(
     owner: str = DEFAULT_OWNER,
     max_uploads: int | None = None,
     policy_storage: ObjectStorage | None = None,
+    inspector_version: str | None = None,
 ) -> int:
     # Lease and inspect up to max_uploads (default WORKER_MAX_EVENTS_PER_RUN) due uploads, one
     # lease each. Returns how many were leased.
     if max_uploads is None:
         max_uploads = settings.worker_max_events_per_run
-    run = _Run(sessions, storage, policy_storage, scanner, settings, owner, lease_seconds(settings))
+    run = _Run(
+        sessions,
+        storage,
+        policy_storage,
+        scanner,
+        settings,
+        owner,
+        lease_seconds(settings),
+        inspector_version,
+    )
     leased = 0
     while leased < max_uploads:
         async with sessions() as db:
@@ -229,32 +244,61 @@ class _Found:
     verdict: ScanVerdict | None = None
 
 
-def _sha256_hex(content: bytes) -> str:
-    return hashlib.sha256(content).hexdigest()
+@asynccontextmanager
+async def _workdir() -> AsyncIterator[Path]:
+    # A private directory (mode 0700) for the one file being inspected, removed however the
+    # inspection ends.
+    directory = Path(await asyncio.to_thread(tempfile.mkdtemp, prefix="media-"))
+    try:
+        yield directory
+    finally:
+        await asyncio.to_thread(shutil.rmtree, directory, ignore_errors=True)
 
 
 async def _examine(run: _Run, upload: MediaUpload) -> _Found:
     # No database access here: this part may take long and runs while the lease is renewed.
-    settings = run.settings
     spec = UPLOAD_PURPOSES[upload.purpose]
     storage = run.policy_storage if upload.purpose is UploadPurpose.POLICY_SOURCE else run.storage
     # Only the bucket recorded on the row is read: if it is not the configured one, the upload
     # waits (retryable) until the configuration is fixed, then expires like any outage.
     if storage is None or storage.bucket != upload.bucket:
         return _Found(retry=UploadReasonCode.STORAGE_UNAVAILABLE)
+    # The cap may have been lowered since the upload was accepted.
+    if upload.declared_size_bytes > spec.max_bytes(run.settings, upload.declared_mime_type):
+        return _Found(reject=UploadReasonCode.MEDIA_TOO_LARGE)
+    async with _workdir() as directory:
+        path = directory / "upload"
+        try:
+            # Streamed to disk and hashed on the way; never held whole in memory.
+            fetched = await storage.download_to(
+                path,
+                upload.s3_key,
+                version_id=upload.s3_version_id,
+                max_bytes=upload.declared_size_bytes,
+                timeout_seconds=run.settings.media_download_timeout_seconds,
+            )
+        except ObjectTooLargeError:
+            return _Found(reject=UploadReasonCode.SIZE_MISMATCH)
+        except StorageError:
+            return _Found(retry=UploadReasonCode.STORAGE_UNAVAILABLE)
+        if fetched.size_bytes != upload.declared_size_bytes:
+            return _Found(reject=UploadReasonCode.SIZE_MISMATCH)
+        if fetched.sha256_hex != upload.declared_checksum_sha256:
+            return _Found(reject=UploadReasonCode.CHECKSUM_MISMATCH)
+        found = await _inspect_file(run, upload, path)
+        if found.info is None:
+            return found
+        return await _scan(run, upload, path, found.info)
+
+
+async def _inspect_file(run: _Run, upload: MediaUpload, path: Path) -> _Found:
+    # The real type comes from the file itself, never from its name or declared type.
+    settings = run.settings
+    spec = UPLOAD_PURPOSES[upload.purpose]
     try:
-        # The policy storage caps a read at POLICY_SOURCE_MAX_BYTES: a longer object comes back
-        # one byte too long and fails the size check below.
-        content = await storage.read(upload.s3_key, version_id=upload.s3_version_id)
-    except StorageError:
-        return _Found(retry=UploadReasonCode.STORAGE_UNAVAILABLE)
-    if len(content) != upload.declared_size_bytes:
-        return _Found(reject=UploadReasonCode.SIZE_MISMATCH)
-    # CPU-bound on files up to the purpose limit: off the event loop, like the inspection.
-    if await asyncio.to_thread(_sha256_hex, content) != upload.declared_checksum_sha256:
-        return _Found(reject=UploadReasonCode.CHECKSUM_MISMATCH)
-    try:
-        info = await asyncio.to_thread(spec.inspect, content, upload.declared_mime_type, settings)
+        info = await spec.inspect(path, upload.declared_mime_type, settings, run.inspector_version)
+    except VideoProbeUnavailableError:
+        return _Found(retry=UploadReasonCode.VIDEO_INSPECTOR_UNAVAILABLE)
     except MediaRejectedError as error:
         # The media checks' codes are upload reasons; anything else is a failed check.
         known = error.code in UploadReasonCode
@@ -265,11 +309,15 @@ async def _examine(run: _Run, upload: MediaUpload) -> _Found:
         return _Found(reject=UploadReasonCode.TYPE_MISMATCH)
     if info.mime_type not in spec.allowed_types(settings):
         return _Found(reject=UploadReasonCode.MEDIA_UNSUPPORTED_TYPE)
+    return _Found(info=info)
+
+
+async def _scan(run: _Run, upload: MediaUpload, path: Path, info: InspectedFile) -> _Found:
     try:
         # The lease is renewed while this runs, so only this timeout ends a scan that hangs.
-        async with asyncio.timeout(settings.malware_scan_timeout_seconds):
+        async with asyncio.timeout(run.settings.malware_scan_timeout_seconds):
             verdict = await run.scanner.scan(
-                content, bucket=upload.bucket, key=upload.s3_key, version_id=upload.s3_version_id
+                path, bucket=upload.bucket, key=upload.s3_key, version_id=upload.s3_version_id
             )
     except ScanUnavailableError, TimeoutError:
         return _Found(retry=UploadReasonCode.SCAN_UNAVAILABLE)
@@ -299,6 +347,23 @@ async def _record(db: AsyncSession, run: _Run, upload: MediaUpload, found: _Foun
     await _ready(db, run, upload, found.info, verdict, scan)
 
 
+def _video_columns(info: InspectedFile) -> dict[str, object]:
+    # The video fields of the upload and its asset; none for anything else (CHECK on assets).
+    video = info.video
+    if video is None:
+        return {}
+    return {
+        "duration_ms": video.duration_ms,
+        "frame_rate": video.frame_rate,
+        "container": video.container,
+        "video_codec": video.video_codec,
+        "audio_codec": video.audio_codec,
+        "has_audio": video.has_audio,
+        "inspector": video.inspector,
+        "inspector_version": video.inspector_version,
+    }
+
+
 async def _ready(
     db: AsyncSession,
     run: _Run,
@@ -307,6 +372,7 @@ async def _ready(
     verdict: ScanVerdict,
     scan: Mapping[str, object],
 ) -> None:
+    video = _video_columns(info)
     await _change(
         db,
         run,
@@ -316,6 +382,7 @@ async def _ready(
             "mime_type": info.mime_type,
             "width_px": info.width_px,
             "height_px": info.height_px,
+            **video,
             "reason_code": None,
             "reason_message": None,
             "available_at": None,
@@ -325,7 +392,7 @@ async def _ready(
     )
     if UPLOAD_PURPOSES[upload.purpose].becomes_asset:
         # The asset is what later steps use; it exists only for a READY upload, same id.
-        db.add(_asset(upload, info))
+        db.add(_asset(upload, info, video))
     await db.commit()
     logger.info(
         "upload ready upload=%s tenant=%s scan_engine=%s simulated=%s",
@@ -343,7 +410,7 @@ async def _ready(
         )
 
 
-def _asset(upload: MediaUpload, info: InspectedFile) -> Asset:
+def _asset(upload: MediaUpload, info: InspectedFile, video: Mapping[str, object]) -> Asset:
     return Asset(
         id=upload.id,
         tenant_id=upload.tenant_id,
@@ -358,6 +425,7 @@ def _asset(upload: MediaUpload, info: InspectedFile) -> Asset:
         mime_type=info.mime_type,
         width_px=info.width_px,
         height_px=info.height_px,
+        **video,
         size_bytes=upload.declared_size_bytes,
         checksum_sha256=upload.declared_checksum_sha256,
         created_by=upload.created_by,
@@ -432,6 +500,31 @@ def build_dependencies(settings: Settings) -> tuple[ObjectStorage, MalwareScanne
 async def run_forever(settings: Settings) -> None:
     database_url = worker_database_url()
     storage, scanner = build_dependencies(settings)
+    try:
+        # Read once and recorded with every video result; a missing probe stops the start rather
+        # than failing the first video.
+        inspector_version = await probe_version(
+            settings.video_probe_binary,
+            timeout_seconds=settings.video_inspect_timeout_seconds,
+            memory_bytes=settings.video_tool_memory_bytes,
+        )
+    except VideoProbeUnavailableError:
+        raise WorkerConfigError(
+            "The video probe is not available: install ffprobe in the worker image or set "
+            "VIDEO_PROBE_BINARY to its path."
+        ) from None
+    try:
+        # Only checked here; the decode step runs it for every clip that passes the probe.
+        await probe_version(
+            settings.video_decode_binary,
+            timeout_seconds=settings.video_inspect_timeout_seconds,
+            memory_bytes=settings.video_tool_memory_bytes,
+        )
+    except VideoProbeUnavailableError:
+        raise WorkerConfigError(
+            "The video decoder is not available: install ffmpeg in the worker image or set "
+            "VIDEO_DECODE_BINARY to its path."
+        ) from None
     policy_storage = (
         ObjectStorage(
             settings,
@@ -454,7 +547,12 @@ async def run_forever(settings: Settings) -> None:
         while not stop.is_set():
             try:
                 leased = await run_once(
-                    sessions, storage, scanner, settings, policy_storage=policy_storage
+                    sessions,
+                    storage,
+                    scanner,
+                    settings,
+                    policy_storage=policy_storage,
+                    inspector_version=inspector_version,
                 )
             except Exception:
                 logger.exception("media worker iteration failed")
