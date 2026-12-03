@@ -25,7 +25,7 @@ from app.models.uploads import (
     StorageCleanupCursor,
     StorageCleanupIntent,
 )
-from app.models.validations import ValidationRun
+from app.models.validations import TextSuggestion, TextValidationSet, ValidationRun
 
 __all__ = [
     "Asset",
@@ -58,5 +58,7 @@ __all__ = [
     "Study",
     "StudySnapshot",
     "Tenant",
+    "TextSuggestion",
+    "TextValidationSet",
     "ValidationRun",
 ]
