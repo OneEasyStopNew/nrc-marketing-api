@@ -170,11 +170,15 @@ def prepare_clip(clip_path: Path, target: Path) -> ClipIndex:
     )
     cuts = times_from_showinfo(cut_log)
     audio = _ffmpeg(
-        ["-i", str(clip_path), "-vn", "-ac", "1", "-ar", AUDIO_RATE, str(target / "audio.wav")]
+        # -xerror makes any decoding error a non-zero exit, so the exit code is the verdict
+        # (not words in the log).
+        [
+            *("-xerror", "-i", str(clip_path), "-vn", "-ac", "1"),
+            *("-ar", AUDIO_RATE, str(target / "audio.wav")),
+        ]
     )
     has_audio = has_audio_stream(clip_path)
-    # Decoding errors on a stream ffprobe lists mean corrupt audio: ffmpeg still exits 0 on some.
-    decodes = has_audio and not audio.startswith("FAILED") and "Error" not in audio
+    decodes = has_audio and not audio.startswith("FAILED")
     if not decodes:
         (target / "audio.wav").unlink(missing_ok=True)
     index = ClipIndex(

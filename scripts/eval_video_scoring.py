@@ -23,7 +23,7 @@ from decimal import Decimal
 from typing import Any, Final
 
 from scripts.eval_image import tokens
-from scripts.video_eval_fixtures import AudioKind, ClipLabel, GapKind, LabelFile
+from scripts.video_eval_fixtures import ClipLabel, GapKind, LabelFile
 
 TOLERANCE_MS: Final = 500
 MS_PER_MINUTE: Final = 60_000
@@ -87,7 +87,8 @@ def interval_distance(a: Span, b: Span) -> int:
 def score_run(label: ClipLabel, run: OptionRun) -> ClipScore:
     score = ClipScore(refusal_expected=label.expected_refused)
     if label.expected_refused:
-        score.refusal_ok = run.refused or run.error is not None
+        # Only a refusal counts: a BUDGET stop or a denied login never looked at the file.
+        score.refusal_ok = run.refused
         score.no_result = True
         return score
     if run.error is not None:
@@ -439,7 +440,3 @@ def render_clips(labels: LabelFile, runs: Sequence[OptionRun]) -> str:
             f"| {notes or '-'} |"
         )
     return "\n".join(rows)
-
-
-def audio_label(clip: ClipLabel) -> str:
-    return "silent" if clip.audio is AudioKind.NONE else clip.audio.value

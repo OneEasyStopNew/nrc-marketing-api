@@ -4,9 +4,9 @@ Every function returns what the call reported (tokens, text, times) or raises Ca
 the error code only: botocore's own text can echo the request. Responses are read through small
 Pydantic models, so a null or a missing field is a CallError("BadResponse"), not a TypeError.
 
-Request shapes for Pegasus, Voxtral and the Nova video block follow AWS's documentation as I
-know it and are NOT verified until the step 1c smoke calls; the runner records the first error code
-of every option, so a wrong shape shows up as a clear result, not a silent one.
+Request shapes were checked by live calls on 2 and 3 Dec 2026 (see the evaluation report); the
+runner records the first error code of every option, so a wrong shape shows up as a clear result,
+not a silent one.
 """
 
 import json
@@ -27,7 +27,6 @@ JOB_TIMEOUT_SECONDS: Final = 900.0
 MS: Final = 1000
 _DONE: Final = {"SUCCEEDED", "COMPLETED"}
 _FAILED: Final = {"FAILED"}
-# Textract and Converse accept no more than this many bytes of one image (NRC-8 found 3.75 MB).
 LANGUAGE_OPTIONS: Final = ["en-US", "es-US"]
 MIN_LABEL_CONFIDENCE: Final = 70.0
 
@@ -247,7 +246,6 @@ class _LabelPage(_Loose):
 @dataclass
 class RekognitionResult:
     shots: list[tuple[int, int]] = field(default_factory=list)
-    technical_cues: list[tuple[int, int]] = field(default_factory=list)
     text: list[tuple[int, str]] = field(default_factory=list)
     labels: list[tuple[int, str]] = field(default_factory=list)
     latency_ms: int = 0
@@ -314,8 +312,9 @@ def _collect_rekognition(
     result = RekognitionResult()
     for page in _pages(client.get_segment_detection, _SegmentPage, segment_job, deadline, poll_s):
         for seg in page.Segments:
-            span = (seg.StartTimestampMillis, seg.EndTimestampMillis)
-            (result.shots if seg.Type == "SHOT" else result.technical_cues).append(span)
+            # Technical cues are requested (and billed) with the shots but not used.
+            if seg.Type == "SHOT":
+                result.shots.append((seg.StartTimestampMillis, seg.EndTimestampMillis))
     for tpage in _pages(client.get_text_detection, _TextPage, text_job, deadline, poll_s):
         result.text += [
             (item.Timestamp, item.TextDetection.DetectedText)

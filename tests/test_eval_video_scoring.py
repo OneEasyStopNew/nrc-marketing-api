@@ -146,8 +146,10 @@ def test_an_unsupported_container_counts_as_refused_when_the_provider_errors() -
     assert label.expected_refused
     refused = scoring.score_run(label, run_for(label, refused=True))
     accepted = scoring.score_run(label, run_for(label, rules={"REC-01": Found(PASS)}))
+    over_budget = scoring.score_run(label, run_for(label, error="BUDGET"))
     assert refused.refusal_ok
     assert not accepted.refusal_ok
+    assert not over_budget.refusal_ok
 
 
 def test_the_tally_separates_the_clean_clip_and_prices_a_video_minute() -> None:

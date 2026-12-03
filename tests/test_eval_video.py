@@ -271,7 +271,7 @@ def test_a_clip_in_an_unsupported_codec_is_refused_before_any_paid_call(tmp_path
     clip = BY_ID["unsupported-codec"]
     bedrock = FakeBedrock([])
     ctx = context(tmp_path, clip, bedrock, video_codec="prores")
-    run = ev.run_a(ctx, clip)
+    run = ev.run_options(ctx, ["A-baseline"], [clip], workers=1)["A-baseline"][0]
     assert run.refused
     assert bedrock.calls == []
     assert ctx.clients["textract"].calls == 0
@@ -452,7 +452,7 @@ def test_pegasus_does_not_get_a_clip_the_backend_would_refuse(tmp_path: Path) ->
     clip = BY_ID["unsupported-codec"]
     bedrock = FakeBedrock([])
     ctx = context(tmp_path, clip, bedrock, video_codec="prores")
-    run = ev.run_pegasus(ctx, clip)
+    run = ev.run_options(ctx, ["C1-pegasus"], [clip], workers=1)["C1-pegasus"][0]
     assert run.refused
     assert ctx.spend.total_usd == 0
 
@@ -718,3 +718,54 @@ def test_the_pages_already_paid_stay_in_the_cost_of_a_failed_ocr_run(tmp_path: P
     run = ev.run_a(ctx, clip)
     assert run.error is not None
     assert run.cost_usd == PRICES.textract_usd_per_page == ctx.spend.total_usd
+
+
+# ---- review fixes: possible billing, no frames, quotes checked against what the judge saw -----
+
+
+@pytest.mark.parametrize("code", ["ReadTimeoutError", "ConnectionClosedError"])
+def test_a_failure_after_the_service_may_have_taken_the_request_stays_booked_and_is_not_repeated(
+    tmp_path: Path, code: str
+) -> None:
+    clip = BY_ID["clean-15s"]
+    ctx = context(tmp_path, clip, FakeBedrock([]))
+    calls: list[int] = []
+
+    def send() -> int:
+        calls.append(1)
+        raise aws.CallError(code)
+
+    with pytest.raises(aws.CallError, match=code):
+        ctx.paid(Decimal("0.5"), send, lambda _: Decimal(0))
+    assert len(calls) == 1
+    assert (ctx.spend.total_usd, ctx.spend.reserved_usd) == (Decimal("0.5"), Decimal(0))
+
+
+def test_a_clip_without_frames_cannot_pass_any_rule(tmp_path: Path) -> None:
+    clip = BY_ID["audio-only-claim"]
+    bedrock = FakeBedrock([answer({"REC-01": "PASS", "REC-02": "PASS"})])
+    ctx = context(tmp_path, clip, bedrock, frame_ms=[], selection_a_ms=[])
+    with_transcript(ctx, clip)
+    run = ev.run_a(ctx, clip)
+    assert {f.result for f in run.rules.values()} == {UNABLE}
+    assert "no frames to examine" in run.notes
+
+
+def test_a_vision_quote_must_be_in_the_text_the_judge_was_given_not_in_the_labels(
+    tmp_path: Path,
+) -> None:
+    clip = BY_ID["brief-forbidden-overlay"]
+    spoken = clip.overlays[0].text  # labelled copy, but absent from the timeline given below
+    finding = {"excerpt": spoken, "start_ms": 0, "end_ms": 100, "where": "overlay"}
+    bedrock = FakeBedrock([answer({"REC-01": "FAIL", "REC-02": "PASS"}, {"REC-01": [finding]})])
+    ctx = context(tmp_path, clip, bedrock)
+    runs = ev.vision_calls(ctx, clip, "A", [0], "user", "[0 ms] ON-SCREEN: something else")
+    assert runs[0].invalid
+
+
+def test_an_unknown_clip_id_stops_the_run_before_anything_is_spent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("sys.argv", ["eval_video", "--dry-run", "--clips", "cleen-15s"])
+    with pytest.raises(SystemExit, match="unknown clip id"):
+        ev.main()

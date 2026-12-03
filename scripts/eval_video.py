@@ -1,4 +1,4 @@
-"""Compare video validation options on the labelled synthetic clips (NRC-9, step 1).
+"""Compare video validation options on the labelled synthetic clips (NRC-9).
 
 Usage (calls AWS with the caller's credentials; no database). First, in the Docker image of
 docker/video-eval.Dockerfile, make the clips and their frames (scripts.video_eval_fixtures, then
@@ -76,8 +76,8 @@ TRANSCRIPT_READERS: Final = frozenset(
     {"A-baseline", "B-rekognition", "C2-nova-pro", "C3-nova-lite"}
 )
 JUDGE_MODEL: Final = "mistral-large-3"
-# Pegasus 1.2 is Legacy in Bedrock (2K context, Prabhu 2 Dec); 1.5 has 256K. Its request fields are
-# assumed to match 1.2's until the first live call shows otherwise (no 1.5 page was found).
+# Pegasus 1.2 is Legacy in Bedrock (2K context, Prabhu 2 Dec); 1.5 has 256K. Its request body is
+# the one confirmed working in a live call (3 Dec).
 PEGASUS_KEY: Final = "pegasus-1-5"
 # The backend's accepted video codecs (stand-in for the capability configuration the product
 # will read): a clip in another codec is refused before any paid call.
@@ -85,7 +85,11 @@ SUPPORTED_VIDEO_CODECS: Final = frozenset({"h264"})
 MAX_FRAMES_PER_CLIP: Final = 20
 CONNECTION_RETRIES: Final = 3
 CONNECTION_RETRY_SLEEP_S: Final = 5
-DROPPED_CONNECTION: Final = frozenset({"EndpointConnectionError", "ConnectionClosedError"})
+# Only a connection that never opened: ConnectionClosedError can come after the service took the
+# request, so it is not repeated.
+DROPPED_CONNECTION: Final = frozenset({"EndpointConnectionError"})
+# Failures that can come after the service accepted the request: the worst case stays booked.
+POSSIBLY_BILLED: Final = frozenset({"ReadTimeoutError", "ConnectionClosedError"})
 # One more try when a judge's answer fails verification, as production's retry loop does.
 INVALID_ANSWER_RETRIES: Final = 1
 # Mistral Large 3 refuses more images than this in one request (live error, 2 Dec 2026).
@@ -220,8 +224,10 @@ class Context:
     ) -> tuple[T, Decimal]:
         """Reserve the worst case, make the call, settle the real cost. job is for asynchronous
         jobs: they are never repeated (a second start is a second bill), and a JobStartedError
-        (a failure after the service accepted the job) is billed at the worst case. A single
-        request whose connection dropped is repeated, and any other failure is not billed."""
+        (a failure after the service accepted the job) is billed at the worst case. So is a
+        failure that can come after the service took the request (a read timeout, a closed
+        connection). A single request that never connected is repeated, and any other failure is
+        not billed."""
         if not self.spend.reserve(worst):
             raise BudgetStopError
         try:
@@ -229,8 +235,11 @@ class Context:
         except aws.JobStartedError:
             self.spend.add(worst, reserved=worst)
             raise
-        except CallError:
-            self.spend.release(worst)
+        except CallError as error:
+            if str(error) in POSSIBLY_BILLED:
+                self.spend.add(worst, reserved=worst)
+            else:
+                self.spend.release(worst)
             raise
         cost = cost_of(result)
         self.spend.add(cost, reserved=worst)
@@ -501,11 +510,18 @@ def transcript_failed(index: ClipIndex, transcript: TranscriptRun) -> bool:
 
 
 def vision_calls(
-    ctx: Context, clip: ClipLabel, option: str, frames_ms: Sequence[int], user: str
+    ctx: Context,
+    clip: ClipLabel,
+    option: str,
+    frames_ms: Sequence[int],
+    user: str,
+    copy_text: str,
 ) -> list[OptionRun]:
     """The vision judge over the frames, MAX_IMAGES_PER_REQUEST at a time (Mistral Large 3 refuses
     more per request). Each batch only sees its own frames, so it fails a rule only for something
-    it sees; a rule about something that must appear is judged from the timeline."""
+    it sees; a rule about something that must appear is judged from the timeline. Its quotes are
+    checked against copy_text (the timeline), as production checks against OCR text and
+    transcript, not against the labels."""
     runs: list[OptionRun] = []
     batches = [
         frames_ms[i : i + MAX_IMAGES_PER_REQUEST]
@@ -536,6 +552,7 @@ def vision_calls(
                 judge.SYSTEM_PROMPT,
                 blocks,
                 IMAGE_TOKENS_WORST * len(batch) + _tokens_for(len(judge.SYSTEM_PROMPT) + len(user)),
+                copy_text=copy_text,
             )
         )
     return runs
@@ -569,7 +586,7 @@ def run_pipeline(
         _tokens_for(len(judge.SYSTEM_PROMPT) + len(text_blocks[0]["text"])),
         copy_text=timeline,
     )
-    vision_runs = vision_calls(ctx, clip, option, frames_ms[:MAX_FRAMES_PER_CLIP], user)
+    vision_runs = vision_calls(ctx, clip, option, frames_ms[:MAX_FRAMES_PER_CLIP], user, timeline)
     run = judge.merge(text_run, *vision_runs)
     run.option = option
     run.gaps |= gaps
@@ -578,6 +595,10 @@ def run_pipeline(
     if transcript_failed(index, transcript):
         # Failed transcript extraction cannot become a PASS (AC5): the spoken half is unknown.
         run.notes.append(f"transcript failed: {transcript.error}")
+        _unknown_not_pass(run)
+    if not frames_ms:
+        # No frame was examined (extraction failed or found none): the visual half is unknown.
+        run.notes.append("no frames to examine")
         _unknown_not_pass(run)
     return finalize(run, index)
 
@@ -591,7 +612,9 @@ def _refuse(clip: ClipLabel, option: str, why: str) -> OptionRun:
 
 def capability_refusal(ctx: Context, clip: ClipLabel, option: str) -> OptionRun | None:
     """The backend's own check, the same for every option and before any paid call: a codec it
-    does not accept is refused whatever a provider would have done with it."""
+    does not accept is refused whatever a provider would have done with it. run_options calls it
+    for every option, so the refusal in the report is this emulated check, not a provider's own
+    answer to the file."""
     codec = ctx.prep.index(clip.id).video_codec
     if codec in SUPPORTED_VIDEO_CODECS:
         return None
@@ -600,9 +623,6 @@ def capability_refusal(ctx: Context, clip: ClipLabel, option: str) -> OptionRun 
 
 def run_a(ctx: Context, clip: ClipLabel) -> OptionRun:
     index = ctx.prep.index(clip.id)
-    refused = capability_refusal(ctx, clip, "A-baseline")
-    if refused is not None:
-        return refused
     ocr: list[tuple[int, list[str]]] = []
     cost, latency = Decimal(0), 0
     per_page = ctx.prices.textract_usd_per_page
@@ -675,9 +695,6 @@ def run_pegasus(ctx: Context, clip: ClipLabel) -> OptionRun:
     worst = seconds(clip) * entry.video_usd_per_second + (
         Decimal(judge.MAX_TOKENS) * entry.output / _TOKENS_PER_PRICE_UNIT
     )
-    refused = capability_refusal(ctx, clip, option)
-    if refused is not None:
-        return refused
     s3_uri = f"s3://{ctx.bucket}/{ctx.s3_key(clip)}"
     run = OptionRun(option, clip.id)
 
@@ -1037,6 +1054,9 @@ def main() -> None:
     labels = LabelFile.model_validate_json(args.labels.read_text("utf-8"))
     prices = PriceFile.model_validate_json(args.prices.read_text("utf-8"))
     wanted = {c for c in args.clips.split(",") if c}
+    unknown_clips = sorted(wanted - {c.id for c in labels.clips})
+    if unknown_clips:
+        raise SystemExit(f"unknown clip id(s): {', '.join(unknown_clips)}")
     clips = [c for c in labels.clips if not wanted or c.id in wanted]
     options = _names(args.options, OPTION_NAMES, "option")
     engines = _names(args.transcripts, TRANSCRIPT_NAMES, "transcript engine")
