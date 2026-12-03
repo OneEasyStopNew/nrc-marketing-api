@@ -260,6 +260,62 @@ class PolicyContextReason(StrEnum):
     RETRIEVAL_ERROR = "RETRIEVAL_ERROR"
 
 
+class JudgeFailure(StrEnum):
+    """Why the model's answer was rejected (app.services.judging). Shown in brackets in the
+    reason of each rule the model should have decided; the frontend branches on these values."""
+
+    TRUNCATED = "TRUNCATED"
+    MALFORMED = "MALFORMED"
+    WRONG_RULES = "WRONG_RULES"
+    UNKNOWN_EVIDENCE = "UNKNOWN_EVIDENCE"
+    BAD_EXCEPTION = "BAD_EXCEPTION"
+    BAD_SPAN = "BAD_SPAN"
+    CONTRADICTION = "CONTRADICTION"
+    # More rules than one answer may cover (text_judge.MAX_RULES_PER_CALL); the model is not
+    # called, since its answer could never verify.
+    TOO_MANY_RULES = "TOO_MANY_RULES"
+
+
+class ModelCheckFailure(StrEnum):
+    """Why a validation job finished without the model's answer. Shown like JudgeFailure."""
+
+    # The job's deadline passed before the model was called.
+    DEADLINE_PASSED = "DEADLINE_PASSED"
+    # Throttled or unavailable on every attempt the job allows.
+    MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
+    # Refused in a way retrying can't fix (configuration, rejected request); the log has the code.
+    MODEL_REJECTED = "MODEL_REJECTED"
+
+
+class SuggestionState(StrEnum):
+    """How the rewrite suggestions of a text set ended (one-click text validation, NRC-7)."""
+
+    # Every field passed or had nothing a rewrite can fix (no FAIL rule result).
+    NOT_NEEDED = "NOT_NEEDED"
+    # Verified suggestions are stored (possibly none, if every one still failed the code checks).
+    READY = "READY"
+    # The model is off, unavailable, or its answer never verified; the validation stands.
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+class SuggestionScope(StrEnum):
+    """Whether a suggested replacement rewrites the whole field or only its flagged parts."""
+
+    WHOLE_FIELD = "WHOLE_FIELD"
+    FLAGGED_PART = "FLAGGED_PART"
+
+
+class SuggestionFailure(StrEnum):
+    """Why suggestions are UNAVAILABLE. The frontend branches on these values."""
+
+    MODEL_OFF = "MODEL_OFF"
+    # The answer was cut off, not the JSON asked for, or broke a verification rule.
+    INVALID_ANSWER = "INVALID_ANSWER"
+    MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
+    MODEL_REJECTED = "MODEL_REJECTED"
+    DEADLINE_PASSED = "DEADLINE_PASSED"
+
+
 class CheckType(StrEnum):
     """What makes the final decision for a rule: code alone, or the model after a phrase check."""
 
