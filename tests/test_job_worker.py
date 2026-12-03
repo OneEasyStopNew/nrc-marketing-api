@@ -1100,6 +1100,44 @@ async def test_transient_fetch_failure_keeps_the_job_and_retries_the_fetch(
     assert len(sink.stored) == 1
 
 
+async def test_a_retryable_fetch_failure_is_logged_with_ids_and_the_code_only(
+    sessions: Sessions,
+    job_id: UUID,
+    world: World,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    provider, sink = ScriptedProvider(), FakeSink()
+    provider.fetch_error = ProviderOutputUnavailableError("Simulated blip at https://x.test/sig=1")
+
+    with caplog.at_level("WARNING", logger="app.workers.connector"):
+        await _run(sessions, provider, sink)
+
+    [line] = [r.getMessage() for r in caplog.records if "will retry" in r.getMessage()]
+    job, _ = await _load(sessions, world, job_id)
+    assert f"job={job_id}" in line
+    assert f"provider_request={job.provider_request_id}" in line
+    assert "step=fetch code=PROVIDER_OUTPUT_UNAVAILABLE" in line
+    # The error's message can carry a signed URL: never in the log.
+    assert "x.test" not in line
+    assert "sig=1" not in line
+
+
+async def test_a_rate_limited_provider_call_is_logged_with_its_code_and_wait(
+    sessions: Sessions, job_id: UUID, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = SimulatedImageProvider(SimulatorScenario.RATE_LIMITED)
+
+    with caplog.at_level("WARNING", logger="app.workers.connector"):
+        await _run(sessions, provider, FakeSink())
+
+    [line] = [r.getMessage() for r in caplog.records if "will retry" in r.getMessage()]
+    assert f"job={job_id}" in line
+    assert "code=PROVIDER_RATE_LIMITED" in line
+    assert "error=ProviderRateLimitedError" in line
+    assert "retry_after=1" in line
+    assert "Simulated rate limit" not in line
+
+
 async def test_lost_lease_abandons_the_step_without_touching_the_job(
     sessions: Sessions,
     job_id: UUID,

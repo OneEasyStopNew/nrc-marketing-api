@@ -411,6 +411,7 @@ class ImageGenerationHandler:
             if error.code == IDEMPOTENCY_CONFLICT:
                 _log_review_stop(job, error.code)
                 return None
+            _log_provider_retry(job, "submit", error)
             return max(error.retry_after_seconds or 0.0, backoff_seconds(1, step.settings))
         except ProviderError as error:
             return await _retry_or_fail(db, job, error, step.settings)
@@ -463,6 +464,7 @@ class ImageGenerationHandler:
             await _park_unknown(db, job.id, error.code)
             transient = error.retryable or isinstance(error, ProviderOutcomeUnknownError)
             if transient and error.code != IDEMPOTENCY_CONFLICT:
+                _log_provider_retry(job, "reconcile", error)
                 return max(
                     error.retry_after_seconds or 0.0,
                     backoff_seconds(step.event_attempts, step.settings),
@@ -528,6 +530,7 @@ class ImageGenerationHandler:
             status = await provider.get_status(provider_request_id)
         except ProviderError as error:
             if error.retryable or isinstance(error, ProviderOutcomeUnknownError):
+                _log_provider_retry(job, "status", error)
                 return max(
                     error.retry_after_seconds or 0.0,
                     backoff_seconds(step.event_attempts, step.settings),
@@ -617,6 +620,7 @@ class ImageGenerationHandler:
             if error.retryable:
                 # Never counted as a failed attempt: the output's expiry (checked on every poll
                 # above) is what ends these retries.
+                _log_provider_retry(job, "fetch", error)
                 return backoff_seconds(step.event_attempts, step.settings)
             # The provider's own expiry check at fetch time ends the job like the check above.
             expired = isinstance(error, ProviderOutputExpiredError)
@@ -1249,6 +1253,7 @@ async def _retry_or_fail(
             stage=JobStage.RETRY_WAIT,
             attempt_count=attempts,
         )
+        _log_provider_retry(job, "estimate_or_submit", error, attempt=attempts)
         return max(error.retry_after_seconds or 0.0, backoff_seconds(attempts, settings))
     logger.warning(
         "provider refused job=%s tenant=%s code=%s reason=%s",
@@ -1259,6 +1264,27 @@ async def _retry_or_fail(
     )
     await _fail_with(db, job.id, error.code, error.message, billed=False, attempt_count=attempts)
     return None
+
+
+def _log_provider_retry(
+    job: Job, step: str, error: ProviderError, *, attempt: int | None = None
+) -> None:
+    # A retryable error backs off with no state change, so without this line a job can retry for
+    # days and the logs say nothing (a 429 from the provider's concurrency cap looks the same as a
+    # storage outage). Ids, the step, the error's code and class, and the wait only: the message
+    # can carry a provider URL.
+    logger.warning(
+        "provider call will retry job=%s tenant=%s provider_request=%s step=%s code=%s error=%s "
+        "retry_after=%s attempt=%s",
+        job.id,
+        job.tenant_id,
+        job.provider_request_id,
+        step,
+        error.code,
+        type(error).__name__,
+        error.retry_after_seconds,
+        attempt,
+    )
 
 
 def _log_stuck_unknown(job: Job, reason: str) -> None:
