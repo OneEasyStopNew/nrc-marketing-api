@@ -125,11 +125,12 @@ async def test_closed_study_is_not_eligible(
     await connection.execute(text("RESET ROLE"))
     await connection.execute(
         text(
-            "INSERT INTO study_snapshots (id, tenant_id, study_id, version, title,"
+            "INSERT INTO study_snapshots (id, tenant_id, study_id, version, title, title_source,"
             " recruitment_status, language, facts, source_ref, approved_by, approved_at,"
             " is_synthetic)"
-            " SELECT gen_random_uuid(), tenant_id, study_id, 2, title, 'closed', language, facts,"
-            " source_ref, approved_by, approved_at, true FROM study_snapshots WHERE id = :id"
+            " SELECT gen_random_uuid(), tenant_id, study_id, 2, title, 'source', 'closed',"
+            " language, facts, source_ref, approved_by, approved_at, true"
+            " FROM study_snapshots WHERE id = :id"
         ),
         {"id": world.a.snapshot_id},
     )
@@ -150,10 +151,10 @@ async def test_study_whose_approved_end_passed_is_not_eligible(
     await connection.execute(text("RESET ROLE"))
     await connection.execute(
         text(
-            "INSERT INTO study_snapshots (id, tenant_id, study_id, version, title,"
+            "INSERT INTO study_snapshots (id, tenant_id, study_id, version, title, title_source,"
             " recruitment_status, recruitment_starts_at, recruitment_ends_at, language, facts,"
             " source_ref, approved_by, approved_at, is_synthetic)"
-            " SELECT gen_random_uuid(), tenant_id, study_id, 2, title, 'recruiting',"
+            " SELECT gen_random_uuid(), tenant_id, study_id, 2, title, 'source', 'recruiting',"
             " now() - interval '30 days', now() - interval '1 minute', language, facts,"
             " source_ref, approved_by, approved_at, true FROM study_snapshots WHERE id = :id"
         ),

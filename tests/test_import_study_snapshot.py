@@ -1,22 +1,26 @@
 """Restricted import of approved study snapshots (scripts.import_study_snapshot, NRC-2)."""
 
+import importlib.util
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from types import ModuleType
 from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from pydantic import ValidationError
-from sqlalchemy import select, text
+from sqlalchemy import Connection, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.db.session import TenantSession, bind_tenant
 from app.models import MembershipStudy, Study, StudySnapshot
-from app.models.enums import Language, RecruitmentStatus
+from app.models.enums import Language, RecruitmentStatus, TitleSource
 from scripts.grant_access import UnknownTenantError
 from scripts.import_study_snapshot import (
     MAX_FILE_BYTES,
@@ -27,7 +31,7 @@ from scripts.import_study_snapshot import (
     import_snapshot,
     load_document,
 )
-from tests.conftest import AuthHeaders, SeededTenant, World, _session, seed_tenant
+from tests.conftest import ROOT, AuthHeaders, SeededTenant, World, _session, seed_tenant
 
 SOURCE_ID = "SM-2026-0142"
 
@@ -404,9 +408,9 @@ async def test_each_snapshot_keeps_the_title_it_was_approved_with(
 
         study = await db.get(Study, first.study_id)
         snapshots = await _snapshots(db, first.study_id)
-    assert [(s.version, s.title) for s in snapshots] == [
-        (1, "[SYNTHETIC] Blood pressure study"),
-        (2, "[SYNTHETIC] BP study"),
+    assert [(s.version, s.title, s.title_source) for s in snapshots] == [
+        (1, "[SYNTHETIC] Blood pressure study", TitleSource.SOURCE),
+        (2, "[SYNTHETIC] BP study", TitleSource.SOURCE),
     ]
     assert study is not None
     assert study.title == "[SYNTHETIC] BP study"
@@ -534,3 +538,128 @@ async def test_a_rename_leaves_history_and_pinned_drafts_with_the_approved_title
     assert (v1_read["recruitment_starts_at"], v1_read["recruitment_ends_at"]) == (None, None)
     [in_context] = [s for s in context.json()["studies"] if s["study_id"] == str(v1.study_id)]
     assert in_context["study_title"] == "[SYNTHETIC] Hypertension study"
+
+
+def _title_migration() -> ModuleType:
+    # The file name starts with a date, so it cannot be imported by name.
+    path = next((ROOT / "migrations" / "versions").glob("*_5711036cd794_*.py"))
+    spec = importlib.util.spec_from_file_location("snapshot_title_migration", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def _rerun_title_migration(connection: AsyncConnection) -> None:
+    # Takes the snapshots back to before per-snapshot titles and runs the real upgrade on them,
+    # inside the test's transaction (Postgres DDL is transactional, so it is rolled back too).
+    migration = _title_migration()
+
+    def rerun(sync_connection: Connection) -> None:
+        with Operations.context(MigrationContext.configure(sync_connection)):
+            migration.downgrade()
+            migration.upgrade()
+
+    async with _as_owner(connection):
+        await connection.run_sync(rerun)
+
+
+async def _renamed_before_the_migration(
+    connection: AsyncConnection, world: World
+) -> tuple[UUID, UUID]:
+    # v1 is imported as "Blood pressure study"; before titles were kept per snapshot, a later
+    # import renamed the study, which is all the migration can see.
+    async with _as_owner(connection), _session(connection) as db:
+        v1 = await import_snapshot(db, world.a.tenant_id, _doc())
+        db.add(
+            MembershipStudy(tenant_id=world.a.tenant_id, user_sub="creator-a", study_id=v1.study_id)
+        )
+        await db.commit()
+    async with _as_owner(connection):
+        await connection.execute(
+            text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(world.a.tenant_id)}
+        )
+        await connection.execute(
+            text("UPDATE studies SET title = '[SYNTHETIC] Hypertension study' WHERE id = :id"),
+            {"id": v1.study_id},
+        )
+    await _rerun_title_migration(connection)
+    return v1.study_id, v1.snapshot_id
+
+
+async def test_snapshots_stored_before_per_snapshot_titles_are_marked_inferred(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    study_id, v1_id = await _renamed_before_the_migration(connection, world)
+    headers = auth("creator-a", world.a.tenant_id)
+
+    history = await client.get(f"/v1/marketing/studies/{study_id}/snapshots", headers=headers)
+    context = await client.get("/v1/marketing/context", headers=headers)
+
+    # The migration only had the study's current title: v1 shows it, marked as inferred.
+    [v1_read] = history.json()["items"]
+    assert (v1_read["snapshot_id"], v1_read["study_title"], v1_read["study_title_source"]) == (
+        str(v1_id),
+        "[SYNTHETIC] Hypertension study",
+        "inferred",
+    )
+    # Every snapshot stored before the migration is inferred, the seeded ones included.
+    assert {s["study_title_source"] for s in context.json()["studies"]} == {"inferred"}
+
+
+async def test_a_snapshot_imported_after_the_migration_has_its_source_title(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    study_id, v1_id = await _renamed_before_the_migration(connection, world)
+    async with _as_owner(connection), _session(connection) as db:
+        v2 = await import_snapshot(
+            db,
+            world.a.tenant_id,
+            _doc(source_ref=f"study-management:{SOURCE_ID}:v8", title="[SYNTHETIC] BP study"),
+        )
+        await db.commit()
+    headers = auth("creator-a", world.a.tenant_id)
+
+    study = await client.get(f"/v1/marketing/studies/{study_id}", headers=headers)
+    history = await client.get(f"/v1/marketing/studies/{study_id}/snapshots", headers=headers)
+
+    assert study.json()["latest_snapshot"]["study_title_source"] == "source"
+    assert [
+        (s["snapshot_id"], s["study_title"], s["study_title_source"])
+        for s in history.json()["items"]
+    ] == [
+        (str(v2.snapshot_id), "[SYNTHETIC] BP study", "source"),
+        (str(v1_id), "[SYNTHETIC] Hypertension study", "inferred"),
+    ]
+
+
+async def test_reimporting_a_source_version_does_not_compare_or_change_an_inferred_title(
+    connection: AsyncConnection, world: World
+) -> None:
+    # The file's title differs from the inferred one, which never came from the source: that is
+    # not a change of content. The other fields are still compared.
+    study_id, v1_id = await _renamed_before_the_migration(connection, world)
+    async with _as_owner(connection), _session(connection) as db:
+        again = await import_snapshot(db, world.a.tenant_id, _doc())
+        with pytest.raises(SnapshotImportRefusedError, match="imported with different content"):
+            await import_snapshot(db, world.a.tenant_id, _doc(recruitment_status="closed"))
+
+        [v1] = await _snapshots(db, study_id)
+    assert (again.result, again.snapshot_id) == (ImportResult.UNCHANGED, v1_id)
+    assert (v1.title, v1.title_source) == ("[SYNTHETIC] Hypertension study", TitleSource.INFERRED)
+
+
+async def test_the_database_refuses_an_unknown_title_source(
+    connection: AsyncConnection, world: World
+) -> None:
+    async with _as_owner(connection):
+        await connection.execute(
+            text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(world.a.tenant_id)}
+        )
+        with pytest.raises(IntegrityError, match="ck_study_snapshots_title_source_known"):
+            async with connection.begin_nested():
+                await connection.execute(
+                    text("UPDATE study_snapshots SET title_source = 'guessed' WHERE id = :id"),
+                    {"id": world.a.snapshot_id},
+                )

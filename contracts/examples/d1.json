@@ -30,6 +30,7 @@
         {
           "study_id": "c3a1f9d2-5b7e-4f10-8d2a-6e9b4c7a2b02",
           "study_title": "[SYNTHETIC] Demo study",
+          "study_title_source": "source",
           "study_external_ref": null,
           "snapshot_id": "e5d2a8c4-1f3b-4a6d-9c7e-8b2f5d1a3c03",
           "version": 1,
@@ -84,6 +85,7 @@
           "latest_snapshot": {
             "study_id": "c3a1f9d2-5b7e-4f10-8d2a-6e9b4c7a2b02",
             "study_title": "[SYNTHETIC] Demo study",
+            "study_title_source": "source",
             "study_external_ref": null,
             "snapshot_id": "e5d2a8c4-1f3b-4a6d-9c7e-8b2f5d1a3c03",
             "version": 1,
@@ -116,6 +118,7 @@
           "latest_snapshot": {
               "study_id": "b8e2c4a6-3d5f-4e71-9a2b-7c1d3e5f6a20",
               "study_title": "[SYNTHETIC] Migraine prevention study",
+              "study_title_source": "source",
               "study_external_ref": "SM-2026-0177",
               "snapshot_id": "a4f6b8d0-2c4e-4a60-8b1d-3e5f7a9c1b22",
               "version": 2,
@@ -157,6 +160,7 @@
       "latest_snapshot": {
         "study_id": "0c2e4a68-9b1d-4f35-a7c9-e1f3b5d7a930",
         "study_title": "[SYNTHETIC] Sleep apnoea study",
+        "study_title_source": "source",
         "study_external_ref": "SM-2026-0203",
         "snapshot_id": "6d8f0b2c-4e6a-4c81-9d3f-5a7b9c1e3f31",
         "version": 1,
@@ -186,12 +190,13 @@
     "request": "GET /v1/marketing/studies/b8e2c4a6-.../snapshots?limit=20",
     "status": 200,
     "schema": "StudySnapshotPage",
-    "_comment": "v2 renamed the study and set an approved end date. v1 keeps the title it was approved with and its open end. Dates are the source's; null means the source gave none.",
+    "_comment": "v2 renamed the study and set an approved end date. v1 keeps the title it was approved with (study_title_source: source) and its open end. A snapshot stored before titles were kept per snapshot shows study_title_source: inferred instead. Dates are the source's; null means the source gave none.",
     "body": {
       "items": [
         {
             "study_id": "b8e2c4a6-3d5f-4e71-9a2b-7c1d3e5f6a20",
             "study_title": "[SYNTHETIC] Migraine prevention study",
+            "study_title_source": "source",
             "study_external_ref": "SM-2026-0177",
             "snapshot_id": "a4f6b8d0-2c4e-4a60-8b1d-3e5f7a9c1b22",
             "version": 2,
@@ -218,6 +223,7 @@
         {
             "study_id": "b8e2c4a6-3d5f-4e71-9a2b-7c1d3e5f6a20",
             "study_title": "[SYNTHETIC] Migraine study",
+            "study_title_source": "source",
             "study_external_ref": "SM-2026-0177",
             "snapshot_id": "f2a4c6e8-0b1d-4f3a-8c5e-7a9b1d3f5e21",
             "version": 1,

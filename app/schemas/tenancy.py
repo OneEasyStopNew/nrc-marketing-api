@@ -13,6 +13,7 @@ from app.models.enums import (
     Language,
     PostFormat,
     RecruitmentStatus,
+    TitleSource,
 )
 from app.schemas.common import ApiModel
 from app.schemas.policies import PolicySummary
@@ -49,6 +50,12 @@ class StudySnapshotRead(ApiModel):
     study_id: UUID
     study_title: str = Field(
         description="The title approved with this snapshot. A later rename does not change it."
+    )
+    study_title_source: TitleSource = Field(
+        description="source: the title came with this snapshot from its source. inferred: the "
+        "snapshot was stored before titles were kept per snapshot, so study_title is the study's "
+        "title when that change was made, not necessarily the one approved with this version. "
+        "Show inferred titles as such."
     )
     study_external_ref: str | None
     snapshot_id: UUID

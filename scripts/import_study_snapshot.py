@@ -8,7 +8,10 @@ The file names the study in the source system (external_ref), the source version
 fills in or changes a study fact. The file holds marketing-safe study facts only, never patient
 data, and unknown fields are refused.
 
-Each snapshot keeps the title it was approved with; the study shows the latest one. The optional
+Each snapshot keeps the title it was approved with (title_source "source"); the study shows the
+latest one. Snapshots stored before titles were kept per snapshot have an inferred title
+(title_source "inferred", copied from the study by migration 5711036cd794); re-importing such a
+snapshot's source version does not compare or change its title. The optional
 recruitment_starts_at / recruitment_ends_at are the source's approved recruitment dates (aware
 timestamps, half-open window). A date the file leaves out stays unknown (null), never filled in;
 leaving out the end gives an open-ended study. An end not after the start is refused.
@@ -62,7 +65,7 @@ from sqlalchemy.pool import NullPool
 from app.core.config import OwnerDatabaseSettings
 from app.db.session import TenantSession, bind_tenant
 from app.models import Study, StudySnapshot, Tenant
-from app.models.enums import Language, RecruitmentStatus
+from app.models.enums import Language, RecruitmentStatus, TitleSource
 from scripts.grant_access import UnknownTenantError
 
 MAX_FILE_BYTES: Final = 256 * 1024
@@ -222,9 +225,15 @@ def _utc(value: datetime | None) -> datetime | None:
     return None if value is None else value.astimezone(UTC)
 
 
+def _compared_title(stored: StudySnapshot, title: str) -> str | None:
+    # An inferred title was copied from the study by a migration, not imported from this source,
+    # so it says nothing about whether the source changed: it is left out of the comparison.
+    return title if stored.title_source is TitleSource.SOURCE else None
+
+
 def _stored_content(snapshot: StudySnapshot) -> tuple[object, ...]:
     return (
-        snapshot.title,
+        _compared_title(snapshot, snapshot.title),
         snapshot.recruitment_status,
         _utc(snapshot.recruitment_starts_at),
         _utc(snapshot.recruitment_ends_at),
@@ -235,9 +244,11 @@ def _stored_content(snapshot: StudySnapshot) -> tuple[object, ...]:
     )
 
 
-def _file_content(doc: SnapshotDocument, facts: dict[str, object]) -> tuple[object, ...]:
+def _file_content(
+    doc: SnapshotDocument, facts: dict[str, object], stored: StudySnapshot
+) -> tuple[object, ...]:
     return (
-        doc.title,
+        _compared_title(stored, doc.title),
         doc.recruitment_status,
         _utc(doc.recruitment_starts_at),
         _utc(doc.recruitment_ends_at),
@@ -300,7 +311,7 @@ async def import_snapshot(
                 f"source version {doc.source_ref!r} is snapshot {same_source.version}, older than "
                 f"the latest ({snapshots[0].version}); import a new source version instead"
             )
-        if _stored_content(same_source) != _file_content(doc, facts):
+        if _stored_content(same_source) != _file_content(doc, facts, same_source):
             raise SnapshotImportRefusedError(
                 f"source version {doc.source_ref!r} was imported with different content; a "
                 "source version never changes, so give the new facts a new source version"
@@ -330,6 +341,7 @@ async def _add_snapshot(
         study_id=study.id,
         version=version,
         title=doc.title,
+        title_source=TitleSource.SOURCE,
         recruitment_status=doc.recruitment_status,
         recruitment_starts_at=doc.recruitment_starts_at,
         recruitment_ends_at=doc.recruitment_ends_at,
