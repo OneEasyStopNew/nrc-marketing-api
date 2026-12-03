@@ -236,11 +236,12 @@ async def _clean_uploads(run: _Run) -> None:
         except StorageError:
             await _failed(run, row.upload_id, row.tenant_id)
         except Exception:
-            # Anything else is a bug: log it and go on with the next upload.
-            run.report.failed += 1
+            # Anything else is a bug: log it and go on with the next upload. It counts as an
+            # attempt too, so the candidate order puts it behind uploads that can be cleaned.
             logger.exception(
                 "upload cleanup failed upload=%s tenant=%s", row.upload_id, row.tenant_id
             )
+            await _failed(run, row.upload_id, row.tenant_id)
 
 
 async def _clean_upload(run: _Run, upload_id: UUID, tenant_id: UUID) -> None:

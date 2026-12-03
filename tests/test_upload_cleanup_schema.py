@@ -38,6 +38,7 @@ async def _upload(
     reason: str | None = None,
     hold: bool = False,
     bytes_deleted: bool = False,
+    purpose: str = "creative_media",
 ) -> UUID:
     # As the owner under the tenant's binding (FORCE RLS applies to the owner too).
     upload_id = uuid4()
@@ -48,7 +49,7 @@ async def _upload(
             " declared_mime_type, declared_size_bytes, declared_checksum_sha256, bucket, s3_key,"
             " upload_url_expires_at, identifiable_person, created_by, reason_code, rejected_at,"
             " retention_hold, bytes_deleted_at)"
-            " VALUES (:id, :tenant, :study, 'creative_media', :state, 'synthetic.png',"
+            " VALUES (:id, :tenant, :study, :purpose, :state, 'synthetic.png',"
             " 'image/png', 1024, :checksum, :bucket, :key,"
             " clock_timestamp() - CAST(:expired AS interval), 'no', 'creator-a', :reason,"
             " CASE WHEN CAST(:rejected AS interval) IS NULL THEN NULL"
@@ -58,7 +59,9 @@ async def _upload(
         {
             "id": upload_id,
             "tenant": tenant.tenant_id,
-            "study": tenant.study_id,
+            # A policy source belongs to the tenant, not a study (NRC-4).
+            "study": tenant.study_id if purpose == "creative_media" else None,
+            "purpose": purpose,
             "state": state.value,
             "checksum": CHECKSUM,
             "bucket": BUCKET,
@@ -186,6 +189,34 @@ async def test_candidates_are_due_cleanups_across_tenants(
 
     assert found == due
     assert not found & not_due
+
+
+async def test_policy_source_uploads_are_never_candidates(
+    connection: AsyncConnection, world: World
+) -> None:
+    # Policy sources (NRC-4) live in their own bucket with their own retention; this job only
+    # knows the media bucket, so even an old rejected one must not be picked up.
+    hour = timedelta(hours=1)
+    policy = {
+        await _upload(
+            connection,
+            world.a,
+            state,
+            url_expired_ago=30 * 24 * hour,
+            rejected_ago=30 * 24 * hour if state is UploadState.REJECTED else None,
+            reason="MALWARE_DETECTED" if state is UploadState.REJECTED else None,
+            purpose="policy_source",
+        )
+        for state in (UploadState.PENDING_UPLOAD, UploadState.EXPIRED, UploadState.REJECTED)
+    }
+    media = await _upload(
+        connection, world.a, UploadState.PENDING_UPLOAD, url_expired_ago=30 * 24 * hour
+    )
+
+    found = await _candidates(connection)
+
+    assert media in found
+    assert not found & policy
 
 
 async def test_a_rejection_without_rejected_at_counts_from_its_last_update(

@@ -180,8 +180,9 @@ _ARCHIVE_FORBIDDEN = {
 @router.post(
     "/assets/{asset_id}/archive",
     summary="Remove a file from the media library (soft delete)",
-    description="Hides the file from GET /media and refuses it for anything new "
-    "(409 ASSET_ARCHIVED). Nothing is deleted: records that point at it keep working, and "
+    description="Hides the file from GET /media; image validation and attachments will refuse "
+    "it (409 ASSET_ARCHIVED) once they use library files. Nothing is deleted: records that "
+    "point at it keep working, and "
     "POST /assets/{asset_id}/restore brings it back. Safe to repeat. Creators may remove files "
     "they added; admins any file in the studies they can access. 409 ASSET_IN_USE "
     "(details.creatives) while a draft shows it as its current image.",

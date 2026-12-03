@@ -358,6 +358,34 @@ async def test_a_dry_run_reports_what_it_would_delete_and_changes_nothing(
     assert not any("X-Amz" in m or "http" in m for m in messages)
 
 
+async def test_an_upload_that_fails_for_another_reason_is_counted_and_goes_last(
+    connection: AsyncConnection,
+    world: World,
+    bucket: str,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+) -> None:
+    # A key outside the cleanup folders makes the storage guard raise ValueError, which is not a
+    # StorageError: the failure must still count, or it keeps the front of every batch.
+    broken, _ = await _upload(
+        connection, world.a, bucket, UploadState.EXPIRED, folder="elsewhere/2026/12"
+    )
+    healthy, key = await _upload(connection, world.a, bucket, UploadState.EXPIRED)
+    put_version(bucket, key)
+    one_at_a_time = settings.model_copy(update={"upload_cleanup_batch_size": 1})
+
+    first = await _run(sessions, storage, one_at_a_time)
+    assert first.failed == 1
+    assert (await _row(connection, world.a, broken)).cleanup_attempts == 1
+
+    second = await _run(sessions, storage, one_at_a_time)
+
+    # With one slot per run, the failed upload no longer takes it from the healthy one.
+    assert (await _row(connection, world.a, healthy)).bytes_deleted_at is not None
+    assert second.finished_uploads == 1
+
+
 async def test_a_second_run_finds_nothing_more_to_do(
     connection: AsyncConnection,
     world: World,

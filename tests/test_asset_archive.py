@@ -346,7 +346,7 @@ async def test_a_drafts_current_image_is_in_use_until_the_draft_moves_on(
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    creative_id = await _creative(client, auth, world.a)
+    creative_id = await _creative(client, auth, world.a, sessions)
     assert (await _post_job(client, auth, world, creative_id)).status_code == 202
     sink = FakeSink()
     while await run_once(sessions, {"simulator": ScriptedProvider()}, sink, get_settings()):
@@ -492,7 +492,7 @@ async def test_the_contract_examples_match_real_responses(
         k: expected_forbidden[k] for k in ("code", "message", "details", "retryable")
     }
 
-    creative_id = await _creative(client, auth, world.a)
+    creative_id = await _creative(client, auth, world.a, sessions)
     assert (await _post_job(client, auth, world, creative_id)).status_code == 202
     sink = FakeSink()
     while await run_once(sessions, {"simulator": ScriptedProvider()}, sink, get_settings()):
@@ -509,3 +509,29 @@ async def test_the_contract_examples_match_real_responses(
         expected_archived["code"],
         expected_archived["message"],
     )
+
+
+@pytest.mark.parametrize(
+    ("reason", "status"),
+    [
+        # Joiners are part of emoji sequences and of scripts such as Persian.
+        ("Family photo \U0001f468‍\U0001f469‍\U0001f467", 200),
+        ("می‌خواهم", 200),
+        # Other format characters (a right-to-left override) and control characters stay refused.
+        ("Looks like " + chr(0x202E) + "txt.png", 422),
+        ("Line one\x00", 422),
+    ],
+)
+async def test_the_archive_reason_allows_joiners_but_not_other_hidden_characters(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    reason: str,
+    status: int,
+) -> None:
+    asset_id = await _uploaded(connection, world)
+
+    response = await _archive(client, auth, world, asset_id, json={"reason": reason})
+
+    assert response.status_code == status, response.text

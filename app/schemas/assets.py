@@ -24,6 +24,9 @@ _UPLOAD_ONLY = "Set for uploads; null for generated images."
 _VIDEO_ONLY = "Set for videos; null for images."
 
 
+_JOINERS = frozenset({"‌", "‍"})
+
+
 def _archive_reason(value: str) -> str:
     # Shown with the asset to anyone who can read it; never logged.
     value = unicodedata.normalize("NFC", value).strip()
@@ -32,7 +35,9 @@ def _archive_reason(value: str) -> str:
     # Checked after normalizing: NFC can lengthen a string past the column size.
     if len(value) > ARCHIVE_REASON_MAX_CHARS:
         raise ValueError(f"must be at most {ARCHIVE_REASON_MAX_CHARS} characters")
-    if any(unicodedata.category(char) in ("Cc", "Cf") for char in value):
+    # Format characters (right-to-left overrides and the like) can disguise text, but the joiners
+    # are part of emoji sequences and of scripts such as Persian, so they are allowed.
+    if any(unicodedata.category(char) in ("Cc", "Cf") and char not in _JOINERS for char in value):
         raise ValueError("must not contain control characters")
     return value
 
@@ -49,7 +54,9 @@ class ArchiveRequest(RequestModel):
 
 
 class AssetArchive(ApiModel):
-    """The file was removed from the library: hidden from GET /media and refused for new uses.
+    """The file was removed from the library: hidden from GET /media.
+
+    Image validation and attachments will refuse it (ASSET_ARCHIVED) once they use library files.
 
     Its bytes and record are kept, so existing records that point at it keep working.
     """
