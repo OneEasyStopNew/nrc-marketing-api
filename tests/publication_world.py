@@ -9,6 +9,7 @@ import base64
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -50,6 +51,18 @@ CIPHER = TokenCipher(SecretStr(KEY))
 PAGE_TOKEN = "page-token-SECRET-nrc14"  # noqa: S105  fake, sealed with the test key only
 MANIFEST = "4c1f" + "0" * 60
 CAPTION = "Adults with high blood pressure may be able to join a research study near you."
+# What NRC-3's inspection records for a video (an upload READY as video/mp4 always has these, and
+# the assets CHECK video_fields_match_type requires them). Synthetic values.
+VIDEO_FIELDS: dict[str, object] = {
+    "duration_ms": 15_000,
+    "frame_rate": Decimal("30.000"),
+    "container": "mp4",
+    "video_codec": "h264",
+    "audio_codec": "aac",
+    "has_audio": True,
+    "inspector": "ffprobe",
+    "inspector_version": "synthetic",
+}
 
 
 class ApprovalNotFreshError(ConflictError):
@@ -379,6 +392,8 @@ class Scene:
         """A READY upload and its asset in study A, with the given media authorization."""
         upload_id = uuid4()
         key = f"uploads/2026/12/{upload_id}.{'mp4' if mime_type == 'video/mp4' else 'png'}"
+        # Same test as the CHECK: every video/* row carries the inspection fields.
+        video = VIDEO_FIELDS if mime_type.startswith("video/") else {}
         async with owner_session(self.connection, self.tenant) as db:
             db.add(
                 MediaUpload(
@@ -398,6 +413,7 @@ class Scene:
                     mime_type=mime_type,
                     width_px=1080,
                     height_px=1920,
+                    **video,
                     identifiable_person=person,
                     usage_authorization_ref=reference,
                     permitted_channels=["facebook"] if channels is None else channels,
@@ -420,6 +436,7 @@ class Scene:
                     mime_type=mime_type,
                     width_px=1080,
                     height_px=1920,
+                    **video,
                     size_bytes=size_bytes,
                     checksum_sha256="a" * 64,
                     created_by="creator-a",
