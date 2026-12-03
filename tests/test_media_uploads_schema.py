@@ -297,3 +297,84 @@ async def test_asset_lineage_must_match_its_origin(
 
     with pytest.raises(IntegrityError, match="ck_assets_lineage_matches_origin"):
         await _insert_asset(connection, world.a, asset_id=asset_id, **columns)
+
+
+VIDEO_FIELDS: dict[str, object] = {
+    "duration_ms": 2000,
+    "frame_rate": 30,
+    "container": "mp4",
+    "video_codec": "h264",
+    "audio_codec": "aac",
+    "has_audio": True,
+    "inspector": "ffprobe",
+    "inspector_version": "synthetic",
+}
+
+
+async def _uploaded_asset(connection: AsyncConnection, world: World, **columns: object) -> UUID:
+    upload_id = await _upload(connection, world.a, UploadState.READY)
+    await _insert_asset(
+        connection,
+        world.a,
+        asset_id=upload_id,
+        origin="uploaded",
+        upload_id=upload_id,
+        study_id=world.a.study_id,
+        **columns,
+    )
+    return upload_id
+
+
+async def test_a_video_asset_with_all_its_fields_is_accepted(
+    connection: AsyncConnection, world: World
+) -> None:
+    await _uploaded_asset(connection, world, mime_type="video/mp4", **VIDEO_FIELDS)
+
+
+async def test_a_silent_video_asset_has_no_audio_codec(
+    connection: AsyncConnection, world: World
+) -> None:
+    fields = {**VIDEO_FIELDS, "audio_codec": None, "has_audio": False}
+
+    await _uploaded_asset(connection, world, mime_type="video/mp4", **fields)
+
+
+@pytest.mark.parametrize("missing", [name for name in VIDEO_FIELDS if name != "audio_codec"])
+async def test_a_video_asset_missing_any_field_is_refused(
+    connection: AsyncConnection, world: World, missing: str
+) -> None:
+    fields = {**VIDEO_FIELDS, missing: None}
+
+    with pytest.raises(IntegrityError, match="video_fields_match_type"):
+        await _uploaded_asset(connection, world, mime_type="video/mp4", **fields)
+
+
+@pytest.mark.parametrize("extra", list(VIDEO_FIELDS))
+async def test_an_image_asset_with_a_video_field_is_refused(
+    connection: AsyncConnection, world: World, extra: str
+) -> None:
+    with pytest.raises(IntegrityError, match="video_fields_match_type"):
+        await _uploaded_asset(
+            connection, world, mime_type="image/png", **{extra: VIDEO_FIELDS[extra]}
+        )
+
+
+async def test_an_image_asset_without_video_fields_is_still_accepted(
+    connection: AsyncConnection, world: World
+) -> None:
+    # What every row written before video looks like.
+    await _uploaded_asset(connection, world, mime_type="image/png")
+
+
+async def test_the_api_cannot_change_a_video_assets_fields(
+    connection: AsyncConnection, world: World
+) -> None:
+    asset_id = await _uploaded_asset(connection, world, mime_type="video/mp4", **VIDEO_FIELDS)
+    await _bind(connection, world.a.tenant_id)
+
+    savepoint = await connection.begin_nested()
+    with pytest.raises(DBAPIError, match="permission denied"):
+        await connection.execute(
+            text("UPDATE assets SET duration_ms = 1 WHERE id = :id"), {"id": asset_id}
+        )
+    await savepoint.rollback()

@@ -10,6 +10,8 @@ from typing import Final
 IMAGE_EXTENSIONS: Final[Mapping[str, str]] = MappingProxyType(
     {"image/png": "png", "image/jpeg": "jpg"}
 )
+# Video containers the probe in app.services.video_probe can check; one entry per type.
+VIDEO_EXTENSIONS: Final[Mapping[str, str]] = MappingProxyType({"video/mp4": "mp4"})
 POLICY_SOURCE_EXTENSIONS: Final[Mapping[str, str]] = MappingProxyType(
     {"application/pdf": "pdf", "text/plain": "txt", "text/markdown": "md"}
 )
@@ -18,5 +20,5 @@ POLICY_SOURCE_EXTENSIONS: Final[Mapping[str, str]] = MappingProxyType(
 POLICY_SOURCE_TYPES: Final[tuple[str, ...]] = tuple(POLICY_SOURCE_EXTENSIONS)
 # Every type an upload object key can carry.
 UPLOAD_EXTENSIONS: Final[Mapping[str, str]] = MappingProxyType(
-    {**IMAGE_EXTENSIONS, **POLICY_SOURCE_EXTENSIONS}
+    {**IMAGE_EXTENSIONS, **VIDEO_EXTENSIONS, **POLICY_SOURCE_EXTENSIONS}
 )
