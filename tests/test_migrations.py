@@ -216,6 +216,22 @@ def test_validation_jobs_grants_nothing_on_policy_tables() -> None:
     assert not granted & set(POLICY_WORKER_GRANTS)
 
 
+def test_publications_revision_grants_only_on_its_own_tables() -> None:
+    # The worker's reads on creatives, study_snapshots and validation_runs belong to NRC-7
+    # (c4e81d27a9b3): granting them here too would revoke them on this revision's downgrade.
+    path = ROOT / "migrations" / "versions" / "20261201_2f8f82d7391c_publications.py"
+    spec = importlib.util.spec_from_file_location("publications_revision", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    own = set(module.NEW_TABLES)
+
+    assert set(module.APP_GRANTS) <= own
+    assert set(module.WORKER_GRANTS) <= own
+
+
 async def test_due_index_leads_with_the_event_type(connection: AsyncConnection) -> None:
     definition = await connection.scalar(
         text("SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_outbox_events_due'")

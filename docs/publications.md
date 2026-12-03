@@ -120,8 +120,9 @@ Docs checked 1 Dec 2026: developers.facebook.com/docs/pages-api/posts,
   `AWS_S3_BUCKET`).
 - The worker now needs `TOKEN_ENCRYPTION_KEY` (to open Page tokens) and the bucket (to sign media
   URLs); on staging both come from Secrets Manager / the IAM role like the API's.
-- Migration `2f8f82d7391c` (after NRC-31's `b7d1e4a9c352`): four tables with RLS, worker reads on
-  `creatives`, `study_snapshots`, `policy_bundles`, `validation_runs`. Rollback: `alembic downgrade
+- Migration `2f8f82d7391c` (after NRC-31's `b7d1e4a9c352`): four tables with RLS. The worker's
+  reads on `creatives`, `study_snapshots`, `validation_runs` (NRC-7) and `policy_bundles` (NRC-4)
+  come from those revisions; this one leaves them alone. Rollback: `alembic downgrade
   b7d1e4a9c352` drops the publication history; live posts stay on Facebook.
 - `tzdata` is a dependency so DST rules are the same everywhere (Windows has none built in).
 
