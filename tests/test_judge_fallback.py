@@ -131,12 +131,17 @@ class ScriptedJudge:
 
 
 def _request() -> JudgeRequest:
-    return judging.build_request(TEXT, CONTEXT, max_output_tokens=1000)
+    return judging.build_request(TEXT, ValidationInputKind.TEXT, CONTEXT, max_output_tokens=1000)
 
 
 async def _run(judge: Any, attempts: int = 2) -> judging.Judgement:
     return await judging.run_judge(
-        judge, TEXT, CONTEXT, max_output_tokens=1000, max_attempts=attempts
+        judge,
+        TEXT,
+        CONTEXT,
+        kind=ValidationInputKind.TEXT,
+        max_output_tokens=1000,
+        max_attempts=attempts,
     )
 
 
