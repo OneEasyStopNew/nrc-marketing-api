@@ -14,7 +14,7 @@ New tables, all tenant data with RLS ENABLE + FORCE and the tenant_isolation pol
 No grants to marketing_worker: nothing here runs in the worker yet.
 
 Revision ID: 6c2f8e4a9d31
-Revises: 4b7d2e9f1a63
+Revises: c4e7a2b9d150
 Create Date: 2026-12-02 16:30:00.000000
 """
 
@@ -25,7 +25,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "6c2f8e4a9d31"
-down_revision: str | None = "4b7d2e9f1a63"
+down_revision: str | None = "c4e7a2b9d150"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
