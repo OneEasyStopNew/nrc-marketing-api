@@ -101,7 +101,7 @@ def _config(mode: str = "development") -> MetaConfig:
 
 
 @pytest.fixture
-def graph() -> FakeGraph:
+def meta_graph() -> FakeGraph:
     return FakeGraph()
 
 
@@ -113,9 +113,9 @@ def config() -> list[MetaConfig | None]:
 
 @pytest.fixture
 def app_overrides(
-    graph: FakeGraph, config: list[MetaConfig | None]
+    meta_graph: FakeGraph, config: list[MetaConfig | None]
 ) -> dict[Callable[..., object], Callable[..., object]]:
-    return {get_meta_graph: lambda: graph, get_meta_config: lambda: require_config(config[0])}
+    return {get_meta_graph: lambda: meta_graph, get_meta_config: lambda: require_config(config[0])}
 
 
 @asynccontextmanager
@@ -314,12 +314,12 @@ async def test_a_replayed_or_forged_state_is_refused_and_changes_nothing(
     client: httpx.AsyncClient,
     world: World,
     auth: AuthHeaders,
-    graph: FakeGraph,
+    meta_graph: FakeGraph,
     forge: Callable[[str], str],
 ) -> None:
     connection_id, state = await _start(client, auth, world.a.tenant_id)
     await _callback(client, state=state, code="good-code")
-    codes_before = len(graph.codes)
+    codes_before = len(meta_graph.codes)
 
     landing = await _callback(client, state=forge(state), code="good-code")
     after = await client.get(
@@ -328,7 +328,7 @@ async def test_a_replayed_or_forged_state_is_refused_and_changes_nothing(
     )
 
     assert landing == {"meta_connect": ["failed"], "reason": ["invalid_state"]}
-    assert len(graph.codes) == codes_before  # Meta was never called
+    assert len(meta_graph.codes) == codes_before  # Meta was never called
     assert after.json()["status"] == "AWAITING_SELECTION"
 
 
@@ -337,7 +337,7 @@ async def test_cancelled_expired_and_failed_logins_land_with_a_reason(
     connection: AsyncConnection,
     world: World,
     auth: AuthHeaders,
-    graph: FakeGraph,
+    meta_graph: FakeGraph,
 ) -> None:
     cancelled_id, cancelled = await _start(client, auth, world.a.tenant_id)
     bad_code_id, bad_code = await _start(client, auth, world.a.tenant_id)
@@ -356,7 +356,7 @@ async def test_cancelled_expired_and_failed_logins_land_with_a_reason(
         await _callback(client, state=bad_code, code="stolen-code"),
         await _callback(client, state=expired, code="good-code"),
     ]
-    graph.pages_list = []
+    meta_graph.pages_list = []
     _, no_pages = await _start(client, auth, world.a.tenant_id)
     results.append(await _callback(client, state=no_pages, code="good-code"))
     reasons = [
@@ -438,9 +438,9 @@ async def test_a_login_binds_once(
 
 
 async def test_missing_permissions_block_publishing_with_a_reason(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders, graph: FakeGraph
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, meta_graph: FakeGraph
 ) -> None:
-    graph.granted = ALL_SCOPES - {"instagram_content_publish"}
+    meta_graph.granted = ALL_SCOPES - {"instagram_content_publish"}
 
     bound = await _connect(client, auth, world)
 
@@ -550,12 +550,12 @@ async def test_check_reports_what_meta_says_now(
     client: httpx.AsyncClient,
     world: World,
     auth: AuthHeaders,
-    graph: FakeGraph,
+    meta_graph: FakeGraph,
     answer: TokenInfo | Exception,
     state: str,
 ) -> None:
     account_id = (await _connect(client, auth, world)).json()["items"][0]["id"]
-    graph.token_info = answer
+    meta_graph.token_info = answer
 
     checked = await client.post(
         f"/v1/marketing/channel-accounts/{account_id}/check",
@@ -569,10 +569,10 @@ async def test_check_reports_what_meta_says_now(
 
 
 async def test_check_does_not_change_the_account_when_meta_is_down(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders, graph: FakeGraph
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, meta_graph: FakeGraph
 ) -> None:
     account_id = (await _connect(client, auth, world)).json()["items"][0]["id"]
-    graph.token_info = MetaGraphError("Service temporarily unavailable", code=2)
+    meta_graph.token_info = MetaGraphError("Service temporarily unavailable", code=2)
 
     checked = await client.post(
         f"/v1/marketing/channel-accounts/{account_id}/check",
@@ -701,9 +701,9 @@ async def test_graph_calls_send_the_token_in_a_header_with_an_app_secret_proof()
 
 
 async def test_accounts_page_in_a_stable_order(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders, graph: FakeGraph
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, meta_graph: FakeGraph
 ) -> None:
-    graph.pages_list = [
+    meta_graph.pages_list = [
         MetaPage(
             id=str(3000 + n),
             name=f"Synthetic Page {n}",

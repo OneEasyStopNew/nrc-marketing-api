@@ -154,6 +154,7 @@ GenerationRunner = Annotated[TenantContext, Depends(require_capability(Capabilit
 PublicationManager = Annotated[
     TenantContext, Depends(require_capability(Capability.PUBLICATION_MANAGE))
 ]
+MediaArchiver = Annotated[TenantContext, Depends(require_capability(Capability.MEDIA_ARCHIVE))]
 
 IdempotencyKey = Annotated[
     str,
