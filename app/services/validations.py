@@ -155,6 +155,14 @@ class BriefOutcome:
 
 
 @dataclass(frozen=True, slots=True)
+class ImageOutcome:
+    # The latest finished run for one exact image, for the approval gate.
+    validation_run_id: UUID
+    outcome: Outcome
+    policy_bundle_version: int
+
+
+@dataclass(frozen=True, slots=True)
 class Target:
     # The exact creative version under check and the study snapshot it was written against.
     prompt: str
@@ -407,6 +415,40 @@ async def latest_brief_outcome(
     if row is None or row.outcome is None:
         return None
     return BriefOutcome(row.id, row.outcome, row.policy_bundle_version)
+
+
+async def latest_image_outcome(
+    db: AsyncSession, tenant_id: UUID, creative_id: UUID, version: int, pin: AssetPin
+) -> ImageOutcome | None:
+    """The latest finished image run for exactly this asset, stored version and bytes, for the
+    approval gate. None means no run clears this image.
+
+    Another asset with equal bytes, another stored version, or an image with no stored version
+    never matches: a result stands only for the pin it recorded. The caller has already checked
+    that the creative is visible.
+    """
+    if pin.s3_version_id is None:
+        return None
+    row = (
+        await db.execute(
+            select(ValidationRun.id, ValidationRun.outcome, ValidationRun.policy_bundle_version)
+            .where(
+                ValidationRun.tenant_id == tenant_id,
+                ValidationRun.creative_id == creative_id,
+                ValidationRun.creative_version == version,
+                ValidationRun.input_kind == ValidationInputKind.IMAGE,
+                ValidationRun.state == ExecutionState.SUCCEEDED,
+                ValidationRun.asset_id == pin.asset_id,
+                ValidationRun.asset_checksum_sha256 == pin.checksum_sha256,
+                ValidationRun.asset_s3_version_id == pin.s3_version_id,
+            )
+            .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
+            .limit(1)
+        )
+    ).one_or_none()
+    if row is None or row.outcome is None:
+        return None
+    return ImageOutcome(row.id, row.outcome, row.policy_bundle_version)
 
 
 async def latest_summary(

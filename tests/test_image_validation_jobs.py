@@ -1487,3 +1487,115 @@ async def test_a_deadline_that_passes_while_the_text_is_read_stops_every_later_p
     assert any("DEADLINE_PASSED" in r["reason"] for r in done["rule_results"])
     # The hold is on this path too.
     assert _gates(done)["media"] == "NEEDS_REVIEW"
+
+
+# ---- the approval gate reads an image run by the exact asset, version and bytes
+
+
+def _pin_of(queued: Queued, *, version: str | None = "v1", checksum: str | None = None) -> Any:
+    import hashlib
+
+    return validations.AssetPin(
+        UUID(queued.asset), checksum or hashlib.sha256(queued.content).hexdigest(), version
+    )
+
+
+async def _image_outcome(
+    sessions: Sessions,
+    tenant: SeededTenant,
+    queued: Queued,
+    pin: Any,
+    *,
+    version: int = 1,
+) -> Any:
+    async with sessions() as db:
+        return await validations.latest_image_outcome(
+            db, tenant.tenant_id, UUID(queued.creative), version, pin
+        )
+
+
+async def test_the_exact_pinned_image_has_its_stored_outcome(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig()
+    queued = await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig)
+
+    found = await _image_outcome(sessions, world.a, queued, _pin_of(queued))
+
+    assert found is not None
+    assert str(found.validation_run_id) == queued.run_id
+    assert found.outcome is Outcome.PASS
+    assert found.policy_bundle_version >= 1
+
+
+@pytest.mark.parametrize(
+    ("version", "checksum", "why"),
+    [
+        ("v2", None, "another storage version of the same bytes"),
+        (None, None, "an image with no stored version is never cleared"),
+        ("v1", "cd" * 32, "other bytes under the same asset and version"),
+    ],
+)
+async def test_another_version_or_other_bytes_do_not_clear_the_image(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    version: str | None,
+    checksum: str | None,
+    why: str,
+) -> None:
+    rig = _rig()
+    queued = await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig)
+
+    found = await _image_outcome(
+        sessions, world.a, queued, _pin_of(queued, version=version, checksum=checksum)
+    )
+
+    assert found is None, why
+
+
+async def test_identical_bytes_in_another_asset_do_not_clear_this_asset(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig()
+    first = await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig)
+    second = await _queued(client, auth, world, connection, rig, content=first.content)
+    await _work(sessions, rig)
+
+    # Each asset is cleared by the run that names it, and by no other.
+    own = await _image_outcome(sessions, world.a, second, _pin_of(second))
+    assert own is not None
+    assert str(own.validation_run_id) != first.run_id
+    assert await _image_outcome(sessions, world.a, second, _pin_of(first)) is None
+    assert await _image_outcome(sessions, world.a, first, _pin_of(second)) is None
+
+
+async def test_another_creative_version_or_tenant_or_an_unfinished_run_clears_nothing(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig()
+    done = await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig)
+    waiting = await _queued(client, auth, world, connection, rig, content=_png(color=17))
+
+    assert await _image_outcome(sessions, world.a, done, _pin_of(done), version=2) is None
+    assert await _image_outcome(sessions, world.b, done, _pin_of(done)) is None
+    # Queued, not run yet: no outcome to clear anything.
+    assert await _image_outcome(sessions, world.a, waiting, _pin_of(waiting)) is None
