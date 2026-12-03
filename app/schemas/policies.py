@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import Field
 
+from app.models.enums import StudyWordingSource
+from app.models.policy_graph import RULE_ID_PATTERN
 from app.schemas.common import ApiModel
 from app.schemas.validations import Gate, Severity, SourceReference, ValidationInputKind
 
@@ -15,7 +17,7 @@ MAX_RULES_PER_BUNDLE = 200
 class PolicyRule(ApiModel):
     """One rule a creative is validated against. Findings cite rule_id and rule_version."""
 
-    rule_id: str = Field(pattern=r"^[A-Z][A-Z0-9-]{1,39}$", examples=["REC-01"])
+    rule_id: str = Field(pattern=RULE_ID_PATTERN, examples=["REC-01"])
     rule_version: int = Field(ge=1)
     title: str = Field(min_length=1, max_length=200)
     requirement: str = Field(min_length=1, max_length=1000)
@@ -24,6 +26,14 @@ class PolicyRule(ApiModel):
     mandatory: bool = Field(description="A failed mandatory rule always fails the validation.")
     applies_to: list[ValidationInputKind] = Field(min_length=1, max_length=3)
     source: SourceReference
+    # Empty for rules stored before NRC-4 and for rules without study wording.
+    study_wording_sources: list[StudyWordingSource] = Field(
+        default_factory=list,
+        max_length=len(StudyWordingSource),
+        description="Where the study's approved wording for this rule comes from, in the study "
+        "snapshot. The bundle holds only these pointers; validation checks the post against the "
+        "approved texts they name.",
+    )
 
 
 class PolicyBundleRead(ApiModel):

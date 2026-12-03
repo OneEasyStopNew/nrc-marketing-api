@@ -5,8 +5,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, HttpUrl, SecretStr, field_validator, model_validator
+from pydantic import Field, HttpUrl, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+from app.core.media_types import IMAGE_EXTENSIONS
+from app.models.enums import PolicyLanguage
 
 AppEnv = Literal["local", "demo", "staging", "production"]
 # Environments where simulated data and locally signed tokens are allowed.
@@ -14,10 +17,13 @@ NON_PRODUCTION_ENVS: Final[frozenset[str]] = frozenset({"local", "demo"})
 # lease_outbox_events() clamps its lease to the same range in SQL; keep the two in sync.
 LEASE_MIN_SECONDS = 5
 LEASE_MAX_SECONDS = 600
+# The types app.services.media can decode (app.core.media_types).
+SUPPORTED_UPLOAD_IMAGE_TYPES: Final[frozenset[str]] = frozenset(IMAGE_EXTENSIONS)
 
 
-class Settings(BaseSettings):
-    # Typed configuration. Required values have no default, so a missing one fails at startup.
+class EmbeddingSettings(BaseSettings):
+    # What policy embeddings need, on its own so owner scripts (seed, index build) can load it
+    # without the API's settings (Cognito, DATABASE_URL). Settings inherits every field here.
 
     # .env.local (git-ignored, local only) overrides .env; it holds provider keys such as
     # HIGGSFIELD_API_KEY.
@@ -27,6 +33,55 @@ class Settings(BaseSettings):
 
     # Defaults to the strictest value: a deployment that forgets it gets no dev shortcuts.
     app_env: AppEnv = "production"
+    aws_region: str = "us-east-1"
+    # Policy embeddings (NRC-5). "off" builds and uses no vectors (retrieval is lexical only), so
+    # staging and production start unchanged until Bedrock access exists. "live" never falls back
+    # to the simulator and refuses to start without BEDROCK_EMBEDDING_MODEL_ID. The simulator's
+    # vectors carry no meaning: local and demo only.
+    embedding_mode: Literal["off", "simulator", "live"] = "off"
+    # One of the pinned models in app.services.providers.bedrock_embeddings.PINNED_MODELS.
+    bedrock_embedding_model_id: str | None = None
+    # Bedrock client: connect and read timeout per request, and botocore's retries after the
+    # first attempt (standard mode). The region is AWS_REGION; access comes from the IAM role.
+    bedrock_timeout_seconds: float = Field(default=10, gt=0, le=60)
+    bedrock_max_retries: int = Field(default=3, ge=0, le=10)
+
+    @model_validator(mode="after")
+    def _simulated_embeddings_only_outside_production(self) -> Self:
+        if self.embedding_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
+            raise ValueError(
+                f"EMBEDDING_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
+                "set APP_ENV=local (or demo) for development"
+            )
+        return self
+
+
+class RetrievalSettings(EmbeddingSettings):
+    # What policy retrieval needs (its bounds plus the embedding settings), on its own so the
+    # retrieval evaluation script runs without the API's settings. Settings inherits it.
+
+    # Policy retrieval (NRC-5): bounds on the graph walk from the selected rules: hops per rule,
+    # and evidence nodes plus exception entries per manifest. Hitting either is recorded in the
+    # context manifest (TRAVERSAL_TRUNCATED), never silently dropped.
+    policy_retrieval_max_hops: int = Field(default=3, ge=1, le=10)
+    policy_retrieval_max_nodes: int = Field(default=200, ge=10, le=2000)
+    # Search: matches kept per statement (per search, and after fusing them), and statements
+    # searched per request (more are recorded as STATEMENTS_TRUNCATED, not silently dropped).
+    policy_retrieval_top_k: int = Field(default=5, ge=1, le=50)
+    policy_retrieval_max_statements: int = Field(default=50, ge=1, le=200)
+    # Limit on each database statement (Postgres statement_timeout) while building the policy
+    # context inside a validation request; a run that hits it is stored as NEEDS_REVIEW (never
+    # PASS) with a coverage gap. Per statement, so a build's worst case is a few times this.
+    # Must be below DB_TIMEOUT_SECONDS (checked in Settings).
+    # At least 1 ms: statement_timeout is in whole milliseconds and 0 would mean no limit.
+    policy_context_timeout_seconds: float = Field(default=5, ge=0.001, le=30)
+
+
+class Settings(RetrievalSettings):
+    # Typed configuration. Required values have no default, so a missing one fails at startup.
+    # app_env, aws_region, the embedding settings and the retrieval bounds come from
+    # RetrievalSettings.
+
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     enable_docs: bool = False
     max_request_body_bytes: int = Field(default=1_048_576, ge=1024)
@@ -60,9 +115,10 @@ class Settings(BaseSettings):
     # Upper bounds on spend limits stop a typo (an extra zero) from lifting the cap entirely.
     generation_daily_credit_ceiling_per_tenant: int = Field(default=20, ge=0, le=1000)
     generation_credits_per_image: int = Field(default=1, ge=1, le=100)
-    # A job whose provider estimate is above this fails before anything is submitted.
-    # One dollar is ten times the default; a still image costing more is a misconfiguration.
-    generation_max_cost_usd_per_image: Decimal = Field(default=Decimal("0.10"), ge=0, le=1)
+    # A job whose provider estimate is above this fails before anything is submitted. $0.09 is
+    # the agreed image budget per generation (17 Nov 2026; images only, video has none yet). One
+    # dollar bounds a typo; a still image costing more is a misconfiguration.
+    generation_max_cost_usd_per_image: Decimal = Field(default=Decimal("0.09"), ge=0, le=1)
     # Cap on provider spend across all tenants (reserved estimates plus committed costs), kept per
     # provider in provider_spend. A job that would pass it fails BUDGET_EXHAUSTED before submit.
     # 250 times the default: room to grow, but a typo cannot remove the cap.
@@ -77,6 +133,19 @@ class Settings(BaseSettings):
     # How long past its deadline an accepted job may stay queued or in progress at the provider
     # before it is parked as UNKNOWN for review. Does not apply once the provider has completed.
     generation_accepted_grace_seconds: int = Field(default=3600, ge=60, le=86_400)
+    # Generations one provider may run at once, across all tenants and workers; a job past the
+    # cap waits in the state it was in (QUEUED, RUNNING in retry_wait, or UNKNOWN for a resend).
+    # Kept low until the provider's concurrency quota is confirmed (NRC-6, follow-ups Q7, owner
+    # Prabhu/Vishnu).
+    generation_max_in_flight_per_provider: int = Field(default=4, ge=1, le=100)
+    # Circuit breaker per provider in each worker: after this many transient estimate or submit
+    # failures in a row, new requests to it pause for the open period.
+    provider_circuit_failure_threshold: int = Field(default=5, ge=1, le=100)
+    provider_circuit_open_seconds: float = Field(default=60, gt=0, le=3600)
+    # How long a cancel request waits for the job's row (another transaction holds it) before it
+    # answers a retryable 503 instead of hanging the request. It becomes lock_timeout in whole
+    # milliseconds, where 0 means no timeout at all, so the floor is 1 ms.
+    job_cancel_lock_timeout_seconds: float = Field(default=2.0, ge=0.001, le=30)
     worker_poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
     # Retry and poll backoff per event: doubles from the base up to the max, with jitter.
     worker_backoff_base_seconds: float = Field(default=2.0, gt=0, le=60)
@@ -87,8 +156,13 @@ class Settings(BaseSettings):
     # Retry delay for an event whose job has no handler (e.g. a kind deployed before its worker).
     worker_no_handler_retry_seconds: float = Field(default=60, gt=0, le=3600)
     higgsfield_base_url: str = "https://api.higgsfield.ai"
+    # The default image model, used when a job names none.
     higgsfield_model: str | None = None
-    # Sent with every Higgsfield request; a smoke-script candidate may name its own instead.
+    # Models a job may choose, each with approved settings in PINNED_MODELS, in this order. Empty
+    # means only HIGGSFIELD_MODEL; otherwise it must include HIGGSFIELD_MODEL, each model once.
+    higgsfield_models: Annotated[tuple[str, ...], NoDecode] = ()
+    # Sent only to models without pinned settings (the smoke script's estimate probes); a pinned
+    # model always sends its own resolution.
     higgsfield_resolution: Literal["720p", "1080p"] = "1080p"
     # "<key-id>:<key-secret>", the Higgsfield SDK's format. Parsed by
     # app.services.providers.higgsfield.higgsfield_credentials.
@@ -104,8 +178,8 @@ class Settings(BaseSettings):
     # Higgsfield's documented minimum retention.
     provider_output_retention_fallback_seconds: int = Field(default=604_800, ge=3600, le=1_209_600)
 
-    # Media storage (NRC-3). The bucket comes only from configuration, never from code.
-    aws_region: str = "us-east-1"
+    # Media storage (NRC-3). The bucket comes only from configuration, never from code. The
+    # region (AWS_REGION) is in EmbeddingSettings.
     aws_s3_bucket: str | None = None
     # Local SeaweedFS only; never set on servers, where the IAM role gives access.
     aws_endpoint_url_s3: str | None = None
@@ -123,20 +197,179 @@ class Settings(BaseSettings):
     # The S3 standard caps presigned links at 15 minutes.
     asset_url_ttl_seconds: int = Field(default=900, ge=60, le=900)
 
-    @field_validator("cognito_client_ids", "cors_origins", "higgsfield_output_hosts", mode="before")
+    # Text judge for policy validation (NRC-7). "off" uses no model judge, "simulator" returns
+    # labelled SIMULATED answers (local and demo only), "live" calls Amazon Bedrock and never
+    # falls back to the simulator. The Bedrock region is AWS_REGION and the client retries are
+    # BEDROCK_MAX_RETRIES.
+    validation_model_mode: Literal["off", "simulator", "live"] = "off"
+    # One of app.services.providers.text_judge.SUPPORTED_BEDROCK_JUDGE_MODEL_IDS.
+    bedrock_validation_model_id: str | None = None
+    # Connect and read timeout per judge call (one attempt: BEDROCK_MAX_RETRIES doesn't apply,
+    # the job retries), and the cap on the answer's tokens.
+    validation_model_timeout_seconds: float = Field(default=30, gt=0, le=120)
+    validation_model_max_output_tokens: int = Field(default=2000, ge=256, le=8000)
+    # Judge calls per validation when the answer fails verification (provider errors are retried
+    # by the job, not here).
+    validation_model_max_attempts: int = Field(default=2, ge=1, le=3)
+    # A validation job's tries after throttling or timeouts, and how long it may take in all;
+    # after either, the run is stored as needing review (never PASS).
+    validation_job_max_attempts: int = Field(default=5, ge=1, le=20)
+    validation_job_deadline_seconds: int = Field(default=600, ge=60, le=86_400)
+    # Brief and caption validations queued or running at once per tenant; each may call the model.
+    validation_max_active_jobs_per_tenant: int = Field(default=20, ge=1, le=200)
+    # Client uploads (NRC-3). Final limits come from the product owner; these are the defaults.
+    # Presigned upload URLs share the 15-minute S3 cap above.
+    upload_url_ttl_seconds: int = Field(default=600, ge=60, le=900)
+    # The worker holds the whole file in memory while inspecting it: 50 MiB at most.
+    upload_image_max_bytes: int = Field(default=20_971_520, ge=1024, le=52_428_800)
+    # Accepted MIME types, comma-separated in the environment.
+    upload_image_types: Annotated[tuple[str, ...], NoDecode] = ("image/png", "image/jpeg")
+    # Uploads one tenant may have in progress: waiting in quarantine or inspection, or awaiting
+    # their file while the upload URL is still valid. Bounds storage growth until the cleanup job
+    # (NRC-3 item 8) exists.
+    upload_max_pending_per_tenant: int = Field(default=20, ge=1, le=1000)
+    # Defaults to the strict value: a deployment that forgets it gets no simulator. The simulator
+    # marks its verdicts as simulated; live needs a real scanner, and the media worker refuses to
+    # start without one.
+    # Temporary (owner Firoz, NRC-3): "simulator" exists only until Prabhu picks the scanner. When
+    # the live scanner lands, keep this setting for local use but add its implementation in
+    # app.services.scanning.build_scanner and remove the live-mode refusal test named there.
+    malware_scan_mode: Literal["simulator", "live"] = "live"
+    # Longest one malware scan may take before the upload waits and is retried
+    # (SCAN_UNAVAILABLE). Bounds a scanner that never answers.
+    malware_scan_timeout_seconds: int = Field(default=300, ge=10, le=3600)
+    # Failed inspection attempts (a crash, an expired lease) before an upload is rejected as
+    # INSPECTION_FAILED. Retryable scanner and storage outages are bounded separately.
+    media_inspection_max_attempts: int = Field(default=3, ge=1, le=10)
+    # How long after completion temporary scanner or storage outages may keep an upload waiting
+    # before it is rejected as INSPECTION_FAILED (the uploader can then upload again).
+    media_inspection_retry_window_seconds: int = Field(default=86_400, ge=600, le=604_800)
+
+    # Upload cleanup job (NRC-3, app.workers.cleanup). Defaults are the development and staging
+    # retention agreed on 25 Nov 2026, not an approved production records policy.
+    # dry_run reports what it would delete and changes nothing; delete removes bytes.
+    # Temporary (owner Firoz, NRC-3): delete is refused in production until NRC confirms the
+    # retention policy and the staging deletion and race tests pass. Then remove
+    # _cleanup_dry_run_in_production and test_upload_cleanup_delete_mode_is_refused_in_production.
+    upload_cleanup_mode: Literal["dry_run", "delete"] = "dry_run"
+    # An unfinished upload expires this long after its latest upload URL expired.
+    upload_pending_retention_seconds: int = Field(default=86_400, ge=3_600, le=2_592_000)
+    # How long the bytes of an upload rejected for malware are kept (0: as soon as possible).
+    upload_malware_retention_seconds: int = Field(default=0, ge=0, le=604_800)
+    # How long the bytes of an upload rejected for any other reason are kept.
+    upload_rejected_retention_seconds: int = Field(default=604_800, ge=3_600, le=7_776_000)
+    # An object with no upload or asset is deleted only once it is at least this old: younger
+    # ones may still get their row (a URL lives 15 minutes at most; a job finishes long before).
+    stray_object_min_age_seconds: int = Field(default=604_800, ge=86_400, le=7_776_000)
+    # Uploads per batch, and keys per delete call (S3 DeleteObjects takes at most 1,000).
+    upload_cleanup_batch_size: int = Field(default=100, ge=1, le=1_000)
+    # Listing pages (up to 1,000 versions each) one run reads per stray prefix; the next run
+    # continues where it stopped.
+    upload_cleanup_max_pages: int = Field(default=10, ge=1, le=100)
+    # Failed cleanups of one upload before it is logged as an error (it keeps being retried).
+    upload_cleanup_max_attempts: int = Field(default=5, ge=1, le=20)
+
+    # Policy source files (NRC-4) go to their own bucket, never the media bucket. Unset: the policy
+    # upload endpoints answer 503 and the media worker defers policy uploads (no fallback).
+    policy_source_bucket: str | None = None
+    # The worker holds the whole file in memory while inspecting it.
+    policy_source_max_bytes: int = Field(default=52_428_800, ge=1024, le=104_857_600)
+    # Text extraction from policy sources (NRC-4), run by the policy worker. A source over either
+    # cap fails with a typed code instead of exhausting memory or the database.
+    policy_source_max_pages: int = Field(default=500, ge=1, le=5000)
+    policy_extraction_max_clauses: int = Field(default=5000, ge=1, le=100_000)
+    # Characters of extracted text, checked as each page arrives. 5,000 clauses of 1,000
+    # characters each.
+    policy_extraction_max_chars: int = Field(default=5_000_000, ge=1000, le=50_000_000)
+    # Reading and extracting one source. It must stay under WORKER_LEASE_SECONDS (the policy worker
+    # refuses to start otherwise), so a source is never extracted while another worker holds it.
+    policy_extraction_timeout_seconds: float = Field(default=30, ge=1, le=300)
+    # Leases that end in a transient failure (storage, timeout) or a crash before a source is
+    # marked FAILED. Polling and lease length are the shared WORKER_* settings.
+    policy_worker_max_attempts: int = Field(default=3, ge=1, le=10)
+    # Bounds on what policy:manage requests can create: bundles still being written (DRAFT or
+    # REVIEW) per tenant, and nodes, edges and wordings per bundle. The synthetic bundle has 22
+    # nodes and 16 edges.
+    policy_max_open_bundles_per_tenant: int = Field(default=10, ge=1, le=100)
+    policy_max_items_per_bundle: int = Field(default=2000, ge=10, le=20_000)
+    # Languages a policy bundle may contain before it can be approved (NRC-4). Spanish waits for
+    # the product decision on languages (Q6).
+    policy_supported_languages: Annotated[tuple[PolicyLanguage, ...], NoDecode] = Field(
+        default=(PolicyLanguage.EN,), min_length=1
+    )
+
+    @field_validator(
+        "cognito_client_ids",
+        "cors_origins",
+        "higgsfield_output_hosts",
+        "higgsfield_models",
+        "upload_image_types",
+        "policy_supported_languages",
+        mode="before",
+    )
     @classmethod
     def _split_comma_separated(cls, value: object) -> object:
         if isinstance(value, str):
             return tuple(item.strip() for item in value.split(",") if item.strip())
         return value
 
-    @field_validator("dev_jwks_file", mode="before")
+    @field_validator("higgsfield_models")
     @classmethod
-    def _blank_means_unset(cls, value: object) -> object:
-        # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory.
+    def _enabled_models_are_consistent(
+        cls, value: tuple[str, ...], info: ValidationInfo
+    ) -> tuple[str, ...]:
+        # A field check, not a model_validator: pydantic echoes a model validator's whole input in
+        # its error, which would print HIGGSFIELD_API_KEY at start-up. HIGGSFIELD_MODEL is declared
+        # above, so it is already validated (and absent if it failed).
+        if not value:
+            return value
+        if len(set(value)) != len(value):
+            raise ValueError("HIGGSFIELD_MODELS lists a model twice")
+        if "higgsfield_model" in info.data and info.data["higgsfield_model"] not in value:
+            raise ValueError("HIGGSFIELD_MODELS must include HIGGSFIELD_MODEL (the default model)")
+        return value
+
+    @field_validator("upload_image_types")
+    @classmethod
+    def _upload_types_are_decodable(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        types = tuple(item.strip().lower() for item in value)
+        if not types:
+            raise ValueError("upload_image_types must list at least one MIME type")
+        unsupported = sorted(set(types) - SUPPORTED_UPLOAD_IMAGE_TYPES)
+        if unsupported:
+            raise ValueError(
+                f"upload_image_types has unsupported type(s): {', '.join(unsupported)}; "
+                f"supported: {', '.join(sorted(SUPPORTED_UPLOAD_IMAGE_TYPES))}"
+            )
+        return types
+
+    @field_validator("policy_source_bucket", mode="before")
+    @classmethod
+    def _blank_bucket_means_unset(cls, value: object) -> object:
+        # `POLICY_SOURCE_BUCKET=` (as in .env.example) means "not configured".
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @field_validator("dev_jwks_file", "higgsfield_model", mode="before")
+    @classmethod
+    def _blank_means_unset(cls, value: object) -> object:
+        # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
+        # `HIGGSFIELD_MODEL=` means no default model, not a model named "".
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @model_validator(mode="after")
+    def _context_timeout_below_db_timeout(self) -> Self:
+        # Postgres's statement_timeout must fire first: asyncpg's own timeout (DB_TIMEOUT_SECONDS)
+        # raises outside SQLAlchemy and would fail the request instead of recording NEEDS_REVIEW.
+        if self.policy_context_timeout_seconds >= self.db_timeout_seconds:
+            raise ValueError(
+                "POLICY_CONTEXT_TIMEOUT_SECONDS must be below DB_TIMEOUT_SECONDS "
+                f"({self.policy_context_timeout_seconds} >= {self.db_timeout_seconds})"
+            )
+        return self
 
     @model_validator(mode="after")
     def _shortcuts_only_outside_production(self) -> Self:
@@ -144,7 +377,12 @@ class Settings(BaseSettings):
             return self
         enabled = [
             name
-            for name, on in (("DEMO_STUBS", self.demo_stubs), ("DEV_JWKS_FILE", self.dev_jwks_file))
+            # EMBEDDING_MODE=simulator is refused by EmbeddingSettings' own validator.
+            for name, on in (
+                ("DEMO_STUBS", self.demo_stubs),
+                ("DEV_JWKS_FILE", self.dev_jwks_file),
+                ("MALWARE_SCAN_MODE=simulator", self.malware_scan_mode == "simulator"),
+            )
             if on
         ]
         if enabled:
@@ -153,6 +391,32 @@ class Settings(BaseSettings):
                 "set APP_ENV=local (or demo) for development"
             )
         return self
+
+    @model_validator(mode="after")
+    def _cleanup_dry_run_in_production(self) -> Self:
+        # Temporary: see upload_cleanup_mode.
+        if self.app_env == "production" and self.upload_cleanup_mode == "delete":
+            raise ValueError(
+                "UPLOAD_CLEANUP_MODE=delete cannot be used when APP_ENV='production' until NRC "
+                "confirms the retention policy; leave it unset (dry_run)"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _simulated_judge_only_outside_production(self) -> Self:
+        if self.validation_model_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
+            raise ValueError(
+                f"VALIDATION_MODEL_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
+                "set APP_ENV=local (or demo) for development"
+            )
+        return self
+
+    @property
+    def enabled_image_models(self) -> tuple[str, ...]:
+        # The models jobs may use, in the configured order (the default is marked, not moved).
+        if self.higgsfield_models:
+            return self.higgsfield_models
+        return (self.higgsfield_model,) if self.higgsfield_model else ()
 
     @property
     def cognito_issuer(self) -> str:

@@ -19,6 +19,18 @@ class AppError(Exception):
         super().__init__(self.message)
 
 
+class TenantNotBoundError(AppError):
+    # A programming error: tenant-scoped code ran on a session without bind_tenant. A 500 with the
+    # generic message; never served to a client as anything more specific.
+    pass
+
+
+class ValidationJobError(AppError):
+    # Worker-only: a validation job can't be checked at all (its creative version or policy
+    # version is unreadable or gone). Fails the job with this code; never served by the API.
+    code = "VALIDATION_JOB_INVALID"
+
+
 class AuthenticationError(AppError):
     code = "UNAUTHENTICATED"
     default_message = "Authentication is required."
@@ -32,6 +44,13 @@ class PermissionDeniedError(AppError):
 class NotFoundError(AppError):
     code = "NOT_FOUND"
     default_message = "Resource not found."
+
+
+class ContextNotAvailableError(NotFoundError):
+    # The run exists but stored no policy context (older runs, or retrieval was unavailable and
+    # the run recorded a coverage gap). A separate code so the UI can tell it from NOT_FOUND.
+    code = "CONTEXT_NOT_AVAILABLE"
+    default_message = "No policy context was stored for this validation run."
 
 
 class ConflictError(AppError):
@@ -71,9 +90,109 @@ class NoActivePolicyError(ConflictError):
     default_message = "This tenant has no active policy to validate against."
 
 
+class PolicyContextUnavailableError(ConflictError):
+    # details.reason is a PolicyContextReason (app/models/enums.py). Callers record it as a
+    # coverage gap; it must never turn into a PASS.
+    code = "POLICY_CONTEXT_UNAVAILABLE"
+    default_message = "The policy context for this check could not be built."
+
+
+class PolicyIndexError(ConflictError):
+    # details.reason is a PolicyIndexReason (app/models/enums.py). Raised by the owner-run index
+    # build only; the API never builds an index.
+    code = "POLICY_INDEX_ERROR"
+    default_message = "The policy index could not be built."
+
+
 class ExportNotReadyError(ConflictError):
     code = "EXPORT_NOT_READY"
     default_message = "Generate an image for the current version before exporting."
+
+
+class JobNotCancellableError(ConflictError):
+    # details.state: the job's final state (SUCCEEDED or FAILED).
+    code = "JOB_NOT_CANCELLABLE"
+    default_message = "This job has already finished."
+
+
+class JobOperationNotAllowedError(ConflictError):
+    # An operator replay or settle the job's state does not allow.
+    # details: state (the job's) and reason (why not).
+    code = "JOB_OPERATION_NOT_ALLOWED"
+    default_message = "This operation is not allowed for the job in its current state."
+
+
+class UploadNotReceivedError(ConflictError):
+    # Complete was called before the file reached storage; upload it, then complete again.
+    code = "UPLOAD_NOT_RECEIVED"
+    default_message = "The file has not been received yet. Upload it, then complete again."
+    retryable = True
+
+
+class UploadNotPendingError(ConflictError):
+    # details.status: the upload's current state.
+    code = "UPLOAD_NOT_PENDING"
+    default_message = "This upload is no longer waiting for its file."
+
+
+class AssetArchivedError(ConflictError):
+    # The file was removed from the library; restore it before using it for anything new.
+    code = "ASSET_ARCHIVED"
+    default_message = "This file was removed from the library. Restore it to use it again."
+
+
+class AssetInUseError(ConflictError):
+    # details.creatives: the drafts showing this file as their current image.
+    code = "ASSET_IN_USE"
+    default_message = "This file is in use. Remove it from the drafts that use it first."
+
+
+class PolicySourceUploadNotReadyError(ConflictError):
+    # details.status: the upload's current state. Only a READY policy upload can become a source.
+    code = "POLICY_SOURCE_UPLOAD_NOT_READY"
+    default_message = "This upload has not passed its checks yet, so it cannot become a source."
+
+
+class PolicyBundleStateError(ConflictError):
+    # details.state: the bundle's lifecycle state; details.allowed: the states the command needs.
+    code = "POLICY_BUNDLE_STATE"
+    default_message = "The policy bundle is not in a state that allows this."
+
+
+class PolicyBundleHasIssuesError(ConflictError):
+    # details.issues: [{code, subject, message}] from the bundle checks. Fix them, then retry.
+    code = "POLICY_BUNDLE_HAS_ISSUES"
+    default_message = "The policy bundle has open issues and cannot be approved."
+
+
+class PolicyItemInvalidError(ConflictError):
+    # A graph change the bundle cannot take, e.g. approving an edge without provenance.
+    code = "POLICY_ITEM_INVALID"
+    default_message = "This change cannot be applied to the policy bundle."
+
+
+class UploadNotAcceptedError(AppError):
+    # The declared file breaks a configured limit. details.field names the field; the limits
+    # are in GET /assets/upload-limits.
+    code = "UPLOAD_NOT_ACCEPTED"
+    default_message = "This file cannot be uploaded."
+
+
+class PolicyLimitError(ConflictError):
+    # POLICY_MAX_OPEN_BUNDLES_PER_TENANT or POLICY_MAX_ITEMS_PER_BUNDLE reached; details.limit.
+    # Not retryable: a place frees only when a bundle in review is approved or rejected, or an
+    # item is rejected (rejected items don't count).
+    code = "POLICY_LIMIT_REACHED"
+    default_message = "This policy limit has been reached."
+
+
+class UploadLimitError(AppError):
+    # The tenant has UPLOAD_MAX_PENDING_PER_TENANT uploads in progress.
+    code = "UPLOAD_LIMIT_REACHED"
+    default_message = (
+        "Too many uploads are in progress. Try again when one has finished processing."
+    )
+    retryable = True
 
 
 class GenerationLimitError(AppError):
@@ -81,6 +200,19 @@ class GenerationLimitError(AppError):
     code = "GENERATION_LIMIT_REACHED"
     default_message = "The tenant's generation limit is reached. Try again later."
     retryable = True
+
+
+class ValidationLimitError(AppError):
+    # Too many validations queued or running for the tenant (VALIDATION_MAX_ACTIVE_JOBS_PER_TENANT).
+    code = "VALIDATION_LIMIT_REACHED"
+    default_message = "Too many validations are running. Try again when one finishes."
+    retryable = True
+
+
+class GenerationRequestError(AppError):
+    # details.reason is MODEL_NOT_ENABLED, IMAGE_TEXT_REQUIRED or BRIEF_TOO_LONG.
+    code = "GENERATION_REQUEST_INVALID"
+    default_message = "This generation request cannot be accepted."
 
 
 class VersionRequiredError(AppError):
@@ -97,6 +229,14 @@ class DependencyUnavailableError(AppError):
     code = "DEPENDENCY_UNAVAILABLE"
     default_message = "A required service is temporarily unavailable."
     retryable = True
+
+
+class PolicySourceStorageUnavailableError(DependencyUnavailableError):
+    # POLICY_SOURCE_BUCKET is not set: policy uploads never fall back to the media bucket. An
+    # operator fixes it; waiting does not help.
+    code = "POLICY_STORAGE_UNAVAILABLE"
+    default_message = "Policy file storage is not available."
+    retryable = False
 
 
 class FeatureNotAvailableError(AppError):

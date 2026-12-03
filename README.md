@@ -104,8 +104,10 @@ Without `AWS_S3_BUCKET` the simulator worker still runs, but finished jobs stop 
 
 The worker connects as `marketing_worker` through `WORKER_DATABASE_URL` and refuses to start
 without it. A job it gives up on while the provider may still have it stays `UNKNOWN` with its
-credits held; `uv run python -m scripts.list_unknown_jobs` lists those (ids only, read-only) for an
-operator to settle.
+credits held; `uv run python -m scripts.list_unknown_jobs` lists those (ids and codes only,
+read-only), and `uv run python -m scripts.job_operations` replays or settles one with an audit row.
+Job states, cancel, replay, settle and the provider limits:
+[docs/runbooks/durable-jobs.md](docs/runbooks/durable-jobs.md).
 
 ### Higgsfield (live)
 
@@ -194,13 +196,19 @@ Policy and generation:
 
 Validation (NRC-7):
 
-- `POST /validations` with `input_kind` `brief` (the prompt) or `text` (the caption) runs the rule
-  checks in `app/services/rules.py` and stores the run before it answers, so `state` is already
-  `SUCCEEDED`. `job_id` equals `validation_run_id` until validation runs on the job framework.
-- The checks are phrase and study-fact matches: REC-01 to REC-06 phrases, REC-07 the research and
-  voluntary disclosure (captions only), REC-08 ages and payment amounts against the approved study
-  facts. A policy rule with no check is `UNABLE_TO_ASSESS` and listed in `coverage_gaps`; if it is
-  mandatory, the outcome is `NEEDS_REVIEW`. Every run also says that no review of meaning ran.
+- `POST /validations` with `input_kind` `brief` (the prompt) or `text` (the caption) queues a job
+  and answers `202` with `state` `QUEUED`; `job_id` equals `validation_run_id`. The connector worker
+  (`uv run python -m app.workers.connector`, which leases `validation.run` events) builds the
+  policy context, runs the checks and stores the run; poll `GET /validations/{id}` until
+  `SUCCEEDED`. An identical finished PASS or FAIL from the same day is reused and answers
+  `SUCCEEDED` at once. Without a running worker, runs stay `QUEUED`.
+- Code checks (`app/services/rules.py`) run on the rules the policy context selected: prohibited
+  phrases and exact wording from the policy graph, REC-07 the research and voluntary disclosure
+  (captions), REC-08 ages and payment amounts against the approved study facts. Rules about
+  meaning go to the model check when `VALIDATION_MODEL_MODE` is `simulator` (local and demo only,
+  answers labelled SIMULATED) or `live` (Amazon Bedrock); with `off` (the default) they are
+  `UNABLE_TO_ASSESS`, listed in `coverage_gaps`, and a mandatory one makes the outcome
+  `NEEDS_REVIEW`.
 - Runs are immutable: the API role can insert them but not change them. `is_current` turns false
   when the creative gets a new version or the policy a new version.
 - A tenant without a policy gets 409 `NO_ACTIVE_POLICY`. Image input answers 501 unless
@@ -254,6 +262,121 @@ Send it as `Authorization: Bearer <token>`. `DEMO_STUBS` and `DEV_JWKS_FILE` wor
 `APP_ENV=local` or `demo`; any other value refuses to start. The private key never leaves the
 machine that ran `init`.
 
+### Client uploads and the media worker (NRC-3)
+
+Uploads go straight from the browser to the bucket through a short-lived presigned PUT; the API
+never proxies file bytes. `POST /assets/{id}/complete` puts an upload in quarantine, and the media
+worker inspects it (size and SHA-256, the decoded image type and pixel cap, then a malware scan)
+before it becomes `READY` and an asset. In a third terminal:
+
+```powershell
+uv run python -m app.workers.media
+```
+
+Locally set `MALWARE_SCAN_MODE=simulator` (as in the example environment file): every verdict is
+then labelled SIMULATED, in the API (`scan.simulated: true`) and in the logs. The default, `live`,
+refuses to start because no real scanner is chosen yet, and `simulator` is refused outside local
+and demo. The flow for the frontend and the examples are in `contracts/examples/uploads.md`.
+
+### Upload cleanup job (NRC-3)
+
+One run per schedule (a cron job), as `marketing_worker`:
+
+```powershell
+uv run python -m app.workers.cleanup --dry-run
+```
+
+It expires uploads whose file never arrived (24 hours after their last upload URL expired), deletes
+the bytes of rejected uploads (malware at once, others after 7 days) and deletes objects under
+`uploads/` and `generated-images/` that no upload or asset uses (after 7 days). Rows, reasons and
+timestamps stay. READY files, files in inspection, archived library files and anything outside
+those two folders are never deleted; an operator can keep a rejected upload's bytes by setting
+`retention_hold` on its row. The defaults are the development and staging retention agreed on
+25 Nov 2026 (`UPLOAD_*_RETENTION_SECONDS`, `STRAY_OBJECT_MIN_AGE_SECONDS`).
+
+- `--dry-run`, or `UPLOAD_CLEANUP_MODE=dry_run` (the default), deletes nothing: each version it
+  would delete is logged as `would delete object version ...`, then one
+  `upload cleanup finished ...` summary with counts and bytes per reason.
+- `UPLOAD_CLEANUP_MODE=delete` deletes every version and delete marker by version id. Each one is
+  first committed to `storage_cleanup_intents`, then deleted, then settled together with its row
+  in `storage_cleanup_audit` (read both as the table owner). A run that dies in between leaves the
+  intent open (`settled_at` NULL); the next run checks storage and settles it (`reconciled=` in
+  the summary). Production refuses `delete` until NRC confirms the retention policy.
+- It refuses an unversioned bucket, runs one at a time (a second run logs that it skipped) and
+  retries storage failures on the next run (`upload cleanup keeps failing` at
+  `UPLOAD_CLEANUP_MAX_ATTEMPTS`). Each run reads at most `UPLOAD_CLEANUP_MAX_PAGES` pages per
+  folder and saves where it stopped (`storage_cleanup_cursors`, dry runs apart), so the next run
+  continues there and starts over after a full pass. A version storage refuses is logged
+  (`object version not deleted`, with key and version id) and counted in `failed=`; it never holds
+  the scan, which moves on to later pages. The version is still in storage, so the next full pass
+  tries it again (once per pass when a page limit applies). `stray_scan_truncated=True` in the summary
+  means this run paused a folder; raise the limit or run more often to finish passes sooner.
+
+### Policy source extraction (NRC-4)
+
+A policy source is registered from a `READY` policy upload. The policy worker then reads the file
+from `POLICY_SOURCE_BUCKET` (it refuses to start without it, and never reads the media bucket) and
+stores its clauses with page, section and checksum, or marks the source `FAILED` with a code
+(`SOURCE_UNREADABLE`, `SOURCE_EMPTY`, `SOURCE_TOO_MANY_PAGES`, `SOURCE_TOO_MANY_CLAUSES`, ...).
+It connects as `marketing_worker` (`WORKER_DATABASE_URL`) and needs `s3:GetObject` and
+`s3:GetObjectVersion` on the policy bucket:
+
+```powershell
+uv run python -m app.workers.policy
+```
+
+### Policy bundles: review and activation (NRC-4)
+
+A bundle moves `DRAFT` → `REVIEW` → `APPROVED` → `BUILDING` → `READY` → `ACTIVE` → `RETIRED`.
+Approval and activation are separate roles (policy bundle decision D-16).
+`policy_approver` (the policy owner) approves or rejects the bundle and reviews exception and
+disclosure items, `except_when` edges and study-wording pointers; it cannot edit, build or
+activate. `policy_admin` registers sources, creates and edits drafts, reviews every other item,
+submits, and builds, activates, retires and rolls back an approved bundle; it cannot approve.
+One person may hold both roles (`grant_access --member <sub>=policy_admin --member
+<sub>=policy_approver`); whether that is allowed is still open (D-01). The same policy worker builds the
+search index after approval; with `EMBEDDING_MODE=off` the bundle is searchable by full text only,
+and the audit trail says so. The API calls, If-Match rules and errors are in
+`contracts/examples/nrc4.md`.
+
+To walk a reviewed sample bundle (synthetic, English only) through to `ACTIVE`:
+
+```powershell
+# 1. As policy_admin: POST /v1/marketing/policy-bundles {"name": "Sample", "source_ref": "synthetic", "is_synthetic": true}
+# 2. Import the sample graph into that DRAFT bundle (runs as the database owner):
+uv run python -m scripts.import_policy_graph --tenant-id <tenant> --bundle-id <bundle> `
+    --file scripts/data/synthetic_sample_bundle.json
+# 3. GET .../policy-bundles/<bundle>/checks must return {"issues": []}
+# 4. POST .../transitions {"command": "submit"}, then as policy_approver {"command": "approve"}
+# 5. Run the policy worker until GET .../policy-bundles/<bundle> shows READY
+# 6. As policy_admin: POST .../transitions {"command": "activate", "reason": "..."}
+```
+
+The policy deliverable's bundle document (v0.3, `scripts/data/nrc-ipb-candidate-bundle-v0.3.json`)
+is imported the same way, into an empty DRAFT, and checked against its checksums first:
+
+```powershell
+uv run python -m scripts.import_policy_bundle --tenant-id <tenant> --bundle-id <bundle>
+```
+
+The whole document is stored on the bundle, so nothing is lost. Only the rules that run inside
+validation become graph rules, all PROPOSED until reviewed. Rules that quote no source stay
+`MISSING_PROVENANCE` until someone adds their provenance. The reference contract it is checked
+against runs with the tests (`tests/nrc_policy_ref`).
+
+Sign-off before activating a real (non-synthetic) bundle:
+
+- [ ] `GET .../checks` is empty, and every rule in `GET .../rule-records` cites a clause or an
+      approved interpretation that says what the rule says.
+- [ ] Each exact wording appears word for word in its clause (`GET /policy-sources/<id>/clauses`).
+- [ ] Prohibited phrases and exceptions match the source; nothing is `LLM_SIMULATED`.
+- [ ] `is_synthetic` is `false` on the bundle and its sources.
+- [ ] The approver is not the person who edited or activates the bundle (until D-01 decides
+      whether one person may hold both roles, check this by hand in `GET .../audit`).
+- [ ] The activation reason names the source document and its version.
+- [ ] After activation, `GET .../audit` shows the actor, reason and time, and the previous bundle
+      is `RETIRED`.
+
 ## Staging prerequisites
 
 - A Postgres login role `marketing_app` that does not own the tables and has no `BYPASSRLS`. The API's
@@ -269,6 +392,18 @@ machine that ran `init`.
 - `APP_ENV=staging` (or `production`), `ENABLE_DOCS=false`, `CORS_ORIGINS` set to the frontend origin, and `FORWARDED_ALLOW_IPS` set to the
   load balancer's subnet range.
 - Image: `docker build -t nrc-marketing .`. Run `alembic upgrade head` as a separate release step.
+- Uploads (NRC-3): bucket CORS allowing `PUT` from the frontend origin with the headers that
+  `POST /assets/uploads` returns; the API's role signs the uploads, so it needs `s3:PutObject`,
+  `s3:PutObjectTagging` and `s3:GetObject` (for the completion check) on `uploads/`, plus
+  `s3:ListBucket` limited to that prefix (without it S3 answers a not-yet-uploaded file with 403,
+  and complete returns 503 instead of the retryable 409); the media
+  worker's role needs `s3:GetObject` and `s3:GetObjectVersion` there; a real malware scanner (until then the media worker refuses
+  to start there, so uploads stay `QUARANTINED`).
+- Upload cleanup (NRC-3): a versioned bucket; a schedule for `python -m app.workers.cleanup` with
+  `WORKER_DATABASE_URL`; its role needs `s3:GetBucketVersioning`, `s3:ListBucketVersions` limited
+  to `uploads/` and `generated-images/`, and `s3:DeleteObjectVersion` on those two folders only.
+  Without the delete permission a `delete` run logs failures and retries; `dry_run` needs only the
+  first two.
 
 ## Not done yet
 

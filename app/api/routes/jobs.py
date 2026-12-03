@@ -14,8 +14,9 @@ from app.api.deps import (
     IdempotencyKey,
     SettingsDep,
 )
+from app.core.errors import FeatureNotAvailableError
 from app.schemas.common import ErrorBody
-from app.schemas.jobs import CreativeJobCreate, JobAccepted, JobRead
+from app.schemas.jobs import CreativeJobCreate, GenerationModelList, JobAccepted, JobRead
 from app.services import jobs
 
 router = APIRouter(tags=["jobs"])
@@ -35,6 +36,11 @@ router = APIRouter(tags=["jobs"])
             "(details.validation_run_id and status), or Idempotency-Key reused.",
         },
         412: {"model": ErrorBody, "description": "Not the current creative version."},
+        422: {
+            "model": ErrorBody,
+            "description": "Invalid fields, or GENERATION_REQUEST_INVALID: details.reason is "
+            "MODEL_NOT_ENABLED, IMAGE_TEXT_REQUIRED or BRIEF_TOO_LONG (with max_brief_chars).",
+        },
         429: {
             "model": ErrorBody,
             "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits (retryable).",
@@ -65,6 +71,16 @@ async def create_creative_job(
 
 
 @router.get(
+    "/generation-models",
+    summary="Image models a job may choose, with the brief room each leaves (F24)",
+)
+async def list_generation_models(ctx: CreativeReader, settings: SettingsDep) -> GenerationModelList:
+    # Tenant membership is still checked (ctx); the list itself is the same for every tenant.
+    del ctx
+    return jobs.list_generation_models(settings)
+
+
+@router.get(
     "/jobs/{job_id}",
     summary="Persisted job state; polling never starts another generation (D3)",
     responses={404: {"model": ErrorBody}},
@@ -73,3 +89,36 @@ async def get_job(job_id: UUID, ctx: CreativeReader, db: DbSession, stubs: DemoS
     if stubs is not None:
         return await stubs.get_job(db, ctx, job_id)
     return await jobs.get_job(db, ctx, job_id)
+
+
+@router.post(
+    "/jobs/{job_id}/cancel",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Request cancellation of a job (NRC-6)",
+    description="Records a durable cancel request and returns the job; the worker stops it and "
+    "settles credits, so poll the job for CANCELLED. Repeating it is harmless (no "
+    "Idempotency-Key). Not available while DEMO_STUBS=true (501).",
+    responses={
+        404: {"model": ErrorBody, "description": "Job not found or not permitted."},
+        409: {
+            "model": ErrorBody,
+            "description": "JOB_NOT_CANCELLABLE: the job already finished (details.state).",
+        },
+        501: {"model": ErrorBody, "description": "Not available while DEMO_STUBS=true."},
+        503: {
+            "model": ErrorBody,
+            "description": "DEPENDENCY_UNAVAILABLE: the job is busy; retry shortly (retryable).",
+        },
+    },
+)
+async def cancel_job(
+    job_id: UUID,
+    ctx: GenerationRunner,
+    db: DbSession,
+    settings: SettingsDep,
+    stubs: DemoStubsDep,
+) -> JobRead:
+    if stubs is not None:
+        # Stub jobs live in memory; there is nothing durable to cancel.
+        raise FeatureNotAvailableError("Job cancellation is not available in demo stub mode.")
+    return await jobs.request_cancel(db, ctx, job_id, settings)

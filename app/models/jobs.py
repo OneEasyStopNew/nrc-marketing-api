@@ -24,6 +24,12 @@ from app.models.enums import ExecutionState, JobStage, enum_column
 
 # jobs.failure_message column size; writers truncate to it.
 FAILURE_MESSAGE_MAX_CHARS = 500
+# job_operator_actions column sizes; the operator script validates input against them.
+OPERATOR_MAX_CHARS = 128
+REASON_MAX_CHARS = 500
+# Outbox events that announce a change to a domain object and so belong to no job. A prefix up to
+# the first dot: "policy_bundle" alone or "policy_bundleX.y" is not one.
+JOB_ID_UNLESS_DOMAIN_EVENT = "job_id IS NOT NULL OR event_type ~ '^(policy_bundle|study|draft)\\.'"
 
 
 class ReservationState(StrEnum):
@@ -32,6 +38,13 @@ class ReservationState(StrEnum):
     HELD = "HELD"
     COMMITTED = "COMMITTED"
     RELEASED = "RELEASED"
+
+
+class OperatorAction(StrEnum):
+    # What an operator did to a job that waited for one (app.services.job_operations).
+    REPLAY = "replay"
+    SETTLE_BILLED = "settle_billed"
+    SETTLE_NOT_BILLED = "settle_not_billed"
 
 
 class SpendState(StrEnum):
@@ -69,6 +82,19 @@ class Job(Base):
             use_alter=True,
         ),
         Index("ix_jobs_tenant_id_state", "tenant_id", "state"),
+        # provider_in_flight() runs under a lock every submit waits on: never a full scan.
+        Index(
+            "ix_jobs_provider_in_flight",
+            "provider",
+            postgresql_where=text("state IN ('RUNNING', 'WAITING_PROVIDER', 'CANCEL_REQUESTED')"),
+        ),
+        # An equal validation request looks for an in-flight job to join (F74).
+        Index(
+            "ix_jobs_active_reuse_key",
+            "tenant_id",
+            "reuse_key",
+            postgresql_where=text("reuse_key IS NOT NULL AND state IN ('QUEUED', 'RUNNING')"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -91,6 +117,9 @@ class Job(Base):
     # never bills twice. Older jobs hold a random UUID in text form.
     provider_idempotency_key: Mapped[str | None] = mapped_column(String(255))
     provider_request_id: Mapped[str | None] = mapped_column(String(200))
+    # Validation jobs: the reuse key of the run they will store, so an equal request made while
+    # this one is queued or running joins it instead of paying again (F74). NULL for others.
+    reuse_key: Mapped[str | None] = mapped_column(String(64))
     # Provider's price estimate taken before the first submit, in micro-USD (integer money).
     provider_cost_estimate_usd_micros: Mapped[int | None] = mapped_column(BigInteger)
     # The provider's reported cost, when its status response states one (micro-USD).
@@ -116,6 +145,9 @@ class OutboxEvent(Base):
     __tablename__ = "outbox_events"
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id", "job_id"], ["jobs.tenant_id", "jobs.id"]),
+        # Domain change events have no job: policy bundles (NRC-4), studies and drafts (NRC-2).
+        # Every other event belongs to a job.
+        CheckConstraint(JOB_ID_UNLESS_DOMAIN_EVENT, name="job_id_unless_domain_event"),
         # The lease filters by event type first, so unhandled types are never scanned.
         Index(
             "ix_outbox_events_due",
@@ -127,7 +159,8 @@ class OutboxEvent(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID]
-    job_id: Mapped[UUID]
+    # NULL only for domain change events (CHECK job_id_unless_domain_event).
+    job_id: Mapped[UUID | None]
     event_type: Mapped[str] = mapped_column(String(64))
     # Ids only: never prompts, URLs or provider responses.
     payload: Mapped[dict[str, object]] = mapped_column(JSONB)
@@ -186,3 +219,34 @@ class ProviderSpend(Base):
     # Completed generations: the actual cost when the provider reported one, else the estimate.
     committed_usd_micros: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class JobOperatorAction(Base):
+    """Audit trail of operator replays and settlements. Insert-only: no UPDATE, no DELETE grant.
+
+    Written in the same transaction as the change it records, so a change without its row (or the
+    reverse) cannot exist. The reason is free text from the operator: never log it.
+    """
+
+    __tablename__ = "job_operator_actions"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "job_id"], ["jobs.tenant_id", "jobs.id"]),
+        Index("ix_job_operator_actions_tenant_id_job_id", "tenant_id", "job_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID]
+    job_id: Mapped[UUID]
+    action: Mapped[OperatorAction] = mapped_column(enum_column(OperatorAction))
+    # Who acted: an operator id the script was given, not a login.
+    operator: Mapped[str] = mapped_column(String(OPERATOR_MAX_CHARS))
+    reason: Mapped[str] = mapped_column(String(REASON_MAX_CHARS))
+    job_state_before: Mapped[ExecutionState] = mapped_column(enum_column(ExecutionState))
+    job_state_after: Mapped[ExecutionState] = mapped_column(enum_column(ExecutionState))
+    reservation_state_before: Mapped[ReservationState] = mapped_column(
+        enum_column(ReservationState)
+    )
+    reservation_state_after: Mapped[ReservationState] = mapped_column(enum_column(ReservationState))
+    # The job.run event a replay added; None for a settlement.
+    outbox_event_id: Mapped[UUID | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

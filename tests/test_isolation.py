@@ -15,6 +15,11 @@ TABLES_WITHOUT_RLS: Final = {
     # /me lists a user's tenants before any tenant is chosen, so rows are found by user_sub.
     # The app role may only SELECT, and queries always filter by the token's sub.
     "memberships",
+    # The upload cleanup job's records (NRC-3, migrations ea46d377f8cb and fcb0f851d9f2) mix
+    # tenants with objects nobody owns, so tenant_id is optional. marketing_app has no grant on
+    # them; only marketing_worker writes them, and operators read them as the owner.
+    "storage_cleanup_audit",
+    "storage_cleanup_intents",
 }
 # Foreign keys between tenant tables that don't carry tenant_id themselves, and why.
 FOREIGN_KEYS_WITHOUT_TENANT: Final = {

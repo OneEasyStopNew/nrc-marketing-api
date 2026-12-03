@@ -1,20 +1,28 @@
 """Object storage against the local SeaweedFS (bucket nrc-test-media)."""
 
+import base64
 import hashlib
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 import boto3
 import httpx
 import pytest
+from botocore.config import Config as BotoConfig
 
 from app.core.config import Settings, get_settings
 from app.services.storage import (
     GENERATED_IMAGE_RETENTION,
+    UPLOAD_RETENTION,
     ObjectStorage,
+    ObjectVersion,
+    PresignedUpload,
     StorageError,
     StorageNotConfiguredError,
+    new_upload_key,
 )
 from tests.conftest import BUCKET, ENDPOINT, needs_seaweedfs
 
@@ -157,3 +165,360 @@ def test_s3_client_timeouts_and_retries_come_from_settings() -> None:
     assert (config.connect_timeout, config.read_timeout) == (2.5, 12.0)
     # botocore counts the first attempt too: 4 retries are 5 attempts.
     assert config.retries == {"total_max_attempts": 5, "mode": "standard"}
+
+
+# Client uploads (NRC-3): presigned PUT and HEAD.
+UPLOAD_BYTES = b"\x89PNG-declared-upload-bytes"
+UPLOAD_ERROR_MESSAGE = "Object storage request failed"
+
+
+async def _presign_upload(
+    storage: ObjectStorage,
+    content: bytes = UPLOAD_BYTES,
+    *,
+    content_type: str = "image/png",
+    expires_in: int = 600,
+) -> PresignedUpload:
+    return await storage.presigned_put(
+        new_upload_key(content_type),
+        content_type=content_type,
+        size_bytes=len(content),
+        checksum_sha256=hashlib.sha256(content).hexdigest(),
+        expires_in=expires_in,
+    )
+
+
+async def _put(upload: PresignedUpload, content: bytes) -> httpx.Response:
+    # Exactly the returned headers; httpx adds the real Content-Length and Host itself.
+    async with httpx.AsyncClient() as client:
+        return await client.request(
+            upload.method, upload.url, content=content, headers=dict(upload.headers)
+        )
+
+
+def test_new_upload_key_layout_and_extension() -> None:
+    now = datetime.now(UTC)
+    png = new_upload_key("image/png")
+    jpeg = new_upload_key("image/jpeg")
+
+    assert re.fullmatch(rf"uploads/{now:%Y}/{now:%m}/[0-9a-f-]{{36}}\.png", png)
+    assert re.fullmatch(rf"uploads/{now:%Y}/{now:%m}/[0-9a-f-]{{36}}\.jpg", jpeg)
+    assert new_upload_key("image/png") != png
+
+
+def test_new_upload_key_rejects_an_unmapped_type() -> None:
+    with pytest.raises(ValueError, match="No upload extension for content type"):
+        new_upload_key("image/gif")
+
+
+async def test_presigned_put_signs_type_length_checksum_and_tags(storage: ObjectStorage) -> None:
+    upload = await _presign_upload(storage)
+
+    query = parse_qs(urlsplit(upload.url).query)
+    assert set(query["X-Amz-SignedHeaders"][0].split(";")) == {
+        "content-length",
+        "content-type",
+        "host",
+        "x-amz-checksum-sha256",
+        "x-amz-tagging",
+    }
+    checksum = base64.b64encode(hashlib.sha256(UPLOAD_BYTES).digest()).decode("ascii")
+    assert upload.method == "PUT"
+    assert dict(upload.headers) == {
+        "Content-Type": "image/png",
+        "x-amz-checksum-sha256": checksum,
+        "x-amz-tagging": f"doc-type=upload&retention={UPLOAD_RETENTION}",
+    }
+
+
+async def test_presigned_put_ttl_is_clamped_to_the_upload_setting(storage: ObjectStorage) -> None:
+    before = datetime.now(UTC)
+    upload = await _presign_upload(storage, expires_in=86_400)
+
+    setting = get_settings().upload_url_ttl_seconds
+    assert int(parse_qs(urlsplit(upload.url).query)["X-Amz-Expires"][0]) == setting
+    assert before + timedelta(seconds=setting) <= upload.expires_at
+    assert upload.expires_at <= datetime.now(UTC) + timedelta(seconds=setting)
+
+
+async def test_presigned_put_error_never_carries_the_url(settings: Settings) -> None:
+    # A bucket name boto3 refuses to build a URL for.
+    broken = ObjectStorage(settings.model_copy(update={"aws_s3_bucket": "Not A Bucket!"}))
+
+    with pytest.raises(StorageError, match=UPLOAD_ERROR_MESSAGE) as raised:
+        await _presign_upload(broken)
+
+    assert raised.value.__cause__ is None
+    assert raised.value.__suppress_context__
+    for fragment in ("Not A Bucket", "127.0.0.1", "uploads/", "X-Amz"):
+        assert fragment not in str(raised.value)
+
+
+@needs_seaweedfs
+async def test_presigned_put_upload_then_head_and_read(
+    storage: ObjectStorage, settings: Settings
+) -> None:
+    upload = await _presign_upload(storage)
+
+    response = await _put(upload, UPLOAD_BYTES)
+    assert response.status_code == 200
+
+    head = await storage.head(upload.key)
+    assert head is not None
+    assert head.size_bytes == len(UPLOAD_BYTES)
+    assert head.checksum_sha256 == hashlib.sha256(UPLOAD_BYTES).hexdigest()
+    assert head.content_type == "image/png"
+    # SeaweedFS versions the test bucket, as the generated-image round trip also relies on.
+    assert head.version_id
+    assert await storage.read(upload.key, version_id=head.version_id) == UPLOAD_BYTES
+    assert await storage.head(upload.key, version_id=head.version_id) == head
+
+    client = boto3.Session().client("s3", region_name=settings.aws_region, endpoint_url=ENDPOINT)
+    tags = client.get_object_tagging(Bucket=BUCKET, Key=upload.key)["TagSet"]
+    assert {tag["Key"]: tag["Value"] for tag in tags} == {
+        "doc-type": "upload",
+        "retention": UPLOAD_RETENTION,
+    }
+
+
+@needs_seaweedfs
+async def test_presigned_put_refuses_wrong_bytes_of_the_same_length(
+    storage: ObjectStorage,
+) -> None:
+    upload = await _presign_upload(storage)
+
+    response = await _put(upload, b"X" * len(UPLOAD_BYTES))
+
+    # SeaweedFS verifies the signed x-amz-checksum-sha256 and answers 400 BadDigest.
+    assert response.status_code == 400
+    assert "BadDigest" in response.text
+    assert await storage.head(upload.key) is None
+
+
+@needs_seaweedfs
+async def test_presigned_put_refuses_a_different_length(storage: ObjectStorage) -> None:
+    upload = await _presign_upload(storage)
+
+    response = await _put(upload, UPLOAD_BYTES + b"extra")
+
+    # Content-Length is signed, so a different length fails the signature check.
+    assert response.status_code == 403
+    assert "SignatureDoesNotMatch" in response.text
+    assert await storage.head(upload.key) is None
+
+
+@needs_seaweedfs
+async def test_head_of_a_missing_key_or_version_is_none(storage: ObjectStorage) -> None:
+    upload = await _presign_upload(storage)
+    assert (await _put(upload, UPLOAD_BYTES)).status_code == 200
+
+    assert await storage.head(new_upload_key("image/png")) is None
+    assert await storage.head(upload.key, version_id="0" * 32) is None
+
+
+async def test_head_unreachable_endpoint_raises_safe_storage_error(settings: Settings) -> None:
+    broken = ObjectStorage(
+        settings.model_copy(update={"aws_endpoint_url_s3": "http://127.0.0.1:1"})
+    )
+    with pytest.raises(StorageError, match=UPLOAD_ERROR_MESSAGE) as raised:
+        await broken.head("uploads/2026/11/x.png")
+    assert raised.value.__cause__ is None
+    assert "127.0.0.1" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("reported", "expected"),
+    [
+        pytest.param(
+            base64.b64encode(hashlib.sha256(b"x").digest()).decode(),
+            hashlib.sha256(b"x").hexdigest(),
+            id="full-object",
+        ),
+        # A multipart object's checksum covers its parts, not the file (code review, NRC-3).
+        pytest.param(
+            base64.b64encode(hashlib.sha256(b"x").digest()).decode() + "-3",
+            None,
+            id="multipart-composite",
+        ),
+        pytest.param("not base64!", None, id="malformed"),
+        pytest.param(base64.b64encode(b"short").decode(), None, id="wrong-length"),
+        pytest.param(None, None, id="absent"),
+    ],
+)
+async def test_head_reports_only_a_full_object_sha256(
+    storage: ObjectStorage,
+    monkeypatch: pytest.MonkeyPatch,
+    reported: str | None,
+    expected: str | None,
+) -> None:
+    response: dict[str, object] = {
+        "ContentLength": 1,
+        "VersionId": "v1",
+        "ContentType": "image/png",
+    }
+    if reported is not None:
+        response["ChecksumSHA256"] = reported
+    monkeypatch.setattr(storage._client, "head_object", lambda **_: response)
+
+    head = await storage.head("uploads/2026/11/x.png")
+
+    assert head is not None
+    assert head.checksum_sha256 == expected
+
+
+# ---- Object versions, for the upload cleanup job
+
+
+def _raw_client() -> Any:
+    # A plain client to set up versions the way the bucket would have them.
+    return boto3.client(
+        "s3",
+        endpoint_url=ENDPOINT,
+        region_name="us-east-1",
+        config=BotoConfig(s3={"addressing_style": "path"}),
+    )
+
+
+def _versions_under(prefix: str) -> list[tuple[str, str, bool]]:
+    listed = _raw_client().list_object_versions(Bucket=BUCKET, Prefix=prefix)
+    return sorted(
+        [(v["Key"], v["VersionId"], False) for v in listed.get("Versions", [])]
+        + [(m["Key"], m["VersionId"], True) for m in listed.get("DeleteMarkers", [])]
+    )
+
+
+def _version(key: str) -> ObjectVersion:
+    return ObjectVersion(
+        key=key,
+        version_id="v1",
+        is_delete_marker=False,
+        last_modified=datetime.now(UTC),
+        size_bytes=1,
+    )
+
+
+@needs_seaweedfs
+async def test_the_test_bucket_is_versioned(storage: ObjectStorage) -> None:
+    assert await storage.versioning_enabled()
+
+
+@needs_seaweedfs
+async def test_list_versions_returns_every_version_and_delete_marker_page_by_page(
+    storage: ObjectStorage,
+) -> None:
+    prefix = f"uploads/cleanup-test/{uuid4()}/"
+    raw = _raw_client()
+    raw.put_object(Bucket=BUCKET, Key=f"{prefix}a.png", Body=b"one")
+    raw.put_object(Bucket=BUCKET, Key=f"{prefix}a.png", Body=b"two!!")
+    raw.delete_object(Bucket=BUCKET, Key=f"{prefix}a.png")
+    raw.put_object(Bucket=BUCKET, Key=f"{prefix}b.png", Body=b"three")
+
+    seen: list[ObjectVersion] = []
+    key_marker: str | None = None
+    version_marker: str | None = None
+    pages = 0
+    while True:
+        page = await storage.list_versions(
+            prefix, key_marker=key_marker, version_marker=version_marker, max_keys=1
+        )
+        pages += 1
+        seen.extend(page.versions)
+        if page.next_key_marker is None:
+            break
+        key_marker, version_marker = page.next_key_marker, page.next_version_marker
+
+    assert pages >= 4
+    assert sorted((v.key, v.version_id, v.is_delete_marker) for v in seen) == _versions_under(
+        prefix
+    )
+    assert sum(v.is_delete_marker for v in seen) == 1
+    assert {v.size_bytes for v in seen if not v.is_delete_marker} == {3, 5}
+    assert all(v.last_modified.tzinfo is not None for v in seen)
+
+
+@needs_seaweedfs
+async def test_delete_versions_removes_versions_and_markers_by_id(
+    storage: ObjectStorage,
+) -> None:
+    prefix = f"uploads/cleanup-test/{uuid4()}/"
+    raw = _raw_client()
+    raw.put_object(Bucket=BUCKET, Key=f"{prefix}a.png", Body=b"one")
+    raw.put_object(Bucket=BUCKET, Key=f"{prefix}a.png", Body=b"two")
+    raw.delete_object(Bucket=BUCKET, Key=f"{prefix}a.png")
+    kept = f"uploads/cleanup-test/{uuid4()}/kept.png"
+    raw.put_object(Bucket=BUCKET, Key=kept, Body=b"kept")
+    versions = (await storage.list_versions(prefix)).versions
+
+    result = await storage.delete_versions(versions)
+
+    assert sorted((v.key, v.version_id) for v in result.deleted) == sorted(
+        (v.key, v.version_id) for v in versions
+    )
+    assert result.failed == ()
+    assert _versions_under(prefix) == []
+    assert len(_versions_under(kept)) == 1
+    # Deleting a version that is already gone is not an error.
+    again = await storage.delete_versions(versions[:1])
+    assert (len(again.deleted), again.failed) == (1, ())
+
+
+@pytest.mark.parametrize(
+    "prefix", ["", "policies/", "evidence/2026/", "uploadsX/", "/uploads/", "generated-image/"]
+)
+async def test_versions_outside_the_cleanup_folders_are_never_listed(
+    storage: ObjectStorage, prefix: str
+) -> None:
+    with pytest.raises(ValueError, match="outside the cleanup folders"):
+        await storage.list_versions(prefix)
+
+
+async def test_versions_outside_the_cleanup_folders_are_never_deleted(
+    storage: ObjectStorage,
+) -> None:
+    with pytest.raises(ValueError, match="outside the cleanup folders"):
+        await storage.delete_versions([_version("policies/2026/12/source.pdf")])
+
+
+async def test_delete_versions_takes_at_most_one_thousand(storage: ObjectStorage) -> None:
+    many = [_version(f"uploads/2026/12/{n}.png") for n in range(1001)]
+
+    with pytest.raises(ValueError, match="at most 1000"):
+        await storage.delete_versions(many)
+    assert (await storage.delete_versions([])).deleted == ()
+
+
+async def test_version_calls_raise_a_safe_storage_error_when_unreachable(
+    settings: Settings,
+) -> None:
+    broken = ObjectStorage(
+        settings.model_copy(update={"aws_endpoint_url_s3": "http://127.0.0.1:1"})
+    )
+
+    for call in (
+        broken.versioning_enabled(),
+        broken.list_versions("uploads/"),
+        broken.delete_versions([_version("uploads/2026/12/x.png")]),
+    ):
+        with pytest.raises(StorageError, match="Object storage request failed") as raised:
+            await call
+        assert BUCKET not in str(raised.value)
+        assert raised.value.__cause__ is None
+
+
+def test_a_bucket_override_wins_and_works_without_the_media_bucket(settings: Settings) -> None:
+    assert ObjectStorage(settings).bucket == BUCKET
+    assert ObjectStorage(settings, bucket="nrc-test-policy").bucket == "nrc-test-policy"
+    no_media = settings.model_copy(update={"aws_s3_bucket": None})
+    assert ObjectStorage(no_media, bucket="nrc-test-policy").bucket == "nrc-test-policy"
+
+
+@pytest.mark.parametrize(
+    ("content_type", "extension"),
+    [("application/pdf", "pdf"), ("text/plain", "txt"), ("text/markdown", "md")],
+)
+def test_new_upload_key_carries_the_policy_source_extension(
+    content_type: str, extension: str
+) -> None:
+    assert re.fullmatch(
+        rf"uploads/\d{{4}}/\d{{2}}/[0-9a-f-]{{36}}\.{extension}", new_upload_key(content_type)
+    )

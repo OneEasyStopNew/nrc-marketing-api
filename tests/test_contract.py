@@ -12,12 +12,28 @@ from pydantic import BaseModel
 from app.api.errors import status_for
 from app.core.errors import AppError
 from app.models.enums import JobStage
-from app.schemas.assets import AssetRead
+from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import CreativeRead, CreativeVersionPage
-from app.schemas.jobs import JobAccepted, JobRead
+from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
 from app.schemas.policies import GenerationEligibility, PolicyBundleRead
+from app.schemas.policy_admin import (
+    PolicyAuditPage,
+    PolicyBundleChecks,
+    PolicyBundleDetail,
+    PolicyClauseList,
+    PolicyRuleList,
+    PolicySourceRead,
+)
+from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
 from app.schemas.tenancy import ContextRead, MeRead
+from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
+from app.schemas.validations import (
+    TextSetAccepted,
+    TextSetRead,
+    ValidationAccepted,
+    ValidationRunRead,
+)
 from scripts.export_openapi import CONTRACT_PATH, render
 
 EXAMPLE_FILES = sorted(
@@ -26,16 +42,35 @@ EXAMPLE_FILES = sorted(
 SCHEMAS: dict[str, type[BaseModel]] = {
     model.__name__: model
     for model in (
+        ArchiveState,
         AssetRead,
         ContextRead,
         CreativeRead,
         CreativeVersionPage,
         ErrorBody,
         GenerationEligibility,
+        GenerationModelList,
         JobAccepted,
         JobRead,
+        MediaPage,
         MeRead,
+        PolicyAuditPage,
+        PolicyBundleChecks,
+        PolicyBundleDetail,
         PolicyBundleRead,
+        PolicyClauseList,
+        PolicyBundleRulesRead,
+        PolicyRuleList,
+        PolicySourceRead,
+        PolicyUploadRead,
+        TextSetAccepted,
+        TextSetRead,
+        UploadLimits,
+        UploadPage,
+        UploadRead,
+        ValidationAccepted,
+        ValidationContextRead,
+        ValidationRunRead,
     )
 }
 # NRC-25: the fixtures must show the frontend each of these responses.
@@ -111,10 +146,17 @@ def test_example_matches_schema(file: str, name: str) -> None:
     model = SCHEMAS[example["schema"]].model_validate(example["body"])
 
     assert model.model_dump(mode="json") == example["body"]
+    runs = model.fields if isinstance(model, TextSetRead) else [model]
+    for run in runs:
+        if isinstance(run, ValidationAccepted | ValidationRunRead):
+            # The API uses the job's id as the run's id (test_validation_jobs._queued checks it).
+            assert run.job_id == run.validation_run_id
 
 
 def test_examples_cover_every_required_status() -> None:
-    statuses = {_example(file, name)["status"] for file, name in _examples()}
+    # Some examples (NRC-7's validation runs and text sets) show a body without its status.
+    examples = [_example(file, name) for file, name in _examples()]
+    statuses = {example["status"] for example in examples if "status" in example}
 
     assert REQUIRED_STATUSES - statuses == set()
     assert any(200 <= status < 300 for status in statuses)

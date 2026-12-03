@@ -4,6 +4,8 @@ import re
 import subprocess
 import sys
 
+import pytest
+
 from tests.conftest import ROOT
 
 # Blocks every dev-only package, then imports each entry point in a fresh interpreter.
@@ -24,8 +26,13 @@ class BlockDevOnly(MetaPathFinder):
 sys.meta_path.insert(0, BlockDevOnly())
 import app.main
 import app.workers.connector
+import app.workers.policy
 import app.services.providers.higgsfield
+import app.services.providers.bedrock_embeddings
+import app.services.policy_index
 import app.services.storage
+import scripts.build_policy_index
+import scripts.eval_retrieval
 import scripts.list_unknown_jobs
 import scripts.higgsfield_smoke
 """
@@ -50,9 +57,24 @@ def test_no_test_module_imports_another() -> None:
     assert offenders == []
 
 
-def test_api_process_does_not_load_the_provider_adapter() -> None:
-    # Provider calls run only in the worker; the API never needs the adapter, boto3 or its client.
-    script = "import sys, app.main; print('app.services.providers.higgsfield' in sys.modules)"
+@pytest.mark.parametrize(
+    "module",
+    ["app.services.providers.higgsfield", "app.services.providers.bedrock_embeddings"],
+)
+def test_api_process_does_not_load_the_provider_adapter(module: str) -> None:
+    # Provider calls run only in the worker; the API never needs an adapter or its client.
+    script = f"import sys, app.main; print({module!r} in sys.modules)"
+    result = subprocess.run(  # noqa: S603  fixed interpreter and script, no user input
+        [sys.executable, "-c", script], cwd=ROOT, capture_output=True, text=True, check=False
+    )
+
+    assert (result.returncode, result.stdout.strip()) == (0, "False"), result.stderr
+
+
+@pytest.mark.parametrize("module", ["pypdf", "app.services.policy_extraction"])
+def test_api_process_does_not_load_the_pdf_parser(module: str) -> None:
+    # Untrusted files are parsed only in the policy worker (NRC-4), never in an API pod.
+    script = f"import sys, app.main; print({module!r} in sys.modules)"
     result = subprocess.run(  # noqa: S603  fixed interpreter and script, no user input
         [sys.executable, "-c", script], cwd=ROOT, capture_output=True, text=True, check=False
     )

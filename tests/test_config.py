@@ -40,3 +40,208 @@ def test_asset_url_ttl_is_at_most_fifteen_minutes() -> None:
 def test_operator_limits_have_an_upper_bound(field: str, too_high: object) -> None:
     with pytest.raises(ValidationError, match=field):
         _settings(**{field: too_high})
+
+
+def test_cancel_lock_timeout_never_rounds_to_postgres_no_timeout() -> None:
+    # The value becomes SET LOCAL lock_timeout in whole milliseconds, and 0 ms there means wait
+    # forever: anything that rounds to 0 is refused.
+    assert _settings(job_cancel_lock_timeout_seconds=0.001).job_cancel_lock_timeout_seconds == 0.001
+    assert _settings(job_cancel_lock_timeout_seconds=30).job_cancel_lock_timeout_seconds == 30
+
+    for bad in (0, 0.0004, 0.0009, 30.001):
+        with pytest.raises(ValidationError, match="job_cancel_lock_timeout_seconds"):
+            _settings(job_cancel_lock_timeout_seconds=bad)
+
+
+def test_client_upload_defaults() -> None:
+    settings = _settings()
+
+    assert settings.upload_url_ttl_seconds == 600
+    assert settings.upload_image_max_bytes == 20 * 1024 * 1024
+    assert settings.upload_image_types == ("image/png", "image/jpeg")
+    assert settings.malware_scan_mode == "live"
+    assert settings.media_inspection_max_attempts == 3
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("upload_url_ttl_seconds", 59),
+        ("upload_url_ttl_seconds", 901),
+        ("upload_image_max_bytes", 52_428_801),
+        ("media_inspection_max_attempts", 0),
+        ("media_inspection_max_attempts", 11),
+    ],
+)
+def test_client_upload_limits_are_bounded(field: str, bad_value: int) -> None:
+    with pytest.raises(ValidationError, match=field):
+        _settings(**{field: bad_value})
+
+
+def test_upload_image_types_are_normalised() -> None:
+    settings = _settings(upload_image_types="image/png, IMAGE/JPEG")
+
+    assert settings.upload_image_types == ("image/png", "image/jpeg")
+
+
+def test_upload_image_types_reject_a_type_without_a_decoder() -> None:
+    with pytest.raises(ValidationError, match=r"unsupported type\(s\): image/webp"):
+        _settings(upload_image_types="image/png,image/webp")
+
+
+@pytest.mark.parametrize("empty", ["", " , ", ()])
+def test_upload_image_types_cannot_be_empty(empty: object) -> None:
+    with pytest.raises(ValidationError, match="at least one MIME type"):
+        _settings(upload_image_types=empty)
+
+
+@pytest.mark.parametrize("app_env", ["local", "demo"])
+def test_malware_scan_simulator_is_allowed_in_development(app_env: str) -> None:
+    settings = _settings(app_env=app_env, malware_scan_mode="simulator")
+
+    assert settings.malware_scan_mode == "simulator"
+
+
+@pytest.mark.parametrize("app_env", ["staging", "production"])
+def test_malware_scan_simulator_is_refused_outside_development(app_env: str) -> None:
+    with pytest.raises(ValidationError, match="MALWARE_SCAN_MODE=simulator"):
+        _settings(app_env=app_env, malware_scan_mode="simulator")
+
+
+def test_upload_cleanup_defaults_follow_the_agreed_retention() -> None:
+    # Development and staging defaults agreed with the product owner on 25 Nov 2026; not an
+    # approved production records policy.
+    settings = _settings()
+
+    assert settings.upload_cleanup_mode == "dry_run"
+    assert settings.upload_pending_retention_seconds == 86_400
+    assert settings.upload_malware_retention_seconds == 0
+    assert settings.upload_rejected_retention_seconds == 604_800
+    assert settings.stray_object_min_age_seconds == 604_800
+    assert settings.upload_cleanup_batch_size == 100
+    assert settings.upload_cleanup_max_pages == 10
+    assert settings.upload_cleanup_max_attempts == 5
+
+
+def test_policy_source_defaults() -> None:
+    settings = _settings()
+
+    assert settings.policy_source_bucket is None
+    assert settings.policy_source_max_bytes == 50 * 1024 * 1024
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_a_blank_policy_source_bucket_means_unset(blank: str) -> None:
+    assert _settings(policy_source_bucket=blank).policy_source_bucket is None
+
+
+def test_policy_source_bucket_is_read_as_given() -> None:
+    assert _settings(policy_source_bucket="nrc-dev-policy").policy_source_bucket == "nrc-dev-policy"
+
+
+@pytest.mark.parametrize("bad_value", [1023, 104_857_601])
+def test_policy_source_max_bytes_is_bounded(bad_value: int) -> None:
+    with pytest.raises(ValidationError, match="policy_source_max_bytes"):
+        _settings(policy_source_max_bytes=bad_value)
+
+
+def test_image_types_do_not_accept_policy_types() -> None:
+    with pytest.raises(ValidationError, match=r"unsupported type\(s\): application/pdf"):
+        _settings(upload_image_types="application/pdf")
+
+
+def test_policy_extraction_defaults() -> None:
+    settings = _settings()
+
+    assert settings.policy_source_max_pages == 500
+    assert settings.policy_extraction_max_clauses == 5000
+    assert settings.policy_extraction_timeout_seconds == 30
+    assert settings.policy_worker_max_attempts == 3
+    assert settings.policy_max_open_bundles_per_tenant == 10
+    assert settings.policy_max_items_per_bundle == 2000
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("upload_pending_retention_seconds", 3_599),
+        ("upload_pending_retention_seconds", 2_592_001),
+        ("upload_malware_retention_seconds", -1),
+        ("upload_malware_retention_seconds", 604_801),
+        ("upload_rejected_retention_seconds", 3_599),
+        ("upload_rejected_retention_seconds", 7_776_001),
+        # A stray younger than a day may still get its row: an upload URL lives 15 minutes at
+        # most, and a generation job finishes long before.
+        ("stray_object_min_age_seconds", 86_399),
+        ("stray_object_min_age_seconds", 7_776_001),
+        # DeleteObjects takes at most 1,000 keys per call.
+        ("upload_cleanup_batch_size", 0),
+        ("upload_cleanup_batch_size", 1_001),
+        ("upload_cleanup_max_pages", 0),
+        ("upload_cleanup_max_pages", 101),
+        ("upload_cleanup_max_attempts", 0),
+        ("upload_cleanup_max_attempts", 21),
+    ],
+)
+def test_upload_cleanup_settings_are_bounded(field: str, bad_value: int) -> None:
+    with pytest.raises(ValidationError, match=field):
+        _settings(**{field: bad_value})
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("policy_source_max_pages", 0),
+        ("policy_source_max_pages", 5001),
+        ("policy_extraction_max_clauses", 0),
+        ("policy_extraction_max_clauses", 100_001),
+        ("policy_extraction_timeout_seconds", 0.5),
+        ("policy_extraction_timeout_seconds", 301),
+        ("policy_worker_max_attempts", 0),
+        ("policy_worker_max_attempts", 11),
+        ("policy_max_open_bundles_per_tenant", 0),
+        ("policy_max_open_bundles_per_tenant", 101),
+        ("policy_max_items_per_bundle", 9),
+        ("policy_max_items_per_bundle", 20_001),
+    ],
+)
+def test_policy_extraction_settings_are_bounded(field: str, bad_value: float) -> None:
+    with pytest.raises(ValidationError, match=field):
+        _settings(**{field: bad_value})
+
+
+@pytest.mark.parametrize(
+    ("field", "edge"),
+    [
+        ("upload_pending_retention_seconds", 3_600),
+        ("upload_malware_retention_seconds", 0),
+        ("stray_object_min_age_seconds", 86_400),
+        ("upload_cleanup_batch_size", 1_000),
+    ],
+)
+def test_upload_cleanup_settings_accept_their_limits(field: str, edge: int) -> None:
+    assert getattr(_settings(**{field: edge}), field) == edge
+
+
+@pytest.mark.parametrize("app_env", ["local", "demo", "staging"])
+def test_upload_cleanup_may_delete_outside_production(app_env: str) -> None:
+    assert _settings(app_env=app_env, upload_cleanup_mode="delete").upload_cleanup_mode == "delete"
+
+
+def test_upload_cleanup_delete_mode_is_refused_in_production() -> None:
+    # Production stays in dry-run until NRC confirms the retention policy.
+    with pytest.raises(ValidationError, match="UPLOAD_CLEANUP_MODE=delete"):
+        _settings(app_env="production", upload_cleanup_mode="delete")
+
+
+def test_policy_context_timeout_must_be_below_the_db_timeout() -> None:
+    # Otherwise asyncpg's own timeout fires first and fails the request instead of NEEDS_REVIEW.
+    assert _settings(policy_context_timeout_seconds=9, db_timeout_seconds=10)
+    with pytest.raises(ValidationError, match="must be below DB_TIMEOUT_SECONDS"):
+        _settings(policy_context_timeout_seconds=10, db_timeout_seconds=10)
+
+
+def test_policy_context_timeout_is_at_least_a_millisecond() -> None:
+    # statement_timeout is whole milliseconds, and 0 would mean no limit at all.
+    with pytest.raises(ValidationError, match="policy_context_timeout_seconds"):
+        _settings(policy_context_timeout_seconds=0.0004)

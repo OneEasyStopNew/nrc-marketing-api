@@ -15,38 +15,28 @@ repeated step is harmless (guarded transitions, the stored provider idempotency 
 
 import asyncio
 import logging
-import os
-import secrets
-import signal
-import socket
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import ROUND_CEILING, Decimal
 from types import MappingProxyType
 from typing import Final, Protocol, runtime_checkable
 from uuid import UUID
 
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretStr
 from sqlalchemy import ARRAY, Row, Text, Update, bindparam, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm.attributes import set_committed_value
 
-from app.core.config import (
-    LEASE_MAX_SECONDS,
-    LEASE_MIN_SECONDS,
-    Settings,
-    WorkerDatabaseSettings,
-    get_settings,
-)
+from app.core.config import Settings, get_settings
+from app.core.errors import ValidationJobError
 from app.core.logging import configure_logging
 from app.db.session import bind_tenant, create_engine, create_sessionmaker
 from app.models import Job, OutboxEvent
 from app.models.enums import ExecutionState, JobStage
 from app.models.jobs import FAILURE_MESSAGE_MAX_CHARS, ReservationState
 from app.schemas.jobs import JobKind
-from app.services import generation_checks, spend
+from app.services import generation_checks, spend, text_suggestions, validation_jobs
 from app.services.assets import StoredImageSink, emit_asset_generated
 from app.services.jobs import (
     NON_TERMINAL_STATES,
@@ -59,12 +49,14 @@ from app.services.jobs import (
     transition,
 )
 from app.services.media import configure_pillow
+from app.services.policy_context import AuroraPolicyContextProvider, PolicyContextProvider
 from app.services.providers.base import (
     HIGGSFIELD_NAME,
     TERMINAL_PROVIDER_STATUSES,
     FetchedImage,
     ImageProvider,
     ImageRequest,
+    ProviderConfigError,
     ProviderError,
     ProviderJobStatus,
     ProviderOutcomeUnknownError,
@@ -73,14 +65,38 @@ from app.services.providers.base import (
     StatusResult,
     SubmitResult,
 )
+from app.services.providers.embeddings import embedding_provider_from_settings
 from app.services.providers.higgsfield import (
     ProviderSecretError,
-    create_provider,
+    create_providers,
     missing_live_settings,
     with_higgsfield_key,
 )
+from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.providers.simulator import SIMULATOR_NAME, SimulatedImageProvider
+from app.services.providers.text_judge import (
+    TextJudge,
+    judge_call_budget_seconds,
+    missing_live_judge_settings,
+    text_judge_from_settings,
+)
+from app.services.spend import usd_micros as _usd_micros
 from app.services.storage import ObjectStorage
+from app.services.validations import (
+    TEXT_SUGGESTION_JOB_KIND,
+    VALIDATION_JOB_KINDS,
+    VALIDATION_RUN_EVENT,
+)
+from app.workers.cancellation import finish_cancel, give_up_cancel
+from app.workers.common import (
+    DEFAULT_OWNER,
+    WorkerConfigError,
+    backoff_seconds,
+    lease_seconds,
+    stop_on_signals,
+    worker_database_url,
+)
+from app.workers.limits import guard_providers, submit_slot_free
 
 logger = logging.getLogger(__name__)
 
@@ -114,21 +130,6 @@ _LEASE = text(
     "SELECT event_id, tenant_id, job_id, event_type"
     " FROM lease_outbox_events(:owner, 1, :lease, :event_types)"
 ).bindparams(bindparam("event_types", type_=ARRAY(Text)))
-_jitter = secrets.SystemRandom()
-
-
-def process_owner() -> str:
-    # Hostname and PID can repeat across containers (both PID 1), so add a random suffix.
-    return f"{socket.gethostname()}:{os.getpid()}:{secrets.token_hex(4)}"
-
-
-# Computed once, so every lease this process takes carries the same owner.
-DEFAULT_OWNER: Final = process_owner()
-
-
-class WorkerConfigError(Exception):
-    # The worker cannot start with this configuration. Messages name settings, never values.
-    pass
 
 
 @runtime_checkable
@@ -241,13 +242,6 @@ class JobHandler(Protocol):
     async def handle(self, db: AsyncSession, job: Job, step: Step) -> float | None: ...
 
 
-def backoff_seconds(attempt: int, settings: Settings) -> float:
-    # Exponential from WORKER_BACKOFF_BASE_SECONDS up to WORKER_BACKOFF_MAX_SECONDS, with jitter
-    # between 50% and 100% so many jobs don't retry in lockstep.
-    delay = settings.worker_backoff_base_seconds * 2.0 ** max(attempt - 1, 0)
-    return min(settings.worker_backoff_max_seconds, delay) * _jitter.uniform(0.5, 1.0)
-
-
 class ImageGenerationHandler:
     async def handle(self, db: AsyncSession, job: Job, step: Step) -> float | None:
         if job.state in TERMINAL_STATES:
@@ -261,7 +255,7 @@ class ImageGenerationHandler:
         if job.deadline_at <= step.now and not accepted:
             await _give_up(db, job, DEADLINE_EXCEEDED, "The job did not finish in time.")
             return None
-        provider = step.providers.get(job.provider or "")
+        provider = _provider_for_job(step.providers, job)
         if provider is None:
             # Live mode never falls back to the simulator, and the simulator never runs live jobs.
             await _give_up(db, job, PROVIDER_NOT_CONFIGURED, "No provider for this job.")
@@ -319,6 +313,18 @@ class ImageGenerationHandler:
             values["provider_cost_estimate_usd_micros"] = micros
             set_committed_value(job, "provider_cost_estimate_usd_micros", micros)
         await step.heartbeat(db)
+        if not await submit_slot_free(db, str(job.provider), step.settings):
+            # The provider is at its concurrency cap: wait without counting a failure. A fresh
+            # estimate is kept (guarded, same state), so the job is never priced twice.
+            if values:
+                await transition(
+                    db,
+                    job.id,
+                    allowed_from={ExecutionState.QUEUED, ExecutionState.RUNNING},
+                    to=job.state,
+                    **values,
+                )
+            return backoff_seconds(step.event_attempts, step.settings)
         moved = await transition(
             db,
             job.id,
@@ -378,6 +384,23 @@ class ImageGenerationHandler:
             _log_review_stop(job, JOB_CONTENT_MISSING)
             return None
         await step.heartbeat(db)
+        if job.state is ExecutionState.UNKNOWN:
+            # If the provider never got the original, the resend starts a new billed generation,
+            # so it takes a provider slot like a first submit: it waits as UNKNOWN past the cap,
+            # else it is counted in flight (submitting) from before the call, committed.
+            # A RUNNING/submitting job already holds its slot.
+            if not await submit_slot_free(db, str(job.provider), step.settings):
+                return backoff_seconds(step.event_attempts, step.settings)
+            if not await transition(
+                db,
+                job.id,
+                allowed_from={ExecutionState.UNKNOWN},
+                to=ExecutionState.RUNNING,
+                stage=JobStage.SUBMITTING,
+            ):
+                return None
+            await db.commit()
+            await step.heartbeat(db)
         try:
             submitted = await provider.submit(request)
         except ProviderError as error:
@@ -417,6 +440,16 @@ class ImageGenerationHandler:
             failure_code=None,
         )
         if not moved:
+            # A cancel arrived during the submit: keep the request id, so the cancel polls the
+            # outcome instead of holding the credits as unknown.
+            await transition(
+                db,
+                job.id,
+                allowed_from={ExecutionState.CANCEL_REQUESTED},
+                to=ExecutionState.CANCEL_REQUESTED,
+                stage=JobStage.WAITING_PROVIDER,
+                provider_request_id=submitted.provider_request_id,
+            )
             return None
         # The sink records it on the asset; the job was loaded before the id was known.
         set_committed_value(job, "provider_request_id", submitted.provider_request_id)
@@ -565,27 +598,117 @@ class ImageGenerationHandler:
         return None
 
 
-JOB_HANDLERS: Final[Mapping[JobKind, JobHandler]] = MappingProxyType(
+class ValidationJobHandler:
+    """Runs a brief or caption validation job (app.services.validation_jobs), or the
+    suggestion job of a text set (app.services.text_suggestions).
+
+    The judge and the context provider come from the settings unless a test passes its own. The
+    worker builds them at start (prepare, in a thread: creating a boto3 client blocks), so a
+    config error stops start-up instead of the first job.
+    """
+
+    def __init__(
+        self,
+        judge: TextJudge | None = None,
+        context_provider: PolicyContextProvider | None = None,
+    ) -> None:
+        self._judge = judge
+        self._context_provider = context_provider
+        self._built: tuple[Settings, TextJudge | None, PolicyContextProvider] | None = None
+
+    async def handle(self, db: AsyncSession, job: Job, step: Step) -> float | None:
+        judge, provider = self._dependencies(step.settings)
+        try:
+            if job.kind == TEXT_SUGGESTION_JOB_KIND:
+                return await text_suggestions.run(
+                    db,
+                    job,
+                    judge=judge,
+                    settings=step.settings,
+                    now=step.now,
+                    heartbeat=step.heartbeat,
+                    retry_delay=lambda attempt: backoff_seconds(attempt, step.settings),
+                )
+            return await validation_jobs.run(
+                db,
+                job,
+                judge=judge,
+                context_provider=provider,
+                settings=step.settings,
+                now=step.now,
+                heartbeat=step.heartbeat,
+                retry_delay=lambda attempt: backoff_seconds(attempt, step.settings),
+            )
+        except ValidationJobError as error:
+            await _fail_with(db, job.id, error.code, error.message, billed=False)
+            return None
+
+    def prepare(self, settings: Settings) -> None:
+        self._dependencies(settings)
+
+    def _dependencies(self, settings: Settings) -> tuple[TextJudge | None, PolicyContextProvider]:
+        # Built here only when prepare wasn't called with these settings (tests calling run_once).
+        if self._built is None or self._built[0] is not settings:
+            judge = self._judge if self._judge is not None else text_judge_from_settings(settings)
+            # With an embedder (EMBEDDING_MODE simulator or live) statements are also searched by
+            # vector; the API never has one.
+            provider = self._context_provider or AuroraPolicyContextProvider(
+                settings, embedding_provider_from_settings(settings)
+            )
+            self._built = (settings, judge, provider)
+        return self._built[1], self._built[2]
+
+
+# Keyed by jobs.kind. Each event type has its own map, so a "job.run" event can't run a
+# validation and a "validation.run" event can't run (or pay for) a generation.
+JOB_HANDLERS: Final[Mapping[str, JobHandler]] = MappingProxyType(
     {JobKind.IMAGE_GENERATION: ImageGenerationHandler()}
+)
+VALIDATION_JOB_HANDLER: Final = ValidationJobHandler()
+VALIDATION_JOB_HANDLERS: Final[Mapping[str, JobHandler]] = MappingProxyType(
+    dict.fromkeys(VALIDATION_JOB_KINDS, VALIDATION_JOB_HANDLER)
 )
 
 
 class JobRunHandler:
-    # "job.run": runs the next step of the event's job with the handler for its kind.
+    # "job.run" or "validation.run": runs the next step of the event's job with the handler for
+    # its kind.
 
-    def __init__(self, job_handlers: Mapping[JobKind, JobHandler]) -> None:
+    def __init__(self, job_handlers: Mapping[str, JobHandler]) -> None:
         self._job_handlers = job_handlers
 
     async def handle(self, db: AsyncSession, event: LeasedEvent, step: Step) -> float | None:
         job = await db.get(Job, event.job_id)
-        handler = self._job_handlers.get(JobKind(job.kind)) if job and job.kind in JobKind else None
+        handler = None if job is None else self._job_handlers.get(job.kind)
         if job is None or handler is None:
             raise NoHandlerError
-        return await handler.handle(db, job, step)
+        if job.state is ExecutionState.CANCEL_REQUESTED:
+            # The job's own model's provider, as for any other step: never another model's.
+            return await finish_cancel(
+                db,
+                job,
+                _provider_for_job(step.providers, job),
+                settings=step.settings,
+                now=step.now,
+                event_attempts=step.event_attempts,
+                heartbeat=step.heartbeat,
+            )
+        retry = await handler.handle(db, job, step)
+        # FOR SHARE waits for a cancel that is updating the job right now, so this check either
+        # sees it or commits first (request_cancel then adds a new event after its update).
+        if retry is None and await db.scalar(
+            select(Job.state).where(Job.id == job.id).with_for_update(read=True)
+        ) is (ExecutionState.CANCEL_REQUESTED):
+            # A cancel arrived mid-step and won the step's guarded update: keep the event, so
+            # the cancel is finished instead of the job being left behind.
+            return backoff_seconds(1, step.settings)
+        return retry
 
     async def give_up(self, db: AsyncSession, event: LeasedEvent, code: str) -> None:
         job = await db.get(Job, event.job_id)
-        if job is not None:
+        if job is not None and job.state is ExecutionState.CANCEL_REQUESTED:
+            await give_up_cancel(db, job)
+        elif job is not None:
             await _give_up(db, job, code, _GIVE_UP_MESSAGES[code])
 
 
@@ -599,7 +722,10 @@ _GIVE_UP_MESSAGES: Final = MappingProxyType(
 # The one subscription registry, keyed by outbox event type. The worker leases exactly these
 # types; others (asset.generated until NRC-7 registers its handler) wait untouched.
 EVENT_HANDLERS: Final[Mapping[str, EventHandler]] = MappingProxyType(
-    {RUN_EVENT: JobRunHandler(JOB_HANDLERS)}
+    {
+        RUN_EVENT: JobRunHandler(JOB_HANDLERS),
+        VALIDATION_RUN_EVENT: JobRunHandler(VALIDATION_JOB_HANDLERS),
+    }
 )
 
 
@@ -668,11 +794,6 @@ async def run_once(
                 event.event_id,
             )
     return leased
-
-
-def lease_seconds(settings: Settings) -> int:
-    # Settings validate this range; the clamp also covers copies made without validation.
-    return min(max(settings.worker_lease_seconds, LEASE_MIN_SECONDS), LEASE_MAX_SECONDS)
 
 
 async def _process(run: _Run, event: Row[tuple[UUID, UUID, UUID, str]]) -> None:
@@ -836,11 +957,6 @@ async def _estimate_usd_micros(provider: ImageProvider, request: ImageRequest) -
         # Never submit without a price: a missing estimate is a non-retryable provider error.
         raise ProviderError("The provider returned no cost estimate.")
     return _usd_micros(usd)
-
-
-def _usd_micros(usd: Decimal) -> int:
-    # Money stays in integer units; round up so the cap is never undercut.
-    return int((usd * 1_000_000).to_integral_value(rounding=ROUND_CEILING))
 
 
 def _log_call(
@@ -1029,6 +1145,17 @@ def check_worker_settings(settings: Settings) -> None:
     # A provider call must end before the lease that covers it expires.
     if settings.http_timeout_seconds >= lease_seconds(settings):
         raise WorkerConfigError("HTTP_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS.")
+    # The handler renews the lease before each judge call, and the adapter stops waiting after
+    # the call budget (one attempt; the job owns retries), so a call ends inside its lease.
+    live_judge = settings.validation_model_mode == "live"
+    if live_judge and judge_call_budget_seconds(settings) >= lease_seconds(settings):
+        raise WorkerConfigError(
+            "VALIDATION_MODEL_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS."
+        )
+    problems = missing_live_judge_settings(settings)
+    if problems:
+        # Refused at start, never per job; live never falls back to the simulator.
+        raise WorkerConfigError(f"VALIDATION_MODEL_MODE=live refused: {'; '.join(problems)}")
 
 
 def check_live_mode(settings: Settings) -> None:
@@ -1039,6 +1166,10 @@ def check_live_mode(settings: Settings) -> None:
         problems.append("missing AWS_S3_BUCKET (generated images need storage)")
     if generation_checks.VALIDATION_GATE_IS_STUB:
         problems.append("the validation-PASS gate is still the stub (NRC-7)")
+    if settings.validation_model_mode == "simulator":
+        # A simulated judge can PASS a brief, and the gate opens on any stored PASS. shortcut: a
+        # PASS stored before switching to live still counts; fine while the simulator is local-only.
+        problems.append("VALIDATION_MODEL_MODE=simulator (a simulated PASS is not evidence)")
     if problems:
         raise WorkerConfigError(f"GENERATION_MODE=live refused: {'; '.join(problems)}")
 
@@ -1048,7 +1179,35 @@ def build_providers(settings: Settings) -> dict[str, ImageProvider]:
     if settings.generation_mode == "simulator":
         return {SIMULATOR_NAME: SimulatedImageProvider()}
     check_live_mode(settings)
-    return {HIGGSFIELD_NAME: create_provider(settings)}
+    # One provider per pinned model, each holding that model's pinned settings. Every pinned
+    # model, not only HIGGSFIELD_MODELS: that setting limits what the API accepts, and a job
+    # accepted before its model was removed must still poll, fetch and cancel. _submit and
+    # _reconcile refuse a provider whose model differs from the job's.
+    # They share one API client and one output fetcher, closed once (close_providers).
+    return {
+        provider_key(HIGGSFIELD_NAME, model): provider
+        for model, provider in create_providers(settings, PINNED_MODELS).items()
+    }
+
+
+def provider_key(name: str, model: str) -> str:
+    # Providers are registered per model, so a job runs only on the model it was accepted for.
+    return f"{name}:{model}"
+
+
+def _provider_for_job(providers: Mapping[str, ImageProvider], job: Job) -> ImageProvider | None:
+    # A provider registered under its name alone serves one model (the simulator, test fakes);
+    # _submit still fails the job MODEL_CHANGED if that model differs. Never another model.
+    name, model = job.provider or "", job.model or ""
+    return providers.get(provider_key(name, model)) or providers.get(name)
+
+
+def prepare_validation(settings: Settings) -> None:
+    # The judge client and context provider, built once at start with the settings _serve uses.
+    try:
+        VALIDATION_JOB_HANDLER.prepare(settings)
+    except ProviderConfigError as error:
+        raise WorkerConfigError(str(error)) from None
 
 
 def load_provider_secrets(settings: Settings) -> Settings:
@@ -1059,20 +1218,14 @@ def load_provider_secrets(settings: Settings) -> Settings:
         raise WorkerConfigError(str(error)) from None
 
 
-def worker_database_url() -> SecretStr:
-    # The worker connects as marketing_worker, never as the API's role.
-    try:
-        return WorkerDatabaseSettings().worker_database_url
-    except ValidationError:
-        raise WorkerConfigError("WORKER_DATABASE_URL is missing or invalid.") from None
-
-
 async def run_forever(settings: Settings) -> None:
     database_url = worker_database_url()
     settings = await asyncio.to_thread(load_provider_secrets, settings)
     providers = build_providers(settings)
+    await asyncio.to_thread(prepare_validation, settings)
     try:
-        await _serve(settings, providers, database_url)
+        # The originals are closed below; the guarded ones only add the circuit breaker.
+        await _serve(settings, guard_providers(providers, settings), database_url)
     finally:
         await close_providers(providers)
     logger.info("connector worker stopped")
@@ -1084,7 +1237,7 @@ async def _serve(
     engine = create_engine(settings, database_url)
     sessions = create_sessionmaker(engine)
     stop = asyncio.Event()
-    _stop_on_signals(stop)
+    stop_on_signals(stop)
     # Simulator mode may run without storage: completed jobs then park at the provider result.
     sink = StoredImageSink(ObjectStorage(settings), settings) if settings.aws_s3_bucket else None
     logger.info("connector worker started mode=%s", settings.generation_mode)
@@ -1106,17 +1259,6 @@ async def close_providers(providers: Mapping[str, ImageProvider]) -> None:
     for provider in providers.values():
         if isinstance(provider, _Closable):
             await provider.aclose()
-
-
-def _stop_on_signals(stop: asyncio.Event) -> None:
-    # Finish the current event, then exit.
-    loop = asyncio.get_running_loop()
-    for signum in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(signum, stop.set)
-        except NotImplementedError:
-            # Windows event loops have no add_signal_handler.
-            signal.signal(signum, lambda *_: loop.call_soon_threadsafe(stop.set))
 
 
 def main() -> None:

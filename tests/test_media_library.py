@@ -45,7 +45,7 @@ def signed_urls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str | None, 
 async def _generated(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
 ) -> UUID:
-    creative_id = await _creative(client, auth, world.a)
+    creative_id = await _creative(client, auth, world.a, sessions)
     response = await _post_job(client, auth, world, creative_id)
     assert response.status_code == 202
     sink = FakeSink()
@@ -180,7 +180,8 @@ async def test_revoked_study_access_hides_media_before_signing(
     [
         "UPDATE jobs SET state = 'FAILED'",
         "UPDATE jobs SET result_asset_id = NULL",
-        "UPDATE assets SET origin = 'uploaded'",
+        # A generated row can no longer pose as an upload (ck_assets_lineage_matches_origin);
+        # READY uploads are listed since NRC-3 and tested with the upload endpoints.
         "UPDATE assets SET mime_type = 'video/mp4'",
     ],
 )

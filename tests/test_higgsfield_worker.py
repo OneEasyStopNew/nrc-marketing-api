@@ -51,6 +51,8 @@ from tests.conftest import (
 MODEL = "higgsfield-ai/soul/v2/standard"
 ESTIMATE_USD = "0.05"
 OUTPUT_HOST = "images.higgsfield.example"
+# What the mock resolver returns for OUTPUT_HOST (a public address, example.com's).
+PUBLIC_ADDRESS = "93.184.216.34"
 OUTPUT_URL = f"https://{OUTPUT_HOST}/outputs/result.png?signature=SIGNED"
 CONFLICT_DETAIL = "Idempotency-Key was already used with different request parameters."
 # One scripted answer to a submit: given the fake and the request, return the response.
@@ -67,6 +69,8 @@ class FakeHiggsfield:
         self.submit_answers: list[Answer] = []
         self.submit_keys: list[str] = []
         self.accepted: dict[str, str] = {}
+        self.estimate_body: dict[str, Any] = {"usd": ESTIMATE_USD}
+        self.estimates = 0
         self.status_body: Callable[[str], dict[str, Any]] = lambda request_id: {
             "status": "in_progress",
             "request_id": request_id,
@@ -82,7 +86,8 @@ class FakeHiggsfield:
         assert request.headers["Authorization"] == "Key kid-test:ksecret-test"
         path = request.url.path
         if request.method == "POST" and path == f"/estimate/{MODEL}":
-            return httpx.Response(200, json={"usd": ESTIMATE_USD})
+            self.estimates += 1
+            return httpx.Response(200, json=self.estimate_body)
         if request.method == "POST" and path == f"/{MODEL}":
             self.submit_keys.append(request.headers["Idempotency-Key"])
             if self.submit_answers:
@@ -141,10 +146,14 @@ def higgsfield(
 
 @pytest.fixture
 async def job_id(
-    client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
+    sessions: Sessions,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
 ) -> UUID:
     # Accepted in simulator mode, then pointed at Higgsfield as a live-mode job would be.
-    creative_id = await _creative(client, auth, world.a)
+    creative_id = await _creative(client, auth, world.a, sessions)
     response = await _post_job(client, auth, world, creative_id)
     assert response.status_code == 202
     await connection.execute(
@@ -228,6 +237,24 @@ async def test_submit_outcome_by_status(
         assert f"code={code}" in caplog.text
 
 
+async def test_an_unpriced_estimate_fails_the_job_at_once(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    # A token-priced model answers with a pricing description, not a price. Asking again gives
+    # the same answer, so the job fails on its first attempt instead of retrying to its deadline.
+    fake = FakeHiggsfield()
+    fake.estimate_body = {"type": "description", "pricing_description": "Per 1M tokens: ..."}
+
+    await run(sessions, higgsfield(fake))
+    await _requeue(connection, world)
+    await run(sessions, higgsfield(fake))
+
+    job, reservation = await _load(sessions, world, job_id)
+    assert (job.state, job.failure_code) == (ExecutionState.FAILED, "ESTIMATE_NOT_PRICED")
+    assert reservation is ReservationState.RELEASED
+    assert (fake.estimates, fake.submit_keys) == (1, [])
+
+
 async def test_transient_submit_errors_retry_with_the_same_key(
     sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
 ) -> None:
@@ -293,14 +320,17 @@ def _output_server(png: bytes, outages: list[CdnAnswer] | None = None) -> SafeFe
     # The provider's CDN, behind MockTransport, resolved to a public address. Each outage
     # answers one download before the CDN serves the image.
     def cdn(request: httpx.Request) -> httpx.Response:
-        assert request.url.host == OUTPUT_HOST
+        # The fetch connects to the vetted address and names the real host in Host and SNI.
+        assert request.url.host == PUBLIC_ADDRESS
+        assert request.headers["host"] == OUTPUT_HOST
+        assert request.extensions["sni_hostname"] == OUTPUT_HOST
         assert "Authorization" not in request.headers
         if outages:
             return outages.pop(0)(request)
         return httpx.Response(200, content=png, headers={"content-type": "image/png"})
 
     async def public_resolver(host: str) -> list[str]:
-        return ["93.184.216.34"]
+        return [PUBLIC_ADDRESS]
 
     return SafeFetcher(
         httpx.AsyncClient(transport=httpx.MockTransport(cdn)),

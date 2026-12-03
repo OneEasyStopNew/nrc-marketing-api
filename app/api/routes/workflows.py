@@ -12,18 +12,23 @@ from app.api.deps import (
     DbSession,
     DemoStubsDep,
     IdempotencyKey,
+    SettingsDep,
     ValidationRunner,
     require_stubs,
 )
 from app.core.errors import NotFoundError
 from app.schemas.common import ErrorBody
+from app.schemas.policy_evidence import ValidationContextRead
 from app.schemas.validations import (
+    TextSetAccepted,
+    TextSetCreate,
+    TextSetRead,
     ValidationAccepted,
     ValidationCreate,
     ValidationInputKind,
     ValidationRunRead,
 )
-from app.services import validations
+from app.services import policy_evidence, text_sets, validations
 
 router = APIRouter()
 
@@ -37,6 +42,11 @@ _VALIDATIONS: dict[int | str, dict[str, Any]] = {
         "model": ErrorBody,
         "description": "NO_ACTIVE_POLICY, or Idempotency-Key reused with a different body.",
     },
+    429: {
+        "model": ErrorBody,
+        "description": "VALIDATION_LIMIT_REACHED: too many validations queued or running for the "
+        "tenant; retry later.",
+    },
 }
 
 
@@ -45,10 +55,24 @@ _VALIDATIONS: dict[int | str, dict[str, Any]] = {
     tags=["validations"],
     status_code=status.HTTP_202_ACCEPTED,
     summary="Validate a brief, caption or image",
-    description="Briefs and captions are checked against the active policy and the study facts "
-    "before this returns, so state is already SUCCEEDED; job_id equals validation_run_id until "
-    "validation runs as a job. Images need DEMO_STUBS (501 otherwise); poll those until "
-    "SUCCEEDED. A retry with the same Idempotency-Key and body returns the original run.",
+    description="Briefs and captions are queued as a job (state QUEUED) and checked against the "
+    "active policy and the study facts by the worker: poll GET /validations/{validation_run_id} "
+    "until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); "
+    "without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, "
+    "configuration and versions is reused (state SUCCEEDED), and so is a NEEDS_REVIEW with no "
+    "rule UNABLE_TO_ASSESS and no coverage gap (e.g. only an optional rule failed). "
+    "job_id equals validation_run_id. An equal request for the same creative version made "
+    "while its run is still queued or running gets that run back (its id, state QUEUED or "
+    "RUNNING) instead of a second job; two clicks can therefore return the same "
+    "validation_run_id. Images need DEMO_STUBS (501 otherwise); poll those until SUCCEEDED. "
+    "A retry with the same "
+    "Idempotency-Key and body returns the original run. Each brief or caption run also stores "
+    "the policy context it was checked against (see GET /validations/{validation_run_id}/context). "
+    "What that context can't settle is part of the stored run: a mandatory rule with a missing "
+    "source, unresolved applicability or an incomplete walk is UNABLE_TO_ASSESS, one in a "
+    "conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context "
+    "can't be gathered at all (each of its database queries has a time limit), every mandatory "
+    "rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
     responses=_VALIDATIONS,
 )
 async def create_validation(
@@ -57,16 +81,62 @@ async def create_validation(
     db: DbSession,
     idempotency_key: IdempotencyKey,
     stubs: DemoStubsDep,
+    settings: SettingsDep,
     response: Response,
 ) -> ValidationAccepted:
     if body.input_kind is ValidationInputKind.IMAGE:
         service = require_stubs(stubs, "Image validation")
         accepted, replayed = await service.start_validation(db, ctx, body, idempotency_key)
     else:
-        accepted, replayed = await validations.create_validation(db, ctx, body, idempotency_key)
+        accepted, replayed = await validations.create_validation(
+            db, ctx, body, idempotency_key, settings
+        )
     if replayed:
         response.headers["Idempotent-Replayed"] = "true"
     return accepted
+
+
+@router.post(
+    "/validations/text-sets",
+    tags=["validations"],
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Validate all the text of a creative version in one go",
+    description="Validates every text field the version has (brief and caption; a field with no "
+    "text is listed in not_provided) as ordinary validation runs, each queued or reused exactly "
+    "as POST /validations does, and queues a suggestion step that runs once every field is "
+    "checked. Poll GET /validations/text-sets/{text_set_id} until state is SUCCEEDED. The set's "
+    "outcome is the strictest of its fields' outcomes: PASS only when every field with text "
+    "passed. For each field with a failed rule the model proposes a replacement, using all the "
+    "fields together; suggestions are never applied and are not validated: edit the creative and "
+    "validate the new version. Every job the set queues needs a slot under the tenant's "
+    "validation limit; if they don't all fit, nothing is queued (429). A retry with the same "
+    "Idempotency-Key and body returns the original set. A field whose equal run is already "
+    "queued or running for this version (an earlier click, or POST /validations) points at "
+    "that run instead of queueing another, so two sets can share a field's validation_run_id.",
+    responses=_VALIDATIONS,
+)
+async def create_text_validation(
+    body: TextSetCreate,
+    ctx: ValidationRunner,
+    db: DbSession,
+    idempotency_key: IdempotencyKey,
+    settings: SettingsDep,
+    response: Response,
+) -> TextSetAccepted:
+    accepted, replayed = await text_sets.create_text_set(db, ctx, body, idempotency_key, settings)
+    if replayed:
+        response.headers["Idempotent-Replayed"] = "true"
+    return accepted
+
+
+@router.get(
+    "/validations/text-sets/{text_set_id}",
+    tags=["validations"],
+    summary="Outcome of every text field, rolled up, and rewrite suggestions",
+    responses={404: _NOT_YET[404]},
+)
+async def get_text_validation(text_set_id: UUID, ctx: CreativeReader, db: DbSession) -> TextSetRead:
+    return await text_sets.get_text_set(db, ctx, text_set_id)
 
 
 @router.get(
@@ -85,3 +155,26 @@ async def get_validation(
         if stubs is None:
             raise
     return await stubs.get_validation(db, ctx, validation_run_id)
+
+
+@router.get(
+    "/validations/{validation_run_id}/context",
+    tags=["validations"],
+    summary="Policy rules and evidence the run's text was checked against",
+    description="The stored policy context of a brief or caption run: the rules selected by "
+    "their conditions, their source clauses, disclosures and exceptions, search matches and "
+    "anything retrieval couldn't settle (missing_context, never a pass). Evidence only: the "
+    "outcome still comes from the rule checks. A run without stored context (older runs, or "
+    "context unavailable, recorded as a coverage gap) answers 404 CONTEXT_NOT_AVAILABLE.",
+    responses={
+        404: {
+            "model": ErrorBody,
+            "description": "NOT_FOUND (no such run for the caller), or CONTEXT_NOT_AVAILABLE "
+            "(the run stored no policy context).",
+        }
+    },
+)
+async def get_validation_context(
+    validation_run_id: UUID, ctx: CreativeReader, db: DbSession
+) -> ValidationContextRead:
+    return await policy_evidence.get_validation_context(db, ctx, validation_run_id)

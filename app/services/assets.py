@@ -1,4 +1,5 @@
-# Generated-image assets: the worker's storage sink and the read path behind GET /assets/{id}.
+# Generated-image assets: the worker's storage sink and the read path behind GET /assets/{id}
+# and GET /media, including whether a file was removed from the library (app.services.archive).
 
 import asyncio
 import logging
@@ -6,18 +7,22 @@ from datetime import UTC, datetime, timedelta
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.access import TenantContext
+from app.auth.access import Capability, TenantContext
 from app.core.config import Settings
-from app.core.errors import DependencyUnavailableError, NotFoundError
-from app.models import Asset, Creative, Job, OutboxEvent
-from app.models.enums import ExecutionState
-from app.schemas.assets import AssetOrigin, AssetRead, MediaItem, MediaPage
-from app.services import media, tenancy
+from app.core.errors import DependencyUnavailableError, NotFoundError, PermissionDeniedError
+from app.core.media_types import IMAGE_EXTENSIONS
+from app.models import Asset, AssetArchiveEvent, Creative, Job, MediaUpload, OutboxEvent
+from app.models.enums import ArchiveAction, ExecutionState
+from app.schemas.assets import AssetArchive, AssetOrigin, AssetRead, MediaItem, MediaPage
+from app.schemas.uploads import MediaAuthorization
+from app.services import media, tenancy, uploads
 from app.services.jobs import JobContentMissingError, job_content
 from app.services.media import MediaRejectedError
+from app.services.paging import newest_first_page
 from app.services.providers.base import FetchedImage, ProviderError, ProviderOutputError
 from app.services.storage import ObjectStorage, StorageError
 
@@ -75,7 +80,7 @@ class StoredImageSink:
                 error
             )
         # If the worker crashes after the put but before its commit, the object is an orphan with
-        # no asset row. A cleanup job for such objects is a production follow-up.
+        # no asset row; the upload cleanup job (app.workers.cleanup) deletes such strays.
         asset = Asset(
             tenant_id=job.tenant_id,
             creative_id=job.creative_id,
@@ -162,32 +167,87 @@ async def emit_asset_generated(db: AsyncSession, asset_id: UUID) -> None:
     )
 
 
-async def get_asset(
-    db: AsyncSession,
-    ctx: TenantContext,
-    asset_id: UUID,
-    storage: ObjectStorage,
-    settings: Settings,
-) -> AssetRead:
-    # Tenant isolation comes from RLS plus the explicit tenant filter; the study check hides
-    # assets of studies the caller cannot see. Both look like "not found".
-    asset = (
-        await db.execute(
-            select(Asset)
-            .join(
-                Creative,
-                (Creative.tenant_id == Asset.tenant_id) & (Creative.id == Asset.creative_id),
-            )
+def visible_assets(ctx: TenantContext) -> Select[Asset, MediaUpload]:
+    """Assets the caller can see, with the upload behind each uploaded one (None otherwise:
+    an outer join, whatever the static type says).
+
+    Tenant isolation comes from RLS plus the explicit tenant filter. The study check hides
+    assets of studies the caller cannot see: an upload carries its study, a generated asset
+    reaches it through its creative. Both look like "not found".
+    """
+    return (
+        select(Asset, MediaUpload)
+        .outerjoin(
+            Creative,
+            (Creative.tenant_id == Asset.tenant_id) & (Creative.id == Asset.creative_id),
+        )
+        .outerjoin(
+            MediaUpload,
+            (MediaUpload.tenant_id == Asset.tenant_id) & (MediaUpload.id == Asset.upload_id),
+        )
+        .where(
+            Asset.tenant_id == ctx.tenant_id,
+            func.coalesce(Asset.study_id, Creative.study_id).in_(ctx.study_ids),
+        )
+    )
+
+
+def _latest_archive_action() -> ColumnElement[str | None]:
+    # The action of the asset's latest archive event, correlated to Asset; NULL when it has none.
+    return (
+        select(AssetArchiveEvent.action)
+        .where(
+            AssetArchiveEvent.tenant_id == Asset.tenant_id,
+            AssetArchiveEvent.asset_id == Asset.id,
+        )
+        .order_by(AssetArchiveEvent.created_at.desc(), AssetArchiveEvent.id.desc())
+        .limit(1)
+        .correlate(Asset)
+        .scalar_subquery()
+    )
+
+
+def not_archived() -> ColumnElement[bool]:
+    # For queries over Asset: the file is in the library (never archived, or restored since).
+    return func.coalesce(_latest_archive_action(), ArchiveAction.RESTORED.value) != (
+        ArchiveAction.ARCHIVED.value
+    )
+
+
+async def archived_states(
+    db: AsyncSession, tenant_id: UUID, asset_ids: list[UUID]
+) -> dict[UUID, AssetArchive]:
+    """The archive in effect for each of these assets; assets in the library are absent.
+
+    One query for any number of assets: the latest event per asset (DISTINCT ON).
+    """
+    if not asset_ids:
+        return {}
+    latest = (
+        await db.scalars(
+            select(AssetArchiveEvent)
             .where(
-                Asset.tenant_id == ctx.tenant_id,
-                Asset.id == asset_id,
-                Creative.study_id.in_(ctx.study_ids),
+                AssetArchiveEvent.tenant_id == tenant_id,
+                AssetArchiveEvent.asset_id.in_(asset_ids),
+            )
+            .ext(distinct_on(AssetArchiveEvent.asset_id))
+            .order_by(
+                AssetArchiveEvent.asset_id,
+                AssetArchiveEvent.created_at.desc(),
+                AssetArchiveEvent.id.desc(),
             )
         )
-    ).scalar_one_or_none()
-    if asset is None:
-        raise NotFoundError("Asset not found.")
-    ttl = settings.asset_url_ttl_seconds
+    ).all()
+    return {
+        event.asset_id: AssetArchive(
+            archived_at=event.created_at, archived_by=event.actor, reason=event.reason
+        )
+        for event in latest
+        if event.action is ArchiveAction.ARCHIVED
+    }
+
+
+async def _signed(storage: ObjectStorage, asset: Asset, ttl: int) -> tuple[str, datetime]:
     expires_at = datetime.now(UTC) + timedelta(seconds=ttl)
     # The URL is returned to the caller only: never stored or logged.
     try:
@@ -196,10 +256,34 @@ async def get_asset(
         )
     except StorageError:
         raise DependencyUnavailableError("Image storage is temporarily unavailable.") from None
+    return url, expires_at
+
+
+def _authorization(upload: MediaUpload | None, now: datetime) -> MediaAuthorization | None:
+    return uploads.media_authorization(upload, now) if upload is not None else None
+
+
+async def get_asset(
+    db: AsyncSession,
+    ctx: TenantContext,
+    asset_id: UUID,
+    storage: ObjectStorage,
+    settings: Settings,
+) -> AssetRead:
+    row = (await db.execute(visible_assets(ctx).where(Asset.id == asset_id))).one_or_none()
+    if row is None:
+        raise NotFoundError("Asset not found.")
+    asset, upload = row
+    # Archived files are still served: records that point at them keep working.
+    archived = (await archived_states(db, ctx.tenant_id, [asset.id])).get(asset.id)
+    url, expires_at = await _signed(storage, asset, settings.asset_url_ttl_seconds)
     return AssetRead(
         asset_id=asset.id,
         creative_id=asset.creative_id,
         origin=AssetOrigin(asset.origin),
+        study_id=asset.study_id,
+        name=asset.name,
+        authorization=_authorization(upload, datetime.now(UTC)),
         mime_type=asset.mime_type,
         width_px=asset.width_px,
         height_px=asset.height_px,
@@ -210,7 +294,14 @@ async def get_asset(
         created_at=asset.created_at,
         download_url=url,
         download_url_expires_at=expires_at,
+        archived=archived,
     )
+
+
+def check_include_archived(ctx: TenantContext, include_archived: bool) -> None:
+    # Archived files are listed only for people who may archive (to find and restore them).
+    if include_archived and Capability.MEDIA_ARCHIVE not in ctx.capabilities:
+        raise PermissionDeniedError(f"Your role does not allow {Capability.MEDIA_ARCHIVE.value}.")
 
 
 async def list_media(
@@ -221,64 +312,65 @@ async def list_media(
     *,
     before: datetime | None,
     limit: int,
+    include_archived: bool = False,
 ) -> MediaPage:
-    """List completed stored images with the same tenant/study boundary as get_asset.
+    """List finished generated images and uploads that passed inspection, newest first.
 
-    Keep the existing timestamp cursor contract. Include timestamp ties at the page boundary
-    rather than silently dropping them on the next page (which uses a strict `<` cursor).
+    Same tenant/study boundary as get_asset, and the existing timestamp cursor contract
+    (app.services.paging). Files removed from the library are left out unless include_archived,
+    which only people who may archive can ask for (to find and restore them).
+
+    Raises:
+        PermissionDeniedError: include_archived without media:archive.
     """
+    check_include_archived(ctx, include_archived)
     query = (
-        select(Asset)
-        .join(
-            Creative,
-            (Creative.tenant_id == Asset.tenant_id) & (Creative.id == Asset.creative_id),
-        )
-        .join(Job, (Job.tenant_id == Asset.tenant_id) & (Job.id == Asset.job_id))
+        visible_assets(ctx)
+        .outerjoin(Job, (Job.tenant_id == Asset.tenant_id) & (Job.id == Asset.job_id))
         .where(
-            Asset.tenant_id == ctx.tenant_id,
-            Creative.study_id.in_(ctx.study_ids),
-            Asset.origin == AssetOrigin.GENERATED.value,
-            Asset.mime_type.in_(("image/png", "image/jpeg")),
-            Job.state == ExecutionState.SUCCEEDED,
-            Job.result_asset_id == Asset.id,
+            Asset.mime_type.in_(tuple(IMAGE_EXTENSIONS)),
+            or_(
+                and_(
+                    Asset.origin == AssetOrigin.GENERATED.value,
+                    Job.state == ExecutionState.SUCCEEDED,
+                    Job.result_asset_id == Asset.id,
+                ),
+                # An uploaded asset exists only once its upload is READY.
+                Asset.origin == AssetOrigin.UPLOADED.value,
+            ),
         )
-        .order_by(Asset.created_at.desc())
     )
-    if before is not None:
-        query = query.where(Asset.created_at < before)
-    # WITH TIES applies only to created_at; sort equal timestamps by id below for a stable
-    # display order. Check for older rows separately: even limit+1 could land inside a tie.
-    rows = (await db.scalars(query.fetch(limit, with_ties=True))).all()
-    page = sorted(
-        rows,
-        key=lambda row: (row.created_at, row.id),
-        reverse=True,
+    if not include_archived:
+        query = query.where(not_archived())
+    page, next_cursor = await newest_first_page(
+        db,
+        query,
+        created_at=Asset.created_at,
+        row_id=Asset.id,
+        sort_key=lambda row: (row[0].created_at, row[0].id),
+        before=before,
+        limit=limit,
     )
-    next_cursor = None
-    if page:
-        boundary = page[-1].created_at
-        older = await db.scalar(
-            query.with_only_columns(Asset.id).where(Asset.created_at < boundary).limit(1)
-        )
-        if older is not None:
-            next_cursor = boundary
-    names = await tenancy.display_names(db, ctx, {row.created_by for row in page})
+    names = await tenancy.display_names(db, ctx, {asset.created_by for asset, _ in page})
+    archived = (
+        await archived_states(db, ctx.tenant_id, [asset.id for asset, _ in page])
+        if include_archived
+        else {}
+    )
     ttl = settings.asset_url_ttl_seconds
+    now = datetime.now(UTC)
     items: list[MediaItem] = []
-    for asset in page:
-        expires_at = datetime.now(UTC) + timedelta(seconds=ttl)
-        try:
-            url = await storage.presigned_get(
-                asset.s3_key, version_id=asset.s3_version_id, expires_in=ttl
-            )
-        except StorageError:
-            raise DependencyUnavailableError("Image storage is temporarily unavailable.") from None
+    for asset, upload in page:
+        url, expires_at = await _signed(storage, asset, ttl)
         items.append(
             MediaItem(
                 asset_id=asset.id,
                 creative_id=asset.creative_id,
                 creative_version=asset.creative_version,
                 origin=AssetOrigin(asset.origin),
+                study_id=asset.study_id,
+                name=asset.name,
+                authorization=_authorization(upload, now),
                 mime_type=asset.mime_type,
                 width_px=asset.width_px,
                 height_px=asset.height_px,
@@ -288,6 +380,7 @@ async def list_media(
                 created_by_name=names.get(asset.created_by),
                 download_url=url,
                 download_url_expires_at=expires_at,
+                archived=archived.get(asset.id),
             )
         )
     return MediaPage(items=items, next_cursor=next_cursor)
