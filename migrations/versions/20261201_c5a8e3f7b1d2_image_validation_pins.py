@@ -11,7 +11,7 @@ renamed. Grants are table-level and unchanged: validation_runs stays insert-only
 already inserts jobs. The indexes are built plainly: no production data exists yet.
 
 Revision ID: c5a8e3f7b1d2
-Revises: fcb0f851d9f2
+Revises: a7c41e5b9d30
 Create Date: 2026-12-01 09:00:00.000000
 """
 
@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c5a8e3f7b1d2"
-down_revision: str | None = "fcb0f851d9f2"
+down_revision: str | None = "a7c41e5b9d30"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
