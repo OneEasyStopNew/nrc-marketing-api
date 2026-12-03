@@ -404,6 +404,17 @@ def test_upload_cleanup_delete_mode_is_refused_in_production() -> None:
         _settings(app_env="production", upload_cleanup_mode="delete")
 
 
+def test_the_upload_cleanup_error_does_not_print_other_settings() -> None:
+    with pytest.raises(ValidationError, match="UPLOAD_CLEANUP_MODE=delete") as raised:
+        _settings(
+            app_env="production",
+            upload_cleanup_mode="delete",
+            higgsfield_api_key="FAKEID:not-a-real-secret",
+        )
+    assert "not-a-real-secret" not in str(raised.value)
+    assert "input_type=dict" not in str(raised.value)
+
+
 def test_policy_context_timeout_must_be_below_the_db_timeout() -> None:
     # Otherwise asyncpg's own timeout fires first and fails the request instead of NEEDS_REVIEW.
     assert _settings(policy_context_timeout_seconds=9, db_timeout_seconds=10)
@@ -429,6 +440,7 @@ def test_a_timeout_error_does_not_print_other_settings() -> None:
         ({"dev_jwks_file": "jwks.json"}, "DEV_JWKS_FILE cannot be used"),
         ({"malware_scan_mode": "simulator"}, "MALWARE_SCAN_MODE=simulator cannot be used"),
         ({"embedding_mode": "simulator"}, "EMBEDDING_MODE=simulator cannot be used"),
+        ({"validation_model_mode": "simulator"}, "VALIDATION_MODEL_MODE=simulator cannot be used"),
     ],
 )
 def test_a_development_only_switch_error_does_not_print_other_settings(
