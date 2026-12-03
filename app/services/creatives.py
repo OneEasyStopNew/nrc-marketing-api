@@ -112,7 +112,7 @@ async def get_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) 
             CreativeVersion.post_format,
             CreativeVersion.study_snapshot_id,
             StudySnapshot.version.label("study_snapshot_version"),
-            _current_asset_id().label("asset_id"),
+            current_asset_id().label("asset_id"),
             Creative.created_by,
             Creative.created_at,
             Creative.updated_at,
@@ -256,7 +256,7 @@ async def list_versions(
     return CreativeVersionPage(items=items, next_cursor=next_cursor)
 
 
-def _current_asset_id() -> ScalarSelect[UUID]:
+def current_asset_id() -> ScalarSelect[UUID]:
     # Newest image generated for the creative's current version; an edit makes it NULL again.
     # Correlated per creative row, so a list built on the same select stays one query.
     return (

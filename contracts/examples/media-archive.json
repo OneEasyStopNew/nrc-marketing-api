@@ -1,0 +1,122 @@
+{
+  "_note": "Synthetic examples for removing files from the media library (NRC-3 archive, a soft delete). URLs are placeholders, never real signed links.",
+  "archive_state_archived": {
+    "request": "POST /v1/marketing/assets/{asset_id}/archive  {\"reason\": \"Wrong study photo\"}",
+    "status": 200,
+    "schema": "ArchiveState",
+    "body": {
+      "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+      "archived": {
+        "archived_at": "2026-12-01T09:30:00Z",
+        "archived_by": "creator.demo",
+        "reason": "Wrong study photo"
+      }
+    }
+  },
+  "archive_state_restored": {
+    "request": "POST /v1/marketing/assets/{asset_id}/restore",
+    "status": 200,
+    "schema": "ArchiveState",
+    "body": {
+      "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+      "archived": null
+    }
+  },
+  "archived_asset": {
+    "request": "GET /v1/marketing/assets/{asset_id}",
+    "status": 200,
+    "schema": "AssetRead",
+    "body": {
+      "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+      "creative_id": null,
+      "origin": "uploaded",
+      "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+      "name": "product-shot-01.png",
+      "authorization": null,
+      "mime_type": "image/png",
+      "width_px": 1080,
+      "height_px": 1080,
+      "size_bytes": 1843200,
+      "checksum_sha256": "9f86d00000000000000000000000000000000000000000000000000000000000",
+      "provider": null,
+      "model": null,
+      "created_at": "2026-11-19T10:00:09Z",
+      "download_url": "https://storage.example/downloads/2026/11/e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84.png?X-Amz-Signature=placeholder",
+      "download_url_expires_at": "2026-12-01T09:45:00Z",
+      "archived": {
+        "archived_at": "2026-12-01T09:30:00Z",
+        "archived_by": "creator.demo",
+        "reason": "Wrong study photo"
+      }
+    }
+  },
+  "media_page_including_archived": {
+    "request": "GET /v1/marketing/media?include_archived=true",
+    "status": 200,
+    "schema": "MediaPage",
+    "body": {
+      "items": [
+        {
+          "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+          "creative_id": null,
+          "creative_version": null,
+          "origin": "uploaded",
+          "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+          "name": "product-shot-01.png",
+          "authorization": null,
+          "mime_type": "image/png",
+          "width_px": 1080,
+          "height_px": 1080,
+          "size_bytes": 1843200,
+          "created_at": "2026-11-19T10:00:09Z",
+          "created_by": "creator.demo",
+          "created_by_name": "Creator Demo",
+          "download_url": "https://storage.example/downloads/2026/11/e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84.png?X-Amz-Signature=placeholder",
+          "download_url_expires_at": "2026-12-01T09:45:00Z",
+          "archived": {
+            "archived_at": "2026-12-01T09:30:00Z",
+            "archived_by": "creator.demo",
+            "reason": "Wrong study photo"
+          }
+        }
+      ],
+      "next_cursor": null
+    }
+  },
+  "error_asset_in_use": {
+    "request": "POST /v1/marketing/assets/{asset_id}/archive",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "ASSET_IN_USE",
+      "message": "This file is in use. Remove it from the drafts that use it first.",
+      "request_id": "req-example-0101",
+      "details": {"creatives": ["4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02"]},
+      "retryable": false
+    }
+  },
+  "error_asset_archived": {
+    "request": "A new use of an archived file (image validation, attaching it to a draft)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "ASSET_ARCHIVED",
+      "message": "This file was removed from the library. Restore it to use it again.",
+      "request_id": "req-example-0102",
+      "details": null,
+      "retryable": false
+    }
+  },
+  "error_include_archived_forbidden": {
+    "request": "GET /v1/marketing/media?include_archived=true (reviewer)",
+    "status": 403,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "FORBIDDEN",
+      "message": "Your role does not allow media:archive.",
+      "request_id": "req-example-0103",
+      "details": null,
+      "retryable": false
+    }
+  }
+}

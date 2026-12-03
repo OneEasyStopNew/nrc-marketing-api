@@ -343,6 +343,40 @@ then labelled SIMULATED, in the API (`scan.simulated: true`) and in the logs. Th
 refuses to start because no real scanner is chosen yet, and `simulator` is refused outside local
 and demo. The flow for the frontend and the examples are in `contracts/examples/uploads.md`.
 
+### Upload cleanup job (NRC-3)
+
+One run per schedule (a cron job), as `marketing_worker`:
+
+```powershell
+uv run python -m app.workers.cleanup --dry-run
+```
+
+It expires uploads whose file never arrived (24 hours after their last upload URL expired), deletes
+the bytes of rejected uploads (malware at once, others after 7 days) and deletes objects under
+`uploads/` and `generated-images/` that no upload or asset uses (after 7 days). Rows, reasons and
+timestamps stay. READY files, files in inspection, archived library files and anything outside
+those two folders are never deleted; an operator can keep a rejected upload's bytes by setting
+`retention_hold` on its row. The defaults are the development and staging retention agreed on
+25 Nov 2026 (`UPLOAD_*_RETENTION_SECONDS`, `STRAY_OBJECT_MIN_AGE_SECONDS`).
+
+- `--dry-run`, or `UPLOAD_CLEANUP_MODE=dry_run` (the default), deletes nothing: each version it
+  would delete is logged as `would delete object version ...`, then one
+  `upload cleanup finished ...` summary with counts and bytes per reason.
+- `UPLOAD_CLEANUP_MODE=delete` deletes every version and delete marker by version id. Each one is
+  first committed to `storage_cleanup_intents`, then deleted, then settled together with its row
+  in `storage_cleanup_audit` (read both as the table owner). A run that dies in between leaves the
+  intent open (`settled_at` NULL); the next run checks storage and settles it (`reconciled=` in
+  the summary). Production refuses `delete` until NRC confirms the retention policy.
+- It refuses an unversioned bucket, runs one at a time (a second run logs that it skipped) and
+  retries storage failures on the next run (`upload cleanup keeps failing` at
+  `UPLOAD_CLEANUP_MAX_ATTEMPTS`). Each run reads at most `UPLOAD_CLEANUP_MAX_PAGES` pages per
+  folder and saves where it stopped (`storage_cleanup_cursors`, dry runs apart), so the next run
+  continues there and starts over after a full pass. A version storage refuses is logged
+  (`object version not deleted`, with key and version id) and counted in `failed=`; it never holds
+  the scan, which moves on to later pages. The version is still in storage, so the next full pass
+  tries it again (once per pass when a page limit applies). `stray_scan_truncated=True` in the summary
+  means this run paused a folder; raise the limit or run more often to finish passes sooner.
+
 ### Policy source extraction (NRC-4)
 
 A policy source is registered from a `READY` policy upload. The policy worker then reads the file
@@ -430,6 +464,11 @@ Sign-off before activating a real (non-synthetic) bundle:
   and complete returns 503 instead of the retryable 409); the media
   worker's role needs `s3:GetObject` and `s3:GetObjectVersion` there; a real malware scanner (until then the media worker refuses
   to start there, so uploads stay `QUARANTINED`).
+- Upload cleanup (NRC-3): a versioned bucket; a schedule for `python -m app.workers.cleanup` with
+  `WORKER_DATABASE_URL`; its role needs `s3:GetBucketVersioning`, `s3:ListBucketVersions` limited
+  to `uploads/` and `generated-images/`, and `s3:DeleteObjectVersion` on those two folders only.
+  Without the delete permission a `delete` run logs failures and retries; `dry_run` needs only the
+  first two.
 
 ## Not done yet
 
