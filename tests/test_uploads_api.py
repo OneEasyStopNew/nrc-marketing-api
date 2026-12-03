@@ -189,7 +189,7 @@ async def _upload_row(connection: AsyncConnection, world: World, asset_id: str) 
         connection,
         world.a.tenant_id,
         "SELECT state, bucket, s3_key, s3_version_id, available_at, completed_at, completed_by,"
-        " upload_url_expires_at, reason_code FROM media_uploads WHERE id = :id",
+        " upload_url_expires_at, reason_code, rejected_at FROM media_uploads WHERE id = :id",
         {"id": UUID(asset_id)},
     )
     assert len(rows) == 1
@@ -431,6 +431,8 @@ async def test_complete_rejects_a_stored_file_that_differs_from_the_declaration(
     row = await _upload_row(connection, world, upload["asset_id"])
     assert row.state == "REJECTED"
     assert row.available_at is None
+    # The cleanup job counts the rejected-file retention from here.
+    assert row.rejected_at is not None
 
 
 async def test_complete_on_an_unversioned_bucket_warns(

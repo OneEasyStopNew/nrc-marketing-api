@@ -189,12 +189,18 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
             await _assert_policy_grants_held(worker_url)
             await _assert_forced_row_level_security(owner_url, NOT_OWNED_TABLES)
             await _assert_forced_row_level_security(owner_url, KEPT_NRC_5_TABLES)
+
+        # Rolling NRC-7 forward again restores the same grants: the round trip is idempotent.
+        await asyncio.to_thread(command.upgrade, config, NRC_7_CHAIN[0])
+        assert await _version(owner_url) == NRC_7_CHAIN[0]
+        assert await _worker_grants(owner_url) == at_nrc_7
+        await _assert_policy_grants_held(worker_url)
     finally:
         # Always back to head: the rest of the suite needs the full schema. A killed run is
         # repaired by the next session's fixture, which migrates from base again.
         await asyncio.to_thread(command.upgrade, config, "head")
 
-    # Rolling forward again restores the same grants: the round trip is idempotent.
+    # And so does rolling forward to the real head.
     assert await _version(owner_url) == head
     assert await _worker_grants(owner_url) == at_head
     await _assert_policy_grants_held(worker_url)

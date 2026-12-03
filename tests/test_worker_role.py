@@ -241,6 +241,13 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # NRC-12's dispatch guard (NRC-49): reads approvals and records why one went stale.
         "approvals": {"SELECT"},
         "approval_invalidations": {"SELECT", "INSERT"},
+        # The upload cleanup job (NRC-3) records each deleted object version; nothing reads or
+        # changes those rows through this role.
+        "storage_cleanup_audit": {"INSERT"},
+        # It commits an intent before each deletion and settles it after (only the outcome
+        # columns, a column grant not listed here), and saves where each folder's scan stopped.
+        "storage_cleanup_intents": {"SELECT", "INSERT"},
+        "storage_cleanup_cursors": {"SELECT", "INSERT", "UPDATE"},
     }
     rows = (
         await connection.execute(

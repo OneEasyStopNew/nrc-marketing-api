@@ -177,6 +177,8 @@ async def get_request_time() -> datetime:
 
 RequestTime = Annotated[datetime, Depends(get_request_time)]
 
+MediaArchiver = Annotated[TenantContext, Depends(require_capability(Capability.MEDIA_ARCHIVE))]
+
 IdempotencyKey = Annotated[
     str,
     Header(
