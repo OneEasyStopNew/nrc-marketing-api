@@ -178,6 +178,13 @@ class UploadNotAcceptedError(AppError):
     default_message = "This file cannot be uploaded."
 
 
+class UnsupportedMediaError(AppError):
+    # A stored file that no longer passes today's limits (e.g. the clip limit was lowered after it
+    # was uploaded). details.reason is an UploadReasonCode (app/models/enums.py).
+    code = "UNSUPPORTED_MEDIA"
+    default_message = "This file can no longer be used for this check."
+
+
 class PolicyLimitError(ConflictError):
     # POLICY_MAX_OPEN_BUNDLES_PER_TENANT or POLICY_MAX_ITEMS_PER_BUNDLE reached; details.limit.
     # Not retryable: a place frees only when a bundle in review is approved or rejected, or an

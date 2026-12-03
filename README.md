@@ -207,7 +207,12 @@ Validation (NRC-7):
 - Runs are immutable: the API role can insert them but not change them. `is_current` turns false
   when the creative gets a new version or the policy a new version.
 - A tenant without a policy gets 409 `NO_ACTIVE_POLICY`. Image input answers 501 unless
-  `DEMO_STUBS=true`.
+  `DEMO_STUBS=true` or `IMAGE_VALIDATION_MODE` is on.
+- `input_kind` `video` (NRC-9, with the `asset_id` of an uploaded video) answers 501 while
+  `VIDEO_VALIDATION_MODE` is `off` (the default), with or without `DEMO_STUBS`: there is no stub
+  video result. With `simulator` (local and demo only) the request is admitted and a job is
+  queued under its own limits, but no worker runs it yet, so it stays `QUEUED`. A video that no
+  longer meets the current upload limits answers 422 `UNSUPPORTED_MEDIA`.
 
 ## Demo stubs (frontend integration before D3-D5)
 

@@ -1000,8 +1000,8 @@
         "tags": [
           "validations"
         ],
-        "summary": "Validate a brief, caption or image",
-        "description": "Briefs and captions are queued as a job (state QUEUED) and checked against the active policy and the study facts by the worker: poll GET /validations/{validation_run_id} until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, configuration and versions is reused (state SUCCEEDED), and so is a NEEDS_REVIEW with no rule UNABLE_TO_ASSESS and no coverage gap (e.g. only an optional rule failed). job_id equals validation_run_id. An equal request for the same creative version made while its run is still queued or running gets that run back (its id, state QUEUED or RUNNING) instead of a second job; two clicks can therefore return the same validation_run_id. Images (input_kind image with an asset_id) are queued the same way when IMAGE_VALIDATION_MODE is on (or answered by DEMO_STUBS), and 501 otherwise: the asset must be an image of the creative's study, or one generated for the creative, and its exact stored version and hash are pinned, so an edited or overlaid image (a new asset) is a new check. Image runs have their own limit of queued or running validations and a daily limit per tenant, both 429 VALIDATION_LIMIT_REACHED (retry later). Poll until SUCCEEDED. A retry with the same Idempotency-Key and body returns the original run. Each brief or caption run also stores the policy context it was checked against (see GET /validations/{validation_run_id}/context). What that context can't settle is part of the stored run: a mandatory rule with a missing source, unresolved applicability or an incomplete walk is UNABLE_TO_ASSESS, one in a conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context can't be gathered at all (each of its database queries has a time limit), every mandatory rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
+        "summary": "Validate a brief, caption, image or video",
+        "description": "Briefs and captions are queued as a job (state QUEUED) and checked against the active policy and the study facts by the worker: poll GET /validations/{validation_run_id} until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, configuration and versions is reused (state SUCCEEDED), and so is a NEEDS_REVIEW with no rule UNABLE_TO_ASSESS and no coverage gap (e.g. only an optional rule failed). job_id equals validation_run_id. An equal request for the same creative version made while its run is still queued or running gets that run back (its id, state QUEUED or RUNNING) instead of a second job; two clicks can therefore return the same validation_run_id. Images (input_kind image with an asset_id) are queued the same way when IMAGE_VALIDATION_MODE is on (or answered by DEMO_STUBS), and 501 otherwise: the asset must be an image of the creative's study, or one generated for the creative, and its exact stored version and hash are pinned, so an edited or overlaid image (a new asset) is a new check. Image runs have their own limit of queued or running validations and a daily limit per tenant, both 429 VALIDATION_LIMIT_REACHED (retry later). Poll until SUCCEEDED. Videos (input_kind video with an asset_id) are admitted the same way when VIDEO_VALIDATION_MODE is on, and 501 otherwise: the asset must be a video of the creative's study, its exact stored version and hash are pinned, and it must still meet the current upload limits (422 UNSUPPORTED_MEDIA otherwise). Videos have their own limit of queued or running validations and their own daily limit (429 VALIDATION_LIMIT_REACHED), counted apart from images. A retry with the same Idempotency-Key and body returns the original run. Each brief or caption run also stores the policy context it was checked against (see GET /validations/{validation_run_id}/context). What that context can't settle is part of the stored run: a mandatory rule with a missing source, unresolved applicability or an incomplete walk is UNABLE_TO_ASSESS, one in a conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context can't be gathered at all (each of its database queries has a time limit), every mandatory rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
         "operationId": "create_validation",
         "security": [
           {
@@ -1078,7 +1078,7 @@
             }
           },
           "422": {
-            "description": "Invalid fields; see details.fields.",
+            "description": "Invalid fields (see details.fields), or UNSUPPORTED_MEDIA: the video no longer meets the current limits (details.reason is the upload reason code, e.g. VIDEO_TOO_LONG or VIDEO_UNSUPPORTED_CODEC).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1098,7 +1098,7 @@
             }
           },
           "501": {
-            "description": "Not implemented yet (DEMO_STUBS is off).",
+            "description": "Not implemented yet: DEMO_STUBS is off, or image or video validation is switched off for the environment.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8317,7 +8317,7 @@
               "$ref": "#/components/schemas/ValidationInputKind"
             },
             "type": "array",
-            "maxItems": 3,
+            "maxItems": 4,
             "title": "Input Kinds"
           },
           "channels": {
@@ -8499,7 +8499,7 @@
                   "$ref": "#/components/schemas/ValidationInputKind"
                 },
                 "type": "array",
-                "maxItems": 3
+                "maxItems": 4
               },
               {
                 "type": "null"
@@ -9609,7 +9609,7 @@
               "$ref": "#/components/schemas/ValidationInputKind"
             },
             "type": "array",
-            "maxItems": 3,
+            "maxItems": 4,
             "minItems": 1,
             "title": "Applies To"
           },
@@ -10443,7 +10443,7 @@
               "$ref": "#/components/schemas/ValidationInputKind"
             },
             "type": "array",
-            "maxItems": 3,
+            "maxItems": 4,
             "title": "Input Kinds"
           },
           "channels": {
@@ -12189,7 +12189,7 @@
               }
             ],
             "title": "Asset Id",
-            "description": "Required when input_kind is image."
+            "description": "Required when input_kind is image or video; not allowed otherwise."
           }
         },
         "additionalProperties": false,
@@ -12206,7 +12206,8 @@
         "enum": [
           "brief",
           "text",
-          "image"
+          "image",
+          "video"
         ],
         "title": "ValidationInputKind"
       },

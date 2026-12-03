@@ -25,6 +25,7 @@ from typing import Final
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from app.core.config import Settings
+from app.models.enums import UploadReasonCode
 from app.services.media import MediaRejectedError
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,8 @@ INSPECTOR_NAME: Final = "ffprobe"
 MP4_BRANDS: Final = frozenset(
     {"isom", "iso2", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "dash", "msdh", "M4V "}
 )
+# The one container the probe accepts, as ffprobe names it and as assets.container stores it.
+VIDEO_CONTAINER: Final = "mp4"
 ALLOWED_VIDEO_CODECS: Final = frozenset({"h264"})
 ALLOWED_AUDIO_CODECS: Final = frozenset({"aac", "mp3"})
 # Decoder threads for the decode check: enough to finish a clip well inside its timeout, few
@@ -356,6 +359,30 @@ def _duration_ms(probe: _Probe, video: _Stream, settings: Settings) -> tuple[int
     return duration_ms, container
 
 
+def stored_video_refusal(
+    *,
+    container: str | None,
+    video_codec: str | None,
+    audio_codec: str | None,
+    duration_ms: int | None,
+    settings: Settings,
+) -> UploadReasonCode | None:
+    """The first of today's limits a stored video's inspected fields break, or None.
+
+    The same rules as evaluate, on what an upload recorded, for a later use of the file: the
+    limits may have been lowered since. A missing field never passes.
+    """
+    if container != VIDEO_CONTAINER:
+        return UploadReasonCode.VIDEO_UNSUPPORTED_CONTAINER
+    if video_codec not in ALLOWED_VIDEO_CODECS or (
+        audio_codec is not None and audio_codec not in ALLOWED_AUDIO_CODECS
+    ):
+        return UploadReasonCode.VIDEO_UNSUPPORTED_CODEC
+    if duration_ms is None or duration_ms > settings.upload_video_max_seconds * 1000:
+        return UploadReasonCode.VIDEO_TOO_LONG
+    return None
+
+
 def evaluate(output: bytes, settings: Settings, *, inspector_version: str) -> VideoInfo:
     """Turn ffprobe's JSON into VideoInfo, or refuse the file by a limit or a rule.
 
@@ -363,7 +390,7 @@ def evaluate(output: bytes, settings: Settings, *, inspector_version: str) -> Vi
         MediaRejectedError: the code names the check that failed (an UploadReasonCode value).
     """
     probe = _parse(output)
-    if "mp4" not in probe.format.format_name.split(","):
+    if VIDEO_CONTAINER not in probe.format.format_name.split(","):
         raise MediaRejectedError(
             "VIDEO_UNSUPPORTED_CONTAINER", "This video format is not supported"
         )
@@ -387,7 +414,7 @@ def evaluate(output: bytes, settings: Settings, *, inspector_version: str) -> Vi
         raise MediaRejectedError("VIDEO_TOO_MANY_FRAMES", "The video has too many frames")
     return VideoInfo(
         mime_type="video/mp4",
-        container="mp4",
+        container=VIDEO_CONTAINER,
         video_codec=str(video.codec_name),
         audio_codec=audio.codec_name if audio is not None else None,
         has_audio=audio is not None,

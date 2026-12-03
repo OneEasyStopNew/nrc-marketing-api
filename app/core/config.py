@@ -232,6 +232,10 @@ class Settings(RetrievalSettings):
     # an OCR page and up to two model calls, and the active-jobs cap only bounds concurrency.
     # The default is a placeholder until the product owner sets the real figure.
     image_validation_max_jobs_per_tenant_per_day: int = Field(default=200, ge=1, le=100000)
+    # Video validation (NRC-9): "off" answers 501; "simulator" (local and demo only) admits the
+    # request and queues a job, but no worker handler runs it yet, so it stays QUEUED. "live" is
+    # added with the provider step.
+    video_validation_mode: Literal["off", "simulator"] = "off"
     # Video validations queued or running at once per tenant (separate from the image limit: a
     # video runs ffmpeg, transcription and several model calls, so it is far heavier).
     # The default is a pilot placeholder until the product owner (Vishnu) sets the real quota.
@@ -505,6 +509,11 @@ class Settings(RetrievalSettings):
         if self.image_validation_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
             raise ValueError(
                 f"IMAGE_VALIDATION_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
+                "set APP_ENV=local (or demo) for development"
+            )
+        if self.video_validation_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
+            raise ValueError(
+                f"VIDEO_VALIDATION_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
                 "set APP_ENV=local (or demo) for development"
             )
         return self

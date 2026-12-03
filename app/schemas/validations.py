@@ -37,12 +37,18 @@ class ValidationCreate(RequestModel):
     creative_id: UUID
     creative_version: int = Field(ge=1)
     input_kind: ValidationInputKind
-    asset_id: UUID | None = Field(default=None, description="Required when input_kind is image.")
+    asset_id: UUID | None = Field(
+        default=None,
+        description="Required when input_kind is image or video; not allowed otherwise.",
+    )
 
     @model_validator(mode="after")
     def _asset_matches_kind(self) -> Self:
-        if (self.input_kind is ValidationInputKind.IMAGE) != (self.asset_id is not None):
-            raise ValueError("asset_id is required for image input and not allowed otherwise")
+        needs_asset = self.input_kind in {ValidationInputKind.IMAGE, ValidationInputKind.VIDEO}
+        if needs_asset != (self.asset_id is not None):
+            raise ValueError(
+                "asset_id is required for image and video input and not allowed otherwise"
+            )
         return self
 
 

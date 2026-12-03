@@ -302,3 +302,99 @@ def test_every_part_of_an_image_key_has_a_test_above(monkeypatch: pytest.MonkeyP
     assert set(parts["image_judge"]) == {"model", "fallback", "prompt"}
     # The asset id is deliberately absent: equal bytes give an equal result.
     assert "asset_id" not in json.dumps(parts)
+
+
+# ---- video validation (NRC-9): the key of a video run is the asset's pin and the pipeline version
+
+
+def _video_key(**update: Any) -> str:
+    asset = update.pop("asset", ASSET)
+    target = update.pop("target", BASE_TARGET)
+    policy = update.pop("policy", None)
+    return _key(
+        kind=ValidationInputKind.VIDEO,
+        target=target,
+        policy=policy,
+        settings=_settings(**update),
+        asset=asset,
+    )
+
+
+VIDEO_CHANGES: dict[str, Callable[[], str]] = {
+    "asset sha256": lambda: _video_key(asset=replace(ASSET, checksum_sha256="b" * 64)),
+    "asset s3_version_id": lambda: _video_key(asset=replace(ASSET, s3_version_id="v2")),
+    "asset no version": lambda: _video_key(asset=replace(ASSET, s3_version_id=None)),
+    "asset authorization": lambda: _video_key(
+        asset=replace(ASSET, authorization="EXPIRED/permitted")
+    ),
+    "channel": lambda: _video_key(target=replace(BASE_TARGET, channel="INSTAGRAM")),  # type: ignore[arg-type]  # no second member yet
+    "language": lambda: _video_key(target=replace(BASE_TARGET, language="ES")),  # type: ignore[arg-type]  # no second member yet
+    "policy_bundle id": lambda: _video_key(
+        policy=_policy(bundle_id=UUID("00000000-0000-4000-8000-000000000003"))
+    ),
+    "policy_bundle version": lambda: _video_key(policy=_policy(version=2)),
+    "day": lambda: _key(
+        kind=ValidationInputKind.VIDEO,
+        settings=_settings(),
+        asset=ASSET,
+        day=DAY + timedelta(days=1),
+    ),
+}
+
+
+@pytest.mark.parametrize("change", list(VIDEO_CHANGES))
+def test_each_input_that_can_change_a_video_result_changes_its_key(change: str) -> None:
+    assert VIDEO_CHANGES[change]() != _video_key()
+
+
+def test_a_new_video_pipeline_version_changes_the_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    base = _video_key()
+    monkeypatch.setattr(
+        validations, "VIDEO_PIPELINE_VERSION", f"{validations.VIDEO_PIPELINE_VERSION}-next"
+    )
+
+    assert _video_key() != base
+
+
+def test_the_same_bytes_in_another_asset_row_give_the_same_video_key() -> None:
+    copy = replace(ASSET, asset_id=UUID("00000000-0000-4000-8000-0000000000a3"))
+
+    assert _video_key(asset=copy) == _video_key()
+
+
+def test_a_video_key_differs_from_an_image_key_of_the_same_asset() -> None:
+    assert _video_key() != _image_key()
+
+
+def test_every_part_of_a_video_key_has_a_test_above(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict[str, Any]] = []
+    real_dumps = json.dumps
+
+    def capture(parts: dict[str, Any], **kwargs: Any) -> str:
+        seen.append(parts)
+        return real_dumps(parts, **kwargs)
+
+    monkeypatch.setattr(json, "dumps", capture)
+    _video_key()
+
+    [parts] = seen
+    assert set(parts["asset"]) == {"sha256", "s3_version_id", "authorization"}
+    assert parts["video"] == {"pipeline": validations.VIDEO_PIPELINE_VERSION}
+    # No image reading or judging in a video's key, and no text.
+    assert not {"ocr", "image_judge"} & set(parts)
+    assert "asset_id" not in json.dumps(parts)
+
+
+def test_an_image_key_has_no_video_part(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict[str, Any]] = []
+    real_dumps = json.dumps
+
+    def capture(parts: dict[str, Any], **kwargs: Any) -> str:
+        seen.append(parts)
+        return real_dumps(parts, **kwargs)
+
+    monkeypatch.setattr(json, "dumps", capture)
+    _image_key()
+
+    [parts] = seen
+    assert "video" not in parts

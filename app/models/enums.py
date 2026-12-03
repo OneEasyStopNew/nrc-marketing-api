@@ -53,6 +53,7 @@ class ValidationInputKind(StrEnum):
     BRIEF = "brief"
     TEXT = "text"
     IMAGE = "image"
+    VIDEO = "video"
 
 
 class RegionSource(StrEnum):

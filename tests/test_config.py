@@ -375,6 +375,26 @@ def test_video_validation_quotas_are_bounded(field: str, bad_value: int) -> None
         _settings(**{field: bad_value})
 
 
+def test_video_validation_is_off_by_default_and_has_no_live_mode() -> None:
+    assert _settings().video_validation_mode == "off"
+
+    with pytest.raises(ValidationError, match="video_validation_mode"):
+        _settings(video_validation_mode="live")
+
+
+@pytest.mark.parametrize("app_env", ["local", "demo"])
+def test_video_validation_simulator_is_allowed_in_development(app_env: str) -> None:
+    settings = _settings(app_env=app_env, video_validation_mode="simulator")
+
+    assert settings.video_validation_mode == "simulator"
+
+
+@pytest.mark.parametrize("app_env", ["staging", "production"])
+def test_video_validation_simulator_is_refused_outside_development(app_env: str) -> None:
+    with pytest.raises(ValidationError, match="VIDEO_VALIDATION_MODE=simulator cannot be used"):
+        _settings(app_env=app_env, video_validation_mode="simulator")
+
+
 def test_policy_context_timeout_is_at_least_a_millisecond() -> None:
     # statement_timeout is whole milliseconds, and 0 would mean no limit at all.
     with pytest.raises(ValidationError, match="policy_context_timeout_seconds"):
