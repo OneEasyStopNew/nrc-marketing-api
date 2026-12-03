@@ -15,6 +15,7 @@ repeated step is harmless (guarded transitions, the stored provider idempotency 
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from types import MappingProxyType
 from typing import Final, Protocol, runtime_checkable
 from uuid import UUID
 
+import httpx
 from pydantic import SecretStr
 from sqlalchemy import ARRAY, Row, Text, Update, bindparam, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -80,6 +82,7 @@ from app.services.providers.text_judge import (
     missing_live_judge_settings,
     text_judge_from_settings,
 )
+from app.services.publications import PUBLICATION_EVENT
 from app.services.spend import usd_micros as _usd_micros
 from app.services.storage import ObjectStorage
 from app.services.validations import (
@@ -97,6 +100,12 @@ from app.workers.common import (
     worker_database_url,
 )
 from app.workers.limits import guard_providers, submit_slot_free
+from app.workers.publications import (
+    PublicationDispatchHandler,
+    build_publishing,
+    check_publishing_settings,
+    repair_schedules,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1222,6 +1231,7 @@ async def run_forever(settings: Settings) -> None:
     database_url = worker_database_url()
     settings = await asyncio.to_thread(load_provider_secrets, settings)
     providers = build_providers(settings)
+    check_publishing_settings(settings)
     await asyncio.to_thread(prepare_validation, settings)
     try:
         # The originals are closed below; the guarded ones only add the circuit breaker.
@@ -1240,19 +1250,44 @@ async def _serve(
     stop_on_signals(stop)
     # Simulator mode may run without storage: completed jobs then park at the provider result.
     sink = StoredImageSink(ObjectStorage(settings), settings) if settings.aws_s3_bucket else None
-    logger.info("connector worker started mode=%s", settings.generation_mode)
+    logger.info(
+        "connector worker started mode=%s publishing=%s",
+        settings.generation_mode,
+        settings.publishing_mode,
+    )
     try:
-        while not stop.is_set():
-            try:
-                leased = await run_once(sessions, providers, sink, settings)
-            except Exception:
-                logger.exception("connector iteration failed")
-                leased = 0
-            if leased == 0:
-                with suppress(TimeoutError):
-                    await asyncio.wait_for(stop.wait(), settings.worker_poll_interval_seconds)
+        async with httpx.AsyncClient(timeout=settings.http_timeout_seconds) as http:
+            handlers = {
+                **EVENT_HANDLERS,
+                PUBLICATION_EVENT: PublicationDispatchHandler(build_publishing(settings, http)),
+            }
+            await _loop(sessions, providers, sink, settings, handlers, stop)
     finally:
         await engine.dispose()
+
+
+async def _loop(
+    sessions: async_sessionmaker[AsyncSession],
+    providers: Mapping[str, ImageProvider],
+    sink: GeneratedImageSink | None,
+    settings: Settings,
+    handlers: Mapping[str, EventHandler],
+    stop: asyncio.Event,
+) -> None:
+    # The schedule reconciler runs between leases on a monotonic clock (PY-123).
+    repaired_at = float("-inf")
+    while not stop.is_set():
+        try:
+            leased = await run_once(sessions, providers, sink, settings, event_handlers=handlers)
+            if time.monotonic() - repaired_at >= settings.publication_reconcile_interval_seconds:
+                repaired_at = time.monotonic()
+                await repair_schedules(sessions)
+        except Exception:
+            logger.exception("connector iteration failed")
+            leased = 0
+        if leased == 0:
+            with suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), settings.worker_poll_interval_seconds)
 
 
 async def close_providers(providers: Mapping[str, ImageProvider]) -> None:

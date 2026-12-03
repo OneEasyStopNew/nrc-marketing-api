@@ -1,0 +1,122 @@
+# Publishing to Instagram (NRC-15)
+
+Instagram is a second channel on NRC-14's scheduler: the same `POST /publications`, publication
+records, attempts, pause, account backoff, metrics and UNKNOWN reconciliation
+([publications.md](publications.md), [runbook](runbooks/publication-unknown.md)). Only a single
+image and a Reel (`content_type` `image`, `short_video`); carousels, Stories and anything else
+are NRC-32. Frontend samples: `contracts/examples/instagram_publications.json`.
+
+## What the frontend sees
+
+- `GET /channel-accounts/{id}/capabilities` for an Instagram account: `publishable_content_types`
+  `["image", "short_video"]` (Facebook Pages also `text`), record version
+  `instagram-v26.0-2026-12-01`, image JPEG only, 8 MB, 4:5 to 1.91:1, caption 2,200 characters,
+  30 hashtags, 20 @mentions (in the format `note`). Accounts connected before this show
+  `capability_stale: true` until checked or reconnected; that does not block publishing.
+- Posting one creative to Facebook and Instagram is two publications (one per account), each with
+  its own attempts. One failing or being retried never touches the other.
+- A Reel is `SUBMITTING` with `state_code` `INSTAGRAM_CONTAINER_IN_PROGRESS` while Instagram
+  processes the video. Nothing is live then. `PUBLISHED` only after Instagram returns the media id;
+  the permalink is Instagram's.
+- Attempts carry `provider_container_id` and `publish_requested_at`. Set
+  `publish_requested_at` means the post may be live (cancel is refused, as for Facebook).
+
+## Flow (connector worker)
+
+1. Scheduling and the dispatch checks are NRC-14's, now per network: media type, size and
+   width:height from the Instagram record, the release must name `instagram` in
+   `permitted_channels`, caption limits. Refusals: `MEDIA_TYPE_MISMATCH`, `MEDIA_TOO_LARGE`,
+   `MEDIA_ASPECT_RATIO`, `MEDIA_NOT_AUTHORIZED`, `MEDIA_AUTHORIZATION_EXPIRED`,
+   `CAPTION_TOO_LONG`, `CAPTION_TOO_MANY_HASHTAGS`, `CAPTION_TOO_MANY_MENTIONS`; a text post is
+   `CONTENT_TYPE_NOT_AVAILABLE`; an account missing a permission is `ACCOUNT_NOT_PUBLISHABLE`
+   (`scope_missing`).
+2. SUBMITTING is committed, then the container is created from a 15-minute signed S3 URL and its
+   id committed on the attempt.
+3. Container status: `IN_PROGRESS` waits (poll about once a minute; FAILED
+   `INSTAGRAM_CONTAINER_TIMEOUT` after `PUBLICATION_PROCESSING_TIMEOUT_SECONDS`), `ERROR` is FAILED
+   `PROVIDER_PROCESSING_FAILED` with Instagram's subcode explained, `EXPIRED` is dropped and a new
+   container made, `FINISHED` goes on.
+4. `content_publishing_limit` for the account. Used up: QUEUED `PROVIDER_DAILY_LIMIT`, the account
+   is held for `PUBLICATION_ACCOUNT_BACKOFF_MAX_SECONDS` (other accounts go on), the container is
+   kept. If that makes it later than `PUBLICATION_MISSED_WINDOW_SECONDS` it becomes
+   `SCHEDULE_MISSED` for a person to retry, as for Facebook.
+5. The approval guard (NRC-12) runs again on a fresh clock, after the container and quota calls:
+   an approval that expired or was withdrawn while the container processed is BLOCKED with the
+   guard's code (`APPROVAL_NOT_FRESH`), no mark is written and `media_publish` is never sent. The
+   guard holds its locks until the mark below is committed. A Facebook Reel does the same after
+   its upload, before `finish_reel`.
+6. `publish_requested_at` is committed, then `media_publish`. The media id is stored (PROCESSING),
+   then `GET /{media}?fields=id,permalink,owner` confirms it (PUBLISHED, Instagram's permalink).
+   Tests: `test_an_approval_expiring_while_the_container_processes_blocks_before_the_mark`,
+   `test_a_reel_whose_approval_expires_during_processing_is_never_published`,
+   `test_an_approval_still_fresh_at_the_recheck_publishes`
+   (`tests/test_instagram_publishing.py`) and
+   `test_a_reel_whose_approval_expires_during_the_upload_is_not_finished`
+   (`tests/test_publication_worker.py`); each fails without the recheck.
+
+Restarts: before `publish_requested_at`, a restarted worker re-runs every check (approval guard,
+publish gate, content, token) and goes on with the recorded container; nothing can be live yet.
+After it, the attempt is UNKNOWN (`SUBMIT_INTERRUPTED`) and looked up by the container, never
+published again. A lost or ambiguous `media_publish` answer (timeout, 5xx, codes 1, 2, -1) is
+UNKNOWN too: container `PUBLISHED` -> PUBLISHED (no permalink, since the media id never came
+back), `ERROR`/`EXPIRED` -> FAILED, `FINISHED` stays UNKNOWN for a person (see the runbook). The
+worker also checks the container before every `media_publish`, so a container Instagram already
+published is confirmed, not sent again.
+
+Instagram refusals (error subcodes) are mapped in `app/services/providers/instagram_publisher.py`:
+media and caption problems (2207004, 2207005, 2207009, 2207010, 2207026, 2207040), spam (2207051)
+and a restricted account (2207050) are FAILED `PROVIDER_REJECTED` with our message and
+`meta_subcode`; download or server trouble is retried with backoff; 2207042 (daily limit) waits as
+in step 4; 2207006, 2207008, 2207020, 2207053 drop the container so the next try makes a new one.
+Code 10 or 200 is BLOCKED `ACCOUNT_PERMISSION_MISSING`, 190 `ACCOUNT_TOKEN_INVALID`.
+
+## Graph API (Instagram API with Facebook Login, pinned `META_GRAPH_VERSION=v26.0`)
+
+| Step | Call |
+|---|---|
+| image container | `POST /{ig-user-id}/media` `image_url`, `caption` |
+| Reel container | `POST /{ig-user-id}/media` `media_type=REELS`, `video_url`, `share_to_feed=true`, `caption` |
+| status | `GET /{container-id}?fields=status_code,status` |
+| quota | `GET /{ig-user-id}/content_publishing_limit?fields=quota_usage,config` |
+| publish | `POST /{ig-user-id}/media_publish` `creation_id` |
+| confirm | `GET /{ig-media-id}?fields=id,permalink,owner` |
+
+Host `graph.facebook.com`, the linked Page's token in the `Authorization` header with
+`appsecret_proof`. Permissions: `instagram_basic`, `instagram_content_publish`,
+`pages_read_engagement` (now requested for Instagram accounts too), and the Page task
+`CREATE_CONTENT` or `MANAGE`. Specs: image JPEG, 8 MB, 4:5 to 1.91:1, 320 to 1440 px wide; Reel
+MP4/MOV, H.264 or HEVC, AAC, 23-60 fps, 3 s to 15 min, 300 MB, 0.01:1 to 10:1 (9:16 suggested).
+Containers expire after 24 hours. Quota: the reference example shows 50 per 24 hours, the guide
+says 100; we read it per account. v27.0 is current; these endpoints did not change.
+
+Checked 1 Dec 2026:
+developers.facebook.com/docs/instagram-platform/content-publishing/,
+.../instagram-graph-api/reference/ig-user/media, .../ig-user/media_publish, .../ig-container,
+.../ig-user/content_publishing_limit, .../instagram-graph-api/reference/error-codes,
+.../reference/instagram-media.
+
+## Setup
+
+- `PUBLISHING_MODE=simulator` also simulates Instagram (ids start with 9100, permalinks on
+  `simulated-instagram.invalid`). `live` uses the same Meta app secret and token key as Facebook.
+- Migration `061e11e0fa9d` (after `2f8f82d7391c`): `provider_container_id` and
+  `publish_requested_at` on `publication_attempts`. No new grants. Rollback:
+  `alembic downgrade 2f8f82d7391c` drops them; posts already on Instagram stay.
+- Media releases: `permitted_channels` now accepts `instagram`; a file showing a person needs it
+  to go to Instagram.
+
+## Simulated and pending
+
+- **Simulated:** every test uses a fake Instagram Graph (`tests/publication_world.FakeInstagram`)
+  and the adapter tests use `httpx.MockTransport`. Nothing has been sent to a real Instagram
+  account.
+- **Pending, needs Meta access:** a real image and Reel test publish on a test Instagram
+  professional account linked to a test Page (app in development mode, the Page admin as app
+  tester, `instagram_content_publish` granted), with redacted traces of container, status, quota,
+  publish and permalink calls; confirming the `status` text format on ERROR and the real
+  `quota_total`; Meta reaching our signed S3 URL for images and video.
+- **Pending, other work:** NRC-12 approval wiring (everything is BLOCKED
+  `APPROVAL_GUARD_UNAVAILABLE` until then). Stored images can be PNG or JPEG; Instagram takes
+  JPEG only and nothing converts yet, so a PNG is refused (`MEDIA_TYPE_MISMATCH`).
+  Video uploads (NRC-3 takes images only). Removing a live post, carousels and Stories (NRC-32).
+  Frontend screens (Praneeth).

@@ -1,0 +1,1537 @@
+"""Publication dispatch in the connector worker (NRC-14): the "publication.dispatch" handler and
+the schedule reconciler.
+
+Each dispatch event names a publication, its current attempt and the schedule version it was
+written for; an event whose version or attempt is no longer current is suppressed, so a
+reschedule, cancel or retry can never be undone by an old event. Delivery steps:
+
+1. Due and not paused (global PUBLISHING_PAUSED or the tenant's pause), not missed, the account
+   not backing off or over its daily cap: QUEUED/SCHEDULED -> VALIDATING, committed.
+2. One transaction: NRC-12's approval guard first (it locks the creative and the study until
+   this commits), then the publication row lock and version guard, NRC-31's check_dispatch,
+   the content and media checks and the Page token; then VALIDATING -> SUBMITTING, committed.
+3. The Meta call. Accepted: PROCESSING with Meta's ids, then confirmed by lookup to PUBLISHED
+   (permalink only from Meta's answer). Certainly refused: BLOCKED, FAILED, or back to QUEUED
+   with per-account backoff. Maybe accepted: UNKNOWN, reconciled by the recorded ids; with no
+   id it waits for a person. Nothing is ever sent twice blindly.
+
+Instagram (NRC-15) is a second channel on the same records: in SUBMITTING the worker creates a
+media container and commits its id, polls it until FINISHED (the publication stays SUBMITTING,
+state_code INSTAGRAM_CONTAINER_IN_PROGRESS), reads the account's publishing quota, runs the
+approval guard again on a fresh clock (a refusal is BLOCKED, nothing published), commits
+publish_requested_at and only then calls media_publish. A Facebook Reel likewise re-checks the
+approval after its upload and before finish_reel. A restart before that mark re-checks
+everything and goes on with the recorded container; after it, the outcome is looked up by the
+container, never published again.
+
+The database is the schedule authority: the outbox row's available_at is the timer, and
+repair_schedules() re-creates the dispatch event of any due publication that lost it. In AWS,
+EventBridge Scheduler would only nudge the worker at dispatch_at (see docs/publications.md).
+"""
+
+import json
+import logging
+import secrets
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Final, Protocol
+from uuid import UUID
+
+import httpx
+from pydantic import SecretStr
+from sqlalchemy import func, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm.attributes import set_committed_value
+
+from app.core.config import Settings
+from app.core.crypto import TokenCipher, TokenDecryptError
+from app.core.request_context import request_id_var
+from app.db.session import bind_tenant
+from app.models import (
+    ChannelAccount,
+    OutboxEvent,
+    Publication,
+    PublicationAccountBackoff,
+    PublicationAttempt,
+)
+from app.models.channel_accounts import AccountChannel
+from app.models.enums import ExecutionState, JobStage
+from app.models.publications import STATE_MESSAGE_MAX_CHARS, PublicationState
+from app.schemas.channel_capabilities import ContentType, Network
+from app.schemas.social_access import DispatchAuthorization
+from app.services import dispatch_gate, jobs
+from app.services.channel_accounts import decrypt_account_token
+from app.services.providers.instagram_publisher import (
+    CONTAINER_GONE,
+    DAILY_LIMIT_SUBCODE,
+    ContainerKind,
+    ContainerPhase,
+    HttpInstagramPublisher,
+    InstagramPublisher,
+)
+from app.services.providers.instagram_publisher_simulator import SimulatedInstagramPublisher
+from app.services.providers.meta_publisher import (
+    FailureKind,
+    HttpMetaPublisher,
+    MetaOutcomeUnknownError,
+    MetaPublisher,
+    MetaPublishError,
+    PostReceipt,
+    ReelPhase,
+)
+from app.services.providers.meta_publisher_simulator import SimulatedMetaPublisher
+from app.services.publication_approval import (
+    APPROVAL_GUARD_WIRED,
+    ApprovalGuard,
+    build_approval_guard,
+)
+from app.services.publication_checks import (
+    BlockReason,
+    ContentTarget,
+    MediaObject,
+    PublicationBlockedError,
+    PublishContent,
+    blocked,
+    check_content,
+)
+from app.services.publications import (
+    IN_FLIGHT,
+    PUBLICATION_EVENT,
+    WAITING,
+    check_approval,
+    dispatch_event,
+    has_provider_id,
+    tenant_paused,
+)
+from app.services.storage import ObjectStorage, StorageError
+from app.workers.common import WorkerConfigError, backoff_seconds
+
+if TYPE_CHECKING:
+    from app.workers.connector import LeasedEvent, Step
+
+logger = logging.getLogger(__name__)
+
+# state_code while a publication waits without failing (the UI shows why).
+PUBLISHING_PAUSED: Final = "PUBLISHING_PAUSED"
+ACCOUNT_BACKOFF: Final = "ACCOUNT_BACKOFF"
+ACCOUNT_DAILY_LIMIT: Final = "ACCOUNT_DAILY_LIMIT"
+PROVIDER_RETRY: Final = "PROVIDER_RETRY"
+# state_code of FAILED and UNKNOWN outcomes.
+PROVIDER_REJECTED: Final = "PROVIDER_REJECTED"
+PROVIDER_RETRIES_EXHAUSTED: Final = "PROVIDER_RETRIES_EXHAUSTED"
+PROVIDER_PROCESSING_FAILED: Final = "PROVIDER_PROCESSING_FAILED"
+UPLOAD_INCOMPLETE: Final = "PROVIDER_UPLOAD_INCOMPLETE"
+OUTCOME_UNKNOWN: Final = "PROVIDER_OUTCOME_UNKNOWN"
+SUBMIT_INTERRUPTED: Final = "SUBMIT_INTERRUPTED"
+PROCESSING_TIMEOUT: Final = "PROCESSING_TIMEOUT"
+CONFIRMATION_UNAVAILABLE: Final = "CONFIRMATION_UNAVAILABLE"
+# Instagram (NRC-15). While the container is processing the publication stays SUBMITTING with
+# this code; nothing is visible yet.
+CONTAINER_IN_PROGRESS: Final = "INSTAGRAM_CONTAINER_IN_PROGRESS"
+# FAILED codes: the container can never be published, and nothing was.
+CONTAINER_EXPIRED: Final = "INSTAGRAM_CONTAINER_EXPIRED"
+CONTAINER_TIMEOUT: Final = "INSTAGRAM_CONTAINER_TIMEOUT"
+# Waits: Instagram's own publishing quota for the account is used up.
+PROVIDER_DAILY_LIMIT: Final = "PROVIDER_DAILY_LIMIT"
+# Meta's guidance: poll a container about once a minute.
+CONTAINER_POLL_SECONDS: Final = 60.0
+_DAY_SECONDS: Final = 86_400
+_DAY: Final = timedelta(hours=24)
+_MAX_BACKOFF_EXPONENT: Final = 20
+_RECONCILE_BATCH: Final = 100
+_NEEDS_DISPATCH = text(
+    "SELECT publication_id, tenant_id FROM publications_needing_dispatch(:batch)"
+)
+_jitter = secrets.SystemRandom()
+
+
+class MediaLinks(Protocol):
+    """Signs a short-lived URL Meta can fetch the approved file from (ObjectStorage)."""
+
+    @property
+    def bucket(self) -> str: ...
+
+    async def presigned_get(
+        self, key: str, *, version_id: str | None = None, expires_in: int
+    ) -> str: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Publishing:
+    """What dispatch needs besides the session; built once per worker by build_publishing."""
+
+    # None: PUBLISHING_MODE=off, every due publication is BLOCKED (PUBLISHING_DISABLED).
+    publisher: MetaPublisher | None
+    # The Instagram client; None exactly when publisher is None.
+    instagram: InstagramPublisher | None
+    # None: NRC-12 not wired, every dispatch is BLOCKED (APPROVAL_GUARD_UNAVAILABLE).
+    guard: ApprovalGuard | None
+    cipher: TokenCipher | None
+    media: MediaLinks | None
+    # The time the approval is re-checked at right before the call that makes a post visible
+    # (_recheck_approval). Not step.now: container processing and uploads take a while.
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+
+
+@dataclass(frozen=True, slots=True)
+class _EventIds:
+    publication_id: UUID
+    attempt_id: UUID
+    schedule_version: int
+
+
+def _event_ids(payload: Mapping[str, object]) -> _EventIds | None:
+    try:
+        version = payload["schedule_version"]
+        if not isinstance(version, int):
+            return None
+        return _EventIds(
+            UUID(str(payload["publication_id"])), UUID(str(payload["attempt_id"])), version
+        )
+    except KeyError, ValueError:
+        return None
+
+
+def _metric(
+    name: str,
+    value: int,
+    publication: Publication,
+    attempt: PublicationAttempt,
+    *,
+    level: int = logging.INFO,
+) -> None:
+    # One log line per metric, ids and numbers only; the log pipeline turns these into metrics.
+    logger.log(
+        level,
+        "publication metric=%s value=%s publication=%s attempt=%s tenant=%s account=%s "
+        "state=%s correlation_id=%s",
+        name,
+        value,
+        publication.id,
+        attempt.id,
+        publication.tenant_id,
+        publication.channel_account_id,
+        publication.state.value,
+        publication.correlation_id,
+    )
+
+
+def _ms(delta: timedelta) -> int:
+    return max(0, int(delta.total_seconds() * 1000))
+
+
+def _message(error: PublicationBlockedError) -> str:
+    # Details are codes and ids (stale reasons, availability); kept on the record for the UI.
+    if not error.details:
+        return error.message[:STATE_MESSAGE_MAX_CHARS]
+    details = json.dumps(error.details, sort_keys=True, allow_nan=False)
+    return f"{error.message} {details}"[:STATE_MESSAGE_MAX_CHARS]
+
+
+async def _move(
+    db: AsyncSession,
+    publication: Publication,
+    to: PublicationState,
+    *,
+    allowed_from: frozenset[PublicationState],
+    code: str | None = None,
+    message: str | None = None,
+    **values: object,
+) -> bool:
+    """Guarded transition: only from allowed_from, and only while the schedule version and
+    attempt are still the ones this event was for (a cancel or retry in between wins)."""
+    version = await db.scalar(
+        update(Publication)
+        .where(
+            Publication.tenant_id == publication.tenant_id,
+            Publication.id == publication.id,
+            Publication.state.in_(allowed_from),
+            Publication.schedule_version == publication.schedule_version,
+            Publication.current_attempt_id == publication.current_attempt_id,
+        )
+        .values(
+            state=to,
+            state_code=code,
+            state_message=message,
+            version=Publication.version + 1,
+            updated_at=func.now(),
+            **values,
+        )
+        .returning(Publication.version)
+        .execution_options(synchronize_session=False)
+    )
+    if version is None:
+        return False
+    set_committed_value(publication, "state", to)
+    set_committed_value(publication, "version", version)
+    logger.info(
+        "publication state changed publication=%s tenant=%s state=%s code=%s",
+        publication.id,
+        publication.tenant_id,
+        to.value,
+        code,
+    )
+    return True
+
+
+async def _update_attempt(db: AsyncSession, attempt: PublicationAttempt, **values: object) -> None:
+    await db.execute(
+        update(PublicationAttempt)
+        .where(
+            PublicationAttempt.tenant_id == attempt.tenant_id,
+            PublicationAttempt.id == attempt.id,
+        )
+        .values(updated_at=func.now(), **values)
+        .execution_options(synchronize_session=False)
+    )
+    for name, value in values.items():
+        set_committed_value(attempt, name, value)
+
+
+async def _job(
+    db: AsyncSession, attempt: PublicationAttempt, to: ExecutionState, **values: object
+) -> None:
+    # The carrier job follows the attempt coarsely; a finished job never changes again.
+    await jobs.transition(
+        db, attempt.job_id, allowed_from=jobs.NON_TERMINAL_STATES, to=to, **values
+    )
+
+
+class PublicationDispatchHandler:
+    """The EventHandler for "publication.dispatch" events (registered in the connector)."""
+
+    def __init__(self, publishing: Publishing) -> None:
+        self._p = publishing
+
+    async def handle(self, db: AsyncSession, event: LeasedEvent, step: Step) -> float | None:
+        ids = _event_ids(event.payload)
+        if ids is None:
+            logger.error(
+                "publication event malformed event=%s tenant=%s", event.id, event.tenant_id
+            )
+            return None
+        publication = await _load(db, event.tenant_id, ids.publication_id)
+        if publication is None:
+            return None
+        # The creating request's id, so every log line of this delivery can be correlated.
+        token = request_id_var.set(publication.correlation_id)
+        try:
+            return await self._step(db, publication, ids, step)
+        finally:
+            request_id_var.reset(token)
+
+    async def _step(
+        self, db: AsyncSession, publication: Publication, ids: _EventIds, step: Step
+    ) -> float | None:
+        attempt = await db.scalar(
+            select(PublicationAttempt)
+            .where(
+                PublicationAttempt.tenant_id == publication.tenant_id,
+                PublicationAttempt.id == ids.attempt_id,
+            )
+            .execution_options(populate_existing=True)
+        )
+        if (
+            attempt is None
+            or publication.current_attempt_id != attempt.id
+            or publication.schedule_version != ids.schedule_version
+        ):
+            logger.info(
+                "publication event suppressed (superseded) publication=%s tenant=%s "
+                "event_schedule_version=%s current_schedule_version=%s",
+                publication.id,
+                publication.tenant_id,
+                ids.schedule_version,
+                publication.schedule_version,
+            )
+            return None
+        match publication.state:
+            case PublicationState.QUEUED | PublicationState.SCHEDULED:
+                return await self._begin(db, publication, attempt, step)
+            case PublicationState.VALIDATING:
+                return await self._validate_and_submit(db, publication, attempt, step)
+            case PublicationState.SUBMITTING if _instagram_not_yet_published(publication, attempt):
+                # Instagram before media_publish (container processing, or a restart): nothing
+                # can be visible, so it goes on with the recorded container.
+                return await self._resume_instagram(db, publication, attempt, step)
+            case PublicationState.SUBMITTING:
+                # A worker stopped after committing SUBMITTING: Meta may have the post.
+                return await self._unknown(
+                    db,
+                    publication,
+                    attempt,
+                    SUBMIT_INTERRUPTED,
+                    "Sending was interrupted; Meta may have the post.",
+                    None,
+                    step,
+                )
+            case PublicationState.PROCESSING | PublicationState.UNKNOWN:
+                return await self._lookup(db, publication, attempt, step)
+            case _:
+                # PUBLISHED, FAILED, BLOCKED, CANCELLED: nothing left to do.
+                return None
+
+    async def _begin(
+        self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step
+    ) -> float | None:
+        settings = step.settings
+        if publication.dispatch_at > step.now:
+            # Early (a clock difference, or rescheduled later): come back when due.
+            return (publication.dispatch_at - step.now).total_seconds()
+        if settings.publishing_paused or await tenant_paused(db, publication.tenant_id):
+            await _note_waiting(db, publication, PUBLISHING_PAUSED)
+            return settings.publication_pause_recheck_seconds
+        late = step.now - publication.dispatch_at
+        if late > timedelta(seconds=settings.publication_missed_window_seconds):
+            error = blocked(BlockReason.SCHEDULE_MISSED, late_seconds=int(late.total_seconds()))
+            await self._finish(db, publication, attempt, PublicationState.BLOCKED, error, step)
+            return None
+        wait = await _account_wait(db, publication, step)
+        if wait is not None:
+            code, seconds = wait
+            await _note_waiting(db, publication, code)
+            return seconds
+        if not await _move(db, publication, PublicationState.VALIDATING, allowed_from=WAITING):
+            return None
+        await _update_attempt(
+            db, attempt, state=PublicationState.VALIDATING, validating_at=step.now
+        )
+        await _job(db, attempt, ExecutionState.RUNNING)
+        await db.commit()
+        return await self._validate_and_submit(db, publication, attempt, step)
+
+    async def _validate_and_submit(
+        self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step
+    ) -> float | None:
+        if self._p.guard is None:
+            error = blocked(BlockReason.APPROVAL_GUARD_UNAVAILABLE)
+            await self._finish(db, publication, attempt, PublicationState.BLOCKED, error, step)
+            return None
+        try:
+            # First call of this transaction: it may commit its own evidence when it refuses.
+            await check_approval(db, self._p.guard, publication.tenant_id, publication, step.now)
+        except PublicationBlockedError as error:
+            await self._finish(db, publication, attempt, PublicationState.BLOCKED, error, step)
+            return None
+        locked = await db.scalar(
+            select(Publication)
+            .where(Publication.tenant_id == publication.tenant_id, Publication.id == publication.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if (
+            locked is None
+            or locked.state is not PublicationState.VALIDATING
+            or locked.schedule_version != publication.schedule_version
+        ):
+            return None
+        if step.settings.publishing_paused or await tenant_paused(db, locked.tenant_id):
+            back = PublicationState.QUEUED if locked.publish_now else PublicationState.SCHEDULED
+            if await _move(
+                db,
+                locked,
+                back,
+                allowed_from=frozenset({PublicationState.VALIDATING}),
+                code=PUBLISHING_PAUSED,
+            ):
+                await _update_attempt(db, attempt, state=back)
+            return step.settings.publication_pause_recheck_seconds
+        # NRC-31's publish gate next: who may publish to this account, its state and capability.
+        decision = await dispatch_gate.check_dispatch(
+            db,
+            DispatchAuthorization.model_validate(locked.dispatch_authorization),
+            publication_ref=str(locked.id),
+        )
+        if decision.reason is not None:
+            refusal = PublicationBlockedError(
+                decision.reason.value, dispatch_gate.MESSAGES[decision.reason], decision.details
+            )
+            await self._finish(db, locked, attempt, PublicationState.BLOCKED, refusal, step)
+            return None
+        try:
+            ready = await self._ready(db, locked, step)
+        except PublicationBlockedError as error:
+            await self._finish(db, locked, attempt, PublicationState.BLOCKED, error, step)
+            return None
+        except StorageError:
+            # Signing the media URL failed: retry later, nothing was sent. The gate's history
+            # entry is kept; the next try records another.
+            return backoff_seconds(step.event_attempts, step.settings)
+        # The lag is measured once per attempt (an Instagram resume passes here again).
+        first_submit = attempt.due_to_submit_ms is None
+        lag = _ms(step.now - locked.dispatch_at) if first_submit else attempt.due_to_submit_ms
+        if not await _move(
+            db,
+            locked,
+            PublicationState.SUBMITTING,
+            allowed_from=frozenset({PublicationState.VALIDATING}),
+        ):
+            return None
+        await _update_attempt(
+            db,
+            attempt,
+            state=PublicationState.SUBMITTING,
+            submitted_at=step.now,
+            due_to_submit_ms=lag,
+        )
+        await _job(db, attempt, ExecutionState.RUNNING, stage=JobStage.SUBMITTING)
+        if first_submit and lag is not None:
+            _metric("publication.due_to_submit_lag_ms", lag, locked, attempt)
+        # Committed before the call: after a crash this attempt is reconciled, never resent.
+        await db.commit()
+        await step.heartbeat(db)
+        return await self._submit(db, locked, attempt, ready, step)
+
+    async def _ready(self, db: AsyncSession, publication: Publication, step: Step) -> _Ready:
+        """Re-read everything the post depends on; raises PublicationBlockedError."""
+        publisher, instagram = self._p.publisher, self._p.instagram
+        if publisher is None or (
+            publication.channel is AccountChannel.INSTAGRAM and instagram is None
+        ):
+            raise blocked(BlockReason.PUBLISHING_DISABLED)
+        content = await check_content(
+            db,
+            ContentTarget(
+                publication.tenant_id,
+                publication.creative_id,
+                publication.creative_version,
+                publication.content_type,
+                publication.asset_id,
+                Network(publication.channel.value),
+            ),
+            step.now,
+        )
+        account = await _account(db, publication)
+        if account is None:
+            raise blocked(BlockReason.ACCOUNT_TOKEN_MISSING)
+        token = self._token(account)
+        media_url = await self._media_url(content.media, step.settings)
+        return _Ready(
+            publisher,
+            instagram,
+            account.page_id,
+            account.provider_account_id,
+            token,
+            content,
+            media_url,
+        )
+
+    def _token(self, account: ChannelAccount | None) -> SecretStr:
+        if account is None or self._p.cipher is None:
+            raise blocked(BlockReason.ACCOUNT_TOKEN_MISSING)
+        try:
+            return decrypt_account_token(self._p.cipher, account)
+        except TokenDecryptError:
+            raise blocked(BlockReason.ACCOUNT_TOKEN_MISSING) from None
+
+    async def _media_url(self, media: MediaObject | None, settings: Settings) -> str | None:
+        if media is None:
+            return None
+        storage = self._p.media
+        if storage is None or storage.bucket != media.bucket:
+            raise blocked(BlockReason.MEDIA_STORAGE_UNAVAILABLE)
+        # Short-lived and secret: passed to Meta only, never stored or logged.
+        return await storage.presigned_get(
+            media.key, version_id=media.version_id, expires_in=settings.asset_url_ttl_seconds
+        )
+
+    async def _submit(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        ready: _Ready,
+        step: Step,
+    ) -> float | None:
+        try:
+            if publication.channel is AccountChannel.INSTAGRAM:
+                sent = await self._send_instagram(db, publication, attempt, ready, step)
+                if not isinstance(sent, PostReceipt):
+                    return sent.delay
+                receipt = sent
+            else:
+                receipt = await self._send_facebook(db, publication, attempt, ready, step)
+        except MetaOutcomeUnknownError as error:
+            return await self._unknown(
+                db, publication, attempt, OUTCOME_UNKNOWN, error.message, error.trace_id, step
+            )
+        except MetaPublishError as error:
+            if publication.channel is AccountChannel.INSTAGRAM:
+                return await self._instagram_refused(db, publication, attempt, error, step)
+            return await self._refused(db, publication, attempt, error, step)
+        except PublicationBlockedError as error:
+            await self._finish(db, publication, attempt, PublicationState.BLOCKED, error, step)
+            return None
+        return await self._accepted(db, publication, attempt, receipt, step)
+
+    async def _send_facebook(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        ready: _Ready,
+        step: Step,
+    ) -> PostReceipt:
+        publisher = ready.publisher
+        match publication.content_type:
+            case ContentType.TEXT:
+                return await publisher.publish_text(
+                    ready.page_id, ready.token, ready.content.caption or ""
+                )
+            case ContentType.IMAGE:
+                return await publisher.publish_photo(
+                    ready.page_id, ready.token, ready.media_url or "", ready.content.caption
+                )
+            case ContentType.SHORT_VIDEO:
+                return await self._send_reel(db, publication, attempt, ready, step)
+            case _:
+                raise blocked(BlockReason.CHANNEL_NOT_SUPPORTED)
+
+    async def _send_reel(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        ready: _Ready,
+        step: Step,
+    ) -> PostReceipt:
+        video_id = attempt.provider_media_id
+        if video_id is None:
+            video_id = await ready.publisher.start_reel(ready.page_id, ready.token)
+            await _update_attempt(db, attempt, provider_media_id=video_id)
+            # Recorded before anything can become visible, so any later doubt is looked up.
+            await db.commit()
+            await step.heartbeat(db)
+        await ready.publisher.upload_reel(video_id, ready.token, ready.media_url or "")
+        await step.heartbeat(db)
+        # finish_reel is what makes the Reel visible; the upload may have taken a while.
+        await self._recheck_approval(db, publication)
+        return await ready.publisher.finish_reel(
+            ready.page_id, ready.token, video_id, ready.content.caption
+        )
+
+    async def _send_instagram(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        ready: _Ready,
+        step: Step,
+    ) -> PostReceipt | _Handled:
+        """Container, status, quota, the approval again, then media_publish. Only media_publish
+        can make the post visible, and it is sent only after publish_requested_at is committed."""
+        instagram = ready.instagram
+        if instagram is None:
+            raise blocked(BlockReason.PUBLISHING_DISABLED)
+        container_id = attempt.provider_container_id
+        if container_id is None:
+            kind = (
+                ContainerKind.REELS
+                if publication.content_type is ContentType.SHORT_VIDEO
+                else ContainerKind.IMAGE
+            )
+            container_id = await instagram.create_container(
+                ready.account_ref, ready.token, kind, ready.media_url or "", ready.content.caption
+            )
+            await _update_attempt(db, attempt, provider_container_id=container_id)
+            # Recorded before it is polled or published: a restart resumes with this container.
+            await db.commit()
+            await step.heartbeat(db)
+            logger.info(
+                "instagram container created publication=%s tenant=%s container=%s",
+                publication.id,
+                publication.tenant_id,
+                container_id,
+            )
+        status = await instagram.container_status(container_id, ready.token)
+        match status.phase:
+            case ContainerPhase.IN_PROGRESS:
+                return _Handled(await self._container_wait(db, publication, attempt, step))
+            case ContainerPhase.ERROR:
+                failure = PublicationBlockedError(
+                    PROVIDER_PROCESSING_FAILED,
+                    status.message,
+                    {"meta_subcode": status.error_subcode},
+                )
+                await self._finish(db, publication, attempt, PublicationState.FAILED, failure, step)
+                return _Handled(None)
+            case ContainerPhase.EXPIRED:
+                # Never published (that is what expired means): drop it and make a new one.
+                await _update_attempt(db, attempt, provider_container_id=None)
+                await db.commit()
+                return _Handled(step.settings.publication_poll_seconds)
+            case ContainerPhase.PUBLISHED:
+                # Instagram already published this container (an earlier answer was lost).
+                # Never publish it again: confirm it by lookup instead.
+                return PostReceipt(post_id=None, media_id=None, trace_id=status.trace_id)
+            case ContainerPhase.FINISHED:
+                pass
+        quota = await instagram.publishing_quota(ready.account_ref, ready.token)
+        if quota.exhausted:
+            return _Handled(
+                await self._quota_hold(db, publication, attempt, quota.window_seconds, step)
+            )
+        # The approval again, after the container and quota calls: it may have expired or been
+        # withdrawn while the container processed. A refusal ends BLOCKED with no mark written.
+        await self._recheck_approval(db, publication)
+        await _update_attempt(db, attempt, publish_requested_at=step.now)
+        # From this commit on the post may be live: this attempt is reconciled, never resent.
+        await db.commit()
+        await step.heartbeat(db)
+        published = await instagram.publish_container(ready.account_ref, ready.token, container_id)
+        return PostReceipt(post_id=published.media_id, media_id=None, trace_id=published.trace_id)
+
+    async def _recheck_approval(self, db: AsyncSession, publication: Publication) -> None:
+        """Run NRC-12's guard again, on a fresh clock, right before the call (or the publish
+        mark) that can make the post visible. The guard then holds the creative and study locks
+        until the caller's next commit, so the approval cannot change in between.
+
+        Raises:
+            PublicationBlockedError: the guard's code (e.g. APPROVAL_NOT_FRESH); _submit ends the
+                publication BLOCKED and nothing is sent.
+        """
+        guard = self._p.guard
+        if guard is None:
+            raise blocked(BlockReason.APPROVAL_GUARD_UNAVAILABLE)
+        # Ends the transaction (the lease renewal) so the guard is its first call again.
+        await db.commit()
+        await check_approval(db, guard, publication.tenant_id, publication, self._p.clock())
+
+    async def _resume_instagram(
+        self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step
+    ) -> float | None:
+        """SUBMITTING, before media_publish: the container is processing, or the worker stopped
+        between creating it and publishing it. Nothing can be visible yet."""
+        container_id = attempt.provider_container_id
+        instagram = self._p.instagram
+        if container_id is not None and instagram is not None:
+            try:
+                token = self._token(await _account(db, publication))
+                status = await instagram.container_status(container_id, token)
+            except PublicationBlockedError, MetaPublishError, MetaOutcomeUnknownError:
+                # The full checks below say why (token, account, publishing switched off).
+                status = None
+            if status is not None and status.phase is ContainerPhase.IN_PROGRESS:
+                return await self._container_wait(db, publication, attempt, step)
+        # Check everything again (approval, gate, content, token), then go on with the
+        # recorded container: a change since it was created still blocks the post.
+        if not await _move(
+            db,
+            publication,
+            PublicationState.VALIDATING,
+            allowed_from=frozenset({PublicationState.SUBMITTING}),
+        ):
+            return None
+        await _update_attempt(db, attempt, state=PublicationState.VALIDATING)
+        await db.commit()
+        logger.info(
+            "instagram publication resumed publication=%s tenant=%s container=%s",
+            publication.id,
+            publication.tenant_id,
+            container_id,
+        )
+        return await self._validate_and_submit(db, publication, attempt, step)
+
+    async def _container_wait(
+        self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step
+    ) -> float | None:
+        started = attempt.submitted_at or step.now
+        timeout = timedelta(seconds=step.settings.publication_processing_timeout_seconds)
+        if step.now - started > timeout:
+            failure = PublicationBlockedError(
+                CONTAINER_TIMEOUT,
+                "Instagram did not finish processing the media in time; nothing was published. "
+                "Retry to make a new container.",
+            )
+            await self._finish(db, publication, attempt, PublicationState.FAILED, failure, step)
+            return None
+        if publication.state_code != CONTAINER_IN_PROGRESS:
+            await _move(
+                db,
+                publication,
+                PublicationState.SUBMITTING,
+                allowed_from=frozenset({PublicationState.SUBMITTING}),
+                code=CONTAINER_IN_PROGRESS,
+            )
+            set_committed_value(publication, "state_code", CONTAINER_IN_PROGRESS)
+        return max(step.settings.publication_poll_seconds, CONTAINER_POLL_SECONDS)
+
+    async def _quota_hold(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        window_seconds: int,
+        step: Step,
+    ) -> float | None:
+        """Instagram's publishing quota is used up: nothing was published. Hold the account
+        (other accounts go on) and wait; the recorded container is reused if still valid."""
+        hold = float(
+            min(
+                step.settings.publication_account_backoff_max_seconds,
+                window_seconds or _DAY_SECONDS,
+            )
+        )
+        until = step.now + timedelta(seconds=hold)
+        await db.execute(
+            pg_insert(PublicationAccountBackoff)
+            .values(
+                tenant_id=publication.tenant_id,
+                channel_account_id=publication.channel_account_id,
+                blocked_until=until,
+                consecutive_failures=0,
+                last_error_code=PROVIDER_DAILY_LIMIT,
+            )
+            .on_conflict_do_update(
+                index_elements=[
+                    PublicationAccountBackoff.tenant_id,
+                    PublicationAccountBackoff.channel_account_id,
+                ],
+                set_={
+                    "blocked_until": until,
+                    "last_error_code": PROVIDER_DAILY_LIMIT,
+                    "updated_at": func.now(),
+                },
+            )
+        )
+        await _update_attempt(db, attempt, publish_requested_at=None)
+        if not await _move(
+            db,
+            publication,
+            PublicationState.QUEUED,
+            allowed_from=frozenset({PublicationState.SUBMITTING}),
+            code=PROVIDER_DAILY_LIMIT,
+            message="Instagram's daily publishing limit for this account is used up; it waits.",
+        ):
+            return None
+        await _update_attempt(db, attempt, state=PublicationState.QUEUED)
+        logger.warning(
+            "instagram publishing quota used up publication=%s tenant=%s account=%s seconds=%.0f",
+            publication.id,
+            publication.tenant_id,
+            publication.channel_account_id,
+            hold,
+        )
+        return hold
+
+    async def _instagram_refused(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        error: MetaPublishError,
+        step: Step,
+    ) -> float | None:
+        # Instagram certainly refused (a lost answer is MetaOutcomeUnknownError instead), so
+        # nothing was published by this call: the publish mark is lifted, and a container
+        # Instagram says is gone is dropped so the next try makes a new one.
+        changes: dict[str, object] = {}
+        if attempt.publish_requested_at is not None:
+            changes["publish_requested_at"] = None
+        if error.subcode in CONTAINER_GONE:
+            changes["provider_container_id"] = None
+        if changes:
+            await _update_attempt(db, attempt, **changes)
+        if error.subcode == DAILY_LIMIT_SUBCODE:
+            await _update_attempt(db, attempt, provider_trace_id=error.trace_id)
+            return await self._quota_hold(db, publication, attempt, _DAY_SECONDS, step)
+        return await self._refused(db, publication, attempt, error, step)
+
+    async def _accepted(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        receipt: PostReceipt,
+        step: Step,
+    ) -> float | None:
+        media_id = receipt.media_id or attempt.provider_media_id
+        moved = await _move(
+            db,
+            publication,
+            PublicationState.PROCESSING,
+            allowed_from=frozenset({PublicationState.SUBMITTING}),
+            provider_post_id=receipt.post_id,
+            provider_media_id=media_id,
+        )
+        if not moved:
+            return None
+        await _update_attempt(
+            db,
+            attempt,
+            state=PublicationState.PROCESSING,
+            provider_post_id=receipt.post_id,
+            provider_media_id=media_id,
+            provider_trace_id=receipt.trace_id,
+        )
+        await _reset_backoff(db, publication)
+        logger.info(
+            "publication accepted by provider publication=%s tenant=%s post=%s media=%s trace=%s",
+            publication.id,
+            publication.tenant_id,
+            receipt.post_id,
+            media_id,
+            receipt.trace_id,
+        )
+        await db.commit()
+        return await self._lookup(db, publication, attempt, step)
+
+    async def _refused(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        error: MetaPublishError,
+        step: Step,
+    ) -> float | None:
+        # Meta certainly created nothing for this request.
+        logger.warning(
+            "provider refused publication=%s tenant=%s kind=%s code=%s trace=%s",
+            publication.id,
+            publication.tenant_id,
+            error.kind.value,
+            error.code,
+            error.trace_id,
+        )
+        await _update_attempt(db, attempt, provider_trace_id=error.trace_id)
+        if error.kind is FailureKind.TOKEN_INVALID:
+            failure = blocked(BlockReason.ACCOUNT_TOKEN_INVALID, meta_code=error.code)
+            await self._finish(db, publication, attempt, PublicationState.BLOCKED, failure, step)
+            return None
+        if error.kind is FailureKind.PERMISSION:
+            failure = blocked(BlockReason.ACCOUNT_PERMISSION_MISSING, meta_code=error.code)
+            await self._finish(db, publication, attempt, PublicationState.BLOCKED, failure, step)
+            return None
+        if error.kind is FailureKind.REJECTED:
+            details: dict[str, object] = {"meta_code": error.code}
+            if error.subcode is not None:
+                details["meta_subcode"] = error.subcode
+            failure = PublicationBlockedError(PROVIDER_REJECTED, error.message, details)
+            await self._finish(db, publication, attempt, PublicationState.FAILED, failure, step)
+            return None
+        tries = attempt.submit_tries + 1
+        delay = await _backoff_account(db, publication, error, step)
+        if tries >= step.settings.publication_max_submit_tries:
+            failure = PublicationBlockedError(
+                PROVIDER_RETRIES_EXHAUSTED, f"Meta refused {tries} times: {error.message}"
+            )
+            await self._finish(db, publication, attempt, PublicationState.FAILED, failure, step)
+            return None
+        # Back to waiting: allowed only because Meta certainly did not accept the request.
+        if not await _move(
+            db,
+            publication,
+            PublicationState.QUEUED,
+            allowed_from=frozenset({PublicationState.SUBMITTING}),
+            code=PROVIDER_RETRY,
+            message=error.message[:STATE_MESSAGE_MAX_CHARS],
+        ):
+            return None
+        await _update_attempt(
+            db,
+            attempt,
+            state=PublicationState.QUEUED,
+            submit_tries=tries,
+            failure_code=error.kind.value,
+        )
+        return max(delay, backoff_seconds(tries, step.settings))
+
+    async def _unknown(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        code: str,
+        message: str,
+        trace_id: str | None,
+        step: Step | None,
+    ) -> float | None:
+        """Meta may have the post: hold it as UNKNOWN. Never resend; look it up if an id is
+        recorded, else stop for a person (POST /publications/{id}/reconcile)."""
+        moved = await _move(
+            db,
+            publication,
+            PublicationState.UNKNOWN,
+            allowed_from=frozenset(
+                {
+                    PublicationState.SUBMITTING,
+                    PublicationState.PROCESSING,
+                    PublicationState.UNKNOWN,
+                }
+            ),
+            code=code,
+            message=message[:STATE_MESSAGE_MAX_CHARS],
+            unknown_since=func.coalesce(Publication.unknown_since, func.now()),
+        )
+        if not moved:
+            return None
+        await _update_attempt(
+            db,
+            attempt,
+            state=PublicationState.UNKNOWN,
+            failure_code=code,
+            failure_message=message[:STATE_MESSAGE_MAX_CHARS],
+            provider_trace_id=trace_id or attempt.provider_trace_id,
+        )
+        await _job(db, attempt, ExecutionState.RUNNING, stage=JobStage.RECONCILE)
+        _metric("publication.outcome_unknown", 1, publication, attempt, level=logging.ERROR)
+        if step is not None and has_provider_id(attempt):
+            return step.settings.publication_poll_seconds
+        logger.error(
+            "publication needs operator review publication=%s tenant=%s code=%s",
+            publication.id,
+            publication.tenant_id,
+            code,
+        )
+        return None
+
+    async def _lookup(
+        self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step
+    ) -> float | None:
+        """Confirm a PROCESSING post, or reconcile an UNKNOWN one, by its recorded ids only."""
+        unknown = publication.state is PublicationState.UNKNOWN
+        if not has_provider_id(attempt):
+            return None
+        started = (publication.unknown_since if unknown else None) or attempt.submitted_at
+        timeout = timedelta(seconds=step.settings.publication_processing_timeout_seconds)
+        if started is not None and step.now - started > timeout:
+            if unknown:
+                logger.error(
+                    "publication still unknown, stopped for review publication=%s tenant=%s",
+                    publication.id,
+                    publication.tenant_id,
+                )
+                return None
+            return await self._unknown(
+                db,
+                publication,
+                attempt,
+                PROCESSING_TIMEOUT,
+                "Meta has not confirmed the post in time.",
+                None,
+                step,
+            )
+        publisher, instagram = self._p.publisher, self._p.instagram
+        account = await _account(db, publication)
+        on_instagram = publication.channel is AccountChannel.INSTAGRAM
+        try:
+            if publisher is None or (on_instagram and instagram is None):
+                raise blocked(BlockReason.PUBLISHING_DISABLED)
+            token = self._token(account)
+        except PublicationBlockedError as error:
+            return await self._unknown(
+                db, publication, attempt, CONFIRMATION_UNAVAILABLE, error.message, None, step
+            )
+        try:
+            if instagram is not None and account is not None and on_instagram:
+                return await self._check_instagram(
+                    db, publication, attempt, instagram, account.provider_account_id, token, step
+                )
+            return await self._check_provider(db, publication, attempt, publisher, token, step)
+        except MetaPublishError as error:
+            if error.kind in (FailureKind.RETRYABLE, FailureKind.THROTTLED):
+                return step.settings.publication_poll_seconds
+            return await self._unknown(
+                db,
+                publication,
+                attempt,
+                CONFIRMATION_UNAVAILABLE,
+                error.message,
+                error.trace_id,
+                step,
+            )
+        except MetaOutcomeUnknownError:
+            # Lookups create nothing; try again later.
+            return step.settings.publication_poll_seconds
+
+    async def _check_provider(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        publisher: MetaPublisher,
+        token: SecretStr,
+        step: Step,
+    ) -> float | None:
+        source = _outcome_source(publication, attempt)
+        if publication.content_type is ContentType.SHORT_VIDEO and attempt.provider_media_id:
+            status = await publisher.reel_status(attempt.provider_media_id, token)
+            if status.phase is ReelPhase.FAILED:
+                failure = PublicationBlockedError(
+                    PROVIDER_PROCESSING_FAILED, "Meta could not process or publish the video."
+                )
+                await self._finish(db, publication, attempt, PublicationState.FAILED, failure, step)
+                return None
+            if status.phase is ReelPhase.UPLOAD_INCOMPLETE:
+                if publication.state is PublicationState.UNKNOWN:
+                    # The file never finished uploading, so nothing can have been published.
+                    failure = PublicationBlockedError(
+                        UPLOAD_INCOMPLETE, "Meta never received the whole video; not published."
+                    )
+                    await self._finish(
+                        db, publication, attempt, PublicationState.FAILED, failure, step
+                    )
+                    return None
+                return step.settings.publication_poll_seconds
+            if status.phase is not ReelPhase.PUBLISHED:
+                return step.settings.publication_poll_seconds
+            permalink = await _permalink(publisher, attempt.provider_post_id, token)
+            await self._published(db, publication, attempt, permalink, source, step)
+            return None
+        if attempt.provider_post_id is None:
+            return None
+        post = await publisher.post_status(attempt.provider_post_id, token)
+        if not post.is_published:
+            return step.settings.publication_poll_seconds
+        await self._published(db, publication, attempt, post.permalink_url, source, step)
+        return None
+
+    async def _check_instagram(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        instagram: InstagramPublisher,
+        ig_user_id: str,
+        token: SecretStr,
+        step: Step,
+    ) -> float | None:
+        """Confirm by the IG media id when media_publish answered, else by the container."""
+        source = _outcome_source(publication, attempt)
+        if attempt.provider_post_id is not None:
+            # An IG media object exists only once published (and must be this account's).
+            media = await instagram.media_status(ig_user_id, attempt.provider_post_id, token)
+            await self._published(db, publication, attempt, media.permalink_url, source, step)
+            return None
+        if attempt.provider_container_id is None:
+            return None
+        status = await instagram.container_status(attempt.provider_container_id, token)
+        match status.phase:
+            case ContainerPhase.PUBLISHED:
+                # Published, but the answer with the media id was lost: no permalink to show.
+                await self._published(db, publication, attempt, None, source, step)
+                return None
+            case ContainerPhase.ERROR:
+                failure = PublicationBlockedError(
+                    PROVIDER_PROCESSING_FAILED,
+                    status.message,
+                    {"meta_subcode": status.error_subcode},
+                )
+                await self._finish(db, publication, attempt, PublicationState.FAILED, failure, step)
+                return None
+            case ContainerPhase.EXPIRED:
+                failure = PublicationBlockedError(
+                    CONTAINER_EXPIRED,
+                    "The Instagram container expired without being published; nothing was "
+                    "published. Retry to send it again.",
+                )
+                await self._finish(db, publication, attempt, PublicationState.FAILED, failure, step)
+                return None
+            case ContainerPhase.IN_PROGRESS | ContainerPhase.FINISHED:
+                # FINISHED after a lost publish answer is not proof of anything: keep asking
+                # until the timeout, then a person decides (runbook). Never published again.
+                return step.settings.publication_poll_seconds
+
+    async def _published(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        permalink: str | None,
+        source: str,
+        step: Step,
+    ) -> None:
+        moved = await _move(
+            db,
+            publication,
+            PublicationState.PUBLISHED,
+            allowed_from=frozenset({PublicationState.PROCESSING, PublicationState.UNKNOWN}),
+            permalink_url=permalink,
+            published_at=step.now,
+            provider_post_id=attempt.provider_post_id,
+            provider_media_id=attempt.provider_media_id,
+            unknown_since=None,
+        )
+        if not moved:
+            return
+        await _update_attempt(
+            db,
+            attempt,
+            state=PublicationState.PUBLISHED,
+            finished_at=step.now,
+            outcome_source=source,
+            failure_code=None,
+            failure_message=None,
+        )
+        await _job(db, attempt, ExecutionState.SUCCEEDED, stage=None)
+        _metric(
+            "publication.delivery_confirmed",
+            _ms(step.now - publication.dispatch_at),
+            publication,
+            attempt,
+        )
+
+    async def _finish(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        to: PublicationState,
+        error: PublicationBlockedError,
+        step: Step | None,
+    ) -> None:
+        # BLOCKED or FAILED: nothing (more) will be sent for this attempt.
+        now = datetime.now(UTC) if step is None else step.now
+        message = _message(error)
+        moved = await _move(
+            db,
+            publication,
+            to,
+            allowed_from=frozenset({*IN_FLIGHT, PublicationState.UNKNOWN}),
+            code=error.reason,
+            message=message,
+        )
+        if not moved:
+            return
+        await _update_attempt(
+            db,
+            attempt,
+            state=to,
+            failure_code=error.reason,
+            failure_message=message,
+            finished_at=now,
+        )
+        await _job(db, attempt, ExecutionState.FAILED, failure_code=error.reason[:64])
+        metric = "publication.blocked" if to is PublicationState.BLOCKED else "publication.failed"
+        _metric(metric, 1, publication, attempt, level=logging.WARNING)
+
+    async def give_up(self, db: AsyncSession, event: LeasedEvent, code: str) -> None:
+        ids = _event_ids(event.payload)
+        publication = None if ids is None else await _load(db, event.tenant_id, ids.publication_id)
+        if publication is None or ids is None or publication.current_attempt_id != ids.attempt_id:
+            return
+        attempt = await db.scalar(
+            select(PublicationAttempt).where(
+                PublicationAttempt.tenant_id == event.tenant_id,
+                PublicationAttempt.id == ids.attempt_id,
+            )
+        )
+        if attempt is None:
+            return
+        if _instagram_not_yet_published(publication, attempt):
+            failure = PublicationBlockedError(
+                code, "The worker gave up before publishing to Instagram; nothing was published."
+            )
+            await self._finish(db, publication, attempt, PublicationState.FAILED, failure, None)
+        elif publication.state in (PublicationState.SUBMITTING, PublicationState.PROCESSING):
+            await self._unknown(
+                db,
+                publication,
+                attempt,
+                code,
+                "The worker gave up while Meta may have the post.",
+                None,
+                None,
+            )
+        elif publication.state in IN_FLIGHT:
+            failure = PublicationBlockedError(code, "The worker gave up before sending.")
+            await self._finish(db, publication, attempt, PublicationState.FAILED, failure, None)
+
+
+@dataclass(frozen=True, slots=True)
+class _Ready:
+    publisher: MetaPublisher
+    instagram: InstagramPublisher | None
+    page_id: str
+    # Page id (Facebook) or Instagram user id: the account's own provider id.
+    account_ref: str
+    token: SecretStr
+    content: PublishContent
+    media_url: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Handled:
+    # The send step already settled what happens next: return this delay (None: done).
+    delay: float | None
+
+
+def _instagram_not_yet_published(publication: Publication, attempt: PublicationAttempt) -> bool:
+    # Instagram, SUBMITTING, and media_publish never sent: nothing can be visible.
+    return (
+        publication.channel is AccountChannel.INSTAGRAM
+        and publication.state is PublicationState.SUBMITTING
+        and attempt.publish_requested_at is None
+    )
+
+
+def _outcome_source(publication: Publication, attempt: PublicationAttempt) -> str:
+    if publication.state is PublicationState.PROCESSING:
+        return "submit"
+    return "operator" if attempt.resolved_by else "lookup"
+
+
+async def _load(db: AsyncSession, tenant_id: UUID, publication_id: UUID) -> Publication | None:
+    publication: Publication | None = await db.scalar(
+        select(Publication)
+        .where(Publication.tenant_id == tenant_id, Publication.id == publication_id)
+        .execution_options(populate_existing=True)
+    )
+    return publication
+
+
+async def _account(db: AsyncSession, publication: Publication) -> ChannelAccount | None:
+    account: ChannelAccount | None = await db.scalar(
+        select(ChannelAccount).where(
+            ChannelAccount.tenant_id == publication.tenant_id,
+            ChannelAccount.id == publication.channel_account_id,
+        )
+    )
+    return account
+
+
+async def _permalink(publisher: MetaPublisher, post_id: str | None, token: SecretStr) -> str | None:
+    # The reel is confirmed published; its permalink is shown only if Meta returns one.
+    if post_id is None:
+        return None
+    try:
+        post = await publisher.post_status(post_id, token)
+    except MetaPublishError, MetaOutcomeUnknownError:
+        return None
+    return post.permalink_url if post.is_published else None
+
+
+async def _note_waiting(db: AsyncSession, publication: Publication, code: str) -> None:
+    # Why it still waits, shown to the UI; written once, not on every recheck.
+    if publication.state_code == code:
+        return
+    await _move(db, publication, publication.state, allowed_from=WAITING, code=code)
+    set_committed_value(publication, "state_code", code)
+
+
+async def _account_wait(
+    db: AsyncSession, publication: Publication, step: Step
+) -> tuple[str, float] | None:
+    blocked_until = await db.scalar(
+        select(PublicationAccountBackoff.blocked_until).where(
+            PublicationAccountBackoff.tenant_id == publication.tenant_id,
+            PublicationAccountBackoff.channel_account_id == publication.channel_account_id,
+        )
+    )
+    if blocked_until is not None and blocked_until > step.now:
+        return ACCOUNT_BACKOFF, (blocked_until - step.now).total_seconds()
+    sent = await db.scalar(
+        select(func.count())
+        .select_from(PublicationAttempt)
+        .join(
+            Publication,
+            (Publication.tenant_id == PublicationAttempt.tenant_id)
+            & (Publication.id == PublicationAttempt.publication_id),
+        )
+        .where(
+            Publication.tenant_id == publication.tenant_id,
+            Publication.channel_account_id == publication.channel_account_id,
+            PublicationAttempt.submitted_at > step.now - _DAY,
+        )
+    )
+    if (sent or 0) >= step.settings.publication_max_per_account_per_day:
+        return ACCOUNT_DAILY_LIMIT, step.settings.publication_pause_recheck_seconds
+    return None
+
+
+async def _backoff_account(
+    db: AsyncSession, publication: Publication, error: MetaPublishError, step: Step
+) -> float:
+    """Hold this account's dispatches for a while; other accounts keep going."""
+    failures = await db.scalar(
+        pg_insert(PublicationAccountBackoff)
+        .values(
+            tenant_id=publication.tenant_id,
+            channel_account_id=publication.channel_account_id,
+            blocked_until=step.now,
+            consecutive_failures=1,
+            last_error_code=error.kind.value,
+        )
+        .on_conflict_do_update(
+            index_elements=[
+                PublicationAccountBackoff.tenant_id,
+                PublicationAccountBackoff.channel_account_id,
+            ],
+            set_={
+                "consecutive_failures": PublicationAccountBackoff.consecutive_failures + 1,
+                "last_error_code": error.kind.value,
+                "updated_at": func.now(),
+            },
+        )
+        .returning(PublicationAccountBackoff.consecutive_failures)
+    )
+    settings = step.settings
+    exponent = min(max((failures or 1) - 1, 0), _MAX_BACKOFF_EXPONENT)
+    delay = min(
+        settings.publication_account_backoff_max_seconds,
+        settings.publication_account_backoff_base_seconds * 2.0**exponent,
+    ) * _jitter.uniform(0.5, 1.0)
+    await db.execute(
+        update(PublicationAccountBackoff)
+        .where(
+            PublicationAccountBackoff.tenant_id == publication.tenant_id,
+            PublicationAccountBackoff.channel_account_id == publication.channel_account_id,
+        )
+        .values(blocked_until=step.now + timedelta(seconds=delay))
+        .execution_options(synchronize_session=False)
+    )
+    logger.warning(
+        "publication account backing off tenant=%s account=%s failures=%s seconds=%.0f",
+        publication.tenant_id,
+        publication.channel_account_id,
+        failures,
+        delay,
+    )
+    return delay
+
+
+async def _reset_backoff(db: AsyncSession, publication: Publication) -> None:
+    await db.execute(
+        update(PublicationAccountBackoff)
+        .where(
+            PublicationAccountBackoff.tenant_id == publication.tenant_id,
+            PublicationAccountBackoff.channel_account_id == publication.channel_account_id,
+            PublicationAccountBackoff.consecutive_failures > 0,
+        )
+        .values(consecutive_failures=0, updated_at=func.now())
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def repair_schedules(
+    sessions: async_sessionmaker[AsyncSession], *, batch: int = _RECONCILE_BATCH
+) -> int:
+    """Re-create the dispatch event of every due publication that has none for its current
+    schedule version (lost event, restore, a bug). Returns how many were repaired.
+
+    The database decides what is due; this is the safety net under any external trigger
+    (EventBridge Scheduler in AWS). Stale and cancelled schedules are not touched: the SQL
+    function returns only in-flight publications, and the handler suppresses old versions.
+    """
+    async with sessions() as db:
+        rows = (await db.execute(_NEEDS_DISPATCH, {"batch": batch})).all()
+        await db.commit()
+    repaired = 0
+    for row in rows:
+        async with sessions() as db:
+            await bind_tenant(db, row.tenant_id)
+            if await _repair_one(db, row.tenant_id, row.publication_id):
+                repaired += 1
+            await db.commit()
+    return repaired
+
+
+async def _repair_one(db: AsyncSession, tenant_id: UUID, publication_id: UUID) -> bool:
+    publication = await db.scalar(
+        select(Publication)
+        .where(Publication.tenant_id == tenant_id, Publication.id == publication_id)
+        .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
+    )
+    if (
+        publication is None
+        or publication.state not in IN_FLIGHT
+        or publication.current_attempt_id is None
+    ):
+        return False
+    job_id = await db.scalar(
+        select(PublicationAttempt.job_id).where(
+            PublicationAttempt.tenant_id == publication.tenant_id,
+            PublicationAttempt.id == publication.current_attempt_id,
+        )
+    )
+    if job_id is None:
+        return False
+    pending = await db.scalar(
+        select(OutboxEvent.id).where(
+            OutboxEvent.tenant_id == publication.tenant_id,
+            OutboxEvent.job_id == job_id,
+            OutboxEvent.event_type == PUBLICATION_EVENT,
+            OutboxEvent.processed_at.is_(None),
+            OutboxEvent.payload["schedule_version"].as_integer() == publication.schedule_version,
+        )
+    )
+    if pending is not None:
+        return False
+    db.add(
+        dispatch_event(
+            publication.tenant_id,
+            job_id,
+            publication.id,
+            publication.current_attempt_id,
+            publication.schedule_version,
+            func.now(),
+        )
+    )
+    logger.warning(
+        "publication schedule repaired publication=%s tenant=%s state=%s schedule_version=%s",
+        publication.id,
+        publication.tenant_id,
+        publication.state.value,
+        publication.schedule_version,
+    )
+    return True
+
+
+def check_live_publishing(settings: Settings, guard: ApprovalGuard | None) -> None:
+    """PUBLISHING_MODE=live is the operational enablement; it refuses until it is safe."""
+    problems: list[str] = []
+    if not APPROVAL_GUARD_WIRED or guard is None:
+        problems.append("the approval guard (NRC-12) is not wired")
+    if settings.meta_app_secret is None:
+        problems.append("missing META_APP_SECRET")
+    if settings.token_encryption_key is None:
+        problems.append("missing TOKEN_ENCRYPTION_KEY")
+    if not settings.aws_s3_bucket:
+        problems.append("missing AWS_S3_BUCKET (image and video posts need storage)")
+    if problems:
+        raise WorkerConfigError(f"PUBLISHING_MODE=live refused: {'; '.join(problems)}")
+
+
+def check_publishing_settings(settings: Settings) -> None:
+    # At worker start, before anything is leased.
+    if settings.publishing_mode == "live":
+        check_live_publishing(settings, build_approval_guard())
+
+
+def build_publishing(settings: Settings, http: httpx.AsyncClient) -> Publishing:
+    guard = build_approval_guard()
+    publisher: MetaPublisher | None = None
+    instagram: InstagramPublisher | None = None
+    if settings.publishing_mode == "live":
+        check_live_publishing(settings, guard)
+        if settings.meta_app_secret is not None:
+            publisher = HttpMetaPublisher(
+                http,
+                graph_base_url=str(settings.meta_graph_base_url),
+                version=settings.meta_graph_version,
+                app_secret=settings.meta_app_secret,
+            )
+            instagram = HttpInstagramPublisher(
+                http,
+                graph_base_url=str(settings.meta_graph_base_url),
+                version=settings.meta_graph_version,
+                app_secret=settings.meta_app_secret,
+            )
+    elif settings.publishing_mode == "simulator":
+        logger.warning(
+            "PUBLISHING_MODE=simulator: Facebook and Instagram posts are SIMULATED in memory"
+        )
+        publisher = SimulatedMetaPublisher()
+        instagram = SimulatedInstagramPublisher()
+    return Publishing(
+        publisher=publisher,
+        instagram=instagram,
+        guard=guard,
+        cipher=TokenCipher(settings.token_encryption_key)
+        if settings.token_encryption_key
+        else None,
+        media=ObjectStorage(settings) if settings.aws_s3_bucket else None,
+    )

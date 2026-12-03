@@ -109,6 +109,14 @@ read-only), and `uv run python -m scripts.job_operations` replays or settles one
 Job states, cancel, replay, settle and the provider limits:
 [docs/runbooks/durable-jobs.md](docs/runbooks/durable-jobs.md).
 
+The same worker sends scheduled Facebook posts (NRC-14) and Instagram images and Reels
+(NRC-15, [docs/instagram-publishing.md](docs/instagram-publishing.md)). `PUBLISHING_MODE`
+defaults to `off`; `simulator` publishes to an in-memory, clearly simulated Page and
+Instagram account. Until NRC-12 approvals are wired
+every publication is BLOCKED (`APPROVAL_GUARD_UNAVAILABLE`). Flow, states and settings:
+[docs/publications.md](docs/publications.md); UNKNOWN outcomes:
+[docs/runbooks/publication-unknown.md](docs/runbooks/publication-unknown.md).
+
 ### Higgsfield (live)
 
 Live mode (`GENERATION_MODE=live`) stays off: the worker refuses to start until the validation-PASS

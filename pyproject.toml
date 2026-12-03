@@ -19,6 +19,9 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0.40",
     # 1.6 added RequestBodyLimitMiddleware, which app.main relies on.
     "starlette>=1.6",
+    # IANA time zones for scheduled posts (zoneinfo): Windows and slim images may have no system
+    # copy, and the locked package keeps DST rules the same in every environment (PSF-maintained).
+    "tzdata>=2025.2",
     "uvicorn>=0.35",
 ]
 
