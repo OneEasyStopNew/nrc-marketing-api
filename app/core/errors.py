@@ -31,6 +31,20 @@ class ValidationJobError(AppError):
     code = "VALIDATION_JOB_INVALID"
 
 
+class VideoStageError(ValidationJobError):
+    # Worker-only: a video stage checkpoint is unusable (a malformed key, a summary that is not
+    # JSON or is over the size cap, an output key that is a URL). A fault in the stage's code, so
+    # never retried: the job fails at once with this code.
+    code = "VIDEO_STAGE_INVALID"
+
+
+class VideoFrameError(ValidationJobError):
+    # Worker-only: no usable frames can be taken from a stored video (the tool refused a clip that
+    # passed the upload checks, it made none, or a frame is over the providers' size limit).
+    # Retrying gives the same result, so the job fails at once with this code.
+    code = "VIDEO_FRAME_INVALID"
+
+
 class AuthenticationError(AppError):
     code = "UNAUTHENTICATED"
     default_message = "Authentication is required."
@@ -236,6 +250,14 @@ class DependencyUnavailableError(AppError):
     code = "DEPENDENCY_UNAVAILABLE"
     default_message = "A required service is temporarily unavailable."
     retryable = True
+
+
+class VideoToolUnavailableError(DependencyUnavailableError):
+    # The video tool (ffmpeg) could not start or ran past its timeout and was killed. The clip is
+    # inside every upload limit, so a slow or busy pod is the likelier cause: retryable, within
+    # the job's attempts and deadline.
+    code = "VIDEO_TOOL_UNAVAILABLE"
+    default_message = "The video tool is not available right now."
 
 
 class PolicySourceStorageUnavailableError(DependencyUnavailableError):

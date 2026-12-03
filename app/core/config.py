@@ -293,6 +293,15 @@ class Settings(RetrievalSettings):
     # Address-space limit for each probe or decode child (POSIX workers; ignored on Windows,
     # where local development runs). The pod's own limit stays the outer bound.
     video_tool_memory_bytes: int = Field(default=2_147_483_648, ge=268_435_456, le=17_179_869_184)
+    # Video validation (NRC-9) reads the on-screen text of one frame every this many milliseconds.
+    # 1000 means a disclosure shown for 3 s is seen in about 3 samples; a coarser interval makes
+    # the disclosure-duration check say it cannot tell (never PASS). Every setting here that
+    # decides a result belongs in the video job's reuse key.
+    video_keyframe_interval_ms: int = Field(default=1000, ge=250, le=10_000)
+    # Most frames sampled from one clip. OCR costs one page per frame, so this caps a clip's OCR
+    # spend; a clip longer than count x interval is sampled only up to there, and the sampling
+    # reports that it was cut (the coverage manifest says so).
+    video_keyframe_max_count: int = Field(default=120, ge=1, le=600)
     # Streaming one object to the worker's temp file must finish within this, so a stalled or
     # trickling connection cannot hold the worker (the upload is retried like any outage).
     media_download_timeout_seconds: int = Field(default=300, ge=10, le=3_600)
