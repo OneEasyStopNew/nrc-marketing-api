@@ -7,7 +7,7 @@ import pytest
 from pydantic import BaseModel
 
 from app.models.enums import JobStage
-from app.schemas.assets import AssetRead, MediaPage
+from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.channel_accounts import (
     ChannelAccountList,
     ChannelAccountPage,
@@ -63,6 +63,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AccessGroupPage,
         AccessGroupRead,
         AccountCapabilityRead,
+        ArchiveState,
         AssetRead,
         CapabilityRegistryRead,
         ChannelAccountList,
