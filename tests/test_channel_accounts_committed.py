@@ -104,12 +104,14 @@ async def tenant(test_env: IntegrationEnv) -> AsyncIterator[SeededTenant]:
 
 
 @pytest.fixture
-def graph() -> FakeGraph:
+def meta_graph() -> FakeGraph:
     return FakeGraph()
 
 
 @pytest.fixture
-async def http(signing_key: RSAPrivateKey, graph: FakeGraph) -> AsyncIterator[httpx.AsyncClient]:
+async def http(
+    signing_key: RSAPrivateKey, meta_graph: FakeGraph
+) -> AsyncIterator[httpx.AsyncClient]:
     config = MetaConfig(
         app_id="123456789",
         redirect_uri=f"https://api.example.org{CALLBACK}",
@@ -123,7 +125,7 @@ async def http(signing_key: RSAPrivateKey, graph: FakeGraph) -> AsyncIterator[ht
     app = create_app()
     app.dependency_overrides[get_signing_keys] = lambda: StaticKeys(signing_key)
     app.dependency_overrides[get_meta_config] = lambda: config
-    app.dependency_overrides[get_meta_graph] = lambda: graph
+    app.dependency_overrides[get_meta_graph] = lambda: meta_graph
     async with (
         LifespanManager(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
@@ -224,7 +226,7 @@ async def test_check_after_disconnect_answers_disconnected_without_asking_meta(
     http: httpx.AsyncClient,
     tenant: SeededTenant,
     signing_key: RSAPrivateKey,
-    graph: FakeGraph,
+    meta_graph: FakeGraph,
 ) -> None:
     headers = AuthHeaders(signing_key)(ADMIN, tenant.tenant_id)
     account_id = await _connected_page_id(http, headers)
@@ -238,7 +240,7 @@ async def test_check_after_disconnect_answers_disconnected_without_asking_meta(
     assert checked.json() == disconnected.json()
     assert checked.json()["state"] == "DISCONNECTED"
     assert checked.json()["can_publish"] is False
-    assert graph.debug_calls == 0
+    assert meta_graph.debug_calls == 0
 
 
 async def _until_waiting_or_done(test_env: IntegrationEnv, other: asyncio.Task[Any]) -> bool:
