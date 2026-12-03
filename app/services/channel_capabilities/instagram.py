@@ -70,8 +70,9 @@ RECORD: Final = CapabilityRecord(
             "images and MP4/MOV videos in any mix, each within the image or video rule. Item "
             "containers (is_carousel_item), then a CAROUSEL container (children, caption), "
             "status FINISHED, quota (a carousel is one post), media_publish. Instagram crops "
-            "every image to the first item's ratio; captions go on the carousel only. Built by "
-            "NRC-32.",
+            "every item to the first item's ratio, so items must share its width:height (within "
+            "1%; mixed framing is refused, CAROUSEL_MIXED_FRAMING). Captions go on the "
+            "carousel only. Built by NRC-32.",
             min_items=CAROUSEL_MIN_ITEMS,
             max_items=CAROUSEL_MAX_ITEMS,
             mime_types=("image/jpeg", "video/mp4", "video/quicktime"),

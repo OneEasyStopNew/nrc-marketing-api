@@ -7,11 +7,12 @@ neither owns and keeps the publication safe on its own while NRC-12 is not wired
 
 A carousel or multi-photo post (NRC-32) is checked item by item, in the approved order, before
 anything is sent: every item must pass the same lineage, authorization, type, size and shape
-checks, and the item count must be within the network's limits.
+checks, and the item count must be within the network's limits. An Instagram carousel's items
+must also share the first item's framing (width:height), since Instagram crops to it.
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -58,6 +59,9 @@ class BlockReason(StrEnum):
     MEDIA_NOT_FOUND = "MEDIA_NOT_FOUND"
     # A carousel or multi-photo post with fewer or more items than the network takes (NRC-32).
     MEDIA_ITEM_COUNT = "MEDIA_ITEM_COUNT"
+    # An Instagram carousel item whose width:height differs from the first item's: Instagram
+    # crops every item to the first one's ratio, which could cut off a disclosure (NRC-32).
+    CAROUSEL_MIXED_FRAMING = "CAROUSEL_MIXED_FRAMING"
     MEDIA_TYPE_MISMATCH = "MEDIA_TYPE_MISMATCH"
     MEDIA_TOO_LARGE = "MEDIA_TOO_LARGE"
     MEDIA_ASPECT_RATIO = "MEDIA_ASPECT_RATIO"
@@ -94,6 +98,9 @@ MESSAGES: Final = {
     BlockReason.MEDIA_NOT_FOUND: "The media file is not in this tenant's library.",
     BlockReason.MEDIA_ITEM_COUNT: "This post has fewer or more media items than this network "
     "takes for it.",
+    BlockReason.CAROUSEL_MIXED_FRAMING: "Instagram crops every carousel item to the first "
+    "item's width:height, which could cut off part of an item such as a disclosure. Use items "
+    "with the same framing as the first.",
     BlockReason.MEDIA_TYPE_MISMATCH: "The media file is not a type this network accepts for "
     "this post (Instagram takes JPEG images and MP4/MOV video; Facebook multi-photo posts take "
     "JPEG and PNG photos).",
@@ -125,6 +132,14 @@ _CAPTION_TAG_LIMITS: Final[Mapping[Network, tuple[int, int]]] = MappingProxyType
 # Content types whose items may be images or videos: each item also meets the network's own
 # image or video rule (size; a carousel item also its shape).
 _MIXED_ITEMS: Final = frozenset({ContentType.MULTI_IMAGE, ContentType.STORY})
+# Networks that crop every item of a multi-item post to the first item's width:height. Instagram
+# says so for carousels (developers.facebook.com/docs/instagram-platform/content-publishing).
+# Facebook's Page photo reference describes resizing, not cropping, so its multi-photo posts are
+# not refused for mixed framing.
+_CROPS_TO_FIRST_ITEM: Final = frozenset({Network.INSTAGRAM})
+# Two items count as the same framing when their width:height differ by at most 1% (pixel
+# rounding, e.g. 1080x1350 and 1080x1349).
+_FRAMING_TOLERANCE: Final = Fraction(1, 100)
 # A hashtag is # and word characters (any script); a mention is @ and an Instagram username
 # (letters, digits, periods, underscores). Not counted inside words or e-mail addresses.
 _HASHTAG: Final = re.compile(r"(?<![\w#])#\w+")
@@ -333,7 +348,45 @@ async def _check_media(
             if several:
                 error.details["position"] = position
             raise
+    if target.content_type is ContentType.MULTI_IMAGE and target.network in _CROPS_TO_FIRST_ITEM:
+        # Every item was found above, so the lookup cannot miss.
+        check_carousel_framing(
+            [
+                (found[asset_id][0].width_px, found[asset_id][0].height_px)
+                for asset_id in target.asset_ids
+            ]
+        )
     return tuple(items)
+
+
+def check_carousel_framing(shapes: Sequence[tuple[int, int]]) -> None:
+    """Refuse a carousel whose items do not all share the first item's width:height.
+
+    Instagram crops every carousel item to the first item's ratio, so a differently framed item
+    loses part of its picture, possibly a disclosure. Rather than approve crops nobody has seen,
+    such a carousel is refused, at scheduling and again before sending.
+
+    Args:
+        shapes: (width, height) in pixels of each item, in the approved order.
+
+    Raises:
+        PublicationBlockedError: CAROUSEL_MIXED_FRAMING, naming the first differing item
+            (details.position, from 0) and both shapes.
+    """
+    if len(shapes) < 2:
+        return
+    first_width, first_height = shapes[0]
+    first = Fraction(max(first_width, 1), max(first_height, 1))
+    for position, (width, height) in enumerate(shapes[1:], start=1):
+        if abs(Fraction(max(width, 1), max(height, 1)) / first - 1) > _FRAMING_TOLERANCE:
+            raise blocked(
+                BlockReason.CAROUSEL_MIXED_FRAMING,
+                position=position,
+                width_px=width,
+                height_px=height,
+                first_width_px=first_width,
+                first_height_px=first_height,
+            )
 
 
 def _check_item(

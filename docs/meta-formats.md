@@ -7,7 +7,7 @@ No second scheduler. Frontend samples: `contracts/examples/meta_formats.json`.
 
 | `content_type` | Instagram | Facebook Page |
 |---|---|---|
-| `multi_image` | carousel, 2-10 items, JPEG images and MP4/MOV videos mixed | multi-photo post, 2-10 JPEG/PNG photos |
+| `multi_image` | carousel, 2-10 items, JPEG images and MP4/MOV videos mixed, all framed like the first | multi-photo post, 2-10 JPEG/PNG photos |
 | `story` | Story, one JPEG image or MP4/MOV video | Page Story, one JPEG/PNG photo or MP4 video (9:16) |
 
 Already built elsewhere: Instagram single image and Reels (NRC-15), Facebook text, image and
@@ -38,8 +38,27 @@ a Story keeps the image size limit (Instagram 8 MB, Facebook 10 MB) and its vide
 0.1:1 to 10:1, Facebook 9:16). Stories take no caption in either API, so none is sent and caption
 limits do not apply to them.
 
+Carousel framing (Instagram only): Instagram crops every carousel item to the first item's
+width:height ("Carousel images are all cropped based on the first image in the carousel, with
+the default being a 1:1 aspect ratio",
+developers.facebook.com/docs/instagram-platform/content-publishing, checked 3 Dec 2026, v27.0).
+A crop nobody approved could cut off a disclosure, so every item must have the first item's
+width:height within 1% (pixel rounding, e.g. 1080x1350 and 1080x1349); otherwise the carousel is
+refused with `CAROUSEL_MIXED_FRAMING` (`position`, `width_px`, `height_px`, `first_width_px`,
+`first_height_px`): 409 at scheduling, BLOCKED before sending, nothing sent. Videos count too.
+We reject rather than approve the final crops: the approval covers the files as uploaded, and we
+do not render Instagram's crop. Facebook multi-photo posts may mix framing: the Page photo
+reference (developers.facebook.com/docs/graph-api/reference/page/photos/) says Facebook resizes
+photos for display and says nothing about cropping them to the first one.
+
 The approval must cover the items in the same order: the clearance's `asset_ids` must equal the
 publication's (`APPROVAL_MISMATCH` otherwise). NRC-12 approves one asset today, see pending.
+
+The approval guard runs twice per send: with the other checks, and again on a fresh clock after
+the preparatory calls (item containers, carousel container, quota, unpublished photo uploads,
+Story upload) and right before `publish_requested_at` is committed, on every path here and on
+NRC-15's. An approval that expired or was withdrawn meanwhile is BLOCKED with the guard's code
+(`APPROVAL_NOT_FRESH`): no mark, no visible call.
 
 ## Flow and crash safety
 
@@ -77,7 +96,13 @@ Tests that fail if a guard is removed (checked by removing each): item ids commi
 (`test_an_item_that_stops_passing_after_scheduling_blocks_the_whole_carousel`), the mark before
 the visible call (`test_a_crash_after_the_publish_mark_is_never_posted_again`), approved order
 (`test_the_approval_must_cover_the_items_in_the_same_order`), a failed item stops the carousel
-(`test_a_carousel_item_in_error_fails_the_post_and_publishes_nothing`). All in
+(`test_a_carousel_item_in_error_fails_the_post_and_publishes_nothing`), mixed framing refused
+(`test_a_carousel_with_mixed_framing_is_refused_at_scheduling`,
+`test_mixed_framing_found_before_sending_blocks_the_carousel`), the approval rechecked before
+each mark (`test_a_carousel_whose_approval_expires_before_the_mark_is_not_published`,
+`test_an_instagram_story_whose_approval_expires_before_the_mark_is_not_published`,
+`test_a_multi_photo_post_whose_approval_expires_during_uploads_is_not_posted`,
+`test_a_page_story_whose_approval_expires_before_the_mark_is_not_posted`). All in
 `tests/test_meta_formats.py`.
 
 ## Graph API (pinned `META_GRAPH_VERSION=v26.0`; v27.0 is current, these calls are the same)
@@ -98,7 +123,11 @@ mixed, cropped to the first item's ratio, captions on the carousel only, one pos
 quota, 400 containers per account per 24 h; Story video MP4/MOV 3-60 s, 100 MB; Facebook
 unpublished photos are deleted after 24 h if unused, Meta states no multi-photo maximum; Page
 Story photo JPEG/PNG 10 MB, video MP4 9:16 3-60 s, and the media must not have been used in a
-published post. We send at most 10 items (this ticket's scope); raising it is a registry change.
+published post. The cap stays at 10 items (2-10, as agreed in review) although Meta now takes
+20; raising it is a registry change. Rechecked 3 Dec 2026: the content-publishing page still says
+"Carousels are limited to 20 images, videos, or a mix of the two" and "Carousel images are all
+cropped based on the first image in the carousel" (examples on v27.0); the Page photo reference
+documents resizing for display, not cropping.
 
 - developers.facebook.com/docs/instagram-platform/content-publishing/
 - developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media
@@ -126,6 +155,8 @@ posts already live stay live. `PUBLISHING_MODE=simulator` simulates the new call
   approved item in order) on its DispatchClearance, so a carousel can be approved as a whole
   (`app/services/publication_approval.py`). Until NRC-12 is wired everything is BLOCKED
   `APPROVAL_GUARD_UNAVAILABLE`, as before.
-- **Not built:** removing a live post (Jira could not be read to confirm scope; Instagram needs
-  `instagram_manage_contents`, which we do not request), Facebook long video, converting PNG to
-  JPEG for Instagram, video uploads in NRC-3 (video assets come from other paths for now).
+- **Separate story, not in NRC-32:** removing an already-live post (agreed in review). Instagram
+  would need `instagram_manage_contents`, which we do not request.
+- **Not built:** Facebook long video, converting PNG to JPEG for Instagram, video uploads in NRC-3
+  (video assets come from other paths for now), approving Instagram's final crops (mixed framing
+  is refused instead, see Checks).

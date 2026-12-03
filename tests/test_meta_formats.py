@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.api.routes.publications import get_approval_guard
 from app.core.config import Settings, get_settings
-from app.models import MediaUpload
+from app.models import Asset, MediaUpload
 from app.services.providers.instagram_publisher import (
     ContainerKind,
     ContainerPhase,
@@ -26,6 +26,8 @@ from app.services.providers.meta_publisher import (
     MetaOutcomeUnknownError,
     MetaPublishError,
 )
+from app.services.publication_checks import PublicationBlockedError, check_carousel_framing
+from app.workers.publications import Publishing
 from tests.conftest import AuthHeaders, Sessions, World
 from tests.publication_world import (
     CAPTION,
@@ -44,6 +46,8 @@ from tests.publication_world import (
 API = "/v1/marketing"
 BOTH = ["facebook", "instagram"]
 CAROUSEL_ITEMS = {ContainerKind.CAROUSEL_IMAGE, ContainerKind.CAROUSEL_VIDEO}
+# A carousel's items share the first item's framing (Instagram crops to it): 4:5 like _photo.
+FOUR_BY_FIVE = {"width": 1080, "height": 1350}
 
 
 @pytest.fixture
@@ -152,7 +156,7 @@ def _key(asset: UUID) -> str:
 async def test_an_instagram_carousel_is_one_post_with_its_items_in_the_approved_order(
     scene: Scene, connection: AsyncConnection, world: World
 ) -> None:
-    items = [await _photo(scene), await _video(scene), await _photo(scene)]
+    items = [await _photo(scene), await _video(scene, **FOUR_BY_FIVE), await _photo(scene)]
     published = await _schedule(scene, "multi_image", account=scene.ig_account, asset_ids=items)
 
     await scene.run()
@@ -221,7 +225,7 @@ async def test_a_restart_between_carousel_items_resumes_with_the_recorded_items(
 async def test_a_carousel_item_in_error_fails_the_post_and_publishes_nothing(
     scene: Scene, connection: AsyncConnection, world: World
 ) -> None:
-    items = [await _photo(scene), await _video(scene), await _photo(scene)]
+    items = [await _photo(scene), await _video(scene, **FOUR_BY_FIVE), await _photo(scene)]
     published = await _schedule(scene, "multi_image", account=scene.ig_account, asset_ids=items)
     await scene.run()
     children = (await scene.attempts(published["publication_id"]))[0].provider_child_ids or []
@@ -359,6 +363,183 @@ async def test_an_item_that_stops_passing_after_scheduling_blocks_the_whole_caro
     assert '"position": 2' in body["state_message"]
     # Not even the first item's container was made.
     assert scene.instagram.calls == []
+
+
+# Review: Instagram crops every carousel item to the first item's ratio, which could cut off a
+# disclosure, so a carousel with mixed framing is refused rather than sent.
+
+
+async def test_a_carousel_with_mixed_framing_is_refused_at_scheduling(scene: Scene) -> None:
+    ig = scene.ig_account
+    square = await _refusal(
+        scene,
+        "multi_image",
+        account=ig,
+        asset_ids=[
+            await _photo(scene),
+            await _photo(scene),
+            await _photo(scene, width=1080, height=1080),
+        ],
+    )
+    vertical_video = await _refusal(
+        scene, "multi_image", account=ig, asset_ids=[await _photo(scene), await _video(scene)]
+    )
+
+    assert square.status_code == 409
+    assert square.json()["details"] == {
+        "reason": "CAROUSEL_MIXED_FRAMING",
+        "position": 2,
+        "width_px": 1080,
+        "height_px": 1080,
+        "first_width_px": 1080,
+        "first_height_px": 1350,
+    }
+    assert vertical_video.json()["details"]["reason"] == "CAROUSEL_MIXED_FRAMING"
+    assert vertical_video.json()["details"]["position"] == 1
+    assert scene.instagram.calls == []
+
+
+async def test_framing_within_one_percent_is_the_same_and_publishes(scene: Scene) -> None:
+    # 1080x1349 is 4:5 within pixel rounding.
+    items = [await _photo(scene), await _photo(scene, width=1080, height=1349)]
+    published = await _schedule(scene, "multi_image", account=scene.ig_account, asset_ids=items)
+
+    await scene.run()
+
+    body = await _read(scene, published["publication_id"])
+    assert body["state"] == "PUBLISHED"
+    assert scene.instagram.sends() == 1
+
+
+async def test_mixed_framing_found_before_sending_blocks_the_carousel(scene: Scene) -> None:
+    items = [await _photo(scene) for _ in range(3)]
+    published = await _schedule(scene, "multi_image", account=scene.ig_account, asset_ids=items)
+
+    async def reframe_second(db: AsyncSession) -> None:
+        await db.execute(
+            update(Asset).where(Asset.id == items[1]).values(width_px=1080, height_px=1080)
+        )
+
+    await scene.owner(reframe_second)
+    await scene.run()
+
+    body = await _read(scene, published["publication_id"])
+    assert body["state"] == "BLOCKED"
+    assert body["state_code"] == "CAROUSEL_MIXED_FRAMING"
+    assert '"position": 1' in body["state_message"]
+    # Checked before anything is sent: not even the first item's container was made.
+    assert scene.instagram.calls == []
+
+
+async def test_a_facebook_multi_photo_post_may_mix_framing(scene: Scene) -> None:
+    # Facebook's Page photo reference describes resizing, not cropping to the first photo.
+    items = [
+        await scene.add_upload(mime_type="image/jpeg", width=1080, height=1350),
+        await scene.add_upload(mime_type="image/jpeg", width=1080, height=1080),
+    ]
+    published = await _schedule(scene, "multi_image", account=scene.account, asset_ids=items)
+
+    await scene.run()
+
+    body = await _read(scene, published["publication_id"])
+    assert body["state"] == "PUBLISHED"
+    assert scene.meta.sends() == 1
+
+
+@pytest.mark.parametrize(
+    ("shapes", "position"),
+    [
+        ([(1080, 1350), (1080, 1350), (2160, 2700)], None),
+        ([(1080, 1350), (1080, 1337)], None),
+        ([(1080, 1350), (1080, 1336)], 1),
+        ([(1080, 1080), (1080, 1350)], 1),
+        ([(1080, 1350), (1080, 1350), (1920, 1080)], 2),
+        ([(1080, 1350)], None),
+    ],
+)
+def test_carousel_framing_must_match_the_first_item(
+    shapes: list[tuple[int, int]], position: int | None
+) -> None:
+    if position is None:
+        check_carousel_framing(shapes)
+        return
+    with pytest.raises(PublicationBlockedError, match="crops every carousel item") as raised:
+        check_carousel_framing(shapes)
+    assert raised.value.reason == "CAROUSEL_MIXED_FRAMING"
+    assert raised.value.details["position"] == position
+
+
+# Review: every staged path checks the approval again, on a fresh clock, right before its
+# publish mark: a refusal is BLOCKED with the guard's code, no mark, no visible call.
+
+
+def _late(scene: Scene) -> Publishing:
+    # The approval expires in an hour; the recheck's clock is two hours on (e.g. long uploads).
+    scene.guard.expires_at = datetime.now(UTC) + timedelta(hours=1)
+    return scene.publishing(clock=lambda: datetime.now(UTC) + timedelta(hours=2))
+
+
+async def test_a_carousel_whose_approval_expires_before_the_mark_is_not_published(
+    scene: Scene,
+) -> None:
+    items = [await _photo(scene) for _ in range(2)]
+    published = await _schedule(scene, "multi_image", account=scene.ig_account, asset_ids=items)
+
+    await scene.run(publishing=_late(scene))
+
+    body = await _read(scene, published["publication_id"])
+    assert body["state"] == "BLOCKED"
+    assert body["state_code"] == "APPROVAL_NOT_FRESH"
+    assert body["attempts"][0]["publish_requested_at"] is None
+    assert body["attempts"][0]["provider_container_id"] is not None
+    assert "publish_container" not in scene.instagram.calls
+    assert scene.instagram.sends() == 0
+
+
+async def test_an_instagram_story_whose_approval_expires_before_the_mark_is_not_published(
+    scene: Scene,
+) -> None:
+    story = await scene.add_upload(mime_type="image/jpeg", channels=BOTH, width=1080, height=1920)
+    published = await _schedule(scene, "story", account=scene.ig_account, asset_id=story)
+
+    await scene.run(publishing=_late(scene))
+
+    body = await _read(scene, published["publication_id"])
+    assert body["state"] == "BLOCKED"
+    assert body["state_code"] == "APPROVAL_NOT_FRESH"
+    assert body["attempts"][0]["publish_requested_at"] is None
+    assert scene.instagram.sends() == 0
+
+
+async def test_a_multi_photo_post_whose_approval_expires_during_uploads_is_not_posted(
+    scene: Scene,
+) -> None:
+    items = [await scene.add_upload() for _ in range(2)]
+    published = await _schedule(scene, "multi_image", account=scene.account, asset_ids=items)
+
+    await scene.run(publishing=_late(scene))
+
+    body = await _read(scene, published["publication_id"])
+    assert body["state"] == "BLOCKED"
+    assert body["state_code"] == "APPROVAL_NOT_FRESH"
+    assert body["attempts"][0]["publish_requested_at"] is None
+    assert scene.meta.calls == ["upload_unpublished_photo", "upload_unpublished_photo"]
+    assert scene.meta.sends() == 0
+
+
+async def test_a_page_story_whose_approval_expires_before_the_mark_is_not_posted(
+    scene: Scene,
+) -> None:
+    photo = await scene.add_upload(width=1080, height=1080)
+    published = await _schedule(scene, "story", account=scene.account, asset_id=photo)
+
+    await scene.run(publishing=_late(scene))
+
+    body = await _read(scene, published["publication_id"])
+    assert body["state"] == "BLOCKED"
+    assert body["state_code"] == "APPROVAL_NOT_FRESH"
+    assert body["attempts"][0]["publish_requested_at"] is None
+    assert scene.meta.calls == ["upload_unpublished_photo"]
 
 
 async def test_the_approval_must_cover_the_items_in_the_same_order(scene: Scene) -> None:
