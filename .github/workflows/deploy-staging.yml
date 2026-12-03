@@ -1,8 +1,9 @@
 name: Deploy staging
 
 # Manual for now: Actions > Deploy staging > Run workflow, from main. Runs the full CI first,
-# builds one image tagged with the commit, pushes it to ECR, rebuilds the database Secrets from
-# Secrets Manager and upgrades the Helm release (deploy/helm-deploy.sh). The release's
+# builds two images tagged with the commit (the API image and the media worker's, which adds
+# ffmpeg), pushes them to ECR, rebuilds the database and Meta Secrets from Secrets Manager and
+# upgrades the Helm release (deploy/helm-deploy.sh). The release's
 # pre-upgrade job syncs the DB login roles and migrates before any new pod starts;
 # --rollback-on-failure puts the previous pods back if the rollout fails (the schema stays, so
 # migrations must be backward compatible).
@@ -57,6 +58,8 @@ jobs:
       RELEASE: nrc-marketing-api
       CHART: deploy/helm/nrc-marketing-api
       IMAGE_TAG: ${{ github.sha }}
+      # The media worker's image: same repository, its own immutable tag.
+      WORKER_IMAGE_TAG: ${{ github.sha }}-worker
     steps:
       - name: Only main deploys
         if: github.ref != 'refs/heads/main'
@@ -84,16 +87,25 @@ jobs:
       - name: Log in to ECR
         uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
 
-      - name: Build and push the image (tag = commit; ECR tags are immutable)
+      - name: Build and push the images (tags = commit; ECR tags are immutable)
         run: |
-          image="$REPOSITORY:$IMAGE_TAG"
-          if aws ecr describe-images --repository-name "${REPOSITORY#*/}" \
-              --image-ids imageTag="$IMAGE_TAG" >/dev/null 2>&1; then
-            echo "$image already exists; deploying it as is"
-          else
-            docker build --pull -t "$image" .
-            docker push "$image"
-          fi
+          set -euo pipefail
+          build_push() {  # <tag> [docker build args]: build and push, unless the tag exists
+            local tag="$1" image="$REPOSITORY:$1"
+            shift
+            if aws ecr describe-images --repository-name "${REPOSITORY#*/}" \
+                --image-ids imageTag="$tag" >/dev/null 2>&1; then
+              echo "$image already exists; deploying it as is"
+            else
+              docker build --pull "$@" -t "$image" .
+              docker push "$image"
+            fi
+          }
+          # The API image (also the connector worker, migration and cleanup jobs): the
+          # Dockerfile's last stage, exactly what a plain `docker build .` produces.
+          build_push "$IMAGE_TAG"
+          # The media worker's image: the same layers (cached from the build above) plus ffmpeg.
+          build_push "$WORKER_IMAGE_TAG" --target worker
 
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
@@ -104,35 +116,45 @@ jobs:
 
       # Plain k8s Secrets rebuilt on every deploy (no External Secrets yet). RDS rotates the
       # nrc_admin password, so it is read fresh each time. Values never reach the log or argv.
-      - name: Build the database Secrets from Secrets Manager
+      - name: Build the database and Meta Secrets from Secrets Manager
         env:
           DB_HOST: nrc-stg.proxy-c8pockw8afo3.us-east-1.rds.amazonaws.com
           DB_NAME: marketing
           APP_SECRET: nrc/stg/db-app
           WORKER_SECRET: nrc/stg/db-worker
           ADMIN_SECRET: arn:aws:secretsmanager:us-east-1:694702802041:secret:rds!cluster-c8ae2ea8-42a2-4575-ba0b-4e1cd7889adf-52QMHO
+          META_SECRET: nrc/stg/meta
         run: |
           set -euo pipefail
           umask 077
 
-          login() {  # <secret id> <username|password>: one field of an RDS login secret
+          # <secret id> <key>: one field of a JSON secret, non-empty and on one line (each value
+          # becomes one KEY=VALUE line of an env file below).
+          field() {
             aws secretsmanager get-secret-value --secret-id "$1" \
                 --query SecretString --output text \
-              | jq -er --arg k "$2" '.[$k] | strings' \
+              | jq -er --arg k "$2" '.[$k] | strings | select(length > 0 and (test("[\r\n]") | not))' \
               || { echo "secret $1 has no usable '$2'" >&2; return 1; }
           }
           enc() { jq -rn --arg v "$1" '$v | @uri'; }
 
-          app_user="$(login "$APP_SECRET" username)"
-          app_pass="$(login "$APP_SECRET" password)"
-          worker_user="$(login "$WORKER_SECRET" username)"
-          worker_pass="$(login "$WORKER_SECRET" password)"
-          admin_user="$(login "$ADMIN_SECRET" username)"
-          admin_pass="$(login "$ADMIN_SECRET" password)"
+          app_user="$(field "$APP_SECRET" username)"
+          app_pass="$(field "$APP_SECRET" password)"
+          worker_user="$(field "$WORKER_SECRET" username)"
+          worker_pass="$(field "$WORKER_SECRET" password)"
+          admin_user="$(field "$ADMIN_SECRET" username)"
+          admin_pass="$(field "$ADMIN_SECRET" password)"
           for value in "$app_pass" "$worker_pass" "$admin_pass"; do
             echo "::add-mask::$value"
             echo "::add-mask::$(enc "$value")"
           done
+          # The staging Meta app (NRC-13). The app id is public; the app secret and the key that
+          # seals provider tokens at rest are not.
+          meta_app_id="$(field "$META_SECRET" app_id)"
+          meta_app_secret="$(field "$META_SECRET" app_secret)"
+          token_key="$(field "$META_SECRET" token_encryption_key)"
+          echo "::add-mask::$meta_app_secret"
+          echo "::add-mask::$token_key"
 
           url() {  # <user> <password>
             printf 'postgresql+asyncpg://%s:%s@%s:5432/%s?ssl=require' \
@@ -166,13 +188,21 @@ jobs:
           APP_DB_PASSWORD=$app_pass
           WORKER_DB_PASSWORD=$worker_pass
           EOF
+          # Read by the API (connect flow, token sealing) and the connector worker (publishing).
+          apply_secret marketing-meta <<EOF
+          META_APP_ID=$meta_app_id
+          META_APP_SECRET=$meta_app_secret
+          TOKEN_ENCRYPTION_KEY=$token_key
+          EOF
 
       # What is in the way of the release, read-only. On the first Helm deploy these are the old
       # plain manifests' objects; the next step hands them over only when the run asks for it.
       - name: Plan
         run: |
           deploy/helm-deploy.sh plan -f "$CHART/values-staging.yaml" \
-            --set image.repository="$REPOSITORY" --set image.tag="$IMAGE_TAG"
+            --set image.repository="$REPOSITORY" --set image.tag="$IMAGE_TAG" \
+            --set mediaWorker.image.repository="$REPOSITORY" \
+            --set mediaWorker.image.tag="$WORKER_IMAGE_TAG"
 
       # deploy/helm-deploy.sh explains the first cutover; the rehearsal runs this same script.
       - name: Upgrade the release
@@ -180,7 +210,9 @@ jobs:
           CUTOVER: ${{ inputs.first_helm_cutover && 'allow' || 'refuse' }}
         run: |
           deploy/helm-deploy.sh deploy -f "$CHART/values-staging.yaml" \
-            --set image.repository="$REPOSITORY" --set image.tag="$IMAGE_TAG"
+            --set image.repository="$REPOSITORY" --set image.tag="$IMAGE_TAG" \
+            --set mediaWorker.image.repository="$REPOSITORY" \
+            --set mediaWorker.image.tag="$WORKER_IMAGE_TAG"
 
       - name: Show what is running
         if: always()

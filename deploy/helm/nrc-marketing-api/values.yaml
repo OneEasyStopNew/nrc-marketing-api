@@ -2,7 +2,9 @@
 # Nothing secret goes in a values file: secrets reach pods from existing Kubernetes Secrets.
 
 image:
-  # ECR repository URL, e.g. <account>.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/marketing-api
+  # The API image (`docker build .`), also run by the connector worker, the migration job and the
+  # upload cleanup job. The media worker has its own (mediaWorker.image). ECR repository URL, e.g.
+  # <account>.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/marketing-api
   repository: ""
   # Immutable tag: the git commit SHA. The deploy workflow sets it; empty fails the render.
   tag: ""
@@ -19,7 +21,9 @@ env:
 # them from Secrets Manager before each upgrade; docs/deploy.md lists the keys each one needs.
 secrets:
   api: []
+  # The connector worker and the upload cleanup job.
   worker: []
+  mediaWorker: []
   migrations: []
 
 podSecurityContext:
@@ -74,6 +78,15 @@ api:
     # same target group only under this name (deploy/helm-deploy.sh plan says which one it found).
     name: ""
     targetGroupARN: ""
+  # A second target group on the same Service: API Gateway sends provider callbacks (/webhooks/...,
+  # outside /v1, e.g. the Meta OAuth callback) to their own target group. Same rules as the
+  # binding above: Helm never deletes it, and only one binding may serve a target group.
+  webhookTargetGroupBinding:
+    enabled: false
+    # Binding name; empty means <API name>-webhooks.
+    name: ""
+    # Required when enabled; the render fails without it.
+    targetGroupARN: ""
   nodeSelector: {}
   tolerations: []
 
@@ -117,6 +130,54 @@ worker:
       # Empty: the first of secrets.worker.
       secretName: ""
       secretKey: KEDA_DATABASE_URL
+
+# Media worker (NRC-3, NRC-4, templates/media-worker.yaml): `python -m app.workers.media` inspects
+# completed client uploads (images, videos, policy sources) as marketing_worker, one upload at a
+# time per pod. Off in an environment that has no uploads; without it uploads stay QUARANTINED.
+mediaWorker:
+  enabled: true
+  # Deployment name; empty means <release>-media-worker.
+  name: ""
+  # The worker target of the Dockerfile (`docker build --target worker`): the API image plus
+  # ffmpeg/ffprobe, which the worker refuses to start without. Never the API image.
+  image:
+    # Empty means image.repository (the same ECR repository, a tag of its own).
+    repository: ""
+    # Immutable tag, e.g. <commit>-worker. Required when enabled; the deploy workflow sets it.
+    tag: ""
+  # 0 keeps the Deployment with no pods: use it while the worker can't start (no live malware
+  # scanner yet), so `helm upgrade --wait` isn't held up by a pod in CrashLoopBackOff.
+  replicas: 1
+  serviceAccount:
+    create: true
+    name: nrc-marketing-media-worker
+    annotations: {}
+  resources:
+    # Memory: each ffprobe/ffmpeg child runs under an address-space limit of
+    # VIDEO_TOOL_MEMORY_BYTES (2 GiB by default) and the Python process holds at most one decoded
+    # image (MAX_IMAGE_PIXELS 25 MP, about 100 MB) or one policy source (50 MiB) on top of its own
+    # ~300 MB. The limit sits above 2 GiB + that, so a greedy clip fails inside its own limit (a
+    # clean rejection) before the kernel OOM-kills the whole container (a lost attempt and a
+    # leftover temp file). Most uploads need far less, hence the 1Gi request.
+    # CPU: decoding a clip is CPU-bound and must finish within VIDEO_DECODE_TIMEOUT_SECONDS (120 s);
+    # no CPU limit, so it can use idle node CPU.
+    # Ephemeral storage: the /tmp emptyDir below (512Mi) plus logs.
+    requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: 512Mi}
+    limits: {memory: 2560Mi, ephemeral-storage: 1Gi}
+  # /tmp (TMPDIR is unset, so tempfile uses it): each upload streams to a temp directory that is
+  # removed when the inspection ends, one upload at a time, at most UPLOAD_VIDEO_MAX_BYTES
+  # (100 MiB; images 20 MiB, policy sources 50 MiB). A container restart (OOM kill) skips that
+  # cleanup and the emptyDir survives it, so a leftover can sit next to the next upload: 2 x 100
+  # MiB, with room for one more leftover in 512Mi. Above the limit the kubelet evicts the pod and
+  # its replacement starts with an empty /tmp. Raise it with UPLOAD_VIDEO_MAX_BYTES.
+  tmpSizeLimit: 512Mi
+  # On SIGTERM the worker stops leasing once its current batch (up to WORKER_MAX_EVENTS_PER_RUN
+  # uploads, leased one at a time) ends. One video is a download, a probe (30 s) and a decode
+  # (120 s at most). A pod killed mid-inspection costs that upload one of its
+  # MEDIA_INSPECTION_MAX_ATTEMPTS; its lease expires and another pod picks it up.
+  terminationGracePeriodSeconds: 180
+  nodeSelector: {}
+  tolerations: []
 
 # Upload cleanup (NRC-3, templates/upload-cleanup-cronjob.yaml): a CronJob that runs
 # `python -m app.workers.cleanup` once per schedule as marketing_worker (WORKER_DATABASE_URL from

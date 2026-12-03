@@ -18,6 +18,13 @@ worker:
     limits: {memory: 64Mi}
   terminationGracePeriodSeconds: 5
 
+# Staging keeps the media worker at 0 replicas (no live malware scanner yet), so its Deployment is
+# rendered and installed here with no pod; the stand-in has no media worker. A tag of its own: the
+# chart refuses the API image for it.
+mediaWorker:
+  image:
+    tag: media-worker
+
 migrations:
   activeDeadlineSeconds: 120
   resources:

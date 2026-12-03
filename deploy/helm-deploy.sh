@@ -138,8 +138,9 @@ read_chart() {
   svc_name="$(yq 'select(.kind == "Service") | .metadata.name' "$RENDERED")"
   svc_port="$(yq 'select(.kind == "Service") | .spec.ports[0].port' "$RENDERED")"
   api_selector="$(yq -o=json -I=0 'select(.kind == "Deployment" and .metadata.labels."app.kubernetes.io/component" == "api") | .spec.selector.matchLabels' "$RENDERED")"
-  tgb_name="$(yq 'select(.kind == "TargetGroupBinding") | .metadata.name' "$RENDERED")"
-  tgb_arn="$(yq 'select(.kind == "TargetGroupBinding") | .spec.targetGroupARN' "$RENDERED")"
+  # The API's own binding, the one the old manifests had; the webhooks binding is new.
+  tgb_name="$(yq 'select(.kind == "TargetGroupBinding" and .metadata.labels."nrc-marketing/target-group" == "api") | .metadata.name' "$RENDERED")"
+  tgb_arn="$(yq 'select(.kind == "TargetGroupBinding" and .metadata.labels."nrc-marketing/target-group" == "api") | .spec.targetGroupARN' "$RENDERED")"
   if [ -z "$api_name" ] || [ -z "$worker_name" ] || [ -z "$svc_name" ]; then
     die "the chart did not render the API, worker and Service"
   fi
@@ -178,14 +179,23 @@ plan() {
     die "these exist and are not managed by release $RELEASE, and the cutover does not hand them over: ${in_the_way[*]}"
   fi
 
-  if [ -n "$tgb_arn" ]; then
-    # Only one binding may serve a target group: deleting a binding deregisters every target.
-    local others
-    others="$(k get targetgroupbindings.elbv2.k8s.aws -o json | jq -r --arg arn "$tgb_arn" --arg name "$tgb_name" \
+  # Only one binding may serve a target group: deleting a binding deregisters every target. Checked
+  # for each binding the chart renders (the API's and, when enabled, the webhooks one).
+  local group arn others
+  while read -r group name arn; do
+    [ -n "$arn" ] || continue
+    others="$(k get targetgroupbindings.elbv2.k8s.aws -o json | jq -r --arg arn "$arn" --arg name "$name" \
       '.items[] | select(.spec.targetGroupARN == $arn and .metadata.name != $name) | .metadata.name')"
     if [ -n "$others" ]; then
-      die "target group $tgb_arn is already bound by: $(echo "$others" | tr '\n' ' ')- set api.targetGroupBinding.name to that binding's name so the release adopts it instead of adding a second one"
+      if [ "$group" = api ]; then
+        die "target group $arn is already bound by: $(echo "$others" | tr '\n' ' ')- set api.targetGroupBinding.name to that binding's name so the release adopts it instead of adding a second one"
+      fi
+      # Only the API's binding is handed over by the first cutover.
+      die "target group $arn ($group) is already bound by: $(echo "$others" | tr '\n' ' ')- the release adds its own binding $name; remove that one first or hand it over by hand"
     fi
+  done < <(yq 'select(.kind == "TargetGroupBinding") | [.metadata.labels."nrc-marketing/target-group", .metadata.name, .spec.targetGroupARN] | join(" ")' "$RENDERED")
+
+  if [ -n "$tgb_arn" ]; then
     if [ -n "$OLD_TGB" ]; then
       local ref
       ref="$(get_json "$OLD_TGB" | jq -r '"\(.spec.serviceRef.name):\(.spec.serviceRef.port) \(.spec.targetType)"')"

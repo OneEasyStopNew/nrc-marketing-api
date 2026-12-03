@@ -152,22 +152,41 @@ spec:
           type: Utilization
           averageUtilization: {{ .Values.api.hpa.targetCPUUtilizationPercentage }}
 {{- end }}
-{{- if .Values.api.targetGroupBinding.enabled }}
+{{- /* Target group bindings on the API Service: the API's own target group and, separately, the
+one API Gateway sends provider callbacks (/webhooks/...) to. The label tells them apart for
+deploy/helm-deploy.sh. */}}
+{{- $apiName := include "nrc.apiName" . }}
+{{- $bindings := list
+  (dict "key" "targetGroupBinding" "group" "api" "default" $apiName)
+  (dict "key" "webhookTargetGroupBinding" "group" "webhooks" "default" (printf "%s-webhooks" $apiName)) }}
+{{- with .Values.api }}
+{{- if and .targetGroupBinding.enabled .webhookTargetGroupBinding.enabled .webhookTargetGroupBinding.targetGroupARN (eq .targetGroupBinding.targetGroupARN .webhookTargetGroupBinding.targetGroupARN) }}
+{{- fail "api.webhookTargetGroupBinding.targetGroupARN is the API's own target group; it must be the webhooks target group (one binding per target group)" }}
+{{- end }}
+{{- end }}
+{{- range $binding := $bindings }}
+{{- $values := index $.Values.api $binding.key }}
+{{- if $values.enabled }}
+{{- if not $values.targetGroupARN }}
+{{- fail (printf "api.%s.targetGroupARN is required when api.%s.enabled (the ALB target group's ARN)" $binding.key $binding.key) }}
+{{- end }}
 ---
 apiVersion: elbv2.k8s.aws/v1beta1
 kind: TargetGroupBinding
 metadata:
-  name: {{ .Values.api.targetGroupBinding.name | default (include "nrc.apiName" .) }}
+  name: {{ $values.name | default $binding.default }}
   labels:
-    {{- include "nrc.labels" . | nindent 4 }}
+    {{- include "nrc.labels" $ | nindent 4 }}
     app.kubernetes.io/component: api
+    nrc-marketing/target-group: {{ $binding.group }}
   annotations:
     # Deleting a binding deregisters every target in the group, so Helm never deletes it.
     helm.sh/resource-policy: keep
 spec:
-  targetGroupARN: {{ required "api.targetGroupBinding.targetGroupARN is required" .Values.api.targetGroupBinding.targetGroupARN | quote }}
+  targetGroupARN: {{ $values.targetGroupARN | quote }}
   targetType: ip
   serviceRef:
-    name: {{ include "nrc.apiName" . }}
-    port: {{ .Values.api.service.port }}
+    name: {{ $apiName }}
+    port: {{ $.Values.api.service.port }}
+{{- end }}
 {{- end }}

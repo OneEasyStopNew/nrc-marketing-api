@@ -17,9 +17,20 @@ app.kubernetes.io/component: {{ .component }}
 {{- define "nrc.apiName" -}}{{ .Values.api.name | default (printf "%s-api" .Release.Name) }}{{- end -}}
 {{- define "nrc.workerName" -}}{{ .Values.worker.name | default (printf "%s-worker" .Release.Name) }}{{- end -}}
 {{- define "nrc.uploadCleanupName" -}}{{ .Values.uploadCleanup.name | default (printf "%s-upload-cleanup" .Release.Name) }}{{- end -}}
+{{- define "nrc.mediaWorkerName" -}}{{ .Values.mediaWorker.name | default (printf "%s-media-worker" .Release.Name) }}{{- end -}}
 
 {{- define "nrc.image" -}}
 {{ required "image.repository is required" .Values.image.repository }}:{{ required "image.tag is required (the git commit)" .Values.image.tag }}
+{{- end -}}
+
+{{/* The media worker's image: the Dockerfile's worker target (ffmpeg), never the API image. */}}
+{{- define "nrc.mediaWorkerImage" -}}
+{{- $repository := .Values.mediaWorker.image.repository | default .Values.image.repository -}}
+{{- $tag := required "mediaWorker.image.tag is required: the worker image (docker build --target worker), e.g. <commit>-worker" .Values.mediaWorker.image.tag -}}
+{{- if and (eq $repository .Values.image.repository) (eq $tag .Values.image.tag) -}}
+{{- fail "mediaWorker.image is the API image (same repository and tag); the media worker needs the worker image (docker build --target worker), which has ffmpeg" -}}
+{{- end -}}
+{{ required "image.repository is required" $repository }}:{{ $tag }}
 {{- end -}}
 
 {{/* envFrom for one workload: the shared ConfigMap (unless skipped) plus its Secrets. */}}

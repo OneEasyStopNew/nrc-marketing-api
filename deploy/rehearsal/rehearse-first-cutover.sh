@@ -195,7 +195,7 @@ echo "== Staging as it runs before Helm: old manifests, Secrets, binding CRD"
 kubectl create namespace "$NAMESPACE"
 kubectl apply -f "$HERE/targetgroupbinding-crd.yaml"
 kubectl wait --for=condition=Established crd/targetgroupbindings.elbv2.k8s.aws --timeout=60s
-for secret in marketing-db-app marketing-db-worker marketing-db-admin; do
+for secret in marketing-db-app marketing-db-worker marketing-db-admin marketing-meta; do
   # Rehearsal only: the stand-in image reads nothing from them.
   k create secret generic "$secret" --from-literal=REHEARSAL=1
 done
