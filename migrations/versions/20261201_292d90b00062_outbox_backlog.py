@@ -18,7 +18,7 @@ function's owner (the role running this migration) owns outbox_events, whose out
 policy lets only that role see every tenant's rows; only marketing_worker gets EXECUTE.
 
 Revision ID: 292d90b00062
-Revises: 9b2e6d4f1a57
+Revises: fcb0f851d9f2
 Create Date: 2026-12-01 10:00:00.000000
 """
 
@@ -27,7 +27,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "292d90b00062"
-down_revision: str | None = "9b2e6d4f1a57"
+down_revision: str | None = "fcb0f851d9f2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
