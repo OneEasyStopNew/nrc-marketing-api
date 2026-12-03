@@ -839,6 +839,28 @@ async def test_an_unreadable_or_changed_image_fails_the_job_safely_and_calls_no_
     assert (read["state"], read["outcome"]) == ("FAILED", None)
 
 
+async def test_an_image_with_no_stored_version_is_never_stored_as_a_run(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    # An unversioned bucket gives no S3 version id. Without one the read takes whatever the key
+    # holds now and the run would not name the bytes it checked: the job fails, stores nothing.
+    rig = _rig()
+    queued = await _queued(client, auth, world, connection, rig, version=None)
+
+    await _work(sessions, rig)
+
+    job = await _job(sessions, queued.run_id)
+    assert job.state is ExecutionState.FAILED
+    assert job.failure_code == "VALIDATION_JOB_INVALID"
+    assert await _run_row(sessions, queued.run_id) is None
+    assert rig.storage.reads == []
+    assert (rig.ocr.images, rig.text_judge.requests, rig.image_judge.requests) == ([], [], [])
+
+
 # ---- idempotence, reuse and the worker's own settings
 
 

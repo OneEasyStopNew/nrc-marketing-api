@@ -255,6 +255,10 @@ async def run(
 def _pin_of(job: Job) -> validations.AssetPin:
     if job.asset_id is None or job.asset_checksum_sha256 is None:
         raise ValidationJobError("The job has no pinned image.")
+    # Without a version the read takes whatever the key holds now, and the run would not name the
+    # bytes it checked: no run is stored for it (an unversioned bucket is the usual cause).
+    if job.asset_s3_version_id is None:
+        raise ValidationJobError("The job's image has no stored version to pin.")
     return validations.AssetPin(job.asset_id, job.asset_checksum_sha256, job.asset_s3_version_id)
 
 
