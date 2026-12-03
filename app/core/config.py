@@ -5,10 +5,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, HttpUrl, SecretStr, field_validator, model_validator
+from pydantic import Field, HttpUrl, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.core.media_types import IMAGE_EXTENSIONS
+from app.models.enums import PolicyLanguage
 
 AppEnv = Literal["local", "demo", "staging", "production"]
 # Environments where simulated data and locally signed tokens are allowed.
@@ -114,9 +115,10 @@ class Settings(RetrievalSettings):
     # Upper bounds on spend limits stop a typo (an extra zero) from lifting the cap entirely.
     generation_daily_credit_ceiling_per_tenant: int = Field(default=20, ge=0, le=1000)
     generation_credits_per_image: int = Field(default=1, ge=1, le=100)
-    # A job whose provider estimate is above this fails before anything is submitted.
-    # One dollar is ten times the default; a still image costing more is a misconfiguration.
-    generation_max_cost_usd_per_image: Decimal = Field(default=Decimal("0.10"), ge=0, le=1)
+    # A job whose provider estimate is above this fails before anything is submitted. $0.09 is
+    # the agreed image budget per generation (17 Nov 2026; images only, video has none yet). One
+    # dollar bounds a typo; a still image costing more is a misconfiguration.
+    generation_max_cost_usd_per_image: Decimal = Field(default=Decimal("0.09"), ge=0, le=1)
     # Cap on provider spend across all tenants (reserved estimates plus committed costs), kept per
     # provider in provider_spend. A job that would pass it fails BUDGET_EXHAUSTED before submit.
     # 250 times the default: room to grow, but a typo cannot remove the cap.
@@ -154,8 +156,13 @@ class Settings(RetrievalSettings):
     # Retry delay for an event whose job has no handler (e.g. a kind deployed before its worker).
     worker_no_handler_retry_seconds: float = Field(default=60, gt=0, le=3600)
     higgsfield_base_url: str = "https://api.higgsfield.ai"
+    # The default image model, used when a job names none.
     higgsfield_model: str | None = None
-    # Sent with every Higgsfield request; a smoke-script candidate may name its own instead.
+    # Models a job may choose, each with approved settings in PINNED_MODELS, in this order. Empty
+    # means only HIGGSFIELD_MODEL; otherwise it must include HIGGSFIELD_MODEL, each model once.
+    higgsfield_models: Annotated[tuple[str, ...], NoDecode] = ()
+    # Sent only to models without pinned settings (the smoke script's estimate probes); a pinned
+    # model always sends its own resolution.
     higgsfield_resolution: Literal["720p", "1080p"] = "1080p"
     # "<key-id>:<key-secret>", the Higgsfield SDK's format. Parsed by
     # app.services.providers.higgsfield.higgsfield_credentials.
@@ -242,17 +249,64 @@ class Settings(RetrievalSettings):
     # Failed cleanups of one upload before it is logged as an error (it keeps being retried).
     upload_cleanup_max_attempts: int = Field(default=5, ge=1, le=20)
 
+    # Policy source files (NRC-4) go to their own bucket, never the media bucket. Unset: the policy
+    # upload endpoints answer 503 and the media worker defers policy uploads (no fallback).
+    policy_source_bucket: str | None = None
+    # The worker holds the whole file in memory while inspecting it.
+    policy_source_max_bytes: int = Field(default=52_428_800, ge=1024, le=104_857_600)
+    # Text extraction from policy sources (NRC-4), run by the policy worker. A source over either
+    # cap fails with a typed code instead of exhausting memory or the database.
+    policy_source_max_pages: int = Field(default=500, ge=1, le=5000)
+    policy_extraction_max_clauses: int = Field(default=5000, ge=1, le=100_000)
+    # Characters of extracted text, checked as each page arrives. 5,000 clauses of 1,000
+    # characters each.
+    policy_extraction_max_chars: int = Field(default=5_000_000, ge=1000, le=50_000_000)
+    # Reading and extracting one source. It must stay under WORKER_LEASE_SECONDS (the policy worker
+    # refuses to start otherwise), so a source is never extracted while another worker holds it.
+    policy_extraction_timeout_seconds: float = Field(default=30, ge=1, le=300)
+    # Leases that end in a transient failure (storage, timeout) or a crash before a source is
+    # marked FAILED. Polling and lease length are the shared WORKER_* settings.
+    policy_worker_max_attempts: int = Field(default=3, ge=1, le=10)
+    # Bounds on what policy:manage requests can create: bundles still being written (DRAFT or
+    # REVIEW) per tenant, and nodes, edges and wordings per bundle. The synthetic bundle has 22
+    # nodes and 16 edges.
+    policy_max_open_bundles_per_tenant: int = Field(default=10, ge=1, le=100)
+    policy_max_items_per_bundle: int = Field(default=2000, ge=10, le=20_000)
+    # Languages a policy bundle may contain before it can be approved (NRC-4). Spanish waits for
+    # the product decision on languages (Q6).
+    policy_supported_languages: Annotated[tuple[PolicyLanguage, ...], NoDecode] = Field(
+        default=(PolicyLanguage.EN,), min_length=1
+    )
+
     @field_validator(
         "cognito_client_ids",
         "cors_origins",
         "higgsfield_output_hosts",
+        "higgsfield_models",
         "upload_image_types",
+        "policy_supported_languages",
         mode="before",
     )
     @classmethod
     def _split_comma_separated(cls, value: object) -> object:
         if isinstance(value, str):
             return tuple(item.strip() for item in value.split(",") if item.strip())
+        return value
+
+    @field_validator("higgsfield_models")
+    @classmethod
+    def _enabled_models_are_consistent(
+        cls, value: tuple[str, ...], info: ValidationInfo
+    ) -> tuple[str, ...]:
+        # A field check, not a model_validator: pydantic echoes a model validator's whole input in
+        # its error, which would print HIGGSFIELD_API_KEY at start-up. HIGGSFIELD_MODEL is declared
+        # above, so it is already validated (and absent if it failed).
+        if not value:
+            return value
+        if len(set(value)) != len(value):
+            raise ValueError("HIGGSFIELD_MODELS lists a model twice")
+        if "higgsfield_model" in info.data and info.data["higgsfield_model"] not in value:
+            raise ValueError("HIGGSFIELD_MODELS must include HIGGSFIELD_MODEL (the default model)")
         return value
 
     @field_validator("upload_image_types")
@@ -269,10 +323,19 @@ class Settings(RetrievalSettings):
             )
         return types
 
-    @field_validator("dev_jwks_file", mode="before")
+    @field_validator("policy_source_bucket", mode="before")
+    @classmethod
+    def _blank_bucket_means_unset(cls, value: object) -> object:
+        # `POLICY_SOURCE_BUCKET=` (as in .env.example) means "not configured".
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("dev_jwks_file", "higgsfield_model", mode="before")
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
-        # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory.
+        # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
+        # `HIGGSFIELD_MODEL=` means no default model, not a model named "".
         if isinstance(value, str) and not value.strip():
             return None
         return value
@@ -318,6 +381,13 @@ class Settings(RetrievalSettings):
                 "confirms the retention policy; leave it unset (dry_run)"
             )
         return self
+
+    @property
+    def enabled_image_models(self) -> tuple[str, ...]:
+        # The models jobs may use, in the configured order (the default is marked, not moved).
+        if self.higgsfield_models:
+            return self.higgsfield_models
+        return (self.higgsfield_model,) if self.higgsfield_model else ()
 
     @property
     def cognito_issuer(self) -> str:
