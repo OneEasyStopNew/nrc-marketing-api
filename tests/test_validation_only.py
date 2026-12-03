@@ -922,7 +922,7 @@ async def test_picture_repair_offers_safe_options_and_changes_nothing(
             "PAID_REGENERATION",
         ]
         assert options[1]["requires_opt_in"] is True
-        assert options[1]["estimate_max_usd"] == "0.10"
+        assert options[1]["estimate_max_usd"] == "0.09"
     assert after["version"] == 1
     assert {item["status"] for item in listed["items"]} == {"PROPOSED"}
 
@@ -986,7 +986,7 @@ async def test_regeneration_needs_explicit_confirmed_opt_in(
     path = f"{created['id']}/regeneration-requests"
     body = {
         "confirm": True,
-        "accepted_estimate_max_usd": "0.10",
+        "accepted_estimate_max_usd": "0.09",
         "prompt": "A calm clinic waiting room, no people.",
         "media_position": 0,
     }
@@ -1005,14 +1005,14 @@ async def test_regeneration_needs_explicit_confirmed_opt_in(
 
     assert estimate == {
         "provider": "higgsfield",
-        "estimate_max_usd": "0.10",
+        "estimate_max_usd": "0.09",
         "requires_confirmation": True,
         "available": False,
         "unavailable_reason": "Paid regeneration is not available yet. Replace the media by hand.",
     }
     assert unconfirmed.status_code == 422
     assert changed.status_code == 409
-    assert changed.json()["details"] == {"estimate_max_usd": "0.10"}
+    assert changed.json()["details"] == {"estimate_max_usd": "0.09"}
     assert not_wired.status_code == 501
     assert not_wired.json()["code"] == "REGENERATION_NOT_AVAILABLE"
     assert reviewer.status_code == 403

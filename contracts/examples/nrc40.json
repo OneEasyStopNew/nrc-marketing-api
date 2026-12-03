@@ -884,7 +884,7 @@
     "schema": "RegenerationEstimate",
     "body": {
       "provider": "higgsfield",
-      "estimate_max_usd": "0.10",
+      "estimate_max_usd": "0.09",
       "requires_confirmation": true,
       "available": false,
       "unavailable_reason": "Paid regeneration is not available yet. Replace the media by hand."
@@ -910,7 +910,7 @@
             "action": "PAID_REGENERATION",
             "endpoint": "POST /client-creatives/7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47/regeneration-requests",
             "requires_opt_in": true,
-            "estimate_max_usd": "0.10"
+            "estimate_max_usd": "0.09"
           }
         ]
       },
