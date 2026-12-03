@@ -37,12 +37,17 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
 
 | Component | Mandatory when | Today |
 |---|---|---|
-| caption | there is a caption | Wired: NRC-7 rules + NRC-5 policy context |
+| caption | there is a caption | Wired: NRC-5 policy context + NRC-7 code checks of the rules it selects |
 | image | an image is attached | NOT_AVAILABLE (NRC-8) |
 | video | a video is attached | NOT_AVAILABLE (NRC-9); NRC-3 takes images only, so never yet |
 | disclosures | always | Wired: disclosure rules over every text read |
 | cross_media | caption + media, or 2+ media | NOT_AVAILABLE (needs NRC-8/9 text) |
 
+- The caption goes through the same helpers as a caption validation job in main
+  (`validations.gather_context`, `validations.graph_rules`, `rules.evaluate_graph_rules`), but
+  inside the request. The model check of semantic rules runs only on the worker, so here a
+  semantic rule with no prohibited phrase stays UNABLE_TO_ASSESS and the caption needs review.
+  Without policy context the legacy bundle rules decide and the caption can't pass.
 - Disclosure rules are the policy rules citing the snapshot clause `required_disclosures`
   (REC-07). Found in any text read: PASS. Not in the caption while an image is unread: it
   takes the image's status.
@@ -115,7 +120,7 @@ and the generation handoff. Production wiring uses the NotAvailable stand-ins.
 | What | Owner | Blocker |
 |---|---|---|
 | Image OCR/visual component | Firoz | NRC-8, PR #36 not merged. Its jobs need a `creative_id`; an adapter must take an uploaded asset plus pins, or jobs must allow these creatives. |
-| Text judge for captions | Firoz | NRC-7, PR #31 not merged. Main has rule checks only. |
+| Text judge for captions | Dinesh / Firoz | NRC-7 (#31) judges captions in a worker job; these captions are checked in the request, so the model check needs a validation job for client content. |
 | Video component | Firoz | NRC-9 not started; NRC-3 takes no video yet. |
 | Cross-media contradictions | Firoz | Needs NRC-8 OCR text and NRC-9 transcripts. |
 | Correction proposals and overlay rendering | Firoz | NRC-11 not started. Port: `CorrectionEngine`. |

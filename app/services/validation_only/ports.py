@@ -69,6 +69,7 @@ class ValidationSubject:
     study_id: UUID
     # None when the study has no approved snapshot (missing study context).
     study_snapshot_id: UUID | None
+    study_snapshot_version: int | None
     study_facts: StudyFacts | None
     # None when the tenant has no active policy (missing rules).
     policy: PolicyBundleRead | None

@@ -68,6 +68,7 @@ def _subject(
         ),
         study_id=uuid4(),
         study_snapshot_id=uuid4() if snapshot else None,
+        study_snapshot_version=1 if snapshot else None,
         study_facts=StudyFacts.model_validate(SYNTHETIC_FACTS) if snapshot else None,
         policy=POLICY,
     )

@@ -75,7 +75,7 @@
           "mandatory": true,
           "status": "COMPLETED",
           "outcome": "FAIL",
-          "detail": "Checked against the active policy with NRC-7 phrase and study-fact rules. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "detail": "Checked by NRC-7's code checks against the rules the policy context selected (no model check in a request). Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
           "waits_on": null,
           "rule_results": [
             {
@@ -266,7 +266,7 @@
           "mandatory": true,
           "status": "COMPLETED",
           "outcome": "PASS",
-          "detail": "Checked against the active policy with NRC-7 phrase and study-fact rules. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "detail": "Checked by NRC-7's code checks against the rules the policy context selected (no model check in a request). Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
           "waits_on": null,
           "rule_results": [
             {
@@ -430,7 +430,7 @@
           "mandatory": true,
           "status": "COMPLETED",
           "outcome": "FAIL",
-          "detail": "Checked against the active policy with NRC-7 phrase and study-fact rules. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "detail": "Checked by NRC-7's code checks against the rules the policy context selected (no model check in a request). Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
           "waits_on": null,
           "rule_results": [
             {
@@ -747,7 +747,7 @@
             "mandatory": true,
             "status": "COMPLETED",
             "outcome": "PASS",
-            "detail": "Checked against the active policy with NRC-7 phrase and study-fact rules. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+            "detail": "Checked by NRC-7's code checks against the rules the policy context selected (no model check in a request). Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
             "waits_on": null,
             "rule_results": [
               {

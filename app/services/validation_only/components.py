@@ -1,45 +1,34 @@
 """Component validators wired from what main has today (NRC-40).
 
-- caption: NRC-7's rule checks (app.services.rules) with NRC-5's policy context, the same pair
-  POST /validations runs for a caption.
+- caption: NRC-5's policy context and NRC-7's checks of the rules it selects, through the same
+  helpers a caption validation job uses (validations.gather_context and graph_rules); the model
+  check of semantic rules runs on the worker only, so those rules need review here.
 - disclosures: the policy's disclosure rules (those citing the study's required_disclosures)
   run over every text the other components read; media that could not be read keeps it open.
 - image, video, cross-media: not wired (NotAvailableValidator) until NRC-8 / NRC-9 give a
   stable interface for an uploaded asset without a creative.
 """
 
-import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Final
 
-from sqlalchemy import text as sql_text
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import PolicyContextUnavailableError
 from app.models.enums import PolicyContextReason, ValidationInputKind
 from app.models.validation_only import ComponentKind, ComponentStatus
 from app.schemas.policies import PolicyRule
 from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import CoverageGap, Gate, RuleResult, RuleResultValue
 from app.services import rules, validations
-from app.services.policy_context import (
-    ContextRequest,
-    ContextScope,
-    PolicyContextProvider,
-    StoredManifest,
-)
-from app.services.policy_context.manifest import MAX_STATEMENT_CHARS, Statement
+from app.services.policy_context import PolicyContextProvider
 from app.services.validation_only.ports import (
     ComponentResult,
     ComponentValidator,
     NotAvailableValidator,
     ValidationSubject,
 )
-
-logger = logging.getLogger(__name__)
 
 CAPTION_PROVIDER: Final = "nrc7-rules+nrc5-context"
 DISCLOSURE_PROVIDER: Final = "nrc7-rules"
@@ -63,7 +52,13 @@ _UNREAD_RANK: Final[Mapping[ComponentStatus, int]] = {
 
 @dataclass(frozen=True, slots=True)
 class CaptionRulesValidator:
-    """The caption checked by NRC-7's rules against the policy context NRC-5 gathers."""
+    """The caption checked the way a caption validation job checks it (NRC-7), in the request.
+
+    The policy context comes from validations.gather_context (NRC-5) and the outcome from the
+    rules it selected (rules.evaluate_graph_rules); without context, the legacy rules decide and
+    the caption can't pass. The model check runs only on the worker (NRC-7), so a semantic rule
+    stays UNABLE_TO_ASSESS here and the caption needs review.
+    """
 
     context_provider: PolicyContextProvider
     context_timeout_seconds: float
@@ -77,40 +72,63 @@ class CaptionRulesValidator:
         previous: ComponentResult | None,
     ) -> ComponentResult:
         caption = subject.caption or ""
-        if subject.policy is None:
+        policy = subject.policy
+        if policy is None:
             return _rules_missing(self.component, "The tenant has no active policy.")
-        checked = rules.applicable_rules(subject.policy, ValidationInputKind.TEXT)
+        checked = rules.applicable_rules(policy, ValidationInputKind.TEXT)
         if not checked:
             return _rules_missing(self.component, "No policy rule applies to captions.")
 
-        gaps: list[CoverageGap] = []
-        if subject.study_facts is None:
-            # Phrase checks only: a study-fact rule without facts stays UNABLE_TO_ASSESS.
+        target = _target(subject, caption)
+        detail = "Checked against the active policy with NRC-7 phrase and study-fact rules."
+        if target is None:
+            # No approved snapshot: no context (it needs one) and phrase checks only; a
+            # study-fact rule without facts stays UNABLE_TO_ASSESS.
             hits = {
                 rule_id: rules.TEXT_CHECKS[rule_id](caption, _NO_FACTS)
                 for rule_id, rule in checked.items()
                 if rule_id in rules.TEXT_CHECKS and rule.gate is not Gate.STUDY_FACTS
             }
-            evaluation = rules.summarise(
-                checked, hits, extra_gaps=[rules.PHRASE_AND_FACT_GAP, STUDY_CONTEXT_GAP]
-            )
-        else:
-            evaluation = rules.evaluate_text(
-                ValidationInputKind.TEXT, caption, subject.policy, subject.study_facts
-            )
-
-        stored, reason = await self._context(db, subject, caption)
-        detail = "Checked against the active policy with NRC-7 phrase and study-fact rules."
-        if stored is None:
             evaluation = rules.apply_missing_policy_context(
-                evaluation, checked, validations.CONTEXT_UNAVAILABLE_RULE
+                rules.summarise(
+                    checked, hits, extra_gaps=[rules.PHRASE_AND_FACT_GAP, STUDY_CONTEXT_GAP]
+                ),
+                checked,
+                validations.CONTEXT_UNAVAILABLE_RULE,
             )
-            gaps.append(
-                CoverageGap(reason=validations.CONTEXT_UNAVAILABLE_GAP.format(reason=reason))
-            )
+            gaps = [_context_gap(PolicyContextReason.SNAPSHOT_NOT_FOUND)]
         else:
-            evaluation = rules.apply_policy_context(evaluation, checked, stored.manifest)
-            detail = f"{detail} Policy context manifest {stored.id}."
+            stored, gaps = await validations.gather_context(
+                db,
+                subject.tenant_id,
+                subject.actor,
+                self.context_provider,
+                self.context_timeout_seconds,
+                ValidationInputKind.TEXT,
+                caption,
+                target,
+                policy,
+                datetime.now(tz=UTC),
+            )
+            if stored is None:
+                evaluation = rules.apply_missing_policy_context(
+                    rules.evaluate_text(ValidationInputKind.TEXT, caption, policy, target.facts),
+                    checked,
+                    validations.CONTEXT_UNAVAILABLE_RULE,
+                )
+            else:
+                selected = await validations.graph_rules(
+                    db, subject.tenant_id, stored.manifest, policy
+                )
+                evaluation = rules.apply_policy_context(
+                    rules.evaluate_graph_rules(caption, selected, target.facts),
+                    {rule.rule_id: rule for rule in selected},
+                    stored.manifest,
+                )
+                detail = (
+                    "Checked by NRC-7's code checks against the rules the policy context "
+                    f"selected (no model check in a request). Policy context manifest {stored.id}."
+                )
         return ComponentResult(
             component=self.component,
             status=ComponentStatus.COMPLETED,
@@ -123,57 +141,30 @@ class CaptionRulesValidator:
             provider=CAPTION_PROVIDER,
         )
 
-    async def _context(
-        self, db: AsyncSession, subject: ValidationSubject, caption: str
-    ) -> tuple[StoredManifest | None, str]:
-        """The stored policy context, or None and a PolicyContextReason (or error code).
 
-        Mirrors the caption run of POST /validations: a savepoint with Postgres's
-        statement_timeout as the deadline, so a failure leaves the report's transaction usable.
-        """
-        policy = subject.policy
-        if policy is None or subject.study_snapshot_id is None:
-            return None, PolicyContextReason.SNAPSHOT_NOT_FOUND
-        language = validations.policy_language(subject.language)
-        if language is None:
-            return None, PolicyContextReason.LANGUAGE_NOT_SUPPORTED
-        if len(caption) > MAX_STATEMENT_CHARS:
-            return None, PolicyContextReason.STATEMENT_TOO_LONG
-        request = ContextRequest(
-            policy_bundle_id=policy.policy_bundle_id,
-            study_snapshot_id=subject.study_snapshot_id,
-            scope=ContextScope(
-                input_kind=ValidationInputKind.TEXT,
-                channel=subject.channel,
-                post_format=subject.post_format,
-                language=language,
-                evaluated_at=datetime.now(tz=UTC),
-            ),
-            statements=(Statement(text=caption),) if caption else (),
-        )
-        timeout_ms = str(max(1, round(self.context_timeout_seconds * 1000)))
-        try:
-            async with db.begin_nested():
-                await db.execute(
-                    sql_text("SELECT set_config('statement_timeout', :ms, true)"),
-                    {"ms": timeout_ms},
-                )
-                stored = await self.context_provider.build(db, request, actor=subject.actor)
-                await db.execute(sql_text("SET LOCAL statement_timeout TO DEFAULT"))
-        except PolicyContextUnavailableError as error:
-            return None, str((error.details or {}).get("reason", error.code))
-        except SQLAlchemyError as error:
-            sqlstate = getattr(getattr(error, "orig", None), "sqlstate", None)
-            if sqlstate == validations.QUERY_CANCELED_SQLSTATE:
-                return None, PolicyContextReason.RETRIEVAL_TIMEOUT
-            logger.exception(
-                "validation-only policy context failed tenant=%s creative=%s sqlstate=%s",
-                subject.tenant_id,
-                subject.creative_id,
-                sqlstate,
-            )
-            return None, PolicyContextReason.RETRIEVAL_ERROR
-        return stored, ""
+def _target(subject: ValidationSubject, caption: str) -> validations.Target | None:
+    # What validations.gather_context reads of the content and its study snapshot. None without
+    # an approved snapshot: policy context is gathered against one.
+    if (
+        subject.study_snapshot_id is None
+        or subject.study_snapshot_version is None
+        or subject.study_facts is None
+    ):
+        return None
+    return validations.Target(
+        prompt="",
+        caption=caption,
+        language=subject.language,
+        channel=subject.channel,
+        post_format=subject.post_format,
+        facts=subject.study_facts,
+        snapshot_id=subject.study_snapshot_id,
+        snapshot_version=subject.study_snapshot_version,
+    )
+
+
+def _context_gap(reason: str) -> CoverageGap:
+    return CoverageGap(reason=validations.CONTEXT_UNAVAILABLE_GAP.format(reason=reason))
 
 
 @dataclass(frozen=True, slots=True)

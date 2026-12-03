@@ -467,6 +467,7 @@ def subject_of(
         media=loaded.media,
         study_id=loaded.study_id,
         study_snapshot_id=row.study_snapshot_id,
+        study_snapshot_version=loaded.snapshot_version,
         study_facts=loaded.facts,
         policy=policy,
     )
