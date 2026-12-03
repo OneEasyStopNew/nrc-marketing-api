@@ -12,7 +12,15 @@ Gate rules for a version:
   input_hash matches the content now (for the image: the asset's checksum, as NRC-8 stores it);
 - no run failed, and no mandatory rule was UNABLE_TO_ASSESS (missing evidence is never
   adjudicable); every NEEDS_REVIEW rule and every failed optional rule is adjudicated by the
-  approver with a reason.
+  approver with a reason;
+- a run's outcome is explained by its rule results, and it has no coverage gap that no rule
+  result covers (a whole-run gap such as missing policy context or a simulated model check).
+  Anything else the gate can't read as a settled rule fails closed.
+
+Brief and caption runs are stored by the validation worker (NRC-7), so a run queued under an
+older policy can be stored after a current one. The gate therefore reads, per kind, the newest
+succeeded run that is current (active policy bundle and version, input_hash of the content now),
+and only without one the newest succeeded run, which it reports as stale.
 """
 
 import hashlib
@@ -25,7 +33,7 @@ from types import MappingProxyType
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import and_, func, select, tuple_
+from sqlalchemy import and_, case, false, func, select, tuple_
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -64,7 +72,7 @@ from app.schemas.approvals import (
 )
 from app.schemas.common import ApiModel
 from app.schemas.policies import PolicySummary
-from app.schemas.validations import RuleResult, RuleResultValue
+from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
 from app.services import policies
 from app.services.approval_invalidations import StaleFinding
 from app.services.approval_placement import DispatchPlacement, missing_fields
@@ -73,6 +81,12 @@ from app.services.validations import input_hash
 # Formats published as an image: the version needs a validated image to be approved.
 IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE})
 _KIND_ORDER: Final = tuple(ValidationInputKind)
+# Outcomes from least to most strict, and the rule results a person must still settle (as in
+# app.services.rules).
+_STRICTNESS: Final[Mapping[Outcome, int]] = MappingProxyType(
+    {Outcome.PASS: 0, Outcome.NEEDS_REVIEW: 1, Outcome.FAIL: 2}
+)
+_UNSETTLED: Final = frozenset({RuleResultValue.UNABLE_TO_ASSESS, RuleResultValue.NEEDS_REVIEW})
 BLOCKER_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
     {
         BlockerCode.NOT_CURRENT_VERSION: "A newer version of this creative exists. Review that.",
@@ -88,6 +102,9 @@ BLOCKER_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
         "be adjudicated: the evidence must exist first.",
         BlockerCode.VALIDATION_UNRESOLVED: "The validation needs review but names no rule a "
         "reviewer may resolve.",
+        BlockerCode.VALIDATION_INCOMPLETE: "The validation is missing evidence that no rule "
+        "result covers (for example no policy context, or a simulated model check). It cannot be "
+        "adjudicated: validate again once the evidence can be gathered.",
         BlockerCode.IMAGE_MISSING: "Generate an image for this version.",
         BlockerCode.IMAGE_NOT_VALIDATED: "This image has no stored validation under the active "
         "policy.",
@@ -105,6 +122,7 @@ BLOCKER_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
 class _StoredResult(ApiModel):
     # The part of a run's JSONB result the gate reads; other keys are ignored.
     rule_results: list[RuleResult]
+    coverage_gaps: list[CoverageGap]
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,6 +134,7 @@ class StoredRun:
     policy_bundle_id: UUID
     policy_bundle_version: int
     rule_results: tuple[RuleResult, ...]
+    coverage_gaps: tuple[CoverageGap, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +161,8 @@ class Evaluation:
 
 # (creative_id, version): one creative version.
 VersionKey = tuple[UUID, int]
+# (creative_id, version, input kind, input_hash): what a current run of that kind has checked.
+_ExpectedRun = tuple[UUID, int, ValidationInputKind, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,9 +226,9 @@ class StateLoader:
         found = sorted(rows)
         authors = await self._authors(found)
         images = await self._images(found)
-        runs = await self._latest_runs(found)
-        snapshots = await self._latest_snapshots({row.study_id for row in rows.values()})
         policy = await self.policy()
+        runs = await self._latest_runs(found, _expected_runs(rows, images), policy)
+        snapshots = await self._latest_snapshots({row.study_id for row in rows.values()})
         return {
             key: _version_state(
                 key,
@@ -340,9 +361,28 @@ class StateLoader:
         return images
 
     async def _latest_runs(
-        self, keys: Sequence[VersionKey]
+        self,
+        keys: Sequence[VersionKey],
+        expected: Sequence[_ExpectedRun],
+        policy: PolicySummary | None,
     ) -> dict[VersionKey, dict[ValidationInputKind, StoredRun]]:
-        # The latest succeeded run per version and input kind.
+        # Per version and input kind, the newest succeeded run that is current (the active
+        # policy's bundle and version, the content's input_hash now); without one, the newest
+        # succeeded run, which the gate reports as stale.
+        is_current = (
+            false()
+            if policy is None or not expected
+            else and_(
+                ValidationRun.policy_bundle_id == policy.policy_bundle_id,
+                ValidationRun.policy_bundle_version == policy.version,
+                tuple_(
+                    ValidationRun.creative_id,
+                    ValidationRun.creative_version,
+                    ValidationRun.input_kind,
+                    ValidationRun.input_hash,
+                ).in_(expected),
+            )
+        )
         result = await self._db.scalars(
             select(ValidationRun)
             .where(
@@ -361,12 +401,14 @@ class StateLoader:
                 ValidationRun.creative_id,
                 ValidationRun.creative_version,
                 ValidationRun.input_kind,
+                case((is_current, 0), else_=1),
                 ValidationRun.created_at.desc(),
                 ValidationRun.id.desc(),
             )
         )
         runs: defaultdict[VersionKey, dict[ValidationInputKind, StoredRun]] = defaultdict(dict)
         for run in result:
+            stored = _StoredResult.model_validate(run.result)
             runs[(run.creative_id, run.creative_version)][run.input_kind] = StoredRun(
                 id=run.id,
                 input_kind=run.input_kind,
@@ -374,7 +416,8 @@ class StateLoader:
                 input_hash=run.input_hash,
                 policy_bundle_id=run.policy_bundle_id,
                 policy_bundle_version=run.policy_bundle_version,
-                rule_results=tuple(_StoredResult.model_validate(run.result).rule_results),
+                rule_results=tuple(stored.rule_results),
+                coverage_gaps=tuple(stored.coverage_gaps),
             )
         return runs
 
@@ -402,6 +445,21 @@ class StateLoader:
             for study_id in missing:
                 self._snapshots[study_id] = found.get(study_id)
         return {study_id: self._snapshots[study_id] for study_id in study_ids}
+
+
+def _expected_runs(
+    rows: Mapping[VersionKey, _VersionRow], images: Mapping[VersionKey, _Image]
+) -> list[_ExpectedRun]:
+    # Every kind each version could need, with the hash a current run of it must carry.
+    expected: list[_ExpectedRun] = []
+    for (creative_id, version), row in rows.items():
+        image = images.get((creative_id, version))
+        checksum = None if image is None else image.asset.checksum_sha256
+        for kind in ValidationInputKind:
+            digest = _content_hash(kind, prompt=row.prompt, caption=row.caption, checksum=checksum)
+            if digest is not None:
+                expected.append((creative_id, version, kind, digest))
+    return expected
 
 
 def _version_state(
@@ -667,13 +725,24 @@ def _study_findings(pinned: ManifestStudy, latest: LatestSnapshot | None) -> lis
 
 
 def _expected_hash(kind: ValidationInputKind, manifest: ApprovalManifest) -> str | None:
-    # What a current run of this kind must have checked. None: nothing to check yet (no image).
+    return _content_hash(
+        kind,
+        prompt=manifest.content.prompt,
+        caption=manifest.content.caption,
+        checksum=None if manifest.asset is None else manifest.asset.checksum_sha256,
+    )
+
+
+def _content_hash(
+    kind: ValidationInputKind, *, prompt: str, caption: str | None, checksum: str | None
+) -> str | None:
+    # What a current run of this kind must have checked. None: nothing to check (no caption or
+    # no image yet). Brief and caption hashes are the ones the validation worker stores.
     if kind is ValidationInputKind.IMAGE:
-        return None if manifest.asset is None else manifest.asset.checksum_sha256
+        return checksum
     if kind is ValidationInputKind.TEXT:
-        caption = manifest.content.caption
         return None if caption is None else input_hash(kind, caption)
-    return input_hash(kind, manifest.content.prompt)
+    return input_hash(kind, prompt)
 
 
 def _run_gate(
@@ -731,12 +800,42 @@ def _result_gate(run: StoredRun) -> tuple[list[ApprovalBlocker], list[RequiredAd
     if failed:
         # A FAIL can't be adjudicated away, so nothing else about the run matters.
         return [_blocker(BlockerCode.VALIDATION_FAILED, kind=run.input_kind, run_id=run.id)], []
-    if run.outcome is not Outcome.PASS and not blockers and not items:
-        # NEEDS_REVIEW (or no outcome) that no rule result explains: fail closed.
+    if uncovered_gaps(run):
+        blockers.append(
+            _blocker(BlockerCode.VALIDATION_INCOMPLETE, kind=run.input_kind, run_id=run.id)
+        )
+    if run.outcome is None or _STRICTNESS[run.outcome] > _STRICTNESS[explained_outcome(run)]:
+        # Stricter than the rule results make it (NEEDS_REVIEW with every rule passed, or no
+        # outcome): something outside the rules decided it, so a reviewer can't settle it.
         blockers.append(
             _blocker(BlockerCode.VALIDATION_UNRESOLVED, kind=run.input_kind, run_id=run.id)
         )
     return blockers, items
+
+
+def explained_outcome(run: StoredRun) -> Outcome:
+    """The outcome the run's rule results alone give, decided as app.services.rules.outcome_of
+    decides a stored run's outcome."""
+    outcome = Outcome.PASS
+    for result in run.rule_results:
+        if result.result is RuleResultValue.FAIL and result.mandatory:
+            return Outcome.FAIL
+        if result.result is RuleResultValue.FAIL or (
+            result.result in _UNSETTLED and result.mandatory
+        ):
+            outcome = Outcome.NEEDS_REVIEW
+    return outcome
+
+
+def uncovered_gaps(run: StoredRun) -> list[CoverageGap]:
+    """Coverage gaps that name no rule (no policy context, no rules selected, a code-only or
+    simulated check) or a rule the run has no result for.
+
+    A gap on a rule with a result belongs to that rule: a mandatory one already blocks as
+    UNABLE_TO_ASSESS, an optional one is a warning.
+    """
+    with_result = {result.rule_id for result in run.rule_results}
+    return [gap for gap in run.coverage_gaps if gap.rule_id not in with_result]
 
 
 def _authorization(upload: MediaUpload) -> ManifestMediaAuthorization:

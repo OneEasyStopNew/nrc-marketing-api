@@ -3,6 +3,7 @@
 # image can't be attached to a creative version and every format is an image, so these rules are
 # checked here directly until those exist.
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -14,9 +15,11 @@ from app.models.enums import (
     Channel,
     IdentifiablePerson,
     Language,
+    Outcome,
     PostFormat,
     RecruitmentStatus,
     StaleReason,
+    ValidationInputKind,
 )
 from app.schemas.approvals import (
     ApprovalManifest,
@@ -24,11 +27,15 @@ from app.schemas.approvals import (
     ManifestCreative,
     ManifestMediaAuthorization,
     ManifestPlacement,
+    ManifestPolicy,
     ManifestStudy,
 )
+from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
 from app.services.approval_gate import (
     LatestSnapshot,
+    StoredRun,
     VersionState,
+    evaluate,
     manifest_sha256,
     media_blockers,
     stale_findings,
@@ -41,6 +48,7 @@ from app.services.approval_placement import (
     placement_refusal,
 )
 from app.services.approvals import DispatchClearance
+from app.services.validations import input_hash
 
 NOW = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 
@@ -210,3 +218,165 @@ def test_a_text_clearance_carries_no_media() -> None:
 
     assert (clearance.asset_id, clearance.asset_ids) == (None, ())
     assert clearance.placement == DispatchPlacement(Channel.FACEBOOK, ACCOUNT)
+
+
+# ---- How the gate reads a stored brief or caption run (NRC-7 stores them from the worker).
+
+POLICY = ManifestPolicy(policy_bundle_id=uuid4(), version=3)
+GAP_NO_CONTEXT = CoverageGap(
+    reason="Policy evidence was not gathered for this run (GRAPH_MISSING), so its mandatory "
+    "rules can't be assessed."
+)
+GAP_SIMULATED = CoverageGap(
+    reason="Semantic rules were judged by the SIMULATED model check; this is not evidence."
+)
+
+
+def _result(
+    rule_id: str, value: RuleResultValue, *, mandatory: bool = True, reason: str | None = None
+) -> RuleResult:
+    return RuleResult(
+        rule_id=rule_id, rule_version=1, mandatory=mandatory, result=value, reason=reason
+    )
+
+
+def _brief_state(
+    outcome: Outcome | None,
+    results: list[RuleResult],
+    gaps: list[CoverageGap] | None = None,
+) -> VersionState:
+    state = _state([])
+    manifest = state.manifest.model_copy(update={"policy": POLICY})
+    run = StoredRun(
+        id=uuid4(),
+        input_kind=ValidationInputKind.BRIEF,
+        outcome=outcome,
+        input_hash=input_hash(ValidationInputKind.BRIEF, manifest.content.prompt),
+        policy_bundle_id=POLICY.policy_bundle_id,
+        policy_bundle_version=POLICY.version,
+        rule_results=tuple(results),
+        coverage_gaps=tuple(gaps or ()),
+    )
+    return replace(state, manifest=manifest, runs={ValidationInputKind.BRIEF: run})
+
+
+def _brief_codes(state: VersionState) -> list[str]:
+    evaluation = evaluate(state, NOW)
+    return [
+        blocker.code.value
+        for blocker in evaluation.blockers
+        if blocker.input_kind is ValidationInputKind.BRIEF
+    ]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "results", "gaps", "codes"),
+    [
+        pytest.param(
+            Outcome.PASS, [_result("REC-02", RuleResultValue.PASS)], [], [], id="clean-pass"
+        ),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            [_result("REC-02", RuleResultValue.UNABLE_TO_ASSESS)],
+            [GAP_NO_CONTEXT],
+            ["RULE_UNABLE_TO_ASSESS", "VALIDATION_INCOMPLETE"],
+            id="no-policy-context",
+        ),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            [],
+            [CoverageGap(reason="The policy context selected no rules for this text.")],
+            ["VALIDATION_INCOMPLETE", "VALIDATION_UNRESOLVED"],
+            id="no-rules-selected",
+        ),
+        pytest.param(
+            Outcome.PASS,
+            [_result("REC-02", RuleResultValue.PASS)],
+            [GAP_SIMULATED],
+            ["VALIDATION_INCOMPLETE"],
+            id="simulated-model-check",
+        ),
+        pytest.param(
+            Outcome.PASS,
+            [_result("REC-02", RuleResultValue.PASS)],
+            [
+                CoverageGap(
+                    rule_id="REC-05", reason="The policy context for this rule is incomplete."
+                )
+            ],
+            ["VALIDATION_INCOMPLETE"],
+            id="gap-on-a-rule-without-a-result",
+        ),
+        pytest.param(
+            Outcome.PASS,
+            [
+                _result("REC-02", RuleResultValue.PASS),
+                _result("REC-06", RuleResultValue.UNABLE_TO_ASSESS, mandatory=False),
+            ],
+            [CoverageGap(rule_id="REC-06", reason="No automated check exists for this rule yet.")],
+            [],
+            id="optional-rule-gap-is-a-warning",
+        ),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            [
+                _result("REC-02", RuleResultValue.PASS),
+                _result("REC-06", RuleResultValue.FAIL, mandatory=False),
+            ],
+            [],
+            [],
+            id="optional-fail-is-adjudicated",
+        ),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            [_result("REC-02", RuleResultValue.PASS)],
+            [],
+            ["VALIDATION_UNRESOLVED"],
+            id="needs-review-the-rules-do-not-explain",
+        ),
+        pytest.param(None, [], [], ["VALIDATION_UNRESOLVED"], id="no-outcome"),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            [_result("REC-02", RuleResultValue.FAIL)],
+            [GAP_SIMULATED],
+            ["VALIDATION_FAILED"],
+            id="a-failed-mandatory-rule-fails-whatever-the-outcome",
+        ),
+    ],
+)
+def test_a_brief_run_counts_only_when_its_rule_results_explain_it(
+    outcome: Outcome | None,
+    results: list[RuleResult],
+    gaps: list[CoverageGap],
+    codes: list[str],
+) -> None:
+    assert _brief_codes(_brief_state(outcome, results, gaps)) == codes
+
+
+def test_an_optional_failure_needs_an_adjudication_and_nothing_else() -> None:
+    state = _brief_state(
+        Outcome.NEEDS_REVIEW,
+        [
+            _result("REC-02", RuleResultValue.PASS),
+            _result("REC-06", RuleResultValue.FAIL, mandatory=False),
+        ],
+    )
+
+    evaluation = evaluate(state, NOW)
+
+    assert [(item.rule_id, item.result) for item in evaluation.adjudications_required] == [
+        ("REC-06", RuleResultValue.FAIL)
+    ]
+
+
+def test_a_run_of_another_text_or_policy_is_stale() -> None:
+    state = _brief_state(Outcome.PASS, [_result("REC-02", RuleResultValue.PASS)])
+    run = state.runs[ValidationInputKind.BRIEF]
+    other_text = replace(state, runs={ValidationInputKind.BRIEF: replace(run, input_hash="0" * 64)})
+    other_policy = replace(
+        state,
+        runs={ValidationInputKind.BRIEF: replace(run, policy_bundle_version=POLICY.version - 1)},
+    )
+
+    assert _brief_codes(other_text) == ["VALIDATION_STALE"]
+    assert _brief_codes(other_policy) == ["VALIDATION_STALE"]

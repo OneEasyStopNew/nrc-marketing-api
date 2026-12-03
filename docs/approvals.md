@@ -60,7 +60,7 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
 | `asset` | id, checksum, S3 version id, mime type, size, width, height |
 | `study` | study id, pinned snapshot id and version |
 | `policy` | active bundle id and version |
-| `validation_runs` | latest succeeded run per required kind: id, outcome, input_hash, policy version |
+| `validation_runs` | per required kind, the newest succeeded run that is current (active policy, input_hash of the content now), else the newest succeeded one: id, outcome, input_hash, policy version |
 | `media_authorizations` | upload id, identifiable person, authorization ref, channels, expiry (empty: see below) |
 
 ## Gate rules
@@ -77,7 +77,14 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
 - `NEEDS_REVIEW` rules and failed optional rules must each be adjudicated: `validation_run_id`,
   `rule_id`, a reason of at least 20 characters, optional evidence. Adjudicating anything else
   is refused (`invalid_adjudications`); there is no general override.
-- Outcome `NEEDS_REVIEW` with no rule a reviewer may settle: `VALIDATION_UNRESOLVED`.
+- An outcome stricter than the rule results give (e.g. `NEEDS_REVIEW` with every rule passed, or
+  no outcome): `VALIDATION_UNRESOLVED`.
+- A coverage gap that names no rule, or a rule the run has no result for (no policy context, no
+  rules selected, a simulated model check): `VALIDATION_INCOMPLETE`. Never adjudicable. A gap on
+  an optional rule with a result is only a warning.
+- Brief and caption runs are stored by the validation worker (NRC-7, `POST /validations` answers
+  202 and the worker stores the run). Until it has, the kind is `VALIDATION_MISSING`. A run
+  queued under an older policy and stored later does not hide the current one.
 - Uploaded media with a person (or unknown): needs an authorization ref, a channel it covers and
   an unexpired authorization.
 - Placement: an approval covers one channel account. APPROVE without `channel_account_id`:
