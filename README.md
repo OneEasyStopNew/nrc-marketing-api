@@ -98,6 +98,9 @@ uv run python -m scripts.import_study_snapshot --tenant-id <tenant-uuid> --file 
   `required_disclosure_records` next to the plain text lists.
 - Each snapshot keeps the `title` it was approved with. A new version with another title renames
   the study, but older versions in the history (and drafts pinned to them) keep their own title.
+  Imported snapshots show `study_title_source: "source"`. Snapshots stored before titles were
+  kept per snapshot got the study's title at migration time and show `"inferred"`: that title
+  may not be the one approved with that version, so the UI should label it.
 - `recruitment_starts_at` and `recruitment_ends_at` are the approved recruitment dates from the
   source, as timestamps with a time zone. Both are optional: a date left out stays unknown (null
   in the API), and no end means an open-ended study. An end that is not after the start is
@@ -264,13 +267,19 @@ Policy and generation:
 
 Validation (NRC-7):
 
-- `POST /validations` with `input_kind` `brief` (the prompt) or `text` (the caption) runs the rule
-  checks in `app/services/rules.py` and stores the run before it answers, so `state` is already
-  `SUCCEEDED`. `job_id` equals `validation_run_id` until validation runs on the job framework.
-- The checks are phrase and study-fact matches: REC-01 to REC-06 phrases, REC-07 the research and
-  voluntary disclosure (captions only), REC-08 ages and payment amounts against the approved study
-  facts. A policy rule with no check is `UNABLE_TO_ASSESS` and listed in `coverage_gaps`; if it is
-  mandatory, the outcome is `NEEDS_REVIEW`. Every run also says that no review of meaning ran.
+- `POST /validations` with `input_kind` `brief` (the prompt) or `text` (the caption) queues a job
+  and answers `202` with `state` `QUEUED`; `job_id` equals `validation_run_id`. The connector worker
+  (`uv run python -m app.workers.connector`, which leases `validation.run` events) builds the
+  policy context, runs the checks and stores the run; poll `GET /validations/{id}` until
+  `SUCCEEDED`. An identical finished PASS or FAIL from the same day is reused and answers
+  `SUCCEEDED` at once. Without a running worker, runs stay `QUEUED`.
+- Code checks (`app/services/rules.py`) run on the rules the policy context selected: prohibited
+  phrases and exact wording from the policy graph, REC-07 the research and voluntary disclosure
+  (captions), REC-08 ages and payment amounts against the approved study facts. Rules about
+  meaning go to the model check when `VALIDATION_MODEL_MODE` is `simulator` (local and demo only,
+  answers labelled SIMULATED) or `live` (Amazon Bedrock); with `off` (the default) they are
+  `UNABLE_TO_ASSESS`, listed in `coverage_gaps`, and a mandatory one makes the outcome
+  `NEEDS_REVIEW`.
 - Runs are immutable: the API role can insert them but not change them. `is_current` turns false
   when the creative gets a new version or the policy a new version.
 - A tenant without a policy gets 409 `NO_ACTIVE_POLICY`. Image input answers 501 unless
@@ -339,6 +348,71 @@ Locally set `MALWARE_SCAN_MODE=simulator` (as in the example environment file): 
 then labelled SIMULATED, in the API (`scan.simulated: true`) and in the logs. The default, `live`,
 refuses to start because no real scanner is chosen yet, and `simulator` is refused outside local
 and demo. The flow for the frontend and the examples are in `contracts/examples/uploads.md`.
+
+### Policy source extraction (NRC-4)
+
+A policy source is registered from a `READY` policy upload. The policy worker then reads the file
+from `POLICY_SOURCE_BUCKET` (it refuses to start without it, and never reads the media bucket) and
+stores its clauses with page, section and checksum, or marks the source `FAILED` with a code
+(`SOURCE_UNREADABLE`, `SOURCE_EMPTY`, `SOURCE_TOO_MANY_PAGES`, `SOURCE_TOO_MANY_CLAUSES`, ...).
+It connects as `marketing_worker` (`WORKER_DATABASE_URL`) and needs `s3:GetObject` and
+`s3:GetObjectVersion` on the policy bucket:
+
+```powershell
+uv run python -m app.workers.policy
+```
+
+### Policy bundles: review and activation (NRC-4)
+
+A bundle moves `DRAFT` → `REVIEW` → `APPROVED` → `BUILDING` → `READY` → `ACTIVE` → `RETIRED`.
+Approval and activation are separate roles (policy bundle decision D-16).
+`policy_approver` (the policy owner) approves or rejects the bundle and reviews exception and
+disclosure items, `except_when` edges and study-wording pointers; it cannot edit, build or
+activate. `policy_admin` registers sources, creates and edits drafts, reviews every other item,
+submits, and builds, activates, retires and rolls back an approved bundle; it cannot approve.
+One person may hold both roles (`grant_access --member <sub>=policy_admin --member
+<sub>=policy_approver`); whether that is allowed is still open (D-01). The same policy worker builds the
+search index after approval; with `EMBEDDING_MODE=off` the bundle is searchable by full text only,
+and the audit trail says so. The API calls, If-Match rules and errors are in
+`contracts/examples/nrc4.md`.
+
+To walk a reviewed sample bundle (synthetic, English only) through to `ACTIVE`:
+
+```powershell
+# 1. As policy_admin: POST /v1/marketing/policy-bundles {"name": "Sample", "source_ref": "synthetic", "is_synthetic": true}
+# 2. Import the sample graph into that DRAFT bundle (runs as the database owner):
+uv run python -m scripts.import_policy_graph --tenant-id <tenant> --bundle-id <bundle> `
+    --file scripts/data/synthetic_sample_bundle.json
+# 3. GET .../policy-bundles/<bundle>/checks must return {"issues": []}
+# 4. POST .../transitions {"command": "submit"}, then as policy_approver {"command": "approve"}
+# 5. Run the policy worker until GET .../policy-bundles/<bundle> shows READY
+# 6. As policy_admin: POST .../transitions {"command": "activate", "reason": "..."}
+```
+
+The policy deliverable's bundle document (v0.3, `scripts/data/nrc-ipb-candidate-bundle-v0.3.json`)
+is imported the same way, into an empty DRAFT, and checked against its checksums first:
+
+```powershell
+uv run python -m scripts.import_policy_bundle --tenant-id <tenant> --bundle-id <bundle>
+```
+
+The whole document is stored on the bundle, so nothing is lost. Only the rules that run inside
+validation become graph rules, all PROPOSED until reviewed. Rules that quote no source stay
+`MISSING_PROVENANCE` until someone adds their provenance. The reference contract it is checked
+against runs with the tests (`tests/nrc_policy_ref`).
+
+Sign-off before activating a real (non-synthetic) bundle:
+
+- [ ] `GET .../checks` is empty, and every rule in `GET .../rule-records` cites a clause or an
+      approved interpretation that says what the rule says.
+- [ ] Each exact wording appears word for word in its clause (`GET /policy-sources/<id>/clauses`).
+- [ ] Prohibited phrases and exceptions match the source; nothing is `LLM_SIMULATED`.
+- [ ] `is_synthetic` is `false` on the bundle and its sources.
+- [ ] The approver is not the person who edited or activates the bundle (until D-01 decides
+      whether one person may hold both roles, check this by hand in `GET .../audit`).
+- [ ] The activation reason names the source document and its version.
+- [ ] After activation, `GET .../audit` shows the actor, reason and time, and the previous bundle
+      is `RETIRED`.
 
 ## Staging prerequisites
 

@@ -19,19 +19,22 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+import boto3
 import httpx
 import jwt
 import pytest
 from alembic import command
 from alembic.config import Config
 from asgi_lifespan import LifespanManager
+from botocore.config import Config as BotoConfig
+from botocore.exceptions import ClientError
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from jwt.algorithms import RSAAlgorithm
 from PIL import Image
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy import Connection, Row, event, func, insert, select, text
+from sqlalchemy import Connection, Row, event, func, insert, select, text, update
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
     AsyncSession,
@@ -45,12 +48,13 @@ from app.api.deps import get_db, get_signing_keys
 from app.core.config import get_settings
 from app.core.errors import AuthenticationError
 from app.db.base import Base
-from app.db.session import TenantSession, bind_tenant
+from app.db.session import TenantSession, bind_tenant, create_engine, create_sessionmaker
 from app.main import create_app
 from app.models import (
     Asset,
     CreditReservation,
     Job,
+    MediaUpload,
     Membership,
     MembershipStudy,
     PolicyBundle,
@@ -58,7 +62,15 @@ from app.models import (
     StudySnapshot,
     Tenant,
 )
-from app.models.enums import BundleLifecycleState, Language, RecruitmentStatus
+from app.models.enums import (
+    BundleLifecycleState,
+    CheckType,
+    IdentifiablePerson,
+    Language,
+    RecruitmentStatus,
+    UploadPurpose,
+    UploadState,
+)
 from app.models.jobs import ReservationState
 from app.services.providers.base import (
     FetchedImage,
@@ -69,7 +81,9 @@ from app.services.providers.base import (
     SubmitResult,
 )
 from app.services.providers.simulator import SimulatedImageProvider
-from scripts.import_policy_graph import import_policy_graph, load_synthetic_graph
+from app.services.validations import VALIDATION_RUN_EVENT
+from app.workers.connector import EVENT_HANDLERS, run_once
+from scripts.import_policy_graph import PolicyGraphImport, import_policy_graph, load_synthetic_graph
 from scripts.seed_demo import DEMO_POLICY_NAME, SYNTHETIC_FACTS, demo_policy_rules
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,6 +96,8 @@ KID = "test-key"
 # Local SeaweedFS from docker compose, and the versioned test bucket in it.
 ENDPOINT = "http://127.0.0.1:8333"
 BUCKET = "nrc-test-media"
+# Policy source files (NRC-4) live in their own bucket, never the media one.
+POLICY_BUCKET = "nrc-test-policy"
 APP_ROLE = "marketing_app"
 WORKER_ROLE = "marketing_worker"
 
@@ -116,6 +132,7 @@ def app_environment(test_env: IntegrationEnv) -> Iterator[None]:
         patch.setenv("DEMO_STUBS", "false")
         patch.setenv("DEV_JWKS_FILE", "")
         patch.setenv("EMBEDDING_MODE", "off")
+        patch.setenv("VALIDATION_MODEL_MODE", "off")
         # Local SeaweedFS; these credentials only open that container, not AWS.
         patch.setenv("AWS_S3_BUCKET", BUCKET)
         patch.setenv("AWS_ENDPOINT_URL_S3", ENDPOINT)
@@ -202,6 +219,7 @@ async def seed_tenant(
     with_policy: bool,
     display_names: Mapping[str, str] | None = None,
     with_graph: bool = True,
+    graph: PolicyGraphImport | None = None,
 ) -> SeededTenant:
     # Tenant with one recruiting and one closed synthetic study; every member gets both.
     tenant_id, study_id, closed_study_id, snapshot_id = uuid4(), uuid4(), uuid4(), uuid4()
@@ -263,7 +281,9 @@ async def seed_tenant(
         # With its rulebook graph, like seed_demo and the staging deploy step: without one every
         # validation needs review (no policy context), so a clean brief could never pass.
         if with_graph:
-            await import_policy_graph(db, tenant_id, policy_bundle_id, load_synthetic_graph())
+            await import_policy_graph(
+                db, tenant_id, policy_bundle_id, graph or load_synthetic_graph()
+            )
     await db.flush()
     return SeededTenant(tenant_id, study_id, closed_study_id, snapshot_id, policy_bundle_id)
 
@@ -345,6 +365,19 @@ async def as_tenant_owner(conn: AsyncConnection, tenant_id: UUID) -> AsyncIterat
         await conn.execute(text(f"SET LOCAL ROLE {APP_ROLE}"))
 
 
+async def owner_sql(
+    conn: AsyncConnection,
+    tenant_id: UUID,
+    statement: str,
+    params: dict[str, Any] | None = None,
+) -> list[Row[Any]]:
+    # One raw statement as the owner with the tenant bound (reads that RLS or grants would hide
+    # from the role under test, and setup or time-travel UPDATEs).
+    async with as_tenant_owner(conn, tenant_id):
+        result = await conn.execute(text(statement), params or {})
+        return list(result.all()) if result.returns_rows else []
+
+
 @asynccontextmanager
 async def owner_session(conn: AsyncConnection, tenant_id: UUID) -> AsyncIterator[AsyncSession]:
     # What owner scripts (seed, policy graph import) do: the owner role, the tenant bound, one
@@ -359,6 +392,27 @@ async def count_rows(conn: AsyncConnection, model: type[Any]) -> int:
     return int(await conn.scalar(select(func.count()).select_from(model)) or 0)
 
 
+async def live_provider_keys(*enabled: str) -> list[str]:
+    # The provider keys the live worker registers (connector.build_providers) when only these
+    # models are enabled, so worker tests swap fakes into exactly that registration.
+    from app.workers.connector import build_providers, close_providers
+
+    live = get_settings().model_copy(
+        update={
+            "generation_mode": "live",
+            "higgsfield_api_key": SecretStr("test-id:test-secret"),
+            "higgsfield_model": enabled[0],
+            "higgsfield_models": enabled,
+            "higgsfield_output_hosts": ("images.example.test",),
+        }
+    )
+    providers = build_providers(live)
+    try:
+        return sorted(providers)
+    finally:
+        await close_providers(providers)
+
+
 async def add_policy_bundle(
     conn: AsyncConnection,
     tenant_id: UUID,
@@ -367,7 +421,17 @@ async def add_policy_bundle(
     rules: list[dict[str, object]] | None = None,
 ) -> UUID:
     # A synthetic bundle without a graph (no JSONB rules unless given), written as the owner by
-    # the caller.
+    # the caller. A tenant has at most one ACTIVE bundle, so a new ACTIVE one retires the
+    # current one first (as activation does).
+    if state is BundleLifecycleState.ACTIVE:
+        await conn.execute(
+            update(PolicyBundle)
+            .where(
+                PolicyBundle.tenant_id == tenant_id,
+                PolicyBundle.lifecycle_state == BundleLifecycleState.ACTIVE,
+            )
+            .values(lifecycle_state=BundleLifecycleState.RETIRED)
+        )
     bundle_id = uuid4()
     await conn.execute(
         insert(PolicyBundle).values(
@@ -386,6 +450,83 @@ async def add_policy_bundle(
     return bundle_id
 
 
+def make_pdf(pages: list[list[str | None]]) -> bytes:
+    """A small PDF whose pages hold the given lines; None is an empty line (a paragraph gap)."""
+    page_ids = [4 + 2 * index for index in range(len(pages))]
+    objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [{}] /Count {} >>".format(
+            " ".join(f"{page_id} 0 R" for page_id in page_ids), len(pages)
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    for page_id, lines in zip(page_ids, pages, strict=True):
+        operators = ["BT", "/F1 12 Tf", "72 720 Td", "14 TL"]
+        for line in lines:
+            if line is None:
+                operators.append("T*")
+            else:
+                escaped = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+                operators.append(f"({escaped}) '")
+        operators.append("ET")
+        stream = "\n".join(operators)
+        objects.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {page_id + 1} 0 R"
+            " /Resources << /Font << /F1 3 0 R >> >> >>"
+        )
+        objects.append(f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream")
+    out = b"%PDF-1.4\n"
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n{body}\nendobj\n".encode("latin-1")
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += "".join(f"{offset:010d} 00000 n \n" for offset in offsets).encode()
+    out += (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    )
+    return out
+
+
+async def add_policy_upload(
+    conn: AsyncConnection,
+    tenant_id: UUID,
+    *,
+    state: UploadState = UploadState.READY,
+    purpose: UploadPurpose = UploadPurpose.POLICY_SOURCE,
+    mime_type: str = "text/markdown",
+    checksum: str | None = None,
+    bucket: str = "nrc-test-policy",
+    study_id: UUID | None = None,
+) -> UUID:
+    # A synthetic policy-source upload row as the media worker leaves it, written as the owner.
+    # The caller switches the connection back to a login role afterwards.
+    upload_id = uuid4()
+    async with as_tenant_owner(conn, tenant_id):
+        await conn.execute(
+            insert(MediaUpload).values(
+                id=upload_id,
+                tenant_id=tenant_id,
+                purpose=purpose,
+                state=state,
+                name="[SYNTHETIC] policy source",
+                declared_mime_type=mime_type,
+                declared_size_bytes=100,
+                declared_checksum_sha256=checksum or upload_id.hex * 2,
+                mime_type=mime_type if state is UploadState.READY else None,
+                bucket=bucket,
+                s3_key=f"policy/{upload_id}",
+                s3_version_id="v1",
+                upload_url_expires_at=datetime(2026, 11, 20, tzinfo=UTC),
+                identifiable_person=IdentifiablePerson.UNKNOWN,
+                study_id=study_id,
+                created_by="policy-admin-a",
+            )
+        )
+    return upload_id
+
+
 @pytest.fixture
 def sessions(connection: AsyncConnection) -> Sessions:
     # The worker's sessions: marketing_worker on the test's connection.
@@ -399,6 +540,28 @@ def sessions(connection: AsyncConnection) -> Sessions:
 
 
 @pytest.fixture
+async def committed_worker_sessions(test_env: IntegrationEnv) -> AsyncIterator[Sessions]:
+    # The worker's sessions on committed data (for tests that use committed_tenant).
+    engine = create_engine(get_settings(), test_env.test_worker_database_url)
+    try:
+        yield create_sessionmaker(engine)
+    finally:
+        await engine.dispose()
+
+
+async def store_validations(sessions: Sessions) -> int:
+    # Validation is a worker job: one worker pass over the validation events stores the queued
+    # runs. Generation events are left alone. Returns how many events ran.
+    return await run_once(
+        sessions,
+        {},
+        None,
+        get_settings(),
+        event_handlers={VALIDATION_RUN_EVENT: EVENT_HANDLERS[VALIDATION_RUN_EVENT]},
+    )
+
+
+@pytest.fixture
 def seed_graph() -> bool:
     # Whether tenant A's bundle gets the synthetic graph. Modules that write their own graph rows
     # into that bundle override this with False.
@@ -406,7 +569,29 @@ def seed_graph() -> bool:
 
 
 @pytest.fixture
-async def world(connection: AsyncConnection, seed_graph: bool) -> World:
+def graph() -> PolicyGraphImport:
+    # The graph tenant A's bundle gets. By default every rule is checked by code, so a clean
+    # brief passes and the generation gate opens (job, worker and media tests need that). Tests
+    # of semantic rules, which can't pass until the model check exists, parametrize "graph" with
+    # load_synthetic_graph().
+    return deterministic_synthetic_graph()
+
+
+def deterministic_synthetic_graph() -> PolicyGraphImport:
+    # Every rule checked by code alone, so a clean brief can pass (the generation gate needs one).
+    base = load_synthetic_graph()
+    return base.model_copy(
+        update={
+            "rules": [
+                rule.model_copy(update={"check_type": CheckType.DETERMINISTIC})
+                for rule in base.rules
+            ]
+        }
+    )
+
+
+@pytest.fixture
+async def world(connection: AsyncConnection, seed_graph: bool, graph: PolicyGraphImport) -> World:
     async with _session(connection) as seed:
         a = await seed_tenant(
             seed,
@@ -415,6 +600,7 @@ async def world(connection: AsyncConnection, seed_graph: bool) -> World:
             with_policy=True,
             display_names={"creator-a": CREATOR_A_NAME},
             with_graph=seed_graph,
+            graph=graph,
         )
         b = await seed_tenant(
             seed, name="Tenant B", members={"creator-b": ["creator"]}, with_policy=False
@@ -476,14 +662,21 @@ def auth(signing_key: RSAPrivateKey) -> AuthHeaders:
 
 
 @pytest.fixture
-async def committed_tenant(test_env: IntegrationEnv) -> AsyncIterator[SeededTenant]:
+async def committed_tenant(
+    test_env: IntegrationEnv, graph: PolicyGraphImport
+) -> AsyncIterator[SeededTenant]:
     # Committed data (no shared test transaction), so parallel requests really race.
     engine = create_async_engine(
         test_env.test_migration_database_url.get_secret_value(), poolclass=NullPool
     )
     async with AsyncSession(engine, expire_on_commit=False) as db:
         seeded = await seed_tenant(
-            db, name="Job race tenant", members={"creator-a": ["creator"]}, with_policy=True
+            db,
+            name="Job race tenant",
+            members={"creator-a": ["creator"]},
+            with_policy=True,
+            # The same graph fixture as world (by default every rule is checked by code).
+            graph=graph,
         )
         await db.commit()
     try:
@@ -515,10 +708,12 @@ async def _creative(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
     tenant: SeededTenant,
+    worker: Sessions,
     *,
     prompt: str = "Invite adults with high blood pressure to learn about the study.",
 ) -> str:
-    # Creates a draft and validates its brief: generation needs a stored run (NRC-7 gate).
+    # Creates a draft and validates its brief, running the validation job on the worker's
+    # sessions: generation needs a stored run (NRC-7 gate).
     response = await client.post(
         "/v1/marketing/creatives",
         headers=auth("creator-a", tenant.tenant_id, **{"Idempotency-Key": uuid4().hex}),
@@ -538,6 +733,7 @@ async def _creative(
         json={"creative_id": creative_id, "creative_version": 1, "input_kind": "brief"},
     )
     assert validation.status_code == 202, validation.text
+    await store_validations(worker)
     return creative_id
 
 
@@ -559,14 +755,17 @@ async def _post_job(
 class FakeSink:
     # Stands in for generated-image storage: a metadata row without any object.
 
-    def __init__(self) -> None:
+    def __init__(self, provider_name: str = "simulator") -> None:
+        self.provider_name = provider_name
         self.stored: list[UUID] = []
+        self.models: list[str] = []
 
     async def store(
         self, db: AsyncSession, job: Job, image: FetchedImage, provider_name: str, model: str
     ) -> UUID:
         assert image.content.startswith(b"\x89PNG")
-        assert provider_name == "simulator"
+        assert provider_name == self.provider_name
+        self.models.append(model)
         # A real row, because jobs.result_asset_id is a foreign key to assets.
         asset = Asset(
             tenant_id=job.tenant_id,
@@ -707,3 +906,31 @@ needs_seaweedfs = pytest.mark.skipif(
     "CI" not in os.environ and not _seaweedfs_reachable(),
     reason=f"SeaweedFS is not reachable at {ENDPOINT}",
 )
+
+
+@pytest.fixture(scope="session")
+def policy_bucket() -> str:
+    # The versioned policy-source test bucket, created on first use. Tests that store objects
+    # in it are skipped (needs_seaweedfs) when SeaweedFS is down, so then nothing is created.
+    if _seaweedfs_reachable():
+        client = boto3.client(
+            "s3",
+            endpoint_url=ENDPOINT,
+            region_name="us-east-1",
+            # Local-only dummy values that open the SeaweedFS container (docker/seaweedfs-s3.json).
+            aws_access_key_id="localdev",
+            aws_secret_access_key="localdev-password",  # noqa: S106
+            config=BotoConfig(signature_version="s3v4", s3={"addressing_style": "path"}),
+        )
+        try:
+            client.create_bucket(Bucket=POLICY_BUCKET)
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") not in {
+                "BucketAlreadyOwnedByYou",
+                "BucketAlreadyExists",
+            }:
+                raise
+        client.put_bucket_versioning(
+            Bucket=POLICY_BUCKET, VersioningConfiguration={"Status": "Enabled"}
+        )
+    return POLICY_BUCKET

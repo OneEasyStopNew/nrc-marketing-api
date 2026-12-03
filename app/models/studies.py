@@ -19,7 +19,13 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
-from app.models.enums import Language, RecruitmentPhase, RecruitmentStatus, enum_column
+from app.models.enums import (
+    Language,
+    RecruitmentPhase,
+    RecruitmentStatus,
+    TitleSource,
+    enum_column,
+)
 
 # Recruitment is over: no new drafts or generation. A future study may still be prepared.
 RECRUITMENT_OVER: Final = frozenset({RecruitmentPhase.PAST, RecruitmentPhase.CLOSED})
@@ -59,6 +65,7 @@ class StudySnapshot(Base):
         CheckConstraint(
             "recruitment_ends_at > recruitment_starts_at", name="recruitment_dates_in_order"
         ),
+        CheckConstraint("title_source IN ('source', 'inferred')", name="title_source_known"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -66,6 +73,11 @@ class StudySnapshot(Base):
     study_id: Mapped[UUID]
     version: Mapped[int]
     title: Mapped[str] = mapped_column(String(300))
+    # Every snapshot written now carries its source's title; only the migration's backfill of
+    # older snapshots writes INFERRED.
+    title_source: Mapped[TitleSource] = mapped_column(
+        enum_column(TitleSource), default=TitleSource.SOURCE
+    )
     recruitment_status: Mapped[RecruitmentStatus] = mapped_column(enum_column(RecruitmentStatus))
     # The approved recruitment window, half-open: [starts_at, ends_at). Null means unknown.
     recruitment_starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -9,7 +9,7 @@ from pydantic import Field, model_validator
 
 # Gate, Outcome, Severity and ValidationInputKind live with the models because validation runs
 # and policy rules store them; they are re-exported here for the API schemas.
-from app.models.enums import ExecutionState
+from app.models.enums import ExecutionState, SuggestionFailure, SuggestionScope, SuggestionState
 from app.models.enums import Gate as Gate
 from app.models.enums import Outcome as Outcome
 from app.models.enums import Severity as Severity
@@ -125,3 +125,64 @@ class ValidationRunRead(ValidationRunSummary):
     rule_results: list[RuleResult]
     findings: list[Finding]
     coverage_gaps: list[CoverageGap]
+
+
+class TextSetCreate(RequestModel):
+    creative_id: UUID
+    creative_version: int = Field(ge=1)
+
+
+class TextSetFieldAccepted(ApiModel):
+    input_kind: ValidationInputKind
+    validation_run_id: UUID
+    state: ExecutionState
+
+
+class TextSetAccepted(ApiModel):
+    text_set_id: UUID
+    state: ExecutionState
+    fields: list[TextSetFieldAccepted] = Field(
+        description="One validation run per field that has text; poll the text set, or each run."
+    )
+    not_provided: list[ValidationInputKind] = Field(
+        description="Text fields the version has no text in; not validated."
+    )
+
+
+class TextSuggestionItem(ApiModel):
+    input_kind: ValidationInputKind
+    replacement: str = Field(description="The whole new text of the field. Never applied for you.")
+    scope: SuggestionScope
+    rule_ids: list[str] = Field(description="The failed rules of this field it addresses.")
+    rationale: str
+
+
+class TextSuggestions(ApiModel):
+    state: ExecutionState = Field(description="SUCCEEDED once the suggestion step has finished.")
+    result: SuggestionState | None = Field(description="Null until the step has finished.")
+    failure: SuggestionFailure | None = None
+    is_simulated: bool = False
+    model_id: str | None = None
+    prompt_version: str | None = None
+    items: list[TextSuggestionItem] = Field(
+        description="Proposals only: edit the creative (new version) and validate again; a "
+        "suggestion is not validated itself."
+    )
+
+
+class TextSetRead(ApiModel):
+    text_set_id: UUID
+    creative_id: UUID
+    creative_version: int
+    state: ExecutionState = Field(
+        description="SUCCEEDED once every field is checked and the suggestion step has finished."
+    )
+    outcome: Outcome | None = Field(
+        description="The strictest outcome of the fields; null until every field has finished. "
+        "PASS only when every field with text passed."
+    )
+    is_current: bool = Field(description="False once the creative or the policy has changed.")
+    gates: list[GateResult] = Field(description="The strictest outcome per gate across fields.")
+    fields: list[ValidationRunRead]
+    not_provided: list[ValidationInputKind]
+    suggestions: TextSuggestions

@@ -59,13 +59,16 @@ from tests.conftest import (
 )
 from tests.ledger import assert_ledger_consistent
 
-ESTIMATE_MICROS = 94_000
+# Under the $0.09 per-image cap (NRC-10), so jobs reach submit.
+ESTIMATE_MICROS = 84_000
 IDEMPOTENCY_KEY = "crash-window-accept-0001"
 
 
 @pytest.fixture
-async def creative_id(client: httpx.AsyncClient, auth: AuthHeaders, world: World) -> str:
-    return await _creative(client, auth, world.a)
+async def creative_id(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> str:
+    return await _creative(client, auth, world.a, sessions)
 
 
 @pytest.fixture
@@ -80,7 +83,7 @@ async def job_id(
 def _priced() -> ScriptedProvider:
     # A price, so a double charge would show in provider_spend.
     provider = ScriptedProvider()
-    provider.cost_usd = Decimal("0.094")
+    provider.cost_usd = Decimal("0.084")
     return provider
 
 
@@ -150,7 +153,7 @@ async def test_accept_failing_before_commit_leaves_nothing_and_the_retry_creates
         counts = (
             await connection.execute(
                 text(
-                    "SELECT (SELECT count(*) FROM jobs),"
+                    "SELECT (SELECT count(*) FROM jobs WHERE kind = 'image_generation'),"
                     " (SELECT count(*) FROM credit_reservations),"
                     " (SELECT count(*) FROM outbox_events WHERE event_type = 'job.run')"
                 )

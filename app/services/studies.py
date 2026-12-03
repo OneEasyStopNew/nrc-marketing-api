@@ -151,6 +151,7 @@ def snapshot_read(snapshot: StudySnapshot, ref: str | None) -> StudySnapshotRead
     return StudySnapshotRead(
         study_id=snapshot.study_id,
         study_title=snapshot.title,
+        study_title_source=snapshot.title_source,
         study_external_ref=ref,
         snapshot_id=snapshot.id,
         version=snapshot.version,
