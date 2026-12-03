@@ -475,3 +475,67 @@ def test_policy_context_timeout_is_at_least_a_millisecond() -> None:
     # statement_timeout is whole milliseconds, and 0 would mean no limit at all.
     with pytest.raises(ValidationError, match="policy_context_timeout_seconds"):
         _settings(policy_context_timeout_seconds=0.0004)
+
+
+def test_video_disclosure_defaults_are_demo_values() -> None:
+    settings = _settings()
+
+    assert settings.video_disclosure_min_visible_ms == 3000
+    assert settings.video_disclosure_min_contrast == 4.5
+    assert settings.video_disclosure_min_height_fraction is None
+    assert settings.video_rule_value_source == "demo"
+
+
+@pytest.mark.parametrize(
+    ("field", "low", "high"),
+    [
+        ("video_disclosure_min_visible_ms", 250, 60_000),
+        ("video_disclosure_min_contrast", 1.0, 21.0),
+        ("video_disclosure_min_height_fraction", 0.0001, 1.0),
+    ],
+)
+def test_video_disclosure_values_accept_exactly_their_limits(
+    field: str, low: float, high: float
+) -> None:
+    assert getattr(_settings(**{field: low}), field) == low
+    assert getattr(_settings(**{field: high}), field) == high
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("video_disclosure_min_visible_ms", 249),
+        ("video_disclosure_min_visible_ms", 60_001),
+        ("video_disclosure_min_contrast", 0.99),
+        ("video_disclosure_min_contrast", 21.01),
+        ("video_disclosure_min_height_fraction", 0),
+        ("video_disclosure_min_height_fraction", 1.0001),
+        ("video_disclosure_min_height_fraction", -0.5),
+    ],
+)
+def test_video_disclosure_values_are_bounded(field: str, bad_value: float) -> None:
+    with pytest.raises(ValidationError, match=field):
+        _settings(**{field: bad_value})
+
+
+def test_a_blank_minimum_height_means_not_checked() -> None:
+    # VIDEO_DISCLOSURE_MIN_HEIGHT_FRACTION= in .env.example reads as "", which must mean unset.
+    assert (
+        _settings(video_disclosure_min_height_fraction="").video_disclosure_min_height_fraction
+        is None
+    )
+    assert (
+        _settings(video_disclosure_min_height_fraction="  ").video_disclosure_min_height_fraction
+        is None
+    )
+
+
+@pytest.mark.parametrize("source", ["demo", "approved"])
+def test_the_video_rule_value_source_accepts_its_two_values(source: str) -> None:
+    assert _settings(video_rule_value_source=source).video_rule_value_source == source
+
+
+@pytest.mark.parametrize("source", ["", "DEMO", "production", "approve"])
+def test_the_video_rule_value_source_refuses_anything_else(source: str) -> None:
+    with pytest.raises(ValidationError, match="video_rule_value_source"):
+        _settings(video_rule_value_source=source)

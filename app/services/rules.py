@@ -359,6 +359,28 @@ def without_pass(evaluation: Evaluation) -> Evaluation:
     )
 
 
+def with_media_hold(evaluation: Evaluation, hold: str | None) -> Evaluation:
+    """The media gate and the run NEEDS_REVIEW at most (FAIL stands), with a coverage gap that
+    says why: a technical restriction on the media (authorization, limits) that no policy PASS
+    can bypass. A gate the rules didn't produce is added, so readiness always sees it."""
+    if hold is None:
+        return evaluation
+    gates = [
+        gate.model_copy(update={"outcome": strictest([gate.outcome, Outcome.NEEDS_REVIEW])})
+        if gate.gate is Gate.MEDIA
+        else gate
+        for gate in evaluation.gates
+    ]
+    if not any(gate.gate is Gate.MEDIA for gate in gates):
+        gates.append(GateResult(gate=Gate.MEDIA, outcome=Outcome.NEEDS_REVIEW))
+    return replace(
+        evaluation,
+        outcome=strictest([evaluation.outcome, Outcome.NEEDS_REVIEW]),
+        gates=gates,
+        coverage_gaps=[*evaluation.coverage_gaps, CoverageGap(reason=hold)],
+    )
+
+
 def rules_for_model(text: str, rules: Sequence[GraphRule], facts: StudyFacts) -> list[GraphRule]:
     # The semantic rules the code checks left open: no phrase or wording hit, row loaded.
     return [rule for rule in rules if _check_graph_rule(rule, text, facts, None) == NEEDS_MEANING]

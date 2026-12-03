@@ -31,6 +31,7 @@ from types import MappingProxyType
 from typing import Final
 from uuid import UUID, uuid4
 
+from pydantic import Field
 from sqlalchemy import ColumnElement, and_, func, literal_column, or_, select
 from sqlalchemy import text as sql_text
 from sqlalchemy.exc import SQLAlchemyError
@@ -83,6 +84,7 @@ from app.schemas.validations import (
     ValidationCreate,
     ValidationRunRead,
     ValidationRunSummary,
+    VideoCoverage,
 )
 from app.services import idempotency, judging, policies, policy_evidence, rules
 from app.services.creatives import visible_to
@@ -158,6 +160,10 @@ class StoredResult(ApiModel):
     rule_results: list[RuleResult]
     findings: list[Finding]
     coverage_gaps: list[CoverageGap]
+    # Video runs only; left out of the stored JSON for image and text runs.
+    video_coverage: VideoCoverage | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -405,6 +411,7 @@ async def get_validation(
         rule_results=result.rule_results,
         findings=result.findings,
         coverage_gaps=result.coverage_gaps,
+        video_coverage=result.video_coverage,
     )
 
 
@@ -849,6 +856,7 @@ def new_run(
     asset: AssetPin | None = None,
     ocr_engine_version: str | None = None,
     vision: Judged | None = None,
+    video_coverage: VideoCoverage | None = None,
 ) -> ValidationRun:
     return ValidationRun(
         id=run_id,
@@ -882,6 +890,7 @@ def new_run(
             rule_results=evaluation.rule_results,
             findings=evaluation.findings,
             coverage_gaps=[*evaluation.coverage_gaps, *context_gaps],
+            video_coverage=video_coverage,
         ).model_dump(mode="json"),
         created_by=created_by,
         evaluated_at=evaluated_at,

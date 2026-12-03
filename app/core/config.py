@@ -317,6 +317,18 @@ class Settings(RetrievalSettings):
     # spend; a clip longer than count x interval is sampled only up to there, and the sampling
     # reports that it was cut (the coverage manifest says so).
     video_keyframe_max_count: int = Field(default=120, ge=1, le=600)
+    # The disclosure rule's values for video (NRC-9). The defaults are DEMO values for the pilot,
+    # not an approved policy: 3 s is the synthetic value of the NRC-9 evaluation and 4.5:1 is the
+    # WCAG AA level for normal text. Below them a result is NEEDS_REVIEW, never FAIL, until the
+    # approved policy bundle carries the value and VIDEO_RULE_VALUE_SOURCE is set to "approved".
+    # Temporary (owner Firoz): drop the demo defaults once the approved bundle carries the values.
+    # Every one of these decides a PASS, so each belongs in the video job's reuse key (the job
+    # runner step wires that), with VIDEO_RULE_VALUE_SOURCE.
+    video_disclosure_min_visible_ms: int = Field(default=3000, ge=250, le=60_000)
+    video_disclosure_min_contrast: float = Field(default=4.5, ge=1.0, le=21.0)
+    # Smallest text height as a fraction of the frame height; unset (blank) means not checked.
+    video_disclosure_min_height_fraction: float | None = Field(default=None, gt=0, le=1)
+    video_rule_value_source: Literal["demo", "approved"] = "demo"
     # Streaming one object to the worker's temp file must finish within this, so a stalled or
     # trickling connection cannot hold the worker (the upload is retried like any outage).
     media_download_timeout_seconds: int = Field(default=300, ge=10, le=3_600)
@@ -472,7 +484,13 @@ class Settings(RetrievalSettings):
             return None
         return value
 
-    @field_validator("dev_jwks_file", "higgsfield_model", "bedrock_video_model_id", mode="before")
+    @field_validator(
+        "dev_jwks_file",
+        "higgsfield_model",
+        "bedrock_video_model_id",
+        "video_disclosure_min_height_fraction",
+        mode="before",
+    )
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
         # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;

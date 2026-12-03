@@ -187,7 +187,7 @@ def build_prompt(context: JudgeContext, timeline: str, max_output_tokens: int) -
     )
 
 
-def _padded(text: str) -> str:
+def padded_words(text: str) -> str:
     # Case-folded words with single spaces, padded so a quote must match whole words ("cure" is
     # not in "secure"). The same normalisation as image_judging and the evaluation.
     return " " + " ".join(_WORD.findall(text.casefold())) + " "
@@ -215,7 +215,7 @@ def verify(
     ids = [item.rule_id for item in answer.results]
     if len(ids) != len(set(ids)) or set(ids) != set(rule_ids):
         raise InvalidJudgeAnswerError(JudgeFailure.WRONG_RULES)
-    visible = _padded(timeline)
+    visible = padded_words(timeline)
     verdicts = {
         item.rule_id: _check(item, context, visible, duration_ms) for item in answer.results
     }

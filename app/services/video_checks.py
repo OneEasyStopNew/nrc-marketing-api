@@ -18,9 +18,12 @@ import math
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import Final
 
+# ValueSource and CheckOutcome live with the enums because they reach the stored coverage
+# manifest; they are re-exported here for the checks' callers.
+from app.models.enums import CheckOutcome as CheckOutcome
+from app.models.enums import ValueSource as ValueSource
 from app.schemas.validations import RuleResultValue
 
 # Two sightings are one appearance when their gap is at most 1.5 sample intervals (3 / 2).
@@ -45,20 +48,6 @@ Box = tuple[float, float, float, float]
 
 class VideoCheckInputError(ValueError):
     """An input to a video check is out of range (NaN, negative, inverted box and so on)."""
-
-
-class ValueSource(StrEnum):
-    # DEMO values are placeholders for a demo: a shortfall is never an automatic FAIL.
-    DEMO = "DEMO"
-    APPROVED = "APPROVED"
-
-
-class CheckOutcome(StrEnum):
-    MET = "MET"
-    BELOW_VALUE = "BELOW_VALUE"
-    UNDETERMINED = "UNDETERMINED"
-    MISSING = "MISSING"
-    NOT_CHECKED = "NOT_CHECKED"
 
 
 def _fraction(name: str, value: float) -> float:

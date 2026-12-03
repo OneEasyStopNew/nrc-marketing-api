@@ -301,6 +301,55 @@ class VideoFindingSource(StrEnum):
     VISUAL = "visual"
 
 
+class AudioStatus(StrEnum):
+    """What became of a video's sound (coverage manifest). The frontend branches on it."""
+
+    PROCESSED = "PROCESSED"
+    # No audio track: nothing unknown hides behind it, so it is reported but does not block PASS.
+    NO_AUDIO = "NO_AUDIO"
+    LANGUAGE_NOT_SUPPORTED = "LANGUAGE_NOT_SUPPORTED"
+    TRANSCRIPT_FAILED = "TRANSCRIPT_FAILED"
+    # The audio track exists but does not decode (corrupt or truncated stream).
+    AUDIO_UNDECODABLE = "AUDIO_UNDECODABLE"
+
+
+class FrameStrategy(StrEnum):
+    """How frames were chosen (coverage manifest)."""
+
+    # One frame every `interval_ms` from 0. Sampling, never all-frame verification.
+    FIXED_INTERVAL = "FIXED_INTERVAL"
+
+
+class VideoCoverageReason(StrEnum):
+    """Why a video's coverage can't support a PASS; sent in a coverage gap's reason, in brackets.
+    The frontend branches on these values."""
+
+    TRANSCRIPT_FAILED = "TRANSCRIPT_FAILED"
+    LANGUAGE_NOT_SUPPORTED = "LANGUAGE_NOT_SUPPORTED"
+    AUDIO_UNDECODABLE = "AUDIO_UNDECODABLE"
+    NO_FRAMES = "NO_FRAMES"
+    OCR_FAILED = "OCR_FAILED"
+    UNEXAMINED_SPANS = "UNEXAMINED_SPANS"
+
+
+class ValueSource(StrEnum):
+    """Where a video rule's value (visible time, contrast, text height) comes from."""
+
+    # Placeholders for a demo: a shortfall is never an automatic FAIL.
+    DEMO = "DEMO"
+    APPROVED = "APPROVED"
+
+
+class CheckOutcome(StrEnum):
+    """One deterministic video check's result, before it maps to a rule result."""
+
+    MET = "MET"
+    BELOW_VALUE = "BELOW_VALUE"
+    UNDETERMINED = "UNDETERMINED"
+    MISSING = "MISSING"
+    NOT_CHECKED = "NOT_CHECKED"
+
+
 class ModelCheckFailure(StrEnum):
     """Why a validation job finished without the model's answer. Shown like JudgeFailure."""
 
