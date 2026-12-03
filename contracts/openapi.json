@@ -3009,6 +3009,17 @@
             "description": "Also list files removed from the library (needs media:archive)."
           },
           {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MediaKind",
+              "description": "image (default) or video. Videos are listed only when asked for.",
+              "default": "image"
+            },
+            "description": "image (default) or video. Videos are listed only when asked for."
+          },
+          {
             "name": "X-Tenant-Id",
             "in": "header",
             "required": true,
@@ -6708,6 +6719,11 @@
             "type": "string",
             "title": "Mime Type"
           },
+          "kind": {
+            "$ref": "#/components/schemas/MediaKind",
+            "description": "From the stored type.",
+            "default": "image"
+          },
           "width_px": {
             "type": "integer",
             "title": "Width Px"
@@ -6715,6 +6731,17 @@
           "height_px": {
             "type": "integer",
             "title": "Height Px"
+          },
+          "video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for videos; null for images."
           },
           "size_bytes": {
             "type": "integer",
@@ -9310,6 +9337,11 @@
             "type": "string",
             "title": "Mime Type"
           },
+          "kind": {
+            "$ref": "#/components/schemas/MediaKind",
+            "description": "From the stored type.",
+            "default": "image"
+          },
           "width_px": {
             "type": "integer",
             "title": "Width Px"
@@ -9317,6 +9349,17 @@
           "height_px": {
             "type": "integer",
             "title": "Height Px"
+          },
+          "video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for videos; null for images."
           },
           "size_bytes": {
             "type": "integer",
@@ -9397,6 +9440,14 @@
         ],
         "title": "MediaItem",
         "description": "A finished generated image, or an upload that passed inspection, the caller can see."
+      },
+      "MediaKind": {
+        "type": "string",
+        "enum": [
+          "image",
+          "video"
+        ],
+        "title": "MediaKind"
       },
       "MediaPage": {
         "properties": {
@@ -13095,7 +13146,7 @@
             "type": "string",
             "maxLength": 64,
             "title": "Mime Type",
-            "description": "One of GET /assets/upload-limits image_types."
+            "description": "One of GET /assets/upload-limits image_types or video_types."
           },
           "size_bytes": {
             "type": "integer",
@@ -13148,6 +13199,90 @@
             "title": "Image Max Bytes",
             "examples": [
               20971520
+            ]
+          },
+          "video_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Video Types",
+            "examples": [
+              [
+                "video/mp4"
+              ]
+            ]
+          },
+          "video_max_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Max Bytes",
+            "examples": [
+              104857600
+            ]
+          },
+          "video_max_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Max Seconds",
+            "examples": [
+              90
+            ]
+          },
+          "video_max_long_edge_px": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Max Long Edge Px",
+            "description": "Longest edge of the displayed picture.",
+            "examples": [
+              1920
+            ]
+          },
+          "video_max_short_edge_px": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Max Short Edge Px",
+            "description": "Shortest edge of the displayed picture.",
+            "examples": [
+              1080
+            ]
+          },
+          "video_max_fps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Max Fps",
+            "examples": [
+              60
             ]
           },
           "upload_url_ttl_seconds": {
@@ -13262,6 +13397,11 @@
             "type": "string",
             "title": "Checksum Sha256"
           },
+          "kind": {
+            "$ref": "#/components/schemas/MediaKind",
+            "description": "From the declared type.",
+            "default": "image"
+          },
           "width_px": {
             "anyOf": [
               {
@@ -13284,6 +13424,17 @@
               }
             ],
             "title": "Height Px"
+          },
+          "video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Videos only, once inspection passed; null otherwise."
           },
           "scan": {
             "anyOf": [
@@ -14027,6 +14178,84 @@
           "evaluated_at"
         ],
         "title": "ValidationRunSummary"
+      },
+      "VideoInfo": {
+        "properties": {
+          "duration_ms": {
+            "type": "integer",
+            "title": "Duration Ms",
+            "examples": [
+              12500
+            ]
+          },
+          "frame_rate": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Frame Rate",
+            "description": "Frames per second.",
+            "examples": [
+              29.97
+            ]
+          },
+          "container": {
+            "type": "string",
+            "title": "Container",
+            "examples": [
+              "mp4"
+            ]
+          },
+          "video_codec": {
+            "type": "string",
+            "title": "Video Codec",
+            "examples": [
+              "h264"
+            ]
+          },
+          "audio_codec": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Codec",
+            "description": "Null when the video has no audio."
+          },
+          "has_audio": {
+            "type": "boolean",
+            "title": "Has Audio"
+          },
+          "inspector": {
+            "type": "string",
+            "title": "Inspector",
+            "description": "The tool that read the file.",
+            "examples": [
+              "ffprobe"
+            ]
+          },
+          "inspector_version": {
+            "type": "string",
+            "title": "Inspector Version",
+            "examples": [
+              "7.1"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "duration_ms",
+          "frame_rate",
+          "container",
+          "video_codec",
+          "audio_codec",
+          "has_audio",
+          "inspector",
+          "inspector_version"
+        ],
+        "title": "VideoInfo",
+        "description": "What inspection found in a video. Only a video that passed inspection has it."
       },
       "WordingCreate": {
         "properties": {

@@ -11,7 +11,7 @@ nothing else. A build that fails leaves an INVALID index behind; IF NOT EXISTS w
 it, so drop it by hand (DROP INDEX CONCURRENTLY <name>) before running the upgrade again.
 
 Revision ID: c4e8a2f61d37
-Revises: fcb0f851d9f2
+Revises: a7c41e5b9d30
 Create Date: 2026-12-01 10:00:00.000000
 """
 
@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "c4e8a2f61d37"
-down_revision: str | None = "fcb0f851d9f2"
+down_revision: str | None = "a7c41e5b9d30"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

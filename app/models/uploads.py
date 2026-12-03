@@ -1,6 +1,7 @@
 # Client uploads while they are checked. A READY upload is copied into an immutable assets row.
 
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -10,6 +11,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKeyConstraint,
     Index,
+    Numeric,
     String,
     UniqueConstraint,
     func,
@@ -90,6 +92,17 @@ class MediaUpload(Base):
     mime_type: Mapped[str | None] = mapped_column(String(64))
     width_px: Mapped[int | None]
     height_px: Mapped[int | None]
+    # Video only (NULL for images), found by the probe in app.services.video_probe. A NULL
+    # audio_codec with has_audio false is a silent clip.
+    duration_ms: Mapped[int | None]
+    frame_rate: Mapped[Decimal | None] = mapped_column(Numeric(8, 3))
+    container: Mapped[str | None] = mapped_column(String(32))
+    video_codec: Mapped[str | None] = mapped_column(String(32))
+    audio_codec: Mapped[str | None] = mapped_column(String(32))
+    has_audio: Mapped[bool | None]
+    # The tool and its version that produced the fields above, so a result can be traced.
+    inspector: Mapped[str | None] = mapped_column(String(32))
+    inspector_version: Mapped[str | None] = mapped_column(String(64))
     scan_engine: Mapped[str | None] = mapped_column(String(64))
     scan_simulated: Mapped[bool | None]
     scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
