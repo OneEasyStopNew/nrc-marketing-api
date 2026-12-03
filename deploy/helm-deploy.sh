@@ -30,6 +30,12 @@
 #                DRAIN_SECONDS the old ReplicaSets (marked during the handover) are deleted, and
 #                the backup with them.
 # A failed run leaves the old pods serving; run deploy again to carry on, or restore to go back.
+#
+# Only this release's objects are touched, even when other apps or releases share the namespace:
+# the old Deployments, Service and binding by their exact names (refused when another Helm release
+# owns one), their ReplicaSets and pods by owner reference, found with the old selector, and the
+# ReplicaSets to retire by the label nrc-marketing/cutover-release=<release> put on them during
+# the handover.
 set -Eeuo pipefail
 trap 'echo "::error::helm-deploy.sh line $LINENO: \"$BASH_COMMAND\" failed" >&2' ERR
 
@@ -41,6 +47,9 @@ MIGRATION_TIMEOUT="${MIGRATION_TIMEOUT:-660}"
 DRAIN_SECONDS="${DRAIN_SECONDS:-30}"
 BACKUP="$RELEASE-cutover-backup"
 RETIRE_KEY="nrc-marketing/cutover"
+# Label naming the release whose handover marked an old ReplicaSet, so only it retires or
+# restores that ReplicaSet.
+RELEASE_KEY="nrc-marketing/cutover-release"
 
 die() { echo "::error::$*" >&2; exit 1; }
 k() { kubectl -n "$NAMESPACE" "$@"; }
@@ -69,6 +78,41 @@ owned_by_release() {  # object JSON on stdin
     (.metadata.labels["app.kubernetes.io/managed-by"] // "") == "Helm"
     and (.metadata.annotations["meta.helm.sh/release-name"] // "") == $r
     and (.metadata.annotations["meta.helm.sh/release-namespace"] // "") == $ns' >/dev/null
+}
+
+other_release() {  # object JSON on stdin: the other Helm release that owns it, or nothing
+  jq -r --arg r "$RELEASE" '.metadata.annotations["meta.helm.sh/release-name"] // ""
+    | select(. != "" and . != $r)'
+}
+
+# <object JSON>: its matchLabels as a kubectl label selector.
+selector_of() { jq -c '.spec.selector.matchLabels' <<<"$1" | to_selector; }
+
+# <Deployment JSON>: names of the ReplicaSets it controls, found with its own selector and kept
+# only when their owner reference is this Deployment (another app's selector may overlap).
+replicasets_of() {
+  k get replicasets -l "$(selector_of "$1")" -o json | jq -r --arg uid "$(jq -r '.metadata.uid' <<<"$1")" \
+    '.items[] | select(any(.metadata.ownerReferences[]?; .uid == $uid and .controller == true)) | .metadata.name'
+}
+
+# <ReplicaSet JSON>: names of the pods it controls, the same way.
+pods_of_replicaset() {
+  k get pods -l "$(selector_of "$1")" -o json | jq -r --arg uid "$(jq -r '.metadata.uid' <<<"$1")" \
+    '.items[] | select(any(.metadata.ownerReferences[]?; .uid == $uid and .controller == true)) | .metadata.name'
+}
+
+# <Deployment JSON>: names of the pods of its ReplicaSets.
+pods_of_deployment() {
+  local rs
+  for rs in $(replicasets_of "$1"); do
+    pods_of_replicaset "$(get_json "replicaset.apps/$rs")"
+  done
+}
+
+# Names of the ReplicaSets this release's handover marked to retire.
+marked_replicasets() {
+  k get replicasets -l "$RELEASE_KEY=$RELEASE" -o json | jq -r --arg key "$RETIRE_KEY" \
+    '.items[] | select(.metadata.annotations[$key] == "retire") | .metadata.name'
 }
 
 # Sorted IPs of the Service's ready endpoints, one per line.
@@ -107,7 +151,7 @@ read_chart() {
 plan() {
   read_chart
   OLD_API="" OLD_WORKER="" OLD_SVC="" OLD_TGB=""
-  local in_the_way=() api_version kind name resource json
+  local in_the_way=() api_version kind name resource json owner
   # Every object the release will own, hooks aside (Helm replaces those itself).
   while read -r api_version kind name; do
     [ -n "$kind" ] || continue
@@ -116,6 +160,10 @@ plan() {
     [ -n "$json" ] || continue
     if owned_by_release <<<"$json"; then
       continue
+    fi
+    owner="$(other_release <<<"$json")"
+    if [ -n "$owner" ]; then
+      die "$resource belongs to Helm release $owner, not $RELEASE; the cutover only hands over the old plain manifests' objects"
     fi
     case "$kind/$name" in
       "Deployment/$api_name") OLD_API="$resource" ;;
@@ -165,8 +213,7 @@ plan() {
       OLD_OBJECTS+=("$resource")
     fi
   done
-  RETIRING="$(k get replicasets -o json | jq -r --arg key "$RETIRE_KEY" \
-    '.items[] | select(.metadata.annotations[$key] == "retire") | .metadata.name')"
+  RETIRING="$(marked_replicasets)"
 
   CUTOVER_NEEDED=false
   if [ "${#OLD_OBJECTS[@]}" -gt 0 ] || [ -n "$RETIRING" ]; then
@@ -238,12 +285,11 @@ backup_object() {  # <kind> <name>: one object from the backup, or nothing
     | jq -c --arg kind "$1" --arg name "$2" '.[] | select(.kind == $kind and .metadata.name == $name)'
 }
 
-mark_replicasets() {  # <deployment resource/name>: annotate its ReplicaSets to retire later
-  local uid rs
-  uid="$(get_json "$1" | jq -r '.metadata.uid')"
-  for rs in $(k get replicasets -o json | jq -r --arg uid "$uid" \
-      '.items[] | select(any(.metadata.ownerReferences[]?; .uid == $uid)) | .metadata.name'); do
+mark_replicasets() {  # <deployment resource/name>: mark its ReplicaSets to retire later
+  local rs
+  for rs in $(replicasets_of "$(get_json "$1")"); do
     k annotate replicaset "$rs" "$RETIRE_KEY=retire" --overwrite >/dev/null
+    k label replicaset "$rs" "$RELEASE_KEY=$RELEASE" --overwrite >/dev/null
     echo "ReplicaSet $rs will be retired once the release is ready"
   done
 }
@@ -254,21 +300,22 @@ adopt() {  # <resource/name>: Helm ownership, so the release takes the object ov
   echo "$1 marked for adoption by release $RELEASE"
 }
 
-# <old API Deployment JSON>: take the chart's selector labels off its pods again, except labels
-# its own pod template has.
+# <old API Deployment JSON, live>: take the chart's selector labels off its own pods again, except
+# labels its pod template has.
 unlabel_old_api_pods() {
-  local key selector
-  selector="$(jq -c '.spec.selector.matchLabels' <<<"$1" | to_selector)"
+  local key pods
+  mapfile -t pods < <(pods_of_deployment "$1")
+  [ "${#pods[@]}" -gt 0 ] || return 0
   for key in $(jq -r 'keys[]' <<<"$api_selector"); do
     if ! jq -e --arg k "$key" '.spec.template.metadata.labels // {} | has($k)' >/dev/null <<<"$1"; then
-      k label pods -l "$selector" "$key-" >/dev/null
+      k label pods "${pods[@]}" "$key-" >/dev/null
     fi
   done
 }
 
 handover() {
   echo "::group::Hand the old objects over (old pods keep serving)"
-  local backup_created=false old_api_json="" label_args before after kept
+  local backup_created=false old_api_json="" label_args old_api_pods before after kept
   if [ -z "$(get_json "secret/$BACKUP")" ]; then
     backup_created=true
   fi
@@ -276,8 +323,11 @@ handover() {
   if [ -n "$OLD_API" ]; then
     old_api_json="$(get_json "$OLD_API")"
     mapfile -t label_args < <(jq -r 'to_entries[] | "\(.key)=\(.value)"' <<<"$api_selector")
-    k label pods -l "$(jq -c '.spec.selector.matchLabels' <<<"$old_api_json" | to_selector)" \
-      "${label_args[@]}" --overwrite
+    # Only the old API's own pods: another app's pods may match its selector too.
+    mapfile -t old_api_pods < <(pods_of_deployment "$old_api_json")
+    if [ "${#old_api_pods[@]}" -gt 0 ]; then
+      k label pods "${old_api_pods[@]}" "${label_args[@]}" --overwrite
+    fi
   fi
   if [ -n "$OLD_SVC" ]; then
     before="$(ready_endpoints "$svc_name")"
@@ -328,16 +378,17 @@ handover() {
 retire() {
   echo "::group::Retire the old pods"
   local rs json pod key drained=false
+  # RETIRING holds only ReplicaSets labelled for this release (marked_replicasets).
   for rs in $RETIRING; do
     json="$(get_json "replicaset.apps/$rs")"
+    [ -n "$json" ] || continue
     # Take the old pods out of the Service first, unless the label is their own (then the old
     # ReplicaSet would also lose them and start new ones).
     for key in $(jq -r 'keys[]' <<<"$api_selector"); do
       if jq -e --arg k "$key" '.spec.template.metadata.labels | has($k)' >/dev/null <<<"$json"; then
         continue
       fi
-      for pod in $(k get pods -o json | jq -r --arg uid "$(jq -r '.metadata.uid' <<<"$json")" \
-          '.items[] | select(any(.metadata.ownerReferences[]?; .uid == $uid)) | .metadata.name'); do
+      for pod in $(pods_of_replicaset "$json"); do
         if k label pod "$pod" "$key-" 2>/dev/null | grep -q labeled; then
           drained=true
         fi
@@ -350,7 +401,7 @@ retire() {
     sleep "$DRAIN_SECONDS"
   fi
   for rs in $RETIRING; do
-    k delete replicaset "$rs" --cascade=foreground --wait=true --timeout=5m
+    k delete replicaset "$rs" --cascade=foreground --wait=true --timeout=5m --ignore-not-found
     echo "ReplicaSet $rs and its pods deleted"
   done
   k delete secret "$BACKUP" --ignore-not-found
@@ -424,14 +475,14 @@ restore() {
   done 3< <(k get secret "$BACKUP" -o jsonpath='{.data.objects\.json}' | base64 -d \
     | jq -r '.[] | "\(.apiVersion) \(.kind) \(.metadata.name)"')
 
-  local rs old_api
-  for rs in $(k get replicasets -o json | jq -r --arg key "$RETIRE_KEY" \
-      '.items[] | select(.metadata.annotations[$key] == "retire") | .metadata.name'); do
+  local rs
+  for rs in $(marked_replicasets); do
     k annotate replicaset "$rs" "$RETIRE_KEY-" >/dev/null
+    k label replicaset "$rs" "$RELEASE_KEY-" >/dev/null
   done
-  old_api="$(backup_object Deployment "$api_name")"
-  if [ -n "$old_api" ]; then
-    unlabel_old_api_pods "$old_api"
+  # The restored Deployment (live, so its uid finds the ReplicaSets it took back).
+  if [ -n "$(backup_object Deployment "$api_name")" ]; then
+    unlabel_old_api_pods "$(get_json "deployment.apps/$api_name")"
   fi
   k delete secret "$BACKUP"
   echo "::endgroup::"

@@ -43,6 +43,12 @@ first, then the Plan step lists what it found, and `deploy/helm-deploy.sh` does 
 | 3. install | `helm upgrade --install --rollback-on-failure --wait`. Helm adopts the Service and binding in place, never recreating them, and starts the new pods next to the old ones. | Helm removes only the new pods. The Service and binding have `helm.sh/resource-policy: keep`, so the old pods keep serving through them. |
 | 4. retire | When the new pods are ready, the old API pods leave the Service and the target group. After 30 s the old ReplicaSets and the backup are deleted. | Run the deploy again. It carries on from here. |
 
+Only this release's objects are touched, even if other apps share the namespace. The old
+Deployments, Service and binding are found by their exact names, and the run stops if another
+Helm release owns one. Their ReplicaSets and pods are found by owner reference, not by label
+alone. The old ReplicaSets get the label `nrc-marketing/cutover-release=<release>` at the
+handover, and only those are retired or, on restore, unmarked.
+
 Without the tick, the run stops and lists the old objects. If an object of another name is in
 the way, or a binding with another name already uses the target group, the Plan step stops before
 anything changes. A different binding name goes into `api.targetGroupBinding.name`.
@@ -70,8 +76,10 @@ kind cluster. It uses stand-ins for the old manifests (`old-manifests.yaml`), fo
 busybox that answers the probes and fails its migration on demand) and for the binding CRD, with
 no load balancer controller. Seven scenarios: no tick, a second binding, a failed migration, new
 pods that never get ready followed by restore, a good cutover, then a failed and a good later
-upgrade. A prober calls the Service every second throughout, and one failed request fails the
-run. CI runs it on PRs that touch `deploy/` (workflow **Helm cutover rehearsal**). Locally it
+upgrade. Another app runs in the same namespace (`other-app.yaml`): its pods match the old API's
+selector and its ReplicaSet is marked to retire by another release. The rehearsal checks that
+deploy and restore leave it exactly as it was. A prober calls the Service every second
+throughout, and one failed request fails the run. CI runs it on PRs that touch `deploy/` (workflow **Helm cutover rehearsal**). Locally it
 needs docker, kind, kubectl, Helm 4, jq and yq.
 
 What kind can't show: the AWS Load Balancer Controller registering and deregistering targets. The
