@@ -1,13 +1,15 @@
 # Asset and draft-export contract (implemented in D3 and D5).
 
+import unicodedata
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import AfterValidator, Field
 
-from app.schemas.common import ApiModel
+from app.models.assets import ARCHIVE_REASON_MAX_CHARS
+from app.schemas.common import ApiModel, RequestModel
 from app.schemas.uploads import MediaAuthorization
 from app.schemas.validations import ValidationRunSummary
 
@@ -18,6 +20,56 @@ class AssetOrigin(StrEnum):
 
 
 _UPLOAD_ONLY = "Set for uploads; null for generated images."
+
+
+_JOINERS = frozenset({"‌", "‍"})
+
+
+def _archive_reason(value: str) -> str:
+    # Shown with the asset to anyone who can read it; never logged.
+    value = unicodedata.normalize("NFC", value).strip()
+    if not value:
+        raise ValueError("must not be blank")
+    # Checked after normalizing: NFC can lengthen a string past the column size.
+    if len(value) > ARCHIVE_REASON_MAX_CHARS:
+        raise ValueError(f"must be at most {ARCHIVE_REASON_MAX_CHARS} characters")
+    # Format characters (right-to-left overrides and the like) can disguise text, but the joiners
+    # are part of emoji sequences and of scripts such as Persian, so they are allowed.
+    if any(unicodedata.category(char) in ("Cc", "Cf") and char not in _JOINERS for char in value):
+        raise ValueError("must not contain control characters")
+    return value
+
+
+ArchiveReason = Annotated[str, Field(min_length=1), AfterValidator(_archive_reason)]
+
+
+class ArchiveRequest(RequestModel):
+    reason: ArchiveReason | None = Field(
+        default=None,
+        description=f"Why the file is removed, at most {ARCHIVE_REASON_MAX_CHARS} characters. "
+        "Ignored when the file is already archived.",
+    )
+
+
+class AssetArchive(ApiModel):
+    """The file was removed from the library: hidden from GET /media.
+
+    Image validation and attachments will refuse it (ASSET_ARCHIVED) once they use library files.
+
+    Its bytes and record are kept, so existing records that point at it keep working.
+    """
+
+    archived_at: datetime
+    archived_by: str
+    reason: str | None
+
+
+_ARCHIVED = "Set while the file is removed from the library (archived); null otherwise."
+
+
+class ArchiveState(ApiModel):
+    asset_id: UUID
+    archived: AssetArchive | None = Field(description=_ARCHIVED)
 
 
 class AssetRead(ApiModel):
@@ -42,6 +94,7 @@ class AssetRead(ApiModel):
     created_at: datetime
     download_url: str | None = Field(description="Short-lived; do not store or log it.")
     download_url_expires_at: datetime | None
+    archived: AssetArchive | None = Field(default=None, description=_ARCHIVED)
 
 
 class MediaItem(ApiModel):
@@ -65,6 +118,9 @@ class MediaItem(ApiModel):
     )
     download_url: str | None = Field(description="Short-lived; do not store or log it.")
     download_url_expires_at: datetime | None
+    archived: AssetArchive | None = Field(
+        default=None, description=_ARCHIVED + " Listed only with include_archived=true."
+    )
 
 
 class MediaPage(ApiModel):

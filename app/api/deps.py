@@ -154,6 +154,7 @@ PolicyReader = Annotated[
 ValidationRunner = Annotated[TenantContext, Depends(require_capability(Capability.VALIDATION_RUN))]
 GenerationRunner = Annotated[TenantContext, Depends(require_capability(Capability.GENERATION_RUN))]
 ApprovalDecider = Annotated[TenantContext, Depends(require_capability(Capability.APPROVAL_DECIDE))]
+MediaArchiver = Annotated[TenantContext, Depends(require_capability(Capability.MEDIA_ARCHIVE))]
 
 
 async def get_approval_rules(settings: SettingsDep) -> ApprovalRules:

@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from app.models.enums import JobStage
 from app.schemas.approvals import ApprovalHistory, ApprovalManifestRead, ApprovalRead
-from app.schemas.assets import AssetRead, MediaPage
+from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import CreativeRead, CreativeVersionPage
 from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
@@ -41,6 +41,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         ApprovalHistory,
         ApprovalManifestRead,
         ApprovalRead,
+        ArchiveState,
         AssetRead,
         ContextRead,
         CreativeRead,

@@ -361,6 +361,49 @@ class UploadPurpose(StrEnum):
     POLICY_SOURCE = "policy_source"
 
 
+class UploadReasonCode(StrEnum):
+    """Why an upload was rejected, or what it waits on. Sent to clients as reason.code."""
+
+    MEDIA_EMPTY = "MEDIA_EMPTY"
+    MEDIA_UNSUPPORTED_TYPE = "MEDIA_UNSUPPORTED_TYPE"
+    MEDIA_TOO_LARGE = "MEDIA_TOO_LARGE"
+    MEDIA_CORRUPT = "MEDIA_CORRUPT"
+    TYPE_MISMATCH = "TYPE_MISMATCH"
+    SIZE_MISMATCH = "SIZE_MISMATCH"
+    CHECKSUM_MISMATCH = "CHECKSUM_MISMATCH"
+    MALWARE_DETECTED = "MALWARE_DETECTED"
+    INSPECTION_FAILED = "INSPECTION_FAILED"
+    SCAN_UNAVAILABLE = "SCAN_UNAVAILABLE"
+    STORAGE_UNAVAILABLE = "STORAGE_UNAVAILABLE"
+    # Set by the cleanup job on an upload whose file never arrived.
+    UPLOAD_EXPIRED = "UPLOAD_EXPIRED"
+
+
+class CleanupReason(StrEnum):
+    # Why the upload cleanup job deleted an object version (storage_cleanup_audit.reason).
+    UPLOAD_EXPIRED = "UPLOAD_EXPIRED"
+    MALWARE_REJECTED = "MALWARE_REJECTED"
+    REJECTED_RETENTION = "REJECTED_RETENTION"
+    # No upload or asset uses the key.
+    STRAY_OBJECT = "STRAY_OBJECT"
+    # The key is used, but not this version (a later or earlier copy of a pinned object).
+    STRAY_VERSION = "STRAY_VERSION"
+
+
+class CleanupOutcome(StrEnum):
+    # How a deletion intent (storage_cleanup_intents) was settled; NULL while still open.
+    DELETED = "DELETED"
+    # Storage still held the version: the delete never ran or failed. A later run retries it.
+    NOT_DELETED = "NOT_DELETED"
+
+
+class ArchiveAction(StrEnum):
+    # One row of asset_archive_events. Archiving hides a file from the library and blocks new
+    # uses; it never deletes the bytes or the asset row.
+    ARCHIVED = "archived"
+    RESTORED = "restored"
+
+
 class IdentifiablePerson(StrEnum):
     # The uploader's declaration. It is not proof of consent; the authorization reference is.
     YES = "yes"

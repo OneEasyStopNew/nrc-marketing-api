@@ -25,7 +25,13 @@ from app.core.errors import (
     UploadNotReceivedError,
 )
 from app.models import Creative, MediaUpload, Study
-from app.models.enums import Channel, IdentifiablePerson, UploadPurpose, UploadState
+from app.models.enums import (
+    Channel,
+    IdentifiablePerson,
+    UploadPurpose,
+    UploadReasonCode,
+    UploadState,
+)
 from app.models.uploads import UPLOAD_REASON_MAX_CHARS
 from app.schemas.uploads import (
     AuthorizationStatus,
@@ -59,28 +65,37 @@ class ReasonText:
 
 # Every reason an upload can carry, with the text shown to the uploader. Retryable reasons keep
 # the upload QUARANTINED while the worker tries again; the others end it as REJECTED.
-REASONS: Final[Mapping[str, ReasonText]] = MappingProxyType(
+REASONS: Final[Mapping[UploadReasonCode, ReasonText]] = MappingProxyType(
     {
-        "MEDIA_EMPTY": ReasonText("The file is empty.", False),
-        "MEDIA_UNSUPPORTED_TYPE": ReasonText(
+        UploadReasonCode.MEDIA_EMPTY: ReasonText("The file is empty.", False),
+        UploadReasonCode.MEDIA_UNSUPPORTED_TYPE: ReasonText(
             "This file type is not accepted. See the accepted types in the upload limits.", False
         ),
-        "MEDIA_TOO_LARGE": ReasonText("The image has too many pixels.", False),
-        "MEDIA_CORRUPT": ReasonText("The file is not a valid, complete image.", False),
-        "TYPE_MISMATCH": ReasonText(
+        UploadReasonCode.MEDIA_TOO_LARGE: ReasonText("The image has too many pixels.", False),
+        UploadReasonCode.MEDIA_CORRUPT: ReasonText(
+            "The file is not a valid, complete image.", False
+        ),
+        UploadReasonCode.TYPE_MISMATCH: ReasonText(
             "The file's real type does not match the type declared for it.", False
         ),
-        "SIZE_MISMATCH": ReasonText("The file size does not match the size declared.", False),
-        "CHECKSUM_MISMATCH": ReasonText(
+        UploadReasonCode.SIZE_MISMATCH: ReasonText(
+            "The file size does not match the size declared.", False
+        ),
+        UploadReasonCode.CHECKSUM_MISMATCH: ReasonText(
             "The file does not match the checksum declared for it.", False
         ),
-        "MALWARE_DETECTED": ReasonText("The malware scan flagged this file.", False),
-        "INSPECTION_FAILED": ReasonText("The file could not be checked. Upload it again.", False),
-        "SCAN_UNAVAILABLE": ReasonText(
+        UploadReasonCode.MALWARE_DETECTED: ReasonText("The malware scan flagged this file.", False),
+        UploadReasonCode.INSPECTION_FAILED: ReasonText(
+            "The file could not be checked. Upload it again.", False
+        ),
+        UploadReasonCode.SCAN_UNAVAILABLE: ReasonText(
             "The malware scan is temporarily unavailable. The check will be retried.", True
         ),
-        "STORAGE_UNAVAILABLE": ReasonText(
+        UploadReasonCode.STORAGE_UNAVAILABLE: ReasonText(
             "Storage is temporarily unavailable. The check will be retried.", True
+        ),
+        UploadReasonCode.UPLOAD_EXPIRED: ReasonText(
+            "The file was not uploaded in time. Start a new upload.", False
         ),
     }
 )
@@ -140,9 +155,18 @@ def media_authorization(upload: MediaUpload, now: datetime) -> MediaAuthorizatio
     )
 
 
-def reason_columns(code: str) -> dict[str, object]:
-    # Column values for a reason from REASONS; an unknown code is a programming error.
-    return {"reason_code": code, "reason_message": REASONS[code].message[:UPLOAD_REASON_MAX_CHARS]}
+def reason_columns(code: UploadReasonCode) -> dict[str, object]:
+    # Column values for a reason from REASONS.
+    return {
+        "reason_code": code.value,
+        "reason_message": REASONS[code].message[:UPLOAD_REASON_MAX_CHARS],
+    }
+
+
+def rejection(code: UploadReasonCode) -> dict[str, object]:
+    # Column values that end an upload as REJECTED. rejected_at starts the cleanup job's
+    # retention for the file's bytes.
+    return {"state": UploadState.REJECTED, "rejected_at": func.now(), **reason_columns(code)}
 
 
 def _visible(
@@ -159,7 +183,8 @@ def _visible(
 def _reason(upload: MediaUpload) -> UploadReason | None:
     if upload.reason_code is None:
         return None
-    known = REASONS.get(upload.reason_code)
+    code = upload.reason_code
+    known = REASONS.get(UploadReasonCode(code)) if code in UploadReasonCode else None
     return UploadReason(
         code=upload.reason_code,
         message=upload.reason_message or "",
@@ -509,9 +534,9 @@ async def _complete(
     # Storage refuses a PUT that breaks the signed size or checksum; these are a second check.
     values: dict[str, object]
     if head.size_bytes != upload.declared_size_bytes:
-        values = {"state": UploadState.REJECTED, **reason_columns("SIZE_MISMATCH")}
+        values = rejection(UploadReasonCode.SIZE_MISMATCH)
     elif head.checksum_sha256 not in (None, upload.declared_checksum_sha256):
-        values = {"state": UploadState.REJECTED, **reason_columns("CHECKSUM_MISMATCH")}
+        values = rejection(UploadReasonCode.CHECKSUM_MISMATCH)
     else:
         values = {"state": UploadState.QUARANTINED, "available_at": func.now()}
         if not await _admit(db, ctx.tenant_id, settings, reviving=upload.id):
