@@ -1,0 +1,204 @@
+# Publishing approved creatives to channel accounts (NRC-14).
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Annotated, Self
+from uuid import UUID
+
+from pydantic import Field, NaiveDatetime, StringConstraints, model_validator
+
+from app.models.channel_accounts import AccountChannel
+from app.models.publications import (
+    GRAPH_ID_PATTERN,
+    PAUSE_REASON_MAX_CHARS,
+    PROVIDER_ID_MAX_CHARS,
+    RESOLUTION_NOTE_MAX_CHARS,
+    PublicationState,
+)
+from app.schemas.channel_capabilities import ContentType
+from app.schemas.common import ApiModel, RequestModel
+
+# IANA names: Area/Location[/Sub], or a bare name such as UTC. Checked against tzdata later.
+TIME_ZONE_PATTERN = r"^[A-Za-z][A-Za-z0-9_+-]{0,30}(/[A-Za-z0-9_+-]{1,30}){0,2}$"
+
+
+class PublicationContentType(StrEnum):
+    """What this app can publish to a Facebook Page now (values of NRC-31's ContentType)."""
+
+    TEXT = ContentType.TEXT.value
+    IMAGE = ContentType.IMAGE.value
+    SHORT_VIDEO = ContentType.SHORT_VIDEO.value
+
+
+class ReconcileResolution(StrEnum):
+    # Look the recorded provider ids up again (needs an id).
+    LOOKUP = "lookup"
+    # A person found the post on the Page: give its id; it is verified with Meta before use.
+    CONFIRMED_PUBLISHED = "confirmed_published"
+    # A person checked the Page and the post is not there: ends the attempt as FAILED.
+    CONFIRMED_NOT_PUBLISHED = "confirmed_not_published"
+
+
+TimeZoneName = Annotated[
+    str,
+    Field(
+        max_length=64,
+        pattern=TIME_ZONE_PATTERN,
+        description="IANA time zone, e.g. America/New_York.",
+        examples=["America/New_York"],
+    ),
+]
+ManifestHash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$", examples=["4c1f" + "0" * 60])]
+GraphId = Annotated[str, Field(max_length=PROVIDER_ID_MAX_CHARS, pattern=GRAPH_ID_PATTERN)]
+NoteText = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=10, max_length=RESOLUTION_NOTE_MAX_CHARS),
+]
+
+
+class ScheduleInput(RequestModel):
+    """Publish now, or at a wall-clock time in a time zone (never both).
+
+    The local time is kept as given; the UTC dispatch time is resolved from it. A time that does
+    not exist or happens twice around a DST change is refused with 422 SCHEDULE_TIME_INVALID.
+    """
+
+    publish_now: bool
+    scheduled_local_time: NaiveDatetime | None = Field(
+        default=None,
+        description="Wall-clock time without offset, e.g. 2026-12-10T09:30:00.",
+        examples=["2026-12-10T09:30:00"],
+    )
+    timezone: TimeZoneName | None = None
+
+    @model_validator(mode="after")
+    def _one_mode(self) -> Self:
+        scheduled = self.scheduled_local_time is not None or self.timezone is not None
+        if self.publish_now and scheduled:
+            raise ValueError("send either publish_now=true or scheduled_local_time and timezone")
+        if not self.publish_now and (self.scheduled_local_time is None or self.timezone is None):
+            raise ValueError("a scheduled post needs scheduled_local_time and timezone")
+        return self
+
+
+class PublicationCreate(ScheduleInput):
+    creative_id: UUID
+    creative_version: int = Field(ge=1)
+    approval_id: UUID = Field(description="The NRC-12 approval of this exact version.")
+    approval_manifest_hash: ManifestHash = Field(
+        description="manifest_sha256 of that approval; dispatch refuses any other."
+    )
+    channel_account_id: UUID
+    content_type: PublicationContentType
+    asset_id: UUID | None = Field(
+        default=None, description="The approved image or video; required unless content is text."
+    )
+
+    @model_validator(mode="after")
+    def _media_matches_content(self) -> Self:
+        text_only = self.content_type is PublicationContentType.TEXT
+        if text_only and self.asset_id is not None:
+            raise ValueError("a text post takes no asset_id")
+        if not text_only and self.asset_id is None:
+            raise ValueError(f"a {self.content_type.value} post needs asset_id")
+        return self
+
+
+class PublicationReschedule(ScheduleInput):
+    pass
+
+
+class PublicationReconcile(RequestModel):
+    resolution: ReconcileResolution
+    provider_post_id: GraphId | None = Field(
+        default=None, description="Only with confirmed_published: the post id found on the Page."
+    )
+    note: NoteText | None = Field(
+        default=None, description="Required when a person confirms an outcome: what they checked."
+    )
+
+    @model_validator(mode="after")
+    def _fields_match_resolution(self) -> Self:
+        confirmed = self.resolution is not ReconcileResolution.LOOKUP
+        if confirmed and self.note is None:
+            raise ValueError("a confirmed resolution needs a note")
+        published = self.resolution is ReconcileResolution.CONFIRMED_PUBLISHED
+        if published != (self.provider_post_id is not None):
+            raise ValueError("provider_post_id goes with confirmed_published only")
+        return self
+
+
+class PublishingPauseCreate(RequestModel):
+    reason: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=3, max_length=PAUSE_REASON_MAX_CHARS),
+    ]
+
+
+class PublicationAttemptRead(ApiModel):
+    attempt_id: UUID
+    number: int
+    state: PublicationState
+    trigger: str = Field(description="create or retry.")
+    due_at: datetime
+    validating_at: datetime | None
+    submitted_at: datetime | None
+    finished_at: datetime | None
+    due_to_submit_ms: int | None = Field(description="Delay from due time to the provider call.")
+    provider_post_id: str | None
+    provider_media_id: str | None
+    provider_trace_id: str | None = Field(description="Meta's x-fb-trace-id, for support.")
+    failure_code: str | None
+    failure_message: str | None
+    outcome_source: str | None = Field(description="submit, lookup or operator.")
+    resolved_by: str | None
+    resolution_note: str | None
+    created_at: datetime
+
+
+class PublicationSummary(ApiModel):
+    publication_id: UUID
+    creative_id: UUID
+    creative_version: int
+    approval_id: UUID
+    approval_manifest_hash: str
+    channel_account_id: UUID
+    channel: AccountChannel
+    content_type: ContentType
+    asset_id: UUID | None
+    state: PublicationState
+    state_code: str | None = Field(description="Why it is BLOCKED, FAILED, UNKNOWN or waiting.")
+    state_message: str | None
+    version: int = Field(description="Send it as If-Match to reschedule, cancel or retry.")
+    publish_now: bool
+    scheduled_local_time: datetime | None = Field(description="As chosen, without offset.")
+    timezone: str | None
+    dispatch_at: datetime = Field(description="When it is due, UTC.")
+    provider_post_id: str | None
+    permalink_url: str | None = Field(description="Set only once Meta confirmed the post.")
+    published_at: datetime | None
+    unknown_since: datetime | None
+    created_by: str
+    created_at: datetime
+    updated_at: datetime
+    cancelled_at: datetime | None
+
+
+class PublicationRead(PublicationSummary):
+    residual_risk: str | None = Field(
+        description="When the post may already be live and cannot be withdrawn from here."
+    )
+    attempts: list[PublicationAttemptRead]
+
+
+class PublicationPage(ApiModel):
+    items: list[PublicationSummary]
+    next_before: datetime | None = Field(description="Pass as before for the next (older) page.")
+
+
+class PublishingControlsRead(ApiModel):
+    global_paused: bool = Field(description="Operator setting PUBLISHING_PAUSED (all tenants).")
+    tenant_paused: bool
+    reason: str | None
+    changed_by: str | None
+    changed_at: datetime | None

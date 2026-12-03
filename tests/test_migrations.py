@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -158,10 +159,13 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
     worker_url = test_env.test_worker_database_url.get_secret_value()
     monkeypatch.setenv("MIGRATION_DATABASE_URL", owner_url)
     config = Config(str(ROOT / "alembic.ini"))
+    head = ScriptDirectory.from_config(config).get_current_head()
+    assert await _version(owner_url) == head
+    full_head_grants = await _worker_grants(owner_url)
     removed: set[tuple[str, str]] = set()
     try:
-        # Revisions stacked on NRC-7's last one (the media archive and cleanup) are rolled back
-        # first, so the rest of the test starts from NRC-7's head.
+        # Revisions stacked on NRC-7's last one (the media archive and cleanup, channel accounts,
+        # social sets, ...) are rolled back first, so the rest of the test starts from NRC-7's head.
         await asyncio.to_thread(command.downgrade, config, NRC_7_CHAIN[0])
         at_head = await _worker_grants(owner_url)
         policy_columns = await _policy_column_grants(owner_url)
@@ -191,6 +195,10 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
         # repaired by the next session's fixture, which migrates from base again.
         await asyncio.to_thread(command.upgrade, config, "head")
 
+    # Back at the real head every worker grant is as it was before the test.
+    assert await _version(owner_url) == head
+    assert await _worker_grants(owner_url) == full_head_grants
+
 
 def test_no_nrc_7_downgrade_revokes_every_privilege() -> None:
     for name in NRC_7_REVISION_FILES:
@@ -211,6 +219,22 @@ def test_validation_jobs_grants_nothing_on_policy_tables() -> None:
 
     assert granted == {"creatives", "study_snapshots", "context_manifests", "validation_runs"}
     assert not granted & set(POLICY_WORKER_GRANTS)
+
+
+def test_publications_revision_grants_only_on_its_own_tables() -> None:
+    # The worker's reads on creatives, study_snapshots and validation_runs belong to NRC-7
+    # (c4e81d27a9b3): granting them here too would revoke them on this revision's downgrade.
+    path = ROOT / "migrations" / "versions" / "20261201_2f8f82d7391c_publications.py"
+    spec = importlib.util.spec_from_file_location("publications_revision", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    own = set(module.NEW_TABLES)
+
+    assert set(module.APP_GRANTS) <= own
+    assert set(module.WORKER_GRANTS) <= own
 
 
 async def test_due_index_leads_with_the_event_type(connection: AsyncConnection) -> None:
