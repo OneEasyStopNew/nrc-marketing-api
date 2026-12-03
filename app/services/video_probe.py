@@ -294,6 +294,18 @@ def _single_video(streams: list[_Stream]) -> _Stream:
     return video[0]
 
 
+def _single_audio(streams: list[_Stream]) -> _Stream | None:
+    # One audio track keeps the recorded codec and the decoded track the same; a second
+    # track of any codec is refused rather than guessed at.
+    audio = [stream for stream in streams if stream.codec_type == "audio"]
+    if len(audio) > 1:
+        raise MediaRejectedError(
+            "VIDEO_UNSUPPORTED_CONTAINER",
+            "Videos with more than one audio track are not supported",
+        )
+    return audio[0] if audio else None
+
+
 def _quarter_turns(video: _Stream) -> int:
     # How many quarter turns the player applies to the picture: phones record landscape and
     # mark the clip rotated. Only multiples of 90 degrees are meaningful.
@@ -360,7 +372,7 @@ def evaluate(output: bytes, settings: Settings, *, inspector_version: str) -> Vi
     video = _single_video(probe.streams)
     if video.codec_name not in ALLOWED_VIDEO_CODECS:
         raise MediaRejectedError("VIDEO_UNSUPPORTED_CODEC", "This video codec is not supported")
-    audio = next((s for s in probe.streams if s.codec_type == "audio"), None)
+    audio = _single_audio(probe.streams)
     if audio is not None and audio.codec_name not in ALLOWED_AUDIO_CODECS:
         raise MediaRejectedError("VIDEO_UNSUPPORTED_CODEC", "This audio codec is not supported")
     width, height = _displayed_size(video, settings)

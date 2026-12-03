@@ -112,6 +112,8 @@ def clips(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Path]]
         "moov_at_end": directory / "moov_at_end.mp4",
         "mp3_audio": directory / "mp3_audio.mp4",
         "opus_audio": directory / "opus_audio.mp4",
+        "two_valid_audio": directory / "two_valid_audio.mp4",
+        "second_audio_unsupported": directory / "second_audio_unsupported.mp4",
     }
     if shutil.which("ffmpeg") is None:
         yield made
@@ -136,6 +138,38 @@ def clips(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, Path]]
     _ffmpeg(*_video_input(), *_audio_input(), *h264, "-c:a", "aac", str(made["moov_at_end"]))
     _ffmpeg(*_video_input(), *_audio_input(), *h264, "-c:a", "libmp3lame", str(made["mp3_audio"]))
     _ffmpeg(*_video_input(), *_audio_input(), *h264, "-c:a", "libopus", str(made["opus_audio"]))
+    _ffmpeg(
+        *_video_input(),
+        *_audio_input(),
+        *_audio_input(),
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-map",
+        "2:a",
+        *h264,
+        "-c:a",
+        "aac",
+        str(made["two_valid_audio"]),
+    )
+    _ffmpeg(
+        *_video_input(),
+        *_audio_input(),
+        *_audio_input(),
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-map",
+        "2:a",
+        *h264,
+        "-c:a:0",
+        "aac",
+        "-c:a:1",
+        "libopus",
+        str(made["second_audio_unsupported"]),
+    )
     for name, (width, height, turns) in SIZED_CLIPS.items():
         made[name] = directory / f"{name}.mp4"
         _sized_clip(made[name], width, height, turns)
@@ -309,6 +343,19 @@ async def test_an_audio_codec_outside_the_allowlist_is_refused(clips: dict[str, 
 @needs_ffmpeg
 async def test_mp3_audio_is_accepted(clips: dict[str, Path]) -> None:
     assert (await _inspect(clips["mp3_audio"])).audio_codec == "mp3"
+
+
+@needs_ffmpeg
+async def test_a_second_audio_track_is_refused_even_when_both_are_supported(
+    clips: dict[str, Path],
+) -> None:
+    # The asset records one audio codec, so two valid tracks are refused, not picked between.
+    await _rejected(clips["two_valid_audio"], "VIDEO_UNSUPPORTED_CONTAINER")
+
+
+@needs_ffmpeg
+async def test_an_unsupported_second_audio_track_is_refused(clips: dict[str, Path]) -> None:
+    await _rejected(clips["second_audio_unsupported"], "VIDEO_UNSUPPORTED_CONTAINER")
 
 
 @needs_ffmpeg
