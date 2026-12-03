@@ -14,9 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.access import Capability, TenantContext
 from app.core.config import Settings
 from app.core.errors import DependencyUnavailableError, NotFoundError, PermissionDeniedError
-from app.core.media_types import IMAGE_EXTENSIONS
+from app.core.media_types import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from app.models import Asset, AssetArchiveEvent, Creative, Job, MediaUpload, OutboxEvent
-from app.models.enums import ArchiveAction, ExecutionState
+from app.models.enums import ArchiveAction, ExecutionState, MediaKind, media_kind
 from app.schemas.assets import AssetArchive, AssetOrigin, AssetRead, MediaItem, MediaPage
 from app.schemas.uploads import MediaAuthorization
 from app.services import media, tenancy, uploads
@@ -28,6 +28,8 @@ from app.services.storage import ObjectStorage, StorageError
 
 logger = logging.getLogger(__name__)
 
+# The stored MIME types of each kind of file the media library lists.
+_EXTENSIONS_BY_KIND: Final = {MediaKind.IMAGE: IMAGE_EXTENSIONS, MediaKind.VIDEO: VIDEO_EXTENSIONS}
 ASSET_GENERATED_EVENT: Final = "asset.generated"
 # Payload contract version, agreed with the NRC-7 handler; bump it on any incompatible change.
 ASSET_GENERATED_EVENT_VERSION: Final = 1
@@ -285,8 +287,10 @@ async def get_asset(
         name=asset.name,
         authorization=_authorization(upload, datetime.now(UTC)),
         mime_type=asset.mime_type,
+        kind=media_kind(asset.mime_type),
         width_px=asset.width_px,
         height_px=asset.height_px,
+        video=uploads.video_info(asset),
         size_bytes=asset.size_bytes,
         checksum_sha256=asset.checksum_sha256,
         provider=asset.provider,
@@ -313,12 +317,15 @@ async def list_media(
     before: datetime | None,
     limit: int,
     include_archived: bool = False,
+    kind: MediaKind = MediaKind.IMAGE,
 ) -> MediaPage:
     """List finished generated images and uploads that passed inspection, newest first.
 
     Same tenant/study boundary as get_asset, and the existing timestamp cursor contract
     (app.services.paging). Files removed from the library are left out unless include_archived,
-    which only people who may archive can ask for (to find and restore them).
+    which only people who may archive can ask for (to find and restore them). Only files of the
+    given kind are listed: images by default, so clients that draw every item as an image never
+    receive a video; ask for kind=video to list videos.
 
     Raises:
         PermissionDeniedError: include_archived without media:archive.
@@ -328,7 +335,7 @@ async def list_media(
         visible_assets(ctx)
         .outerjoin(Job, (Job.tenant_id == Asset.tenant_id) & (Job.id == Asset.job_id))
         .where(
-            Asset.mime_type.in_(tuple(IMAGE_EXTENSIONS)),
+            Asset.mime_type.in_(tuple(_EXTENSIONS_BY_KIND[kind])),
             or_(
                 and_(
                     Asset.origin == AssetOrigin.GENERATED.value,
@@ -372,8 +379,10 @@ async def list_media(
                 name=asset.name,
                 authorization=_authorization(upload, now),
                 mime_type=asset.mime_type,
+                kind=media_kind(asset.mime_type),
                 width_px=asset.width_px,
                 height_px=asset.height_px,
+                video=uploads.video_info(asset),
                 size_bytes=asset.size_bytes,
                 created_at=asset.created_at,
                 created_by=asset.created_by,
