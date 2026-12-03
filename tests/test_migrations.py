@@ -5,17 +5,32 @@ import importlib.util
 import re
 from collections.abc import AsyncIterator
 from typing import Any, Final
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from asgi_lifespan import LifespanManager
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from sqlalchemy import URL, make_url, text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from tests.conftest import ROOT, IntegrationEnv
+from app.api.deps import get_signing_keys
+from app.main import create_app
+from tests.conftest import (
+    ROOT,
+    AuthHeaders,
+    IntegrationEnv,
+    SeededTenant,
+    Sessions,
+    StaticKeys,
+    World,
+    _creative,
+    _post_job,
+)
 
 # The foundation schema, the first one deployed. Data written there must survive every upgrade.
 BASELINE: Final = "de579cd5c63a"
@@ -505,3 +520,67 @@ async def test_post_for_ad_columns_upgrade_existing_approvals_and_downgrade_clea
     } <= checks
     assert columns.isdisjoint(AD_IRB_COLUMNS)
     assert kept == 1
+
+
+# The head before c7a3e91f5b20 (operator identity), where the operator script wrote audit rows.
+BEFORE_OPERATOR_IDENTITY: Final = "b5d2e8a4c6f1"
+
+
+async def _accept_job(tenant: SeededTenant, signing_key: RSAPrivateKey, worker: Sessions) -> UUID:
+    app = create_app()
+    app.dependency_overrides[get_signing_keys] = lambda: StaticKeys(signing_key)
+    auth = AuthHeaders(signing_key)
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http,
+    ):
+        creative_id = await _creative(http, auth, tenant, worker)
+        response = await _post_job(http, auth, World(tenant, tenant), creative_id)
+    assert response.status_code == 202
+    return UUID(response.json()["job_id"])
+
+
+async def test_audit_rows_from_the_operator_script_stay_readable_as_script_rows(
+    committed_tenant: SeededTenant,
+    signing_key: RSAPrivateKey,
+    test_env: IntegrationEnv,
+    committed_worker_sessions: Sessions,
+) -> None:
+    job_id = await _accept_job(committed_tenant, signing_key, committed_worker_sessions)
+    owner = create_async_engine(
+        test_env.test_migration_database_url.get_secret_value(), poolclass=NullPool
+    )
+    config = Config(str(ROOT / "alembic.ini"))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(
+            "MIGRATION_DATABASE_URL", test_env.test_migration_database_url.get_secret_value()
+        )
+        # Alembic's env.py starts its own event loop, so it runs in a worker thread.
+        await asyncio.to_thread(command.downgrade, config, BEFORE_OPERATOR_IDENTITY)
+        try:
+            async with owner.begin() as conn:
+                # A row as the removed operator script wrote it: self-declared operator, no subject.
+                await conn.execute(
+                    text(
+                        "INSERT INTO job_operator_actions (id, tenant_id, job_id, action, operator,"
+                        " reason, job_state_before, job_state_after, reservation_state_before,"
+                        " reservation_state_after) VALUES (:id, :t, :j, 'settle_not_billed',"
+                        " 'operator-1', 'checked', 'UNKNOWN', 'FAILED', 'HELD', 'RELEASED')"
+                    ),
+                    {"id": uuid4(), "t": committed_tenant.tenant_id, "j": job_id},
+                )
+        finally:
+            await asyncio.to_thread(command.upgrade, config, "head")
+
+    async with owner.connect() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT operator, operator_sub, operator_source FROM job_operator_actions"
+                    " WHERE job_id = :j"
+                ),
+                {"j": job_id},
+            )
+        ).one()
+    await owner.dispose()
+    assert tuple(row) == ("operator-1", None, "script")

@@ -38,7 +38,7 @@ from app.schemas.channel_accounts import (
 from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRegistryRead
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import AttachedMedia, CreativeRead, CreativeVersionPage
-from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
+from app.schemas.jobs import GenerationModelList, JobAccepted, JobOperatorActionRead, JobRead
 from app.schemas.linkedin import (
     LinkedInAccountRead,
     LinkedInConnectionRead,
@@ -158,6 +158,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         GroupGrantRead,
         GroupMemberRead,
         JobAccepted,
+        JobOperatorActionRead,
         JobRead,
         LinkedInAccountRead,
         LinkedInConnectionRead,

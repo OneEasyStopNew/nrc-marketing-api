@@ -1,14 +1,21 @@
 # Generation job contract (implemented in D3).
 
+import unicodedata
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
+from typing import Annotated, Final, Self
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import AfterValidator, AliasChoices, AwareDatetime, Field, model_validator
 
 from app.models.enums import ExecutionState, JobStage
+from app.models.jobs import REASON_MAX_CHARS, OperatorAction, ReservationState
 from app.schemas.common import ApiModel, RequestModel
+
+# Bound on a settled job's actual cost (USD 1,000): an operator typo such as 94000000 for 94000
+# micros would otherwise be committed as provider spend.
+MAX_ACTUAL_USD_MICROS: Final = 1_000_000_000
 
 
 class JobKind(StrEnum):
@@ -75,3 +82,50 @@ class JobRead(ApiModel):
     created_at: datetime
     updated_at: datetime
     completed_at: datetime | None
+
+
+def _operator_reason(value: str) -> str:
+    # Checked after NFC and stripping, so the stored text always fits its column.
+    value = unicodedata.normalize("NFC", value).strip()
+    if not value:
+        raise ValueError("must not be blank")
+    if len(value) > REASON_MAX_CHARS:
+        raise ValueError(f"must be at most {REASON_MAX_CHARS} characters")
+    return value
+
+
+# Why the operator acted, for the audit trail. Free text: never logged.
+OperatorReason = Annotated[str, AfterValidator(_operator_reason)]
+
+
+class JobReplayRequest(RequestModel):
+    reason: OperatorReason
+
+
+class JobSettleRequest(RequestModel):
+    # What the provider did with this job, as the operator checked it with the provider.
+    billed: bool
+    actual_usd_micros: int | None = Field(default=None, ge=0, le=MAX_ACTUAL_USD_MICROS)
+    reason: OperatorReason
+
+    @model_validator(mode="after")
+    def _cost_only_when_billed(self) -> Self:
+        if self.actual_usd_micros is not None and not self.billed:
+            raise ValueError("actual_usd_micros only goes with billed: true")
+        return self
+
+
+class JobOperatorActionRead(ApiModel):
+    # One audit row: what an operator did to a job and what it changed. The reason is not echoed.
+    action_id: UUID = Field(validation_alias=AliasChoices("action_id", "id"))
+    job_id: UUID
+    action: OperatorAction
+    operator: str
+    operator_sub: str | None
+    job_state_before: ExecutionState
+    job_state_after: ExecutionState
+    reservation_state_before: ReservationState
+    reservation_state_after: ReservationState
+    # The run event a replay added; null for a settlement.
+    outbox_event_id: UUID | None
+    created_at: AwareDatetime

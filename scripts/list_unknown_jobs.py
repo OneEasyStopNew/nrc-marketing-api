@@ -8,8 +8,9 @@ Usage (runs as the database owner, MIGRATION_DATABASE_URL, in a read-only transa
     uv run python -m scripts.list_unknown_jobs
 
 No worker acts on these jobs again and their credits stay HELD: check each one with the
-provider (by job id, which is in its idempotency key), then replay or settle it with
-scripts/job_operations.py. Prints ids, the state and the code only.
+provider (by job id, which is in its idempotency key), then replay or settle it through
+POST /v1/marketing/jobs/{id}/replay or /settle (operator role). Prints ids, the state and the
+code only.
 """
 
 import asyncio

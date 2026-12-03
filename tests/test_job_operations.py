@@ -2,45 +2,35 @@
 #
 # A job gets here UNKNOWN (the worker gave up: attempts exhausted) or CANCELLED with HELD credits
 # (cancelled while the provider's outcome was unknown). Every scenario ends with
-# assert_ledger_consistent. Images are SIMULATED.
+# assert_ledger_consistent. Images are SIMULATED. These drive the service as the API's role, the
+# way the operator endpoints call it; tests/test_job_operator_api.py covers the HTTP layer.
 
-import argparse
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from asgi_lifespan import LifespanManager
-from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 from sqlalchemy import Row, text
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
-from sqlalchemy.pool import NullPool
+from sqlalchemy.ext.asyncio import AsyncConnection, async_sessionmaker
 
-from app.api.deps import get_signing_keys
 from app.core.config import get_settings
 from app.core.errors import JobOperationNotAllowedError, NotFoundError
-from app.main import create_app
-from app.models.enums import ExecutionState
+from app.models.enums import ExecutionState, JobOperationRefusal
 from app.models.jobs import ReservationState, SpendState
-from app.services import job_operations
-from app.services.job_operations import replay, settle
+from app.services.job_operations import OperatorIdentity, replay, settle
 from app.services.providers.base import ProviderOutcomeUnknownError
 from app.workers.connector import run_once
-from scripts import job_operations as script
 from tests.conftest import (
     APP_ROLE,
     WORKER_ROLE,
     AuthHeaders,
     FakeSink,
-    IntegrationEnv,
+    RoleSession,
     ScriptedProvider,
-    SeededTenant,
     Sessions,
-    StaticKeys,
     World,
     _creative,
     _load,
@@ -53,13 +43,31 @@ from tests.ledger import assert_ledger_consistent
 # Under the $0.09 per-image cap (NRC-10), so jobs reach submit.
 ESTIMATE_MICROS = 84_000
 ACTUAL_MICROS = 81_000
-OPERATOR = "operator-1"
+OPERATOR = OperatorIdentity(sub="operator-a", username="operator-a-name")
 REASON = "Checked with the provider: no request under this key."
 AUDIT_QUERY = (
-    "SELECT action, operator, reason, job_state_before, job_state_after,"
-    " reservation_state_before, reservation_state_after, outbox_event_id"
+    "SELECT action, operator, operator_sub, operator_source, reason, job_state_before,"
+    " job_state_after, reservation_state_before, reservation_state_after, outbox_event_id"
     " FROM job_operator_actions WHERE job_id = :j ORDER BY action"
 )
+AUDIT_INSERT = text(
+    "INSERT INTO job_operator_actions (id, tenant_id, job_id, action, operator, operator_sub,"
+    " operator_source, reason, job_state_before, job_state_after, reservation_state_before,"
+    " reservation_state_after) VALUES (:id, :t, :j, 'replay', 'x', :sub, :source, 'x',"
+    " 'UNKNOWN', 'UNKNOWN', 'HELD', 'HELD')"
+)
+
+
+@pytest.fixture
+def api_sessions(connection: AsyncConnection) -> Sessions:
+    # The API's sessions: marketing_app on the test's connection, as the operator endpoints use.
+    return async_sessionmaker(
+        bind=connection,
+        join_transaction_mode="create_savepoint",
+        expire_on_commit=False,
+        sync_session_class=RoleSession,
+        info={"role": APP_ROLE},
+    )
 
 
 @pytest.fixture
@@ -162,8 +170,15 @@ async def _pending_run_events(connection: AsyncConnection, world: World, job_id:
     return int(count or 0)
 
 
+async def _as_app_in_tenant(connection: AsyncConnection, tenant_id: UUID) -> None:
+    await as_role(connection, APP_ROLE)
+    await connection.execute(
+        text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(tenant_id)}
+    )
+
+
 async def _audit(connection: AsyncConnection, tenant_id: UUID, job_id: UUID) -> list[Row[Any]]:
-    await _as_worker_in_tenant(connection, tenant_id)
+    await _as_app_in_tenant(connection, tenant_id)
     result = await connection.execute(
         text(AUDIT_QUERY),
         {"j": job_id},
@@ -172,10 +187,13 @@ async def _audit(connection: AsyncConnection, tenant_id: UUID, job_id: UUID) -> 
 
 
 async def _replay(sessions: Sessions, tenant_id: UUID, job_id: UUID, reason: str = REASON) -> UUID:
+    # sessions: the API's (api_sessions); the worker role can no longer write audit rows.
     async with sessions() as db:
-        return await replay(
+        action = await replay(
             db, tenant_id, job_id, operator=OPERATOR, reason=reason, settings=get_settings()
         )
+    assert action.outbox_event_id is not None
+    return action.outbox_event_id
 
 
 async def _settle(
@@ -195,6 +213,7 @@ async def _settle(
             actual_usd_micros=actual_usd_micros,
             operator=OPERATOR,
             reason=REASON,
+            settings=get_settings(),
         )
 
 
@@ -202,7 +221,11 @@ async def _settle(
 
 
 async def test_replay_gives_the_stopped_job_a_new_run_event_and_reconciles_with_the_same_key(
-    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+    api_sessions: Sessions,
+    sessions: Sessions,
+    job_id: UUID,
+    world: World,
+    connection: AsyncConnection,
 ) -> None:
     spend_before = await _spend(connection)
     provider, sink = _priced(), FakeSink()
@@ -212,7 +235,7 @@ async def test_replay_gives_the_stopped_job_a_new_run_event_and_reconciles_with_
     key = str(stopped.provider_idempotency_key)
     assert provider.submits == {key: 1}
 
-    event_id = await _replay(sessions, world.a.tenant_id, job_id)
+    event_id = await _replay(api_sessions, world.a.tenant_id, job_id)
 
     job, reservation = await _load(sessions, world, job_id)
     assert (job.state, reservation) == (ExecutionState.UNKNOWN, ReservationState.HELD)
@@ -222,7 +245,9 @@ async def test_replay_gives_the_stopped_job_a_new_run_event_and_reconciles_with_
     [row] = await _audit(connection, world.a.tenant_id, job_id)
     assert tuple(row) == (
         "replay",
-        OPERATOR,
+        OPERATOR.username,
+        OPERATOR.sub,
+        "api",
         REASON,
         "UNKNOWN",
         "UNKNOWN",
@@ -243,14 +268,18 @@ async def test_replay_gives_the_stopped_job_a_new_run_event_and_reconciles_with_
 
 
 async def test_replay_is_refused_while_the_worker_still_has_a_run_event(
-    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+    api_sessions: Sessions,
+    sessions: Sessions,
+    job_id: UUID,
+    world: World,
+    connection: AsyncConnection,
 ) -> None:
     spend_before = await _spend(connection)
     provider = _priced()
     await _unknown_with_event(sessions, provider, world, job_id)
 
     with pytest.raises(JobOperationNotAllowedError, match="not allowed") as refused:
-        await _replay(sessions, world.a.tenant_id, job_id)
+        await _replay(api_sessions, world.a.tenant_id, job_id)
 
     assert refused.value.details == {"state": "UNKNOWN", "reason": "RUN_EVENT_PENDING"}
     assert await _audit(connection, world.a.tenant_id, job_id) == []
@@ -258,44 +287,59 @@ async def test_replay_is_refused_while_the_worker_still_has_a_run_event(
 
 
 async def test_replay_is_refused_for_a_job_that_is_not_unknown(
-    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+    api_sessions: Sessions,
+    sessions: Sessions,
+    job_id: UUID,
+    world: World,
+    connection: AsyncConnection,
 ) -> None:
     spend_before = await _spend(connection)
 
     with pytest.raises(JobOperationNotAllowedError, match="not allowed") as queued:
-        await _replay(sessions, world.a.tenant_id, job_id)
+        await _replay(api_sessions, world.a.tenant_id, job_id)
 
-    assert queued.value.details == {"state": "QUEUED", "reason": job_operations.NOT_UNKNOWN}
+    assert queued.value.details == {"state": "QUEUED", "reason": JobOperationRefusal.NOT_UNKNOWN}
     await assert_ledger_consistent(connection, world.a.tenant_id, job_id, spend_before=spend_before)
 
 
 async def test_replay_is_refused_for_a_finished_job(
-    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+    api_sessions: Sessions,
+    sessions: Sessions,
+    job_id: UUID,
+    world: World,
+    connection: AsyncConnection,
 ) -> None:
     spend_before = await _spend(connection)
     await _run(sessions, _priced(), FakeSink())
 
     with pytest.raises(JobOperationNotAllowedError, match="not allowed") as finished:
-        await _replay(sessions, world.a.tenant_id, job_id)
+        await _replay(api_sessions, world.a.tenant_id, job_id)
 
-    assert finished.value.details == {"state": "SUCCEEDED", "reason": job_operations.JOB_FINISHED}
+    assert finished.value.details == {
+        "state": "SUCCEEDED",
+        "reason": JobOperationRefusal.JOB_FINISHED,
+    }
     assert await _audit(connection, world.a.tenant_id, job_id) == []
     await assert_ledger_consistent(connection, world.a.tenant_id, job_id, spend_before=spend_before)
 
 
 async def test_replay_and_settle_do_not_see_another_tenants_job(
-    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+    api_sessions: Sessions,
+    sessions: Sessions,
+    job_id: UUID,
+    world: World,
+    connection: AsyncConnection,
 ) -> None:
     spend_before = await _spend(connection)
     provider = _priced()
     await _worker_gave_up(sessions, connection, provider, world, job_id)
 
     with pytest.raises(NotFoundError, match="Job not found"):
-        await _replay(sessions, world.b.tenant_id, job_id)
+        await _replay(api_sessions, world.b.tenant_id, job_id)
     with pytest.raises(NotFoundError, match="Job not found"):
-        await _settle(sessions, world.b.tenant_id, job_id, billed=False)
+        await _settle(api_sessions, world.b.tenant_id, job_id, billed=False)
     with pytest.raises(NotFoundError, match="Job not found"):
-        await _replay(sessions, world.a.tenant_id, uuid4())
+        await _replay(api_sessions, world.a.tenant_id, uuid4())
 
     job, reservation = await _load(sessions, world, job_id)
     assert (job.state, reservation) == (ExecutionState.UNKNOWN, ReservationState.HELD)
@@ -315,6 +359,7 @@ async def test_replay_and_settle_do_not_see_another_tenants_job(
     ],
 )
 async def test_settle_ends_an_unknown_job_as_failed_and_settles_credits_and_spend_once(
+    api_sessions: Sessions,
     sessions: Sessions,
     job_id: UUID,
     world: World,
@@ -328,7 +373,7 @@ async def test_settle_ends_an_unknown_job_as_failed_and_settles_credits_and_spen
     spend_before = await _spend(connection)
     await _worker_gave_up(sessions, connection, _priced(), world, job_id)
 
-    await _settle(sessions, world.a.tenant_id, job_id, billed=billed, actual_usd_micros=actual)
+    await _settle(api_sessions, world.a.tenant_id, job_id, billed=billed, actual_usd_micros=actual)
 
     job, reservation = await _load(sessions, world, job_id)
     assert (job.state, job.failure_code) == (ExecutionState.FAILED, code)
@@ -342,7 +387,9 @@ async def test_settle_ends_an_unknown_job_as_failed_and_settles_credits_and_spen
     [row] = await _audit(connection, world.a.tenant_id, job_id)
     assert tuple(row) == (
         "settle_billed" if billed else "settle_not_billed",
-        OPERATOR,
+        OPERATOR.username,
+        OPERATOR.sub,
+        "api",
         REASON,
         "UNKNOWN",
         "FAILED",
@@ -361,6 +408,7 @@ async def test_settle_ends_an_unknown_job_as_failed_and_settles_credits_and_spen
     ],
 )
 async def test_settle_keeps_a_cancelled_job_cancelled_and_settles_its_held_credits(
+    api_sessions: Sessions,
     client: httpx.AsyncClient,
     auth: AuthHeaders,
     sessions: Sessions,
@@ -375,7 +423,7 @@ async def test_settle_keeps_a_cancelled_job_cancelled_and_settles_its_held_credi
     spend_before = await _spend(connection)
     await _cancelled_with_held_credits(sessions, connection, client, auth, _priced(), world, job_id)
 
-    await _settle(sessions, world.a.tenant_id, job_id, billed=billed, actual_usd_micros=actual)
+    await _settle(api_sessions, world.a.tenant_id, job_id, billed=billed, actual_usd_micros=actual)
 
     job, reservation = await _load(sessions, world, job_id)
     # A terminal state never changes; the code still says it was cancelled with the outcome unknown.
@@ -394,23 +442,30 @@ async def test_settle_keeps_a_cancelled_job_cancelled_and_settles_its_held_credi
 
 
 async def test_a_second_settle_is_refused_and_changes_nothing(
-    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+    api_sessions: Sessions,
+    sessions: Sessions,
+    job_id: UUID,
+    world: World,
+    connection: AsyncConnection,
 ) -> None:
     spend_before = await _spend(connection)
     await _worker_gave_up(sessions, connection, _priced(), world, job_id)
-    await _settle(sessions, world.a.tenant_id, job_id, billed=True, actual_usd_micros=ACTUAL_MICROS)
+    await _settle(
+        api_sessions, world.a.tenant_id, job_id, billed=True, actual_usd_micros=ACTUAL_MICROS
+    )
     after_first = await _spend(connection)
 
     with pytest.raises(JobOperationNotAllowedError, match="not allowed") as second:
-        await _settle(sessions, world.a.tenant_id, job_id, billed=False)
+        await _settle(api_sessions, world.a.tenant_id, job_id, billed=False)
 
-    assert second.value.details == {"state": "FAILED", "reason": job_operations.JOB_FINISHED}
+    assert second.value.details == {"state": "FAILED", "reason": JobOperationRefusal.JOB_FINISHED}
     assert await _spend(connection) == after_first
     assert len(await _audit(connection, world.a.tenant_id, job_id)) == 1
     await assert_ledger_consistent(connection, world.a.tenant_id, job_id, spend_before=spend_before)
 
 
 async def test_a_second_settle_of_a_cancelled_job_finds_nothing_held(
+    api_sessions: Sessions,
     client: httpx.AsyncClient,
     auth: AuthHeaders,
     sessions: Sessions,
@@ -420,46 +475,58 @@ async def test_a_second_settle_of_a_cancelled_job_finds_nothing_held(
 ) -> None:
     spend_before = await _spend(connection)
     await _cancelled_with_held_credits(sessions, connection, client, auth, _priced(), world, job_id)
-    await _settle(sessions, world.a.tenant_id, job_id, billed=False)
+    await _settle(api_sessions, world.a.tenant_id, job_id, billed=False)
 
     with pytest.raises(JobOperationNotAllowedError, match="not allowed") as second:
-        await _settle(sessions, world.a.tenant_id, job_id, billed=True)
+        await _settle(api_sessions, world.a.tenant_id, job_id, billed=True)
 
-    assert second.value.details == {"state": "CANCELLED", "reason": job_operations.NOTHING_HELD}
+    assert second.value.details == {
+        "state": "CANCELLED",
+        "reason": JobOperationRefusal.NOTHING_HELD,
+    }
     assert len(await _audit(connection, world.a.tenant_id, job_id)) == 1
     await assert_ledger_consistent(connection, world.a.tenant_id, job_id, spend_before=spend_before)
 
 
 async def test_settle_is_refused_while_the_worker_still_has_a_run_event(
-    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+    api_sessions: Sessions,
+    sessions: Sessions,
+    job_id: UUID,
+    world: World,
+    connection: AsyncConnection,
 ) -> None:
     spend_before = await _spend(connection)
     await _unknown_with_event(sessions, _priced(), world, job_id)
 
     with pytest.raises(JobOperationNotAllowedError, match="not allowed") as refused:
-        await _settle(sessions, world.a.tenant_id, job_id, billed=False)
+        await _settle(api_sessions, world.a.tenant_id, job_id, billed=False)
 
     assert refused.value.details == {"state": "UNKNOWN", "reason": "RUN_EVENT_PENDING"}
     await assert_ledger_consistent(connection, world.a.tenant_id, job_id, spend_before=spend_before)
 
 
 async def test_settle_is_refused_for_a_job_the_worker_is_still_running(
-    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+    api_sessions: Sessions,
+    sessions: Sessions,
+    job_id: UUID,
+    world: World,
+    connection: AsyncConnection,
 ) -> None:
     spend_before = await _spend(connection)
 
     with pytest.raises(JobOperationNotAllowedError, match="not allowed") as queued:
-        await _settle(sessions, world.a.tenant_id, job_id, billed=False)
+        await _settle(api_sessions, world.a.tenant_id, job_id, billed=False)
 
     assert queued.value.details == {
         "state": "QUEUED",
-        "reason": job_operations.NOT_AWAITING_OPERATOR,
+        "reason": JobOperationRefusal.NOT_AWAITING_OPERATOR,
     }
     await assert_ledger_consistent(connection, world.a.tenant_id, job_id, spend_before=spend_before)
 
 
 @pytest.mark.parametrize(("billed", "actual"), [(True, -1), (False, 0), (False, ACTUAL_MICROS)])
 async def test_settle_refuses_an_actual_cost_that_is_negative_or_not_billed(
+    api_sessions: Sessions,
     sessions: Sessions,
     job_id: UUID,
     world: World,
@@ -471,9 +538,14 @@ async def test_settle_refuses_an_actual_cost_that_is_negative_or_not_billed(
     await _worker_gave_up(sessions, connection, _priced(), world, job_id)
 
     with pytest.raises(JobOperationNotAllowedError, match="not allowed") as refused:
-        await _settle(sessions, world.a.tenant_id, job_id, billed=billed, actual_usd_micros=actual)
+        await _settle(
+            api_sessions, world.a.tenant_id, job_id, billed=billed, actual_usd_micros=actual
+        )
 
-    assert refused.value.details == {"state": None, "reason": job_operations.INVALID_ACTUAL_COST}
+    assert refused.value.details == {
+        "state": None,
+        "reason": JobOperationRefusal.INVALID_ACTUAL_COST,
+    }
     job, reservation = await _load(sessions, world, job_id)
     assert (job.state, reservation) == (ExecutionState.UNKNOWN, ReservationState.HELD)
     await assert_ledger_consistent(connection, world.a.tenant_id, job_id, spend_before=spend_before)
@@ -483,31 +555,33 @@ async def test_settle_refuses_an_actual_cost_that_is_negative_or_not_billed(
 
 
 async def test_one_tenant_cannot_read_or_write_another_tenants_audit_rows(
-    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+    api_sessions: Sessions,
+    sessions: Sessions,
+    job_id: UUID,
+    world: World,
+    connection: AsyncConnection,
 ) -> None:
     spend_before = await _spend(connection)
     await _worker_gave_up(sessions, connection, _priced(), world, job_id)
-    await _replay(sessions, world.a.tenant_id, job_id)
+    await _replay(api_sessions, world.a.tenant_id, job_id)
     assert len(await _audit(connection, world.a.tenant_id, job_id)) == 1
 
     assert await _audit(connection, world.b.tenant_id, job_id) == []
-    insert = text(
-        "INSERT INTO job_operator_actions (id, tenant_id, job_id, action, operator,"
-        " reason, job_state_before, job_state_after, reservation_state_before,"
-        " reservation_state_after) VALUES (:id, :t, :j, 'replay', 'x', 'x',"
-        " 'UNKNOWN', 'UNKNOWN', 'HELD', 'HELD')"
-    )
     savepoint = await connection.begin_nested()
-    await _as_worker_in_tenant(connection, world.b.tenant_id)
+    await _as_app_in_tenant(connection, world.b.tenant_id)
     with pytest.raises(DBAPIError, match="row-level security"):
-        await connection.execute(insert, {"id": uuid4(), "t": world.a.tenant_id, "j": job_id})
+        await connection.execute(
+            AUDIT_INSERT,
+            {"id": uuid4(), "t": world.a.tenant_id, "j": job_id, "sub": "x", "source": "api"},
+        )
     await savepoint.rollback()
     await assert_ledger_consistent(connection, world.a.tenant_id, job_id, spend_before=spend_before)
 
 
 @pytest.mark.parametrize(
     ("role", "expected"),
-    [(APP_ROLE, {"SELECT"}), (WORKER_ROLE, {"SELECT", "INSERT"})],
+    # The API writes the rows (operator endpoints); the worker has no use for them.
+    [(APP_ROLE, {"SELECT", "INSERT"}), (WORKER_ROLE, set())],
 )
 async def test_audit_table_grants_only_what_each_role_uses(
     connection: AsyncConnection, role: str, expected: set[str]
@@ -523,23 +597,38 @@ async def test_audit_table_grants_only_what_each_role_uses(
     assert {row.privilege_type for row in rows} == expected
 
 
-async def test_api_role_cannot_write_an_audit_row(
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "SELECT count(*) FROM job_operator_actions",
+        "INSERT INTO job_operator_actions (id, tenant_id, job_id, action, operator, reason,"
+        " job_state_before, job_state_after, reservation_state_before, reservation_state_after)"
+        " VALUES (gen_random_uuid(), current_setting('app.tenant_id')::uuid, gen_random_uuid(),"
+        " 'replay', 'x', 'x', 'UNKNOWN', 'UNKNOWN', 'HELD', 'HELD')",
+    ],
+)
+async def test_worker_role_can_neither_read_nor_record_an_operator_action(
+    world: World, connection: AsyncConnection, statement: str
+) -> None:
+    # A worker login (or anyone holding WORKER_DATABASE_URL) can no longer record an action
+    # under a self-declared name, as the removed operator script did.
+    savepoint = await connection.begin_nested()
+    await _as_worker_in_tenant(connection, world.a.tenant_id)
+    with pytest.raises(DBAPIError, match="permission denied for table job_operator_actions"):
+        await connection.execute(text(statement))
+    await savepoint.rollback()
+
+
+async def test_an_api_action_without_the_callers_subject_is_rejected(
     job_id: UUID, world: World, connection: AsyncConnection
 ) -> None:
-    # No API code path writes audit rows, so the API role must not be able to forge one.
-    insert = text(
-        "INSERT INTO job_operator_actions (id, tenant_id, job_id, action, operator,"
-        " reason, job_state_before, job_state_after, reservation_state_before,"
-        " reservation_state_after) VALUES (:id, :t, :j, 'replay', 'x', 'x',"
-        " 'UNKNOWN', 'UNKNOWN', 'HELD', 'HELD')"
-    )
     savepoint = await connection.begin_nested()
-    await as_role(connection, APP_ROLE)
-    await connection.execute(
-        text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(world.a.tenant_id)}
-    )
-    with pytest.raises(DBAPIError, match="permission denied for table job_operator_actions"):
-        await connection.execute(insert, {"id": uuid4(), "t": world.a.tenant_id, "j": job_id})
+    await _as_app_in_tenant(connection, world.a.tenant_id)
+    with pytest.raises(DBAPIError, match="ck_job_operator_actions_api_action_has_sub"):
+        await connection.execute(
+            AUDIT_INSERT,
+            {"id": uuid4(), "t": world.a.tenant_id, "j": job_id, "sub": None, "source": "api"},
+        )
     await savepoint.rollback()
 
     assert await _audit(connection, world.a.tenant_id, job_id) == []
@@ -551,6 +640,7 @@ async def test_api_role_cannot_write_an_audit_row(
     ["UPDATE job_operator_actions SET reason = 'changed'", "DELETE FROM job_operator_actions"],
 )
 async def test_neither_role_can_change_or_delete_an_audit_row(
+    api_sessions: Sessions,
     sessions: Sessions,
     job_id: UUID,
     world: World,
@@ -559,7 +649,7 @@ async def test_neither_role_can_change_or_delete_an_audit_row(
     statement: str,
 ) -> None:
     await _worker_gave_up(sessions, connection, _priced(), world, job_id)
-    await _replay(sessions, world.a.tenant_id, job_id)
+    await _replay(api_sessions, world.a.tenant_id, job_id)
 
     savepoint = await connection.begin_nested()
     await as_role(connection, role)
@@ -573,170 +663,96 @@ async def test_neither_role_can_change_or_delete_an_audit_row(
     assert len(await _audit(connection, world.a.tenant_id, job_id)) == 1
 
 
-# ---- the script: arguments and exit codes
+# ---- settle_operator_spend(): how the API role settles provider spend
 
 
-def _ids() -> list[str]:
-    return ["--tenant", str(uuid4()), "--job", str(uuid4())]
+SETTLE_SPEND = text("SELECT settle_operator_spend(:j, :billed, :actual)")
 
 
-def _who() -> list[str]:
-    return ["--operator", OPERATOR, "--reason", REASON]
-
-
-def test_script_parses_valid_arguments() -> None:
-    tenant, job = uuid4(), uuid4()
-
-    replayed = script.parse_args(["replay", "--tenant", str(tenant), "--job", str(job), *_who()])
-    settled = script.parse_args(
-        [
-            *("settle", "--tenant", str(tenant), "--job", str(job)),
-            *("--billed", "--actual-usd", "0.081"),
-            *_who(),
-        ]
+async def _settle_spend(
+    connection: AsyncConnection, job_id: UUID, *, billed: bool, actual: int | None = None
+) -> bool:
+    return bool(
+        await connection.scalar(SETTLE_SPEND, {"j": job_id, "billed": billed, "actual": actual})
     )
 
-    assert (replayed.command, replayed.tenant, replayed.job) == ("replay", tenant, job)
-    assert (settled.billed, settled.not_billed, settled.actual_usd) == (
-        True,
-        False,
-        Decimal("0.081"),
-    )
+
+async def test_spend_function_settles_a_held_job_once_as_the_api_role(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    await _worker_gave_up(sessions, connection, _priced(), world, job_id)
+    reserved, committed = await _spend(connection)
+    await _as_app_in_tenant(connection, world.a.tenant_id)
+
+    first = await _settle_spend(connection, job_id, billed=True, actual=ACTUAL_MICROS)
+    # Same transaction, job and credits not moved yet: the spend is not settled twice.
+    second = await _settle_spend(connection, job_id, billed=True, actual=ACTUAL_MICROS)
+
+    assert (first, second) == (True, False)
+    assert await _spend(connection) == (reserved - ESTIMATE_MICROS, committed + ACTUAL_MICROS)
+    job, _ = await _load(sessions, world, job_id)
+    assert job.provider_spend_state is SpendState.COMMITTED
+
+
+async def test_the_worker_role_cannot_call_the_spend_function(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    await _worker_gave_up(sessions, connection, _priced(), world, job_id)
+
+    savepoint = await connection.begin_nested()
+    await _as_worker_in_tenant(connection, world.a.tenant_id)
+    with pytest.raises(DBAPIError, match="permission denied for function settle_operator_spend"):
+        await _settle_spend(connection, job_id, billed=False)
+    await savepoint.rollback()
 
 
 @pytest.mark.parametrize(
-    ("argv", "message"),
+    ("case", "billed", "actual", "message"),
     [
-        (["replay", "--tenant", "nope", "--job", str(uuid4()), *_who()], "must be a UUID"),
-        (["replay", *_ids(), "--operator", OPERATOR, "--reason", "   "], "must not be empty"),
-        (["replay", *_ids(), "--operator", OPERATOR, "--reason", "x" * 501], "at most 500"),
-        (["replay", *_ids(), "--operator", "o" * 129, "--reason", REASON], "at most 128"),
-        (["replay", *_ids(), "--reason", REASON], "--operator"),
-        (["settle", *_ids(), *_who()], "one of the arguments --billed --not-billed"),
-        (["settle", *_ids(), "--billed", "--not-billed", *_who()], "not allowed with"),
-        (["settle", *_ids(), "--not-billed", "--actual-usd", "0.01", *_who()], "only goes with"),
-        (["settle", *_ids(), "--billed", "--actual-usd", "-1", *_who()], "must be between"),
-        (["settle", *_ids(), "--billed", "--actual-usd", "NaN", *_who()], "must be between"),
-        (["settle", *_ids(), "--billed", "--actual-usd", "1e9", *_who()], "must be between"),
-        (["settle", *_ids(), "--billed", "--actual-usd", "abc", *_who()], "decimal number"),
-        (["frobnicate", *_ids(), *_who()], "invalid choice"),
+        ("other tenant", False, None, "job is not awaiting an operator"),
+        ("still queued", False, None, "job is not awaiting an operator"),
+        ("worker still running", False, None, "job is not awaiting an operator"),
+        ("no tenant", False, None, "no tenant bound"),
+        ("cost unbilled", False, 0, "invalid actual cost"),
+        ("cost negative", True, -1, "invalid actual cost"),
+        ("cost over the bound", True, 1_000_000_001, "invalid actual cost"),
     ],
 )
-def test_script_rejects_invalid_arguments_with_exit_code_2(
-    argv: list[str], message: str, capsys: pytest.CaptureFixture[str]
+async def test_spend_function_refuses_anything_but_one_held_job_of_the_bound_tenant(
+    sessions: Sessions,
+    job_id: UUID,
+    world: World,
+    connection: AsyncConnection,
+    case: str,
+    billed: bool,
+    actual: int | None,
+    message: str,
 ) -> None:
-    with pytest.raises(SystemExit, match=str(script.EXIT_REFUSED)):
-        script.parse_args(argv)
+    if case == "worker still running":
+        # UNKNOWN with credits HELD, but the worker will reconcile: a run event is pending.
+        await _unknown_with_event(sessions, _priced(), world, job_id)
+    elif case != "still queued":
+        await _worker_gave_up(sessions, connection, _priced(), world, job_id)
+    spend_before = await _spend(connection)
+    tenant = world.b.tenant_id if case == "other tenant" else world.a.tenant_id
 
-    assert message in capsys.readouterr().err
+    savepoint = await connection.begin_nested()
+    await _as_app_in_tenant(connection, tenant)
+    if case == "no tenant":
+        await connection.execute(text("SELECT set_config('app.tenant_id', '', true)"))
+    with pytest.raises(DBAPIError, match=message):
+        await _settle_spend(connection, job_id, billed=billed, actual=actual)
+    await savepoint.rollback()
+
+    assert await _spend(connection) == spend_before
 
 
-def test_script_main_stops_with_exit_code_2_without_the_worker_database_url(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+async def test_spend_function_accepts_an_actual_cost_at_the_bound(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
 ) -> None:
-    # No .env in this directory, and no variable.
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("WORKER_DATABASE_URL", raising=False)
+    await _worker_gave_up(sessions, connection, _priced(), world, job_id)
+    _, committed = await _spend(connection)
+    await _as_app_in_tenant(connection, world.a.tenant_id)
 
-    code = script.main(["replay", *_ids(), *_who()])
-
-    assert code == script.EXIT_REFUSED
-    assert "WORKER_DATABASE_URL" in capsys.readouterr().out
-
-
-async def _accept_job(tenant: SeededTenant, signing_key: RSAPrivateKey, worker: Sessions) -> UUID:
-    app = create_app()
-    app.dependency_overrides[get_signing_keys] = lambda: StaticKeys(signing_key)
-    auth = AuthHeaders(signing_key)
-    async with (
-        LifespanManager(app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http,
-    ):
-        creative_id = await _creative(http, auth, tenant, worker)
-        response = await _post_job(http, auth, World(tenant, tenant), creative_id)
-    return UUID(response.json()["job_id"])
-
-
-async def test_script_replays_then_settles_a_stopped_job_as_the_worker_role(
-    committed_tenant: SeededTenant,
-    signing_key: RSAPrivateKey,
-    test_env: IntegrationEnv,
-    capsys: pytest.CaptureFixture[str],
-    committed_worker_sessions: Sessions,
-) -> None:
-    job = await _accept_job(committed_tenant, signing_key, committed_worker_sessions)
-    owner = create_async_engine(
-        test_env.test_migration_database_url.get_secret_value(), poolclass=NullPool
-    )
-    async with owner.begin() as conn:
-        # The worker gave up: UNKNOWN, credits HELD, its run event processed.
-        await conn.execute(text("UPDATE jobs SET state = 'UNKNOWN' WHERE id = :j"), {"j": job})
-        await conn.execute(
-            text("UPDATE credit_reservations SET state = 'HELD' WHERE job_id = :j"), {"j": job}
-        )
-        await conn.execute(
-            text("UPDATE outbox_events SET processed_at = now() WHERE job_id = :j"), {"j": job}
-        )
-    url = test_env.test_worker_database_url.get_secret_value()
-    ids = ["--tenant", str(committed_tenant.tenant_id), "--job", str(job)]
-    settings = get_settings()
-
-    replayed = await script.run(script.parse_args(["replay", *ids, *_who()]), url, settings)
-    refused = await script.run(script.parse_args(["replay", *ids, *_who()]), url, settings)
-    # The new run event is processed again, as if the worker had run it and stopped.
-    async with owner.begin() as conn:
-        await conn.execute(
-            text("UPDATE outbox_events SET processed_at = now() WHERE job_id = :j"), {"j": job}
-        )
-    settled = await script.run(
-        script.parse_args(["settle", *ids, "--not-billed", *_who()]), url, settings
-    )
-
-    async with owner.connect() as conn:
-        state = await conn.scalar(text("SELECT state FROM jobs WHERE id = :j"), {"j": job})
-        actions = (
-            (
-                await conn.execute(
-                    text(
-                        "SELECT action FROM job_operator_actions WHERE job_id = :j"
-                        " ORDER BY created_at"
-                    ),
-                    {"j": job},
-                )
-            )
-            .scalars()
-            .all()
-        )
-    await owner.dispose()
-    printed = capsys.readouterr().out
-    assert (replayed, refused, settled) == (script.EXIT_OK, script.EXIT_REFUSED, script.EXIT_OK)
-    assert f"replayed tenant={committed_tenant.tenant_id} job={job} event=" in printed
-    assert (
-        f"refused code=JOB_OPERATION_NOT_ALLOWED tenant={committed_tenant.tenant_id} job={job}"
-        " state=UNKNOWN reason=RUN_EVENT_PENDING"
-    ) in printed
-    assert f"settled tenant={committed_tenant.tenant_id} job={job} billed=False" in printed
-    assert REASON not in printed
-    assert state == "FAILED"
-    assert actions == ["replay", "settle_not_billed"]
-
-
-async def test_script_reports_an_unknown_job_with_exit_code_2(
-    committed_tenant: SeededTenant,
-    test_env: IntegrationEnv,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    args: argparse.Namespace = script.parse_args(
-        [
-            *("settle", "--tenant", str(committed_tenant.tenant_id), "--job", str(uuid4())),
-            "--billed",
-            *_who(),
-        ]
-    )
-
-    code = await script.run(
-        args, test_env.test_worker_database_url.get_secret_value(), get_settings()
-    )
-
-    assert code == script.EXIT_REFUSED
-    assert "refused code=NOT_FOUND" in capsys.readouterr().out
+    assert await _settle_spend(connection, job_id, billed=True, actual=1_000_000_000)
+    assert (await _spend(connection))[1] == committed + 1_000_000_000

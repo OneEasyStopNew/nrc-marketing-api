@@ -200,6 +200,8 @@ class Settings(RetrievalSettings):
     # answers a retryable 503 instead of hanging the request. It becomes lock_timeout in whole
     # milliseconds, where 0 means no timeout at all, so the floor is 1 ms.
     job_cancel_lock_timeout_seconds: float = Field(default=2.0, ge=0.001, le=30)
+    # The same for an operator replay or settle (POST /jobs/{id}/replay, /settle).
+    job_operation_lock_timeout_seconds: float = Field(default=2.0, ge=0.001, le=30)
     worker_poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
     # Retry and poll backoff per event: doubles from the base up to the max, with jitter.
     worker_backoff_base_seconds: float = Field(default=2.0, gt=0, le=60)

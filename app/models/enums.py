@@ -317,6 +317,20 @@ class ExtractionCode(StrEnum):
     FAILED = "SOURCE_EXTRACTION_FAILED"
 
 
+class JobOperationRefusal(StrEnum):
+    """Why an operator replay or settle was refused. Sent as details.reason of
+    JOB_OPERATION_NOT_ALLOWED (409); the frontend branches on these values."""
+
+    JOB_FINISHED = "JOB_FINISHED"
+    NOT_UNKNOWN = "NOT_UNKNOWN"
+    NOT_AWAITING_OPERATOR = "NOT_AWAITING_OPERATOR"
+    RUN_EVENT_PENDING = "RUN_EVENT_PENDING"
+    NOTHING_HELD = "NOTHING_HELD"
+    STATE_CHANGED = "STATE_CHANGED"
+    # The request body catches this first (422); the service keeps the check for other callers.
+    INVALID_ACTUAL_COST = "INVALID_ACTUAL_COST"
+
+
 class PolicyContextReason(StrEnum):
     """Why no policy context was built. Sent as details.reason of POLICY_CONTEXT_UNAVAILABLE (409)
     and in brackets in a validation run's coverage gap; the frontend branches on these values."""

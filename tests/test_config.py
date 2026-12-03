@@ -44,15 +44,18 @@ def test_operator_limits_have_an_upper_bound(field: str, too_high: object) -> No
         _settings(**{field: too_high})
 
 
-def test_cancel_lock_timeout_never_rounds_to_postgres_no_timeout() -> None:
+@pytest.mark.parametrize(
+    "field", ["job_cancel_lock_timeout_seconds", "job_operation_lock_timeout_seconds"]
+)
+def test_lock_timeouts_never_round_to_postgres_no_timeout(field: str) -> None:
     # The value becomes SET LOCAL lock_timeout in whole milliseconds, and 0 ms there means wait
     # forever: anything that rounds to 0 is refused.
-    assert _settings(job_cancel_lock_timeout_seconds=0.001).job_cancel_lock_timeout_seconds == 0.001
-    assert _settings(job_cancel_lock_timeout_seconds=30).job_cancel_lock_timeout_seconds == 30
+    assert getattr(_settings(**{field: 0.001}), field) == 0.001
+    assert getattr(_settings(**{field: 30}), field) == 30
 
     for bad in (0, 0.0004, 0.0009, 30.001):
-        with pytest.raises(ValidationError, match="job_cancel_lock_timeout_seconds"):
-            _settings(job_cancel_lock_timeout_seconds=bad)
+        with pytest.raises(ValidationError, match=field):
+            _settings(**{field: bad})
 
 
 def test_client_upload_defaults() -> None:

@@ -20,6 +20,7 @@ class Role(StrEnum):
     POLICY_APPROVER = "policy_approver"
     PUBLISHER = "publisher"
     ADMIN = "admin"
+    OPERATOR = "operator"
 
 
 class Capability(StrEnum):
@@ -41,6 +42,7 @@ class Capability(StrEnum):
     # files they created; admins on any file in the studies they can access
     # (app.services.archive).
     MEDIA_ARCHIVE = "media:archive"
+    JOB_OPERATE = "job:operate"
 
 
 # Admin is not a super-role: it manages memberships and the library's archive, but cannot
@@ -88,6 +90,9 @@ ROLE_CAPABILITIES: Final[Mapping[Role, frozenset[Capability]]] = MappingProxyTyp
                 Capability.SPEND_READ,
             }
         ),
+        # Replays and settles jobs that wait for an operator. Settling commits or releases
+        # credits and provider spend, so it is its own role, not part of admin.
+        Role.OPERATOR: frozenset({Capability.CREATIVE_READ, Capability.JOB_OPERATE}),
     }
 )
 
