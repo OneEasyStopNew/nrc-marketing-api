@@ -17,17 +17,20 @@ reschedule, cancel or retry can never be undone by an old event. Delivery steps:
 
 Instagram (NRC-15) is a second channel on the same records: in SUBMITTING the worker creates a
 media container and commits its id, polls it until FINISHED (the publication stays SUBMITTING,
-state_code INSTAGRAM_CONTAINER_IN_PROGRESS), reads the account's publishing quota, commits
-publish_requested_at and only then calls media_publish. A restart before that mark re-checks
+state_code INSTAGRAM_CONTAINER_IN_PROGRESS), reads the account's publishing quota, runs the
+approval guard again on a fresh clock (a refusal is BLOCKED, nothing published), commits
+publish_requested_at and only then calls media_publish. A Facebook Reel likewise re-checks the
+approval after its upload and before finish_reel. A restart before that mark re-checks
 everything and goes on with the recorded container; after it, the outcome is looked up by the
 container, never published again.
 
 NRC-32 puts carousels, Stories and Facebook multi-photo posts and Page Stories on the same
 "staged" path: every preparatory provider id (carousel item containers, the carousel container,
 unpublished photos, a Story's video id) is committed before the next call, a restart resumes with
-the recorded ids, and the call that makes the post visible is sent only after publish_requested_at
-is committed. A failure while preparing (an item refused, an item container in ERROR) publishes
-nothing: the visible call is never reached.
+the recorded ids, and the call that makes the post visible is sent only after the approval is
+checked again on a fresh clock and publish_requested_at is committed. A failure while preparing
+(an item refused, an item container in ERROR) publishes nothing: the visible call is never
+reached.
 
 The database is the schedule authority: the outbox row's available_at is the timer, and
 repair_schedules() re-creates the dispatch event of any due publication that lost it. In AWS,
@@ -37,7 +40,7 @@ EventBridge Scheduler would only nudge the worker at dispatch_at (see docs/publi
 import json
 import logging
 import secrets
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final, Protocol
@@ -181,6 +184,9 @@ class Publishing:
     guard: ApprovalGuard | None
     cipher: TokenCipher | None
     media: MediaLinks | None
+    # The time the approval is re-checked at right before the call that makes a post visible
+    # (_recheck_approval). Not step.now: container processing and uploads take a while.
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
 
 
 @dataclass(frozen=True, slots=True)
@@ -604,9 +610,9 @@ class PublicationDispatchHandler:
             case ContentType.SHORT_VIDEO:
                 return await self._send_reel(db, publication, attempt, ready, step)
             case ContentType.MULTI_IMAGE:
-                return await self._send_multi_photo(db, attempt, ready, step)
+                return await self._send_multi_photo(db, publication, attempt, ready, step)
             case ContentType.STORY:
-                return await self._send_page_story(db, attempt, ready, step)
+                return await self._send_page_story(db, publication, attempt, ready, step)
             case _:
                 raise blocked(BlockReason.CHANNEL_NOT_SUPPORTED)
 
@@ -627,15 +633,23 @@ class PublicationDispatchHandler:
             await step.heartbeat(db)
         await ready.publisher.upload_reel(video_id, ready.token, ready.media_url or "")
         await step.heartbeat(db)
+        # finish_reel is what makes the Reel visible; the upload may have taken a while.
+        await self._recheck_approval(db, publication)
         return await ready.publisher.finish_reel(
             ready.page_id, ready.token, video_id, ready.content.caption
         )
 
     async def _send_multi_photo(
-        self, db: AsyncSession, attempt: PublicationAttempt, ready: _Ready, step: Step
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        ready: _Ready,
+        step: Step,
     ) -> PostReceipt:
         """Facebook multi-photo post: each photo uploaded unpublished (its id committed before the
-        next upload), the publish mark committed, then the one /feed post that shows them."""
+        next upload), the approval again, the publish mark committed, then the one /feed post
+        that shows them."""
         photos = list(attempt.provider_child_ids or ())
         for url in ready.media_urls[len(photos) :]:
             photo_id = await ready.publisher.upload_unpublished_photo(
@@ -643,16 +657,22 @@ class PublicationDispatchHandler:
             )
             photos.append(photo_id)
             await _record_children(db, attempt, photos, step)
-        await _mark_publish_requested(db, attempt, step)
+        await self._approve_then_mark(db, publication, attempt, step)
         return await ready.publisher.publish_multi_photo(
             ready.page_id, ready.token, photos, ready.content.caption
         )
 
     async def _send_page_story(
-        self, db: AsyncSession, attempt: PublicationAttempt, ready: _Ready, step: Step
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        ready: _Ready,
+        step: Step,
     ) -> PostReceipt:
         """Facebook Page Story: an unpublished photo, or a video upload session and its file,
-        recorded first; then the publish mark; then photo_stories or the video finish."""
+        recorded first; then the approval again and the publish mark; then photo_stories or the
+        video finish."""
         publisher, media = ready.publisher, ready.content.media
         if media is None:
             raise blocked(BlockReason.MEDIA_NOT_FOUND)
@@ -673,7 +693,7 @@ class PublicationDispatchHandler:
             # The same hosted-file upload to rupload as a Reel.
             await publisher.upload_reel(media_id, ready.token, ready.media_urls[0])
             await step.heartbeat(db)
-        await _mark_publish_requested(db, attempt, step)
+        await self._approve_then_mark(db, publication, attempt, step)
         if video:
             return await publisher.finish_video_story(ready.page_id, ready.token, media_id)
         return await publisher.publish_photo_story(ready.page_id, ready.token, media_id)
@@ -686,8 +706,8 @@ class PublicationDispatchHandler:
         ready: _Ready,
         step: Step,
     ) -> PostReceipt | _Handled:
-        """Container, status, quota, then media_publish. Only media_publish can make the post
-        visible, and it is sent only after publish_requested_at is committed."""
+        """Container, status, quota, the approval again, then media_publish. Only media_publish
+        can make the post visible, and it is sent only after publish_requested_at is committed."""
         instagram = ready.instagram
         if instagram is None:
             raise blocked(BlockReason.PUBLISHING_DISABLED)
@@ -738,7 +758,7 @@ class PublicationDispatchHandler:
             return _Handled(
                 await self._quota_hold(db, publication, attempt, quota.window_seconds, step)
             )
-        await _mark_publish_requested(db, attempt, step)
+        await self._approve_then_mark(db, publication, attempt, step)
         published = await instagram.publish_container(ready.account_ref, ready.token, container_id)
         return PostReceipt(post_id=published.media_id, media_id=None, trace_id=published.trace_id)
 
@@ -801,6 +821,35 @@ class PublicationDispatchHandler:
             {"position": position, "meta_subcode": status.error_subcode},
         )
         await self._finish(db, publication, attempt, PublicationState.FAILED, failure, step)
+
+    async def _recheck_approval(self, db: AsyncSession, publication: Publication) -> None:
+        """Run NRC-12's guard again, on a fresh clock, right before the call (or the publish
+        mark) that can make the post visible. The guard then holds the creative and study locks
+        until the caller's next commit, so the approval cannot change in between.
+
+        Raises:
+            PublicationBlockedError: the guard's code (e.g. APPROVAL_NOT_FRESH); _submit ends the
+                publication BLOCKED and nothing is sent.
+        """
+        guard = self._p.guard
+        if guard is None:
+            raise blocked(BlockReason.APPROVAL_GUARD_UNAVAILABLE)
+        # Ends the transaction (the lease renewal) so the guard is its first write again.
+        await db.commit()
+        # The approved media in order (a read; the guard is still the first write).
+        approved = await media_ids(db, publication)
+        await check_approval(
+            db, guard, publication.tenant_id, publication, self._p.clock(), approved
+        )
+
+    async def _approve_then_mark(
+        self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step
+    ) -> None:
+        """Every staged path (Instagram posts, carousels and Stories; Facebook multi-photo posts
+        and Page Stories) re-checks the approval after its preparatory calls and only then commits
+        the publish mark. A refusal raises before the mark, so nothing is sent."""
+        await self._recheck_approval(db, publication)
+        await _mark_publish_requested(db, attempt, step)
 
     async def _resume_staged(
         self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step

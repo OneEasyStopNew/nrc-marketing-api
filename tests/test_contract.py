@@ -18,8 +18,16 @@ from app.schemas.channel_accounts import (
 from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRegistryRead
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import CreativeRead, CreativeVersionPage
-from app.schemas.jobs import JobAccepted, JobRead
+from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
 from app.schemas.policies import GenerationEligibility, PolicyBundleRead
+from app.schemas.policy_admin import (
+    PolicyAuditPage,
+    PolicyBundleChecks,
+    PolicyBundleDetail,
+    PolicyClauseList,
+    PolicyRuleList,
+    PolicySourceRead,
+)
 from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
 from app.schemas.publications import PublicationPage, PublicationRead, PublishingControlsRead
 from app.schemas.social_access import (
@@ -36,7 +44,7 @@ from app.schemas.social_access import (
     SocialSetRead,
 )
 from app.schemas.tenancy import ContextRead, MeRead
-from app.schemas.uploads import UploadLimits, UploadPage, UploadRead
+from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
 from scripts.export_openapi import CONTRACT_PATH, render
 
 EXAMPLE_FILES = sorted(
@@ -60,6 +68,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         CreativeVersionPage,
         ErrorBody,
         GenerationEligibility,
+        GenerationModelList,
         GroupGrantRead,
         GroupMemberRead,
         JobAccepted,
@@ -68,8 +77,15 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         MeRead,
         MetaConnectStarted,
         MetaConnectionRead,
+        PolicyAuditPage,
+        PolicyBundleChecks,
+        PolicyBundleDetail,
         PolicyBundleRead,
+        PolicyClauseList,
         PolicyBundleRulesRead,
+        PolicyRuleList,
+        PolicySourceRead,
+        PolicyUploadRead,
         PublicationPage,
         PublicationRead,
         PublishCheckRead,
@@ -78,10 +94,10 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         SocialLimitsRead,
         SocialSetPage,
         SocialSetRead,
+        ValidationContextRead,
         UploadLimits,
         UploadPage,
         UploadRead,
-        ValidationContextRead,
     )
 }
 

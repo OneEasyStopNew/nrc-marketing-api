@@ -5,8 +5,9 @@ Same tenant pattern as the other tables (RLS on app.tenant_id, ENABLE + FORCE). 
   event, already granted) and records the tenant pause. It never deletes them.
 - marketing_worker dispatches: it moves publications and attempts on, keeps the per-account
   backoff, and reads what the dispatch checks need from the source tables: creatives (current
-  version), study snapshots (closure), policy bundles and validation runs (rule changes). Channel
-  accounts (NRC-31), media uploads and assets it can already read.
+  version), study snapshots (closure) and validation runs (rule changes). Policy bundles (NRC-4's
+  policy worker, 8e41b6d0a7c3), channel accounts (NRC-31), media uploads and assets it can already
+  read, so this revision neither grants nor revokes them.
 
 publications_needing_dispatch() is the schedule reconciler's only cross-tenant read: a SECURITY
 DEFINER function returning ids of due publications that have no pending dispatch event for their
@@ -53,9 +54,11 @@ WORKER_GRANTS = {
     "tenant_publishing_pauses": "SELECT",
     "publication_account_backoff": "SELECT, INSERT, UPDATE",
 }
-# Existing tables the dispatch checks read; the worker had no grant on them before.
+# Existing tables the dispatch checks read; the worker had no grant on them before. Not
+# policy_bundles: 8e41b6d0a7c3 grants its SELECT for the policy worker, and revoking it on
+# downgrade would take it from that worker too.
 READ = "SELECT"
-WORKER_READS = ("creatives", "study_snapshots", "policy_bundles", "validation_runs")
+WORKER_READS = ("creatives", "study_snapshots", "validation_runs")
 OWNER_POLICY = "publication_schedule"
 FUNCTION = "publications_needing_dispatch(integer)"
 STATES = (

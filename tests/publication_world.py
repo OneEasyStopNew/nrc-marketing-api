@@ -91,7 +91,11 @@ class FakeGuard:
 
     approvals: dict[UUID, Clearance] = field(default_factory=dict)
     calls: list[UUID] = field(default_factory=list)
+    # The clock each call was made with (None: the caller passed none).
+    seen_now: list[datetime | None] = field(default_factory=list)
     refusal: AppError | None = None
+    # Approvals stop being fresh at this time, as NRC-12's do when they expire.
+    expires_at: datetime | None = None
 
     def approve(
         self,
@@ -118,10 +122,15 @@ class FakeGuard:
         now: datetime | None = None,
     ) -> Clearance:
         self.calls.append(approval_id)
-        if self.refusal is not None:
+        self.seen_now.append(now)
+        refusal = self.refusal
+        expired = self.expires_at is not None and now is not None and now >= self.expires_at
+        if refusal is None and expired:
+            refusal = ApprovalNotFreshError(details={"stale_reasons": ["APPROVAL_EXPIRED"]})
+        if refusal is not None:
             # NRC-12 records its evidence and commits before raising.
             await db.commit()
-            raise self.refusal
+            raise refusal
         clearance = self.approvals.get(approval_id)
         if clearance is None:
             raise NotFoundError("Approval not found.")

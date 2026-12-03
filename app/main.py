@@ -20,6 +20,8 @@ from app.api.routes import (
     jobs,
     me,
     policies,
+    policy_admin,
+    policy_uploads,
     publications,
     social_access,
     workflows,
@@ -63,6 +65,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.signing_keys = signing_keys
             # Without a bucket the asset endpoint answers 503; nothing else needs storage.
             app.state.storage = ObjectStorage(settings) if settings.aws_s3_bucket else None
+            app.state.policy_source_storage = (
+                ObjectStorage(settings, bucket=settings.policy_source_bucket)
+                if settings.policy_source_bucket
+                else None
+            )
             # Without every Meta setting, connecting accounts answers 501; listing still works.
             # None until NRC-12 is wired: new publications are recorded BLOCKED (fail closed).
             app.state.approval_guard = build_approval_guard()
@@ -108,6 +115,8 @@ def create_app() -> FastAPI:
         workflows.router,
         jobs.router,
         assets.router,
+        policy_uploads.router,
+        policy_admin.router,
         channel_accounts.router,
         social_access.router,
         publications.router,

@@ -238,7 +238,77 @@ async def test_a_restart_after_the_container_resumes_with_it_and_publishes_once(
     assert body["attempts"][0]["provider_container_id"] == crashed[0].provider_container_id
     assert scene.instagram.calls.count("create_container") == 1
     assert scene.instagram.sends() == 1
-    # The approval guard ran again before the resumed publish.
+    # The approval guard ran again before the resumed publish (its full checks, then the
+    # recheck right before the publish mark).
+    assert scene.guard.calls == [UUID(published["approval_id"])] * 4
+
+
+# Review: the approval is checked again after the container and quota calls, on a fresh clock,
+# right before the publish mark. Expiry while the container processes is the realistic case.
+
+
+def _late_clock(hours: int) -> Callable[[], datetime]:
+    return lambda: datetime.now(UTC) + timedelta(hours=hours)
+
+
+async def test_an_approval_expiring_while_the_container_processes_blocks_before_the_mark(
+    scene: Scene,
+) -> None:
+    published = await _ig_post(scene)
+    expires_at = datetime.now(UTC) + timedelta(hours=1)
+    scene.guard.expires_at = expires_at
+
+    await scene.run(publishing=scene.publishing(clock=_late_clock(2)))
+
+    body = await _read(scene, published["publication_id"])
+    assert body["state"] == "BLOCKED"
+    assert body["state_code"] == "APPROVAL_NOT_FRESH"
+    assert body["permalink_url"] is None
+    attempt = body["attempts"][0]
+    assert attempt["state"] == "BLOCKED"
+    assert attempt["provider_container_id"] is not None
+    assert attempt["publish_requested_at"] is None
+    # The first dispatch check passed; the recheck after the quota call refused.
+    assert scene.instagram.calls == ["create_container", "container_status", "publishing_quota"]
+    assert scene.instagram.sends() == 0
+    assert scene.guard.calls == [UUID(published["approval_id"])] * 3
+    recheck_at = scene.guard.seen_now[-1]
+    assert recheck_at is not None
+    assert recheck_at >= expires_at
+
+
+async def test_a_reel_whose_approval_expires_during_processing_is_never_published(
+    scene: Scene, connection: AsyncConnection, world: World
+) -> None:
+    published = await _ig_post(scene, content_type="short_video")
+    scene.guard.expires_at = datetime.now(UTC) + timedelta(hours=1)
+    late = scene.publishing(clock=_late_clock(2))
+
+    await scene.run(publishing=late)
+    processing = await _read(scene, published["publication_id"])
+    await due_now(connection, world)
+    await scene.run(publishing=late)
+
+    body = await _read(scene, published["publication_id"])
+    assert processing["state"] == "SUBMITTING"
+    assert processing["state_code"] == "INSTAGRAM_CONTAINER_IN_PROGRESS"
+    assert body["state"] == "BLOCKED"
+    assert body["state_code"] == "APPROVAL_NOT_FRESH"
+    assert body["attempts"][0]["publish_requested_at"] is None
+    assert "publish_container" not in scene.instagram.calls
+    assert scene.instagram.sends() == 0
+
+
+async def test_an_approval_still_fresh_at_the_recheck_publishes(scene: Scene) -> None:
+    published = await _ig_post(scene)
+    scene.guard.expires_at = datetime.now(UTC) + timedelta(hours=3)
+
+    await scene.run(publishing=scene.publishing(clock=_late_clock(2)))
+
+    body = await _read(scene, published["publication_id"])
+    assert body["state"] == "PUBLISHED"
+    assert body["attempts"][0]["publish_requested_at"] is not None
+    assert scene.instagram.sends() == 1
     assert scene.guard.calls == [UUID(published["approval_id"])] * 3
 
 
