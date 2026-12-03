@@ -809,7 +809,8 @@ async def test_replays_and_redelivered_events_do_not_double_count(
     replayed = await _post_job(client, auth, world, creative_id, key=key)
     assert replayed.headers["Idempotent-Replayed"] == "true"
     provider = ScriptedProvider()
-    provider.cost_usd = Decimal("0.094")
+    # Below the $0.09 per-image cap (NRC-10), so the job reaches submit.
+    provider.cost_usd = Decimal("0.084")
     sink = FakeSink()
     assert await run_once(sessions, {"simulator": provider}, sink, get_settings()) == 1
     before = await _admin_generation(client, auth, world)
@@ -827,7 +828,7 @@ async def test_replays_and_redelivered_events_do_not_double_count(
     assert after["totals"]["jobs"] == 1
     assert after["totals"]["failed_attempts"] == 0
     assert after["totals"]["assets_generated"] == 1
-    assert after["spend"]["ledger_committed_usd"] == "0.094000"
+    assert after["spend"]["ledger_committed_usd"] == "0.084000"
     assert _figures(after) == _figures(before)
 
 
@@ -874,7 +875,8 @@ async def test_spend_reconciles_with_the_provider_spend_ledger(
     reserved_before, committed_before = await _spend(connection)
     await as_role(connection, "marketing_app")
     provider = ScriptedProvider()
-    provider.cost_usd = Decimal("0.094")
+    # Below the $0.09 per-image cap (NRC-10), so the job reaches submit.
+    provider.cost_usd = Decimal("0.084")
     sink = FakeSink()
     estimate_only = await _creative(client, auth, world.a)
     assert (await _post_job(client, auth, world, estimate_only)).status_code == 202
@@ -893,9 +895,9 @@ async def test_spend_reconciles_with_the_provider_spend_ledger(
     assert Decimal(spend["ledger_committed_usd"]) == Decimal(committed_after - committed_before) / (
         Decimal(1_000_000)
     )
-    assert Decimal(spend["ledger_committed_usd"]) == Decimal("0.175")
+    assert Decimal(spend["ledger_committed_usd"]) == Decimal("0.165")
     assert Decimal(spend["reserved_usd"]) == Decimal(reserved_after - reserved_before) == 0
-    assert (spend["estimate_only_usd"], spend["estimate_only_jobs"]) == ("0.094000", 1)
+    assert (spend["estimate_only_usd"], spend["estimate_only_jobs"]) == ("0.084000", 1)
     assert (spend["provider_reported_usd"], spend["provider_reported_jobs"]) == ("0.081000", 1)
 
 
