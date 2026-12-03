@@ -1,12 +1,14 @@
 """Media worker (NRC-3): inspects completed client uploads and turns clean ones into assets.
+Policy source uploads (NRC-4) go through the same checks but stay uploads, with no asset.
 
 Run with `uv run python -m app.workers.media`. It connects as marketing_worker and leases due
 uploads one at a time through lease_media_uploads(), which returns ids only; everything else runs
 in a session bound to the upload's tenant, so row-level security applies.
 
 For each upload it reads exactly the pinned S3 version, then checks, in order: size and SHA-256
-against the declaration, the real image type and dimensions (decoded, with the pixel cap), the
-type against the declaration and the accepted types, and finally the malware scan. Only a clean
+against the declaration, the real file type (images: decoded, with the pixel cap; policy files:
+signature and encoding, see app.services.upload_purposes), the type against the declaration and
+the accepted types, and finally the malware scan. Only a clean
 upload becomes READY, in the same transaction as its immutable assets row; any failed check ends
 it as REJECTED with a safe reason. Nothing reaches validation or generation before that.
 
@@ -37,9 +39,8 @@ from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.db.session import bind_tenant, create_engine, create_sessionmaker
 from app.models import Asset, MediaUpload
-from app.models.enums import MediaKind, UploadReasonCode, UploadState, media_kind
+from app.models.enums import UploadPurpose, UploadReasonCode, UploadState
 from app.schemas.assets import AssetOrigin
-from app.services import media
 from app.services.media import MediaRejectedError, configure_pillow
 from app.services.scanning import (
     MalwareScanner,
@@ -50,13 +51,9 @@ from app.services.scanning import (
     build_scanner,
 )
 from app.services.storage import ObjectStorage, ObjectTooLargeError, StorageError
+from app.services.upload_purposes import UPLOAD_PURPOSES, InspectedFile
 from app.services.uploads import reason_columns, rejection
-from app.services.video_probe import (
-    VideoInfo,
-    VideoProbeUnavailableError,
-    inspect_video,
-    probe_version,
-)
+from app.services.video_probe import VideoProbeUnavailableError, probe_version
 from app.workers.common import (
     DEFAULT_OWNER,
     WorkerConfigError,
@@ -81,6 +78,9 @@ class LeaseLostError(Exception):
 class _Run:
     sessions: async_sessionmaker[AsyncSession]
     storage: ObjectStorage
+    # None when POLICY_SOURCE_BUCKET is not set: policy uploads then wait, they never fall back
+    # to the media bucket.
+    policy_storage: ObjectStorage | None
     scanner: MalwareScanner
     settings: Settings
     owner: str
@@ -97,6 +97,7 @@ async def run_once(
     *,
     owner: str = DEFAULT_OWNER,
     max_uploads: int | None = None,
+    policy_storage: ObjectStorage | None = None,
     inspector_version: str | None = None,
 ) -> int:
     # Lease and inspect up to max_uploads (default WORKER_MAX_EVENTS_PER_RUN) due uploads, one
@@ -104,7 +105,14 @@ async def run_once(
     if max_uploads is None:
         max_uploads = settings.worker_max_events_per_run
     run = _Run(
-        sessions, storage, scanner, settings, owner, lease_seconds(settings), inspector_version
+        sessions,
+        storage,
+        policy_storage,
+        scanner,
+        settings,
+        owner,
+        lease_seconds(settings),
+        inspector_version,
     )
     leased = 0
     while leased < max_uploads:
@@ -232,16 +240,8 @@ class _Found:
     # What examining the object found. Exactly one of reject, retry or (info and verdict) is set.
     reject: UploadReasonCode | None = None
     retry: UploadReasonCode | None = None
-    info: media.ImageInfo | VideoInfo | None = None
+    info: InspectedFile | None = None
     verdict: ScanVerdict | None = None
-
-
-def _size_cap(settings: Settings, kind: MediaKind) -> int:
-    return (
-        settings.upload_video_max_bytes
-        if kind is MediaKind.VIDEO
-        else settings.upload_image_max_bytes
-    )
 
 
 @asynccontextmanager
@@ -257,15 +257,20 @@ async def _workdir() -> AsyncIterator[Path]:
 
 async def _examine(run: _Run, upload: MediaUpload) -> _Found:
     # No database access here: this part may take long and runs while the lease is renewed.
-    kind = media_kind(upload.declared_mime_type)
+    spec = UPLOAD_PURPOSES[upload.purpose]
+    storage = run.policy_storage if upload.purpose is UploadPurpose.POLICY_SOURCE else run.storage
+    # Only the bucket recorded on the row is read: if it is not the configured one, the upload
+    # waits (retryable) until the configuration is fixed, then expires like any outage.
+    if storage is None or storage.bucket != upload.bucket:
+        return _Found(retry=UploadReasonCode.STORAGE_UNAVAILABLE)
     # The cap may have been lowered since the upload was accepted.
-    if upload.declared_size_bytes > _size_cap(run.settings, kind):
+    if upload.declared_size_bytes > spec.max_bytes(run.settings, upload.declared_mime_type):
         return _Found(reject=UploadReasonCode.MEDIA_TOO_LARGE)
     async with _workdir() as directory:
         path = directory / "upload"
         try:
             # Streamed to disk and hashed on the way; never held whole in memory.
-            fetched = await run.storage.download_to(
+            fetched = await storage.download_to(
                 path,
                 upload.s3_key,
                 version_id=upload.s3_version_id,
@@ -279,28 +284,18 @@ async def _examine(run: _Run, upload: MediaUpload) -> _Found:
             return _Found(reject=UploadReasonCode.SIZE_MISMATCH)
         if fetched.sha256_hex != upload.declared_checksum_sha256:
             return _Found(reject=UploadReasonCode.CHECKSUM_MISMATCH)
-        found = await _inspect_file(run, upload, path, kind)
+        found = await _inspect_file(run, upload, path)
         if found.info is None:
             return found
         return await _scan(run, upload, path, found.info)
 
 
-async def _inspect_file(run: _Run, upload: MediaUpload, path: Path, kind: MediaKind) -> _Found:
+async def _inspect_file(run: _Run, upload: MediaUpload, path: Path) -> _Found:
     # The real type comes from the file itself, never from its name or declared type.
     settings = run.settings
+    spec = UPLOAD_PURPOSES[upload.purpose]
     try:
-        if kind is MediaKind.VIDEO:
-            if run.inspector_version is None:
-                return _Found(retry=UploadReasonCode.VIDEO_INSPECTOR_UNAVAILABLE)
-            info: media.ImageInfo | VideoInfo = await inspect_video(
-                path, settings, inspector_version=run.inspector_version
-            )
-        else:
-            # CPU-bound on files up to UPLOAD_IMAGE_MAX_BYTES: off the event loop, like the decode.
-            content = await asyncio.to_thread(path.read_bytes)
-            info = await asyncio.to_thread(
-                media.inspect_image, content, max_pixels=settings.max_image_pixels
-            )
+        info = await spec.inspect(path, upload.declared_mime_type, settings, run.inspector_version)
     except VideoProbeUnavailableError:
         return _Found(retry=UploadReasonCode.VIDEO_INSPECTOR_UNAVAILABLE)
     except MediaRejectedError as error:
@@ -311,17 +306,12 @@ async def _inspect_file(run: _Run, upload: MediaUpload, path: Path, kind: MediaK
         )
     if info.mime_type != upload.declared_mime_type:
         return _Found(reject=UploadReasonCode.TYPE_MISMATCH)
-    accepted = (
-        settings.upload_video_types if kind is MediaKind.VIDEO else settings.upload_image_types
-    )
-    if info.mime_type not in accepted:
+    if info.mime_type not in spec.allowed_types(settings):
         return _Found(reject=UploadReasonCode.MEDIA_UNSUPPORTED_TYPE)
     return _Found(info=info)
 
 
-async def _scan(
-    run: _Run, upload: MediaUpload, path: Path, info: media.ImageInfo | VideoInfo
-) -> _Found:
+async def _scan(run: _Run, upload: MediaUpload, path: Path, info: InspectedFile) -> _Found:
     try:
         # The lease is renewed while this runs, so only this timeout ends a scan that hangs.
         async with asyncio.timeout(run.settings.malware_scan_timeout_seconds):
@@ -356,19 +346,20 @@ async def _record(db: AsyncSession, run: _Run, upload: MediaUpload, found: _Foun
     await _ready(db, run, upload, found.info, verdict, scan)
 
 
-def _video_columns(info: media.ImageInfo | VideoInfo) -> dict[str, object]:
-    # The video fields of the upload and its asset; none for an image (CHECK on assets).
-    if not isinstance(info, VideoInfo):
+def _video_columns(info: InspectedFile) -> dict[str, object]:
+    # The video fields of the upload and its asset; none for anything else (CHECK on assets).
+    video = info.video
+    if video is None:
         return {}
     return {
-        "duration_ms": info.duration_ms,
-        "frame_rate": info.frame_rate,
-        "container": info.container,
-        "video_codec": info.video_codec,
-        "audio_codec": info.audio_codec,
-        "has_audio": info.has_audio,
-        "inspector": info.inspector,
-        "inspector_version": info.inspector_version,
+        "duration_ms": video.duration_ms,
+        "frame_rate": video.frame_rate,
+        "container": video.container,
+        "video_codec": video.video_codec,
+        "audio_codec": video.audio_codec,
+        "has_audio": video.has_audio,
+        "inspector": video.inspector,
+        "inspector_version": video.inspector_version,
     }
 
 
@@ -376,7 +367,7 @@ async def _ready(
     db: AsyncSession,
     run: _Run,
     upload: MediaUpload,
-    info: media.ImageInfo | VideoInfo,
+    info: InspectedFile,
     verdict: ScanVerdict,
     scan: Mapping[str, object],
 ) -> None:
@@ -398,28 +389,9 @@ async def _ready(
             **_RELEASE,
         },
     )
-    # The asset is what later steps use; it exists only for a READY upload, with the same id.
-    db.add(
-        Asset(
-            id=upload.id,
-            tenant_id=upload.tenant_id,
-            creative_id=upload.creative_id,
-            study_id=upload.study_id,
-            upload_id=upload.id,
-            name=upload.name,
-            origin=AssetOrigin.UPLOADED.value,
-            bucket=upload.bucket,
-            s3_key=upload.s3_key,
-            s3_version_id=upload.s3_version_id,
-            mime_type=info.mime_type,
-            width_px=info.width_px,
-            height_px=info.height_px,
-            **video,
-            size_bytes=upload.declared_size_bytes,
-            checksum_sha256=upload.declared_checksum_sha256,
-            created_by=upload.created_by,
-        )
-    )
+    if UPLOAD_PURPOSES[upload.purpose].becomes_asset:
+        # The asset is what later steps use; it exists only for a READY upload, same id.
+        db.add(_asset(upload, info, video))
     await db.commit()
     logger.info(
         "upload ready upload=%s tenant=%s scan_engine=%s simulated=%s",
@@ -435,6 +407,28 @@ async def _ready(
             upload.id,
             upload.tenant_id,
         )
+
+
+def _asset(upload: MediaUpload, info: InspectedFile, video: Mapping[str, object]) -> Asset:
+    return Asset(
+        id=upload.id,
+        tenant_id=upload.tenant_id,
+        creative_id=upload.creative_id,
+        study_id=upload.study_id,
+        upload_id=upload.id,
+        name=upload.name,
+        origin=AssetOrigin.UPLOADED.value,
+        bucket=upload.bucket,
+        s3_key=upload.s3_key,
+        s3_version_id=upload.s3_version_id,
+        mime_type=info.mime_type,
+        width_px=info.width_px,
+        height_px=info.height_px,
+        **video,
+        size_bytes=upload.declared_size_bytes,
+        checksum_sha256=upload.declared_checksum_sha256,
+        created_by=upload.created_by,
+    )
 
 
 async def _reject(
@@ -516,6 +510,17 @@ async def run_forever(settings: Settings) -> None:
             "The video probe is not available: install ffprobe in the worker image or set "
             "VIDEO_PROBE_BINARY to its path."
         ) from None
+    policy_storage = (
+        ObjectStorage(
+            settings,
+            bucket=settings.policy_source_bucket,
+            max_read_bytes=settings.policy_source_max_bytes,
+        )
+        if settings.policy_source_bucket
+        else None
+    )
+    if policy_storage is None:
+        logger.warning("POLICY_SOURCE_BUCKET is not set: policy source uploads will wait")
     engine = create_engine(settings, database_url)
     sessions = create_sessionmaker(engine)
     stop = asyncio.Event()
@@ -527,7 +532,12 @@ async def run_forever(settings: Settings) -> None:
         while not stop.is_set():
             try:
                 leased = await run_once(
-                    sessions, storage, scanner, settings, inspector_version=inspector_version
+                    sessions,
+                    storage,
+                    scanner,
+                    settings,
+                    policy_storage=policy_storage,
+                    inspector_version=inspector_version,
                 )
             except Exception:
                 logger.exception("media worker iteration failed")

@@ -9,7 +9,7 @@ be rewritten. marketing_worker gets nothing: no worker reads it (the cleanup job
 files because they are assets).
 
 Revision ID: f2eca7d3fca2
-Revises: 4b7d2e9f1a63
+Revises: c4e7a2b9d150
 Create Date: 2026-12-01 12:00:00.000000
 """
 
@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "f2eca7d3fca2"
-down_revision: str | None = "4b7d2e9f1a63"
+down_revision: str | None = "c4e7a2b9d150"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
