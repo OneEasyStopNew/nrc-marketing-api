@@ -25,7 +25,12 @@ from app.models.uploads import (
     StorageCleanupCursor,
     StorageCleanupIntent,
 )
-from app.models.validations import TextSuggestion, TextValidationSet, ValidationRun
+from app.models.validations import (
+    TextSuggestion,
+    TextValidationSet,
+    ValidationRun,
+    VideoStageResult,
+)
 
 __all__ = [
     "Asset",
@@ -61,4 +66,5 @@ __all__ = [
     "TextSuggestion",
     "TextValidationSet",
     "ValidationRun",
+    "VideoStageResult",
 ]

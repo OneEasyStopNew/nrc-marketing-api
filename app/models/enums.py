@@ -454,6 +454,16 @@ FORMAT_SPECS: Final[Mapping[PostFormat, FormatSpec]] = MappingProxyType(
 )
 
 
+class VideoStage(StrEnum):
+    # One media stage of a video validation (NRC-9); the stage column of video_stage_results.
+    PROBE = "PROBE"
+    AUDIO = "AUDIO"
+    KEYFRAMES = "KEYFRAMES"
+    TRANSCRIPT = "TRANSCRIPT"
+    OCR = "OCR"
+    JUDGE = "JUDGE"
+
+
 def enum_column[E: StrEnum](enum_cls: type[E]) -> Enum:
     # Store a StrEnum as its string value (VARCHAR), validated on write.
     return Enum(

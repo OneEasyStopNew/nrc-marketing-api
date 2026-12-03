@@ -232,6 +232,14 @@ class Settings(RetrievalSettings):
     # an OCR page and up to two model calls, and the active-jobs cap only bounds concurrency.
     # The default is a placeholder until the product owner sets the real figure.
     image_validation_max_jobs_per_tenant_per_day: int = Field(default=200, ge=1, le=100000)
+    # Video validations queued or running at once per tenant (separate from the image limit: a
+    # video runs ffmpeg, transcription and several model calls, so it is far heavier).
+    # The default is a pilot placeholder until the product owner (Vishnu) sets the real quota.
+    video_validation_max_active_jobs_per_tenant: int = Field(default=2, ge=1, le=20)
+    # Video validations a tenant may queue in 24 hours: each pays for transcription and model
+    # calls, and the active-jobs cap only bounds concurrency. Also a pilot placeholder until
+    # Vishnu sets the real per-tenant quota.
+    video_validation_max_jobs_per_tenant_per_day: int = Field(default=20, ge=1, le=10000)
     # Connect and read timeout per judge call (one attempt: BEDROCK_MAX_RETRIES doesn't apply,
     # the job retries), and the cap on the answer's tokens.
     validation_model_timeout_seconds: float = Field(default=30, gt=0, le=120)

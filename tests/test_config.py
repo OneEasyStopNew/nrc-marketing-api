@@ -340,6 +340,41 @@ def test_policy_context_timeout_must_be_below_the_db_timeout() -> None:
         _settings(policy_context_timeout_seconds=10, db_timeout_seconds=10)
 
 
+def test_video_validation_quota_defaults() -> None:
+    settings = _settings()
+
+    assert settings.video_validation_max_active_jobs_per_tenant == 2
+    assert settings.video_validation_max_jobs_per_tenant_per_day == 20
+
+
+@pytest.mark.parametrize(
+    ("field", "low", "high"),
+    [
+        ("video_validation_max_active_jobs_per_tenant", 1, 20),
+        ("video_validation_max_jobs_per_tenant_per_day", 1, 10_000),
+    ],
+)
+def test_video_validation_quotas_accept_exactly_their_limits(
+    field: str, low: int, high: int
+) -> None:
+    assert getattr(_settings(**{field: low}), field) == low
+    assert getattr(_settings(**{field: high}), field) == high
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
+        ("video_validation_max_active_jobs_per_tenant", 0),
+        ("video_validation_max_active_jobs_per_tenant", 21),
+        ("video_validation_max_jobs_per_tenant_per_day", 0),
+        ("video_validation_max_jobs_per_tenant_per_day", 10_001),
+    ],
+)
+def test_video_validation_quotas_are_bounded(field: str, bad_value: int) -> None:
+    with pytest.raises(ValidationError, match=field):
+        _settings(**{field: bad_value})
+
+
 def test_policy_context_timeout_is_at_least_a_millisecond() -> None:
     # statement_timeout is whole milliseconds, and 0 would mean no limit at all.
     with pytest.raises(ValidationError, match="policy_context_timeout_seconds"):
