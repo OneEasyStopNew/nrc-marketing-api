@@ -23,10 +23,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.api.deps import get_optional_storage, get_storage
 from app.core.config import Settings, get_settings
+from app.services import video_probe
 from app.services.scanning import ScanVerdict, SimulatedScanner
-from app.services.storage import ObjectStorage
-from app.services.video_probe import probe_version
-from app.workers.media import run_once
+from app.services.storage import ObjectStorage, StorageTimeoutError
+from app.services.video_probe import VideoDecodeTimeoutError, probe_version
+from app.workers.common import WorkerConfigError
+from app.workers.media import run_forever, run_once
 from tests.conftest import (
     APP_ROLE,
     BUCKET,
@@ -637,6 +639,85 @@ async def test_a_missing_decoder_keeps_the_upload_waiting_and_never_ready(
     row = await _row(connection, world.a, asset_id)
     assert (row.state, row.reason_code) == ("QUARANTINED", "VIDEO_INSPECTOR_UNAVAILABLE")
     assert await _asset_rows(connection, world.a) == []
+
+
+@needs_seaweedfs
+@needs_ffmpeg
+async def test_a_decode_that_times_out_keeps_the_upload_waiting_not_failed(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    simulator: SimulatedScanner,
+    settings: Settings,
+    inspector_version: str,
+    clips: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asset_id = await _quarantined(client, auth, world.a, clips["ok"])
+
+    async def too_slow(path: Path, settings: Settings) -> None:
+        raise VideoDecodeTimeoutError(video_probe.PROBE_TIMED_OUT)
+
+    monkeypatch.setattr(video_probe, "check_decodes", too_slow)
+
+    assert await _run(sessions, storage, simulator, settings, inspector_version) == 1
+
+    # A valid clip on a busy pod is retried, and the attempt is not counted as a failure.
+    row = await _row(connection, world.a, asset_id)
+    assert (row.state, row.reason_code, row.failed_attempts) == (
+        "QUARANTINED",
+        "VIDEO_INSPECTOR_UNAVAILABLE",
+        0,
+    )
+    assert await _asset_rows(connection, world.a) == []
+
+
+@needs_seaweedfs
+@needs_ffmpeg
+async def test_a_download_that_runs_out_of_time_keeps_the_upload_waiting(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    simulator: SimulatedScanner,
+    settings: Settings,
+    inspector_version: str,
+    clips: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asset_id = await _quarantined(client, auth, world.a, clips["ok"])
+
+    async def too_slow(self: ObjectStorage, *args: Any, **kwargs: Any) -> None:
+        assert kwargs["timeout_seconds"] == settings.media_download_timeout_seconds
+        raise StorageTimeoutError
+
+    monkeypatch.setattr(ObjectStorage, "download_to", too_slow)
+
+    assert await _run(sessions, storage, simulator, settings, inspector_version) == 1
+
+    row = await _row(connection, world.a, asset_id)
+    assert (row.state, row.reason_code) == ("QUARANTINED", "STORAGE_UNAVAILABLE")
+    assert await _asset_rows(connection, world.a) == []
+
+
+async def test_the_worker_refuses_to_start_without_the_probe(settings: Settings) -> None:
+    broken = settings.model_copy(update={"video_probe_binary": "no-such-probe-tool"})
+
+    with pytest.raises(WorkerConfigError, match="VIDEO_PROBE_BINARY"):
+        await run_forever(broken)
+
+
+@needs_ffmpeg
+async def test_the_worker_refuses_to_start_without_the_decoder(settings: Settings) -> None:
+    broken = settings.model_copy(update={"video_decode_binary": "no-such-decoder"})
+
+    with pytest.raises(WorkerConfigError, match="VIDEO_DECODE_BINARY"):
+        await run_forever(broken)
 
 
 @needs_seaweedfs

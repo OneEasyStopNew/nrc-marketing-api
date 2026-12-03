@@ -5,8 +5,10 @@ import base64
 import binascii
 import hashlib
 import logging
+import threading
 import time
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -61,6 +63,17 @@ class StorageError(RuntimeError):
 class StorageTimeoutError(StorageError):
     # download_to ran past its deadline; transient like any other storage failure.
     pass
+
+
+def _interrupt(body: Any) -> None:
+    # Called by the download's watchdog thread: shut the socket under a blocked read. The raw
+    # stream is urllib3's response (botocore's StreamingBody keeps it as _raw_stream); the socket
+    # may already be closed when the download finished a moment earlier.
+    raw = getattr(body, "_raw_stream", None)
+    shutdown = getattr(raw, "shutdown", None)
+    if callable(shutdown):
+        with suppress(OSError):
+            shutdown()
 
 
 class ObjectTooLargeError(Exception):
@@ -274,9 +287,9 @@ class ObjectStorage:
 
         The size is checked from the response header and again while streaming, so an object
         larger than max_bytes (or one that grew) stops at the cap and leaves a partial file for
-        the caller to remove. The deadline is checked between chunks inside the thread (a thread
-        cannot be cancelled), so a slow connection ends the download within one chunk's read
-        timeout of it.
+        the caller to remove. The deadline is enforced inside the thread (a thread cannot be
+        cancelled): a watchdog timer shuts the socket when it passes, which ends even a read
+        that is blocked on a trickling connection.
 
         Raises:
             ObjectTooLargeError: the object is larger than max_bytes.
@@ -297,6 +310,14 @@ class ObjectStorage:
         try:
             response = self._client.get_object(**params)
             body = response["Body"]
+            # A read of one chunk blocks until the chunk is full, and each socket read has its own
+            # timeout, so a connection that trickles bytes would never reach a check between
+            # chunks. This timer shuts the socket at the deadline instead; the blocked read then
+            # fails and the deadline check below names it.
+            watchdog = threading.Timer(
+                max(0.0, deadline - time.monotonic()), _interrupt, args=(body,)
+            )
+            watchdog.start()
             try:
                 if response["ContentLength"] > max_bytes:
                     raise ObjectTooLargeError
@@ -307,13 +328,17 @@ class ObjectStorage:
                         size += len(chunk)
                         if size > max_bytes:
                             raise ObjectTooLargeError
-                        if time.monotonic() > deadline:
-                            raise StorageTimeoutError
                         digest.update(chunk)
                         out.write(chunk)
+                if size != response["ContentLength"]:
+                    # The read was cut short without an error (the socket was shut at the deadline).
+                    raise StorageTimeoutError if time.monotonic() >= deadline else StorageError
             finally:
+                watchdog.cancel()
                 body.close()
         except BotoCoreError, ClientError:
+            if time.monotonic() >= deadline:
+                raise StorageTimeoutError from None
             raise StorageError from None
         return DownloadedObject(size_bytes=size, sha256_hex=digest.hexdigest())
 

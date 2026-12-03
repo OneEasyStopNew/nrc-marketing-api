@@ -70,6 +70,13 @@ class VideoProbeTimeoutError(Exception):
     pass
 
 
+class VideoDecodeTimeoutError(VideoProbeUnavailableError):
+    # The decode check ran past its timeout. The clip is inside every limit, so the work is
+    # bounded and a slow or busy pod is the likelier cause: retryable (until the retry window
+    # ends), not a failed attempt like a header probe that never finishes.
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class VideoInfo:
     mime_type: str
@@ -118,6 +125,7 @@ class _Stream(BaseModel):
     width: int | None = None
     height: int | None = None
     r_frame_rate: str | None = None
+    avg_frame_rate: str | None = None
     duration: str | None = None
 
 
@@ -255,6 +263,18 @@ def _frame_rate(value: str | None) -> Decimal:
     return rate.quantize(_FRAME_RATE_PLACES, rounding=ROUND_HALF_UP)
 
 
+def _stream_frame_rate(video: _Stream) -> Decimal:
+    # The average rate is what a viewer sees. r_frame_rate is the least common multiple of every
+    # rate in the stream: for a variable-rate phone or screen recording it can be several times
+    # the real rate, so it is only the fallback when there is no average ("0/0").
+    average = video.avg_frame_rate
+    if average is not None and average != "0/0":
+        rate = _frame_rate(average)
+        if rate > 0:
+            return rate
+    return _frame_rate(video.r_frame_rate)
+
+
 def _parse(output: bytes) -> _Probe:
     try:
         return _Probe.model_validate_json(output)
@@ -345,7 +365,7 @@ def evaluate(output: bytes, settings: Settings, *, inspector_version: str) -> Vi
         raise MediaRejectedError("VIDEO_UNSUPPORTED_CODEC", "This audio codec is not supported")
     width, height = _displayed_size(video, settings)
     duration_ms, seconds = _duration_ms(probe, video, settings)
-    rate = _frame_rate(video.r_frame_rate)
+    rate = _stream_frame_rate(video)
     if rate <= 0 or rate > settings.upload_video_max_fps:
         raise MediaRejectedError("VIDEO_TOO_MANY_FRAMES", "The frame rate is above the limit")
     if (
@@ -410,8 +430,16 @@ async def check_decodes(path: Path, settings: Settings) -> None:
     Raises:
         MediaRejectedError: VIDEO_CORRUPT, the decoder reported an error.
         VideoProbeUnavailableError: the decoder could not run (retry later).
-        VideoProbeTimeoutError: the decoder was killed at VIDEO_DECODE_TIMEOUT_SECONDS.
+        VideoDecodeTimeoutError: the decoder was killed at VIDEO_DECODE_TIMEOUT_SECONDS (retry
+            later; a subclass of VideoProbeUnavailableError).
     """
+    try:
+        await _decode(path, settings)
+    except VideoProbeTimeoutError:
+        raise VideoDecodeTimeoutError(PROBE_TIMED_OUT) from None
+
+
+async def _decode(path: Path, settings: Settings) -> None:
     await run_limited(
         [
             settings.video_decode_binary,

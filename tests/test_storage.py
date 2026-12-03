@@ -3,7 +3,10 @@
 import base64
 import hashlib
 import re
+import threading
+import time
 from datetime import UTC, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -521,13 +524,55 @@ async def test_download_to_streams_the_object_and_stops_past_its_deadline(
     assert (done.size_bytes, done.sha256_hex) == (len(body), hashlib.sha256(body).hexdigest())
     assert (tmp_path / "ok").read_bytes() == body
 
-    # A deadline that has already passed ends the download at the first chunk. It is a storage
-    # failure, so the worker retries the upload like any outage.
-    with pytest.raises(StorageError, match="Object storage request failed") as raised:
-        await storage.download_to(
-            tmp_path / "slow", key, version_id=None, max_bytes=len(body), timeout_seconds=0
+
+class _TricklingS3(BaseHTTPRequestHandler):
+    # Answers every GET with a body that arrives one byte at a time: each socket read succeeds,
+    # so only a deadline on the whole download can end it.
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", "100")
+        self.end_headers()
+        try:
+            for _ in range(100):
+                self.wfile.write(b"x")
+                self.wfile.flush()
+                time.sleep(0.3)
+        except OSError:
+            return  # the client gave up, as it should
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+
+async def test_download_to_ends_a_trickling_connection_at_its_deadline(
+    settings: Settings, tmp_path: Path
+) -> None:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _TricklingS3)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        local = ObjectStorage(
+            settings.model_copy(update={"aws_endpoint_url_s3": f"http://127.0.0.1:{port}"})
         )
-    assert isinstance(raised.value, StorageTimeoutError)
+        started = time.monotonic()
+
+        with pytest.raises(StorageTimeoutError, match="Object storage request failed"):
+            await local.download_to(
+                tmp_path / "slow",
+                f"uploads/2026/12/{uuid4()}.bin",
+                version_id=None,
+                max_bytes=1_000,
+                timeout_seconds=1,
+            )
+
+        # Stopped near the deadline; the body alone would have taken 30 s.
+        assert time.monotonic() - started < 10
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 def test_a_bucket_override_wins_and_works_without_the_media_bucket(settings: Settings) -> None:

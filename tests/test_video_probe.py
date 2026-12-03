@@ -6,11 +6,13 @@ installed; the CI workflow and the worker image must have them (a skip is not a 
 """
 
 import asyncio
+import json
 import os
 import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -22,6 +24,7 @@ from app.services import video_probe
 from app.services.media import MediaRejectedError
 from app.services.video_probe import (
     MAX_PROBE_OUTPUT_BYTES,
+    VideoDecodeTimeoutError,
     VideoProbeTimeoutError,
     VideoProbeUnavailableError,
     check_decodes,
@@ -522,6 +525,22 @@ async def test_a_clip_cut_in_the_middle_of_its_media_data_is_refused(
     await _rejected(cut, "VIDEO_CORRUPT")
 
 
+async def test_a_decode_that_times_out_is_retryable_but_a_stuck_probe_is_a_failed_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def killed(argv: list[str], **kwargs: Any) -> bytes:
+        raise VideoProbeTimeoutError(video_probe.PROBE_TIMED_OUT)
+
+    monkeypatch.setattr(video_probe, "run_limited", killed)
+
+    with pytest.raises(VideoDecodeTimeoutError, match="timed out") as raised:
+        await check_decodes(tmp_path / "a.mp4", _settings())
+    # The decode of a clip inside every limit is bounded work, so it is handled like an outage;
+    # the header probe keeps the crash path (a failed attempt) for a file that hangs it.
+    assert isinstance(raised.value, VideoProbeUnavailableError)
+    assert not issubclass(VideoProbeTimeoutError, VideoProbeUnavailableError)
+
+
 async def test_a_missing_decoder_is_unavailable_not_corrupt(tmp_path: Path) -> None:
     clip = tmp_path / "a.mp4"
     clip.write_bytes(b"\x00")
@@ -568,6 +587,58 @@ async def test_a_clip_over_a_limit_is_refused_before_it_is_decoded(
 
     await _rejected(clips["ok"], "VIDEO_TOO_LONG", upload_video_max_seconds=1)
     assert decoded == []
+
+
+# ---- Frame rate: the average, not the least common multiple of a variable-rate stream
+
+
+def _probe_output(**video: Any) -> bytes:
+    stream = {
+        "codec_type": "video",
+        "codec_name": "h264",
+        "width": WIDTH,
+        "height": HEIGHT,
+        "r_frame_rate": "30/1",
+        "avg_frame_rate": "30/1",
+        "duration": "2.000000",
+        **video,
+    }
+    document = {
+        "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "2.000000"},
+        "streams": [stream],
+    }
+    return json.dumps(document).encode()
+
+
+def _evaluate(output: bytes, **overrides: Any) -> video_probe.VideoInfo:
+    return video_probe.evaluate(output, _settings(**overrides), inspector_version="test-1.0")
+
+
+def test_a_variable_rate_clip_is_judged_by_its_average_rate() -> None:
+    # r_frame_rate says 90000/1 (the rate that can place every timestamp); the viewer sees 30.
+    info = _evaluate(_probe_output(r_frame_rate="90000/1", avg_frame_rate="30/1"))
+
+    assert info.frame_rate == Decimal("30.000")
+
+
+def test_an_average_rate_over_the_limit_is_refused_even_when_the_nominal_one_is_low() -> None:
+    with pytest.raises(MediaRejectedError, match="frame rate") as raised:
+        _evaluate(_probe_output(r_frame_rate="30/1", avg_frame_rate="61/1"))
+    assert raised.value.code == "VIDEO_TOO_MANY_FRAMES"
+    assert _evaluate(_probe_output(avg_frame_rate="60/1")).frame_rate == Decimal("60.000")
+
+
+@pytest.mark.parametrize("average", ["0/0", "0/1", None])
+def test_without_a_usable_average_the_nominal_rate_is_used(average: str | None) -> None:
+    info = _evaluate(_probe_output(r_frame_rate="25/1", avg_frame_rate=average))
+
+    assert info.frame_rate == Decimal("25.000")
+
+
+def test_no_usable_rate_at_all_is_corrupt() -> None:
+    with pytest.raises(MediaRejectedError, match="not a valid") as raised:
+        _evaluate(_probe_output(r_frame_rate="0/0", avg_frame_rate="0/0"))
+    assert raised.value.code == "VIDEO_CORRUPT"
 
 
 # ---- The memory limit of the children
