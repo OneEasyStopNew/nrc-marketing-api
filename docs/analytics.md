@@ -27,7 +27,8 @@ Filters (query, all routes; unknown parameters get a 422):
 
 Access:
 
-- `analytics:read` (reviewer, policy admin, publisher, admin). Creators get 403.
+- `analytics:read` (reviewer, policy admin, publisher, admin). Creators get 403, and so does
+  the policy approver role from NRC-4 until we decide it should see dashboards.
 - Provider spend also needs `spend:read` (admin only). Without it `spend` is
   `unavailable / NOT_PERMITTED` and every other figure is unchanged.
 - Figures cover your tenant (RLS plus an explicit tenant filter) and your studies only. A
