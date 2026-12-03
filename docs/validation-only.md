@@ -26,6 +26,13 @@ regeneration estimate reuses `GENERATION_MAX_COST_USD_PER_IMAGE`.
 Every command takes `Idempotency-Key`. Commands that make a version need
 `If-Match: "<current version>"`: a stale one answers 412 with `details.current_version`.
 
+A retry with the same key and body gets the response that was committed the first time (same
+status, body and `ETag`, header `Idempotent-Replayed: true`), never the current state. An edit
+that made v2 whose response was lost still answers v2 after someone made v3, and makes
+nothing. This holds for create, report, proposals, accept, reject, manual replacement and the
+regeneration opt-in (even if the estimate or handoff changed since). The same key with another
+body answers 409 `IDEMPOTENCY_KEY_REUSED`.
+
 ## The combined report
 
 | Component | Mandatory when | Today |
@@ -43,6 +50,8 @@ Every command takes `Idempotency-Key`. Commands that make a version need
 - NOT_AVAILABLE, EXTRACTION_FAILED or RULES_MISSING: a blocker, and the outcome is at best
   NEEDS_REVIEW. FAIL from any component wins.
 - No approved study snapshot: blocker `STUDY_CONTEXT_MISSING`, outcome NEEDS_REVIEW.
+- Media with no storage version: blocker `STORAGE_VERSION_MISSING`, outcome at best
+  NEEDS_REVIEW (see Pins).
 - No active policy: `RULES_MISSING` on caption and disclosures.
 - `ready_for_approval` is true only for PASS with no blockers. A report is never an approval:
   `approval_status` stays `NOT_REQUESTED`.
@@ -51,18 +60,36 @@ Every command takes `Idempotency-Key`. Commands that make a version need
 
 - Report `state` is execution (RUNNING, SUCCEEDED). `outcome` is the content result.
 - Creative `content_status`: NOT_VALIDATED, CHECKING, BLOCKED, READY_FOR_APPROVAL. It reads the
-  newest valid report of the current version.
+  newest valid report of the current version, and only if that report's pins match it.
 - Proposal `status`: PROPOSED, ACCEPTED, REJECTED, SUPERSEDED (a newer version was made).
 
 ## Versions and invalidation
 
 - Versions and their media rows are insert-only for the app role. `content_sha256` covers the
-  caption, media checksums in order and the target. The report records it.
+  caption, each media pin in order and the target. The report records it.
 - A new version (accept or manual replacement) marks older reports invalidated
   (`CONTENT_CHANGED`), supersedes open proposals of older versions, and calls the change hooks.
   The new version is validated in the same transaction.
 - A picture repair (`image_repair`, `video_repair`), or an overlay NRC-11 cannot render,
   answers 409 `AUTOMATED_EDIT_UNSUPPORTED` with `details.options`. Nothing changes.
+
+## Pins
+
+A media item is pinned by asset (upload) id, storage version (`s3_version_id`, shown as
+`storage_version_id`) and checksum, copied from the immutable asset row. The pin is stored on
+the version's media rows, in the report (`media`), on a media correction proposal (`media`)
+and in the regeneration handoff. Identical bytes in another upload or another object version
+are different content: another hash, never matched.
+
+- A refresh runs only while the version holds exactly the report's pins; otherwise 409
+  `REPORT_INPUTS_CHANGED` and nothing changes. Proposals and `content_status` use only a
+  report whose pins match.
+- Accepting an overlay/subtitle correction needs the item at that position to have exactly the
+  proposal's pin, else 409 `CORRECTION_NOT_APPLICABLE`.
+- No storage version (bucket without versioning; NRC-3 accepts these with a warning): pinned
+  as null. Null matches only null for the same asset and checksum, never a present version.
+  The bytes under the key could change, so the report gets `STORAGE_VERSION_MISSING` and is
+  never ready for approval.
 
 ## Usage
 
@@ -73,9 +100,10 @@ validation-only flow never writes `generation`.
 ## Database
 
 Tables: `client_creatives`, `client_creative_versions`, `client_creative_media`,
-`validation_reports`, `correction_proposals`, `usage_events`. All have RLS ENABLE + FORCE and
+`validation_reports`, `correction_proposals`, `usage_events`, `client_creative_replays` (the
+committed response per idempotency key, insert-only). All have RLS ENABLE + FORCE and
 `tenant_isolation`. Grants to `marketing_app` only, column-level for updates. Nothing for
-`marketing_worker`. Rollback: `alembic downgrade 4b7d2e9f1a63` drops the six tables.
+`marketing_worker`. Rollback: `alembic downgrade c4e7a2b9d150` drops the seven tables.
 
 ## What is simulated
 

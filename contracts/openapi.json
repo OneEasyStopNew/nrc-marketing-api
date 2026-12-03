@@ -6317,7 +6317,7 @@
           "validation-only"
         ],
         "summary": "Collect pending components of a RUNNING report",
-        "description": "Settled components keep their result; a settled report is returned as is.",
+        "description": "Settled components keep their result; a settled report is returned as is. Runs only while the version holds exactly the media pins (asset id, storage version, checksum) the report recorded.",
         "operationId": "refresh_validation_report",
         "security": [
           {
@@ -6401,6 +6401,16 @@
           },
           "404": {
             "description": "Not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "REPORT_INPUTS_CHANGED: the content is not what the report checked.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7439,6 +7449,7 @@
           "EXTRACTION_FAILED",
           "RULES_MISSING",
           "STUDY_CONTEXT_MISSING",
+          "STORAGE_VERSION_MISSING",
           "OUTCOME_FAIL",
           "OUTCOME_NEEDS_REVIEW"
         ],
@@ -7880,7 +7891,7 @@
           "content_sha256": {
             "type": "string",
             "title": "Content Sha256",
-            "description": "Hash of the caption, media checksums and target."
+            "description": "Hash of the caption, each media pin (asset id, storage version, checksum) and the target."
           },
           "created_by": {
             "type": "string",
@@ -7928,6 +7939,18 @@
           "kind": {
             "$ref": "#/components/schemas/MediaKind"
           },
+          "storage_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Version Id",
+            "description": "The stored object version (S3 version id) that is pinned. Null when storage kept no version; such content is never ready for approval (STORAGE_VERSION_MISSING)."
+          },
           "checksum_sha256": {
             "type": "string",
             "title": "Checksum Sha256"
@@ -7938,6 +7961,7 @@
           "position",
           "asset_id",
           "kind",
+          "storage_version_id",
           "checksum_sha256"
         ],
         "title": "ClientMediaRead"
@@ -8470,6 +8494,17 @@
             ],
             "title": "Media Position"
           },
+          "media": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaPinRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The media item it was made for; accepting needs exactly this pin."
+          },
           "rule_id": {
             "anyOf": [
               {
@@ -8587,6 +8622,7 @@
           "report_id",
           "target",
           "media_position",
+          "media",
           "rule_id",
           "reason",
           "original_text",
@@ -10035,6 +10071,39 @@
           "next_cursor"
         ],
         "title": "MediaPage"
+      },
+      "MediaPinRead": {
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id"
+          },
+          "storage_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Version Id",
+            "description": "The stored object version (S3 version id) that is pinned. Null when storage kept no version; such content is never ready for approval (STORAGE_VERSION_MISSING)."
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "asset_id",
+          "storage_version_id",
+          "checksum_sha256"
+        ],
+        "title": "MediaPinRead",
+        "description": "Exactly which stored object: the upload, its object version and its bytes."
       },
       "MissingContextCode": {
         "type": "string",
@@ -13817,6 +13886,14 @@
             "type": "string",
             "title": "Content Sha256"
           },
+          "media": {
+            "items": {
+              "$ref": "#/components/schemas/ClientMediaRead"
+            },
+            "type": "array",
+            "title": "Media",
+            "description": "The media pins this report checked; it never applies to other uploads or object versions, even with identical bytes."
+          },
           "policy_bundle_version": {
             "anyOf": [
               {
@@ -13913,6 +13990,7 @@
           "created_at",
           "creative_id",
           "content_sha256",
+          "media",
           "policy_bundle_version",
           "study_snapshot_version",
           "components",
