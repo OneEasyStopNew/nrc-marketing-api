@@ -192,6 +192,18 @@ class ScheduleTimeInvalidError(AppError):
     default_message = "The scheduled time cannot be used."
 
 
+class AssetArchivedError(ConflictError):
+    # The file was removed from the library; restore it before using it for anything new.
+    code = "ASSET_ARCHIVED"
+    default_message = "This file was removed from the library. Restore it to use it again."
+
+
+class AssetInUseError(ConflictError):
+    # details.creatives: the drafts showing this file as their current image.
+    code = "ASSET_IN_USE"
+    default_message = "This file is in use. Remove it from the drafts that use it first."
+
+
 class PolicySourceUploadNotReadyError(ConflictError):
     # details.status: the upload's current state. Only a READY policy upload can become a source.
     code = "POLICY_SOURCE_UPLOAD_NOT_READY"
