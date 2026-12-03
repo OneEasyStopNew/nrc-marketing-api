@@ -84,9 +84,11 @@ async def _upload(
     hold: bool = False,
     pinned: str | None = None,
     folder: str = "uploads/2026/12",
+    ext: str = "png",
+    mime: str = "image/png",
 ) -> tuple[UUID, str]:
     upload_id = uuid4()
-    key = f"{folder}/{upload_id}.png"
+    key = f"{folder}/{upload_id}.{ext}"
     await _owner(
         connection,
         tenant.tenant_id,
@@ -94,7 +96,7 @@ async def _upload(
         " declared_mime_type, declared_size_bytes, declared_checksum_sha256, bucket, s3_key,"
         " s3_version_id, upload_url_expires_at, identifiable_person, created_by, reason_code,"
         " reason_message, rejected_at, retention_hold)"
-        " VALUES (:id, :tenant, :study, 'creative_media', :state, 'synthetic.png', 'image/png',"
+        " VALUES (:id, :tenant, :study, 'creative_media', :state, 'synthetic.png', :mime,"
         " 9, :checksum, :bucket, :key, :pinned, clock_timestamp() - CAST(:expired AS interval),"
         " 'no', 'creator-a', :reason, :reason,"
         " CASE WHEN CAST(:rejected AS interval) IS NULL THEN NULL"
@@ -112,6 +114,7 @@ async def _upload(
             "reason": reason,
             "rejected": rejected_ago,
             "hold": hold,
+            "mime": mime,
         },
     )
     return upload_id, key
@@ -491,6 +494,83 @@ async def test_an_archived_or_generated_asset_is_kept_as_any_asset(
     await _run(sessions, storage, settings, now=datetime.now(UTC) + 365 * DAY)
 
     assert object_versions(bucket, key) == [version]
+
+
+async def test_a_ready_video_keeps_its_pinned_version_and_loses_only_extra_versions(
+    connection: AsyncConnection,
+    world: World,
+    bucket: str,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+) -> None:
+    upload_id, key = await _upload(
+        connection, world.a, bucket, UploadState.READY, ext="mp4", mime="video/mp4"
+    )
+    pinned = put_version(bucket, key, b"pinned")
+    extra = put_version(bucket, key, b"extra!")
+    await _owner(
+        connection,
+        world.a.tenant_id,
+        "UPDATE media_uploads SET s3_version_id = :v WHERE id = :id",
+        {"v": pinned, "id": upload_id},
+    )
+    await _owner(
+        connection,
+        world.a.tenant_id,
+        "INSERT INTO assets (id, tenant_id, origin, upload_id, study_id, bucket, s3_key,"
+        " s3_version_id, mime_type, width_px, height_px, size_bytes, checksum_sha256, created_by,"
+        " duration_ms, frame_rate, container, video_codec, audio_codec, has_audio, inspector,"
+        " inspector_version) SELECT id, tenant_id, 'uploaded', id, study_id, bucket, s3_key,"
+        " s3_version_id, 'video/mp4', 320, 240, 9, :c, created_by, 2000, 30, 'mp4', 'h264',"
+        " 'aac', true, 'ffprobe', 'synthetic' FROM media_uploads WHERE id = :id",
+        {"id": upload_id, "c": CHECKSUM},
+    )
+    await _owner(
+        connection,
+        world.a.tenant_id,
+        "INSERT INTO asset_archive_events (id, tenant_id, asset_id, action, actor)"
+        " VALUES (gen_random_uuid(), :t, :a, 'archived', 'creator-a')",
+        {"t": world.a.tenant_id, "a": upload_id},
+    )
+
+    await _run(sessions, storage, settings, now=datetime.now(UTC) + 365 * DAY)
+
+    assert object_versions(bucket, key) == [pinned]
+    assert await _audit(connection, key) == [(CleanupReason.STRAY_VERSION.value, extra, False)]
+    row = await _row(connection, world.a, upload_id)
+    assert row.state == "READY"
+
+
+async def test_a_rejected_video_loses_every_version_with_one_audit_row_each(
+    connection: AsyncConnection,
+    world: World,
+    bucket: str,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+) -> None:
+    upload_id, key = await _upload(
+        connection,
+        world.a,
+        bucket,
+        UploadState.REJECTED,
+        rejected_ago=8 * DAY,
+        reason="VIDEO_UNSUPPORTED_CODEC",
+        ext="mp4",
+        mime="video/mp4",
+    )
+    versions = sorted([put_version(bucket, key, b"one"), put_version(bucket, key, b"two")])
+
+    await _run(sessions, storage, settings)
+
+    assert object_versions(bucket, key) == []
+    assert await _audit(connection, key) == [
+        (CleanupReason.REJECTED_RETENTION.value, version, False) for version in versions
+    ]
+    row = await _row(connection, world.a, upload_id)
+    assert row.bytes_deleted_at is not None
+    assert (row.state, row.reason_code) == ("REJECTED", "VIDEO_UNSUPPORTED_CODEC")
 
 
 async def test_a_storage_failure_is_retried_on_the_next_run(

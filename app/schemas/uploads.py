@@ -8,7 +8,13 @@ from uuid import UUID
 
 from pydantic import AfterValidator, AwareDatetime, Field, StringConstraints
 
-from app.models.enums import Channel, IdentifiablePerson, UploadPurpose, UploadState
+from app.models.enums import (
+    Channel,
+    IdentifiablePerson,
+    MediaKind,
+    UploadPurpose,
+    UploadState,
+)
 from app.schemas.common import ApiModel, RequestModel
 
 MAX_UPLOAD_NAME_CHARS = 255
@@ -42,7 +48,30 @@ class UploadLimits(ApiModel):
 
     image_types: list[str] = Field(examples=[["image/png", "image/jpeg"]])
     image_max_bytes: int = Field(examples=[20_971_520])
+    video_types: list[str] = Field(default_factory=list, examples=[["video/mp4"]])
+    video_max_bytes: int | None = Field(default=None, examples=[104_857_600])
+    video_max_seconds: int | None = Field(default=None, examples=[90])
+    video_max_long_edge_px: int | None = Field(
+        default=None, description="Longest edge of the displayed picture.", examples=[1920]
+    )
+    video_max_short_edge_px: int | None = Field(
+        default=None, description="Shortest edge of the displayed picture.", examples=[1080]
+    )
+    video_max_fps: int | None = Field(default=None, examples=[60])
     upload_url_ttl_seconds: int = Field(examples=[600])
+
+
+class VideoInfo(ApiModel):
+    """What inspection found in a video. Only a video that passed inspection has it."""
+
+    duration_ms: int = Field(examples=[12_500])
+    frame_rate: float = Field(ge=0, description="Frames per second.", examples=[29.97])
+    container: str = Field(examples=["mp4"])
+    video_codec: str = Field(examples=["h264"])
+    audio_codec: str | None = Field(description="Null when the video has no audio.")
+    has_audio: bool
+    inspector: str = Field(description="The tool that read the file.", examples=["ffprobe"])
+    inspector_version: str = Field(examples=["7.1"])
 
 
 class AuthorizationStatus(StrEnum):
@@ -107,7 +136,8 @@ class UploadCreate(RequestModel):
     )
     name: UploadName = Field(description="File name to show in the library.")
     mime_type: str = Field(
-        max_length=64, description="One of GET /assets/upload-limits image_types."
+        max_length=64,
+        description="One of GET /assets/upload-limits image_types or video_types.",
     )
     size_bytes: int = Field(ge=1, description="Exact size of the file in bytes.")
     checksum_sha256: Sha256Hex = Field(description="SHA-256 of the file, lower-case hex.")
@@ -156,8 +186,12 @@ class UploadRead(ApiModel):
     mime_type: str = Field(description="As declared; inspection checks the real type.")
     size_bytes: int
     checksum_sha256: str
+    kind: MediaKind = Field(default=MediaKind.IMAGE, description="From the declared type.")
     width_px: int | None = Field(description="Found by inspection; null until then.")
     height_px: int | None
+    video: VideoInfo | None = Field(
+        default=None, description="Videos only, once inspection passed; null otherwise."
+    )
     scan: UploadScan | None
     authorization: MediaAuthorization
     created_by: str

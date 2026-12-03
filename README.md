@@ -337,8 +337,9 @@ machine that ran `init`.
 
 Uploads go straight from the browser to the bucket through a short-lived presigned PUT; the API
 never proxies file bytes. `POST /assets/{id}/complete` puts an upload in quarantine, and the media
-worker inspects it (size and SHA-256, the decoded image type and pixel cap, then a malware scan)
-before it becomes `READY` and an asset. In a third terminal:
+worker inspects it (size and SHA-256, the decoded image type and pixel cap or, for a video, its
+container, codecs, duration, resolution and frame rate, then a malware scan) before it becomes
+`READY` and an asset. In a third terminal:
 
 ```powershell
 uv run python -m app.workers.media
@@ -348,6 +349,24 @@ Locally set `MALWARE_SCAN_MODE=simulator` (as in the example environment file): 
 then labelled SIMULATED, in the API (`scan.simulated: true`) and in the logs. The default, `live`,
 refuses to start because no real scanner is chosen yet, and `simulator` is refused outside local
 and demo. The flow for the frontend and the examples are in `contracts/examples/uploads.md`.
+
+Videos (MP4) are read by `ffprobe`, which the media worker runs as a child process that is killed
+at `VIDEO_INSPECT_TIMEOUT_SECONDS`; install ffmpeg locally (`winget install --id Gyan.FFmpeg -e`
+on Windows) or set `VIDEO_PROBE_BINARY`. The worker refuses to start without the tool, and
+records its version with every video. The file is streamed to a private temp directory (never held
+in memory) and removed afterwards, so the pod needs ephemeral storage of at least twice
+`UPLOAD_VIDEO_MAX_BYTES`. Limits are `UPLOAD_VIDEO_*`; the defaults are proposals until the product
+owner confirms them: today they are pilot limits agreed on 2 Dec 2026 for the first NRC-9 demo
+and staging candidate (MP4, H.264, optional AAC or MP3, 100 MiB, 90 s, 60 fps, long edge 1920 and
+short edge 1080 as displayed), configurable and pending NRC's confirmation for production.
+A clip inside every limit is then decoded once, to nowhere, by `ffmpeg` (another killed-at-timeout
+child, `VIDEO_DECODE_TIMEOUT_SECONDS`, default 120), so damaged picture or sound data is refused as
+`VIDEO_CORRUPT` and does not reach the frame-extraction step. Both children get an address-space
+limit on a Linux worker (`VIDEO_TOOL_MEMORY_BYTES`, default 2 GiB; not applied on Windows), and
+the download of each object must finish within `MEDIA_DOWNLOAD_TIMEOUT_SECONDS` (default 300), else
+the upload waits and is retried like any storage outage. The worker image is the `worker` target
+of the Dockerfile (`docker build --target worker`), the one with ffmpeg; the default target is the
+API image.
 
 ### Upload cleanup job (NRC-3)
 
@@ -468,7 +487,9 @@ Sign-off before activating a real (non-synthetic) bundle:
   `s3:PutObjectTagging` and `s3:GetObject` (for the completion check) on `uploads/`, plus
   `s3:ListBucket` limited to that prefix (without it S3 answers a not-yet-uploaded file with 403,
   and complete returns 503 instead of the retryable 409); the media
-  worker's role needs `s3:GetObject` and `s3:GetObjectVersion` there; a real malware scanner (until then the media worker refuses
+  worker's role needs `s3:GetObject` and `s3:GetObjectVersion` there; for videos the worker pod
+  also needs the image with ffprobe and ephemeral storage of at least twice
+  `UPLOAD_VIDEO_MAX_BYTES`; a real malware scanner (until then the media worker refuses
   to start there, so uploads stay `QUARANTINED`).
 - Upload cleanup (NRC-3): a versioned bucket; a schedule for `python -m app.workers.cleanup` with
   `WORKER_DATABASE_URL`; its role needs `s3:GetBucketVersioning`, `s3:ListBucketVersions` limited

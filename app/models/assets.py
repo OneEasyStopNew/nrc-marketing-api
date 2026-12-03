@@ -1,6 +1,7 @@
 # Stored image bytes (metadata only; the bytes live in object storage).
 
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -9,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKeyConstraint,
     Index,
+    Numeric,
     String,
     UniqueConstraint,
     func,
@@ -55,6 +57,15 @@ class Asset(Base):
             " AND job_id IS NULL)",
             name="lineage_matches_origin",
         ),
+        CheckConstraint(
+            "(mime_type LIKE 'video/%' AND duration_ms IS NOT NULL AND frame_rate IS NOT NULL"
+            " AND container IS NOT NULL AND video_codec IS NOT NULL AND has_audio IS NOT NULL"
+            " AND inspector IS NOT NULL AND inspector_version IS NOT NULL)"
+            " OR (mime_type NOT LIKE 'video/%' AND duration_ms IS NULL AND frame_rate IS NULL"
+            " AND container IS NULL AND video_codec IS NULL AND audio_codec IS NULL"
+            " AND has_audio IS NULL AND inspector IS NULL AND inspector_version IS NULL)",
+            name="video_fields_match_type",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -77,6 +88,16 @@ class Asset(Base):
     mime_type: Mapped[str] = mapped_column(String(64))
     width_px: Mapped[int]
     height_px: Mapped[int]
+    # Video only, copied from the upload when it becomes READY; all NULL for images (CHECK
+    # video_fields_match_type). No audio: has_audio false and audio_codec NULL.
+    duration_ms: Mapped[int | None]
+    frame_rate: Mapped[Decimal | None] = mapped_column(Numeric(8, 3))
+    container: Mapped[str | None] = mapped_column(String(32))
+    video_codec: Mapped[str | None] = mapped_column(String(32))
+    audio_codec: Mapped[str | None] = mapped_column(String(32))
+    has_audio: Mapped[bool | None]
+    inspector: Mapped[str | None] = mapped_column(String(32))
+    inspector_version: Mapped[str | None] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     checksum_sha256: Mapped[str] = mapped_column(String(64))
     provider: Mapped[str | None] = mapped_column(String(32))
