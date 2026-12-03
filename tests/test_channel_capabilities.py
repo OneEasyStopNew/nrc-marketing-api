@@ -31,8 +31,9 @@ DOCS = Path(__file__).resolve().parents[1] / "docs" / "social-accounts.md"
 KNOWN = {
     # Bumped by NRC-14 (text, Page Reel) and NRC-32 (multi-photo posts, Page Stories).
     Network.FACEBOOK: ("meta-v26.0-2026-12-02", "d40f03ffdfe061a6"),
-    # Bumped by NRC-15 (image, Reel; its own version) and NRC-32 (carousels, Stories).
-    Network.INSTAGRAM: ("instagram-v26.0-2026-12-02", "d600739dd1f6ffc7"),
+    # Bumped by NRC-15 (image, Reel; its own version) and NRC-32 (carousels, Stories,
+    # mixed framing refused).
+    Network.INSTAGRAM: ("instagram-v26.0-2026-12-03", "1af7b93eb7fbe2d2"),
     Network.THREADS: ("threads-v1.0-2026-12-01", "02f60ab31ad27ebe"),
     Network.TIKTOK: ("tiktok-v2-2026-12-01", "222f08d419028d7f"),
     Network.LINKEDIN: ("linkedin-202611-2026-12-01", "fc741aef3f8e0d91"),

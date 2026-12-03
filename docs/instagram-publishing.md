@@ -10,7 +10,7 @@ image and a Reel (`content_type` `image`, `short_video`); carousels and Stories 
 
 - `GET /channel-accounts/{id}/capabilities` for an Instagram account: `publishable_content_types`
   `["image", "short_video"]` (since NRC-32 also `multi_image`, `story`; Facebook Pages also `text`), record version
-  `instagram-v26.0-2026-12-02` (NRC-32), image JPEG only, 8 MB, 4:5 to 1.91:1, caption 2,200 characters,
+  `instagram-v26.0-2026-12-03` (NRC-32), image JPEG only, 8 MB, 4:5 to 1.91:1, caption 2,200 characters,
   30 hashtags, 20 @mentions (in the format `note`). Accounts connected before this show
   `capability_stale: true` until checked or reconnected; that does not block publishing.
 - Posting one creative to Facebook and Instagram is two publications (one per account), each with

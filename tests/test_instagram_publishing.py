@@ -774,7 +774,7 @@ async def test_instagram_capabilities_differ_from_facebook_and_are_exposed(scene
         "short_video",
         "story",
     ]
-    assert ig["capability_version"] == "instagram-v26.0-2026-12-02"
+    assert ig["capability_version"] == "instagram-v26.0-2026-12-03"
     assert ig["record"]["text_max_chars"] == 2200
     image = next(r for r in ig["record"]["formats"] if r["content_type"] == "image")
     assert image["mime_types"] == ["image/jpeg"]

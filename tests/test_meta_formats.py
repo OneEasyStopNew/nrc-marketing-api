@@ -901,7 +901,7 @@ async def test_both_networks_expose_carousels_and_stories_with_their_limits(scen
     )
 
     ig, fb = instagram.json(), facebook.json()
-    assert ig["capability_version"] == "instagram-v26.0-2026-12-02"
+    assert ig["capability_version"] == "instagram-v26.0-2026-12-03"
     assert fb["capability_version"] == "meta-v26.0-2026-12-02"
     for shown in (ig, fb):
         assert {"multi_image", "story"} <= set(shown["publishable_content_types"])

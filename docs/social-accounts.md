@@ -137,7 +137,7 @@ length, YouTube Analytics API details.
   Facebook text, image and short video (Page Reel); NRC-15 (`docs/instagram-publishing.md`)
   enables Instagram single image and Reels. NRC-32 (`docs/meta-formats.md`) enables Instagram
   carousels and Stories and Facebook multi-photo posts and Page Stories (record versions
-  `meta-v26.0-2026-12-02`, `instagram-v26.0-2026-12-02`). Facebook long video and the connector
+  `meta-v26.0-2026-12-02`, `instagram-v26.0-2026-12-03`). Facebook long video and the connector
   tickets above follow. Until they ship, only Facebook Page and Instagram accounts can pass the
   gate.
 - Invalidating unsent approvals when capabilities change: NRC-12 / NRC-14 act on

@@ -61,7 +61,7 @@ Instagram image limits (JPEG, up to 8 MB, 4:5 to 1.91:1, 2,200-character caption
 Meta's IG User Media reference. Instagram's daily publishing cap is read per account from
 `content_publishing_limit` before every publish (NRC-15), because Meta's docs give two
 different numbers. Since NRC-15 each network has its own version (since NRC-32: Facebook
-`meta-v26.0-2026-12-02`, Instagram `instagram-v26.0-2026-12-02`); Instagram publishing:
+`meta-v26.0-2026-12-02`, Instagram `instagram-v26.0-2026-12-03`); Instagram publishing:
 [instagram-publishing.md](instagram-publishing.md); carousels, Stories and multi-photo posts:
 [meta-formats.md](meta-formats.md).
 

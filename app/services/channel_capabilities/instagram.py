@@ -18,7 +18,7 @@ from app.services.meta_graph import INSTAGRAM_SCOPES
 
 # Its own version (NRC-15 enabled image and short video, NRC-32 carousels and Stories); Instagram
 # accounts store it when they connect (app.services.channel_accounts.CAPABILITY_VERSIONS).
-INSTAGRAM_CAPABILITY_VERSION: Final = "instagram-v26.0-2026-12-02"
+INSTAGRAM_CAPABILITY_VERSION: Final = "instagram-v26.0-2026-12-03"
 CAPTION_MAX_CHARS: Final = 2200
 # IG User Media reference, caption: at most 30 hashtags and 20 @ mentions.
 CAPTION_MAX_HASHTAGS: Final = 30

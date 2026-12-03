@@ -23,7 +23,7 @@ Page Reels (NRC-14).
   containers or Facebook unpublished photos, in item order.
 - `GET /channel-accounts/{id}/capabilities`: `multi_image` and `story` are publishable on both
   networks; the `multi_image` rule has `min_items` 2 and `max_items` 10. Record versions
-  `meta-v26.0-2026-12-02` and `instagram-v26.0-2026-12-02`. Accounts connected earlier show
+  `meta-v26.0-2026-12-02` and `instagram-v26.0-2026-12-03`. Accounts connected earlier show
   `capability_stale: true`, and posts scheduled under the old versions are BLOCKED
   `CAPABILITY_CHANGED` at dispatch (NRC-31's rule): approve and schedule them again.
 

@@ -16,8 +16,8 @@
         "pages_read_engagement"
       ],
       "missing_permissions": [],
-      "capability_version": "instagram-v26.0-2026-12-02",
-      "connected_under_version": "instagram-v26.0-2026-12-02",
+      "capability_version": "instagram-v26.0-2026-12-03",
+      "connected_under_version": "instagram-v26.0-2026-12-03",
       "capability_stale": false,
       "social_set_id": "b4f6d8e0-2c3a-4b7d-9f1e-3a5b7d9f1c22",
       "publishable_content_types": [
@@ -29,7 +29,7 @@
       "record": {
         "network": "instagram",
         "display_name": "Instagram professional account",
-        "version": "instagram-v26.0-2026-12-02",
+        "version": "instagram-v26.0-2026-12-03",
         "api_version": "Graph API v26.0 (Instagram API with Facebook Login)",
         "verified_on": "2026-12-02",
         "account_types": [

@@ -59,7 +59,7 @@ logger = logging.getLogger(__name__)
 # Each equals its network record's version in app/services/channel_capabilities/ (checked by
 # tests/test_channel_capabilities.py). CAPABILITY_VERSION is the Facebook one.
 CAPABILITY_VERSION: Final = "meta-v26.0-2026-12-02"
-INSTAGRAM_CAPABILITY_VERSION: Final = "instagram-v26.0-2026-12-02"
+INSTAGRAM_CAPABILITY_VERSION: Final = "instagram-v26.0-2026-12-03"
 CAPABILITY_VERSIONS: Final = MappingProxyType(
     {
         AccountChannel.FACEBOOK: CAPABILITY_VERSION,
