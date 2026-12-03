@@ -4,19 +4,20 @@
 # the image's validation run is inserted exactly as NRC-8 will store it (tests/approval_flow.py).
 
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import httpx
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.api.routes.publications import get_approval_guard
 from app.core.config import get_settings
 from app.db.session import bind_tenant
-from app.models import ApprovalInvalidation, Publication
+from app.models import ApprovalInvalidation, OutboxEvent, Publication, StudySnapshot
 from app.services.providers.meta_publisher_simulator import SimulatedMetaPublisher
 from app.services.publication_approval import build_approval_guard
 from app.workers.publications import Publishing
@@ -235,6 +236,52 @@ async def test_an_approval_invalidated_after_scheduling_blocks_the_dispatch(
     assert scene.meta.sends() == 0
     # The worker (marketing_worker) recorded the evidence through the guard.
     assert ("ASSET_CHANGED", "dispatch") in await _invalidations(scene)
+
+
+async def test_an_approval_given_while_recruiting_is_blocked_once_the_end_date_has_passed(
+    scene: Scene,
+) -> None:
+    # Approved and scheduled while the study recruits; the post is due after the study's approved
+    # end date. Its stored status still says RECRUITING.
+    ends_at = datetime.now(UTC).replace(microsecond=0) + timedelta(hours=2)
+
+    async def set_end(db: AsyncSession) -> None:
+        await db.execute(
+            update(StudySnapshot)
+            .where(StudySnapshot.id == scene.world.a.snapshot_id)
+            .values(recruitment_ends_at=ends_at)
+        )
+
+    await scene.owner(set_end)
+    approved = await _approved_image(scene, scene.account)
+    due = ends_at + timedelta(minutes=5)
+    body = _publication(scene, approved, scene.account)
+    body |= {
+        "publish_now": False,
+        "scheduled_local_time": due.replace(tzinfo=None).isoformat(),
+        "timezone": "UTC",
+    }
+    created = await scene.post(body)
+    assert created.status_code == 202, created.text
+    assert datetime.fromisoformat(created.json()["dispatch_at"]) == due
+
+    async def make_due(db: AsyncSession) -> None:
+        # The lease reads the database clock; the dispatcher's own clock is passed below.
+        await db.execute(
+            update(OutboxEvent)
+            .where(OutboxEvent.processed_at.is_(None))
+            .values(available_at=func.clock_timestamp() - timedelta(seconds=1))
+        )
+
+    await scene.owner(make_due)
+    await scene.run(now=due + timedelta(seconds=1), publishing=_real_guard(scene))
+
+    read = await _read(scene, created.json()["publication_id"])
+    assert (read["state"], read["state_code"]) == ("BLOCKED", "APPROVAL_NOT_FRESH")
+    assert '"STUDY_CLOSED"' in read["state_message"]
+    assert scene.meta.calls == []
+    assert scene.media.signed == []
+    assert ("STUDY_CLOSED", "dispatch") in await _invalidations(scene)
 
 
 async def test_the_demo_fallback_publishes_to_a_simulated_page_and_says_so(scene: Scene) -> None:

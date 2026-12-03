@@ -713,6 +713,83 @@ async def test_a_closed_study_blocks_approval(
     assert _codes(view) == ["STUDY_CLOSED", "STUDY_CHANGED"]
 
 
+async def _recruitment_window(
+    connection: AsyncConnection,
+    world: World,
+    *,
+    starts_at: datetime | None = None,
+    ends_at: datetime | None = None,
+) -> None:
+    # The approved window on the version's own snapshot (no new snapshot, so no STUDY_CHANGED);
+    # its stored status stays RECRUITING.
+    async with owner_session(connection, world.a.tenant_id) as db:
+        await db.execute(
+            update(StudySnapshot)
+            .where(StudySnapshot.id == world.a.snapshot_id)
+            .values(recruitment_starts_at=starts_at, recruitment_ends_at=ends_at)
+        )
+
+
+async def test_an_approval_is_refused_once_the_recruitment_end_date_has_passed(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    knobs: Knobs,
+) -> None:
+    creative = await _prepare(client, auth, connection, world)
+    ends_at = datetime.now(UTC) + timedelta(days=1)
+    await _recruitment_window(connection, world, ends_at=ends_at)
+    shown_while_open = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    assert shown_while_open["approvable"], shown_while_open["blockers"]
+
+    # The end instant itself is already past (NRC-2's half-open window).
+    knobs.now = ends_at
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    response = await decide(client, auth, world.a.tenant_id, shown_while_open)
+
+    assert _codes(view) == ["STUDY_CLOSED"]
+    assert "has ended" in view["blockers"][0]["message"]
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "APPROVAL_NOT_ALLOWED"
+    assert _codes(response.json()["details"]) == ["STUDY_CLOSED"]
+    assert await _count(connection, world.a.tenant_id, Approval) == 0
+
+
+async def test_an_approval_is_refused_before_the_recruitment_start_date(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    creative = await _prepare(client, auth, connection, world)
+    await _recruitment_window(connection, world, starts_at=datetime.now(UTC) + timedelta(days=7))
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    response = await decide(client, auth, world.a.tenant_id, view)
+
+    assert _codes(view) == ["STUDY_CLOSED"]
+    assert "has not started" in view["blockers"][0]["message"]
+    assert response.status_code == 409, response.text
+    assert _codes(response.json()["details"]) == ["STUDY_CLOSED"]
+
+
+async def test_an_open_ended_recruitment_window_still_approves(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    knobs: Knobs,
+) -> None:
+    creative = await _prepare(client, auth, connection, world)
+    started = datetime.now(UTC) - timedelta(days=30)
+    await _recruitment_window(connection, world, starts_at=started)
+    knobs.now = datetime.now(UTC) + timedelta(days=20)
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    response = await decide(client, auth, world.a.tenant_id, view)
+
+    assert view["blockers"] == []
+    assert response.status_code == 201, response.text
+
+
 # ---- Duplicates and conflicts.
 
 
@@ -931,6 +1008,13 @@ async def _study_closed(scene: Scene) -> None:
     await _new_snapshot(scene.connection, scene.world, RecruitmentStatus.CLOSED)
 
 
+async def _recruitment_ended(scene: Scene) -> None:
+    # The study still says RECRUITING; the dispatch runs after its approved end date.
+    ends_at = datetime.now(UTC) + timedelta(days=1)
+    await _recruitment_window(scene.connection, scene.world, ends_at=ends_at)
+    scene.knobs.now = ends_at + timedelta(minutes=1)
+
+
 async def _expired(scene: Scene) -> None:
     scene.knobs.now = datetime.now(UTC) + timedelta(days=31)
 
@@ -961,6 +1045,7 @@ CHANGES: list[Any] = [
     pytest.param(_policy_retracted, ["POLICY_CHANGED"], "dispatch", id="policy-retracted"),
     pytest.param(_study_changed, ["STUDY_CHANGED"], "dispatch", id="study-changed"),
     pytest.param(_study_closed, ["STUDY_CHANGED", "STUDY_CLOSED"], "dispatch", id="study-closed"),
+    pytest.param(_recruitment_ended, ["STUDY_CLOSED"], "dispatch", id="recruitment-ended"),
     pytest.param(_expired, ["EXPIRED"], "dispatch", id="approval-expired"),
     pytest.param(_revalidated, ["VALIDATION_CHANGED"], "dispatch", id="new-validation-run"),
     pytest.param(_new_image, ["ASSET_CHANGED"], "dispatch", id="new-image"),

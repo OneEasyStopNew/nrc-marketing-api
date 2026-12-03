@@ -66,7 +66,11 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
 ## Gate rules
 
 - The version is the current one; the study is recruiting and has no newer snapshot than the one
-  the version pinned; the tenant has an active policy.
+  the version pinned; the tenant has an active policy. "Recruiting" is the latest snapshot's
+  status read against its approved window at the time of the check (NRC-2's
+  `recruitment_phase`): an end date that has passed (the end instant counts as passed) or a start
+  date still ahead blocks with `STUDY_CLOSED` even while the stored status says `recruiting`. A
+  bound the source did not give does not limit the window (open-ended or unknown).
 - Brief always, caption when there is one, image for `feed_image`: each needs a stored succeeded
   run of this version against the active policy version, with `input_hash` equal to the text now
   (`sha256("kind:text")`) or, for the image, the asset's `checksum_sha256`. No run:
@@ -106,7 +110,7 @@ Approvals are never updated. Staleness is computed on every read and recorded in
 | New validation run for the version | `VALIDATION_CHANGED` | reconcile, dispatch guard |
 | Policy activated or retracted | `POLICY_CHANGED` | reconcile, dispatch guard |
 | New study snapshot | `STUDY_CHANGED` | reconcile, dispatch guard |
-| Study closed | `STUDY_CLOSED` | reconcile, dispatch guard |
+| Study closed, or its approved recruitment end date passed (`details.recruitment`: `closed`, `past`, `future`) | `STUDY_CLOSED` | reconcile, dispatch guard (its clock after the locks) |
 | Media authorization expired | `MEDIA_AUTHORIZATION_EXPIRED` | reconcile, dispatch guard |
 | Approval older than the validity period | `EXPIRED` | reconcile, dispatch guard |
 | A later decision on the creative | `SUPERSEDED` | the next decision |

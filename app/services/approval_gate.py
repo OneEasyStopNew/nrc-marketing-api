@@ -5,8 +5,11 @@ Everything here comes from authoritative database reads; nothing a client sends 
 evidence of a pass. StateLoader reads; evaluate() and stale_findings() are pure.
 
 Gate rules for a version:
-- it is the creative's current version, its study is recruiting and has no newer snapshot than
-  the one the version was written against, and the tenant has an active policy;
+- it is the creative's current version, its study is recruiting at the time of the check (the
+  latest snapshot's status read against its approved recruitment window, as NRC-2 reads it: an
+  end date that has passed or a start date still ahead closes it even while the stored status
+  says recruiting) and has no newer snapshot than the one the version was written against, and
+  the tenant has an active policy;
 - the brief, the caption (when there is one) and the image each have a stored, succeeded
   validation run of this exact version, checked against the active policy version, whose
   input_hash matches the content now (for the image: the asset's checksum, as NRC-8 stores it);
@@ -52,10 +55,12 @@ from app.models.enums import (
     Language,
     Outcome,
     PostFormat,
+    RecruitmentPhase,
     RecruitmentStatus,
     StaleReason,
     ValidationInputKind,
 )
+from app.models.studies import recruitment_phase
 from app.schemas.approvals import (
     ApprovalBlocker,
     ApprovalManifest,
@@ -137,11 +142,31 @@ class StoredRun:
     coverage_gaps: tuple[CoverageGap, ...] = ()
 
 
+# Why a study is not open, by its recruitment phase (STUDY_CLOSED covers all three).
+_NOT_OPEN_MESSAGES: Final[Mapping[RecruitmentPhase, str]] = MappingProxyType(
+    {
+        RecruitmentPhase.CLOSED: BLOCKER_MESSAGES[BlockerCode.STUDY_CLOSED],
+        RecruitmentPhase.PAST: "Recruitment for this study has ended: its approved end date has "
+        "passed.",
+        RecruitmentPhase.FUTURE: "Recruitment for this study has not started: its approved start "
+        "date is still ahead.",
+    }
+)
+
+
 @dataclass(frozen=True, slots=True)
 class LatestSnapshot:
     snapshot_id: UUID
     version: int
     recruitment_status: RecruitmentStatus
+    recruitment_starts_at: datetime | None
+    recruitment_ends_at: datetime | None
+
+    def phase(self, at: datetime) -> RecruitmentPhase:
+        """Where recruitment stands at that moment (NRC-2's reading of status and dates)."""
+        return recruitment_phase(
+            self.recruitment_status, self.recruitment_starts_at, self.recruitment_ends_at, at
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -439,6 +464,8 @@ class StateLoader:
                     StudySnapshot.id,
                     StudySnapshot.version,
                     StudySnapshot.recruitment_status,
+                    StudySnapshot.recruitment_starts_at,
+                    StudySnapshot.recruitment_ends_at,
                 )
                 .where(
                     StudySnapshot.tenant_id == self._tenant_id,
@@ -448,8 +475,14 @@ class StateLoader:
                 .order_by(StudySnapshot.study_id, StudySnapshot.version.desc())
             )
             found = {
-                study_id: LatestSnapshot(snapshot_id, version, status)
-                for study_id, snapshot_id, version, status in result
+                row.study_id: LatestSnapshot(
+                    snapshot_id=row.id,
+                    version=row.version,
+                    recruitment_status=row.recruitment_status,
+                    recruitment_starts_at=row.recruitment_starts_at,
+                    recruitment_ends_at=row.recruitment_ends_at,
+                )
+                for row in result
             }
             for study_id in missing:
                 self._snapshots[study_id] = found.get(study_id)
@@ -582,7 +615,7 @@ def evaluate(state: VersionState, now: datetime) -> Evaluation:
     blockers: list[ApprovalBlocker] = []
     if manifest.creative.version != state.current_version:
         blockers.append(_blocker(BlockerCode.NOT_CURRENT_VERSION))
-    blockers.extend(_study_blockers(manifest.study, state.latest_snapshot))
+    blockers.extend(_study_blockers(manifest.study, state.latest_snapshot, now))
     if manifest.policy is None:
         blockers.append(_blocker(BlockerCode.NO_ACTIVE_POLICY))
     kinds = required_kinds(
@@ -673,7 +706,7 @@ def stale_findings(
                 },
             )
         )
-    findings.extend(_study_findings(approved.study, current.latest_snapshot))
+    findings.extend(_study_findings(approved.study, current.latest_snapshot, now))
     expired_media = [
         str(entry.upload_id)
         for entry in approved.media_authorizations
@@ -694,31 +727,49 @@ def _blocker(
     kind: ValidationInputKind | None = None,
     run_id: UUID | None = None,
     rule_id: str | None = None,
+    message: str | None = None,
 ) -> ApprovalBlocker:
     return ApprovalBlocker(
         code=code,
-        message=BLOCKER_MESSAGES[code],
+        message=BLOCKER_MESSAGES[code] if message is None else message,
         input_kind=kind,
         validation_run_id=run_id,
         rule_id=rule_id,
     )
 
 
-def _study_blockers(pinned: ManifestStudy, latest: LatestSnapshot | None) -> list[ApprovalBlocker]:
+def _not_open(latest: LatestSnapshot | None, now: datetime) -> RecruitmentPhase | None:
+    # Why the study is not open to recruitment at now (CLOSED without a snapshot), or None.
+    if latest is None:
+        return RecruitmentPhase.CLOSED
+    phase = latest.phase(now)
+    return None if phase is RecruitmentPhase.ACTIVE else phase
+
+
+def _study_blockers(
+    pinned: ManifestStudy, latest: LatestSnapshot | None, now: datetime
+) -> list[ApprovalBlocker]:
     blockers = []
-    if latest is None or latest.recruitment_status is not RecruitmentStatus.RECRUITING:
-        blockers.append(_blocker(BlockerCode.STUDY_CLOSED))
+    not_open = _not_open(latest, now)
+    if not_open is not None:
+        blockers.append(_blocker(BlockerCode.STUDY_CLOSED, message=_NOT_OPEN_MESSAGES[not_open]))
     if latest is not None and latest.snapshot_id != pinned.snapshot_id:
         blockers.append(_blocker(BlockerCode.STUDY_CHANGED))
     return blockers
 
 
-def _study_findings(pinned: ManifestStudy, latest: LatestSnapshot | None) -> list[StaleFinding]:
+def _study_findings(
+    pinned: ManifestStudy, latest: LatestSnapshot | None, now: datetime
+) -> list[StaleFinding]:
     findings = []
     latest_version = None if latest is None else latest.version
-    if latest is None or latest.recruitment_status is not RecruitmentStatus.RECRUITING:
+    not_open = _not_open(latest, now)
+    if not_open is not None:
         findings.append(
-            StaleFinding(StaleReason.STUDY_CLOSED, {"snapshot_version": latest_version})
+            StaleFinding(
+                StaleReason.STUDY_CLOSED,
+                {"snapshot_version": latest_version, "recruitment": not_open.value},
+            )
         )
     if latest is not None and latest.snapshot_id != pinned.snapshot_id:
         findings.append(
