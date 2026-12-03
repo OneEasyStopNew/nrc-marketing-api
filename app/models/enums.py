@@ -8,6 +8,8 @@ from typing import Final
 
 from sqlalchemy import Enum
 
+from app.core.media_types import VIDEO_EXTENSIONS
+
 
 class RecruitmentStatus(StrEnum):
     RECRUITING = "recruiting"
@@ -377,6 +379,25 @@ class UploadReasonCode(StrEnum):
     STORAGE_UNAVAILABLE = "STORAGE_UNAVAILABLE"
     # Set by the cleanup job on an upload whose file never arrived.
     UPLOAD_EXPIRED = "UPLOAD_EXPIRED"
+    # Video checks (app.services.video_probe).
+    VIDEO_TOO_LONG = "VIDEO_TOO_LONG"
+    VIDEO_UNSUPPORTED_CODEC = "VIDEO_UNSUPPORTED_CODEC"
+    VIDEO_UNSUPPORTED_CONTAINER = "VIDEO_UNSUPPORTED_CONTAINER"
+    VIDEO_TOO_MANY_FRAMES = "VIDEO_TOO_MANY_FRAMES"
+    VIDEO_CORRUPT = "VIDEO_CORRUPT"
+    # The probe tool failed or timed out; retried like a scanner outage.
+    VIDEO_INSPECTOR_UNAVAILABLE = "VIDEO_INSPECTOR_UNAVAILABLE"
+
+
+class MediaKind(StrEnum):
+    # What a stored file is; derived from its MIME type, never stored on its own.
+    IMAGE = "image"
+    VIDEO = "video"
+
+
+def media_kind(mime_type: str) -> MediaKind:
+    # Unknown types count as images: every stored type before video was one.
+    return MediaKind.VIDEO if mime_type in VIDEO_EXTENSIONS else MediaKind.IMAGE
 
 
 class CleanupReason(StrEnum):
