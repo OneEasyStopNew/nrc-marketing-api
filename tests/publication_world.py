@@ -11,7 +11,8 @@ import base64
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any
+from decimal import Decimal
+from typing import Any, Final
 from uuid import UUID, uuid4
 
 import httpx
@@ -48,6 +49,7 @@ from app.services.providers.meta_publisher import (
 )
 from app.services.providers.meta_publisher_simulator import SimulatedMetaPublisher
 from app.services.publications import PUBLICATION_EVENT
+from app.services.video_probe import INSPECTOR_NAME
 from app.workers.connector import run_once
 from app.workers.publications import PublicationDispatchHandler, Publishing
 from tests.conftest import (
@@ -59,6 +61,18 @@ from tests.conftest import (
     store_validations,
 )
 from tests.social_world import API, Api, SocialWorld, seed_social_world
+
+# What the media worker's probe records for a 15-second H.264 clip with sound (NRC-3 videos).
+_VIDEO_FACTS: Final[dict[str, object]] = {
+    "duration_ms": 15_000,
+    "frame_rate": Decimal("30.000"),
+    "container": "mp4",
+    "video_codec": "h264",
+    "audio_codec": "aac",
+    "has_audio": True,
+    "inspector": INSPECTOR_NAME,
+    "inspector_version": "7.1",
+}
 
 PUBLICATIONS = f"{API}/publications"
 KEY = "k1:" + base64.b64encode(b"1" * 32).decode()
@@ -439,6 +453,9 @@ class Scene:
     ) -> UUID:
         """A READY upload and its asset in study A, with the given media authorization."""
         upload_id = uuid4()
+        # A video row carries what the media worker's probe found (NRC-3, ck_assets_video_fields_
+        # match_type); an image row has none of it.
+        video = _VIDEO_FACTS if mime_type.startswith("video/") else {}
         key = f"uploads/2026/12/{upload_id}.{'mp4' if mime_type == 'video/mp4' else 'png'}"
         async with owner_session(self.connection, self.tenant) as db:
             db.add(
@@ -464,6 +481,7 @@ class Scene:
                     permitted_channels=["facebook"] if channels is None else channels,
                     authorization_expires_at=expires_at,
                     created_by="creator-a",
+                    **video,
                 )
             )
             await db.flush()
@@ -484,6 +502,7 @@ class Scene:
                     size_bytes=size_bytes,
                     checksum_sha256="a" * 64,
                     created_by="creator-a",
+                    **video,
                 )
             )
         return upload_id
