@@ -24,6 +24,15 @@ class RecruitmentPhase(StrEnum):
     CLOSED = "closed"  # the source closed recruitment explicitly
 
 
+class TitleSource(StrEnum):
+    """Where a study snapshot's title comes from."""
+
+    SOURCE = "source"  # approved with the snapshot: imported from its source
+    # Filled in by migration 5711036cd794 for snapshots stored before titles were kept per
+    # snapshot: copied from the study's title at that time, not from the snapshot's source.
+    INFERRED = "inferred"
+
+
 class Language(StrEnum):
     # Spanish is planned; unsupported languages are rejected until they are evaluated.
     EN = "en"

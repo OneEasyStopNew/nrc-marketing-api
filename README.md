@@ -98,6 +98,9 @@ uv run python -m scripts.import_study_snapshot --tenant-id <tenant-uuid> --file 
   `required_disclosure_records` next to the plain text lists.
 - Each snapshot keeps the `title` it was approved with. A new version with another title renames
   the study, but older versions in the history (and drafts pinned to them) keep their own title.
+  Imported snapshots show `study_title_source: "source"`. Snapshots stored before titles were
+  kept per snapshot got the study's title at migration time and show `"inferred"`: that title
+  may not be the one approved with that version, so the UI should label it.
 - `recruitment_starts_at` and `recruitment_ends_at` are the approved recruitment dates from the
   source, as timestamps with a time zone. Both are optional: a date left out stays unknown (null
   in the API), and no end means an open-ended study. An end that is not after the start is

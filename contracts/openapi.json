@@ -11399,6 +11399,10 @@
             "title": "Study Title",
             "description": "The title approved with this snapshot. A later rename does not change it."
           },
+          "study_title_source": {
+            "$ref": "#/components/schemas/TitleSource",
+            "description": "source: the title came with this snapshot from its source. inferred: the snapshot was stored before titles were kept per snapshot, so study_title is the study's title when that change was made, not necessarily the one approved with this version. Show inferred titles as such."
+          },
           "study_external_ref": {
             "anyOf": [
               {
@@ -11478,6 +11482,7 @@
         "required": [
           "study_id",
           "study_title",
+          "study_title_source",
           "study_external_ref",
           "snapshot_id",
           "version",
@@ -11629,6 +11634,15 @@
         ],
         "title": "TextSpan",
         "description": "Zero-based Unicode code-point offsets into the validated text; end is exclusive."
+      },
+      "TitleSource": {
+        "type": "string",
+        "enum": [
+          "source",
+          "inferred"
+        ],
+        "title": "TitleSource",
+        "description": "Where a study snapshot's title comes from."
       },
       "TransitionCommandRequest": {
         "properties": {
