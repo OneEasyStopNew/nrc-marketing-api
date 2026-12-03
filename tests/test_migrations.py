@@ -17,6 +17,8 @@ from tests.conftest import ROOT, IntegrationEnv
 WORKER_ROLE = "marketing_worker"
 # NRC-7's revisions, newest first, and the revision under the oldest of them (policy ingestion's
 # last one). Each downgrade of one step must land on the next entry.
+# NRC-8 follows NRC-7's head and changes no grants: the rollback test steps over it first.
+IMAGE_VALIDATION_REVISION = "c5a8e3f7b1d2"
 NRC_7_CHAIN = ("9b2e6d4f1a57", "7d3f1b9c2e40", "c4e81d27a9b3", "c4e7a2b9d150")
 # What policy ingestion (8e41b6d0a7c3, NRC-4) gives the worker, which no NRC-7 revision may take
 # away: table privileges, and the column-level UPDATE that moves its queues.
@@ -161,6 +163,8 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
     at_head = await _worker_grants(owner_url)
     policy_columns = await _policy_column_grants(owner_url)
     assert policy_columns
+    assert await _version(owner_url) == IMAGE_VALIDATION_REVISION
+    await asyncio.to_thread(command.downgrade, config, "-1")
     assert await _version(owner_url) == NRC_7_CHAIN[0]
     removed: set[tuple[str, str]] = set()
     try:
@@ -183,7 +187,7 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
         await asyncio.to_thread(command.upgrade, config, "head")
 
     # Rolling forward again restores the same grants: the round trip is idempotent.
-    assert await _version(owner_url) == NRC_7_CHAIN[0]
+    assert await _version(owner_url) == IMAGE_VALIDATION_REVISION
     assert await _worker_grants(owner_url) == at_head
     await _assert_policy_grants_held(worker_url)
 

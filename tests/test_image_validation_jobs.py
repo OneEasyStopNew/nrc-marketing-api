@@ -23,7 +23,7 @@ from app.core.config import get_settings
 from app.models import Job, ValidationRun
 from app.models.enums import Channel, ExecutionState, Gate, Outcome
 from app.schemas.validations import GateResult
-from app.services import image_validation_jobs, media, rules, validations
+from app.services import image_validation_jobs, judging, media, rules, validations
 from app.services.image_validation_jobs import _with_media_hold
 from app.services.providers.base import (
     ProviderConfigError,
@@ -333,7 +333,10 @@ async def test_a_clean_image_passes_and_the_run_records_its_pins(
     # The engine that read the image, and both judges: the text judge over the OCR text and the
     # vision judge over the picture.
     assert run.ocr_engine_version == "test-ocr"
-    assert (run.judge_model_id, run.judge_prompt_version) == ("text-model", "judge-prompt-v1")
+    assert (run.judge_model_id, run.judge_prompt_version) == (
+        "text-model",
+        judging.PROMPT_TEMPLATE_VERSION,
+    )
     assert run.judge_attempts == 1
     assert (run.vision_model_id, run.vision_prompt_version) == (
         "image-model",
