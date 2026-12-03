@@ -149,6 +149,21 @@ def test_tiktok_is_configured_only_with_every_setting() -> None:
     assert tiktok_config(_settings(**{**complete, "tiktok_client_secret": ""})) is None
 
 
+def test_upload_cleanup_defaults_follow_the_agreed_retention() -> None:
+    # Development and staging defaults agreed with the product owner on 25 Nov 2026; not an
+    # approved production records policy.
+    settings = _settings()
+
+    assert settings.upload_cleanup_mode == "dry_run"
+    assert settings.upload_pending_retention_seconds == 86_400
+    assert settings.upload_malware_retention_seconds == 0
+    assert settings.upload_rejected_retention_seconds == 604_800
+    assert settings.stray_object_min_age_seconds == 604_800
+    assert settings.upload_cleanup_batch_size == 100
+    assert settings.upload_cleanup_max_pages == 10
+    assert settings.upload_cleanup_max_attempts == 5
+
+
 def test_policy_source_defaults() -> None:
     settings = _settings()
 
@@ -190,6 +205,33 @@ def test_policy_extraction_defaults() -> None:
 @pytest.mark.parametrize(
     ("field", "bad_value"),
     [
+        ("upload_pending_retention_seconds", 3_599),
+        ("upload_pending_retention_seconds", 2_592_001),
+        ("upload_malware_retention_seconds", -1),
+        ("upload_malware_retention_seconds", 604_801),
+        ("upload_rejected_retention_seconds", 3_599),
+        ("upload_rejected_retention_seconds", 7_776_001),
+        # A stray younger than a day may still get its row: an upload URL lives 15 minutes at
+        # most, and a generation job finishes long before.
+        ("stray_object_min_age_seconds", 86_399),
+        ("stray_object_min_age_seconds", 7_776_001),
+        # DeleteObjects takes at most 1,000 keys per call.
+        ("upload_cleanup_batch_size", 0),
+        ("upload_cleanup_batch_size", 1_001),
+        ("upload_cleanup_max_pages", 0),
+        ("upload_cleanup_max_pages", 101),
+        ("upload_cleanup_max_attempts", 0),
+        ("upload_cleanup_max_attempts", 21),
+    ],
+)
+def test_upload_cleanup_settings_are_bounded(field: str, bad_value: int) -> None:
+    with pytest.raises(ValidationError, match=field):
+        _settings(**{field: bad_value})
+
+
+@pytest.mark.parametrize(
+    ("field", "bad_value"),
+    [
         ("policy_source_max_pages", 0),
         ("policy_source_max_pages", 5001),
         ("policy_extraction_max_clauses", 0),
@@ -207,6 +249,30 @@ def test_policy_extraction_defaults() -> None:
 def test_policy_extraction_settings_are_bounded(field: str, bad_value: float) -> None:
     with pytest.raises(ValidationError, match=field):
         _settings(**{field: bad_value})
+
+
+@pytest.mark.parametrize(
+    ("field", "edge"),
+    [
+        ("upload_pending_retention_seconds", 3_600),
+        ("upload_malware_retention_seconds", 0),
+        ("stray_object_min_age_seconds", 86_400),
+        ("upload_cleanup_batch_size", 1_000),
+    ],
+)
+def test_upload_cleanup_settings_accept_their_limits(field: str, edge: int) -> None:
+    assert getattr(_settings(**{field: edge}), field) == edge
+
+
+@pytest.mark.parametrize("app_env", ["local", "demo", "staging"])
+def test_upload_cleanup_may_delete_outside_production(app_env: str) -> None:
+    assert _settings(app_env=app_env, upload_cleanup_mode="delete").upload_cleanup_mode == "delete"
+
+
+def test_upload_cleanup_delete_mode_is_refused_in_production() -> None:
+    # Production stays in dry-run until NRC confirms the retention policy.
+    with pytest.raises(ValidationError, match="UPLOAD_CLEANUP_MODE=delete"):
+        _settings(app_env="production", upload_cleanup_mode="delete")
 
 
 def test_policy_context_timeout_must_be_below_the_db_timeout() -> None:
