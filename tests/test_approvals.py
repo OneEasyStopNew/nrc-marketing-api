@@ -26,19 +26,30 @@ from app.models import (
     MembershipStudy,
     PolicyBundle,
     StudySnapshot,
+    ValidationRun,
 )
 from app.models.channel_accounts import AccountChannel, AccountState
-from app.models.enums import BundleLifecycleState, Channel, Language, Outcome, RecruitmentStatus
+from app.models.enums import (
+    BundleLifecycleState,
+    Channel,
+    ExecutionState,
+    Language,
+    Outcome,
+    RecruitmentStatus,
+    ValidationInputKind,
+)
 from app.models.social_access import SocialSet, SocialSetAccount
 from app.schemas.validations import RuleResultValue
 from app.services import approvals
 from app.services.approval_placement import DispatchPlacement
 from app.services.approvals import ApprovalRules
 from app.services.channel_accounts import CAPABILITY_VERSION
+from app.services.validations import input_hash
 from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.approval_flow import (
     ACCOUNT_ID,
     API,
+    CLEAN_PROMPT,
     OTHER_ACCOUNT_ID,
     PLACEMENT,
     REASON,
@@ -54,13 +65,16 @@ from tests.approval_flow import (
     validate,
 )
 from tests.conftest import (
+    APP_ROLE,
     AuthHeaders,
     World,
     add_policy_bundle,
     app_session,
+    as_role,
     as_tenant_owner,
     bind_test_tenant,
     owner_session,
+    worker_sessions,
 )
 from tests.social_world import FAKE_TOKEN
 
@@ -137,9 +151,13 @@ async def _prepare(
     # A creative whose brief, caption and image are validated (unless told otherwise).
     extra = {} if prompt is None else {"prompt": prompt}
     creative = await create_creative(client, auth, world.a, sub=sub, **extra)
-    await validate(client, auth, world.a.tenant_id, creative["id"], 1, "brief", sub=sub)
+    worker = worker_sessions(connection)
+    await validate(client, auth, world.a.tenant_id, creative["id"], 1, "brief", worker, sub=sub)
     if caption_run:
-        await validate(client, auth, world.a.tenant_id, creative["id"], 1, "text", sub=sub)
+        await validate(client, auth, world.a.tenant_id, creative["id"], 1, "text", worker, sub=sub)
+    # The worker's session left its role on the shared connection: back to the API's, as world
+    # leaves it, for the test's own statements.
+    await as_role(connection, APP_ROLE)
     if image:
         async with _app_db(connection, world.a.tenant_id) as db:
             _, checksum = await add_image(db, world.a, creative["id"], 1, generated_by=sub)
@@ -639,6 +657,49 @@ async def test_a_validation_against_an_older_policy_is_stale(
     view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
 
     assert _codes(view) == ["VALIDATION_STALE", "VALIDATION_STALE", "IMAGE_NOT_VALIDATED"]
+
+
+async def test_a_run_of_an_older_policy_stored_later_does_not_hide_the_current_one(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    # Validation is a worker job (NRC-7): a run queued under an older policy can be stored after
+    # the current one. The gate reads the current run, not merely the newest.
+    creative = await _prepare(client, auth, connection, world)
+    current = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    async with as_tenant_owner(connection, world.a.tenant_id):
+        older_bundle = await add_policy_bundle(
+            connection, world.a.tenant_id, 2, state=BundleLifecycleState.RETIRED
+        )
+    stored_at = datetime.now(UTC) + timedelta(minutes=1)
+    late_run_id = uuid4()
+    async with _app_db(connection, world.a.tenant_id) as db:
+        db.add(
+            ValidationRun(
+                id=late_run_id,
+                tenant_id=world.a.tenant_id,
+                creative_id=UUID(creative["id"]),
+                creative_version=1,
+                input_kind=ValidationInputKind.BRIEF,
+                state=ExecutionState.SUCCEEDED,
+                outcome=Outcome.PASS,
+                input_hash=input_hash(ValidationInputKind.BRIEF, CLEAN_PROMPT),
+                policy_bundle_id=older_bundle,
+                policy_bundle_version=2,
+                study_snapshot_version=1,
+                result={"gates": [], "rule_results": [], "findings": [], "coverage_gaps": []},
+                created_by="creator-a",
+                evaluated_at=stored_at,
+                created_at=stored_at,
+            )
+        )
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+
+    assert view["blockers"] == []
+    assert view["manifest"]["validation_runs"] == current["manifest"]["validation_runs"]
+    assert late_run_id not in {
+        UUID(run["validation_run_id"]) for run in view["manifest"]["validation_runs"]
+    }
 
 
 async def test_a_closed_study_blocks_approval(

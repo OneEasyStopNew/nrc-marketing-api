@@ -140,6 +140,9 @@ class BlockerCode(StrEnum):
     RULE_UNABLE_TO_ASSESS = "RULE_UNABLE_TO_ASSESS"
     # The run needs review but names nothing a reviewer may resolve.
     VALIDATION_UNRESOLVED = "VALIDATION_UNRESOLVED"
+    # The run has a coverage gap no rule result covers (no policy context, no rules selected, a
+    # simulated model check). Not adjudicable: the evidence is missing.
+    VALIDATION_INCOMPLETE = "VALIDATION_INCOMPLETE"
     IMAGE_MISSING = "IMAGE_MISSING"
     # No stored image validation for this exact image under the active policy.
     IMAGE_NOT_VALIDATED = "IMAGE_NOT_VALIDATED"

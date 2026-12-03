@@ -527,8 +527,7 @@ async def add_policy_upload(
     return upload_id
 
 
-@pytest.fixture
-def sessions(connection: AsyncConnection) -> Sessions:
+def worker_sessions(connection: AsyncConnection) -> Sessions:
     # The worker's sessions: marketing_worker on the test's connection.
     return async_sessionmaker(
         bind=connection,
@@ -537,6 +536,11 @@ def sessions(connection: AsyncConnection) -> Sessions:
         sync_session_class=RoleSession,
         info={"role": WORKER_ROLE},
     )
+
+
+@pytest.fixture
+def sessions(connection: AsyncConnection) -> Sessions:
+    return worker_sessions(connection)
 
 
 @pytest.fixture

@@ -77,7 +77,9 @@ async def _approved_image(scene: Scene, account: UUID) -> dict[str, Any]:
     tenant = scene.world.a
     creative = await create_creative(scene.client, scene.auth, tenant)
     for kind in ("brief", "text"):
-        await validate(scene.client, scene.auth, tenant.tenant_id, creative["id"], 1, kind)
+        await validate(
+            scene.client, scene.auth, tenant.tenant_id, creative["id"], 1, kind, scene.sessions
+        )
     async with owner_session(scene.connection, tenant.tenant_id) as db:
         asset_id, checksum = await add_image(db, tenant, creative["id"], 1)
         db.add(image_run(tenant, creative["id"], 1, checksum))

@@ -206,13 +206,14 @@ async def _scheduled_image_post(
     auth: AuthHeaders,
     tenant: SeededTenant,
     owner_engine: AsyncEngine,
+    worker: async_sessionmaker[AsyncSession],
     page: UUID,
 ) -> tuple[UUID, UUID, datetime]:
     """Validated, approved for page and scheduled to publish now. The approval is made to expire
     in five minutes. Returns the publication, the creative and the approval's expiry."""
     creative = await create_creative(http, auth, tenant)
     for kind in ("brief", "text"):
-        await validate(http, auth, tenant.tenant_id, creative["id"], 1, kind)
+        await validate(http, auth, tenant.tenant_id, creative["id"], 1, kind, worker)
     async with AsyncSession(owner_engine, sync_session_class=TenantSession) as db:
         await bind_tenant(db, tenant.tenant_id)
         asset_id, checksum = await add_image(db, tenant, creative["id"], 1)
@@ -258,7 +259,7 @@ async def test_an_approval_expiring_while_dispatch_waits_for_the_creative_lock_b
 ) -> None:
     tenant = committed_tenant
     publication_id, creative_id, expires_at = await _scheduled_image_post(
-        http, AuthHeaders(signing_key), tenant, owner_engine, page
+        http, AuthHeaders(signing_key), tenant, owner_engine, worker_sessions, page
     )
     meta = FakeMeta()
     # The dispatcher's clock: before expiry when the dispatch starts.

@@ -20,7 +20,7 @@ from app.models.enums import Channel, ExecutionState, Outcome, ValidationInputKi
 from app.schemas.validations import RuleResultValue
 from app.services.approval_placement import DispatchPlacement
 from app.services.channel_accounts import CAPABILITY_VERSION
-from tests.conftest import AuthHeaders, SeededTenant
+from tests.conftest import AuthHeaders, SeededTenant, Sessions, store_validations
 from tests.social_world import FAKE_TOKEN
 
 API = "/v1/marketing"
@@ -95,15 +95,19 @@ async def validate(
     creative_id: str,
     version: int,
     kind: str,
+    worker: Sessions,
     *,
     sub: str = "creator-a",
 ) -> str:
+    # A brief or caption is a validation job (NRC-7): one worker pass stores its run, unless an
+    # equal finished run was reused and the run is already stored.
     response = await http.post(
         f"{API}/validations",
         headers=auth(sub, tenant_id, **{"Idempotency-Key": uuid4().hex}),
         json={"creative_id": creative_id, "creative_version": version, "input_kind": kind},
     )
     assert response.status_code == 202, response.text
+    await store_validations(worker)
     run_id: str = response.json()["validation_run_id"]
     return run_id
 
