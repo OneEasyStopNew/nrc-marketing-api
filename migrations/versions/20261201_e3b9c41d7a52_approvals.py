@@ -13,7 +13,7 @@ Both tables are insert-only for the API role (SELECT, INSERT) and forced under r
 security like every tenant table. The worker gets nothing: approvals are decided in the API.
 
 Revision ID: e3b9c41d7a52
-Revises: 4b7d2e9f1a63
+Revises: c4e7a2b9d150
 Create Date: 2026-12-01 10:00:00.000000
 """
 
@@ -24,7 +24,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "e3b9c41d7a52"
-down_revision: str | None = "4b7d2e9f1a63"
+down_revision: str | None = "c4e7a2b9d150"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
