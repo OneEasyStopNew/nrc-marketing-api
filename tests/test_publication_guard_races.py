@@ -87,11 +87,6 @@ class ClockedGuard:
         )
 
 
-# Image runs are inserted as NRC-8 (#36) stores them; this build reads their pins only
-# through the simulation (tests/simulated_image_pins.py).
-pytestmark = pytest.mark.usefixtures("simulated_image_pins")
-
-
 @pytest.fixture
 async def owner_engine(test_env: IntegrationEnv) -> AsyncIterator[AsyncEngine]:
     engine = create_async_engine(

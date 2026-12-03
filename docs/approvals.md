@@ -148,13 +148,11 @@ transaction advisory lock (`app.services.study_locks`). Anything that inserts a 
 
 ## Waiting on other tickets
 
-- NRC-8 (#36): image runs are stored with the checked asset id and S3 version id
-  (`validation_runs.asset_id`, `asset_s3_version_id`). This build has no such columns, so
-  `app.services.image_run_pins` names no image for any run and every image creative shows
-  `IMAGE_NOT_VALIDATED` and cannot be approved, in every publishing mode (simulator too). There
-  is no switch to skip this. Merging #36 points the seam at its columns. The tests insert image
-  runs as #36 stores them and read their pins through a simulation
-  (`tests/simulated_image_pins.py`).
+- NRC-8 (#36, merged on this demo branch only): image runs are stored by #36's worker with the
+  checked asset id and S3 version id (`validation_runs.asset_id`, `asset_s3_version_id`), and
+  `app.services.image_run_pins` reads them. A run stored with the simulated OCR or judge carries a
+  coverage gap, so it blocks as `VALIDATION_INCOMPLETE`: the stored-validation requirement holds
+  in simulator mode too. `tests/test_approval_image_runs.py` proves it with runs made by #36.
 - #30 (Firoz): outbox events need a nullable `job_id`; approval and invalidation events come
   after it. Until then invalidation is synchronous on edit plus the reconcile script.
 - NRC-13 / NRC-31 (done in NRC-49): `get_manifest` and `decide` accept only a channel account

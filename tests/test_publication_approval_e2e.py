@@ -39,11 +39,6 @@ from tests.social_world import Api
 IMAGE_BUCKET = "synthetic-test"
 
 
-# Image runs are inserted as NRC-8 (#36) stores them; this build reads their pins only
-# through the simulation (tests/simulated_image_pins.py).
-pytestmark = pytest.mark.usefixtures("simulated_image_pins")
-
-
 @pytest.fixture
 def app_overrides() -> dict[Callable[..., object], Callable[..., object]]:
     # The API's guard comes from the production builder: NRC-12's assert_dispatch_allowed.

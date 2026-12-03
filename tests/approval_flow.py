@@ -1,9 +1,9 @@
 """Shared steps of the approval tests (NRC-12): a validated creative, its image, its manifest.
 
-Image validation (NRC-8, #36) is not in this build, so image runs are inserted here as #36
-stores them: a succeeded IMAGE run of the version, against the active policy, whose input_hash is
-the asset's checksum and which names the asset and stored version it checked (kept in the run's
-result, tests/simulated_image_pins.py, read back when the simulated_image_pins fixture is on).
+Most tests insert image runs directly, as NRC-8 (#36) stores them: a succeeded IMAGE run of the
+version, against the active policy, whose input_hash is the asset's checksum and which names the
+asset and stored version it checked (validation_runs.asset_id, asset_checksum_sha256,
+asset_s3_version_id). tests/test_approval_image_runs.py makes them through #36's worker instead.
 """
 
 import hashlib
@@ -24,7 +24,6 @@ from app.services.approval_placement import DispatchPlacement
 from app.services.channel_accounts import CAPABILITY_VERSION
 from app.services.image_run_pins import ImageRunPin
 from tests.conftest import AuthHeaders, SeededTenant, Sessions, store_validations
-from tests.simulated_image_pins import PIN_KEY, pin_result
 from tests.social_world import FAKE_TOKEN
 
 API = "/v1/marketing"
@@ -168,6 +167,9 @@ def image_run(
         state=ExecutionState.SUCCEEDED,
         outcome=_outcome(values) if outcome is None else outcome,
         input_hash=checksum,
+        asset_id=pin.asset_id,
+        asset_checksum_sha256=checksum,
+        asset_s3_version_id=pin.s3_version_id,
         policy_bundle_id=tenant.policy_bundle_id,
         policy_bundle_version=policy_version,
         study_snapshot_version=1,
@@ -185,7 +187,6 @@ def image_run(
             ],
             "findings": [],
             "coverage_gaps": [],
-            PIN_KEY: pin_result(pin),
         },
         created_by="image-validator",
         evaluated_at=datetime.now(UTC),

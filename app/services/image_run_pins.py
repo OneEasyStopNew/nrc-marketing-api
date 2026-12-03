@@ -6,16 +6,15 @@ identical bytes, or another stored version of the same asset, is not the image t
 An image with no stored version is never cleared.
 
 NRC-8 (#36) records the checked asset and its stored version on validation_runs (asset_id,
-asset_s3_version_id). This build does not have those columns, so no run is pinned to any image
-and every image shows IMAGE_NOT_VALIDATED (fail closed, in every publishing mode). When #36 is
-merged, IMAGE_RUN_PINS reads its columns instead.
+asset_s3_version_id), and IMAGE_RUN_PINS reads them. A run without them (a text run, or a run
+stored before #36) names no image.
 """
 
 from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, false
+from sqlalchemy import ColumnElement, and_, false
 
 from app.models import ValidationRun
 
@@ -41,7 +40,7 @@ class ImageRunPins(Protocol):
 
 
 class _Unpinned:
-    # validation_runs has no asset columns in this build: no run names an image.
+    # A build without NRC-8's columns: no run names an image.
     def pinned_to(self, pin: ImageRunPin) -> ColumnElement[bool]:
         return false()
 
@@ -49,6 +48,20 @@ class _Unpinned:
         return None
 
 
+class _ColumnPins:
+    # NRC-8's columns: validation_runs.asset_id and asset_s3_version_id.
+    def pinned_to(self, pin: ImageRunPin) -> ColumnElement[bool]:
+        return and_(
+            ValidationRun.asset_id == pin.asset_id,
+            ValidationRun.asset_s3_version_id == pin.s3_version_id,
+        )
+
+    def pin_of(self, run: ValidationRun) -> ImageRunPin | None:
+        if run.asset_id is None or run.asset_s3_version_id is None:
+            return None
+        return ImageRunPin(asset_id=run.asset_id, s3_version_id=run.asset_s3_version_id)
+
+
 UNPINNED: ImageRunPins = _Unpinned()
 # What the gate reads (app.services.approval_gate looks it up at call time).
-IMAGE_RUN_PINS: ImageRunPins = UNPINNED
+IMAGE_RUN_PINS: ImageRunPins = _ColumnPins()
