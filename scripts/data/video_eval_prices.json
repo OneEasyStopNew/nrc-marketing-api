@@ -10,6 +10,7 @@
     "nova-pro": {"model_id": "amazon.nova-pro-v1:0", "input": "0.80", "output": "3.20", "video_usd_per_second": "0"},
     "nova-2-lite": {"model_id": "us.amazon.nova-2-lite-v1:0", "input": "0.33", "output": "2.75", "video_usd_per_second": "0"},
     "pegasus-1-5": {"model_id": "us.twelvelabs.pegasus-1-5-v1:0", "input": "0", "output": "7.50", "video_usd_per_second": "0.00049"},
+    "haiku-4-5": {"model_id": "us.anthropic.claude-haiku-4-5-20251001-v1:0", "input": "1.10", "output": "5.50", "video_usd_per_second": "0"},
     "voxtral-small": {"model_id": "mistral.voxtral-small-24b-2507", "input": "0.10", "output": "0.30", "video_usd_per_second": "0"},
     "voxtral-mini": {"model_id": "mistral.voxtral-mini-3b-2507", "input": "0.04", "output": "0.04", "video_usd_per_second": "0"}
   }

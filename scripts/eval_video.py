@@ -32,7 +32,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -71,6 +71,16 @@ OPTION_NAMES: Final = (
     "C1b-pegasus-transcript",
     "C2-nova-pro",
     "C3-nova-lite",
+    "C4-haiku-frames",
+)
+# The first full pass. The later arms (C1b, C4) are asked for by name: a default run must not pay
+# for them (C4 alone is estimated above the $5 cap's remaining room).
+DEFAULT_OPTIONS: Final = (
+    "A-baseline",
+    "B-rekognition",
+    "C1-pegasus",
+    "C2-nova-pro",
+    "C3-nova-lite",
 )
 TRANSCRIPT_NAMES: Final = ("transcribe", "voxtral-small", "voxtral-mini")
 # --transcript-engine value for a run of the pipelines without any transcript: every clip with
@@ -81,9 +91,19 @@ NO_TRANSCRIPT: Final = "none"
 ORACLE_TRANSCRIPT: Final = "oracle"
 # The options that read a transcript (Pegasus hears the audio itself).
 TRANSCRIPT_READERS: Final = frozenset(
-    {"A-baseline", "B-rekognition", "C1b-pegasus-transcript", "C2-nova-pro", "C3-nova-lite"}
+    {
+        "A-baseline",
+        "B-rekognition",
+        "C1b-pegasus-transcript",
+        "C2-nova-pro",
+        "C3-nova-lite",
+        "C4-haiku-frames",
+    }
 )
 JUDGE_MODEL: Final = "mistral-large-3"
+# Vishnu's 3 Dec test: Claude Haiku 4.5 (5.5 is not enabled) as judge of the same sampled frames
+# and OCR timeline as option A, against Pegasus. Its model id is checked by the first live call.
+HAIKU_KEY: Final = "haiku-4-5"
 # Pegasus 1.2 is Legacy in Bedrock (2K context, Prabhu 2 Dec); 1.5 has 256K. Its request body is
 # the one confirmed working in a live call (3 Dec).
 PEGASUS_KEY: Final = "pegasus-1-5"
@@ -221,6 +241,8 @@ class Context:
     lock: threading.Lock = field(default_factory=threading.Lock)
     transcripts: dict[tuple[str, str], TranscriptRun] = field(default_factory=dict)
     denied: set[str] = field(default_factory=set)
+    # The price-file key of the model that judges the timeline and the frames (options A and C4).
+    judge_key: str = JUDGE_MODEL
 
     def paid[T](
         self,
@@ -556,7 +578,7 @@ def vision_calls(
                 clip,
                 option,
                 f"vision{number}",
-                JUDGE_MODEL,
+                ctx.judge_key,
                 judge.SYSTEM_PROMPT,
                 blocks,
                 IMAGE_TOKENS_WORST * len(batch) + _tokens_for(len(judge.SYSTEM_PROMPT) + len(user)),
@@ -588,7 +610,7 @@ def run_pipeline(
         clip,
         option,
         "text",
-        JUDGE_MODEL,
+        ctx.judge_key,
         judge.SYSTEM_PROMPT,
         text_blocks,
         _tokens_for(len(judge.SYSTEM_PROMPT) + len(text_blocks[0]["text"])),
@@ -630,6 +652,15 @@ def capability_refusal(ctx: Context, clip: ClipLabel, option: str) -> OptionRun 
 
 
 def run_a(ctx: Context, clip: ClipLabel) -> OptionRun:
+    return _run_frames(ctx, clip, "A-baseline")
+
+
+def run_haiku_frames(ctx: Context, clip: ClipLabel) -> OptionRun:
+    """Option A with Claude Haiku 4.5 as judge: the same frames, OCR, transcript and prompts."""
+    return _run_frames(replace(ctx, judge_key=HAIKU_KEY), clip, "C4-haiku-frames")
+
+
+def _run_frames(ctx: Context, clip: ClipLabel, option: str) -> OptionRun:
     index = ctx.prep.index(clip.id)
     ocr: list[tuple[int, list[str]]] = []
     cost, latency = Decimal(0), 0
@@ -647,16 +678,16 @@ def run_a(ctx: Context, clip: ClipLabel) -> OptionRun:
         try:
             lines, spent = ctx.paid(per_page, read_frame, page_cost)
         except BudgetStopError:
-            return OptionRun("A-baseline", clip.id, error="BUDGET", cost_usd=cost)
+            return OptionRun(option, clip.id, error="BUDGET", cost_usd=cost)
         except CallError as error:
             # The pages already paid for stay in this run's cost.
             return OptionRun(
-                "A-baseline", clip.id, error=fail_code(error), cost_usd=cost, latency_ms=latency
+                option, clip.id, error=fail_code(error), cost_usd=cost, latency_ms=latency
             )
         latency += round((time.monotonic() - started) * MS_PER_SECOND)
         cost += spent
         ocr.append((ms, lines))
-    return run_pipeline(ctx, clip, "A-baseline", index.selection_a_ms, ocr, [], cost, latency)
+    return run_pipeline(ctx, clip, option, index.selection_a_ms, ocr, [], cost, latency)
 
 
 def run_b(ctx: Context, clip: ClipLabel) -> OptionRun:
@@ -798,6 +829,7 @@ OptionRunner = Callable[[Context, ClipLabel], OptionRun]
 
 OPTION_RUNNERS: Final[dict[str, OptionRunner]] = {
     "A-baseline": run_a,
+    "C4-haiku-frames": run_haiku_frames,
     "B-rekognition": run_b,
     "C1-pegasus": run_pegasus,
     "C1b-pegasus-transcript": run_pegasus_hybrid,
@@ -953,7 +985,7 @@ def expected_usd(
     name: str, clips: Sequence[ClipLabel], prices: PriceFile, prep: Prep | None
 ) -> Decimal:
     """What one option should cost on expected token counts (the cap is enforced per call)."""
-    judge_price = prices.models[JUDGE_MODEL].price()
+    judge_price = prices.models[HAIKU_KEY if name == "C4-haiku-frames" else JUDGE_MODEL].price()
     total = Decimal(0)
     for clip in clips:
         frames = len(prep.index(clip.id).selection_a_ms) if prep else MAX_FRAMES_PER_CLIP
@@ -967,7 +999,7 @@ def expected_usd(
             )
         )
         rates = prices.rekognition_usd_per_minute
-        if name == "A-baseline":
+        if name in {"A-baseline", "C4-haiku-frames"}:
             total += prices.textract_usd_per_page * frames + two_judges
         elif name == "B-rekognition":
             total += minutes(clip) * (rates.segment + rates.text + rates.labels) + two_judges
@@ -1054,7 +1086,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
-    parser.add_argument("--options", default=",".join(OPTION_NAMES))
+    parser.add_argument("--options", default=",".join(DEFAULT_OPTIONS))
     parser.add_argument("--transcripts", default=",".join(TRANSCRIPT_NAMES))
     parser.add_argument(
         "--transcript-engine",

@@ -460,9 +460,9 @@ def test_pegasus_does_not_get_a_clip_the_backend_would_refuse(tmp_path: Path) ->
 # ---- the estimate and report -----------------------------------------------------------------
 
 
-def test_the_dry_run_estimate_for_every_option_fits_the_default_cap() -> None:
+def test_the_dry_run_estimate_for_the_default_options_fits_the_default_cap() -> None:
     clips = LABELS.clips
-    total = sum((ev.expected_usd(n, clips, PRICES, None) for n in ev.OPTION_NAMES), Decimal(0))
+    total = sum((ev.expected_usd(n, clips, PRICES, None) for n in ev.DEFAULT_OPTIONS), Decimal(0))
     total += sum(
         (ev.expected_transcript_usd(e, clips, PRICES) for e in ev.TRANSCRIPT_NAMES), Decimal(0)
     )
@@ -802,3 +802,16 @@ def test_pegasus_with_a_transcript_gets_the_speech_and_a_failed_one_cannot_pass(
     ctx.transcripts[("transcribe", clip.id)] = TranscriptRun("transcribe", clip.id, error="X")
     failed = ev.run_pegasus_hybrid(ctx, clip)
     assert {f.result for f in failed.rules.values()} == {UNABLE}
+
+
+def test_the_haiku_arm_runs_option_a_with_haiku_as_the_judge(tmp_path: Path) -> None:
+    clip = BY_ID["audio-only-claim"]
+    bedrock = FakeBedrock([answer({"REC-01": "PASS", "REC-02": "PASS"})])
+    ctx = context(tmp_path, clip, bedrock)
+    with_transcript(ctx, clip)
+    run = ev.run_haiku_frames(ctx, clip)
+    haiku = PRICES.models[ev.HAIKU_KEY]
+    assert run.option == "C4-haiku-frames"
+    assert {call["modelId"] for call in bedrock.calls} == {haiku.model_id}
+    # The shared context still judges option A with its own model.
+    assert ctx.judge_key == ev.JUDGE_MODEL
