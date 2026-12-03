@@ -222,6 +222,15 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # The operator script (NRC-6) appends the audit rows; nothing may change them. The API
         # role only reads them (tests/test_job_operations.py).
         "job_operator_actions": {"SELECT", "INSERT"},
+        # The dispatch gate (NRC-31) re-checks access right before sending and records the
+        # outcome; it writes history but cannot read it back.
+        "channel_accounts": {"SELECT"},
+        "memberships": {"SELECT"},
+        "membership_studies": {"SELECT"},
+        "social_set_accounts": {"SELECT"},
+        "access_group_members": {"SELECT"},
+        "access_group_grants": {"SELECT"},
+        "social_access_events": {"INSERT"},
         # The upload cleanup job (NRC-3) records each deleted object version; nothing reads or
         # changes those rows through this role.
         "storage_cleanup_audit": {"INSERT"},
@@ -243,6 +252,29 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         granted.setdefault(row.table_name, set()).add(row.privilege_type)
 
     assert granted == expected
+
+
+async def test_worker_may_update_only_the_linkedin_dispatch_check_columns(
+    connection: AsyncConnection,
+) -> None:
+    # NRC-36: publish_target() stores a refreshed token and the state LinkedIn reports.
+    rows = await connection.execute(
+        text(
+            "SELECT table_name, column_name FROM information_schema.column_privileges"
+            " WHERE grantee = 'marketing_worker' AND privilege_type = 'UPDATE'"
+            " AND table_name = 'channel_accounts'"
+        )
+    )
+
+    assert {row.column_name for row in rows} == {
+        "token_encrypted",
+        "token_expires_at",
+        "state",
+        "state_reason",
+        "missing_permissions",
+        "last_checked_at",
+        "updated_at",
+    }
 
 
 async def test_worker_updates_only_the_queue_columns_of_bundles_and_sources(

@@ -198,6 +198,48 @@ class Settings(RetrievalSettings):
     # The S3 standard caps presigned links at 15 minutes.
     asset_url_ttl_seconds: int = Field(default=900, ge=60, le=900)
 
+    # Meta (Facebook Pages and Instagram professional accounts, NRC-13). Connecting accounts
+    # answers 501 until the app id, secret, callback URL, web URL and token key are all set.
+    meta_app_id: str | None = Field(default=None, pattern=r"^[0-9]{5,32}$")
+    meta_app_secret: SecretStr | None = None
+    # Pinned Graph API version; bump it only after checking Meta's changelog.
+    meta_graph_version: str = Field(default="v26.0", pattern=r"^v[0-9]{2}\.[0-9]$")
+    meta_graph_base_url: HttpUrl = HttpUrl("https://graph.facebook.com")
+    meta_login_base_url: HttpUrl = HttpUrl("https://www.facebook.com")
+    # Where Meta sends the browser back: this API's /webhooks/meta/oauth/callback, as registered
+    # in the Meta app's "Valid OAuth Redirect URIs". https only outside local.
+    meta_oauth_redirect_uri: HttpUrl | None = None
+    # development: only people with a role on the Meta app can connect and publish (TEST_ONLY).
+    # in_review: permissions are submitted for App Review, publishing stays blocked.
+    # live: Advanced Access granted.
+    meta_app_mode: Literal["development", "in_review", "live"] = "development"
+    meta_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # The web app's address; after the callback the browser lands on its accounts page.
+    web_app_url: HttpUrl | None = None
+    # 32-byte AES key, base64, prefixed with a key id: "<key-id>:<base64>". Encrypts provider
+    # tokens at rest. Staging and production read it from Secrets Manager into the env.
+    token_encryption_key: SecretStr | None = None
+
+    # LinkedIn organization Pages and member profiles (NRC-36). Connecting answers 501 until the
+    # client id, secret, callback URL, web URL and token key are all set.
+    linkedin_client_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9]{6,64}$")
+    linkedin_client_secret: SecretStr | None = None
+    # Pinned Marketing API version (Linkedin-Version header, YYYYMM). LinkedIn supports each
+    # version for at least a year; bump it only after reading the Marketing changelog.
+    linkedin_api_version: str = Field(default="202611", pattern=r"^20[0-9]{2}(0[1-9]|1[0-2])$")
+    linkedin_api_base_url: HttpUrl = HttpUrl("https://api.linkedin.com")
+    linkedin_oauth_base_url: HttpUrl = HttpUrl("https://www.linkedin.com")
+    # This API's /webhooks/linkedin/oauth/callback, exactly as in the LinkedIn app's Auth tab.
+    linkedin_oauth_redirect_uri: HttpUrl | None = None
+    # development: Community Management Development tier, designated test Pages only.
+    # in_review: Standard tier requested, publishing blocked until LinkedIn approves it.
+    # standard: Standard tier granted.
+    linkedin_app_mode: Literal["development", "in_review", "standard"] = "development"
+    # Member (personal profile) posting is off until the approved product includes it and the
+    # product owner turns it on; only then are member permissions requested.
+    linkedin_member_posting: bool = False
+    linkedin_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+
     # Text judge for policy validation (NRC-7). "off" uses no model judge, "simulator" returns
     # labelled SIMULATED answers (local and demo only), "live" calls Amazon Bedrock and never
     # falls back to the simulator. The Bedrock region is AWS_REGION and the client retries are
@@ -409,11 +451,24 @@ class Settings(RetrievalSettings):
             return None
         return value
 
-    @field_validator("dev_jwks_file", "higgsfield_model", mode="before")
+    @field_validator(
+        "dev_jwks_file",
+        "higgsfield_model",
+        "meta_app_id",
+        "meta_app_secret",
+        "meta_oauth_redirect_uri",
+        "web_app_url",
+        "token_encryption_key",
+        "linkedin_client_id",
+        "linkedin_client_secret",
+        "linkedin_oauth_redirect_uri",
+        mode="before",
+    )
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
         # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
-        # `HIGGSFIELD_MODEL=` means no default model, not a model named "".
+        # `HIGGSFIELD_MODEL=` means no default model, not a model named ""; an empty Meta value
+        # means "Meta not configured", not an invalid one.
         if isinstance(value, str) and not value.strip():
             return None
         return value

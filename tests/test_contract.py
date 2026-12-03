@@ -8,9 +8,22 @@ from pydantic import BaseModel
 
 from app.models.enums import JobStage
 from app.schemas.assets import ArchiveState, AssetRead, MediaPage
+from app.schemas.channel_accounts import (
+    ChannelAccountList,
+    ChannelAccountPage,
+    ChannelAccountRead,
+    MetaConnectionRead,
+    MetaConnectStarted,
+)
+from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRegistryRead
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import CreativeRead, CreativeVersionPage
 from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
+from app.schemas.linkedin import (
+    LinkedInAccountRead,
+    LinkedInConnectionRead,
+    LinkedInConnectStarted,
+)
 from app.schemas.policies import GenerationEligibility, PolicyBundleRead
 from app.schemas.policy_admin import (
     PolicyAuditPage,
@@ -21,6 +34,19 @@ from app.schemas.policy_admin import (
     PolicySourceRead,
 )
 from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
+from app.schemas.social_access import (
+    AccessEventPage,
+    AccessGroupDetail,
+    AccessGroupPage,
+    AccessGroupRead,
+    GroupGrantRead,
+    GroupMemberRead,
+    PublishCheckRead,
+    SetAccountBinding,
+    SocialLimitsRead,
+    SocialSetPage,
+    SocialSetRead,
+)
 from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
 from app.schemas.validations import (
@@ -37,18 +63,34 @@ EXAMPLE_FILES = sorted(
 SCHEMAS: dict[str, type[BaseModel]] = {
     model.__name__: model
     for model in (
+        AccessEventPage,
+        AccessGroupDetail,
+        AccessGroupPage,
+        AccessGroupRead,
+        AccountCapabilityRead,
         ArchiveState,
         AssetRead,
+        CapabilityRegistryRead,
+        ChannelAccountList,
+        ChannelAccountPage,
+        ChannelAccountRead,
         ContextRead,
         CreativeRead,
         CreativeVersionPage,
         ErrorBody,
         GenerationEligibility,
         GenerationModelList,
+        GroupGrantRead,
+        GroupMemberRead,
         JobAccepted,
         JobRead,
+        LinkedInAccountRead,
+        LinkedInConnectionRead,
+        LinkedInConnectStarted,
         MediaPage,
         MeRead,
+        MetaConnectStarted,
+        MetaConnectionRead,
         PolicyAuditPage,
         PolicyBundleChecks,
         PolicyBundleDetail,
@@ -58,6 +100,11 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PolicyRuleList,
         PolicySourceRead,
         PolicyUploadRead,
+        PublishCheckRead,
+        SetAccountBinding,
+        SocialLimitsRead,
+        SocialSetPage,
+        SocialSetRead,
         TextSetAccepted,
         TextSetRead,
         UploadLimits,

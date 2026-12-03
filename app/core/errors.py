@@ -109,6 +109,44 @@ class ExportNotReadyError(ConflictError):
     default_message = "Generate an image for the current version before exporting."
 
 
+class AccountNotOfferedError(ConflictError):
+    # details: channel and provider_account_id of the first selection the Meta login did not list.
+    code = "ACCOUNT_NOT_OFFERED"
+    default_message = "That account was not offered by this Meta login."
+
+
+class ConnectSessionClosedError(ConflictError):
+    # details: status of the session (COMPLETED, FAILED or WAITING_FOR_META) or "expired".
+    code = "CONNECT_SESSION_CLOSED"
+    default_message = "This Meta login can no longer bind accounts; start a new one."
+
+
+class SocialLimitReachedError(ConflictError):
+    # A configured social limit (NRC-31) refuses this addition. Nothing existing is removed.
+    # details: limit, configured, used, requested, remedy (and social_set_id for per-set limits).
+    code = "SOCIAL_LIMIT_REACHED"
+    default_message = "This would go over the tenant's configured limit."
+
+
+class NameTakenError(ConflictError):
+    # details.name: the name another social set or access group already uses (case-insensitive).
+    code = "NAME_TAKEN"
+    default_message = "That name is already used in this tenant."
+
+
+class AccountProviderMismatchError(ConflictError):
+    # A provider-specific action on another provider's account (e.g. a Meta check on a LinkedIn
+    # account). details: channel of the account and the endpoint to use instead.
+    code = "ACCOUNT_PROVIDER_MISMATCH"
+    default_message = "This action belongs to another provider's accounts."
+
+
+class AccountNotPublishableError(ConflictError):
+    # Checked again right before dispatch (NRC-36). details: state of the account and why.
+    code = "ACCOUNT_NOT_PUBLISHABLE"
+    default_message = "This account cannot publish now; see its state."
+
+
 class JobNotCancellableError(ConflictError):
     # details.state: the job's final state (SUCCEEDED or FAILED).
     code = "JOB_NOT_CANCELLABLE"
