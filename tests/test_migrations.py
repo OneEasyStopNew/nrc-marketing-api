@@ -158,12 +158,15 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
     worker_url = test_env.test_worker_database_url.get_secret_value()
     monkeypatch.setenv("MIGRATION_DATABASE_URL", owner_url)
     config = Config(str(ROOT / "alembic.ini"))
-    at_head = await _worker_grants(owner_url)
-    policy_columns = await _policy_column_grants(owner_url)
-    assert policy_columns
-    assert await _version(owner_url) == NRC_7_CHAIN[0]
     removed: set[tuple[str, str]] = set()
     try:
+        # Revisions stacked on NRC-7's last one (the media archive and cleanup) are rolled back
+        # first, so the rest of the test starts from NRC-7's head.
+        await asyncio.to_thread(command.downgrade, config, NRC_7_CHAIN[0])
+        at_head = await _worker_grants(owner_url)
+        policy_columns = await _policy_column_grants(owner_url)
+        assert policy_columns
+        assert await _version(owner_url) == NRC_7_CHAIN[0]
         for step, revision in enumerate(NRC_7_CHAIN[:-1]):
             # Alembic's env runs its own event loop, so it goes to a thread.
             await asyncio.to_thread(command.downgrade, config, "-1")
@@ -177,15 +180,16 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
             await _assert_policy_grants_held(worker_url)
             await _assert_forced_row_level_security(owner_url, NOT_OWNED_TABLES)
             await _assert_forced_row_level_security(owner_url, KEPT_NRC_5_TABLES)
+
+        # Rolling forward again restores the same grants: the round trip is idempotent.
+        await asyncio.to_thread(command.upgrade, config, NRC_7_CHAIN[0])
+        assert await _version(owner_url) == NRC_7_CHAIN[0]
+        assert await _worker_grants(owner_url) == at_head
+        await _assert_policy_grants_held(worker_url)
     finally:
         # Always back to head: the rest of the suite needs the full schema. A killed run is
         # repaired by the next session's fixture, which migrates from base again.
         await asyncio.to_thread(command.upgrade, config, "head")
-
-    # Rolling forward again restores the same grants: the round trip is idempotent.
-    assert await _version(owner_url) == NRC_7_CHAIN[0]
-    assert await _worker_grants(owner_url) == at_head
-    await _assert_policy_grants_held(worker_url)
 
 
 def test_no_nrc_7_downgrade_revokes_every_privilege() -> None:

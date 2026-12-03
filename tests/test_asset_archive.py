@@ -303,7 +303,7 @@ async def test_a_drafts_current_image_is_in_use_until_the_draft_moves_on(
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    creative_id = await _creative(client, auth, world.a)
+    creative_id = await _creative(client, auth, world.a, sessions)
     assert (await _post_job(client, auth, world, creative_id)).status_code == 202
     sink = FakeSink()
     while await run_once(sessions, {"simulator": ScriptedProvider()}, sink, get_settings()):
@@ -449,7 +449,7 @@ async def test_the_contract_examples_match_real_responses(
         k: expected_forbidden[k] for k in ("code", "message", "details", "retryable")
     }
 
-    creative_id = await _creative(client, auth, world.a)
+    creative_id = await _creative(client, auth, world.a, sessions)
     assert (await _post_job(client, auth, world, creative_id)).status_code == 202
     sink = FakeSink()
     while await run_once(sessions, {"simulator": ScriptedProvider()}, sink, get_settings()):
