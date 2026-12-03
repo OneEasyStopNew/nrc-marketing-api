@@ -44,6 +44,12 @@ from app.schemas.social_access import (
 )
 from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
+from app.schemas.validations import (
+    TextSetAccepted,
+    TextSetRead,
+    ValidationAccepted,
+    ValidationRunRead,
+)
 from scripts.export_openapi import CONTRACT_PATH, render
 
 EXAMPLE_FILES = sorted(
@@ -90,10 +96,14 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         SocialLimitsRead,
         SocialSetPage,
         SocialSetRead,
-        ValidationContextRead,
+        TextSetAccepted,
+        TextSetRead,
         UploadLimits,
         UploadPage,
         UploadRead,
+        ValidationAccepted,
+        ValidationContextRead,
+        ValidationRunRead,
     )
 }
 
@@ -141,3 +151,8 @@ def test_example_matches_schema(file: str, name: str) -> None:
     model = SCHEMAS[example["schema"]].model_validate(example["body"])
 
     assert model.model_dump(mode="json") == example["body"]
+    runs = model.fields if isinstance(model, TextSetRead) else [model]
+    for run in runs:
+        if isinstance(run, ValidationAccepted | ValidationRunRead):
+            # The API uses the job's id as the run's id (test_validation_jobs._queued checks it).
+            assert run.job_id == run.validation_run_id
