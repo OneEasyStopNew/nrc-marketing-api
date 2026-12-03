@@ -422,6 +422,34 @@ def test_a_timeout_error_does_not_print_other_settings() -> None:
     assert "not-a-real-secret" not in str(raised.value)
 
 
+@pytest.mark.parametrize(
+    ("switch", "message"),
+    [
+        ({"demo_stubs": True}, "DEMO_STUBS cannot be used"),
+        ({"dev_jwks_file": "jwks.json"}, "DEV_JWKS_FILE cannot be used"),
+        ({"malware_scan_mode": "simulator"}, "MALWARE_SCAN_MODE=simulator cannot be used"),
+        ({"embedding_mode": "simulator"}, "EMBEDDING_MODE=simulator cannot be used"),
+    ],
+)
+def test_a_development_only_switch_error_does_not_print_other_settings(
+    switch: dict[str, Any], message: str
+) -> None:
+    # Same reason as the timeout check: a model validator's error echoes the whole input.
+    with pytest.raises(ValidationError, match=message) as raised:
+        _settings(app_env="staging", higgsfield_api_key="FAKEID:not-a-real-secret", **switch)
+    assert "not-a-real-secret" not in str(raised.value)
+    # Pydantic cuts the echoed input to about 50 characters, so the key can hide by position;
+    # a model validator always reports the whole input dict.
+    assert "input_type=dict" not in str(raised.value)
+
+
+def test_development_only_switches_are_all_named_when_set_together_in_staging() -> None:
+    # One error per switch, so setting several shows every one to remove, not just the first.
+    with pytest.raises(ValidationError, match="DEMO_STUBS cannot be used") as raised:
+        _settings(app_env="staging", demo_stubs=True, malware_scan_mode="simulator")
+    assert "MALWARE_SCAN_MODE=simulator cannot be used" in str(raised.value)
+
+
 def test_policy_context_timeout_is_at_least_a_millisecond() -> None:
     # statement_timeout is whole milliseconds, and 0 would mean no limit at all.
     with pytest.raises(ValidationError, match="policy_context_timeout_seconds"):

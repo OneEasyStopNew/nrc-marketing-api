@@ -4,7 +4,7 @@ import re
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Final, Literal
 
 from pydantic import (
     BaseModel,
@@ -14,7 +14,6 @@ from pydantic import (
     SecretStr,
     ValidationInfo,
     field_validator,
-    model_validator,
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
@@ -52,6 +51,29 @@ SUPPORTED_UPLOAD_VIDEO_TYPES: Final[frozenset[str]] = frozenset(VIDEO_EXTENSIONS
 YOUTUBE_CHUNK_UNIT: Final = 262_144
 
 
+_SIMULATOR_SWITCHES: Final = frozenset(
+    {
+        "malware_scan_mode",
+        "publishing_mode",
+        "ads_mode",
+        "validation_model_mode",
+        "image_validation_mode",
+    }
+)
+
+
+def refuse_outside_development(switch: str, info: ValidationInfo) -> None:
+    # A field check, not a model_validator: pydantic echoes a model validator's whole input in its
+    # error, which would print HIGGSFIELD_API_KEY at start-up. APP_ENV is declared before every
+    # switch, so it is already validated (and absent from info.data if it failed).
+    app_env = info.data.get("app_env")
+    if app_env is not None and app_env not in NON_PRODUCTION_ENVS:
+        raise ValueError(
+            f"{switch} cannot be used when APP_ENV={app_env!r}; "
+            "set APP_ENV=local (or demo) for development"
+        )
+
+
 class EmbeddingSettings(BaseSettings):
     # What policy embeddings need, on its own so owner scripts (seed, index build) can load it
     # without the API's settings (Cognito, DATABASE_URL). Settings inherits every field here.
@@ -77,14 +99,12 @@ class EmbeddingSettings(BaseSettings):
     bedrock_timeout_seconds: float = Field(default=10, gt=0, le=60)
     bedrock_max_retries: int = Field(default=3, ge=0, le=10)
 
-    @model_validator(mode="after")
-    def _simulated_embeddings_only_outside_production(self) -> Self:
-        if self.embedding_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
-            raise ValueError(
-                f"EMBEDDING_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
-                "set APP_ENV=local (or demo) for development"
-            )
-        return self
+    @field_validator("embedding_mode")
+    @classmethod
+    def _simulated_embeddings_only_outside_production(cls, value: str, info: ValidationInfo) -> str:
+        if value == "simulator":
+            refuse_outside_development("EMBEDDING_MODE=simulator", info)
+        return value
 
 
 class RetrievalSettings(EmbeddingSettings):
@@ -821,29 +841,31 @@ class Settings(RetrievalSettings):
             )
         return value
 
-    @model_validator(mode="after")
-    def _shortcuts_only_outside_production(self) -> Self:
-        if self.app_env in NON_PRODUCTION_ENVS:
-            return self
-        enabled = [
-            name
-            # EMBEDDING_MODE=simulator is refused by EmbeddingSettings' own validator.
-            for name, on in (
-                ("DEMO_STUBS", self.demo_stubs),
-                ("DEV_JWKS_FILE", self.dev_jwks_file),
-                ("MALWARE_SCAN_MODE=simulator", self.malware_scan_mode == "simulator"),
-                ("PUBLISHING_MODE=simulator", self.publishing_mode == "simulator"),
-                ("ADS_MODE=simulator", self.ads_mode == "simulator"),
-                ("APPROVAL_REQUIRE_SEPARATION=false", not self.approval_require_separation),
-            )
-            if on
-        ]
-        if enabled:
-            raise ValueError(
-                f"{', '.join(enabled)} cannot be used when APP_ENV={self.app_env!r}; "
-                "set APP_ENV=local (or demo) for development"
-            )
-        return self
+    @field_validator(
+        "demo_stubs",
+        "dev_jwks_file",
+        "malware_scan_mode",
+        "publishing_mode",
+        "ads_mode",
+        "approval_require_separation",
+        "validation_model_mode",
+        "image_validation_mode",
+    )
+    @classmethod
+    def _shortcut_only_outside_production(cls, value: object, info: ValidationInfo) -> object:
+        # One check per switch, so several set together are all reported. Their defaults are the
+        # safe value, so a default never needs checking. EMBEDDING_MODE=simulator is checked in
+        # EmbeddingSettings the same way.
+        name = str(info.field_name).upper()
+        if info.field_name == "approval_require_separation":
+            if not value:
+                refuse_outside_development(f"{name}=false", info)
+        elif info.field_name in _SIMULATOR_SWITCHES:
+            if value == "simulator":
+                refuse_outside_development(f"{name}=simulator", info)
+        elif value:
+            refuse_outside_development(name, info)
+        return value
 
     @field_validator("ads_apply_hosts")
     @classmethod
@@ -854,46 +876,43 @@ class Settings(RetrievalSettings):
                 raise ValueError(f"ADS_APPLY_HOSTS: {host!r} is not a host name")
         return hosts
 
-    @model_validator(mode="after")
-    def _ad_budget_bounds_in_order(self) -> Self:
-        if self.ads_min_daily_budget > self.ads_max_daily_budget:
+    @field_validator("ads_max_daily_budget")
+    @classmethod
+    def _ad_budget_bounds_in_order(cls, value: int, info: ValidationInfo) -> int:
+        low = info.data.get("ads_min_daily_budget")
+        if low is not None and low > value:
             raise ValueError("ADS_MIN_DAILY_BUDGET must not exceed ADS_MAX_DAILY_BUDGET")
-        return self
+        return value
 
-    @model_validator(mode="after")
-    def _cleanup_dry_run_in_production(self) -> Self:
+    @field_validator("upload_cleanup_mode")
+    @classmethod
+    def _cleanup_dry_run_in_production(cls, value: str, info: ValidationInfo) -> str:
         # Temporary: see upload_cleanup_mode.
-        if self.app_env == "production" and self.upload_cleanup_mode == "delete":
+        if info.data.get("app_env") == "production" and value == "delete":
             raise ValueError(
                 "UPLOAD_CLEANUP_MODE=delete cannot be used when APP_ENV='production' until NRC "
                 "confirms the retention policy; leave it unset (dry_run)"
             )
-        return self
+        return value
 
-    @model_validator(mode="after")
-    def _ad_spend_timings_consistent(self) -> Self:
-        if self.ad_spend_retry_max_seconds < self.ad_spend_retry_base_seconds:
+    @field_validator("ad_spend_retry_max_seconds")
+    @classmethod
+    def _ad_spend_retry_max_not_below_base(cls, value: int, info: ValidationInfo) -> int:
+        base = info.data.get("ad_spend_retry_base_seconds")
+        if base is not None and value < base:
             raise ValueError("AD_SPEND_RETRY_MAX_SECONDS must not be below the base")
-        if self.ad_spend_stale_after_seconds < self.ad_spend_sync_interval_seconds:
+        return value
+
+    @field_validator("ad_spend_stale_after_seconds")
+    @classmethod
+    def _ad_spend_stale_not_below_sync_interval(cls, value: int, info: ValidationInfo) -> int:
+        interval = info.data.get("ad_spend_sync_interval_seconds")
+        if interval is not None and value < interval:
             # Otherwise every set would show stale between two on-time syncs.
             raise ValueError(
                 "AD_SPEND_STALE_AFTER_SECONDS must not be below AD_SPEND_SYNC_INTERVAL_SECONDS"
             )
-        return self
-
-    @model_validator(mode="after")
-    def _simulated_judge_only_outside_production(self) -> Self:
-        if self.validation_model_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
-            raise ValueError(
-                f"VALIDATION_MODEL_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
-                "set APP_ENV=local (or demo) for development"
-            )
-        if self.image_validation_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
-            raise ValueError(
-                f"IMAGE_VALIDATION_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
-                "set APP_ENV=local (or demo) for development"
-            )
-        return self
+        return value
 
     @property
     def enabled_video_models(self) -> tuple[str, ...]:
