@@ -91,6 +91,8 @@ class FakeLinkedIn:
             version=API_VERSION,
             client_id=CLIENT_ID,
             client_secret=SecretStr(CLIENT_SECRET),
+            # The fake's clock: its upload links expire a day after it hands them out.
+            clock=self.clock,
         )
 
     def writes(self) -> list[httpx.Request]:

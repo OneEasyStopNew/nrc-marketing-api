@@ -13,6 +13,7 @@
 #   .../shares/multiimage-post-api
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -292,6 +293,10 @@ def _parse[M: _Body](model: type[M], body: object) -> M:
         raise LinkedInError(f"LinkedIn answered with an unexpected {model.__name__}") from None
 
 
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 def _millis(value: int | None) -> datetime | None:
     return datetime.fromtimestamp(value / 1000, UTC) if value else None
 
@@ -381,6 +386,7 @@ class HttpLinkedInApi:
         version: str,
         client_id: str,
         client_secret: SecretStr,
+        clock: Callable[[], datetime] = _utc_now,
     ) -> None:
         self._http = http
         self._api = api_base_url.rstrip("/")
@@ -388,6 +394,9 @@ class HttpLinkedInApi:
         self._version = version
         self._client_id = client_id
         self._client_secret = client_secret
+        # The time token lifetimes start from and upload links are checked against. The
+        # publisher takes the same clock, so both agree on when a link has expired.
+        self._clock = clock
 
     # ---- transport
 
@@ -479,7 +488,7 @@ class HttpLinkedInApi:
 
     def _grant(self, response: httpx.Response) -> TokenGrant:
         body = _parse(_TokenBody, self._json(response))
-        now = datetime.now(UTC)
+        now = self._clock()
         return TokenGrant(
             access_token=body.access_token,
             expires_at=now + timedelta(seconds=body.expires_in),
@@ -617,7 +626,7 @@ class HttpLinkedInApi:
         return await self._initialize(token, "documents", owner)
 
     async def upload_file(self, token: SecretStr, upload: MediaUpload, data: bytes) -> None:
-        if upload.expires_at is not None and upload.expires_at <= datetime.now(UTC):
+        if upload.expires_at is not None and upload.expires_at <= self._clock():
             raise UploadExpiredError("The upload URL has expired; initialize a new upload")
         _check_upload_url(upload.upload_url)
         await self._send(

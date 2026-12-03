@@ -388,6 +388,21 @@ async def test_an_expired_upload_link_starts_that_upload_again(
     assert step.progress.restarts == 1
 
 
+async def test_upload_links_expire_by_the_publishers_clock_not_the_wall_clock(
+    publisher: LinkedInPublisher, files: Files, clock: Clock
+) -> None:
+    # The API client once checked links against datetime.now(): with a clock behind the wall
+    # clock, every link looked expired and each upload restarted until it failed.
+    clock.now = datetime(2020, 1, 6, 9, 0, tzinfo=UTC)
+    post = LinkedInPost(content_type=ContentType.IMAGE, text="x", media=(_image(files, "a"),))
+
+    step, _ = await _run(publisher, _target(), post, clock)
+
+    assert step.outcome is StepOutcome.PUBLISHED
+    assert step.progress.restarts == 0
+    assert files.reads == [("a", 0, len(PNG) - 1)]
+
+
 async def test_a_changed_creative_is_refused_and_never_after_arming_resent(
     publisher: LinkedInPublisher, fake: FakeLinkedIn, clock: Clock
 ) -> None:
@@ -443,14 +458,13 @@ def test_commentary_is_escaped_for_linkedin_and_reads_back(text: str, little: st
 
 
 async def test_upload_links_outside_linkedin_and_expired_links_are_refused(
-    api: HttpLinkedInApi, fake: FakeLinkedIn
+    api: HttpLinkedInApi, fake: FakeLinkedIn, clock: Clock
 ) -> None:
     token = SecretStr(ACCESS_1)
     elsewhere = MediaUpload("urn:li:image:x", "https://evil.example/upload", None)
+    # Expired by the API client's clock (the test's), not by the wall clock.
     expired = MediaUpload(
-        "urn:li:image:x",
-        "https://www.linkedin.com/dms-uploads/x",
-        datetime.now(UTC) - timedelta(seconds=1),
+        "urn:li:image:x", "https://www.linkedin.com/dms-uploads/x", clock() - timedelta(seconds=1)
     )
 
     with pytest.raises(LinkedInError, match="outside"):
