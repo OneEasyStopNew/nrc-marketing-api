@@ -8,6 +8,14 @@ from pydantic import BaseModel
 
 from app.models.enums import JobStage
 from app.schemas.assets import ArchiveState, AssetRead, MediaPage
+from app.schemas.channel_accounts import (
+    ChannelAccountList,
+    ChannelAccountPage,
+    ChannelAccountRead,
+    MetaConnectionRead,
+    MetaConnectStarted,
+)
+from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRegistryRead
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import CreativeRead, CreativeVersionPage
 from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
@@ -21,7 +29,21 @@ from app.schemas.policy_admin import (
     PolicySourceRead,
 )
 from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
+from app.schemas.social_access import (
+    AccessEventPage,
+    AccessGroupDetail,
+    AccessGroupPage,
+    AccessGroupRead,
+    GroupGrantRead,
+    GroupMemberRead,
+    PublishCheckRead,
+    SetAccountBinding,
+    SocialLimitsRead,
+    SocialSetPage,
+    SocialSetRead,
+)
 from app.schemas.tenancy import ContextRead, MeRead
+from app.schemas.tiktok import TikTokAccountRead, TikTokConnectionRead, TikTokConnectStarted
 from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
 from app.schemas.validations import (
     TextSetAccepted,
@@ -37,18 +59,31 @@ EXAMPLE_FILES = sorted(
 SCHEMAS: dict[str, type[BaseModel]] = {
     model.__name__: model
     for model in (
+        AccessEventPage,
+        AccessGroupDetail,
+        AccessGroupPage,
+        AccessGroupRead,
+        AccountCapabilityRead,
         ArchiveState,
         AssetRead,
+        CapabilityRegistryRead,
+        ChannelAccountList,
+        ChannelAccountPage,
+        ChannelAccountRead,
         ContextRead,
         CreativeRead,
         CreativeVersionPage,
         ErrorBody,
         GenerationEligibility,
         GenerationModelList,
+        GroupGrantRead,
+        GroupMemberRead,
         JobAccepted,
         JobRead,
         MediaPage,
         MeRead,
+        MetaConnectStarted,
+        MetaConnectionRead,
         PolicyAuditPage,
         PolicyBundleChecks,
         PolicyBundleDetail,
@@ -58,8 +93,16 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PolicyRuleList,
         PolicySourceRead,
         PolicyUploadRead,
+        PublishCheckRead,
+        SetAccountBinding,
+        SocialLimitsRead,
+        SocialSetPage,
+        SocialSetRead,
         TextSetAccepted,
         TextSetRead,
+        TikTokAccountRead,
+        TikTokConnectionRead,
+        TikTokConnectStarted,
         UploadLimits,
         UploadPage,
         UploadRead,
@@ -118,3 +161,25 @@ def test_example_matches_schema(file: str, name: str) -> None:
         if isinstance(run, ValidationAccepted | ValidationRunRead):
             # The API uses the job's id as the run's id (test_validation_jobs._queued checks it).
             assert run.job_id == run.validation_run_id
+
+
+def test_tiktok_limits_and_operator_actions_are_in_the_contract() -> None:
+    # NRC-35: what the UI must show for TikTok is published, not only described in the docs.
+    schemas = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))["components"]["schemas"]
+
+    assert schemas["TikTokModeStatus"]["enum"] == [
+        "AVAILABLE",
+        "PRIVATE_ONLY",
+        "NOT_GRANTED",
+        "BLOCKED",
+    ]
+    assert schemas["PrivacyLevel"]["enum"] == [
+        "PUBLIC_TO_EVERYONE",
+        "MUTUAL_FOLLOW_FRIENDS",
+        "FOLLOWER_OF_CREATOR",
+        "SELF_ONLY",
+    ]
+    assert "Music Usage Confirmation" in schemas["TikTokCreatorOptions"]["description"]
+    assert (
+        "ACTION_REQUIRED" in schemas["TikTokCreatorOptions"]["properties"]["upload"]["description"]
+    )

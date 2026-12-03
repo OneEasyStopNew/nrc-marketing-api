@@ -1,0 +1,116 @@
+# Facebook Pages. Connector: NRC-13 (connect), NRC-14 (publish), NRC-32 (Reels, Stories).
+
+from datetime import date
+from typing import Final
+
+from app.schemas.channel_capabilities import (
+    CapabilityRecord,
+    ContentType,
+    FormatRule,
+    Network,
+    Operations,
+    PkceSupport,
+    Support,
+)
+from app.services.meta_graph import FACEBOOK_SCOPES
+
+# Equal to app.services.channel_accounts.CAPABILITY_VERSION (tests/test_channel_capabilities.py
+# checks it): accounts store that value when they connect, so the two move together.
+META_CAPABILITY_VERSION: Final = "meta-v26.0-2026-11-25"
+MB: Final = 1024 * 1024
+
+RECORD: Final = CapabilityRecord(
+    network=Network.FACEBOOK,
+    display_name="Facebook Page",
+    version=META_CAPABILITY_VERSION,
+    api_version="Graph API v26.0",
+    verified_on=date(2026, 12, 1),
+    account_types=("facebook_page",),
+    scopes=FACEBOOK_SCOPES,
+    pkce=PkceSupport.NOT_DOCUMENTED,
+    access_expiry="Long-lived user token about 60 days, no refresh token; Page tokens made "
+    "from it have no expiry but can be invalidated (password change, removed task).",
+    text_max_chars=None,
+    daily_post_cap=None,
+    formats=(
+        FormatRule(
+            content_type=ContentType.TEXT,
+            support=Support.SUPPORTED,
+            enabled=False,
+            note="message on /{page}/feed. Built by NRC-14.",
+        ),
+        FormatRule(
+            content_type=ContentType.IMAGE,
+            support=Support.SUPPORTED,
+            enabled=True,
+            note="/{page}/photos. The feed_image post format.",
+            max_items=1,
+            mime_types=("image/jpeg", "image/png"),
+            max_bytes=10 * MB,
+        ),
+        FormatRule(
+            content_type=ContentType.MULTI_IMAGE,
+            support=Support.SUPPORTED,
+            enabled=False,
+            note="Unpublished photos attached to one /feed post; Meta states no maximum count.",
+            mime_types=("image/jpeg", "image/png"),
+            max_bytes=10 * MB,
+        ),
+        FormatRule(
+            content_type=ContentType.VIDEO,
+            support=Support.SUPPORTED,
+            enabled=False,
+            note="/{page}/videos, resumable upload. Size and duration not stated. NRC-32.",
+        ),
+        FormatRule(
+            content_type=ContentType.SHORT_VIDEO,
+            support=Support.SUPPORTED,
+            enabled=False,
+            note="Reels via /{page}/video_reels; 30 API-published Reels per Page per 24 h. NRC-32.",
+            max_items=1,
+            mime_types=("video/mp4",),
+            min_duration_seconds=3,
+            max_duration_seconds=90,
+            min_aspect_ratio="9:16",
+            max_aspect_ratio="9:16",
+        ),
+        FormatRule(
+            content_type=ContentType.STORY,
+            support=Support.SUPPORTED,
+            enabled=False,
+            note="Page Stories API, photo or video (video 3-60 s). NRC-32.",
+            min_duration_seconds=3,
+            max_duration_seconds=60,
+        ),
+        FormatRule(
+            content_type=ContentType.LINK,
+            support=Support.SUPPORTED,
+            enabled=False,
+            note="link on /{page}/feed. Built by NRC-14.",
+        ),
+    ),
+    operations=Operations(
+        schedule=Support.SUPPORTED,
+        update=Support.SUPPORTED,
+        delete=Support.SUPPORTED,
+        analytics=Support.SUPPORTED,
+    ),
+    restrictions=(
+        "Meta App Review and Advanced Access are needed before people without a role on the "
+        "Meta app can connect (NRC-13 shows TEST_ONLY / PENDING_APP_REVIEW until then).",
+        "The person needs the Page's Create content task.",
+        "Scheduling window: 10 minutes to 30 days in the Pages API guide, 75 days in the "
+        "page/feed reference; use the shorter one.",
+        "Graph API v27.0 is current; this app pins v26.0 (META_GRAPH_VERSION).",
+    ),
+    connector_ticket="NRC-14",
+    evidence=(
+        "https://developers.facebook.com/docs/pages-api/posts",
+        "https://developers.facebook.com/docs/graph-api/reference/page/feed",
+        "https://developers.facebook.com/docs/graph-api/reference/page/photos",
+        "https://developers.facebook.com/docs/video-api/guides/publishing",
+        "https://developers.facebook.com/docs/video-api/guides/reels-publishing",
+        "https://developers.facebook.com/docs/page-stories-api",
+        "https://developers.facebook.com/docs/facebook-login/guides/access-tokens/get-long-lived",
+    ),
+)

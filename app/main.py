@@ -13,6 +13,7 @@ from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 from app.api.errors import COMMON_ERROR_RESPONSES, register_exception_handlers
 from app.api.routes import (
     assets,
+    channel_accounts,
     creatives,
     demo_files,
     health,
@@ -21,6 +22,8 @@ from app.api.routes import (
     policies,
     policy_admin,
     policy_uploads,
+    social_access,
+    tiktok_accounts,
     workflows,
 )
 from app.auth.tokens import JwksClient, LocalJwks, SigningKeyProvider
@@ -28,9 +31,13 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.core.request_context import REQUEST_ID_HEADER, RequestContextMiddleware
 from app.db.session import create_engine, create_sessionmaker
+from app.services.channel_accounts import meta_config
 from app.services.demo_stubs import DemoStubs
 from app.services.media import configure_pillow
+from app.services.meta_graph import HttpMetaGraph
 from app.services.storage import ObjectStorage
+from app.services.tiktok_accounts import tiktok_config
+from app.services.tiktok_api import HttpTikTokApi
 
 API_PREFIX = "/v1/marketing"
 API_VERSION = "0.1.0"
@@ -62,6 +69,31 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             app.state.policy_source_storage = (
                 ObjectStorage(settings, bucket=settings.policy_source_bucket)
                 if settings.policy_source_bucket
+                else None
+            )
+            # Without every Meta setting, connecting accounts answers 501; listing still works.
+            app.state.meta_config = meta_config(settings)
+            app.state.meta_graph = (
+                HttpMetaGraph(
+                    http,
+                    graph_base_url=str(settings.meta_graph_base_url),
+                    version=settings.meta_graph_version,
+                    app_id=settings.meta_app_id,
+                    app_secret=settings.meta_app_secret,
+                )
+                if settings.meta_app_id and settings.meta_app_secret
+                else None
+            )
+            # Same for TikTok (NRC-35): connecting answers 501 until every setting is there.
+            app.state.tiktok_config = tiktok_config(settings)
+            app.state.tiktok_api = (
+                HttpTikTokApi(
+                    http,
+                    api_base_url=str(settings.tiktok_api_base_url),
+                    client_key=settings.tiktok_client_key,
+                    client_secret=settings.tiktok_client_secret,
+                )
+                if settings.tiktok_client_key and settings.tiktok_client_secret
                 else None
             )
             yield
@@ -96,9 +128,14 @@ def create_app() -> FastAPI:
         assets.router,
         policy_uploads.router,
         policy_admin.router,
+        channel_accounts.router,
+        social_access.router,
+        tiktok_accounts.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
     app.include_router(health.router)
+    app.include_router(channel_accounts.callback_router)
+    app.include_router(tiktok_accounts.callback_router)
     app.include_router(demo_files.router)
 
     # The last middleware added runs first: CORS stays outermost so error responses carry it.
@@ -108,7 +145,7 @@ def create_app() -> FastAPI:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=list(settings.cors_origins),
-            allow_methods=["GET", "POST", "PATCH"],
+            allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
             allow_headers=[
                 "Authorization",
                 "Content-Type",

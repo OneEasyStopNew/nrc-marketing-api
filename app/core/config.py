@@ -198,6 +198,45 @@ class Settings(RetrievalSettings):
     # The S3 standard caps presigned links at 15 minutes.
     asset_url_ttl_seconds: int = Field(default=900, ge=60, le=900)
 
+    # Meta (Facebook Pages and Instagram professional accounts, NRC-13). Connecting accounts
+    # answers 501 until the app id, secret, callback URL, web URL and token key are all set.
+    meta_app_id: str | None = Field(default=None, pattern=r"^[0-9]{5,32}$")
+    meta_app_secret: SecretStr | None = None
+    # Pinned Graph API version; bump it only after checking Meta's changelog.
+    meta_graph_version: str = Field(default="v26.0", pattern=r"^v[0-9]{2}\.[0-9]$")
+    meta_graph_base_url: HttpUrl = HttpUrl("https://graph.facebook.com")
+    meta_login_base_url: HttpUrl = HttpUrl("https://www.facebook.com")
+    # Where Meta sends the browser back: this API's /webhooks/meta/oauth/callback, as registered
+    # in the Meta app's "Valid OAuth Redirect URIs". https only outside local.
+    meta_oauth_redirect_uri: HttpUrl | None = None
+    # development: only people with a role on the Meta app can connect and publish (TEST_ONLY).
+    # in_review: permissions are submitted for App Review, publishing stays blocked.
+    # live: Advanced Access granted.
+    meta_app_mode: Literal["development", "in_review", "live"] = "development"
+    meta_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # The web app's address; after the callback the browser lands on its accounts page.
+    web_app_url: HttpUrl | None = None
+    # 32-byte AES key, base64, prefixed with a key id: "<key-id>:<base64>". Encrypts provider
+    # tokens at rest. Staging and production read it from Secrets Manager into the env.
+    token_encryption_key: SecretStr | None = None
+
+    # TikTok (NRC-35). Connecting answers 501 until the client key, secret, callback URL, web URL
+    # and token key are all set.
+    tiktok_client_key: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{4,64}$")
+    tiktok_client_secret: SecretStr | None = None
+    tiktok_auth_base_url: HttpUrl = HttpUrl("https://www.tiktok.com")
+    tiktok_api_base_url: HttpUrl = HttpUrl("https://open.tiktokapis.com")
+    # This API's /webhooks/tiktok/oauth/callback, exactly as registered in the TikTok app's Login
+    # Kit redirect URIs (https, no query string).
+    tiktok_oauth_redirect_uri: HttpUrl | None = None
+    # unaudited: TikTok keeps every post private (SELF_ONLY) and only private accounts can post.
+    # Switch to audited only after TikTok's Direct Post audit has passed.
+    tiktok_app_audit: Literal["unaudited", "audited"] = "unaudited"
+    tiktok_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # HTTPS URL prefixes verified in the TikTok developer portal, comma-separated, each ending
+    # in "/". TikTok pulls media only from these; empty means file upload only (no photos).
+    tiktok_verified_url_prefixes: Annotated[tuple[str, ...], NoDecode] = ()
+
     # Text judge for policy validation (NRC-7). "off" uses no model judge, "simulator" returns
     # labelled SIMULATED answers (local and demo only), "live" calls Amazon Bedrock and never
     # falls back to the simulator. The Bedrock region is AWS_REGION and the client retries are
@@ -338,6 +377,7 @@ class Settings(RetrievalSettings):
         "higgsfield_models",
         "upload_image_types",
         "upload_video_types",
+        "tiktok_verified_url_prefixes",
         "policy_supported_languages",
         mode="before",
     )
@@ -377,6 +417,19 @@ class Settings(RetrievalSettings):
             )
         return types
 
+    @field_validator("tiktok_verified_url_prefixes")
+    @classmethod
+    def _tiktok_prefixes_are_https_paths(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        # Ending in "/" stops "https://cdn.example.org" from also matching
+        # "https://cdn.example.org.attacker.test/...".
+        for prefix in value:
+            if not prefix.startswith("https://") or not prefix.endswith("/"):
+                raise ValueError(
+                    f"tiktok_verified_url_prefixes entry {prefix!r} must start with https:// "
+                    "and end with /"
+                )
+        return value
+
     @field_validator("upload_video_types")
     @classmethod
     def _upload_video_types_are_inspectable(cls, value: tuple[str, ...]) -> tuple[str, ...]:
@@ -409,11 +462,24 @@ class Settings(RetrievalSettings):
             return None
         return value
 
-    @field_validator("dev_jwks_file", "higgsfield_model", mode="before")
+    @field_validator(
+        "dev_jwks_file",
+        "higgsfield_model",
+        "meta_app_id",
+        "meta_app_secret",
+        "meta_oauth_redirect_uri",
+        "web_app_url",
+        "token_encryption_key",
+        "tiktok_client_key",
+        "tiktok_client_secret",
+        "tiktok_oauth_redirect_uri",
+        mode="before",
+    )
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
         # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
-        # `HIGGSFIELD_MODEL=` means no default model, not a model named "".
+        # `HIGGSFIELD_MODEL=` means no default model, not a model named ""; an empty Meta or
+        # TikTok value means "not configured", not an invalid one.
         if isinstance(value, str) and not value.strip():
             return None
         return value
