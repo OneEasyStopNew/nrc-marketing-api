@@ -68,7 +68,9 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
 async def get_context_provider(settings: SettingsDep) -> PolicyContextProvider:
-    # No embedder: a request never calls a model provider, so search is full-text only.
+    # Validation-only content (NRC-40) checks its caption inside the request; POST /validations
+    # gathers its context on the worker (NRC-7). No embedder: a request never calls a model
+    # provider, so search is full-text only.
     return AuroraPolicyContextProvider(settings)
 
 

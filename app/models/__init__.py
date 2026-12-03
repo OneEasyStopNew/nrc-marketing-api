@@ -29,7 +29,7 @@ from app.models.validation_only import (
     UsageEvent,
     ValidationReport,
 )
-from app.models.validations import ValidationRun
+from app.models.validations import TextSuggestion, TextValidationSet, ValidationRun
 
 __all__ = [
     "Asset",
@@ -63,6 +63,8 @@ __all__ = [
     "Study",
     "StudySnapshot",
     "Tenant",
+    "TextSuggestion",
+    "TextValidationSet",
     "UsageEvent",
     "ValidationReport",
     "ValidationRun",
