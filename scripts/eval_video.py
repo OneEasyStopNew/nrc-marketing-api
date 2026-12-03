@@ -200,6 +200,9 @@ class Context:
     bucket: str
     prefix: str
     run_id: str
+    # The AWS account that owns the bucket (Pegasus reads from S3 and asks for it); read from the
+    # caller's identity at start-up, never printed or stored.
+    bucket_owner: str = ""
     raw_dir: Path | None = None
     # The transcript the pipelines and the hybrid video options read (an engine or NO_TRANSCRIPT).
     transcript_engine: str = "transcribe"
@@ -672,7 +675,10 @@ def run_pegasus(ctx: Context, clip: ClipLabel) -> OptionRun:
     worst = seconds(clip) * entry.video_usd_per_second + (
         Decimal(judge.MAX_TOKENS) * entry.output / _TOKENS_PER_PRICE_UNIT
     )
-    video = (ctx.clips_dir / clip.file).read_bytes()
+    refused = capability_refusal(ctx, clip, option)
+    if refused is not None:
+        return refused
+    s3_uri = f"s3://{ctx.bucket}/{ctx.s3_key(clip)}"
     run = OptionRun(option, clip.id)
 
     def cost_of(reply: aws.Reply) -> Decimal:
@@ -684,7 +690,12 @@ def run_pegasus(ctx: Context, clip: ClipLabel) -> OptionRun:
         reply, cost = ctx.paid(
             worst,
             lambda: aws.invoke_pegasus(
-                ctx.clients["bedrock-runtime"], entry.model_id, prompt, video, judge.MAX_TOKENS
+                ctx.clients["bedrock-runtime"],
+                entry.model_id,
+                prompt,
+                s3_uri,
+                ctx.bucket_owner,
+                judge.MAX_TOKENS,
             ),
             cost_of,
         )
@@ -1044,7 +1055,11 @@ def main() -> None:
     reads_transcript = bool(set(options) & TRANSCRIPT_READERS) and (
         args.transcript_engine == "transcribe"
     )
-    needs_s3 = "B-rekognition" in options or "transcribe" in engines or reads_transcript
+    needs_s3 = (
+        bool({"B-rekognition", "C1-pegasus"} & set(options))
+        or "transcribe" in engines
+        or reads_transcript
+    )
     bucket, prefix = _parse_s3(args.s3_uri) if args.s3_uri else ("", "")
     if needs_s3 and not bucket:
         raise SystemExit(
@@ -1055,8 +1070,10 @@ def main() -> None:
     spend = Spend(args.budget_usd, args.spend_file)
     clients = {
         name: aws.make_client(name, args.profile, args.region, args.timeout)
-        for name in ("bedrock-runtime", "rekognition", "transcribe", "textract", "s3")
+        for name in ("bedrock-runtime", "rekognition", "transcribe", "textract", "s3", "sts")
     }
+    # The caller's own account owns the eval bucket; Pegasus asks for it with the S3 location.
+    owner = clients["sts"].get_caller_identity()["Account"] if "C1-pegasus" in options else ""
     graph = load_synthetic_graph()
     context = Context(
         labels=labels,
@@ -1072,6 +1089,7 @@ def main() -> None:
         bucket=bucket,
         prefix=prefix,
         run_id=datetime.now(UTC).strftime("%Y%m%d%H%M%S"),
+        bucket_owner=owner,
         raw_dir=args.raw_dir,
         transcript_engine=args.transcript_engine,
     )

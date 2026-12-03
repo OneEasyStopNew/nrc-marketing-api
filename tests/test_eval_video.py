@@ -434,14 +434,27 @@ def test_pegasus_is_priced_by_video_seconds_and_estimated_output(tmp_path: Path)
 
     client = Pegasus()
     ctx.clients["bedrock-runtime"] = client
+    ctx.bucket_owner = "111122223333"
     run = ev.run_pegasus(ctx, clip)
     entry = PRICES.models[ev.PEGASUS_KEY]
     assert run.error is None
     assert run.rules["REC-01"].result == PASS
     assert run.cost_usd > ev.seconds(clip) * entry.video_usd_per_second
     sent = json.loads(client.calls[0]["body"])
-    assert "base64String" in sent["mediaSource"]
+    # The video is read from S3 (the body Prabhu confirmed), never sent inline.
+    assert sent["mediaSource"] == {
+        "s3Location": {"uri": f"s3://bucket/eval/{clip.file}", "bucketOwner": "111122223333"}
+    }
     assert sent["maxOutputTokens"] == judge_module.MAX_TOKENS
+
+
+def test_pegasus_does_not_get_a_clip_the_backend_would_refuse(tmp_path: Path) -> None:
+    clip = BY_ID["unsupported-codec"]
+    bedrock = FakeBedrock([])
+    ctx = context(tmp_path, clip, bedrock, video_codec="prores")
+    run = ev.run_pegasus(ctx, clip)
+    assert run.refused
+    assert ctx.spend.total_usd == 0
 
 
 # ---- the estimate and report -----------------------------------------------------------------

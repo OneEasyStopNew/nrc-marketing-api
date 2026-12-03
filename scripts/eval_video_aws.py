@@ -9,7 +9,6 @@ know it and are NOT verified until the step 1c smoke calls; the runner records t
 of every option, so a wrong shape shows up as a clear result, not a silent one.
 """
 
-import base64
 import json
 import time
 from collections.abc import Callable, Sequence
@@ -148,11 +147,15 @@ class _PegasusResponse(_Loose):
     finishReason: str | None = None
 
 
-def invoke_pegasus(client: Any, model_id: str, prompt: str, video: bytes, max_tokens: int) -> Reply:
+def invoke_pegasus(
+    client: Any, model_id: str, prompt: str, s3_uri: str, bucket_owner: str, max_tokens: int
+) -> Reply:
+    """Pegasus 1.5 reads the video from S3: the body below is the one Prabhu confirmed working
+    (2 Dec, Slack), plus the output cap and temperature."""
     body = {
         "inputPrompt": prompt,
         "maxOutputTokens": max_tokens,
-        "mediaSource": {"base64String": base64.b64encode(video).decode("ascii")},
+        "mediaSource": {"s3Location": {"uri": s3_uri, "bucketOwner": bucket_owner}},
         "temperature": 0,
     }
     started = time.monotonic()
