@@ -457,6 +457,7 @@ def test_proposals_hanging_off_a_rejected_rule_do_not_block() -> None:
     assert graph.issues() == set()
 
 
+@pytest.mark.parametrize("graph", [load_synthetic_graph()])
 async def test_the_imported_synthetic_rulebook_is_clean_once_spanish_is_enabled(
     connection: AsyncConnection, world: World
 ) -> None:
@@ -477,6 +478,7 @@ async def test_the_imported_synthetic_rulebook_is_clean_once_spanish_is_enabled(
     assert {issue.code for issue in english_only} == {CheckCode.UNSUPPORTED_LANGUAGE}
 
 
+@pytest.mark.parametrize("graph", [load_synthetic_graph()])
 async def test_a_snapshot_never_reads_another_tenants_bundle(
     connection: AsyncConnection, world: World
 ) -> None:
