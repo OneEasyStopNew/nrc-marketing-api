@@ -213,8 +213,16 @@ async def get_validation_report(
 @router.post(
     "/{creative_id}/validation-reports/{report_id}/refresh",
     summary="Collect pending components of a RUNNING report",
-    description="Settled components keep their result; a settled report is returned as is.",
-    responses=_NOT_FOUND,
+    description="Settled components keep their result; a settled report is returned as is. "
+    "Runs only while the version holds exactly the media pins (asset id, storage version, "
+    "checksum) the report recorded.",
+    responses={
+        **_NOT_FOUND,
+        409: {
+            "model": ErrorBody,
+            "description": "REPORT_INPUTS_CHANGED: the content is not what the report checked.",
+        },
+    },
 )
 async def refresh_validation_report(
     creative_id: UUID, report_id: UUID, ctx: ValidationRunner, db: DbSession, ports: PortsDep

@@ -5,10 +5,13 @@ New tables, all tenant data with RLS ENABLE + FORCE and the tenant_isolation pol
 - client_creatives: header of a validation-only creative (origin CLIENT_UPLOAD, workflow_mode
   VALIDATION_ONLY, both CHECK-constrained). The app may move current_version only.
 - client_creative_versions / client_creative_media: immutable versions and their uploaded
-  media in carousel order. The app may insert and read, never update or delete.
-- validation_reports: one combined check of one version, pinned to its content hash. The app
-  may finish a running report and mark it invalidated; nothing else changes.
-- correction_proposals: NRC-11 proposals and the person's accept/reject decision.
+  media in carousel order, each item pinned by asset id, S3 version id and checksum. The app
+  may insert and read, never update or delete.
+- validation_reports: one combined check of one version, pinned to its content hash and its
+  media pins. The app may finish a running report and mark it invalidated; nothing else
+  changes.
+- correction_proposals: NRC-11 proposals (a media target pins its item) and the person's
+  accept/reject decision.
 - usage_events: insert-only usage log by category (validation, correction, generation).
 
 No grants to marketing_worker: nothing here runs in the worker yet.
@@ -260,6 +263,7 @@ def upgrade() -> None:
         sa.Column("policy_bundle_id", sa.Uuid(), nullable=True),
         sa.Column("policy_bundle_version", sa.Integer(), nullable=True),
         sa.Column("study_snapshot_version", sa.Integer(), nullable=True),
+        sa.Column("media", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("components", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("blockers", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("created_by", sa.String(length=128), nullable=False),
@@ -313,6 +317,9 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("media_position", sa.Integer(), nullable=True),
+        sa.Column("media_asset_id", sa.Uuid(), nullable=True),
+        sa.Column("media_s3_version_id", sa.String(length=1024), nullable=True),
+        sa.Column("media_checksum_sha256", sa.String(length=64), nullable=True),
         sa.Column("rule_id", sa.String(length=64), nullable=True),
         sa.Column("reason", sa.Text(), nullable=False),
         sa.Column("original_text", sa.Text(), nullable=True),
@@ -378,6 +385,7 @@ def upgrade() -> None:
             sa.Enum("image", "video", name="mediakind", native_enum=False, length=32),
             nullable=False,
         ),
+        sa.Column("s3_version_id", sa.String(length=1024), nullable=True),
         sa.Column("checksum_sha256", sa.String(length=64), nullable=False),
         sa.CheckConstraint(
             "position >= 0", name=op.f("ck_client_creative_media_position_not_negative")

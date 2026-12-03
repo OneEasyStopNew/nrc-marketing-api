@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,9 +23,11 @@ from app.services.validation_only.ports import (
     ComponentResult,
     ComponentValidator,
     MediaInput,
+    MediaPin,
     NotAvailableValidator,
     ValidationSubject,
 )
+from app.services.validation_only.versions import VersionContent, content_sha256
 from scripts.seed_demo import SYNTHETIC_FACTS, demo_policy_rules
 
 # None of the validators below touch the session.
@@ -44,7 +46,11 @@ DISCLOSED = "This is a research study. Taking part is voluntary."
 
 
 def _subject(
-    *, caption: str | None = "Hello", media: int = 0, snapshot: bool = True
+    *,
+    caption: str | None = "Hello",
+    media: int = 0,
+    snapshot: bool = True,
+    storage_version: str | None = "v-1",
 ) -> ValidationSubject:
     return ValidationSubject(
         tenant_id=uuid4(),
@@ -57,7 +63,7 @@ def _subject(
         post_format=PostFormat.FEED_IMAGE,
         caption=caption,
         media=tuple(
-            MediaInput(position, uuid4(), MediaKind.IMAGE, "image/png", "1" * 64)
+            MediaInput(position, uuid4(), MediaKind.IMAGE, "image/png", "1" * 64, storage_version)
             for position in range(media)
         ),
         study_id=uuid4(),
@@ -200,6 +206,54 @@ def test_missing_study_context_needs_review_even_when_components_pass() -> None:
 
     assert combined.outcome is Outcome.NEEDS_REVIEW
     assert BlockerCode.STUDY_CONTEXT_MISSING in {blocker.code for blocker in combined.blockers}
+
+
+def test_media_without_a_storage_version_is_never_ready() -> None:
+    subject = _subject(media=1, storage_version=None)
+
+    combined = orchestration.combine(subject, _all_pass(subject))
+
+    assert combined.outcome is Outcome.NEEDS_REVIEW
+    assert combined.ready_for_approval is False
+    assert (BlockerCode.STORAGE_VERSION_MISSING, ComponentKind.IMAGE) in {
+        (blocker.code, blocker.component) for blocker in combined.blockers
+    }
+
+
+def _one_image(asset_id: UUID, storage_version: str | None) -> VersionContent:
+    return VersionContent(
+        caption=DISCLOSED,
+        media=(MediaInput(0, asset_id, MediaKind.IMAGE, "image/png", "1" * 64, storage_version),),
+        language=Language.EN,
+        channel=Channel.FACEBOOK,
+        post_format=PostFormat.FEED_IMAGE,
+        study_snapshot_id=None,
+    )
+
+
+def test_the_content_hash_pins_the_upload_and_storage_version_not_only_the_bytes() -> None:
+    asset = uuid4()
+    same_bytes = [
+        _one_image(asset, "v-1"),
+        _one_image(asset, "v-2"),
+        _one_image(asset, None),
+        _one_image(uuid4(), "v-1"),
+    ]
+
+    hashes = {content_sha256(content) for content in same_bytes}
+
+    assert len(hashes) == len(same_bytes)
+    assert content_sha256(_one_image(asset, "v-1")) == content_sha256(_one_image(asset, "v-1"))
+
+
+def test_a_missing_storage_version_never_matches_a_present_one() -> None:
+    asset = uuid4()
+    checked = MediaPin(asset, "v-1", "1" * 64)
+
+    assert MediaPin(asset, None, "1" * 64) != checked
+    assert MediaPin(asset, "v-2", "1" * 64) != checked
+    assert MediaPin(uuid4(), "v-1", "1" * 64) != checked
+    assert MediaPin(asset, "v-1", "1" * 64) == checked
 
 
 def test_a_component_reports_an_outcome_exactly_when_completed() -> None:

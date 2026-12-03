@@ -105,7 +105,8 @@ async def request(
     if creative.current_version != expected_version:
         raise VersionConflictError(details={"current_version": creative.current_version})
     loaded = await versions.load_version(db, ctx, creative_id, expected_version)
-    if body.media_position >= len(loaded.media):
+    item = next((item for item in loaded.media if item.position == body.media_position), None)
+    if item is None:
         raise NotFoundError("Media item not found.")
     try:
         handoff_id = await ports.regeneration.start(
@@ -115,6 +116,7 @@ async def request(
                 creative_id=creative_id,
                 version=expected_version,
                 media_position=body.media_position,
+                media=item.pin,
                 prompt=body.prompt,
                 accepted_estimate_max_usd=current_estimate,
                 actor=ctx.principal.sub,

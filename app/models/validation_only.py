@@ -107,6 +107,8 @@ ORIGIN_CHECK = "origin = 'CLIENT_UPLOAD'"
 MODE_CHECK = "workflow_mode = 'VALIDATION_ONLY'"
 # validation_reports.invalidation_reason / correction_proposals.decision_note sizes.
 NOTE_MAX_CHARS = 500
+# Same size as assets.s3_version_id, which it is copied from.
+STORAGE_VERSION_MAX_CHARS = 1024
 
 
 class ClientCreative(Base):
@@ -135,8 +137,10 @@ class ClientCreative(Base):
 class ClientCreativeVersion(Base):
     """Immutable content of one version. The app role may insert but never update it.
 
-    content_sha256 covers the caption, the ordered media checksums and the target context, so a
-    report bound to it proves exactly which bytes and text were checked.
+    content_sha256 covers the caption, each media item's pin (asset id, storage version id and
+    checksum, in order) and the target context, so a report bound to it proves exactly which
+    stored objects and text were checked. Identical bytes in another upload or another object
+    version hash differently.
     """
 
     __tablename__ = "client_creative_versions"
@@ -201,7 +205,10 @@ class ClientCreativeMedia(Base):
     position: Mapped[int]
     asset_id: Mapped[UUID]
     kind: Mapped[MediaKind] = mapped_column(enum_column(MediaKind))
-    # Copied from the immutable asset, so the version's hash can be checked without a join.
+    # The pin, copied from the immutable asset: which upload, which stored object version and
+    # which bytes. NULL version: the bucket kept none, so the report can't be ready (see
+    # BlockerCode.STORAGE_VERSION_MISSING); NULL never equals a present version.
+    s3_version_id: Mapped[str | None] = mapped_column(String(STORAGE_VERSION_MAX_CHARS))
     checksum_sha256: Mapped[str] = mapped_column(String(64))
 
 
@@ -242,6 +249,10 @@ class ValidationReport(Base):
     policy_bundle_id: Mapped[UUID | None]
     policy_bundle_version: Mapped[int | None]
     study_snapshot_version: Mapped[int | None]
+    # The media pins this report checked ({position, asset_id, kind, storage_version_id,
+    # checksum_sha256}), fixed at creation. A refresh runs only while the version still holds
+    # exactly these.
+    media: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
     # Component results and blockers; validated by the API schemas on the way in and out.
     components: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
     blockers: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
@@ -283,6 +294,11 @@ class CorrectionProposal(Base):
     target: Mapped[ProposalTarget] = mapped_column(enum_column(ProposalTarget))
     # Carousel position of the media item a media target changes; NULL for the caption.
     media_position: Mapped[int | None]
+    # The pin of that media item when the proposal was made. Accepting checks the base version
+    # still holds exactly this upload, object version and checksum at that position.
+    media_asset_id: Mapped[UUID | None]
+    media_s3_version_id: Mapped[str | None] = mapped_column(String(STORAGE_VERSION_MAX_CHARS))
+    media_checksum_sha256: Mapped[str | None] = mapped_column(String(64))
     rule_id: Mapped[str | None] = mapped_column(String(64))
     reason: Mapped[str] = mapped_column(Text)
     original_text: Mapped[str | None] = mapped_column(Text)

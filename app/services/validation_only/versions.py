@@ -67,11 +67,20 @@ def visible_to(ctx: TenantContext) -> tuple[ColumnElement[bool], ...]:
 
 
 def content_sha256(content: VersionContent) -> str:
+    # Each media item counts by its whole pin, not its bytes alone: the same bytes in another
+    # upload or another object version give another hash. A missing version is JSON null.
     canonical = json.dumps(
         {
             "caption": content.caption,
             "media": [
-                [item.position, item.kind.value, item.checksum_sha256] for item in content.media
+                [
+                    item.position,
+                    item.kind.value,
+                    str(item.asset_id),
+                    item.s3_version_id,
+                    item.checksum_sha256,
+                ]
+                for item in content.media
             ],
             "language": content.language.value,
             "channel": content.channel.value,
@@ -105,7 +114,11 @@ def media_kind(mime_type: str) -> MediaKind:
 async def resolve_media(
     db: AsyncSession, ctx: TenantContext, study_id: UUID, asset_ids: Sequence[UUID]
 ) -> tuple[MediaInput, ...]:
-    """The uploads, in the order given. Only READY uploads of the same study qualify.
+    """The uploads, in the order given, each pinned to its stored object version and checksum.
+
+    Only READY uploads of the same study qualify (an uploaded asset exists only once its upload
+    passed inspection). The version and checksum come from the immutable asset row, which the
+    media worker copied from the version it inspected.
 
     Raises:
         NotFoundError: an asset is unknown, not an upload, of another study or not visible.
@@ -116,7 +129,7 @@ async def resolve_media(
         return ()
     rows = (
         await db.execute(
-            select(Asset.id, Asset.mime_type, Asset.checksum_sha256).where(
+            select(Asset.id, Asset.mime_type, Asset.checksum_sha256, Asset.s3_version_id).where(
                 Asset.tenant_id == ctx.tenant_id,
                 Asset.id.in_(asset_ids),
                 Asset.origin == AssetOrigin.UPLOADED,
@@ -137,6 +150,7 @@ async def resolve_media(
                 kind=media_kind(row.mime_type),
                 mime_type=row.mime_type,
                 checksum_sha256=row.checksum_sha256,
+                s3_version_id=row.s3_version_id,
             )
         )
     return tuple(media)
@@ -192,6 +206,7 @@ async def insert_version(
             position=item.position,
             asset_id=item.asset_id,
             kind=item.kind,
+            s3_version_id=item.s3_version_id,
             checksum_sha256=item.checksum_sha256,
         )
         for item in content.media
@@ -255,6 +270,20 @@ async def bump_version(
     raise VersionConflictError(details={"current_version": current})
 
 
+def media_reads(media: Sequence[MediaInput]) -> list[ClientMediaRead]:
+    # The pins as the API shows them (and as a report stores what it checked).
+    return [
+        ClientMediaRead(
+            position=item.position,
+            asset_id=item.asset_id,
+            kind=item.kind,
+            storage_version_id=item.s3_version_id,
+            checksum_sha256=item.checksum_sha256,
+        )
+        for item in media
+    ]
+
+
 @dataclass(frozen=True, slots=True)
 class LoadedVersion:
     row: ClientCreativeVersion
@@ -285,15 +314,7 @@ class LoadedVersion:
             parent_version=row.parent_version,
             correction_proposal_id=row.correction_proposal_id,
             caption=row.caption,
-            media=[
-                ClientMediaRead(
-                    position=item.position,
-                    asset_id=item.asset_id,
-                    kind=item.kind,
-                    checksum_sha256=item.checksum_sha256,
-                )
-                for item in self.media
-            ],
+            media=media_reads(self.media),
             language=row.language,
             channel=row.channel,
             post_format=row.post_format,
@@ -367,6 +388,7 @@ async def load_version(
             kind=item.kind,
             mime_type=mime_type,
             checksum_sha256=item.checksum_sha256,
+            s3_version_id=item.s3_version_id,
         )
         for item, mime_type in media_rows
     )
@@ -377,6 +399,20 @@ async def load_version(
         facts=None if row.facts is None else StudyFacts.model_validate(row.facts),
         study_id=row.study_id,
     )
+
+
+def same_inputs(
+    loaded: LoadedVersion, content_hash: str, pinned: Sequence[ClientMediaRead]
+) -> bool:
+    """Whether a version still holds exactly what a report checked.
+
+    The hash is recomputed from the stored rows (not read from the version row), and every
+    media pin (position, kind, asset id, storage version, checksum) must be equal. A missing
+    storage version never equals a present one.
+    """
+    if content_sha256(loaded.content) != content_hash:
+        return False
+    return media_reads(loaded.media) == list(pinned)
 
 
 async def active_policy(db: AsyncSession, ctx: TenantContext) -> PolicyBundleRead | None:

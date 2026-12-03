@@ -23,12 +23,33 @@ from app.schemas.validations import CoverageGap, Finding, RuleResult
 
 
 @dataclass(frozen=True, slots=True)
+class MediaPin:
+    """Exactly which stored object was checked: the upload, its S3 object version, its bytes.
+
+    Two pins match only when all three are equal, so identical bytes in another upload or in
+    another object version never match. A missing version (an unversioned bucket) matches only
+    a missing version of the same asset and checksum, never a present one; content pinned that
+    way is never ready for approval (STORAGE_VERSION_MISSING).
+    """
+
+    asset_id: UUID
+    s3_version_id: str | None
+    checksum_sha256: str
+
+
+@dataclass(frozen=True, slots=True)
 class MediaInput:
     position: int
     asset_id: UUID
     kind: MediaKind
     mime_type: str
     checksum_sha256: str
+    # The S3 object version the asset was stored as; None when the bucket kept no version.
+    s3_version_id: str | None
+
+    @property
+    def pin(self) -> MediaPin:
+        return MediaPin(self.asset_id, self.s3_version_id, self.checksum_sha256)
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +225,8 @@ class RegenerationHandoffRequest:
     creative_id: UUID
     version: int
     media_position: int
+    # The exact stored object being replaced (upload, object version, bytes).
+    media: MediaPin
     prompt: str
     accepted_estimate_max_usd: Decimal
     actor: str

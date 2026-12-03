@@ -51,6 +51,8 @@ class BlockerCode(StrEnum):
     EXTRACTION_FAILED = "EXTRACTION_FAILED"
     RULES_MISSING = "RULES_MISSING"
     STUDY_CONTEXT_MISSING = "STUDY_CONTEXT_MISSING"
+    # A media item has no storage (S3 object) version: the checked bytes can't be pinned.
+    STORAGE_VERSION_MISSING = "STORAGE_VERSION_MISSING"
     OUTCOME_FAIL = "OUTCOME_FAIL"
     OUTCOME_NEEDS_REVIEW = "OUTCOME_NEEDS_REVIEW"
 
@@ -139,10 +141,25 @@ class RegenerationRequestCreate(RequestModel):
     media_position: int = Field(ge=0, lt=MAX_MEDIA_ITEMS)
 
 
+_STORAGE_VERSION_DESCRIPTION: Final = (
+    "The stored object version (S3 version id) that is pinned. Null when storage kept no "
+    "version; such content is never ready for approval (STORAGE_VERSION_MISSING)."
+)
+
+
+class MediaPinRead(ApiModel):
+    """Exactly which stored object: the upload, its object version and its bytes."""
+
+    asset_id: UUID
+    storage_version_id: str | None = Field(description=_STORAGE_VERSION_DESCRIPTION)
+    checksum_sha256: str
+
+
 class ClientMediaRead(ApiModel):
     position: int
     asset_id: UUID
     kind: MediaKind
+    storage_version_id: str | None = Field(description=_STORAGE_VERSION_DESCRIPTION)
     checksum_sha256: str
 
 
@@ -165,7 +182,10 @@ class ClientCreativeVersionRead(ApiModel):
         description="Null when the study has no approved snapshot; study-fact checks then need "
         "review."
     )
-    content_sha256: str = Field(description="Hash of the caption, media checksums and target.")
+    content_sha256: str = Field(
+        description="Hash of the caption, each media pin (asset id, storage version, checksum) "
+        "and the target."
+    )
     created_by: str
     created_at: datetime
 
@@ -205,6 +225,10 @@ class ValidationReportRead(ValidationReportSummary):
 
     creative_id: UUID
     content_sha256: str
+    media: list[ClientMediaRead] = Field(
+        description="The media pins this report checked; it never applies to other uploads or "
+        "object versions, even with identical bytes."
+    )
     policy_bundle_version: int | None
     study_snapshot_version: int | None
     components: list[ComponentReport]
@@ -250,6 +274,9 @@ class CorrectionProposalRead(ApiModel):
     report_id: UUID
     target: ProposalTarget
     media_position: int | None
+    media: MediaPinRead | None = Field(
+        description="The media item it was made for; accepting needs exactly this pin."
+    )
     rule_id: str | None
     reason: str
     original_text: str | None

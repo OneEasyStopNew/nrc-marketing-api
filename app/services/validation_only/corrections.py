@@ -34,6 +34,7 @@ from app.schemas.validation_only import (
     CorrectionProposalPage,
     CorrectionProposalRead,
     DiffOp,
+    MediaPinRead,
     RepairAction,
 )
 from app.schemas.validations import Finding
@@ -50,6 +51,7 @@ from app.services.validation_only.errors import (
 from app.services.validation_only.ports import (
     CorrectionsUnavailable,
     MediaInput,
+    MediaPin,
     ProposedCorrection,
     ValidationOnlyPorts,
 )
@@ -97,7 +99,9 @@ async def request_proposals(
 
     creative = await versions.load_creative(db, ctx, creative_id, lock=True)
     version = creative.current_version
-    report = await reports.latest_report(db, ctx, creative_id, version)
+    loaded = await versions.load_version(db, ctx, creative_id, version)
+    # Only a finished report of exactly this content (hash and media pins) can be corrected.
+    report = await reports.matching_report(db, ctx, loaded)
     if report is None or report.outcome is None:
         raise ReportRequiredError()
     already = await db.scalar(
@@ -111,8 +115,8 @@ async def request_proposals(
     if already is not None:
         # The engine is asked once per report; its proposals are already stored.
         return await list_proposals(db, ctx, creative_id, ports), False
-    loaded = await versions.load_version(db, ctx, creative_id, version)
     subject = versions.subject_of(ctx, loaded, await versions.active_policy(db, ctx))
+    pins = {item.position: item.pin for item in loaded.media}
     findings: list[Finding] = [
         finding
         for component in orchestration.public_components(report.components)
@@ -123,6 +127,9 @@ async def request_proposals(
     except CorrectionsUnavailable as error:
         raise CorrectionsNotAvailableError(str(error)) from error
     for item in proposed[:MAX_PROPOSALS]:
+        # A media target pins the item it was made for; an unknown position pins nothing and
+        # can never be accepted.
+        pin = None if item.media_position is None else pins.get(item.media_position)
         db.add(
             CorrectionProposal(
                 id=uuid4(),
@@ -132,6 +139,9 @@ async def request_proposals(
                 report_id=report.id,
                 target=item.target,
                 media_position=item.media_position,
+                media_asset_id=None if pin is None else pin.asset_id,
+                media_s3_version_id=None if pin is None else pin.s3_version_id,
+                media_checksum_sha256=None if pin is None else pin.checksum_sha256,
                 rule_id=item.rule_id,
                 reason=item.reason,
                 original_text=item.original_text,
@@ -357,9 +367,13 @@ async def _apply_to_media(
     ports: ValidationOnlyPorts,
     estimate_max_usd: Decimal,
 ) -> tuple[MediaInput, ...]:
-    # Overlay or subtitle text rendered by NRC-11 into a new upload of the same study.
+    # Overlay or subtitle text rendered by NRC-11 into a new upload of the same study, only on
+    # exactly the stored object the proposal was made for (upload, object version, bytes).
     position = proposal.media_position
-    if proposal.target not in _MEDIA_TEXT or position is None or position >= len(base.media):
+    if proposal.target not in _MEDIA_TEXT or position is None:
+        raise CorrectionNotApplicableError()
+    current = next((item for item in base.media if item.position == position), None)
+    if current is None or current.pin != _pinned(proposal):
         raise CorrectionNotApplicableError()
     subject = versions.subject_of(ctx, base, None)
     try:
@@ -385,10 +399,19 @@ async def _apply_to_media(
             kind=replacement.kind,
             mime_type=replacement.mime_type,
             checksum_sha256=replacement.checksum_sha256,
+            s3_version_id=replacement.s3_version_id,
         )
         if item.position == position
         else item
         for item in base.media
+    )
+
+
+def _pinned(proposal: CorrectionProposal) -> MediaPin | None:
+    if proposal.media_asset_id is None or proposal.media_checksum_sha256 is None:
+        return None
+    return MediaPin(
+        proposal.media_asset_id, proposal.media_s3_version_id, proposal.media_checksum_sha256
     )
 
 
@@ -490,6 +513,7 @@ def word_diff(before: str | None, after: str | None) -> list[DiffOp]:
 
 
 def _read(row: CorrectionProposal) -> CorrectionProposalRead:
+    pin = _pinned(row)
     return CorrectionProposalRead(
         proposal_id=row.id,
         creative_id=row.creative_id,
@@ -497,6 +521,13 @@ def _read(row: CorrectionProposal) -> CorrectionProposalRead:
         report_id=row.report_id,
         target=row.target,
         media_position=row.media_position,
+        media=None
+        if pin is None
+        else MediaPinRead(
+            asset_id=pin.asset_id,
+            storage_version_id=pin.s3_version_id,
+            checksum_sha256=pin.checksum_sha256,
+        ),
         rule_id=row.rule_id,
         reason=row.reason,
         original_text=row.original_text,

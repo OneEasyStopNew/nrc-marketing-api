@@ -85,10 +85,16 @@ async def create(
 
 
 async def get(db: AsyncSession, ctx: TenantContext, creative_id: UUID) -> ClientCreativeRead:
-    """Raises NotFoundError when no such creative is visible to the caller."""
+    """The creative and its current version's status.
+
+    Only a report that checked exactly the stored content (hash and every media pin) counts.
+
+    Raises:
+        NotFoundError: no such creative visible to the caller.
+    """
     creative = await versions.load_creative(db, ctx, creative_id)
     loaded = await versions.load_version(db, ctx, creative_id, creative.current_version)
-    latest = await reports.latest_report(db, ctx, creative_id, creative.current_version)
+    latest = await reports.matching_report(db, ctx, loaded)
     return ClientCreativeRead(
         id=creative.id,
         study_id=creative.study_id,

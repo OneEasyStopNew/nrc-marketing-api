@@ -129,6 +129,7 @@ def combine(subject: ValidationSubject, results: Sequence[ComponentResult]) -> C
                 message="The study has no approved snapshot; study-fact checks need review.",
             )
         )
+    blockers.extend(_unpinned(subject))
     if pending:
         return Combined(ExecutionState.RUNNING, None, False, blockers)
 
@@ -150,6 +151,22 @@ def combine(subject: ValidationSubject, results: Sequence[ComponentResult]) -> C
             )
         )
     return Combined(ExecutionState.SUCCEEDED, outcome, outcome is Outcome.PASS, blockers)
+
+
+def _unpinned(subject: ValidationSubject) -> list[ReportBlocker]:
+    # Without a storage version the object under the key could change after the check (NRC-3
+    # accepts uploads from an unversioned bucket, with a warning), so a result about it can
+    # never make the content ready for approval.
+    return [
+        ReportBlocker(
+            code=BlockerCode.STORAGE_VERSION_MISSING,
+            component=ComponentKind.VIDEO if item.kind is MediaKind.VIDEO else ComponentKind.IMAGE,
+            message=f"Media item {item.position} has no storage version, so the checked bytes "
+            "can't be pinned. Upload it again to versioned storage.",
+        )
+        for item in subject.media
+        if item.s3_version_id is None
+    ]
 
 
 class _StoredComponent(ComponentReport):

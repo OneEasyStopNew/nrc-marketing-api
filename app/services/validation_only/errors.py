@@ -20,6 +20,12 @@ class ReportRequiredError(ConflictError):
     default_message = "Validate the current version before asking for corrections."
 
 
+class ReportInputsChangedError(ConflictError):
+    # The version's stored content (hash or a media pin) is not what the report checked.
+    code = "REPORT_INPUTS_CHANGED"
+    default_message = "The content no longer matches what this report checked. Validate again."
+
+
 class CorrectionNotOpenError(ConflictError):
     # details.status: the proposal's status (ACCEPTED, REJECTED or SUPERSEDED).
     code = "CORRECTION_NOT_OPEN"

@@ -1,8 +1,10 @@
 """Combined validation reports of validation-only creatives (NRC-40).
 
-A report pins one version (and its content hash), the active policy bundle and the study
-snapshot. It is RUNNING while a mandatory component is pending and SUCCEEDED once every one has
-settled; a refresh re-runs only the pending components. A newer version invalidates it.
+A report pins one version (its content hash and each media item's asset id, storage version and
+checksum), the active policy bundle and the study snapshot. It is RUNNING while a mandatory
+component is pending and SUCCEEDED once every one has settled; a refresh re-runs only the
+pending components, and only while the version still holds exactly the pinned inputs. A newer
+version invalidates it. A report counts for the content status only while its pins match.
 """
 
 from datetime import UTC, datetime
@@ -19,6 +21,7 @@ from app.models.enums import ExecutionState
 from app.models.validation_only import ComponentStatus, UsageCategory
 from app.schemas.validation_only import (
     ApprovalStatus,
+    ClientMediaRead,
     ContentStatus,
     ReportBlocker,
     ReportCreate,
@@ -27,6 +30,7 @@ from app.schemas.validation_only import (
 )
 from app.services import idempotency
 from app.services.validation_only import orchestration, usage, versions
+from app.services.validation_only.errors import ReportInputsChangedError
 from app.services.validation_only.ports import ComponentResult, ValidationOnlyPorts
 
 CREATE_ROUTE: Final = "POST /client-creatives/{id}/validation-reports"
@@ -90,6 +94,7 @@ async def validate_version(
         policy_bundle_id=None if policy is None else policy.policy_bundle_id,
         policy_bundle_version=None if policy is None else policy.version,
         study_snapshot_version=loaded.snapshot_version,
+        media=[item.model_dump(mode="json") for item in versions.media_reads(loaded.media)],
         components=orchestration.to_stored(subject, results),
         blockers=[blocker.model_dump(mode="json") for blocker in combined.blockers],
         created_by=ctx.principal.sub,
@@ -112,6 +117,8 @@ async def refresh_report(
 
     Raises:
         NotFoundError: no such report visible to the caller.
+        ReportInputsChangedError: the version no longer holds exactly the pinned inputs (hash
+            or a media item's asset, storage version or checksum); nothing is changed.
     """
     report = await db.scalar(
         _visible_report(ctx, creative_id, report_id).with_for_update(of=ValidationReport)
@@ -122,6 +129,8 @@ async def refresh_report(
         return await get_report(db, ctx, creative_id, report_id, ports)
 
     loaded = await versions.load_version(db, ctx, creative_id, report.creative_version)
+    if not versions.same_inputs(loaded, report.content_sha256, pinned_media(report)):
+        raise ReportInputsChangedError()
     policy = await versions.pinned_policy(db, ctx, report.policy_bundle_id)
     subject = versions.subject_of(ctx, loaded, policy)
     previous = orchestration.from_stored(report.components)
@@ -173,6 +182,7 @@ async def get_report(
         **_summary(report, current_version).model_dump(),
         creative_id=report.creative_id,
         content_sha256=report.content_sha256,
+        media=pinned_media(report),
         policy_bundle_version=report.policy_bundle_version,
         study_snapshot_version=report.study_snapshot_version,
         components=orchestration.public_components(report.components),
@@ -202,6 +212,26 @@ async def latest_report(
         .limit(1)
     )
     return report
+
+
+async def matching_report(
+    db: AsyncSession, ctx: TenantContext, loaded: versions.LoadedVersion
+) -> ValidationReport | None:
+    """The newest valid report of a version, only if it checked exactly what the version holds.
+
+    A report whose hash or media pins differ from the stored version (another upload or object
+    version, even with identical bytes) is not used: the content counts as not validated.
+    """
+    report = await latest_report(db, ctx, loaded.row.creative_id, loaded.row.version)
+    if report is None or not versions.same_inputs(
+        loaded, report.content_sha256, pinned_media(report)
+    ):
+        return None
+    return report
+
+
+def pinned_media(report: ValidationReport) -> list[ClientMediaRead]:
+    return [ClientMediaRead.model_validate(item) for item in report.media]
 
 
 def summary_of(report: ValidationReport, current_version: int) -> ValidationReportSummary:

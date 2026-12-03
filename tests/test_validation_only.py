@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from sqlalchemy import insert, select, text
+from sqlalchemy import insert, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
@@ -20,7 +20,9 @@ from app.api.deps import ContextProviderDep, ContextTimeoutDep
 from app.api.routes.client_creatives import get_validation_only_ports
 from app.models import (
     Asset,
+    ClientCreativeMedia,
     ClientCreativeVersion,
+    CorrectionProposal,
     CreditReservation,
     Job,
     MediaUpload,
@@ -151,6 +153,18 @@ def caption_fix(subject: ValidationSubject) -> list[ProposedCorrection]:
     ]
 
 
+def overlay_fix(subject: ValidationSubject) -> list[ProposedCorrection]:
+    return [
+        ProposedCorrection(
+            target=ProposalTarget.IMAGE_OVERLAY,
+            reason="SIMULATED: overlay text lacks the disclosure.",
+            media_position=0,
+            original_text="Join now",
+            proposed_text="Join our research study. Taking part is voluntary.",
+        )
+    ]
+
+
 @dataclass
 class Ports:
     validators: dict[ComponentKind, ComponentValidator] = field(default_factory=dict)
@@ -161,6 +175,12 @@ class Ports:
 @pytest.fixture
 def ports() -> Ports:
     return Ports()
+
+
+def _media_checks_pass(ports: Ports) -> None:
+    # SIMULATED image and cross-media checks that pass, so only the pins decide readiness.
+    for kind in (ComponentKind.IMAGE, ComponentKind.CROSS_MEDIA):
+        ports.validators[kind] = ScriptedValidator(kind, [_completed(kind)])
 
 
 @pytest.fixture
@@ -189,10 +209,14 @@ async def _upload(
     *,
     mime_type: str = "image/png",
     checksum: str | None = None,
+    version_id: str | None = None,
+    versioned: bool = True,
 ) -> UUID:
-    # A READY NRC-3 upload and its asset, as the media worker leaves them.
+    # A READY NRC-3 upload and its asset, as the media worker leaves them. A versioned bucket
+    # gives every stored object its own version id; versioned=False is a bucket without one.
     asset_id = uuid4()
     digest = checksum or uuid4().hex * 2
+    s3_version_id = version_id or (f"v-{uuid4().hex}" if versioned else None)
     async with as_tenant_owner(connection, tenant_id):
         await connection.execute(
             insert(MediaUpload).values(
@@ -207,6 +231,7 @@ async def _upload(
                 declared_checksum_sha256=digest,
                 bucket="nrc-test-media",
                 s3_key=f"uploads/{asset_id}.png",
+                s3_version_id=s3_version_id,
                 upload_url_expires_at=datetime(2026, 12, 1, tzinfo=UTC),
                 identifiable_person=IdentifiablePerson.NO,
                 created_by="creator-a",
@@ -222,6 +247,7 @@ async def _upload(
                 origin="uploaded",
                 bucket="nrc-test-media",
                 s3_key=f"uploads/{asset_id}.png",
+                s3_version_id=s3_version_id,
                 mime_type=mime_type,
                 width_px=1080,
                 height_px=1080,
@@ -935,20 +961,10 @@ async def test_rendered_overlay_correction_replaces_only_that_media_item(
     ports: Ports,
 ) -> None:
     original = await _upload(connection, world.a.tenant_id, world.a.study_id)
-    rendered = await _upload(connection, world.a.tenant_id, world.a.study_id)
-
-    def overlay(subject: ValidationSubject) -> list[ProposedCorrection]:
-        return [
-            ProposedCorrection(
-                target=ProposalTarget.IMAGE_OVERLAY,
-                reason="SIMULATED: overlay text lacks the disclosure.",
-                media_position=0,
-                original_text="Join now",
-                proposed_text="Join our research study. Taking part is voluntary.",
-            )
-        ]
-
-    ports.corrections = FakeCorrections(overlay, rendered_asset=rendered)
+    rendered = await _upload(
+        connection, world.a.tenant_id, world.a.study_id, version_id="v-rendered"
+    )
+    ports.corrections = FakeCorrections(overlay_fix, rendered_asset=rendered)
     created = await _created(client, auth, world, media=[original])
     await _reported(client, auth, world, created["id"])
     proposal = (await _post(client, auth, world, f"{created['id']}/correction-proposals")).json()[
@@ -966,9 +982,195 @@ async def test_rendered_overlay_correction_replaces_only_that_media_item(
     assert accepted.status_code == 200, accepted.text
     current = accepted.json()["creative"]["current"]
     assert [item["asset_id"] for item in current["media"]] == [str(rendered)]
+    assert current["media"][0]["storage_version_id"] == "v-rendered"
     assert current["caption"] == CLEAN
     first = await _get(client, auth, world, f"{created['id']}/versions/1")
     assert [item["asset_id"] for item in first["media"]] == [str(original)]
+
+
+# ---- Media pins: which upload, which stored object version, which bytes.
+
+
+async def test_identical_bytes_in_another_upload_are_not_the_checked_content(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    connection: AsyncConnection,
+    ports: Ports,
+) -> None:
+    _media_checks_pass(ports)
+    same_bytes = "ab" * 32
+    first, second = [
+        await _upload(
+            connection, world.a.tenant_id, world.a.study_id, checksum=same_bytes, version_id="v-1"
+        )
+        for _ in range(2)
+    ]
+    created = await _created(client, auth, world, media=[first])
+    first_report = await _reported(client, auth, world, created["id"])
+
+    response = await _post(
+        client,
+        auth,
+        world,
+        f"{created['id']}/versions",
+        {"media_asset_ids": [str(second)]},
+        if_match='"1"',
+    )
+
+    assert response.status_code == 201, response.text
+    replaced = response.json()
+    assert first_report["outcome"] == "PASS"
+    assert first_report["media"] == created["current"]["media"]
+    assert replaced["current"]["media"][0]["checksum_sha256"] == same_bytes
+    assert replaced["current"]["content_sha256"] != created["current"]["content_sha256"]
+    second_report = await _get(
+        client,
+        auth,
+        world,
+        f"{created['id']}/validation-reports/{replaced['latest_report']['report_id']}",
+    )
+    assert [item["asset_id"] for item in second_report["media"]] == [str(second)]
+    assert second_report["content_sha256"] == replaced["current"]["content_sha256"]
+    old = await _get(
+        client, auth, world, f"{created['id']}/validation-reports/{first_report['report_id']}"
+    )
+    assert [item["asset_id"] for item in old["media"]] == [str(first)]
+    assert old["invalidated_at"] is not None
+
+
+async def _repin_media_version(
+    connection: AsyncConnection, tenant_id: UUID, asset_id: UUID, version: str | None
+) -> None:
+    # The same asset and bytes, but the stored row now names another object version (or none):
+    # what a report checked is no longer what the version holds.
+    async with as_tenant_owner(connection, tenant_id):
+        await connection.execute(
+            update(ClientCreativeMedia)
+            .where(ClientCreativeMedia.asset_id == asset_id)
+            .values(s3_version_id=version)
+        )
+
+
+@pytest.mark.parametrize("stored_version", ["v-other", None])
+async def test_refresh_refuses_a_media_item_with_another_storage_version(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    connection: AsyncConnection,
+    ports: Ports,
+    stored_version: str | None,
+) -> None:
+    image = ScriptedValidator(
+        ComponentKind.IMAGE,
+        [
+            ComponentResult(component=ComponentKind.IMAGE, status=ComponentStatus.PENDING),
+            _completed(ComponentKind.IMAGE),
+        ],
+    )
+    cross = ScriptedValidator(ComponentKind.CROSS_MEDIA, [_completed(ComponentKind.CROSS_MEDIA)])
+    ports.validators.update({ComponentKind.IMAGE: image, ComponentKind.CROSS_MEDIA: cross})
+    asset = await _upload(connection, world.a.tenant_id, world.a.study_id, version_id="v-checked")
+    created = await _created(client, auth, world, media=[asset])
+    running = await _reported(client, auth, world, created["id"])
+    await _repin_media_version(connection, world.a.tenant_id, asset, stored_version)
+
+    refreshed = await _post(
+        client, auth, world, f"{created['id']}/validation-reports/{running['report_id']}/refresh"
+    )
+    after = await _get(
+        client, auth, world, f"{created['id']}/validation-reports/{running['report_id']}"
+    )
+    creative = await _get(client, auth, world, created["id"])
+
+    assert running["media"][0]["storage_version_id"] == "v-checked"
+    assert refreshed.status_code == 409, refreshed.text
+    assert refreshed.json()["code"] == "REPORT_INPUTS_CHANGED"
+    assert after["state"] == "RUNNING"
+    assert image.calls == 1
+    assert creative["content_status"] == "NOT_VALIDATED"
+
+
+async def test_a_passed_report_does_not_clear_another_storage_version(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    connection: AsyncConnection,
+    ports: Ports,
+) -> None:
+    _media_checks_pass(ports)
+    asset = await _upload(connection, world.a.tenant_id, world.a.study_id, version_id="v-checked")
+    created = await _created(client, auth, world, media=[asset])
+    report = await _reported(client, auth, world, created["id"])
+    ready = await _get(client, auth, world, created["id"])
+
+    await _repin_media_version(connection, world.a.tenant_id, asset, "v-other")
+    after = await _get(client, auth, world, created["id"])
+
+    assert report["outcome"] == "PASS"
+    assert ready["content_status"] == "READY_FOR_APPROVAL"
+    assert after["content_status"] == "NOT_VALIDATED"
+    assert after["latest_report"] is None
+
+
+async def test_media_without_a_storage_version_is_never_ready_for_approval(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    connection: AsyncConnection,
+    ports: Ports,
+) -> None:
+    _media_checks_pass(ports)
+    asset = await _upload(connection, world.a.tenant_id, world.a.study_id, versioned=False)
+    created = await _created(client, auth, world, media=[asset])
+
+    report = await _reported(client, auth, world, created["id"])
+
+    assert created["current"]["media"][0]["storage_version_id"] is None
+    assert report["outcome"] == "NEEDS_REVIEW"
+    assert report["ready_for_approval"] is False
+    assert ("STORAGE_VERSION_MISSING", "image") in _blockers(report)
+
+
+async def test_overlay_correction_applies_only_to_the_pinned_media_item(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    connection: AsyncConnection,
+    ports: Ports,
+) -> None:
+    checksum = "cd" * 32
+    original = await _upload(
+        connection, world.a.tenant_id, world.a.study_id, checksum=checksum, version_id="v-checked"
+    )
+    rendered = await _upload(connection, world.a.tenant_id, world.a.study_id)
+    ports.corrections = FakeCorrections(overlay_fix, rendered_asset=rendered)
+    created = await _created(client, auth, world, media=[original])
+    await _reported(client, auth, world, created["id"])
+    proposal = (await _post(client, auth, world, f"{created['id']}/correction-proposals")).json()[
+        "items"
+    ][0]
+    # The proposal now names another object version of the same upload and bytes.
+    async with as_tenant_owner(connection, world.a.tenant_id):
+        await connection.execute(update(CorrectionProposal).values(media_s3_version_id="v-other"))
+
+    accepted = await _post(
+        client,
+        auth,
+        world,
+        f"{created['id']}/correction-proposals/{proposal['proposal_id']}/accept",
+        if_match='"1"',
+    )
+    creative = await _get(client, auth, world, created["id"])
+
+    assert proposal["media"] == {
+        "asset_id": str(original),
+        "storage_version_id": "v-checked",
+        "checksum_sha256": checksum,
+    }
+    assert accepted.status_code == 409, accepted.text
+    assert accepted.json()["code"] == "CORRECTION_NOT_APPLICABLE"
+    assert creative["version"] == 1
 
 
 # ---- Paid regeneration opt-in and zero generation.
@@ -1019,6 +1221,8 @@ async def test_regeneration_needs_explicit_confirmed_opt_in(
     assert started.status_code == 202, started.text
     assert replay.json()["handoff_ref"] == started.json()["handoff_ref"]
     assert len(handoff.started) == 1
+    assert handoff.started[0].media.asset_id == asset
+    assert handoff.started[0].media.s3_version_id is not None
     usage = await _usage(connection, world.a.tenant_id)
     assert ("generation", "higgsfield") in usage
 
