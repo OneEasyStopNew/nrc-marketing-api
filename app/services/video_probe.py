@@ -5,9 +5,10 @@ killed when it runs out, never in a thread: a thread cannot be stopped and every
 another. The probe opens only the local file (protocol whitelist), its output is capped and parsed
 into small models, and every limit comes from settings.
 
-The probe reads headers and the index; it does not decode the picture. A file whose media data is
-damaged but whose headers are fine passes here, and the later step that extracts frames
-(validation) fails on it with its own reason.
+The probe reads headers and the index. A clip inside every limit is then decoded once, to nowhere,
+by a second child process under its own timeout, so damaged picture or sound data is refused here
+(VIDEO_CORRUPT) and not by the later step that extracts frames. Both children have an
+address-space limit on a POSIX worker.
 """
 
 import asyncio
@@ -36,6 +37,9 @@ MP4_BRANDS: Final = frozenset(
 )
 ALLOWED_VIDEO_CODECS: Final = frozenset({"h264"})
 ALLOWED_AUDIO_CODECS: Final = frozenset({"aac", "mp3"})
+# Decoder threads for the decode check: enough to finish a clip well inside its timeout, few
+# enough that a worker pod with several uploads in flight is not starved.
+DECODE_THREADS: Final = 2
 # A real clip has a video stream, maybe an audio stream and a few data tracks.
 MAX_STREAMS: Final = 8
 # ffprobe's JSON for a clip is a few KiB; anything near this is not a normal file.
@@ -50,6 +54,10 @@ PROBE_TIMED_OUT: Final = "The video probe timed out"
 _VERSION_PATTERN: Final = re.compile(r"^\S+ version (\S{1,60})")
 # Only what a child needs to start; nothing from the worker's environment (credentials) reaches it.
 _CHILD_ENV_KEYS: Final = ("PATH", "SYSTEMROOT")
+# sh -c 'ulimit -v <KiB> && shift && exec "$@"': the first argument is the limit, the rest the tool.
+_ULIMIT_SCRIPT: Final = 'ulimit -v "$1" && shift && exec "$@"'
+# The exit codes of a POSIX shell that could not run a command (not found, not executable).
+_SHELL_CANNOT_RUN: Final = frozenset({126, 127})
 
 
 class VideoProbeUnavailableError(Exception):
@@ -144,17 +152,36 @@ def _child_env() -> dict[str, str]:
     return {key: os.environ[key] for key in _CHILD_ENV_KEYS if key in os.environ}
 
 
-async def run_limited(argv: list[str], *, timeout_seconds: float, max_output: int) -> bytes:
+def _with_memory_limit(argv: list[str], memory_bytes: int | None) -> list[str]:
+    # A POSIX worker starts the tool through the shell's `ulimit -v` and `exec`, so the limit
+    # binds the tool itself and no argument is ever parsed as shell text (they are "$@").
+    # Windows (local development) has no such limit; the pod's limit is the bound there.
+    if memory_bytes is None or os.name != "posix":
+        return argv
+    return ["/bin/sh", "-c", _ULIMIT_SCRIPT, "sh", str(memory_bytes // 1024), *argv]
+
+
+async def run_limited(
+    argv: list[str],
+    *,
+    timeout_seconds: float,
+    max_output: int,
+    memory_bytes: int | None = None,
+) -> bytes:
     """Run argv (no shell) and return its stdout, killing it at the timeout or the output cap.
+
+    With memory_bytes the child's address space is limited (POSIX): a tool that needs more fails
+    like any other crash.
 
     Raises:
         VideoProbeUnavailableError: the program could not be started.
         VideoProbeTimeoutError: it ran past the timeout.
         MediaRejectedError: VIDEO_CORRUPT, it exited with an error or wrote more than max_output.
     """
+    limited = _with_memory_limit(argv, memory_bytes)
     try:
         proc = await asyncio.create_subprocess_exec(
-            *argv, stdin=DEVNULL, stdout=PIPE, stderr=DEVNULL, env=_child_env()
+            *limited, stdin=DEVNULL, stdout=PIPE, stderr=DEVNULL, env=_child_env()
         )
     except OSError:
         # No arguments are logged: they hold the temp file's path, which is not a secret but is
@@ -177,20 +204,28 @@ async def run_limited(argv: list[str], *, timeout_seconds: float, max_output: in
             proc.kill()
         # Reaped, and the pipe drained and closed, even when this task is being cancelled.
         await asyncio.shield(proc.communicate())
+    if limited is not argv and code in _SHELL_CANNOT_RUN:
+        # The shell could not start the tool (missing or not executable): not the file's fault.
+        raise VideoProbeUnavailableError(PROBE_UNAVAILABLE)
     if code != 0:
         raise _corrupt()
     return bytes(output)
 
 
-async def probe_version(binary: str, *, timeout_seconds: float) -> str:
-    """The probe tool's version, recorded with every result. Call once when the worker starts.
+async def probe_version(
+    binary: str, *, timeout_seconds: float, memory_bytes: int | None = None
+) -> str:
+    """A tool's version (the probe's is recorded with every result). Call when the worker starts.
 
     Raises:
         VideoProbeUnavailableError: the tool is missing or did not answer sensibly.
     """
     try:
         out = await run_limited(
-            [binary, "-version"], timeout_seconds=timeout_seconds, max_output=MAX_PROBE_OUTPUT_BYTES
+            [binary, "-version"],
+            timeout_seconds=timeout_seconds,
+            max_output=MAX_PROBE_OUTPUT_BYTES,
+            memory_bytes=memory_bytes,
         )
     except VideoProbeTimeoutError, MediaRejectedError:
         raise VideoProbeUnavailableError(PROBE_UNAVAILABLE) from None
@@ -358,5 +393,43 @@ async def inspect_video(path: Path, settings: Settings, *, inspector_version: st
         ],
         timeout_seconds=settings.video_inspect_timeout_seconds,
         max_output=MAX_PROBE_OUTPUT_BYTES,
+        memory_bytes=settings.video_tool_memory_bytes,
     )
-    return evaluate(output, settings, inspector_version=inspector_version)
+    info = evaluate(output, settings, inspector_version=inspector_version)
+    # Only a clip inside every limit is decoded, so the work is bounded by those limits.
+    await check_decodes(path, settings)
+    return info
+
+
+async def check_decodes(path: Path, settings: Settings) -> None:
+    """Decode the whole clip once, to nowhere, and refuse it if the decoder finds an error.
+
+    The headers can be perfect while the picture or sound data is damaged; this is what finds it.
+    -xerror makes the first decode error end the run with a failure status.
+
+    Raises:
+        MediaRejectedError: VIDEO_CORRUPT, the decoder reported an error.
+        VideoProbeUnavailableError: the decoder could not run (retry later).
+        VideoProbeTimeoutError: the decoder was killed at VIDEO_DECODE_TIMEOUT_SECONDS.
+    """
+    await run_limited(
+        [
+            settings.video_decode_binary,
+            "-nostdin",
+            "-v",
+            "error",
+            "-xerror",
+            "-protocol_whitelist",
+            "file",
+            "-threads",
+            str(DECODE_THREADS),
+            "-i",
+            f"file:{path}",
+            "-f",
+            "null",
+            "-",
+        ],
+        timeout_seconds=settings.video_decode_timeout_seconds,
+        max_output=MAX_PROBE_OUTPUT_BYTES,
+        memory_bytes=settings.video_tool_memory_bytes,
+    )

@@ -110,11 +110,18 @@ def test_video_upload_defaults_are_separate_from_the_image_limits() -> None:
     assert settings.upload_video_max_frames == 90 * 60
     assert settings.video_inspect_timeout_seconds == 30
     assert settings.video_probe_binary == "ffprobe"
+    assert settings.video_decode_binary == "ffmpeg"
+    assert settings.video_decode_timeout_seconds == 120
+    assert settings.video_tool_memory_bytes == 2 * 1024**3
+    assert settings.media_download_timeout_seconds == 300
 
 
 @pytest.mark.parametrize(
     ("field", "at_limit", "over"),
     [
+        ("video_decode_timeout_seconds", 900, 901),
+        ("video_tool_memory_bytes", 16 * 1024**3, 16 * 1024**3 + 1),
+        ("media_download_timeout_seconds", 3_600, 3_601),
         ("upload_video_max_bytes", 524_288_000, 524_288_001),
         ("upload_video_max_seconds", 600, 601),
         ("upload_video_max_long_edge", 7680, 7681),
@@ -134,6 +141,9 @@ def test_video_limits_are_bounded_at_exactly_the_limit(
 @pytest.mark.parametrize(
     ("field", "too_small"),
     [
+        ("video_decode_timeout_seconds", 9),
+        ("video_tool_memory_bytes", 256 * 1024**2 - 1),
+        ("media_download_timeout_seconds", 9),
         ("upload_video_max_bytes", 1023),
         ("upload_video_max_seconds", 0),
         ("upload_video_max_long_edge", 0),

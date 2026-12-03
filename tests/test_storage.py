@@ -4,6 +4,7 @@ import base64
 import hashlib
 import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -22,6 +23,7 @@ from app.services.storage import (
     PresignedUpload,
     StorageError,
     StorageNotConfiguredError,
+    StorageTimeoutError,
     new_upload_key,
 )
 from tests.conftest import BUCKET, ENDPOINT, needs_seaweedfs
@@ -503,6 +505,29 @@ async def test_version_calls_raise_a_safe_storage_error_when_unreachable(
             await call
         assert BUCKET not in str(raised.value)
         assert raised.value.__cause__ is None
+
+
+@needs_seaweedfs
+async def test_download_to_streams_the_object_and_stops_past_its_deadline(
+    storage: ObjectStorage, tmp_path: Path
+) -> None:
+    key = f"uploads/download-test/{uuid4()}.bin"
+    body = b"synthetic" * 1000
+    _raw_client().put_object(Bucket=BUCKET, Key=key, Body=body)
+
+    done = await storage.download_to(
+        tmp_path / "ok", key, version_id=None, max_bytes=len(body), timeout_seconds=60
+    )
+    assert (done.size_bytes, done.sha256_hex) == (len(body), hashlib.sha256(body).hexdigest())
+    assert (tmp_path / "ok").read_bytes() == body
+
+    # A deadline that has already passed ends the download at the first chunk. It is a storage
+    # failure, so the worker retries the upload like any outage.
+    with pytest.raises(StorageError, match="Object storage request failed") as raised:
+        await storage.download_to(
+            tmp_path / "slow", key, version_id=None, max_bytes=len(body), timeout_seconds=0
+        )
+    assert isinstance(raised.value, StorageTimeoutError)
 
 
 def test_a_bucket_override_wins_and_works_without_the_media_bucket(settings: Settings) -> None:

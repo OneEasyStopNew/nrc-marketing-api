@@ -679,7 +679,13 @@ async def test_storage_read_failure_defers_the_upload_and_recovers(
     real_download = ObjectStorage.download_to
 
     async def unavailable(
-        self: ObjectStorage, path: Path, key: str, *, version_id: str | None, max_bytes: int
+        self: ObjectStorage,
+        path: Path,
+        key: str,
+        *,
+        version_id: str | None,
+        max_bytes: int,
+        timeout_seconds: float,
     ) -> DownloadedObject:
         raise StorageError
 

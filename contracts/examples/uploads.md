@@ -73,8 +73,9 @@ video rules are in "Videos" below.
   MP4 with one picture track), `VIDEO_TOO_MANY_FRAMES` (frame rate or total frames over the limit),
   `MEDIA_TOO_LARGE` (resolution over the limit), `VIDEO_CORRUPT`. `VIDEO_INSPECTOR_UNAVAILABLE`
   is retryable: keep polling.
-- Inspection reads the file's headers, not every frame. A clip with damaged picture data can still
-  be READY; the later step that extracts frames reports it.
+- Inspection also decodes the whole clip once, so a clip with damaged picture or sound data is
+  rejected as `VIDEO_CORRUPT` and never becomes READY. A video can therefore stay in
+  `QUARANTINED`/`SCANNING` for up to a couple of minutes.
 - `GET /media` returns images by default. Ask for videos with `?kind=video`; do not assume every
   item is an image. `GET /assets/{id}` returns either kind, with `kind` and `video`.
 

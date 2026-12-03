@@ -515,7 +515,13 @@ async def test_the_worker_rejects_an_object_that_differs_from_the_declaration(
     # Storage would have refused these bytes, so the object read back is swapped to simulate
     # an object that changed after the PUT.
     async def other_bytes(
-        self: ObjectStorage, path: Path, key: str, *, version_id: str | None, max_bytes: int
+        self: ObjectStorage,
+        path: Path,
+        key: str,
+        *,
+        version_id: str | None,
+        max_bytes: int,
+        timeout_seconds: float,
     ) -> DownloadedObject:
         data = swap(_image("PNG", 20))
         await asyncio.to_thread(path.write_bytes, data)

@@ -12,6 +12,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -23,6 +24,7 @@ from app.services.video_probe import (
     MAX_PROBE_OUTPUT_BYTES,
     VideoProbeTimeoutError,
     VideoProbeUnavailableError,
+    check_decodes,
     check_signature,
     inspect_video,
     probe_version,
@@ -449,8 +451,11 @@ async def test_the_probe_opens_only_local_files_and_gets_no_secrets(
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "synthetic-not-a-secret")
     seen: dict[str, Any] = {}
 
-    async def fake(argv: list[str], *, timeout_seconds: float, max_output: int) -> bytes:
+    async def fake(
+        argv: list[str], *, timeout_seconds: float, max_output: int, memory_bytes: int | None = None
+    ) -> bytes:
         seen["argv"] = argv
+        seen["memory_bytes"] = memory_bytes
         raise VideoProbeUnavailableError(video_probe.PROBE_UNAVAILABLE)
 
     monkeypatch.setattr(video_probe, "run_limited", fake)
@@ -460,7 +465,172 @@ async def test_the_probe_opens_only_local_files_and_gets_no_secrets(
     argv = seen["argv"]
     assert argv[argv.index("-protocol_whitelist") + 1] == "file"
     assert argv[argv.index("-i") + 1] == f"file:{clip}"
+    assert seen["memory_bytes"] == _settings().video_tool_memory_bytes
     assert "AWS_SECRET_ACCESS_KEY" not in video_probe._child_env()
+
+
+# ---- The decode check: damage the headers do not show
+
+
+@needs_ffmpeg
+async def test_a_clip_with_damaged_picture_data_is_refused_as_corrupt(
+    clips: dict[str, Path], tmp_path: Path
+) -> None:
+    # The index sits after the media data in this clip, so damage in the middle leaves every
+    # header intact: the probe alone would accept it.
+    data = bytearray(clips["ok"].read_bytes())
+    middle = len(data) // 3
+    data[middle : middle + 2000] = b"\xab" * 2000
+    damaged = tmp_path / "damaged.mp4"
+    damaged.write_bytes(bytes(data))
+    assert (await _inspect_headers_only(damaged)).video_codec == "h264"
+
+    await _rejected(damaged, "VIDEO_CORRUPT")
+
+
+async def _inspect_headers_only(path: Path) -> video_probe.VideoInfo:
+    # What inspection reported before the decode step existed: the probe and the limits.
+    output = await run_limited(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+            "-i",
+            f"file:{path}",
+        ],
+        timeout_seconds=30,
+        max_output=MAX_PROBE_OUTPUT_BYTES,
+    )
+    return video_probe.evaluate(output, _settings(), inspector_version="test-1.0")
+
+
+@needs_ffmpeg
+async def test_a_clip_cut_in_the_middle_of_its_media_data_is_refused(
+    clips: dict[str, Path], tmp_path: Path
+) -> None:
+    # Index first (faststart), then half the media data: complete headers, missing picture data.
+    fast = tmp_path / "fast.mp4"
+    _ffmpeg("-i", str(clips["ok"]), "-c", "copy", "-movflags", "+faststart", str(fast))
+    whole = fast.read_bytes()
+    cut = tmp_path / "cut_media.mp4"
+    cut.write_bytes(whole[: len(whole) * 3 // 4])
+
+    await _rejected(cut, "VIDEO_CORRUPT")
+
+
+async def test_a_missing_decoder_is_unavailable_not_corrupt(tmp_path: Path) -> None:
+    clip = tmp_path / "a.mp4"
+    clip.write_bytes(b"\x00")
+
+    with pytest.raises(VideoProbeUnavailableError, match="not available"):
+        await check_decodes(clip, _settings(video_decode_binary="no-such-decoder"))
+
+
+async def test_the_decoder_is_local_only_bounded_and_stops_at_the_first_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clip = tmp_path / "a.mp4"
+    seen: dict[str, Any] = {}
+
+    async def fake(
+        argv: list[str], *, timeout_seconds: float, max_output: int, memory_bytes: int | None = None
+    ) -> bytes:
+        seen.update(argv=argv, timeout=timeout_seconds, memory=memory_bytes)
+        return b""
+
+    monkeypatch.setattr(video_probe, "run_limited", fake)
+    settings = _settings(video_decode_timeout_seconds=77, video_tool_memory_bytes=300_000_000)
+
+    await check_decodes(clip, settings)
+
+    argv = seen["argv"]
+    assert argv[0] == "ffmpeg"
+    assert "-xerror" in argv
+    assert argv[argv.index("-protocol_whitelist") + 1] == "file"
+    assert argv[argv.index("-i") + 1] == f"file:{clip}"
+    assert argv[-3:] == ["-f", "null", "-"]
+    assert (seen["timeout"], seen["memory"]) == (77, 300_000_000)
+
+
+async def test_a_clip_over_a_limit_is_refused_before_it_is_decoded(
+    clips: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    decoded: list[Path] = []
+
+    async def spy(path: Path, settings: Settings) -> None:
+        decoded.append(path)
+
+    monkeypatch.setattr(video_probe, "check_decodes", spy)
+
+    await _rejected(clips["ok"], "VIDEO_TOO_LONG", upload_video_max_seconds=1)
+    assert decoded == []
+
+
+# ---- The memory limit of the children
+
+
+def test_a_posix_child_starts_through_the_shells_limit_and_arguments_stay_arguments(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(video_probe, "os", SimpleNamespace(name="posix", environ=os.environ))
+    hostile = "a b; rm -rf /; $(id)"
+
+    argv = video_probe._with_memory_limit(["tool", hostile], 2_147_483_648)
+
+    # The limit is in KiB, and the hostile text is one argument to the tool ("$@"), never part of
+    # the script.
+    assert argv == ["/bin/sh", "-c", video_probe._ULIMIT_SCRIPT, "sh", "2097152", "tool", hostile]
+    assert hostile not in video_probe._ULIMIT_SCRIPT
+
+
+@pytest.mark.parametrize("system", ["posix", "nt"])
+def test_without_a_limit_or_off_posix_the_command_is_unchanged(
+    monkeypatch: pytest.MonkeyPatch, system: str
+) -> None:
+    monkeypatch.setattr(video_probe, "os", SimpleNamespace(name=system, environ=os.environ))
+    argv = ["tool", "x"]
+
+    assert video_probe._with_memory_limit(argv, None) is argv
+    if system == "nt":
+        assert video_probe._with_memory_limit(argv, 1_000_000_000) is argv
+
+
+needs_posix_shell = pytest.mark.skipif(
+    os.name != "posix", reason="the address-space limit needs a POSIX shell; CI runs on Linux"
+)
+
+
+@needs_posix_shell
+async def test_a_child_that_needs_more_memory_than_its_limit_fails() -> None:
+    grab = "x = bytearray(1 << 30); print('allocated')"
+
+    with pytest.raises(MediaRejectedError, match="not a valid") as raised:
+        await run_limited(
+            [sys.executable, "-c", grab],
+            timeout_seconds=30,
+            max_output=1024,
+            memory_bytes=512 * 1024 * 1024,
+        )
+    assert raised.value.code == "VIDEO_CORRUPT"
+    # The same program is fine when the limit is above what it needs.
+    assert b"allocated" in await run_limited(
+        [sys.executable, "-c", grab],
+        timeout_seconds=30,
+        max_output=1024,
+        memory_bytes=4 * 1024 * 1024 * 1024,
+    )
+
+
+@needs_posix_shell
+async def test_a_missing_tool_under_the_shell_limit_is_unavailable_not_corrupt() -> None:
+    with pytest.raises(VideoProbeUnavailableError, match="not available"):
+        await run_limited(
+            ["no-such-probe-tool"], timeout_seconds=5, max_output=1024, memory_bytes=1 << 30
+        )
 
 
 def test_the_probe_output_cap_is_far_above_a_normal_clips_output() -> None:

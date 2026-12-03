@@ -5,6 +5,7 @@ import base64
 import binascii
 import hashlib
 import logging
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -55,6 +56,11 @@ class StorageError(RuntimeError):
     # Fixed message on purpose: boto3 errors can carry the bucket, key or a URL.
     def __init__(self) -> None:
         super().__init__("Object storage request failed")
+
+
+class StorageTimeoutError(StorageError):
+    # download_to ran past its deadline; transient like any other storage failure.
+    pass
 
 
 class ObjectTooLargeError(Exception):
@@ -256,22 +262,34 @@ class ObjectStorage:
             raise StorageError from None
 
     async def download_to(
-        self, path: Path, key: str, *, version_id: str | None, max_bytes: int
+        self,
+        path: Path,
+        key: str,
+        *,
+        version_id: str | None,
+        max_bytes: int,
+        timeout_seconds: float,
     ) -> DownloadedObject:
         """Stream one object version into path, never holding it in memory.
 
         The size is checked from the response header and again while streaming, so an object
         larger than max_bytes (or one that grew) stops at the cap and leaves a partial file for
-        the caller to remove.
+        the caller to remove. The deadline is checked between chunks inside the thread (a thread
+        cannot be cancelled), so a slow connection ends the download within one chunk's read
+        timeout of it.
 
         Raises:
             ObjectTooLargeError: the object is larger than max_bytes.
+            StorageTimeoutError: the download took longer than timeout_seconds.
             StorageError: storage could not be reached or the object is gone.
         """
-        return await asyncio.to_thread(self._download_to, path, key, version_id, max_bytes)
+        deadline = time.monotonic() + timeout_seconds
+        return await asyncio.to_thread(
+            self._download_to, path, key, version_id, max_bytes, deadline
+        )
 
     def _download_to(
-        self, path: Path, key: str, version_id: str | None, max_bytes: int
+        self, path: Path, key: str, version_id: str | None, max_bytes: int, deadline: float
     ) -> DownloadedObject:
         params: dict[str, Any] = {"Bucket": self._bucket, "Key": key}
         if version_id:
@@ -289,6 +307,8 @@ class ObjectStorage:
                         size += len(chunk)
                         if size > max_bytes:
                             raise ObjectTooLargeError
+                        if time.monotonic() > deadline:
+                            raise StorageTimeoutError
                         digest.update(chunk)
                         out.write(chunk)
             finally:

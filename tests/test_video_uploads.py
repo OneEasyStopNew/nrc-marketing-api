@@ -471,6 +471,14 @@ async def test_a_second_run_finds_nothing_to_inspect_and_adds_no_asset(
 # ---- Refused files never become assets
 
 
+def _with_damaged_picture_data(clip: bytes) -> bytes:
+    # Headers and index (written after the media data) stay intact; only picture data changes.
+    data = bytearray(clip)
+    middle = len(data) // 3
+    data[middle : middle + 2000] = b"\xab" * 2000
+    return bytes(data)
+
+
 async def _rejected_code(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
@@ -509,6 +517,12 @@ async def _rejected_code(
             {},
             "VIDEO_CORRUPT",
             id="header-then-garbage",
+        ),
+        pytest.param(
+            lambda clips: _with_damaged_picture_data(clips["ok"]),
+            {},
+            "VIDEO_CORRUPT",
+            id="damaged-picture-data",
         ),
         pytest.param(
             lambda clips: clips["ok"] + EICAR, {}, "MALWARE_DETECTED", id="eicar-appended"
@@ -599,6 +613,30 @@ async def test_a_missing_probe_keeps_the_upload_waiting_and_never_ready(
     )
     assert await _run(sessions, storage, simulator, settings, None) == 1
     assert (await _row(connection, world.a, asset_id)).reason_code == "VIDEO_INSPECTOR_UNAVAILABLE"
+
+
+@needs_seaweedfs
+@needs_ffmpeg
+async def test_a_missing_decoder_keeps_the_upload_waiting_and_never_ready(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    simulator: SimulatedScanner,
+    settings: Settings,
+    inspector_version: str,
+    clips: dict[str, bytes],
+) -> None:
+    asset_id = await _quarantined(client, auth, world.a, clips["ok"])
+    broken = settings.model_copy(update={"video_decode_binary": "no-such-decoder"})
+
+    assert await _run(sessions, storage, simulator, broken, inspector_version) == 1
+
+    row = await _row(connection, world.a, asset_id)
+    assert (row.state, row.reason_code) == ("QUARANTINED", "VIDEO_INSPECTOR_UNAVAILABLE")
+    assert await _asset_rows(connection, world.a) == []
 
 
 @needs_seaweedfs

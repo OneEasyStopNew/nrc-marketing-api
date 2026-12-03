@@ -276,9 +276,14 @@ in memory) and removed afterwards, so the pod needs ephemeral storage of at leas
 owner confirms them: today they are pilot limits agreed on 2 Dec 2026 for the first NRC-9 demo
 and staging candidate (MP4, H.264, optional AAC or MP3, 100 MiB, 90 s, 60 fps, long edge 1920 and
 short edge 1080 as displayed), configurable and pending NRC's confirmation for production.
-Inspection reads headers, not every frame: a clip with damaged picture data
-can still be `READY`. The worker image is the `worker` target of the Dockerfile
-(`docker build --target worker`), the one with ffmpeg; the default target is the API image.
+A clip inside every limit is then decoded once, to nowhere, by `ffmpeg` (another killed-at-timeout
+child, `VIDEO_DECODE_TIMEOUT_SECONDS`, default 120), so damaged picture or sound data is refused as
+`VIDEO_CORRUPT` and does not reach the frame-extraction step. Both children get an address-space
+limit on a Linux worker (`VIDEO_TOOL_MEMORY_BYTES`, default 2 GiB; not applied on Windows), and
+the download of each object must finish within `MEDIA_DOWNLOAD_TIMEOUT_SECONDS` (default 300), else
+the upload waits and is retried like any storage outage. The worker image is the `worker` target
+of the Dockerfile (`docker build --target worker`), the one with ffmpeg; the default target is the
+API image.
 
 ### Upload cleanup job (NRC-3)
 

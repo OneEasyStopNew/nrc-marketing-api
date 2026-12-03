@@ -226,6 +226,17 @@ class Settings(RetrievalSettings):
     video_inspect_timeout_seconds: int = Field(default=30, ge=5, le=300)
     # The probe tool the worker runs (ffprobe). A path or a name on PATH.
     video_probe_binary: str = Field(default="ffprobe", min_length=1, max_length=255)
+    # After the headers pass, the whole clip is decoded once (ffmpeg, to nowhere) so damaged
+    # picture or sound data is refused here and not in a later step. A clip within the limits
+    # above is at most 5,400 frames, so this bounds a normal run; killed at the timeout.
+    video_decode_binary: str = Field(default="ffmpeg", min_length=1, max_length=255)
+    video_decode_timeout_seconds: int = Field(default=120, ge=10, le=900)
+    # Address-space limit for each probe or decode child (POSIX workers; ignored on Windows,
+    # where local development runs). The pod's own limit stays the outer bound.
+    video_tool_memory_bytes: int = Field(default=2_147_483_648, ge=268_435_456, le=17_179_869_184)
+    # Streaming one object to the worker's temp file must finish within this, so a stalled or
+    # trickling connection cannot hold the worker (the upload is retried like any outage).
+    media_download_timeout_seconds: int = Field(default=300, ge=10, le=3_600)
     # Uploads one tenant may have in progress: waiting in quarantine or inspection, or awaiting
     # their file while the upload URL is still valid. Bounds storage growth until the cleanup job
     # (NRC-3 item 8) exists.

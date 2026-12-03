@@ -275,6 +275,7 @@ async def _examine(run: _Run, upload: MediaUpload) -> _Found:
                 upload.s3_key,
                 version_id=upload.s3_version_id,
                 max_bytes=upload.declared_size_bytes,
+                timeout_seconds=run.settings.media_download_timeout_seconds,
             )
         except ObjectTooLargeError:
             return _Found(reject=UploadReasonCode.SIZE_MISMATCH)
@@ -503,12 +504,26 @@ async def run_forever(settings: Settings) -> None:
         # Read once and recorded with every video result; a missing probe stops the start rather
         # than failing the first video.
         inspector_version = await probe_version(
-            settings.video_probe_binary, timeout_seconds=settings.video_inspect_timeout_seconds
+            settings.video_probe_binary,
+            timeout_seconds=settings.video_inspect_timeout_seconds,
+            memory_bytes=settings.video_tool_memory_bytes,
         )
     except VideoProbeUnavailableError:
         raise WorkerConfigError(
             "The video probe is not available: install ffprobe in the worker image or set "
             "VIDEO_PROBE_BINARY to its path."
+        ) from None
+    try:
+        # Only checked here; the decode step runs it for every clip that passes the probe.
+        await probe_version(
+            settings.video_decode_binary,
+            timeout_seconds=settings.video_inspect_timeout_seconds,
+            memory_bytes=settings.video_tool_memory_bytes,
+        )
+    except VideoProbeUnavailableError:
+        raise WorkerConfigError(
+            "The video decoder is not available: install ffmpeg in the worker image or set "
+            "VIDEO_DECODE_BINARY to its path."
         ) from None
     policy_storage = (
         ObjectStorage(
