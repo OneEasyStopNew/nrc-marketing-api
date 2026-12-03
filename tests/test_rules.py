@@ -124,6 +124,60 @@ def test_age_range_outside_the_approved_facts_fails(stated: str) -> None:
     assert finding.suggested_correction == "aged 18 to 75"
 
 
+@pytest.mark.parametrize(
+    "stated",
+    [
+        "between the ages of 18 and 65",
+        "between the age of 18 and 65",
+        "18 to 80 years old",
+        "18-80 years old",
+        "21 to 65 years of age",
+        "aged 18 to 80 years old",
+    ],
+)
+def test_other_wordings_of_a_wrong_age_range_fail(stated: str) -> None:
+    text = f"Adults {stated} may join this research study. Taking part is voluntary."
+
+    evaluation = rules.evaluate_text(TEXT, text, _policy(), FACTS)
+
+    assert evaluation.outcome is Outcome.FAIL
+    # One finding per stated range, even when two wordings match the same numbers.
+    (finding,) = evaluation.findings
+    assert finding.rule_id == "REC-08"
+    assert finding.suggested_correction == "aged 18 to 75"
+
+
+@pytest.mark.parametrize(
+    "stated",
+    [
+        "between the ages of 18 and 75",
+        "18 to 75 years old",
+        "aged 18 to 75 years old",
+        "18-75 years of age",
+    ],
+)
+def test_other_wordings_of_the_approved_age_range_pass(stated: str) -> None:
+    text = f"Adults {stated} may join this research study. Taking part is voluntary."
+
+    evaluation = rules.evaluate_text(TEXT, text, _policy(), FACTS)
+
+    assert not [finding for finding in evaluation.findings if finding.rule_id == "REC-08"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The study runs 2 to 3 years. Taking part is voluntary.",
+        "Children 10 years old are not eligible. " + DISCLOSURE,
+        "Between 5 and 6 pm the clinic is open. " + DISCLOSURE,
+    ],
+)
+def test_numbers_that_are_not_an_age_range_are_not_flagged(text: str) -> None:
+    evaluation = rules.evaluate_text(TEXT, text, _policy(), FACTS)
+
+    assert not [finding for finding in evaluation.findings if finding.rule_id == "REC-08"]
+
+
 def test_amount_without_approved_compensation_fails_the_facts_rule() -> None:
     text = f"Earn $150. {DISCLOSURE}"
 
