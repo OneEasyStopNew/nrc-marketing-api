@@ -279,12 +279,21 @@ async def list_accounts(
 
 
 async def _account(
-    db: AsyncSession, ctx: TenantContext, account_id: UUID, *, lock: bool = False
+    db: AsyncSession,
+    ctx: TenantContext,
+    account_id: UUID,
+    *,
+    lock: bool = False,
+    share: bool = False,
 ) -> ChannelAccount:
+    # lock: FOR UPDATE, to change the account. share: FOR SHARE, to keep it from changing (a
+    # disconnect waits) while a reconnect of it is recorded.
     query = select(ChannelAccount).where(
         ChannelAccount.tenant_id == ctx.tenant_id, ChannelAccount.id == account_id
     )
-    account = await db.scalar(query.with_for_update() if lock else query)
+    if lock or share:
+        query = query.with_for_update(read=not lock)
+    account = await db.scalar(query)
     if account is None:
         raise NotFoundError("Account not found.")
     return account
@@ -299,7 +308,9 @@ async def start_connect(
     reconnect_account_id: UUID | None = None,
 ) -> MetaConnectStarted:
     if reconnect_account_id is not None:
-        await _account(db, ctx, reconnect_account_id)
+        # Held until the commit: a disconnect running now either finishes first (and this
+        # reconnect starts after it) or waits and then closes this session with the others.
+        await _account(db, ctx, reconnect_account_id, share=True)
     secret = secrets.token_urlsafe(32)
     session = MetaConnectSession(
         tenant_id=ctx.tenant_id,
@@ -357,11 +368,24 @@ async def handle_callback(
     except ValueError:
         return _landing(config, "/accounts", meta_connect="failed", reason="invalid_state")
     await bind_tenant(db, tenant_id)
-    session = await db.scalar(
-        select(MetaConnectSession)
-        .where(MetaConnectSession.state_hash == _hash(secret))
-        .with_for_update()
-    )
+    by_state = select(MetaConnectSession).where(MetaConnectSession.state_hash == _hash(secret))
+    session = await db.scalar(by_state)
+    if session is not None and session.reconnect_account_id is not None:
+        # The account before the session, in the order disconnect and reconnect take them, so
+        # a callback and a disconnect of the same account can't deadlock.
+        await db.execute(
+            select(ChannelAccount.id)
+            .where(
+                ChannelAccount.tenant_id == session.tenant_id,
+                ChannelAccount.id == session.reconnect_account_id,
+            )
+            .with_for_update()
+        )
+    if session is not None:
+        # Re-read under the lock: a disconnect may have closed it while this waited.
+        session = await db.scalar(
+            by_state.with_for_update().execution_options(populate_existing=True)
+        )
     if session is None or not secret or session.status is not ConnectStatus.WAITING_FOR_META:
         await db.rollback()
         return _landing(config, "/accounts", meta_connect="failed", reason="invalid_state")
@@ -673,8 +697,12 @@ async def disconnect(db: AsyncSession, ctx: TenantContext, account_id: UUID) -> 
     Reconnects of this account still waiting for Meta are closed, so a callback that arrives
     later cannot undo the disconnect; a reconnect started afterwards works as usual.
     """
-    # Sessions before the account: the callback locks in the same order, so the two can't
-    # deadlock. No session object is loaded here, so nothing in memory needs syncing.
+    # The account before its sessions, as reconnect start and the callback lock them, so none
+    # of the three can deadlock. Holding the account first also means a reconnect being started
+    # right now has either committed its session (closed below) or waits until this commits
+    # (and then starts after the disconnect). No session object is loaded here, so nothing in
+    # memory needs syncing.
+    account = await _account(db, ctx, account_id, lock=True)
     await db.execute(
         update(MetaConnectSession)
         .where(
@@ -685,7 +713,6 @@ async def disconnect(db: AsyncSession, ctx: TenantContext, account_id: UUID) -> 
         .values(status=ConnectStatus.FAILED, error_code=ACCOUNT_DISCONNECTED)
         .execution_options(synchronize_session=False)
     )
-    account = await _account(db, ctx, account_id, lock=True)
     if account.state is not AccountState.DISCONNECTED:
         account.state = AccountState.DISCONNECTED
         account.state_reason = "Disconnected in Marketing. Connect it again to publish."

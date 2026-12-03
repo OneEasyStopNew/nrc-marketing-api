@@ -23,7 +23,10 @@ account directly (`meta_connect=reconnected`). Disconnect keeps the account list
 `DISCONNECTED`, deletes its token and stops new publishing. Posts that are already live are not
 removed. Disconnect also closes any reconnect of that account still waiting for Meta
 (`error_code=account_disconnected`), so an old login tab can't reconnect it afterwards; a
-reconnect started after the disconnect works normally.
+reconnect started after the disconnect works normally. A reconnect started at the same moment
+as a disconnect lands on one side of it: either the disconnect closes it, or it waits for the
+disconnect and starts after it. Reconnect start, disconnect and the callback all lock the
+account before its login sessions, so they never deadlock.
 
 ## Account states
 
