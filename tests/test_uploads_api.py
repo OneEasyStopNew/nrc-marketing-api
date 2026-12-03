@@ -230,6 +230,8 @@ def custom_limits(app_overrides: dict[Callable[..., object], Callable[..., objec
         update={
             "upload_image_types": ("image/png",),
             "upload_image_max_bytes": 2048,
+            "upload_video_max_bytes": 4096,
+            "upload_video_max_seconds": 30,
             "upload_url_ttl_seconds": 120,
         }
     )
@@ -246,6 +248,12 @@ async def test_limits_come_from_settings(
     assert response.json() == {
         "image_types": ["image/png"],
         "image_max_bytes": 2048,
+        "video_types": ["video/mp4"],
+        "video_max_bytes": 4096,
+        "video_max_seconds": 30,
+        "video_max_long_edge_px": 1920,
+        "video_max_short_edge_px": 1080,
+        "video_max_fps": 60,
         "upload_url_ttl_seconds": 120,
     }
 
@@ -261,6 +269,12 @@ async def test_limits_default_values_and_reviewers_can_read(
     assert response.json() == {
         "image_types": list(configured.upload_image_types),
         "image_max_bytes": configured.upload_image_max_bytes,
+        "video_types": list(configured.upload_video_types),
+        "video_max_bytes": configured.upload_video_max_bytes,
+        "video_max_seconds": configured.upload_video_max_seconds,
+        "video_max_long_edge_px": configured.upload_video_max_long_edge,
+        "video_max_short_edge_px": configured.upload_video_max_short_edge,
+        "video_max_fps": configured.upload_video_max_fps,
         "upload_url_ttl_seconds": configured.upload_url_ttl_seconds,
     }
 
@@ -277,7 +291,7 @@ async def test_limits_apply_to_new_uploads(
     jpeg = await _create(client, auth, world, mime_type="image/jpeg")
     assert jpeg.status_code == 422
     assert jpeg.json()["details"]["field"] == "mime_type"
-    assert jpeg.json()["details"]["accepted"] == ["image/png"]
+    assert jpeg.json()["details"]["accepted"] == ["image/png", "video/mp4"]
 
     assert (await _create(client, auth, world, size_bytes=2048)).status_code == 201
 

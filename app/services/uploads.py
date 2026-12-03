@@ -24,13 +24,14 @@ from app.core.errors import (
     UploadNotPendingError,
     UploadNotReceivedError,
 )
-from app.models import Creative, MediaUpload, Study
+from app.models import Asset, Creative, MediaUpload, Study
 from app.models.enums import (
     Channel,
     IdentifiablePerson,
     UploadPurpose,
     UploadReasonCode,
     UploadState,
+    media_kind,
 )
 from app.models.uploads import UPLOAD_REASON_MAX_CHARS
 from app.schemas.uploads import (
@@ -45,6 +46,7 @@ from app.schemas.uploads import (
     UploadReason,
     UploadScan,
     UploadTarget,
+    VideoInfo,
 )
 from app.services import idempotency
 from app.services.paging import newest_first_page
@@ -71,7 +73,9 @@ REASONS: Final[Mapping[UploadReasonCode, ReasonText]] = MappingProxyType(
         UploadReasonCode.MEDIA_UNSUPPORTED_TYPE: ReasonText(
             "This file type is not accepted. See the accepted types in the upload limits.", False
         ),
-        UploadReasonCode.MEDIA_TOO_LARGE: ReasonText("The image has too many pixels.", False),
+        UploadReasonCode.MEDIA_TOO_LARGE: ReasonText(
+            "The file is above the size or picture-size limit. See the upload limits.", False
+        ),
         UploadReasonCode.MEDIA_CORRUPT: ReasonText(
             "The file is not a valid, complete image.", False
         ),
@@ -97,6 +101,28 @@ REASONS: Final[Mapping[UploadReasonCode, ReasonText]] = MappingProxyType(
         UploadReasonCode.UPLOAD_EXPIRED: ReasonText(
             "The file was not uploaded in time. Start a new upload.", False
         ),
+        UploadReasonCode.VIDEO_TOO_LONG: ReasonText(
+            "The video is longer than the limit. See the upload limits.", False
+        ),
+        UploadReasonCode.VIDEO_UNSUPPORTED_CODEC: ReasonText(
+            "The video or audio codec is not supported. Export it as an MP4 with H.264 video "
+            "(AAC or MP3 audio) and upload that file.",
+            False,
+        ),
+        UploadReasonCode.VIDEO_UNSUPPORTED_CONTAINER: ReasonText(
+            "This video format is not supported (for example an iPhone MOV). Export it as an MP4 "
+            "with H.264 video and one video track, and upload that file.",
+            False,
+        ),
+        UploadReasonCode.VIDEO_TOO_MANY_FRAMES: ReasonText(
+            "The video has too many frames or a frame rate above the limit.", False
+        ),
+        UploadReasonCode.VIDEO_CORRUPT: ReasonText(
+            "The file is not a valid, complete video.", False
+        ),
+        UploadReasonCode.VIDEO_INSPECTOR_UNAVAILABLE: ReasonText(
+            "The video check is temporarily unavailable. It will be retried.", True
+        ),
     }
 )
 
@@ -105,6 +131,12 @@ def upload_limits(settings: Settings) -> UploadLimits:
     return UploadLimits(
         image_types=list(settings.upload_image_types),
         image_max_bytes=settings.upload_image_max_bytes,
+        video_types=list(settings.upload_video_types),
+        video_max_bytes=settings.upload_video_max_bytes,
+        video_max_seconds=settings.upload_video_max_seconds,
+        video_max_long_edge_px=settings.upload_video_max_long_edge,
+        video_max_short_edge_px=settings.upload_video_max_short_edge,
+        video_max_fps=settings.upload_video_max_fps,
         upload_url_ttl_seconds=settings.upload_url_ttl_seconds,
     )
 
@@ -152,6 +184,31 @@ def media_authorization(upload: MediaUpload, now: datetime) -> MediaAuthorizatio
             upload.authorization_expires_at,
             now,
         ),
+    )
+
+
+def video_info(row: MediaUpload | Asset) -> VideoInfo | None:
+    # The inspection result of a video (an upload once READY, or its asset); None for images and
+    # for a video still being inspected.
+    if (
+        row.duration_ms is None
+        or row.frame_rate is None
+        or row.container is None
+        or row.video_codec is None
+        or row.has_audio is None
+        or row.inspector is None
+        or row.inspector_version is None
+    ):
+        return None
+    return VideoInfo(
+        duration_ms=row.duration_ms,
+        frame_rate=float(row.frame_rate),
+        container=row.container,
+        video_codec=row.video_codec,
+        audio_codec=row.audio_codec,
+        has_audio=row.has_audio,
+        inspector=row.inspector,
+        inspector_version=row.inspector_version,
     )
 
 
@@ -246,8 +303,10 @@ def _to_read(
         mime_type=upload.declared_mime_type,
         size_bytes=upload.declared_size_bytes,
         checksum_sha256=upload.declared_checksum_sha256,
+        kind=media_kind(upload.declared_mime_type),
         width_px=upload.width_px,
         height_px=upload.height_px,
+        video=video_info(upload),
         scan=_scan(upload),
         authorization=media_authorization(upload, now),
         created_by=upload.created_by,
@@ -283,11 +342,18 @@ def _check_limits(
     spec = UPLOAD_PURPOSES[purpose]
     accepted = spec.allowed_types(settings)
     if body.mime_type not in accepted:
+        # A video in another format (an iPhone MOV, WebM) gets the way out, not just a refusal.
+        message = (
+            "This video format is not accepted. Export it as an MP4 with H.264 video and upload "
+            "that file."
+            if purpose is UploadPurpose.CREATIVE_MEDIA and body.mime_type.startswith("video/")
+            else "This file type is not accepted."
+        )
         raise UploadNotAcceptedError(
-            "This file type is not accepted.",
+            message,
             details={"field": "mime_type", "accepted": list(accepted)},
         )
-    max_bytes = spec.max_bytes(settings)
+    max_bytes = spec.max_bytes(settings, body.mime_type)
     if body.size_bytes > max_bytes:
         raise UploadNotAcceptedError(
             "This file is larger than the upload limit.",
