@@ -161,7 +161,10 @@ async def test_dispatch_records_the_publish_gate_outcome_and_finishes_the_carrie
     assert [(row.action, row.details["publication_ref"]) for row in actions] == [
         ("DISPATCH_ALLOWED", published["publication_id"])
     ]
-    job = (await connection.execute(select(Job.state, Job.kind))).all()
+    # The creative's validation (NRC-7) is a job of its own; only the carrier job matters here.
+    job = (
+        await connection.execute(select(Job.state, Job.kind).where(Job.kind == "publication"))
+    ).all()
     assert [(row.state, row.kind) for row in job] == [("SUCCEEDED", "publication")]
 
 
@@ -338,7 +341,13 @@ async def test_duplicate_dispatch_events_make_one_attempt_and_one_post(
 ) -> None:
     published = await scene.publish()
     await bind_test_tenant(connection, world.a.tenant_id)
-    original = (await connection.execute(select(OutboxEvent.job_id, OutboxEvent.payload))).one()
+    original = (
+        await connection.execute(
+            select(OutboxEvent.job_id, OutboxEvent.payload).where(
+                OutboxEvent.event_type == PUBLICATION_EVENT
+            )
+        )
+    ).one()
     for _ in range(2):
         await connection.execute(
             insert(OutboxEvent).values(
