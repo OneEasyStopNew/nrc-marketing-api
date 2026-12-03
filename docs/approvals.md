@@ -73,7 +73,9 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
   bound the source did not give does not limit the window (open-ended or unknown).
 - Brief always, caption when there is one, image for `feed_image`: each needs a stored succeeded
   run of this version against the active policy version, with `input_hash` equal to the text now
-  (`sha256("kind:text")`) or, for the image, the asset's `checksum_sha256`. No run:
+  (`sha256("kind:text")`) or, for the image, the asset's `checksum_sha256` and the same asset id
+  and stored version (`s3_version_id`): equal bytes in another asset, or another stored version
+  of the asset, do not count, and an image without a stored version is never cleared. No run:
   `VALIDATION_MISSING` / `IMAGE_NOT_VALIDATED`. Wrong policy or hash: `VALIDATION_STALE` /
   `IMAGE_NOT_VALIDATED`. No image: `IMAGE_MISSING`.
 - Outcome `FAIL`, or any mandatory rule `FAIL`: `VALIDATION_FAILED`. Never adjudicable.
@@ -146,9 +148,13 @@ transaction advisory lock (`app.services.study_locks`). Anything that inserts a 
 
 ## Waiting on other tickets
 
-- NRC-8: image validation is not stored by the API yet. Until it stores `IMAGE` runs (input_hash
-  = asset checksum, against the active policy), every image creative shows `IMAGE_NOT_VALIDATED`
-  and cannot be approved. There is no switch to skip this.
+- NRC-8 (#36): image runs are stored with the checked asset id and S3 version id
+  (`validation_runs.asset_id`, `asset_s3_version_id`). This build has no such columns, so
+  `app.services.image_run_pins` names no image for any run and every image creative shows
+  `IMAGE_NOT_VALIDATED` and cannot be approved, in every publishing mode (simulator too). There
+  is no switch to skip this. Merging #36 points the seam at its columns. The tests insert image
+  runs as #36 stores them and read their pins through a simulation
+  (`tests/simulated_image_pins.py`).
 - #30 (Firoz): outbox events need a nullable `job_id`; approval and invalidation events come
   after it. Until then invalidation is synchronous on edit plus the reconcile script.
 - NRC-13 / NRC-31 (done in NRC-49): `get_manifest` and `decide` accept only a channel account

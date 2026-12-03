@@ -72,6 +72,7 @@ from app.models.enums import (
     UploadState,
 )
 from app.models.jobs import ReservationState
+from app.services import image_run_pins
 from app.services.providers.base import (
     FetchedImage,
     ImageRequest,
@@ -85,6 +86,7 @@ from app.services.validations import VALIDATION_RUN_EVENT
 from app.workers.connector import EVENT_HANDLERS, run_once
 from scripts.import_policy_graph import PolicyGraphImport, import_policy_graph, load_synthetic_graph
 from scripts.seed_demo import DEMO_POLICY_NAME, SYNTHETIC_FACTS, demo_policy_rules
+from tests.simulated_image_pins import ResultPins
 
 ROOT = Path(__file__).resolve().parents[1]
 REGION = "ap-south-1"
@@ -563,6 +565,13 @@ async def store_validations(sessions: Sessions) -> int:
         get_settings(),
         event_handlers={VALIDATION_RUN_EVENT: EVENT_HANDLERS[VALIDATION_RUN_EVENT]},
     )
+
+
+@pytest.fixture
+def simulated_image_pins(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The approval gate reads image run pins from test-inserted runs (NRC-8, #36, is not in this
+    # build: tests/simulated_image_pins.py). Without this fixture no image run clears an image.
+    monkeypatch.setattr(image_run_pins, "IMAGE_RUN_PINS", ResultPins())
 
 
 @pytest.fixture

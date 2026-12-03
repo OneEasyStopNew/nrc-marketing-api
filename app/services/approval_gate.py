@@ -12,7 +12,9 @@ Gate rules for a version:
   the tenant has an active policy;
 - the brief, the caption (when there is one) and the image each have a stored, succeeded
   validation run of this exact version, checked against the active policy version, whose
-  input_hash matches the content now (for the image: the asset's checksum, as NRC-8 stores it);
+  input_hash matches the content now (for the image: the asset's checksum, as NRC-8 stores it,
+  and the run must name the same asset and stored object version: see
+  app.services.image_run_pins);
 - no run failed, and no mandatory rule was UNABLE_TO_ASSESS (missing evidence is never
   adjudicable); every NEEDS_REVIEW rule and every failed optional rule is adjudicated by the
   approver with a reason;
@@ -36,7 +38,7 @@ from types import MappingProxyType
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import and_, case, false, func, select, tuple_
+from sqlalchemy import ColumnElement, and_, case, false, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -78,9 +80,10 @@ from app.schemas.approvals import (
 from app.schemas.common import ApiModel
 from app.schemas.policies import PolicySummary
 from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
-from app.services import policies
+from app.services import image_run_pins, policies
 from app.services.approval_invalidations import StaleFinding
 from app.services.approval_placement import DispatchPlacement, missing_fields
+from app.services.image_run_pins import ImageRunPin
 from app.services.validations import input_hash
 
 # Formats published as an image: the version needs a validated image to be approved.
@@ -140,6 +143,8 @@ class StoredRun:
     policy_bundle_version: int
     rule_results: tuple[RuleResult, ...]
     coverage_gaps: tuple[CoverageGap, ...] = ()
+    # Image runs: the stored image the run checked (None: it names none, so it clears nothing).
+    image_pin: ImageRunPin | None = None
 
 
 # Why a study is not open, by its recruitment phase (STUDY_CLOSED covers all three).
@@ -186,8 +191,10 @@ class Evaluation:
 
 # (creative_id, version): one creative version.
 VersionKey = tuple[UUID, int]
-# (creative_id, version, input kind, input_hash): what a current run of that kind has checked.
+# (creative_id, version, input kind, input_hash): what a current brief or caption run checked.
 _ExpectedRun = tuple[UUID, int, ValidationInputKind, str]
+# (creative_id, version, checksum, stored image): what a current image run has checked.
+_ExpectedImage = tuple[UUID, int, str, ImageRunPin]
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,7 +262,9 @@ class StateLoader:
         authors = await self._authors(found)
         images = await self._images(found)
         policy = await self.policy()
-        runs = await self._latest_runs(found, _expected_runs(rows, images), policy)
+        runs = await self._latest_runs(
+            found, _expected_runs(rows), _expected_images(images), policy
+        )
         snapshots = await self._latest_snapshots({row.study_id for row in rows.values()})
         return {
             key: _version_state(
@@ -398,23 +407,40 @@ class StateLoader:
         self,
         keys: Sequence[VersionKey],
         expected: Sequence[_ExpectedRun],
+        expected_images: Sequence[_ExpectedImage],
         policy: PolicySummary | None,
     ) -> dict[VersionKey, dict[ValidationInputKind, StoredRun]]:
         # Per version and input kind, the newest succeeded run that is current (the active
-        # policy's bundle and version, the content's input_hash now); without one, the newest
-        # succeeded run, which the gate reports as stale.
-        is_current = (
-            false()
-            if policy is None or not expected
-            else and_(
-                ValidationRun.policy_bundle_id == policy.policy_bundle_id,
-                ValidationRun.policy_bundle_version == policy.version,
+        # policy's bundle and version, the content's input_hash now and, for the image, the
+        # exact stored image); without one, the newest succeeded run, which the gate reports as
+        # stale.
+        pins = image_run_pins.IMAGE_RUN_PINS
+        content: list[ColumnElement[bool]] = [
+            and_(
+                ValidationRun.creative_id == creative_id,
+                ValidationRun.creative_version == version,
+                ValidationRun.input_kind == ValidationInputKind.IMAGE,
+                ValidationRun.input_hash == checksum,
+                pins.pinned_to(pin),
+            )
+            for creative_id, version, checksum, pin in expected_images
+        ]
+        if expected:
+            content.append(
                 tuple_(
                     ValidationRun.creative_id,
                     ValidationRun.creative_version,
                     ValidationRun.input_kind,
                     ValidationRun.input_hash,
-                ).in_(expected),
+                ).in_(expected)
+            )
+        is_current = (
+            false()
+            if policy is None or not content
+            else and_(
+                ValidationRun.policy_bundle_id == policy.policy_bundle_id,
+                ValidationRun.policy_bundle_version == policy.version,
+                or_(*content),
             )
         )
         result = await self._db.scalars(
@@ -452,6 +478,7 @@ class StateLoader:
                 policy_bundle_version=run.policy_bundle_version,
                 rule_results=tuple(stored.rule_results),
                 coverage_gaps=tuple(stored.coverage_gaps),
+                image_pin=pins.pin_of(run) if run.input_kind is ValidationInputKind.IMAGE else None,
             )
         return runs
 
@@ -489,18 +516,25 @@ class StateLoader:
         return {study_id: self._snapshots[study_id] for study_id in study_ids}
 
 
-def _expected_runs(
-    rows: Mapping[VersionKey, _VersionRow], images: Mapping[VersionKey, _Image]
-) -> list[_ExpectedRun]:
-    # Every kind each version could need, with the hash a current run of it must carry.
+def _expected_runs(rows: Mapping[VersionKey, _VersionRow]) -> list[_ExpectedRun]:
+    # The brief and caption of each version, with the hash a current run of each must carry.
     expected: list[_ExpectedRun] = []
     for (creative_id, version), row in rows.items():
-        image = images.get((creative_id, version))
-        checksum = None if image is None else image.asset.checksum_sha256
-        for kind in ValidationInputKind:
-            digest = _content_hash(kind, prompt=row.prompt, caption=row.caption, checksum=checksum)
+        for kind in (ValidationInputKind.BRIEF, ValidationInputKind.TEXT):
+            digest = _content_hash(kind, prompt=row.prompt, caption=row.caption, checksum=None)
             if digest is not None:
                 expected.append((creative_id, version, kind, digest))
+    return expected
+
+
+def _expected_images(images: Mapping[VersionKey, _Image]) -> list[_ExpectedImage]:
+    # The image of each version, when it has a stored object version (an image without one is
+    # never cleared, so no run of it is current).
+    expected: list[_ExpectedImage] = []
+    for (creative_id, version), image in images.items():
+        pin = _image_pin(image.asset)
+        if pin is not None:
+            expected.append((creative_id, version, image.asset.checksum_sha256, pin))
     return expected
 
 
@@ -628,7 +662,9 @@ def evaluate(state: VersionState, now: datetime) -> Evaluation:
         expected = _expected_hash(kind, manifest)
         if expected is None:
             continue
-        run_blockers, run_items = _run_gate(kind, state.runs.get(kind), expected, manifest.policy)
+        run_blockers, run_items = _run_gate(
+            kind, state.runs.get(kind), expected, _image_pin(manifest.asset), manifest.policy
+        )
         blockers.extend(run_blockers)
         adjudications.extend(run_items)
     blockers.extend(media_blockers(manifest.media_authorizations, manifest.placement.channel, now))
@@ -805,10 +841,18 @@ def _content_hash(
     return input_hash(kind, prompt)
 
 
+def _image_pin(asset: ManifestAsset | None) -> ImageRunPin | None:
+    # The stored image a current image run must name; None without a stored object version.
+    if asset is None or asset.s3_version_id is None:
+        return None
+    return ImageRunPin(asset_id=asset.asset_id, s3_version_id=asset.s3_version_id)
+
+
 def _run_gate(
     kind: ValidationInputKind,
     run: StoredRun | None,
     expected_hash: str,
+    expected_pin: ImageRunPin | None,
     policy: ManifestPolicy | None,
 ) -> tuple[list[ApprovalBlocker], list[RequiredAdjudication]]:
     is_image = kind is ValidationInputKind.IMAGE
@@ -822,6 +866,8 @@ def _run_gate(
         run.policy_bundle_id != policy.policy_bundle_id
         or run.policy_bundle_version != policy.version
         or run.input_hash != expected_hash
+        # Equal bytes are not enough: the run must have checked this asset's stored version.
+        or (is_image and (expected_pin is None or run.image_pin != expected_pin))
     ):
         code = BlockerCode.IMAGE_NOT_VALIDATED if is_image else BlockerCode.VALIDATION_STALE
         return [_blocker(code, kind=kind, run_id=run.id)], []

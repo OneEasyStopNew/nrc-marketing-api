@@ -40,10 +40,11 @@ from app.models.enums import (
 )
 from app.models.social_access import SocialSet, SocialSetAccount
 from app.schemas.validations import RuleResultValue
-from app.services import approvals
+from app.services import approvals, image_run_pins
 from app.services.approval_placement import DispatchPlacement
 from app.services.approvals import ApprovalRules
 from app.services.channel_accounts import CAPABILITY_VERSION
+from app.services.image_run_pins import ImageRunPin
 from app.services.validations import input_hash
 from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.approval_flow import (
@@ -60,6 +61,7 @@ from tests.approval_flow import (
     edit,
     get_manifest,
     history,
+    image_pin,
     image_run,
     review_accounts,
     validate,
@@ -92,6 +94,11 @@ class Knobs:
     # The request clock and the separation rule, changeable inside a test.
     now: datetime | None = None
     require_separation: bool = True
+
+
+# Image runs are inserted as NRC-8 (#36) stores them; this build reads their pins only
+# through the simulation (tests/simulated_image_pins.py).
+pytestmark = pytest.mark.usefixtures("simulated_image_pins")
 
 
 @pytest.fixture
@@ -160,13 +167,14 @@ async def _prepare(
     await as_role(connection, APP_ROLE)
     if image:
         async with _app_db(connection, world.a.tenant_id) as db:
-            _, checksum = await add_image(db, world.a, creative["id"], 1, generated_by=sub)
+            asset_id, checksum = await add_image(db, world.a, creative["id"], 1, generated_by=sub)
             db.add(
                 image_run(
                     world.a,
                     creative["id"],
                     1,
                     checksum,
+                    pin=await image_pin(db, asset_id),
                     results=image_results,
                     outcome=image_outcome,
                 )
@@ -428,10 +436,10 @@ async def test_the_image_generator_counts_as_an_author(
 ) -> None:
     creative = await _prepare(client, auth, connection, world, image=False)
     async with _app_db(connection, world.a.tenant_id) as db:
-        _, checksum = await add_image(
+        asset_id, checksum = await add_image(
             db, world.a, creative["id"], 1, generated_by="author-reviewer-a"
         )
-        db.add(image_run(world.a, creative["id"], 1, checksum))
+        db.add(image_run(world.a, creative["id"], 1, checksum, pin=await image_pin(db, asset_id)))
     view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
 
     response = await decide(client, auth, world.a.tenant_id, view, sub="author-reviewer-a")
@@ -638,13 +646,77 @@ async def test_an_image_validation_of_other_bytes_does_not_count(
 ) -> None:
     creative = await _prepare(client, auth, connection, world, image=False)
     async with _app_db(connection, world.a.tenant_id) as db:
-        await add_image(db, world.a, creative["id"], 1)
-        db.add(image_run(world.a, creative["id"], 1, "f" * 64))
+        asset_id, _ = await add_image(db, world.a, creative["id"], 1)
+        db.add(image_run(world.a, creative["id"], 1, "f" * 64, pin=await image_pin(db, asset_id)))
 
     view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
 
     assert _codes(view) == ["IMAGE_NOT_VALIDATED"]
     assert view["blockers"][0]["validation_run_id"] is not None
+
+
+async def test_an_image_run_of_another_asset_with_identical_bytes_does_not_clear_the_image(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    creative = await _prepare(client, auth, connection, world, image=False)
+    async with _app_db(connection, world.a.tenant_id) as db:
+        first, checksum = await add_image(db, world.a, creative["id"], 1, content=b"same bytes")
+        # The version's image now: another asset with exactly the same bytes.
+        second, same = await add_image(db, world.a, creative["id"], 1, content=b"same bytes")
+        assert same == checksum
+        db.add(image_run(world.a, creative["id"], 1, checksum, pin=await image_pin(db, first)))
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    refused = await decide(client, auth, world.a.tenant_id, view)
+
+    assert view["manifest"]["asset"]["asset_id"] == str(second)
+    assert _codes(view) == ["IMAGE_NOT_VALIDATED"]
+    assert refused.status_code == 409, refused.text
+    assert _codes(refused.json()["details"]) == ["IMAGE_NOT_VALIDATED"]
+
+    # A run of the version's own image clears it.
+    async with _app_db(connection, world.a.tenant_id) as db:
+        db.add(image_run(world.a, creative["id"], 1, checksum, pin=await image_pin(db, second)))
+    cleared = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    assert cleared["blockers"] == []
+
+
+async def test_an_image_run_of_another_stored_version_of_the_asset_does_not_clear_it(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    creative = await _prepare(client, auth, connection, world, image=False)
+    async with _app_db(connection, world.a.tenant_id) as db:
+        asset_id, checksum = await add_image(db, world.a, creative["id"], 1)
+        other_version = ImageRunPin(
+            asset_id=asset_id, s3_version_id="3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY"
+        )
+        db.add(image_run(world.a, creative["id"], 1, checksum, pin=other_version))
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+
+    assert view["manifest"]["asset"]["s3_version_id"] != other_version.s3_version_id
+    assert _codes(view) == ["IMAGE_NOT_VALIDATED"]
+    assert view["blockers"][0]["validation_run_id"] is not None
+
+
+async def test_without_nrc_8_pins_no_image_run_clears_an_image(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # This build's own reader: validation_runs has no asset columns, so the stored run of the
+    # exact image (bytes, asset and version) still clears nothing. Fail closed.
+    monkeypatch.setattr(image_run_pins, "IMAGE_RUN_PINS", image_run_pins.UNPINNED)
+    creative = await _prepare(client, auth, connection, world)
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    refused = await decide(client, auth, world.a.tenant_id, view)
+
+    assert _codes(view) == ["IMAGE_NOT_VALIDATED"]
+    assert refused.status_code == 409, refused.text
+    assert await _count(connection, world.a.tenant_id, Approval) == 0
 
 
 async def test_a_validation_against_an_older_policy_is_stale(
@@ -1027,9 +1099,14 @@ async def _revalidated(scene: Scene) -> None:
         scene.client, scene.auth, scene.world.a.tenant_id, scene.creative["id"]
     )
     async with _app_db(scene.connection, scene.world.a.tenant_id) as db:
+        asset = view["manifest"]["asset"]
         db.add(
             image_run(
-                scene.world.a, scene.creative["id"], 1, view["manifest"]["asset"]["checksum_sha256"]
+                scene.world.a,
+                scene.creative["id"],
+                1,
+                asset["checksum_sha256"],
+                pin=ImageRunPin(UUID(asset["asset_id"]), asset["s3_version_id"]),
             )
         )
 

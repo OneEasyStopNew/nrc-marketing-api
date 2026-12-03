@@ -27,6 +27,7 @@ from tests.approval_flow import (
     create_creative,
     decide,
     get_manifest,
+    image_pin,
     image_run,
     validate,
 )
@@ -36,6 +37,11 @@ from tests.social_world import Api
 
 # add_image stores generated images in this bucket; the worker signs URLs only for its own one.
 IMAGE_BUCKET = "synthetic-test"
+
+
+# Image runs are inserted as NRC-8 (#36) stores them; this build reads their pins only
+# through the simulation (tests/simulated_image_pins.py).
+pytestmark = pytest.mark.usefixtures("simulated_image_pins")
 
 
 @pytest.fixture
@@ -83,7 +89,7 @@ async def _approved_image(scene: Scene, account: UUID) -> dict[str, Any]:
         )
     async with owner_session(scene.connection, tenant.tenant_id) as db:
         asset_id, checksum = await add_image(db, tenant, creative["id"], 1)
-        db.add(image_run(tenant, creative["id"], 1, checksum))
+        db.add(image_run(tenant, creative["id"], 1, checksum, pin=await image_pin(db, asset_id)))
     view = await get_manifest(
         scene.client, scene.auth, tenant.tenant_id, creative["id"], account=account
     )

@@ -53,6 +53,7 @@ from tests.approval_flow import (
     create_creative,
     decide,
     get_manifest,
+    image_pin,
     image_run,
     validate,
 )
@@ -84,6 +85,11 @@ class ClockedGuard:
         return await assert_dispatch_allowed(
             db, tenant_id, approval_id, placement=placement, now=now, clock=lambda: self.reading
         )
+
+
+# Image runs are inserted as NRC-8 (#36) stores them; this build reads their pins only
+# through the simulation (tests/simulated_image_pins.py).
+pytestmark = pytest.mark.usefixtures("simulated_image_pins")
 
 
 @pytest.fixture
@@ -217,7 +223,7 @@ async def _scheduled_image_post(
     async with AsyncSession(owner_engine, sync_session_class=TenantSession) as db:
         await bind_tenant(db, tenant.tenant_id)
         asset_id, checksum = await add_image(db, tenant, creative["id"], 1)
-        db.add(image_run(tenant, creative["id"], 1, checksum))
+        db.add(image_run(tenant, creative["id"], 1, checksum, pin=await image_pin(db, asset_id)))
         await db.commit()
     view = await get_manifest(http, auth, tenant.tenant_id, creative["id"], account=page)
     decided = await decide(http, auth, tenant.tenant_id, view)

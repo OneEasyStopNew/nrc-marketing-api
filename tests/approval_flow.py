@@ -1,8 +1,9 @@
 """Shared steps of the approval tests (NRC-12): a validated creative, its image, its manifest.
 
-Image validation (NRC-8) is not stored by the API yet, so image runs are inserted here exactly
-as NRC-8 will store them: a succeeded IMAGE run of the version, against the active policy, whose
-input_hash is the asset's checksum.
+Image validation (NRC-8, #36) is not in this build, so image runs are inserted here as #36
+stores them: a succeeded IMAGE run of the version, against the active policy, whose input_hash is
+the asset's checksum and which names the asset and stored version it checked (kept in the run's
+result, tests/simulated_image_pins.py, read back when the simulated_image_pins fixture is on).
 """
 
 import hashlib
@@ -12,6 +13,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Asset, ChannelAccount, Job, ValidationRun
@@ -20,7 +22,9 @@ from app.models.enums import Channel, ExecutionState, Outcome, ValidationInputKi
 from app.schemas.validations import RuleResultValue
 from app.services.approval_placement import DispatchPlacement
 from app.services.channel_accounts import CAPABILITY_VERSION
+from app.services.image_run_pins import ImageRunPin
 from tests.conftest import AuthHeaders, SeededTenant, Sessions, store_validations
+from tests.simulated_image_pins import PIN_KEY, pin_result
 from tests.social_world import FAKE_TOKEN
 
 API = "/v1/marketing"
@@ -148,6 +152,7 @@ def image_run(
     version: int,
     checksum: str,
     *,
+    pin: ImageRunPin,
     results: Mapping[str, RuleResultValue] | None = None,
     outcome: Outcome | None = None,
     policy_version: int = 1,
@@ -180,6 +185,7 @@ def image_run(
             ],
             "findings": [],
             "coverage_gaps": [],
+            PIN_KEY: pin_result(pin),
         },
         created_by="image-validator",
         evaluated_at=datetime.now(UTC),
@@ -187,6 +193,13 @@ def image_run(
         # created_at.
         created_at=datetime.now(UTC),
     )
+
+
+async def image_pin(db: AsyncSession, asset_id: UUID) -> ImageRunPin:
+    """The asset and stored object version an image run of this asset checks."""
+    version = await db.scalar(select(Asset.s3_version_id).where(Asset.id == asset_id))
+    assert version is not None
+    return ImageRunPin(asset_id=asset_id, s3_version_id=version)
 
 
 async def add_image(

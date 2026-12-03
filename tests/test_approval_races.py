@@ -48,6 +48,7 @@ from tests.approval_flow import (
     edit,
     get_manifest,
     history,
+    image_pin,
     image_run,
     review_accounts,
     validate,
@@ -59,6 +60,11 @@ LOCK_WAIT_SECONDS = 15
 LOCK_WAIT_POLL_SECONDS = 0.02
 
 Outcome = DispatchClearance | ApprovalNotFreshError
+
+
+# Image runs are inserted as NRC-8 (#36) stores them; this build reads their pins only
+# through the simulation (tests/simulated_image_pins.py).
+pytestmark = pytest.mark.usefixtures("simulated_image_pins")
 
 
 @pytest.fixture
@@ -127,8 +133,8 @@ async def _ready(
         await validate(http, auth, tenant.tenant_id, creative["id"], 1, kind, worker)
     async with AsyncSession(owner_engine, sync_session_class=TenantSession) as db:
         await bind_tenant(db, tenant.tenant_id)
-        _, checksum = await add_image(db, tenant, creative["id"], 1)
-        db.add(image_run(tenant, creative["id"], 1, checksum))
+        asset_id, checksum = await add_image(db, tenant, creative["id"], 1)
+        db.add(image_run(tenant, creative["id"], 1, checksum, pin=await image_pin(db, asset_id)))
         await db.commit()
     return creative
 
