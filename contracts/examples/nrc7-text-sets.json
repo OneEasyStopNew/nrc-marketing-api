@@ -1,0 +1,386 @@
+{
+  "_note": "One-click text validation (NRC-7) sample responses for frontend mocks. All data is synthetic; suggestions come from the SIMULATED model. A suggestion is never applied and is not validated: the user edits the creative and validates the new version. Validated against the API schemas by tests/test_contract.py.",
+  "text_set_accepted": {
+    "schema": "TextSetAccepted",
+    "body": {
+      "text_set_id": "3f9b2c71-8d4e-4a15-b6c2-9e0f1a7d5c38",
+      "state": "QUEUED",
+      "fields": [
+        {
+          "input_kind": "brief",
+          "validation_run_id": "2a8d5e91-3b6c-4f72-9d04-e1a7c5b8f032",
+          "state": "QUEUED"
+        },
+        {
+          "input_kind": "text",
+          "validation_run_id": "7c4e1f08-5a9d-4b26-8e13-d6f2a9c0b845",
+          "state": "QUEUED"
+        }
+      ],
+      "not_provided": []
+    }
+  },
+  "text_set_accepted_brief_only_reused": {
+    "schema": "TextSetAccepted",
+    "body": {
+      "text_set_id": "3f9b2c71-8d4e-4a15-b6c2-9e0f1a7d5c38",
+      "state": "QUEUED",
+      "fields": [
+        {
+          "input_kind": "brief",
+          "validation_run_id": "2a8d5e91-3b6c-4f72-9d04-e1a7c5b8f032",
+          "state": "SUCCEEDED"
+        }
+      ],
+      "not_provided": [
+        "text"
+      ]
+    }
+  },
+  "text_set_waiting_for_caption": {
+    "schema": "TextSetRead",
+    "body": {
+      "text_set_id": "3f9b2c71-8d4e-4a15-b6c2-9e0f1a7d5c38",
+      "creative_id": "5a1d7e2c-3b84-4f60-9c1e-2d8b6f4a0e97",
+      "creative_version": 2,
+      "state": "RUNNING",
+      "outcome": null,
+      "is_current": true,
+      "gates": [],
+      "fields": [
+        {
+          "validation_run_id": "2a8d5e91-3b6c-4f72-9d04-e1a7c5b8f032",
+          "input_kind": "brief",
+          "creative_version": 2,
+          "state": "SUCCEEDED",
+          "outcome": "PASS",
+          "is_current": true,
+          "evaluated_at": "2026-11-20T10:15:30Z",
+          "job_id": "2a8d5e91-3b6c-4f72-9d04-e1a7c5b8f032",
+          "input_hash": "7d2b9e4a1c6f8035b2d7e9a4c1f6b8d30e5a2c7f9b4d1e6a8c3f0b5d2e7a9c14",
+          "asset_id": null,
+          "study_snapshot_version": 1,
+          "policy_bundle_version": 1,
+          "gates": [
+            {
+              "gate": "completeness",
+              "outcome": "PASS"
+            },
+            {
+              "gate": "study_facts",
+              "outcome": "PASS"
+            },
+            {
+              "gate": "policy",
+              "outcome": "PASS"
+            }
+          ],
+          "rule_results": [
+            {
+              "rule_id": "REC-01",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-02",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-03",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-04",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-05",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-08",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            }
+          ],
+          "findings": [],
+          "coverage_gaps": [
+            {
+              "rule_id": null,
+              "reason": "Semantic rules were judged by the SIMULATED model check; this is not evidence."
+            }
+          ]
+        },
+        {
+          "validation_run_id": "7c4e1f08-5a9d-4b26-8e13-d6f2a9c0b845",
+          "input_kind": "text",
+          "creative_version": 2,
+          "state": "QUEUED",
+          "outcome": null,
+          "is_current": true,
+          "evaluated_at": null,
+          "job_id": "7c4e1f08-5a9d-4b26-8e13-d6f2a9c0b845",
+          "input_hash": "b5e8a2d7c1f4096e3a8b2d5c7f1e9a4b6d0c3e8f2a7b9d1c5e4f6a0b3d8c2e71",
+          "asset_id": null,
+          "study_snapshot_version": 1,
+          "policy_bundle_version": 1,
+          "gates": [],
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": []
+        }
+      ],
+      "not_provided": [],
+      "suggestions": {
+        "state": "RUNNING",
+        "result": null,
+        "failure": null,
+        "is_simulated": false,
+        "model_id": null,
+        "prompt_version": null,
+        "items": []
+      }
+    }
+  },
+  "text_set_fail_with_suggestion": {
+    "schema": "TextSetRead",
+    "body": {
+      "text_set_id": "3f9b2c71-8d4e-4a15-b6c2-9e0f1a7d5c38",
+      "creative_id": "5a1d7e2c-3b84-4f60-9c1e-2d8b6f4a0e97",
+      "creative_version": 2,
+      "state": "SUCCEEDED",
+      "outcome": "FAIL",
+      "is_current": true,
+      "gates": [
+        {
+          "gate": "completeness",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "FAIL"
+        }
+      ],
+      "fields": [
+        {
+          "validation_run_id": "2a8d5e91-3b6c-4f72-9d04-e1a7c5b8f032",
+          "input_kind": "brief",
+          "creative_version": 2,
+          "state": "SUCCEEDED",
+          "outcome": "PASS",
+          "is_current": true,
+          "evaluated_at": "2026-11-20T10:15:30Z",
+          "job_id": "2a8d5e91-3b6c-4f72-9d04-e1a7c5b8f032",
+          "input_hash": "7d2b9e4a1c6f8035b2d7e9a4c1f6b8d30e5a2c7f9b4d1e6a8c3f0b5d2e7a9c14",
+          "asset_id": null,
+          "study_snapshot_version": 1,
+          "policy_bundle_version": 1,
+          "gates": [
+            {
+              "gate": "completeness",
+              "outcome": "PASS"
+            },
+            {
+              "gate": "study_facts",
+              "outcome": "PASS"
+            },
+            {
+              "gate": "policy",
+              "outcome": "PASS"
+            }
+          ],
+          "rule_results": [
+            {
+              "rule_id": "REC-01",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-02",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-03",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-04",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-05",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-08",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            }
+          ],
+          "findings": [],
+          "coverage_gaps": [
+            {
+              "rule_id": null,
+              "reason": "Semantic rules were judged by the SIMULATED model check; this is not evidence."
+            }
+          ]
+        },
+        {
+          "validation_run_id": "7c4e1f08-5a9d-4b26-8e13-d6f2a9c0b845",
+          "input_kind": "text",
+          "creative_version": 2,
+          "state": "SUCCEEDED",
+          "outcome": "FAIL",
+          "is_current": true,
+          "evaluated_at": "2026-11-20T11:02:44Z",
+          "job_id": "7c4e1f08-5a9d-4b26-8e13-d6f2a9c0b845",
+          "input_hash": "b5e8a2d7c1f4096e3a8b2d5c7f1e9a4b6d0c3e8f2a7b9d1c5e4f6a0b3d8c2e71",
+          "asset_id": null,
+          "study_snapshot_version": 1,
+          "policy_bundle_version": 1,
+          "gates": [
+            {
+              "gate": "completeness",
+              "outcome": "PASS"
+            },
+            {
+              "gate": "study_facts",
+              "outcome": "PASS"
+            },
+            {
+              "gate": "policy",
+              "outcome": "FAIL"
+            }
+          ],
+          "rule_results": [
+            {
+              "rule_id": "REC-01",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-02",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-03",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-04",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "FAIL",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-05",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-08",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            }
+          ],
+          "findings": [
+            {
+              "rule_id": "REC-04",
+              "rule_version": 1,
+              "severity": "critical",
+              "explanation": "[SYNTHETIC] The text claims guaranteed relief, which states an effectiveness outcome the study cannot support.",
+              "source": {
+                "source_id": "[SYNTHETIC] FDA guidance",
+                "clause": "FDA-4",
+                "excerpt": null
+              },
+              "text_span": {
+                "start": 14,
+                "end": 24
+              },
+              "image_region": null,
+              "offending_excerpt": "Guaranteed",
+              "suggested_correction": null,
+              "needs_human_decision": false
+            }
+          ],
+          "coverage_gaps": [
+            {
+              "rule_id": null,
+              "reason": "Semantic rules were judged by the SIMULATED model check; this is not evidence."
+            }
+          ]
+        }
+      ],
+      "not_provided": [],
+      "suggestions": {
+        "state": "SUCCEEDED",
+        "result": "READY",
+        "failure": null,
+        "is_simulated": true,
+        "model_id": "simulator:judge-v1",
+        "prompt_version": "suggest-prompt-v1",
+        "items": [
+          {
+            "input_kind": "text",
+            "replacement": "[SYNTHETIC] Have high blood pressure? Learn about our research study. This is a research study. Taking part is voluntary.",
+            "scope": "FLAGGED_PART",
+            "rule_ids": [
+              "REC-04"
+            ],
+            "rationale": "SIMULATED: removed the flagged wording"
+          }
+        ]
+      }
+    }
+  }
+}

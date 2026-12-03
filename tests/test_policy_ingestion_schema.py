@@ -787,39 +787,57 @@ async def test_graph_rows_cannot_move_into_a_frozen_bundle(
 
 
 @pytest.fixture
-async def graph(connection: AsyncConnection, world: World) -> Graph:
+async def two_node_graph(connection: AsyncConnection, world: World) -> Graph:
     return await _two_nodes(connection, world)
 
 
 async def test_wording_text_is_stored_with_its_sha256(
-    connection: AsyncConnection, graph: Graph
+    connection: AsyncConnection, two_node_graph: Graph
 ) -> None:
     stored = await _scalar(
-        connection, "SELECT text_sha256 FROM policy_rule_wordings WHERE id = :id", id=graph.wording
+        connection,
+        "SELECT text_sha256 FROM policy_rule_wordings WHERE id = :id",
+        id=two_node_graph.wording,
     )
 
     assert stored == hashlib.sha256(b"[SYNTHETIC] exact").hexdigest()
 
 
 async def test_the_same_wording_text_twice_for_a_rule_is_refused(
-    connection: AsyncConnection, graph: Graph
+    connection: AsyncConnection, two_node_graph: Graph
 ) -> None:
-    async with as_tenant_owner(connection, graph.tenant_id):
-        await _wording(connection, _scope(graph), graph.rule, "PROHIBITED_PHRASE", "cure")
+    async with as_tenant_owner(connection, two_node_graph.tenant_id):
+        await _wording(
+            connection, _scope(two_node_graph), two_node_graph.rule, "PROHIBITED_PHRASE", "cure"
+        )
         async with rejected(connection, "uq_policy_rule_wordings_rule_language_kind_text"):
-            await _wording(connection, _scope(graph), graph.rule, "PROHIBITED_PHRASE", "cure")
+            await _wording(
+                connection, _scope(two_node_graph), two_node_graph.rule, "PROHIBITED_PHRASE", "cure"
+            )
 
 
 async def test_the_same_text_is_allowed_in_another_language_or_kind(
-    connection: AsyncConnection, graph: Graph
+    connection: AsyncConnection, two_node_graph: Graph
 ) -> None:
-    async with as_tenant_owner(connection, graph.tenant_id):
-        await _wording(connection, _scope(graph), graph.rule, "PROHIBITED_PHRASE", "cure")
+    async with as_tenant_owner(connection, two_node_graph.tenant_id):
         await _wording(
-            connection, _scope(graph), graph.rule, "PROHIBITED_PHRASE", "cure", language="es"
+            connection, _scope(two_node_graph), two_node_graph.rule, "PROHIBITED_PHRASE", "cure"
         )
         await _wording(
-            connection, _scope(graph), graph.rule, "EXACT_WORDING", "cure", language="es"
+            connection,
+            _scope(two_node_graph),
+            two_node_graph.rule,
+            "PROHIBITED_PHRASE",
+            "cure",
+            language="es",
+        )
+        await _wording(
+            connection,
+            _scope(two_node_graph),
+            two_node_graph.rule,
+            "EXACT_WORDING",
+            "cure",
+            language="es",
         )
         count = await _scalar(
             connection, "SELECT count(*) FROM policy_rule_wordings WHERE text = 'cure'"
@@ -829,32 +847,51 @@ async def test_the_same_text_is_allowed_in_another_language_or_kind(
 
 
 async def test_a_rule_has_one_live_exact_wording_per_language(
-    connection: AsyncConnection, graph: Graph
+    connection: AsyncConnection, two_node_graph: Graph
 ) -> None:
-    # The fixture graph already has an English one.
-    async with as_tenant_owner(connection, graph.tenant_id):
+    # The fixture two_node_graph already has an English one.
+    async with as_tenant_owner(connection, two_node_graph.tenant_id):
         async with rejected(connection, "uq_policy_rule_wordings_one_exact"):
-            await _wording(connection, _scope(graph), graph.rule, "EXACT_WORDING", "[SYNTHETIC] 2")
+            await _wording(
+                connection,
+                _scope(two_node_graph),
+                two_node_graph.rule,
+                "EXACT_WORDING",
+                "[SYNTHETIC] 2",
+            )
         # Another language is fine, and so is a replacement once the old one is rejected.
         await _wording(
-            connection, _scope(graph), graph.rule, "EXACT_WORDING", "[SYNTHETIC] es", language="es"
+            connection,
+            _scope(two_node_graph),
+            two_node_graph.rule,
+            "EXACT_WORDING",
+            "[SYNTHETIC] es",
+            language="es",
         )
         await connection.execute(
             text(
                 "UPDATE policy_rule_wordings SET review_state = 'REJECTED', reviewed_by = 'r',"
                 " reviewed_at = now() WHERE id = :id"
             ),
-            {"id": graph.wording},
+            {"id": two_node_graph.wording},
         )
-        await _wording(connection, _scope(graph), graph.rule, "EXACT_WORDING", "[SYNTHETIC] 2")
+        await _wording(
+            connection,
+            _scope(two_node_graph),
+            two_node_graph.rule,
+            "EXACT_WORDING",
+            "[SYNTHETIC] 2",
+        )
 
 
 async def test_a_rule_may_have_many_prohibited_phrases(
-    connection: AsyncConnection, graph: Graph
+    connection: AsyncConnection, two_node_graph: Graph
 ) -> None:
-    async with as_tenant_owner(connection, graph.tenant_id):
+    async with as_tenant_owner(connection, two_node_graph.tenant_id):
         for phrase in ("cure", "cures", "proven"):
-            await _wording(connection, _scope(graph), graph.rule, "PROHIBITED_PHRASE", phrase)
+            await _wording(
+                connection, _scope(two_node_graph), two_node_graph.rule, "PROHIBITED_PHRASE", phrase
+            )
         count = await _scalar(
             connection, "SELECT count(*) FROM policy_rule_wordings WHERE kind = 'PROHIBITED_PHRASE'"
         )
@@ -864,42 +901,49 @@ async def test_a_rule_may_have_many_prohibited_phrases(
 
 @pytest.mark.parametrize("body", ["", "   ", "\t\n"])
 async def test_a_blank_wording_is_refused(
-    connection: AsyncConnection, graph: Graph, body: str
+    connection: AsyncConnection, two_node_graph: Graph, body: str
 ) -> None:
     async with (
-        as_tenant_owner(connection, graph.tenant_id),
+        as_tenant_owner(connection, two_node_graph.tenant_id),
         rejected(connection, "ck_policy_rule_wordings_text_not_blank"),
     ):
-        await _wording(connection, _scope(graph), graph.rule, "PROHIBITED_PHRASE", body)
+        await _wording(
+            connection, _scope(two_node_graph), two_node_graph.rule, "PROHIBITED_PHRASE", body
+        )
 
 
 async def test_a_wording_language_must_be_a_policy_language(
-    connection: AsyncConnection, graph: Graph
+    connection: AsyncConnection, two_node_graph: Graph
 ) -> None:
     async with (
-        as_tenant_owner(connection, graph.tenant_id),
+        as_tenant_owner(connection, two_node_graph.tenant_id),
         rejected(connection, "ck_policy_rule_wordings_language"),
     ):
         await _wording(
-            connection, _scope(graph), graph.rule, "PROHIBITED_PHRASE", "x", language="fr"
+            connection,
+            _scope(two_node_graph),
+            two_node_graph.rule,
+            "PROHIBITED_PHRASE",
+            "x",
+            language="fr",
         )
 
 
 async def test_a_translation_points_at_a_wording_of_the_same_bundle(
-    connection: AsyncConnection, world: World, graph: Graph
+    connection: AsyncConnection, world: World, two_node_graph: Graph
 ) -> None:
     other = await _bundle(connection, world.a, 2)
     other_graph = await _graph(connection, world.a.tenant_id, other)
 
-    async with as_tenant_owner(connection, graph.tenant_id):
+    async with as_tenant_owner(connection, two_node_graph.tenant_id):
         await _wording(
             connection,
-            _scope(graph),
-            graph.rule,
+            _scope(two_node_graph),
+            two_node_graph.rule,
             "EXACT_WORDING",
             "[SYNTHETIC] es",
             language="es",
-            translation_of_id=graph.wording,
+            translation_of_id=two_node_graph.wording,
         )
         async with rejected(connection, "fk_policy_rule_wordings_tenant_id_policy_rule_wordings"):
             await _wording(
@@ -908,7 +952,7 @@ async def test_a_translation_points_at_a_wording_of_the_same_bundle(
                 other_graph.rule,
                 "PROHIBITED_PHRASE",
                 "t",
-                translation_of_id=graph.wording,
+                translation_of_id=two_node_graph.wording,
             )
 
 
