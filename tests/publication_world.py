@@ -34,7 +34,14 @@ from app.services.providers.meta_publisher_simulator import SimulatedMetaPublish
 from app.services.publications import PUBLICATION_EVENT
 from app.workers.connector import run_once
 from app.workers.publications import PublicationDispatchHandler, Publishing
-from tests.conftest import BUCKET, AuthHeaders, Sessions, World, owner_session
+from tests.conftest import (
+    BUCKET,
+    AuthHeaders,
+    Sessions,
+    World,
+    owner_session,
+    store_validations,
+)
 from tests.social_world import API, Api, SocialWorld, seed_social_world
 
 PUBLICATIONS = f"{API}/publications"
@@ -249,6 +256,8 @@ class Scene:
             json={"creative_id": str(creative_id), "creative_version": 1, "input_kind": "brief"},
         )
         assert validated.status_code == 202, validated.text
+        # Validation is a worker job (NRC-7): one pass stores the run the dispatch checks read.
+        await store_validations(self.sessions)
         return creative_id
 
     def body(
