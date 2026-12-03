@@ -7,6 +7,7 @@ import pytest
 from pydantic import BaseModel
 
 from app.models.enums import JobStage
+from app.schemas.analytics import GenerationAnalytics, SocialAnalytics, ValidationAnalytics
 from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import CreativeRead, CreativeVersionPage
@@ -43,6 +44,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         CreativeRead,
         CreativeVersionPage,
         ErrorBody,
+        GenerationAnalytics,
         GenerationEligibility,
         GenerationModelList,
         JobAccepted,
@@ -58,12 +60,14 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PolicyRuleList,
         PolicySourceRead,
         PolicyUploadRead,
+        SocialAnalytics,
         TextSetAccepted,
         TextSetRead,
         UploadLimits,
         UploadPage,
         UploadRead,
         ValidationAccepted,
+        ValidationAnalytics,
         ValidationContextRead,
         ValidationRunRead,
     )

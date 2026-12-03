@@ -151,6 +151,7 @@ PolicyReader = Annotated[
 ]
 ValidationRunner = Annotated[TenantContext, Depends(require_capability(Capability.VALIDATION_RUN))]
 GenerationRunner = Annotated[TenantContext, Depends(require_capability(Capability.GENERATION_RUN))]
+AnalyticsReader = Annotated[TenantContext, Depends(require_capability(Capability.ANALYTICS_READ))]
 MediaArchiver = Annotated[TenantContext, Depends(require_capability(Capability.MEDIA_ARCHIVE))]
 
 IdempotencyKey = Annotated[
