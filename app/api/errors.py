@@ -20,8 +20,10 @@ from app.core.errors import (
     FeatureNotAvailableError,
     FieldValidationError,
     GenerationLimitError,
+    GenerationRequestError,
     NotFoundError,
     PermissionDeniedError,
+    PolicySourceStorageUnavailableError,
     UploadLimitError,
     UploadNotAcceptedError,
     VersionConflictError,
@@ -39,6 +41,7 @@ STATUS_BY_ERROR: Final[Mapping[type, int]] = MappingProxyType(
         NotFoundError: 404,
         ConflictError: 409,
         VersionConflictError: 412,
+        GenerationRequestError: 422,
         VersionRequiredError: 428,
         FieldValidationError: 422,
         UploadNotAcceptedError: 422,
@@ -46,6 +49,7 @@ STATUS_BY_ERROR: Final[Mapping[type, int]] = MappingProxyType(
         UploadLimitError: 429,
         FeatureNotAvailableError: 501,
         DependencyUnavailableError: 503,
+        PolicySourceStorageUnavailableError: 503,
     }
 )
 _HTTP_CODES: Final[Mapping[int, str]] = MappingProxyType(
