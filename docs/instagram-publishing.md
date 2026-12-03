@@ -40,8 +40,19 @@ are NRC-32. Frontend samples: `contracts/examples/instagram_publications.json`.
    is held for `PUBLICATION_ACCOUNT_BACKOFF_MAX_SECONDS` (other accounts go on), the container is
    kept. If that makes it later than `PUBLICATION_MISSED_WINDOW_SECONDS` it becomes
    `SCHEDULE_MISSED` for a person to retry, as for Facebook.
-5. `publish_requested_at` is committed, then `media_publish`. The media id is stored (PROCESSING),
+5. The approval guard (NRC-12) runs again on a fresh clock, after the container and quota calls:
+   an approval that expired or was withdrawn while the container processed is BLOCKED with the
+   guard's code (`APPROVAL_NOT_FRESH`), no mark is written and `media_publish` is never sent. The
+   guard holds its locks until the mark below is committed. A Facebook Reel does the same after
+   its upload, before `finish_reel`.
+6. `publish_requested_at` is committed, then `media_publish`. The media id is stored (PROCESSING),
    then `GET /{media}?fields=id,permalink,owner` confirms it (PUBLISHED, Instagram's permalink).
+   Tests: `test_an_approval_expiring_while_the_container_processes_blocks_before_the_mark`,
+   `test_a_reel_whose_approval_expires_during_processing_is_never_published`,
+   `test_an_approval_still_fresh_at_the_recheck_publishes`
+   (`tests/test_instagram_publishing.py`) and
+   `test_a_reel_whose_approval_expires_during_the_upload_is_not_finished`
+   (`tests/test_publication_worker.py`); each fails without the recheck.
 
 Restarts: before `publish_requested_at`, a restarted worker re-runs every check (approval guard,
 publish gate, content, token) and goes on with the recorded container; nothing can be live yet.
