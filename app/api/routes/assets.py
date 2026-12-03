@@ -19,7 +19,7 @@ from app.api.deps import (
     StorageDep,
     require_storage,
 )
-from app.models.enums import UploadState
+from app.models.enums import MediaKind, UploadState
 from app.schemas.assets import ArchiveRequest, ArchiveState, AssetRead, MediaPage
 from app.schemas.common import ErrorBody
 from app.schemas.uploads import UploadCreate, UploadLimits, UploadPage, UploadRead
@@ -262,10 +262,17 @@ async def list_media(
     include_archived: Annotated[
         bool, Query(description="Also list files removed from the library (needs media:archive).")
     ] = False,
+    kind: Annotated[
+        MediaKind,
+        Query(description="image (default) or video. Videos are listed only when asked for."),
+    ] = MediaKind.IMAGE,
 ) -> MediaPage:
     # Checked before the demo stubs too, so the permission is the same in every mode.
     assets.check_include_archived(ctx, include_archived)
     if stubs is not None:
+        if kind is MediaKind.VIDEO:
+            # The demo stubs have no videos.
+            return MediaPage(items=[], next_cursor=None)
         return await stubs.list_media(db, ctx, before=cursor, limit=limit)
     return await assets.list_media(
         db,
@@ -275,4 +282,5 @@ async def list_media(
         before=cursor,
         limit=limit,
         include_archived=include_archived,
+        kind=kind,
     )

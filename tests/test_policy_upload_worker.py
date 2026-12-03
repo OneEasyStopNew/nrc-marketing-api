@@ -7,6 +7,7 @@ for a fault). Every test here stores an object, so all need SeaweedFS.
 
 import hashlib
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -116,12 +117,12 @@ class CountingScanner:
         return self._inner.simulated
 
     async def scan(
-        self, content: bytes, *, bucket: str, key: str, version_id: str | None
+        self, path: Path, *, bucket: str, key: str, version_id: str | None
     ) -> ScanVerdict:
         self.calls += 1
         if self._fault:
             raise ScanUnavailableError
-        return await self._inner.scan(content, bucket=bucket, key=key, version_id=version_id)
+        return await self._inner.scan(path, bucket=bucket, key=key, version_id=version_id)
 
 
 # ---- Helpers (no test module imports another)
