@@ -3,17 +3,33 @@
 import asyncio
 import importlib.util
 import re
-from typing import Any
+from collections.abc import AsyncIterator
+from typing import Any, Final
+from uuid import uuid4
 
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import text
+from alembic.script import ScriptDirectory
+from sqlalchemy import URL, make_url, text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from tests.conftest import ROOT, IntegrationEnv
 
+# The foundation schema, the first one deployed. Data written there must survive every upgrade.
+BASELINE: Final = "de579cd5c63a"
+SCRATCH_SUFFIX: Final = "_upgrade"
+BASELINE_TABLES: Final = (
+    "tenants",
+    "memberships",
+    "studies",
+    "study_snapshots",
+    "membership_studies",
+    "creatives",
+    "creative_versions",
+    "idempotency_records",
+)
 WORKER_ROLE = "marketing_worker"
 # NRC-7's revisions, newest first, and the revision under the oldest of them (policy ingestion's
 # last one). Each downgrade of one step must land on the next entry.
@@ -158,15 +174,20 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
     worker_url = test_env.test_worker_database_url.get_secret_value()
     monkeypatch.setenv("MIGRATION_DATABASE_URL", owner_url)
     config = Config(str(ROOT / "alembic.ini"))
+    head = ScriptDirectory.from_config(config).get_current_head()
+    assert head is not None
+    assert await _version(owner_url) == head
+    at_head = await _worker_grants(owner_url)
+    policy_columns = await _policy_column_grants(owner_url)
+    assert policy_columns
     removed: set[tuple[str, str]] = set()
     try:
-        # Revisions stacked on NRC-7's last one (the media archive and cleanup) are rolled back
-        # first, so the rest of the test starts from NRC-7's head.
+        # Later revisions (other tickets', and main's media archive and cleanup) sit on NRC-7's
+        # newest one: step down to it first, and count NRC-7's grants from there.
         await asyncio.to_thread(command.downgrade, config, NRC_7_CHAIN[0])
-        at_head = await _worker_grants(owner_url)
-        policy_columns = await _policy_column_grants(owner_url)
-        assert policy_columns
         assert await _version(owner_url) == NRC_7_CHAIN[0]
+        at_nrc_7 = await _worker_grants(owner_url)
+        assert await _policy_column_grants(owner_url) == policy_columns
         for step, revision in enumerate(NRC_7_CHAIN[:-1]):
             # Alembic's env runs its own event loop, so it goes to a thread.
             await asyncio.to_thread(command.downgrade, config, "-1")
@@ -175,7 +196,7 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
             # Exactly this revision's own grants are gone: revoking too much loses a policy
             # grant, too little leaves one of NRC-7's behind.
             removed |= NRC_7_GRANTS[revision]
-            assert await _worker_grants(owner_url) == at_head - removed, revision
+            assert await _worker_grants(owner_url) == at_nrc_7 - removed, revision
             assert await _policy_column_grants(owner_url) == policy_columns, revision
             await _assert_policy_grants_held(worker_url)
             await _assert_forced_row_level_security(owner_url, NOT_OWNED_TABLES)
@@ -184,12 +205,17 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
         # Rolling forward again restores the same grants: the round trip is idempotent.
         await asyncio.to_thread(command.upgrade, config, NRC_7_CHAIN[0])
         assert await _version(owner_url) == NRC_7_CHAIN[0]
-        assert await _worker_grants(owner_url) == at_head
+        assert await _worker_grants(owner_url) == at_nrc_7
         await _assert_policy_grants_held(worker_url)
     finally:
         # Always back to head: the rest of the suite needs the full schema. A killed run is
         # repaired by the next session's fixture, which migrates from base again.
         await asyncio.to_thread(command.upgrade, config, "head")
+
+    # Back at the real head, every grant is as it was before the test.
+    assert await _version(owner_url) == head
+    assert await _worker_grants(owner_url) == at_head
+    await _assert_policy_grants_held(worker_url)
 
 
 def test_no_nrc_7_downgrade_revokes_every_privilege() -> None:
@@ -220,3 +246,111 @@ async def test_due_index_leads_with_the_event_type(connection: AsyncConnection) 
 
     assert "(event_type, available_at)" in str(definition)
     assert "WHERE (processed_at IS NULL)" in str(definition)
+
+
+def _migrate(owner_url: URL, revision: str) -> None:
+    # Never let this point anywhere but the scratch database: a downgrade here drops tables.
+    assert str(owner_url.database).endswith(SCRATCH_SUFFIX)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("MIGRATION_DATABASE_URL", owner_url.render_as_string(hide_password=False))
+        command.upgrade(Config(str(ROOT / "alembic.ini")), revision)
+
+
+@pytest.fixture
+async def scratch_database(test_env: IntegrationEnv) -> AsyncIterator[URL]:
+    # A database of its own, so a failure here can't leave the shared test database half-migrated.
+    owner_url = make_url(test_env.test_migration_database_url.get_secret_value())
+    name = f"{owner_url.database}{SCRATCH_SUFFIX}"
+    # Database names can't be bound parameters; this one comes from test config, checked here.
+    assert re.fullmatch(r"[a-z0-9_]+", name, flags=re.ASCII)
+    drop = text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+    admin = create_async_engine(owner_url, poolclass=NullPool, isolation_level="AUTOCOMMIT")
+    try:
+        async with admin.connect() as conn:
+            await conn.execute(drop)
+            await conn.execute(text(f'CREATE DATABASE "{name}"'))
+        yield owner_url.set(database=name)
+    finally:
+        async with admin.connect() as conn:
+            await conn.execute(drop)
+        await admin.dispose()
+
+
+async def _seed_baseline(conn: AsyncConnection) -> dict[str, Any]:
+    ids = {"tenant": uuid4(), "study": uuid4(), "snapshot": uuid4(), "creative": uuid4()}
+    await conn.execute(
+        text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(ids["tenant"])}
+    )
+    statements = (
+        "INSERT INTO tenants (id, name) VALUES (:tenant, 'Baseline tenant')",
+        "INSERT INTO memberships (tenant_id, user_sub, roles)"
+        " VALUES (:tenant, 'creator-baseline', ARRAY['creator'])",
+        "INSERT INTO studies (id, tenant_id, title) VALUES (:study, :tenant, '[SYNTHETIC] Study')",
+        "INSERT INTO study_snapshots (id, tenant_id, study_id, version, recruitment_status,"
+        " language, facts, source_ref, approved_by, approved_at, is_synthetic)"
+        " VALUES (:snapshot, :tenant, :study, 1, 'recruiting', 'en',"
+        " '{\"claims\": [\"Approved claim\"]}', 'synthetic:baseline', 'approver',"
+        " '2026-11-04T10:00:00+00:00', true)",
+        "INSERT INTO membership_studies (tenant_id, user_sub, study_id)"
+        " VALUES (:tenant, 'creator-baseline', :study)",
+        "INSERT INTO creatives (id, tenant_id, study_id, original_prompt, current_version,"
+        " created_by)"
+        " VALUES (:creative, :tenant, :study, 'Baseline prompt', 1, 'creator-baseline')",
+        "INSERT INTO creative_versions (id, tenant_id, creative_id, version, prompt, caption,"
+        " study_snapshot_id, language, channel, post_format, created_by)"
+        " VALUES (gen_random_uuid(), :tenant, :creative, 1, 'Baseline prompt', 'Caption',"
+        " :snapshot, 'en', 'facebook', 'feed_image', 'creator-baseline')",
+        "INSERT INTO idempotency_records (tenant_id, route, key, request_hash, resource_id)"
+        " VALUES (:tenant, 'POST /creatives', 'baseline-key', repeat('a', 64), :creative)",
+    )
+    for statement in statements:
+        await conn.execute(text(statement), ids)
+    return ids
+
+
+async def _rows(conn: AsyncConnection) -> dict[str, list[dict[str, Any]]]:
+    rows: dict[str, list[dict[str, Any]]] = {}
+    for table in BASELINE_TABLES:
+        # Table names are the constants above, never input.
+        result = await conn.execute(text(f"SELECT to_jsonb(t) FROM {table} t"))  # noqa: S608
+        rows[table] = list(result.scalars())
+    return rows
+
+
+async def test_upgrade_from_the_baseline_keeps_existing_records(
+    scratch_database: URL, test_env: IntegrationEnv
+) -> None:
+    await asyncio.to_thread(_migrate, scratch_database, BASELINE)
+    owner = create_async_engine(scratch_database, poolclass=NullPool)
+    try:
+        async with owner.begin() as conn:
+            ids = await _seed_baseline(conn)
+            before = await _rows(conn)
+
+        await asyncio.to_thread(_migrate, scratch_database, "head")
+
+        async with owner.begin() as conn:
+            after = await _rows(conn)
+    finally:
+        await owner.dispose()
+
+    for table, (old_row,) in before.items():
+        (new_row,) = after[table]
+        # Upgrades may add columns, but every existing column keeps exactly its old value.
+        assert old_row.items() <= new_row.items(), table
+    assert after["memberships"][0]["display_name"] is None
+
+    # The API's role still reaches the old rows through its grants and row-level security.
+    app_url = make_url(test_env.test_database_url.get_secret_value()).set(
+        database=scratch_database.database
+    )
+    app = create_async_engine(app_url, poolclass=NullPool)
+    try:
+        async with app.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(ids["tenant"])}
+            )
+            prompt = await conn.scalar(text("SELECT prompt FROM creative_versions"))
+    finally:
+        await app.dispose()
+    assert prompt == "Baseline prompt"
