@@ -434,3 +434,23 @@ async def test_cancel_is_not_available_for_stub_jobs(
 
     assert response.status_code == 501
     assert response.json()["code"] == "NOT_IMPLEMENTED"
+
+
+async def test_include_archived_needs_media_archive_in_demo_mode_too(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World
+) -> None:
+    # The permission is checked before the stubs answer, so demo mode matches the contract.
+    reviewer = await client.get(
+        f"{API}/media",
+        headers=auth("reviewer-a", world.a.tenant_id),
+        params={"include_archived": "true"},
+    )
+    creator = await client.get(
+        f"{API}/media",
+        headers=auth("creator-a", world.a.tenant_id),
+        params={"include_archived": "true"},
+    )
+
+    assert reviewer.status_code == 403
+    assert reviewer.json()["code"] == "FORBIDDEN"
+    assert creator.status_code == 200

@@ -1,6 +1,6 @@
 # Database models. Importing this package registers every table on Base.metadata.
 
-from app.models.assets import Asset
+from app.models.assets import Asset, AssetArchiveEvent
 from app.models.channel_accounts import ChannelAccount, MetaConnectSession
 from app.models.context_manifests import ContextManifestRecord
 from app.models.creatives import Creative, CreativeVersion
@@ -29,7 +29,12 @@ from app.models.social_access import (
 )
 from app.models.studies import Study, StudySnapshot
 from app.models.tenancy import Membership, MembershipStudy, Tenant
-from app.models.uploads import MediaUpload
+from app.models.uploads import (
+    MediaUpload,
+    StorageCleanupAudit,
+    StorageCleanupCursor,
+    StorageCleanupIntent,
+)
 from app.models.validations import TextSuggestion, TextValidationSet, ValidationRun
 from app.models.youtube import YouTubeConnectSession
 
@@ -38,6 +43,7 @@ __all__ = [
     "AccessGroupGrant",
     "AccessGroupMember",
     "Asset",
+    "AssetArchiveEvent",
     "ChannelAccount",
     "ContextManifestRecord",
     "Creative",
@@ -66,6 +72,9 @@ __all__ = [
     "SocialEntitlement",
     "SocialSet",
     "SocialSetAccount",
+    "StorageCleanupAudit",
+    "StorageCleanupCursor",
+    "StorageCleanupIntent",
     "Study",
     "StudySnapshot",
     "Tenant",

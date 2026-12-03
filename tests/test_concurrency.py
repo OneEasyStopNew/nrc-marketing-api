@@ -3,7 +3,9 @@
 import asyncio
 import hashlib
 import io
+import itertools
 from collections.abc import AsyncIterator
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -49,10 +51,10 @@ async def committed_tenant(test_env: IntegrationEnv) -> AsyncIterator[SeededTena
         yield seeded
     finally:
         async with AsyncSession(engine) as db:
-            # Children before parents; every table except tenants carries tenant_id.
+            # Children before parents.
             for table in reversed(Base.metadata.sorted_tables):
-                if table.name == "provider_spend":
-                    # Not tenant data (one counter per provider).
+                if table.name != "tenants" and "tenant_id" not in table.c:
+                    # Not tenant data (provider_spend, storage_cleanup_cursors).
                     continue
                 column = table.c.id if table.name == "tenants" else table.c.tenant_id
                 await db.execute(table.delete().where(column == seeded.tenant_id))
@@ -519,3 +521,77 @@ async def test_complete_rechecks_expiry_after_waiting_for_the_admission_lock(
         committed_tenant,
     )
     assert still_pending == 2
+
+
+async def test_parallel_archive_and_restore_record_only_real_changes(
+    committed_tenant: SeededTenant,
+    signing_key: RSAPrivateKey,
+    test_env: IntegrationEnv,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Archive and restore are serialised per asset: every event follows the state it saw, so
+    # the history alternates and the latest event is the state the library shows.
+    asset_id = uuid4()
+    await _owner_execute(
+        test_env,
+        "INSERT INTO media_uploads (id, tenant_id, study_id, purpose, state, name,"
+        " declared_mime_type, declared_size_bytes, declared_checksum_sha256, bucket, s3_key,"
+        " upload_url_expires_at, identifiable_person, created_by)"
+        " VALUES (:id, :t, :s, 'creative_media', 'READY', '[SYNTHETIC] photo.png', 'image/png',"
+        " 1024, :c, 'synthetic-bucket', :k, now(), 'no', 'racer')",
+        id=asset_id,
+        t=committed_tenant.tenant_id,
+        s=committed_tenant.study_id,
+        c="0" * 64,
+        k=f"uploads/2026/12/{asset_id}.png",
+    )
+    await _owner_execute(
+        test_env,
+        "INSERT INTO assets (id, tenant_id, origin, upload_id, study_id, bucket, s3_key,"
+        " mime_type, width_px, height_px, size_bytes, checksum_sha256, created_by)"
+        " VALUES (:id, :t, 'uploaded', :id, :s, 'synthetic-bucket', :k, 'image/png', 10, 10,"
+        " 1024, :c, 'racer')",
+        id=asset_id,
+        t=committed_tenant.tenant_id,
+        s=committed_tenant.study_id,
+        c="0" * 64,
+        k=f"uploads/2026/12/{asset_id}.png",
+    )
+    app = _upload_app(signing_key, monkeypatch)
+    headers = AuthHeaders(signing_key)("racer", committed_tenant.tenant_id)
+    paths = ["archive", "restore"] * 4
+
+    async with (
+        LifespanManager(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http,
+    ):
+        responses = await asyncio.gather(
+            *(
+                http.post(f"/v1/marketing/assets/{asset_id}/{path}", headers=headers)
+                for path in paths
+            )
+        )
+        listed = await http.get(
+            "/v1/marketing/media", headers=headers, params={"include_archived": "true"}
+        )
+
+    assert {r.status_code for r in responses} == {200}, [r.text for r in responses]
+    engine = create_async_engine(
+        test_env.test_migration_database_url.get_secret_value(), poolclass=NullPool
+    )
+    async with engine.connect() as conn:
+        actions = (
+            await conn.scalars(
+                text(
+                    "SELECT action FROM asset_archive_events WHERE asset_id = :a"
+                    " ORDER BY created_at, id"
+                ),
+                {"a": asset_id},
+            )
+        ).all()
+    await engine.dispose()
+    assert actions, "at least the first archive is recorded"
+    assert actions[0] == "archived"
+    assert all(a != b for a, b in itertools.pairwise(actions)), actions
+    item = next(i for i in listed.json()["items"] if i["asset_id"] == str(asset_id))
+    assert (item["archived"] is not None) == (actions[-1] == "archived")
