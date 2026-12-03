@@ -30,7 +30,7 @@ from app.services.providers.higgsfield import (
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
 from app.workers.common import WorkerConfigError
 from app.workers.connector import build_providers, close_providers, provider_key
-from tests.conftest import JOBS, AuthHeaders, World, _creative
+from tests.conftest import JOBS, AuthHeaders, Sessions, World, _creative
 
 SOUL = "higgsfield-ai/soul/v2/standard"
 STUDIO = "marketing-studio/image"
@@ -327,6 +327,7 @@ async def test_a_brief_may_fill_the_model_room_exactly(
     client: httpx.AsyncClient,
     world: World,
     auth: AuthHeaders,
+    sessions: Sessions,
     model: str | None,
     extra: int,
     status: int,
@@ -334,7 +335,7 @@ async def test_a_brief_may_fill_the_model_room_exactly(
     # A job without a model is held to its default model's room (Soul 2: 3,800), which is less
     # than a draft allows (4,000).
     limit = max_brief_chars(SOUL)
-    creative_id = await _creative(client, auth, world.a, prompt="b" * (limit + extra))
+    creative_id = await _creative(client, auth, world.a, sessions, prompt="b" * (limit + extra))
 
     response = await _start(client, auth, world, creative_id, model)
 
@@ -362,9 +363,9 @@ def test_a_blank_default_model_setting_means_unset() -> None:
 
 @pytest.mark.usefixtures("blank_default_model")
 async def test_a_blank_default_model_still_runs_jobs_in_the_simulator(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
 ) -> None:
-    creative_id = await _creative(client, auth, world.a)
+    creative_id = await _creative(client, auth, world.a, sessions)
 
     response = await _start(client, auth, world, creative_id, None)
 
@@ -388,9 +389,9 @@ async def test_the_model_list_is_only_for_members_of_the_tenant(
 
 @pytest.mark.usefixtures("three_models")
 async def test_an_enabled_no_text_model_can_be_chosen(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
 ) -> None:
-    creative_id = await _creative(client, auth, world.a)
+    creative_id = await _creative(client, auth, world.a, sessions)
 
     response = await _start(client, auth, world, creative_id, STUDIO)
 
@@ -399,9 +400,9 @@ async def test_an_enabled_no_text_model_can_be_chosen(
 
 @pytest.mark.usefixtures("three_models")
 async def test_a_model_that_is_not_enabled_is_refused(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
 ) -> None:
-    creative_id = await _creative(client, auth, world.a)
+    creative_id = await _creative(client, auth, world.a, sessions)
 
     response = await _start(client, auth, world, creative_id, "higgsfield-ai/soul/standard")
 
@@ -415,9 +416,9 @@ async def test_a_model_that_is_not_enabled_is_refused(
 
 @pytest.mark.usefixtures("three_models")
 async def test_an_empty_model_is_refused_not_replaced_by_the_default(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
 ) -> None:
-    creative_id = await _creative(client, auth, world.a)
+    creative_id = await _creative(client, auth, world.a, sessions)
 
     response = await _start(client, auth, world, creative_id, "")
 
@@ -429,10 +430,10 @@ async def test_an_empty_model_is_refused_not_replaced_by_the_default(
 
 @pytest.mark.usefixtures("three_models")
 async def test_a_blank_model_is_not_an_enabled_model(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
 ) -> None:
     # Only exact enabled names pass, so whitespace needs no pattern of its own.
-    creative_id = await _creative(client, auth, world.a)
+    creative_id = await _creative(client, auth, world.a, sessions)
 
     response = await _start(client, auth, world, creative_id, " ")
 
@@ -448,11 +449,11 @@ def test_an_empty_model_name_never_falls_back_to_the_default() -> None:
 
 @pytest.mark.usefixtures("three_models")
 async def test_the_text_model_needs_image_text(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
 ) -> None:
     # A draft has no image-text field yet (drafts are Dinesh's), so every draft is no-text mode
     # and the text-in-image model cannot be chosen for it.
-    creative_id = await _creative(client, auth, world.a)
+    creative_id = await _creative(client, auth, world.a, sessions)
 
     response = await _start(client, auth, world, creative_id, IDEOGRAM)
 
