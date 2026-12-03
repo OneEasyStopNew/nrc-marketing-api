@@ -39,6 +39,11 @@ comes later.
   retries by itself. Keep polling and show a "still checking" state.
 - `reason.retryable: false` (for example `MALWARE_DETECTED`, `TYPE_MISMATCH`): the upload is
   final. Show `reason.message` and offer a new file. Do not poll.
+- `EXPIRED` with `UPLOAD_EXPIRED`: the file never arrived and the upload was cleaned up (by
+  default 24 hours after its last upload URL expired). It is final: complete returns its status
+  and a new URL gets `409 UPLOAD_NOT_PENDING`. Offer a new upload.
+- Rejected files keep their row, reason and timestamps, but their bytes are deleted after a
+  retention period (at once for malware), so a rejected upload can never be downloaded.
 - `scan.simulated: true` means no real malware scan ran. Show a visible "simulated scan" label
   next to the status. Never hide it.
 
@@ -72,6 +77,7 @@ comes later.
 - `upload_ready_simulated_scan`
 - `upload_rejected_malware`
 - `upload_rejected_forged_type`
+- `upload_expired`
 - `upload_waiting_scanner`
 - `upload_authorization_missing`
 - `upload_authorization_expired`

@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from app.models.enums import JobStage
 from app.schemas.analytics import GenerationAnalytics, SocialAnalytics, ValidationAnalytics
-from app.schemas.assets import AssetRead, MediaPage
+from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import CreativeRead, CreativeVersionPage
 from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
@@ -38,6 +38,7 @@ EXAMPLE_FILES = sorted(
 SCHEMAS: dict[str, type[BaseModel]] = {
     model.__name__: model
     for model in (
+        ArchiveState,
         AssetRead,
         ContextRead,
         CreativeRead,

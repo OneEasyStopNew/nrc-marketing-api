@@ -37,9 +37,14 @@ class Capability(StrEnum):
     # management information, not something every reader of quality figures should see.
     ANALYTICS_READ = "analytics:read"
     SPEND_READ = "spend:read"
+    # Remove a file from the media library (soft delete) or restore it. Creators may act on
+    # files they created; admins on any file in the studies they can access
+    # (app.services.archive).
+    MEDIA_ARCHIVE = "media:archive"
 
 
-# Admin is not a super-role: it manages memberships but cannot approve, publish or edit rules.
+# Admin is not a super-role: it manages memberships and the library's archive, but cannot
+# approve, publish or edit rules.
 ROLE_CAPABILITIES: Final[Mapping[Role, frozenset[Capability]]] = MappingProxyType(
     {
         Role.CREATOR: frozenset(
@@ -48,6 +53,7 @@ ROLE_CAPABILITIES: Final[Mapping[Role, frozenset[Capability]]] = MappingProxyTyp
                 Capability.CREATIVE_WRITE,
                 Capability.VALIDATION_RUN,
                 Capability.GENERATION_RUN,
+                Capability.MEDIA_ARCHIVE,
             }
         ),
         Role.REVIEWER: frozenset(
@@ -77,6 +83,7 @@ ROLE_CAPABILITIES: Final[Mapping[Role, frozenset[Capability]]] = MappingProxyTyp
             {
                 Capability.CREATIVE_READ,
                 Capability.MEMBERSHIP_MANAGE,
+                Capability.MEDIA_ARCHIVE,
                 Capability.ANALYTICS_READ,
                 Capability.SPEND_READ,
             }
