@@ -5,7 +5,7 @@ INSERT grants on creative_versions cover the new column; it still cannot UPDATE 
 Downgrade drops the column and every version's image text (see docs/migrations.md).
 
 Revision ID: 7c41d2e9a8b0
-Revises: fcb0f851d9f2
+Revises: a7c41e5b9d30
 Create Date: 2026-11-23 12:00:00.000000
 """
 
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "7c41d2e9a8b0"
-down_revision: str | None = "fcb0f851d9f2"
+down_revision: str | None = "a7c41e5b9d30"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
