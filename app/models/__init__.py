@@ -31,7 +31,7 @@ from app.models.studies import Study, StudySnapshot
 from app.models.tenancy import Membership, MembershipStudy, Tenant
 from app.models.tiktok import TikTokAccountProfile, TikTokConnectSession
 from app.models.uploads import MediaUpload
-from app.models.validations import ValidationRun
+from app.models.validations import TextSuggestion, TextValidationSet, ValidationRun
 
 __all__ = [
     "AccessGroup",
@@ -69,6 +69,8 @@ __all__ = [
     "Study",
     "StudySnapshot",
     "Tenant",
+    "TextSuggestion",
+    "TextValidationSet",
     "TikTokAccountProfile",
     "TikTokConnectSession",
     "ValidationRun",
