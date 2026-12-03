@@ -88,6 +88,13 @@ division, rounding or float anywhere, and `"0.094000"` is exactly 94,000 micro-U
 Validation PASS is not an approval. Generated, validated, approved and published counts are
 kept apart.
 
+Since NRC-7 (#31) a brief or caption check is a worker job: its run is stored once, finished,
+when the worker is done (or copied at once from an equal finished run, which counts as a run of
+its own). A check still queued or running is a job, not a run, so it is counted once its run is
+stored; a request that joins an in-flight equal check shares that one run; a validation job that
+fails before checking stores no run and is not counted. Validation jobs never appear in the
+generation figures, which read `image_generation` jobs only.
+
 ## What waits on other tickets
 
 Each item below is sent as `unavailable` with these `depends_on` values.

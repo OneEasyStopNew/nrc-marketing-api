@@ -1,6 +1,8 @@
 """Validation analytics: outcomes, rule issues, coverage gaps and correction cycles.
 
 Counts come from validation_runs (one immutable row per check, made once per Idempotency-Key).
+Since NRC-7 the worker inserts a run only when the check is finished (or the API copies an equal
+finished run), so a check still queued or running is a job and is counted once its run exists.
 Rule results and coverage gaps are read from each run's stored result JSON with
 jsonb_array_elements, so the database does the grouping. Image validation (NRC-8) does not store
 runs yet, so its figures are reported as unavailable instead of as zero.
