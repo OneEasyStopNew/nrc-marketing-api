@@ -40,7 +40,7 @@ async def _backlog(sessions: Sessions, world: World, *event_types: str) -> int:
 async def test_backlog_counts_due_events_of_the_asked_types_across_tenants(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
 ) -> None:
-    creative_id = await _creative(client, auth, world.a)
+    creative_id = await _creative(client, auth, world.a, sessions)
     for _ in range(2):
         assert (await _post_job(client, auth, world, creative_id)).status_code == 202
 
@@ -52,7 +52,7 @@ async def test_backlog_counts_due_events_of_the_asked_types_across_tenants(
 async def test_processed_and_backed_off_events_leave_the_backlog(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
 ) -> None:
-    creative_id = await _creative(client, auth, world.a)
+    creative_id = await _creative(client, auth, world.a, sessions)
     assert (await _post_job(client, auth, world, creative_id)).status_code == 202
     waiting = ScriptedProvider()
     # Still running at the provider: the event goes back with a backoff (available_at later).

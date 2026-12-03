@@ -179,7 +179,7 @@ async def test_a_job_trace_runs_from_the_request_through_the_outbox_to_the_worke
     sessions: Sessions,
     traces: Traces,
 ) -> None:
-    creative_id = await _creative(traced_client, auth, world.a)
+    creative_id = await _creative(traced_client, auth, world.a, sessions)
     response = await _post_job(traced_client, auth, world, creative_id)
     assert response.status_code == 202
 
