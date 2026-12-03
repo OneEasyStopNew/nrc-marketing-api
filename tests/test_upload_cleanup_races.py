@@ -328,10 +328,10 @@ async def test_a_restart_after_storage_deleted_but_before_the_settle_keeps_the_a
 
     async def deletes_then_dies(self: ObjectStorage, versions: Any) -> Any:
         await real_delete(self, versions)
-        raise _ProcessLost
+        raise _ProcessLost("after storage delete")
 
     monkeypatch.setattr(ObjectStorage, "delete_versions", deletes_then_dies)
-    with pytest.raises(_ProcessLost):
+    with pytest.raises(_ProcessLost, match="after storage delete"):
         await cleanup.run_once(worker_sessions, storage, settings, dry_run=False, now=later)
 
     # Storage deleted it and nothing was settled: only the committed intent records it.
@@ -366,10 +366,10 @@ async def test_an_intent_whose_delete_never_ran_is_settled_and_retried(
     real_delete = ObjectStorage.delete_versions
 
     async def dies_first(self: ObjectStorage, versions: Any) -> Any:
-        raise _ProcessLost
+        raise _ProcessLost("before storage delete")
 
     monkeypatch.setattr(ObjectStorage, "delete_versions", dies_first)
-    with pytest.raises(_ProcessLost):
+    with pytest.raises(_ProcessLost, match="before storage delete"):
         await cleanup.run_once(worker_sessions, storage, settings, dry_run=False, now=later)
     monkeypatch.setattr(ObjectStorage, "delete_versions", real_delete)
 

@@ -1,6 +1,7 @@
 """Removing a file from the media library (archive, a soft delete) and restoring it (NRC-3).
 
-Archiving hides a file from GET /media and refuses it for new uses (ASSET_ARCHIVED); it never
+Archiving hides a file from GET /media; new uses will refuse it (ASSET_ARCHIVED, see
+require_usable, wired in by the first path that takes a library file); it never
 deletes the bytes or the asset row, so records that point at the file (validations, finished
 jobs, published posts) keep working. Each archive or restore adds an asset_archive_events row;
 the latest row is the current state. Repeating either changes nothing.

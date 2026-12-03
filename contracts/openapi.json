@@ -2647,7 +2647,7 @@
           "assets"
         ],
         "summary": "Remove a file from the media library (soft delete)",
-        "description": "Hides the file from GET /media and refuses it for anything new (409 ASSET_ARCHIVED). Nothing is deleted: records that point at it keep working, and POST /assets/{asset_id}/restore brings it back. Safe to repeat. Creators may remove files they added; admins any file in the studies they can access. 409 ASSET_IN_USE (details.creatives) while a draft shows it as its current image.",
+        "description": "Hides the file from GET /media; image validation and attachments will refuse it (409 ASSET_ARCHIVED) once they use library files. Nothing is deleted: records that point at it keep working, and POST /assets/{asset_id}/restore brings it back. Safe to repeat. Creators may remove files they added; admins any file in the studies they can access. 409 ASSET_IN_USE (details.creatives) while a draft shows it as its current image.",
         "operationId": "archive_asset",
         "security": [
           {
@@ -6152,7 +6152,7 @@
           "reason"
         ],
         "title": "AssetArchive",
-        "description": "The file was removed from the library: hidden from GET /media and refused for new uses.\n\nIts bytes and record are kept, so existing records that point at it keep working."
+        "description": "The file was removed from the library: hidden from GET /media.\n\nImage validation and attachments will refuse it (ASSET_ARCHIVED) once they use library files.\n\nIts bytes and record are kept, so existing records that point at it keep working."
       },
       "AssetOrigin": {
         "type": "string",
