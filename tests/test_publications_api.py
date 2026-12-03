@@ -85,7 +85,8 @@ def _nth_sunday(year: int, month: int, n: int, hour: int, minute: int) -> dateti
     return first + timedelta(days=offset + 7 * (n - 1))
 
 
-EventRow = Row[dict[str, object], UUID, datetime]
+# job_id is nullable since NRC-4's domain events; publication events always carry their job.
+EventRow = Row[dict[str, object], UUID | None, datetime]
 
 
 async def _events(connection: AsyncConnection, world: World) -> Sequence[EventRow]:
