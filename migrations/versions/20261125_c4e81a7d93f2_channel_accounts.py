@@ -5,7 +5,7 @@ encrypted by the API; the database never sees them in clear. The app role may no
 table: disconnecting an account keeps its row.
 
 Revision ID: c4e81a7d93f2
-Revises: fcb0f851d9f2
+Revises: a7c41e5b9d30
 Create Date: 2026-11-25 12:00:00.000000
 """
 
@@ -16,7 +16,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "c4e81a7d93f2"
-down_revision: str | None = "fcb0f851d9f2"
+down_revision: str | None = "a7c41e5b9d30"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
