@@ -10,8 +10,16 @@ from app.models.enums import JobStage
 from app.schemas.assets import AssetRead, MediaPage
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import CreativeRead, CreativeVersionPage
-from app.schemas.jobs import JobAccepted, JobRead
+from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
 from app.schemas.policies import GenerationEligibility, PolicyBundleRead
+from app.schemas.policy_admin import (
+    PolicyAuditPage,
+    PolicyBundleChecks,
+    PolicyBundleDetail,
+    PolicyClauseList,
+    PolicyRuleList,
+    PolicySourceRead,
+)
 from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
 from app.schemas.studies import (
     PlatformCapabilities,
@@ -21,7 +29,7 @@ from app.schemas.studies import (
     StudySnapshotPage,
 )
 from app.schemas.tenancy import ContextRead, MeRead
-from app.schemas.uploads import UploadLimits, UploadPage, UploadRead
+from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
 from scripts.export_openapi import CONTRACT_PATH, render
 
 EXAMPLE_FILES = sorted(
@@ -36,20 +44,28 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         CreativeVersionPage,
         ErrorBody,
         GenerationEligibility,
+        GenerationModelList,
         JobAccepted,
         JobRead,
         MediaPage,
         MeRead,
         PlatformCapabilities,
+        PolicyAuditPage,
+        PolicyBundleChecks,
+        PolicyBundleDetail,
         PolicyBundleRead,
+        PolicyClauseList,
         PolicyBundleRulesRead,
+        PolicyRuleList,
+        PolicySourceRead,
+        PolicyUploadRead,
         StudyPage,
         StudyRead,
         StudySnapshotPage,
+        ValidationContextRead,
         UploadLimits,
         UploadPage,
         UploadRead,
-        ValidationContextRead,
     )
 }
 
