@@ -267,6 +267,30 @@ class Settings(RetrievalSettings):
     # before it is rejected as INSPECTION_FAILED (the uploader can then upload again).
     media_inspection_retry_window_seconds: int = Field(default=86_400, ge=600, le=604_800)
 
+    # Upload cleanup job (NRC-3, app.workers.cleanup). Defaults are the development and staging
+    # retention agreed on 25 Nov 2026, not an approved production records policy.
+    # dry_run reports what it would delete and changes nothing; delete removes bytes.
+    # Temporary (owner Firoz, NRC-3): delete is refused in production until NRC confirms the
+    # retention policy and the staging deletion and race tests pass. Then remove
+    # _cleanup_dry_run_in_production and test_upload_cleanup_delete_mode_is_refused_in_production.
+    upload_cleanup_mode: Literal["dry_run", "delete"] = "dry_run"
+    # An unfinished upload expires this long after its latest upload URL expired.
+    upload_pending_retention_seconds: int = Field(default=86_400, ge=3_600, le=2_592_000)
+    # How long the bytes of an upload rejected for malware are kept (0: as soon as possible).
+    upload_malware_retention_seconds: int = Field(default=0, ge=0, le=604_800)
+    # How long the bytes of an upload rejected for any other reason are kept.
+    upload_rejected_retention_seconds: int = Field(default=604_800, ge=3_600, le=7_776_000)
+    # An object with no upload or asset is deleted only once it is at least this old: younger
+    # ones may still get their row (a URL lives 15 minutes at most; a job finishes long before).
+    stray_object_min_age_seconds: int = Field(default=604_800, ge=86_400, le=7_776_000)
+    # Uploads per batch, and keys per delete call (S3 DeleteObjects takes at most 1,000).
+    upload_cleanup_batch_size: int = Field(default=100, ge=1, le=1_000)
+    # Listing pages (up to 1,000 versions each) one run reads per stray prefix; the next run
+    # continues where it stopped.
+    upload_cleanup_max_pages: int = Field(default=10, ge=1, le=100)
+    # Failed cleanups of one upload before it is logged as an error (it keeps being retried).
+    upload_cleanup_max_attempts: int = Field(default=5, ge=1, le=20)
+
     # Policy source files (NRC-4) go to their own bucket, never the media bucket. Unset: the policy
     # upload endpoints answer 503 and the media worker defers policy uploads (no fallback).
     policy_source_bucket: str | None = None
@@ -397,6 +421,16 @@ class Settings(RetrievalSettings):
             raise ValueError(
                 f"{', '.join(enabled)} cannot be used when APP_ENV={self.app_env!r}; "
                 "set APP_ENV=local (or demo) for development"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _cleanup_dry_run_in_production(self) -> Self:
+        # Temporary: see upload_cleanup_mode.
+        if self.app_env == "production" and self.upload_cleanup_mode == "delete":
+            raise ValueError(
+                "UPLOAD_CLEANUP_MODE=delete cannot be used when APP_ENV='production' until NRC "
+                "confirms the retention policy; leave it unset (dry_run)"
             )
         return self
 

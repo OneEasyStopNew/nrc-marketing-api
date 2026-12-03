@@ -7,7 +7,7 @@ import pytest
 from pydantic import BaseModel
 
 from app.models.enums import JobStage
-from app.schemas.assets import AssetRead, MediaPage
+from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.channel_accounts import (
     ChannelAccountList,
     ChannelAccountPage,
@@ -44,6 +44,7 @@ EXAMPLE_FILES = sorted(
 SCHEMAS: dict[str, type[BaseModel]] = {
     model.__name__: model
     for model in (
+        ArchiveState,
         AssetRead,
         ChannelAccountList,
         ChannelAccountPage,
