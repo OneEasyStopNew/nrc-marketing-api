@@ -93,9 +93,10 @@ async def tenant(test_env: IntegrationEnv) -> AsyncIterator[SeededTenant]:
         yield seeded
     finally:
         async with AsyncSession(engine) as db:
-            # Children before parents; every table except tenants carries tenant_id.
+            # Children before parents.
             for table in reversed(Base.metadata.sorted_tables):
-                if table.name == "provider_spend":
+                if table.name != "tenants" and "tenant_id" not in table.c:
+                    # Not tenant data (provider_spend, storage_cleanup_cursors).
                     continue
                 column = table.c.id if table.name == "tenants" else table.c.tenant_id
                 await db.execute(table.delete().where(column == seeded.tenant_id))
