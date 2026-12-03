@@ -17,8 +17,10 @@ reschedule, cancel or retry can never be undone by an old event. Delivery steps:
 
 Instagram (NRC-15) is a second channel on the same records: in SUBMITTING the worker creates a
 media container and commits its id, polls it until FINISHED (the publication stays SUBMITTING,
-state_code INSTAGRAM_CONTAINER_IN_PROGRESS), reads the account's publishing quota, commits
-publish_requested_at and only then calls media_publish. A restart before that mark re-checks
+state_code INSTAGRAM_CONTAINER_IN_PROGRESS), reads the account's publishing quota, runs the
+approval guard again on a fresh clock (a refusal is BLOCKED, nothing published), commits
+publish_requested_at and only then calls media_publish. A Facebook Reel likewise re-checks the
+approval after its upload and before finish_reel. A restart before that mark re-checks
 everything and goes on with the recorded container; after it, the outcome is looked up by the
 container, never published again.
 
@@ -30,7 +32,7 @@ EventBridge Scheduler would only nudge the worker at dispatch_at (see docs/publi
 import json
 import logging
 import secrets
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final, Protocol
@@ -168,6 +170,9 @@ class Publishing:
     guard: ApprovalGuard | None
     cipher: TokenCipher | None
     media: MediaLinks | None
+    # The time the approval is re-checked at right before the call that makes a post visible
+    # (_recheck_approval). Not step.now: container processing and uploads take a while.
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC)
 
 
 @dataclass(frozen=True, slots=True)
@@ -601,6 +606,8 @@ class PublicationDispatchHandler:
             await step.heartbeat(db)
         await ready.publisher.upload_reel(video_id, ready.token, ready.media_url or "")
         await step.heartbeat(db)
+        # finish_reel is what makes the Reel visible; the upload may have taken a while.
+        await self._recheck_approval(db, publication)
         return await ready.publisher.finish_reel(
             ready.page_id, ready.token, video_id, ready.content.caption
         )
@@ -613,8 +620,8 @@ class PublicationDispatchHandler:
         ready: _Ready,
         step: Step,
     ) -> PostReceipt | _Handled:
-        """Container, status, quota, then media_publish. Only media_publish can make the post
-        visible, and it is sent only after publish_requested_at is committed."""
+        """Container, status, quota, the approval again, then media_publish. Only media_publish
+        can make the post visible, and it is sent only after publish_requested_at is committed."""
         instagram = ready.instagram
         if instagram is None:
             raise blocked(BlockReason.PUBLISHING_DISABLED)
@@ -666,12 +673,31 @@ class PublicationDispatchHandler:
             return _Handled(
                 await self._quota_hold(db, publication, attempt, quota.window_seconds, step)
             )
+        # The approval again, after the container and quota calls: it may have expired or been
+        # withdrawn while the container processed. A refusal ends BLOCKED with no mark written.
+        await self._recheck_approval(db, publication)
         await _update_attempt(db, attempt, publish_requested_at=step.now)
         # From this commit on the post may be live: this attempt is reconciled, never resent.
         await db.commit()
         await step.heartbeat(db)
         published = await instagram.publish_container(ready.account_ref, ready.token, container_id)
         return PostReceipt(post_id=published.media_id, media_id=None, trace_id=published.trace_id)
+
+    async def _recheck_approval(self, db: AsyncSession, publication: Publication) -> None:
+        """Run NRC-12's guard again, on a fresh clock, right before the call (or the publish
+        mark) that can make the post visible. The guard then holds the creative and study locks
+        until the caller's next commit, so the approval cannot change in between.
+
+        Raises:
+            PublicationBlockedError: the guard's code (e.g. APPROVAL_NOT_FRESH); _submit ends the
+                publication BLOCKED and nothing is sent.
+        """
+        guard = self._p.guard
+        if guard is None:
+            raise blocked(BlockReason.APPROVAL_GUARD_UNAVAILABLE)
+        # Ends the transaction (the lease renewal) so the guard is its first call again.
+        await db.commit()
+        await check_approval(db, guard, publication.tenant_id, publication, self._p.clock())
 
     async def _resume_instagram(
         self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step

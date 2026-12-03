@@ -185,6 +185,25 @@ async def test_a_short_video_records_its_id_first_and_is_published_after_process
     assert scene.meta.sends() == 1
 
 
+async def test_a_reel_whose_approval_expires_during_the_upload_is_not_finished(
+    scene: Scene,
+) -> None:
+    # The approval is checked again on a fresh clock after the upload, before finish_reel.
+    asset = await scene.add_upload(mime_type="video/mp4")
+    published = await scene.publish(content_type="short_video", asset_id=asset)
+    scene.guard.expires_at = datetime.now(UTC) + timedelta(hours=1)
+    late = scene.publishing(clock=lambda: datetime.now(UTC) + timedelta(hours=2))
+
+    await scene.run(publishing=late)
+
+    body = await _read(scene, published["publication_id"])
+    assert body["state"] == "BLOCKED"
+    assert body["state_code"] == "APPROVAL_NOT_FRESH"
+    assert body["permalink_url"] is None
+    assert scene.meta.calls == ["start_reel", "upload_reel"]
+    assert scene.guard.calls == [UUID(published["approval_id"])] * 3
+
+
 async def test_failed_video_processing_is_never_shown_as_published(scene: Scene) -> None:
     asset = await scene.add_upload(mime_type="video/mp4")
     published = await scene.publish(content_type="short_video", asset_id=asset)
