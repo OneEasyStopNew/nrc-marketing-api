@@ -23,6 +23,14 @@ from app.schemas.policy_admin import (
 from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
 from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
+from app.schemas.validation_only import (
+    ClientCreativeRead,
+    ClientCreativeVersionRead,
+    CorrectionAccepted,
+    CorrectionProposalPage,
+    RegenerationEstimate,
+    ValidationReportRead,
+)
 from app.schemas.validations import (
     TextSetAccepted,
     TextSetRead,
@@ -39,7 +47,11 @@ SCHEMAS: dict[str, type[BaseModel]] = {
     for model in (
         ArchiveState,
         AssetRead,
+        ClientCreativeRead,
+        ClientCreativeVersionRead,
         ContextRead,
+        CorrectionAccepted,
+        CorrectionProposalPage,
         CreativeRead,
         CreativeVersionPage,
         ErrorBody,
@@ -58,6 +70,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PolicyRuleList,
         PolicySourceRead,
         PolicyUploadRead,
+        RegenerationEstimate,
         TextSetAccepted,
         TextSetRead,
         UploadLimits,
@@ -65,6 +78,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         UploadRead,
         ValidationAccepted,
         ValidationContextRead,
+        ValidationReportRead,
         ValidationRunRead,
     )
 }

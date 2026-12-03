@@ -20,6 +20,7 @@ from app.core.errors import (
 )
 from app.services import tenancy
 from app.services.demo_stubs import DemoStubs
+from app.services.policy_context import AuroraPolicyContextProvider, PolicyContextProvider
 from app.services.storage import ObjectStorage
 
 
@@ -64,6 +65,24 @@ StorageDep = Annotated[ObjectStorage, Depends(get_storage)]
 OptionalStorageDep = Annotated[ObjectStorage | None, Depends(get_optional_storage)]
 PolicySourceStorageDep = Annotated[ObjectStorage, Depends(get_policy_source_storage)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+
+
+async def get_context_provider(settings: SettingsDep) -> PolicyContextProvider:
+    # Validation-only content (NRC-40) checks its caption inside the request; POST /validations
+    # gathers its context on the worker (NRC-7). No embedder: a request never calls a model
+    # provider, so search is full-text only.
+    return AuroraPolicyContextProvider(settings)
+
+
+ContextProviderDep = Annotated[PolicyContextProvider, Depends(get_context_provider)]
+
+
+async def get_context_timeout(settings: SettingsDep) -> float:
+    # Its own dependency, so tests can shorten the deadline without other settings.
+    return settings.policy_context_timeout_seconds
+
+
+ContextTimeoutDep = Annotated[float, Depends(get_context_timeout)]
 
 
 def require_storage(storage: ObjectStorage | None) -> ObjectStorage:

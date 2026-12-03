@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -158,15 +159,20 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
     worker_url = test_env.test_worker_database_url.get_secret_value()
     monkeypatch.setenv("MIGRATION_DATABASE_URL", owner_url)
     config = Config(str(ROOT / "alembic.ini"))
+    head = ScriptDirectory.from_config(config).get_current_head()
+    assert head is not None
+    assert await _version(owner_url) == head
+    at_head = await _worker_grants(owner_url)
+    policy_columns = await _policy_column_grants(owner_url)
+    assert policy_columns
     removed: set[tuple[str, str]] = set()
     try:
-        # Revisions stacked on NRC-7's last one (the media archive and cleanup) are rolled back
-        # first, so the rest of the test starts from NRC-7's head.
+        # Revisions stacked on NRC-7's last one (the media archive and cleanup, the validation-only
+        # tables, ...) are rolled back first, so NRC-7's own steps are compared with the grants
+        # the worker held at NRC-7's newest revision.
         await asyncio.to_thread(command.downgrade, config, NRC_7_CHAIN[0])
-        at_head = await _worker_grants(owner_url)
-        policy_columns = await _policy_column_grants(owner_url)
-        assert policy_columns
         assert await _version(owner_url) == NRC_7_CHAIN[0]
+        at_nrc_7 = await _worker_grants(owner_url)
         for step, revision in enumerate(NRC_7_CHAIN[:-1]):
             # Alembic's env runs its own event loop, so it goes to a thread.
             await asyncio.to_thread(command.downgrade, config, "-1")
@@ -175,7 +181,7 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
             # Exactly this revision's own grants are gone: revoking too much loses a policy
             # grant, too little leaves one of NRC-7's behind.
             removed |= NRC_7_GRANTS[revision]
-            assert await _worker_grants(owner_url) == at_head - removed, revision
+            assert await _worker_grants(owner_url) == at_nrc_7 - removed, revision
             assert await _policy_column_grants(owner_url) == policy_columns, revision
             await _assert_policy_grants_held(worker_url)
             await _assert_forced_row_level_security(owner_url, NOT_OWNED_TABLES)
@@ -184,12 +190,17 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
         # Rolling forward again restores the same grants: the round trip is idempotent.
         await asyncio.to_thread(command.upgrade, config, NRC_7_CHAIN[0])
         assert await _version(owner_url) == NRC_7_CHAIN[0]
-        assert await _worker_grants(owner_url) == at_head
+        assert await _worker_grants(owner_url) == at_nrc_7
         await _assert_policy_grants_held(worker_url)
     finally:
         # Always back to head: the rest of the suite needs the full schema. A killed run is
         # repaired by the next session's fixture, which migrates from base again.
         await asyncio.to_thread(command.upgrade, config, "head")
+
+    # Back at the real head the worker holds exactly what it held before the test.
+    assert await _version(owner_url) == head
+    assert await _worker_grants(owner_url) == at_head
+    await _assert_policy_grants_held(worker_url)
 
 
 def test_no_nrc_7_downgrade_revokes_every_privilege() -> None:
