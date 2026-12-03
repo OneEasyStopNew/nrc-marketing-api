@@ -1385,7 +1385,7 @@
           "validations"
         ],
         "summary": "Validate a brief, caption or image",
-        "description": "Briefs and captions are checked against the active policy and the study facts before this returns, so state is already SUCCEEDED; job_id equals validation_run_id until validation runs as a job. Images need DEMO_STUBS (501 otherwise); poll those until SUCCEEDED. A retry with the same Idempotency-Key and body returns the original run. Each brief or caption run also stores the policy context it was checked against (see GET /validations/{validation_run_id}/context). What that context can't settle is part of the stored run: a mandatory rule with a missing source, unresolved applicability or an incomplete walk is UNABLE_TO_ASSESS, one in a conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context can't be gathered at all (each of its database queries has a time limit), every mandatory rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
+        "description": "Briefs and captions are queued as a job (state QUEUED) and checked against the active policy and the study facts by the worker: poll GET /validations/{validation_run_id} until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, configuration and versions is reused (state SUCCEEDED), and so is a NEEDS_REVIEW with no rule UNABLE_TO_ASSESS and no coverage gap (e.g. only an optional rule failed). job_id equals validation_run_id. An equal request for the same creative version made while its run is still queued or running gets that run back (its id, state QUEUED or RUNNING) instead of a second job; two clicks can therefore return the same validation_run_id. Images need DEMO_STUBS (501 otherwise); poll those until SUCCEEDED. A retry with the same Idempotency-Key and body returns the original run. Each brief or caption run also stores the policy context it was checked against (see GET /validations/{validation_run_id}/context). What that context can't settle is part of the stored run: a mandatory rule with a missing source, unresolved applicability or an incomplete walk is UNABLE_TO_ASSESS, one in a conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context can't be gathered at all (each of its database queries has a time limit), every mandatory rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
         "operationId": "create_validation",
         "security": [
           {
@@ -1493,6 +1493,241 @@
           },
           "409": {
             "description": "NO_ACTIVE_POLICY, or Idempotency-Key reused with a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "VALIDATION_LIMIT_REACHED: too many validations queued or running for the tenant; retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/validations/text-sets": {
+      "post": {
+        "tags": [
+          "validations"
+        ],
+        "summary": "Validate all the text of a creative version in one go",
+        "description": "Validates every text field the version has (brief and caption; a field with no text is listed in not_provided) as ordinary validation runs, each queued or reused exactly as POST /validations does, and queues a suggestion step that runs once every field is checked. Poll GET /validations/text-sets/{text_set_id} until state is SUCCEEDED. The set's outcome is the strictest of its fields' outcomes: PASS only when every field with text passed. For each field with a failed rule the model proposes a replacement, using all the fields together; suggestions are never applied and are not validated: edit the creative and validate the new version. Every job the set queues needs a slot under the tenant's validation limit; if they don't all fit, nothing is queued (429). A retry with the same Idempotency-Key and body returns the original set. A field whose equal run is already queued or running for this version (an earlier click, or POST /validations) points at that run instead of queueing another, so two sets can share a field's validation_run_id.",
+        "operationId": "create_text_validation",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TextSetCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextSetAccepted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not implemented yet (DEMO_STUBS is off).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "NO_ACTIVE_POLICY, or Idempotency-Key reused with a different body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "VALIDATION_LIMIT_REACHED: too many validations queued or running for the tenant; retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/validations/text-sets/{text_set_id}": {
+      "get": {
+        "tags": [
+          "validations"
+        ],
+        "summary": "Outcome of every text field, rolled up, and rewrite suggestions",
+        "operationId": "get_text_validation",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "text_set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Text Set Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextSetRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11440,6 +11675,37 @@
         "title": "StudyWordingSource",
         "description": "Where a STUDY_APPROVED_WORDING points: the text of such a wording.\n\nA field of the study snapshot's facts (StudyFacts) holding approved texts, each with its\napproval record (NRC-2). The v0.3 bundle names them study_snapshot.required_disclosures and\nstudy_snapshot.approved_phrases; the bundle import maps those names to these."
       },
+      "SuggestionFailure": {
+        "type": "string",
+        "enum": [
+          "MODEL_OFF",
+          "INVALID_ANSWER",
+          "MODEL_UNAVAILABLE",
+          "MODEL_REJECTED",
+          "DEADLINE_PASSED"
+        ],
+        "title": "SuggestionFailure",
+        "description": "Why suggestions are UNAVAILABLE. The frontend branches on these values."
+      },
+      "SuggestionScope": {
+        "type": "string",
+        "enum": [
+          "WHOLE_FIELD",
+          "FLAGGED_PART"
+        ],
+        "title": "SuggestionScope",
+        "description": "Whether a suggested replacement rewrites the whole field or only its flagged parts."
+      },
+      "SuggestionState": {
+        "type": "string",
+        "enum": [
+          "NOT_NEEDED",
+          "READY",
+          "UNAVAILABLE"
+        ],
+        "title": "SuggestionState",
+        "description": "How the rewrite suggestions of a text set ended (one-click text validation, NRC-7)."
+      },
       "SupersededRuleRead": {
         "properties": {
           "rule_id": {
@@ -11547,6 +11813,162 @@
         ],
         "title": "TextLimits"
       },
+      "TextSetAccepted": {
+        "properties": {
+          "text_set_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Text Set Id"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ExecutionState"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/TextSetFieldAccepted"
+            },
+            "type": "array",
+            "title": "Fields",
+            "description": "One validation run per field that has text; poll the text set, or each run."
+          },
+          "not_provided": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationInputKind"
+            },
+            "type": "array",
+            "title": "Not Provided",
+            "description": "Text fields the version has no text in; not validated."
+          }
+        },
+        "type": "object",
+        "required": [
+          "text_set_id",
+          "state",
+          "fields",
+          "not_provided"
+        ],
+        "title": "TextSetAccepted"
+      },
+      "TextSetCreate": {
+        "properties": {
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Creative Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "creative_id",
+          "creative_version"
+        ],
+        "title": "TextSetCreate"
+      },
+      "TextSetFieldAccepted": {
+        "properties": {
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          },
+          "validation_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Validation Run Id"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ExecutionState"
+          }
+        },
+        "type": "object",
+        "required": [
+          "input_kind",
+          "validation_run_id",
+          "state"
+        ],
+        "title": "TextSetFieldAccepted"
+      },
+      "TextSetRead": {
+        "properties": {
+          "text_set_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Text Set Id"
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ExecutionState",
+            "description": "SUCCEEDED once every field is checked and the suggestion step has finished."
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The strictest outcome of the fields; null until every field has finished. PASS only when every field with text passed."
+          },
+          "is_current": {
+            "type": "boolean",
+            "title": "Is Current",
+            "description": "False once the creative or the policy has changed."
+          },
+          "gates": {
+            "items": {
+              "$ref": "#/components/schemas/GateResult"
+            },
+            "type": "array",
+            "title": "Gates",
+            "description": "The strictest outcome per gate across fields."
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationRunRead"
+            },
+            "type": "array",
+            "title": "Fields"
+          },
+          "not_provided": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationInputKind"
+            },
+            "type": "array",
+            "title": "Not Provided"
+          },
+          "suggestions": {
+            "$ref": "#/components/schemas/TextSuggestions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text_set_id",
+          "creative_id",
+          "creative_version",
+          "state",
+          "outcome",
+          "is_current",
+          "gates",
+          "fields",
+          "not_provided",
+          "suggestions"
+        ],
+        "title": "TextSetRead"
+      },
       "TextSpan": {
         "properties": {
           "start": {
@@ -11567,6 +11989,113 @@
         ],
         "title": "TextSpan",
         "description": "Zero-based Unicode code-point offsets into the validated text; end is exclusive."
+      },
+      "TextSuggestionItem": {
+        "properties": {
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          },
+          "replacement": {
+            "type": "string",
+            "title": "Replacement",
+            "description": "The whole new text of the field. Never applied for you."
+          },
+          "scope": {
+            "$ref": "#/components/schemas/SuggestionScope"
+          },
+          "rule_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Rule Ids",
+            "description": "The failed rules of this field it addresses."
+          },
+          "rationale": {
+            "type": "string",
+            "title": "Rationale"
+          }
+        },
+        "type": "object",
+        "required": [
+          "input_kind",
+          "replacement",
+          "scope",
+          "rule_ids",
+          "rationale"
+        ],
+        "title": "TextSuggestionItem"
+      },
+      "TextSuggestions": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/ExecutionState",
+            "description": "SUCCEEDED once the suggestion step has finished."
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestionState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until the step has finished."
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestionFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "is_simulated": {
+            "type": "boolean",
+            "title": "Is Simulated",
+            "default": false
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TextSuggestionItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Proposals only: edit the creative (new version) and validate again; a suggestion is not validated itself."
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "result",
+          "items"
+        ],
+        "title": "TextSuggestions"
       },
       "TitleSource": {
         "type": "string",
