@@ -51,7 +51,7 @@ from tests.approval_flow import (
     image_run,
     validate,
 )
-from tests.conftest import AuthHeaders, IntegrationEnv, SeededTenant, StaticKeys
+from tests.conftest import AuthHeaders, IntegrationEnv, SeededTenant, Sessions, StaticKeys
 
 # Far longer than any of these steps needs; only a session stuck behind a lock reaches it.
 LOCK_WAIT_SECONDS = 15
@@ -112,12 +112,17 @@ async def http(
 
 
 async def _ready(
-    http: httpx.AsyncClient, auth: AuthHeaders, tenant: SeededTenant, owner_engine: AsyncEngine
+    http: httpx.AsyncClient,
+    auth: AuthHeaders,
+    tenant: SeededTenant,
+    owner_engine: AsyncEngine,
+    worker: Sessions,
 ) -> dict[str, Any]:
-    # Brief and caption validated through the API; the image and its run as NRC-8 will store them.
+    # Brief and caption validated through the API and the validation worker; the image and its
+    # run as NRC-8 will store them.
     creative = await create_creative(http, auth, tenant)
     for kind in ("brief", "text"):
-        await validate(http, auth, tenant.tenant_id, creative["id"], 1, kind)
+        await validate(http, auth, tenant.tenant_id, creative["id"], 1, kind, worker)
     async with AsyncSession(owner_engine, sync_session_class=TenantSession) as db:
         await bind_tenant(db, tenant.tenant_id)
         _, checksum = await add_image(db, tenant, creative["id"], 1)
@@ -156,10 +161,11 @@ async def test_an_approval_racing_an_edit_never_approves_old_content(
     signing_key: RSAPrivateKey,
     test_env: IntegrationEnv,
     owner_engine: AsyncEngine,
+    committed_worker_sessions: Sessions,
     first: str,
 ) -> None:
     auth = AuthHeaders(signing_key)
-    creative = await _ready(http, auth, tenant, owner_engine)
+    creative = await _ready(http, auth, tenant, owner_engine, committed_worker_sessions)
     view = await get_manifest(http, auth, tenant.tenant_id, creative["id"])
     calls: dict[str, Callable[[], Coroutine[Any, Any, httpx.Response]]] = {
         "approval": lambda: decide(http, auth, tenant.tenant_id, view),
@@ -201,9 +207,13 @@ async def test_an_approval_racing_an_edit_never_approves_old_content(
 
 
 async def _approved(
-    http: httpx.AsyncClient, auth: AuthHeaders, tenant: SeededTenant, owner_engine: AsyncEngine
+    http: httpx.AsyncClient,
+    auth: AuthHeaders,
+    tenant: SeededTenant,
+    owner_engine: AsyncEngine,
+    worker: Sessions,
 ) -> UUID:
-    creative = await _ready(http, auth, tenant, owner_engine)
+    creative = await _ready(http, auth, tenant, owner_engine, worker)
     view = await get_manifest(http, auth, tenant.tenant_id, creative["id"])
     response = await decide(http, auth, tenant.tenant_id, view)
     assert response.status_code == 201, response.text
@@ -269,8 +279,11 @@ async def test_a_dispatch_waiting_on_a_study_closure_sees_the_closed_study(
     test_env: IntegrationEnv,
     owner_engine: AsyncEngine,
     app_sessions: async_sessionmaker[AsyncSession],
+    committed_worker_sessions: Sessions,
 ) -> None:
-    approval_id = await _approved(http, AuthHeaders(signing_key), tenant, owner_engine)
+    approval_id = await _approved(
+        http, AuthHeaders(signing_key), tenant, owner_engine, committed_worker_sessions
+    )
 
     # The closure has inserted its snapshot but not committed. Without the study lock the
     # dispatch would read the open snapshot and clear the approval.
@@ -304,8 +317,11 @@ async def test_a_study_closure_waits_for_a_dispatch_in_progress(
     test_env: IntegrationEnv,
     owner_engine: AsyncEngine,
     app_sessions: async_sessionmaker[AsyncSession],
+    committed_worker_sessions: Sessions,
 ) -> None:
-    approval_id = await _approved(http, AuthHeaders(signing_key), tenant, owner_engine)
+    approval_id = await _approved(
+        http, AuthHeaders(signing_key), tenant, owner_engine, committed_worker_sessions
+    )
 
     async with app_sessions() as db:
         await bind_tenant(db, tenant.tenant_id)
@@ -331,8 +347,11 @@ async def test_an_approval_expiring_while_the_dispatch_waits_for_the_lock_is_ref
     test_env: IntegrationEnv,
     owner_engine: AsyncEngine,
     app_sessions: async_sessionmaker[AsyncSession],
+    committed_worker_sessions: Sessions,
 ) -> None:
-    approval_id = await _approved(http, AuthHeaders(signing_key), tenant, owner_engine)
+    approval_id = await _approved(
+        http, AuthHeaders(signing_key), tenant, owner_engine, committed_worker_sessions
+    )
     async with AsyncSession(owner_engine, sync_session_class=TenantSession) as db:
         await bind_tenant(db, tenant.tenant_id)
         creative_id, expires_at = (
@@ -374,8 +393,9 @@ async def test_the_reconcile_script_records_invalidations_once(
     tenant: SeededTenant,
     signing_key: RSAPrivateKey,
     owner_engine: AsyncEngine,
+    committed_worker_sessions: Sessions,
 ) -> None:
-    await _approved(http, AuthHeaders(signing_key), tenant, owner_engine)
+    await _approved(http, AuthHeaders(signing_key), tenant, owner_engine, committed_worker_sessions)
     await _close_study(owner_engine, tenant)
 
     first = await reconcile(owner_engine, [tenant.tenant_id])

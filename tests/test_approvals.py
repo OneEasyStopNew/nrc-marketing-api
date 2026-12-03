@@ -49,13 +49,16 @@ from tests.approval_flow import (
     validate,
 )
 from tests.conftest import (
+    APP_ROLE,
     AuthHeaders,
     World,
     add_policy_bundle,
     app_session,
+    as_role,
     as_tenant_owner,
     bind_test_tenant,
     owner_session,
+    worker_sessions,
 )
 
 # Extra members of tenant A, on top of the world's creator-a and reviewer-a.
@@ -130,9 +133,13 @@ async def _prepare(
     # A creative whose brief, caption and image are validated (unless told otherwise).
     extra = {} if prompt is None else {"prompt": prompt}
     creative = await create_creative(client, auth, world.a, sub=sub, **extra)
-    await validate(client, auth, world.a.tenant_id, creative["id"], 1, "brief", sub=sub)
+    worker = worker_sessions(connection)
+    await validate(client, auth, world.a.tenant_id, creative["id"], 1, "brief", worker, sub=sub)
     if caption_run:
-        await validate(client, auth, world.a.tenant_id, creative["id"], 1, "text", sub=sub)
+        await validate(client, auth, world.a.tenant_id, creative["id"], 1, "text", worker, sub=sub)
+    # The worker's session left its role on the shared connection: back to the API's, as world
+    # leaves it, for the test's own statements.
+    await as_role(connection, APP_ROLE)
     if image:
         async with _app_db(connection, world.a.tenant_id) as db:
             _, checksum = await add_image(db, world.a, creative["id"], 1, generated_by=sub)
