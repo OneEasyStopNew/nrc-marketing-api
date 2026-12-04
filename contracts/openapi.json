@@ -9858,9 +9858,9 @@
         "tags": [
           "ad-spend"
         ],
-        "summary": "Sync the set's ad spend from Meta now",
-        "description": "The same read-only sync the schedule runs. At most once per AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS per set. When Meta fails or throttles, the failure is recorded, the last synced figures stay, and the answer is 503.",
-        "operationId": "sync_social_set_ad_spend",
+        "summary": "Ask for a sync of the set's ad spend from Meta now",
+        "description": "Marks the set due now; the scheduled sync job reads Meta on its next run (it takes sets asked for first). Nothing calls Meta in this request. At most once per AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS per set. Poll GET .../ad-spend: freshness shows the outcome (last_synced_at, or last_error_code after a failure); the last synced figures stay until a sync succeeds.",
+        "operationId": "request_social_set_ad_spend_sync",
         "security": [
           {
             "HTTPBearer": []
@@ -9891,12 +9891,12 @@
           }
         ],
         "responses": {
-          "200": {
+          "202": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AdSpendSyncRead"
+                  "$ref": "#/components/schemas/AdSpendSyncRequestRead"
                 }
               }
             }
@@ -9952,7 +9952,7 @@
             }
           },
           "429": {
-            "description": "Synced moments ago; see retry_after_at.",
+            "description": "Asked for or synced moments ago, or Meta's rate limit is cooling down; see retry_after_at.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9963,16 +9963,6 @@
           },
           "501": {
             "description": "Meta or the ad spend sync is not set up here.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Meta failed or throttled; figures kept.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10951,14 +10941,13 @@
           "last_error_code": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/SyncErrorCode"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Last Error Code",
-            "description": "Why the last attempt failed: META_ERROR, THROTTLED, TOKEN_INVALID, REPORT_TOO_LARGE or TOKEN_UNREADABLE. The figures shown are the last good ones."
+            "description": "Why the last attempt failed; null after a success. The figures shown are the last good ones."
           },
           "last_error_message": {
             "anyOf": [
@@ -11093,15 +11082,21 @@
           "campaigns": {
             "type": "integer",
             "title": "Campaigns",
-            "description": "Campaigns Meta lists for the ad account."
+            "description": "Campaigns Meta listed for the ad account at the last successful sync."
+          },
+          "pacing_alert_count": {
+            "type": "integer",
+            "title": "Pacing Alert Count",
+            "description": "Campaigns AHEAD or OVER_BUDGET now."
           },
           "pacing_alerts": {
             "items": {
               "$ref": "#/components/schemas/PacingAlertRead"
             },
             "type": "array",
+            "maxItems": 50,
             "title": "Pacing Alerts",
-            "description": "Campaigns AHEAD or OVER_BUDGET."
+            "description": "Campaigns AHEAD or OVER_BUDGET, by Meta campaign id, at most 50; pacing_alert_count has the total."
           },
           "pending": {
             "items": {
@@ -11122,47 +11117,31 @@
           "totals",
           "daily",
           "campaigns",
+          "pacing_alert_count",
           "pacing_alerts",
           "pending"
         ],
         "title": "AdSpendSummaryRead"
       },
-      "AdSpendSyncRead": {
+      "AdSpendSyncRequestRead": {
         "properties": {
-          "outcome": {
-            "$ref": "#/components/schemas/SyncOutcome"
+          "requested_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Requested At"
           },
           "freshness": {
-            "$ref": "#/components/schemas/AdSpendFreshness"
-          },
-          "campaigns": {
-            "type": "integer",
-            "title": "Campaigns"
-          },
-          "ads": {
-            "type": "integer",
-            "title": "Ads"
-          },
-          "days": {
-            "type": "integer",
-            "title": "Days",
-            "description": "Days read from Meta in this sync."
-          },
-          "pacing_alerts": {
-            "type": "integer",
-            "title": "Pacing Alerts"
+            "$ref": "#/components/schemas/AdSpendFreshness",
+            "description": "The figures as they are now; poll GET .../ad-spend until last_synced_at (or last_attempt_at, after a failure) is later than requested_at."
           }
         },
         "type": "object",
         "required": [
-          "outcome",
-          "freshness",
-          "campaigns",
-          "ads",
-          "days",
-          "pacing_alerts"
+          "requested_at",
+          "freshness"
         ],
-        "title": "AdSpendSyncRead"
+        "title": "AdSpendSyncRequestRead",
+        "description": "A sync asked for: the scheduled job reads Meta on its next run (202 Accepted)."
       },
       "Applicability": {
         "type": "string",
@@ -11478,7 +11457,7 @@
           },
           "level": {
             "$ref": "#/components/schemas/BudgetLevel",
-            "description": "CAMPAIGN (campaign budget) or AD_SET (sum of the active ad sets' budgets)."
+            "description": "CAMPAIGN (campaign budget) or AD_SET (sum of the ad sets' budgets: every ad set for lifetime budgets, the ones running or spending today for daily budgets)."
           },
           "amount": {
             "anyOf": [
@@ -18228,6 +18207,19 @@
           "unsupported"
         ],
         "title": "Support"
+      },
+      "SyncErrorCode": {
+        "type": "string",
+        "enum": [
+          "META_ERROR",
+          "THROTTLED",
+          "TOKEN_INVALID",
+          "REPORT_TOO_LARGE",
+          "TOKEN_UNREADABLE",
+          "INTERNAL_ERROR"
+        ],
+        "title": "SyncErrorCode",
+        "description": "Why the last sync attempt failed. The stored figures are the last good ones."
       },
       "SyncOutcome": {
         "type": "string",
