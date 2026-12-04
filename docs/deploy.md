@@ -215,9 +215,15 @@ NRC-4) isn't in the chart yet.
   signs the policy upload URLs and checks the upload).
 - No `media-worker` Deployment already exists in `nrc-marketing` outside Helm (the Plan step
   stops if one does).
+- `nrc-stg-pod-connector-worker` has `bedrock:InvokeModel` on
+  `mistral.mistral-large-3-675b-instruct` (text and image judge, model access enabled in
+  us-east-1) and `textract:DetectDocumentText` (image OCR). Without them every validation run
+  fails and nothing can be approved. Model choice from Firoz, pending Vishnu's confirmation.
 
 Waiting on code: the live malware scanner (Firoz, NRC-3) before `mediaWorker.replicas` goes to 1,
-and the NRC-13 branch for the Meta settings.
+the NRC-13 branch for the Meta settings, NRC-8 (#36) for the image validation settings, NRC-12
+(#43) for `APPROVAL_VALIDITY_DAYS`, and #52 in main before `PUBLISHING_MODE` goes to `live` (the
+worker refuses live publishing without the approval guard).
 
 ## Network policies (off in staging)
 

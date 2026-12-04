@@ -36,6 +36,20 @@ env:
   HIGGSFIELD_SECRET_ID: nrc/stg/higgsfield
   # Bedrock is not granted to marketing-api: policy search stays lexical in the API.
   EMBEDDING_MODE: "off"
+  # Validation (NRC-7 text, NRC-8 image) runs live in the connector worker: simulated runs can't
+  # be approved, and the simulator modes are refused outside local/demo. Model ids from Firoz
+  # (4 Dec), pending Vishnu's confirmation. The connector worker role needs bedrock:InvokeModel on
+  # this model and textract:DetectDocumentText (to confirm with Prabhu). The image settings arrive
+  # with NRC-8 (#36); until then the app ignores them.
+  VALIDATION_MODEL_MODE: live
+  BEDROCK_VALIDATION_MODEL_ID: mistral.mistral-large-3-675b-instruct
+  IMAGE_VALIDATION_MODE: live
+  BEDROCK_IMAGE_MODEL_ID: mistral.mistral-large-3-675b-instruct
+  # Approvals (NRC-12) last one day on staging, so an approval given over the weekend shows as
+  # expired (blocked before anything is sent) in Monday's demo. The setting arrives with NRC-12.
+  APPROVAL_VALIDITY_DAYS: "1"
+  # PUBLISHING_MODE stays off (the default) until #52 is in main: the worker refuses live
+  # publishing without the approval guard, which would fail the deploy.
   # Meta (NRC-13): the staging app is owned by OctavoLab and in development mode, so only people
   # with a role on the app can connect. App id, secret and token key come from Secret
   # marketing-meta (below). The callback is served at /webhooks/meta/oauth/callback (outside /v1)

@@ -13,11 +13,20 @@ from tests.conftest import ROOT
 
 CHART: Final = ROOT / "deploy" / "helm" / "nrc-marketing-api"
 MEBIBYTE: Final = 1024 * 1024
-# Staging env keys the app doesn't read on this branch yet. The Meta settings and WEB_APP_URL
-# arrive with NRC-13 (feature/NRC-13-meta-connect); until then pydantic-settings ignores them.
+# Staging env keys the app doesn't read on this branch yet; until they arrive pydantic-settings
+# ignores them. The Meta settings and WEB_APP_URL come with NRC-13 (#33), the image validation
+# settings with NRC-8 (#36) and APPROVAL_VALIDITY_DAYS with NRC-12 (#43).
 # PYTHONDONTWRITEBYTECODE is for Python itself.
 NOT_SETTINGS: Final = frozenset(
-    {"PYTHONDONTWRITEBYTECODE", "META_OAUTH_REDIRECT_URI", "META_APP_MODE", "WEB_APP_URL"}
+    {
+        "PYTHONDONTWRITEBYTECODE",
+        "META_OAUTH_REDIRECT_URI",
+        "META_APP_MODE",
+        "WEB_APP_URL",
+        "IMAGE_VALIDATION_MODE",
+        "BEDROCK_IMAGE_MODEL_ID",
+        "APPROVAL_VALIDITY_DAYS",
+    }
 )
 
 
