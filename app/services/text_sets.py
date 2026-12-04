@@ -1,7 +1,7 @@
 """One-click validation of all the text on a creative version (NRC-7).
 
-A text set is one click. It gives each field that has text (the brief and the caption; image
-text joins with F64) an ordinary validation run, queued or reused exactly as POST /validations
+A text set is one click. It gives each field that has text (the brief, the words in the image
+and the caption) an ordinary validation run, queued or reused exactly as POST /validations
 does, so the generation gate, GET /validations/{id} and its context stay per field. It also
 queues one text_suggestion job (app.services.text_suggestions) that waits for the fields and then
 proposes rewrites for the ones that failed. Everything is admitted, under one Idempotency-Key and
@@ -46,9 +46,12 @@ from app.services import idempotency, rules, validations
 from app.services.creatives import visible_to
 
 TEXT_SET_ROUTE: Final = "POST /validations/text-sets"
-# The text fields a set validates, in display order. Image text joins here with F64 (NRC-2):
-# a new ValidationInputKind, its Target.text mapping and its job kind.
-TEXT_FIELDS: Final = (ValidationInputKind.BRIEF, ValidationInputKind.TEXT)
+# The text fields a set validates, in display order: brief, the words in the image (F64), caption.
+TEXT_FIELDS: Final = (
+    ValidationInputKind.BRIEF,
+    ValidationInputKind.IMAGE_TEXT,
+    ValidationInputKind.TEXT,
+)
 _ACTIVE: Final = frozenset({ExecutionState.QUEUED, ExecutionState.RUNNING})
 
 logger = logging.getLogger(__name__)

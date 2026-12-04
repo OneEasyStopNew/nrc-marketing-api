@@ -65,7 +65,9 @@ class BundleCreate(RequestModel):
 class Applicability(RequestModel):
     # Empty lists mean "no restriction", as retrieval reads them. Conditions with an enum use it,
     # as the import script does: a typo is a 422 instead of a rule that never applies.
-    input_kinds: list[ValidationInputKind] = Field(default_factory=list, max_length=3)
+    input_kinds: list[ValidationInputKind] = Field(
+        default_factory=list, max_length=len(ValidationInputKind)
+    )
     channels: list[Channel] = Field(default_factory=list, max_length=20)
     post_formats: list[PostFormat] = Field(default_factory=list, max_length=20)
     languages: list[PolicyLanguage] = Field(default_factory=list, max_length=10)
@@ -108,7 +110,9 @@ class NodeUpdate(RequestModel):
     # Only the fields sent change. Any change sends the node back to PROPOSED for review.
     text: Text | None = None
     source_clause_id: UUID | None = None
-    input_kinds: list[ValidationInputKind] | None = Field(default=None, max_length=3)
+    input_kinds: list[ValidationInputKind] | None = Field(
+        default=None, max_length=len(ValidationInputKind)
+    )
     channels: list[Channel] | None = Field(default=None, max_length=20)
     post_formats: list[PostFormat] | None = Field(default=None, max_length=20)
     languages: list[PolicyLanguage] | None = Field(default=None, max_length=10)

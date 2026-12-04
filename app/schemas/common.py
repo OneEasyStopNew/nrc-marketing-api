@@ -8,6 +8,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, HttpUrl, UrlC
 
 MAX_PROMPT_CHARS = 4000
 MAX_CAPTION_CHARS = 2200  # Instagram's limit, the stricter of the two first-pass channels
+MAX_REVIEW_TEXT_CHARS = 2000
 # Text rendered inside the image. The brief and this text must fit the provider's 1,448 limit.
 MAX_IMAGE_TEXT_CHARS = 300
 MAX_IMAGE_TEXT_LINES = 6
@@ -121,6 +122,10 @@ PromptText = Annotated[
 ]
 CaptionText = Annotated[
     str, Field(min_length=1, max_length=MAX_CAPTION_CHARS), AfterValidator(_normalize_text)
+]
+# A reviewer's free-text reason or evidence note.
+ReviewText = Annotated[
+    str, Field(min_length=1, max_length=MAX_REVIEW_TEXT_CHARS), AfterValidator(_normalize_text)
 ]
 ImageText = Annotated[
     str,
