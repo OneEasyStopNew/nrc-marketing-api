@@ -122,6 +122,19 @@ class ConnectSessionClosedError(ConflictError):
     default_message = "This Meta login can no longer bind accounts; start a new one."
 
 
+class AdAccountNotReadableError(ConflictError):
+    # NRC-54: the set's ad account can't be synced (details.state, or ads_read not granted).
+    code = "AD_ACCOUNT_NOT_READABLE"
+    default_message = "This ad account can't be read now; connect it again or run its check."
+
+
+class AdSpendSyncRunningError(ConflictError):
+    # NRC-54: another sync of this social set (scheduled or manual) is running.
+    code = "AD_SPEND_SYNC_RUNNING"
+    default_message = "A sync of this ad account is already running; try again in a minute."
+    retryable = True
+
+
 class SocialLimitReachedError(ConflictError):
     # A configured social limit (NRC-31) refuses this addition. Nothing existing is removed.
     # details: limit, configured, used, requested, remedy (and social_set_id for per-set limits).
@@ -232,6 +245,14 @@ class ValidationLimitError(AppError):
     # Too many validations queued or running for the tenant (VALIDATION_MAX_ACTIVE_JOBS_PER_TENANT).
     code = "VALIDATION_LIMIT_REACHED"
     default_message = "Too many validations are running. Try again when one finishes."
+    retryable = True
+
+
+class AdSpendSyncTooSoonError(AppError):
+    # NRC-54: a manual sync within AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS of the last attempt, or
+    # while Meta's rate limit is cooling down. details.retry_after_at: when it may run.
+    code = "AD_SPEND_SYNC_TOO_SOON"
+    default_message = "This ad account was synced moments ago; try again later."
     retryable = True
 
 
