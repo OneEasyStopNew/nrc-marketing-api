@@ -433,6 +433,20 @@ class Settings(RetrievalSettings):
             return None
         return value
 
+    @field_validator("media_inspection_retry_window_seconds")
+    @classmethod
+    def _scan_stale_threshold_is_inside_the_retry_window(
+        cls, value: int, info: ValidationInfo
+    ) -> int:
+        # A threshold at or past the window would never log before the upload is rejected.
+        stale = info.data.get("malware_scan_stale_after_seconds")
+        if stale is not None and stale >= value:
+            raise ValueError(
+                "MALWARE_SCAN_STALE_AFTER_SECONDS must be below "
+                f"MEDIA_INSPECTION_RETRY_WINDOW_SECONDS ({stale} >= {value})"
+            )
+        return value
+
     @model_validator(mode="after")
     def _context_timeout_below_db_timeout(self) -> Self:
         # Postgres's statement_timeout must fire first: asyncpg's own timeout (DB_TIMEOUT_SECONDS)

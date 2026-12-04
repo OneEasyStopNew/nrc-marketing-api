@@ -143,7 +143,10 @@ class FakeResults:
 
 
 class FakeTags:
-    # The tags per (key, version id); an unknown version raises like a failed storage call.
+    # The tags per (key, version id) of one bucket; an unknown version raises like a failed
+    # storage call.
+    bucket = "test-bucket"
+
     def __init__(self, tags: Mapping[tuple[str, str], Mapping[str, str]] | None = None) -> None:
         self._tags = dict(tags or {})
         self.asked: list[tuple[str, str]] = []
@@ -239,6 +242,25 @@ def test_blank_queue_settings_mean_no_queue() -> None:
     assert settings.aws_endpoint_url_sqs is None
 
 
+def test_the_stale_threshold_must_be_below_the_retry_window() -> None:
+    ok = _settings(malware_scan_stale_after_seconds=599, media_inspection_retry_window_seconds=600)
+    assert ok.malware_scan_stale_after_seconds < ok.media_inspection_retry_window_seconds
+
+    for stale in (600, 3600):
+        with pytest.raises(ValueError, match="MALWARE_SCAN_STALE_AFTER_SECONDS must be below"):
+            _settings(
+                malware_scan_stale_after_seconds=stale, media_inspection_retry_window_seconds=600
+            )
+
+
+def test_the_default_stale_threshold_is_inside_the_default_window() -> None:
+    settings = _settings()
+
+    assert (
+        settings.malware_scan_stale_after_seconds < settings.media_inspection_retry_window_seconds
+    )
+
+
 def test_scan_not_possible_is_not_retryable_with_a_stable_code() -> None:
     error = ScanNotPossibleError()
 
@@ -309,6 +331,28 @@ async def test_no_result_yet_waits(tmp_path: Path) -> None:
         await scanner.scan(_file(tmp_path, PNG_ISH), **LOCATION)
 
     assert tags.asked == [(LOCATION["key"], "v1")]
+
+
+async def test_an_upload_in_another_bucket_never_reads_this_buckets_tags(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A policy source lives in its own bucket, which this setup does not scan. A tag with the
+    # same key and version in the media bucket must not answer for it.
+    scanner, tags = _guardduty(tags=_tagged("NO_THREATS_FOUND"))
+
+    with (
+        caplog.at_level(logging.ERROR, logger="app.services.scanning"),
+        pytest.raises(ScanUnavailableError, match="temporarily unavailable"),
+    ):
+        await scanner.scan(
+            _file(tmp_path, PNG_ISH),
+            bucket="test-policy-bucket",
+            key=LOCATION["key"],
+            version_id="v1",
+        )
+
+    assert tags.asked == []
+    assert "no scan tag source" in caplog.text
 
 
 async def test_an_unreadable_tag_waits(tmp_path: Path) -> None:

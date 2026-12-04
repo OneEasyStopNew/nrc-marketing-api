@@ -261,7 +261,9 @@ async def _workdir() -> AsyncIterator[Path]:
 
 
 async def _examine(run: _Run, upload: MediaUpload) -> _Found:
-    # No database access here: this part may take long and runs while the lease is renewed.
+    # No access to the upload's own session here: this part may take long and runs while the lease
+    # is renewed. The only database access is the scanner's short read of media_scan_results on
+    # its own session.
     spec = UPLOAD_PURPOSES[upload.purpose]
     storage = run.policy_storage if upload.purpose is UploadPurpose.POLICY_SOURCE else run.storage
     # Only the bucket recorded on the row is read: if it is not the configured one, the upload
@@ -485,7 +487,7 @@ async def _retry_later(
         seconds=run.settings.malware_scan_stale_after_seconds
     ):
         logger.warning(
-            "upload still has no scan result upload=%s tenant=%s waiting_since=%s",
+            "upload still has no usable scan verdict upload=%s tenant=%s waiting_since=%s",
             upload.id,
             upload.tenant_id,
             completed_at.isoformat(),

@@ -959,7 +959,7 @@ async def test_an_upload_without_a_result_waits_then_passes_when_it_arrives(
     row = await _row(connection, world.a, asset_id)
     assert (row.state, row.reason_code, row.deferred) == ("QUARANTINED", "SCAN_UNAVAILABLE", True)
     # Young enough: no alarm yet.
-    assert not [m for m in _messages(caplog, logging.WARNING) if "no scan result" in m]
+    assert not [m for m in _messages(caplog, logging.WARNING) if "no usable scan verdict" in m]
 
     # Two minutes without a result (past the stale threshold, inside the retry window).
     await _owner_sql(
@@ -972,7 +972,7 @@ async def test_an_upload_without_a_result_waits_then_passes_when_it_arrives(
     caplog.clear()
     with caplog.at_level(logging.INFO):
         assert await _run(sessions, storage, scanner, stale) == 1
-    warnings = [m for m in _messages(caplog, logging.WARNING) if "no scan result" in m]
+    warnings = [m for m in _messages(caplog, logging.WARNING) if "no usable scan verdict" in m]
     assert len(warnings) == 1
     assert asset_id in warnings[0]
 

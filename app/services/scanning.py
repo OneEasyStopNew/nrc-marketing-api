@@ -136,6 +136,10 @@ class ScanResults(Protocol):
 
 
 class VersionTags(Protocol):
+    # The tags of one bucket: a tag is only read for an upload stored in that bucket.
+    @property
+    def bucket(self) -> str: ...
+
     async def version_tags(self, key: str, *, version_id: str) -> Mapping[str, str]: ...
 
 
@@ -163,13 +167,18 @@ class GuardDutyScanner:
             raise ScanUnavailableError
         status = await self._results.status(bucket, key, version_id)
         if status is None:
-            status = await self._tag_status(key, version_id)
+            status = await self._tag_status(bucket, key, version_id)
         if status is None:
             # No verdict yet: GuardDuty may still be scanning, or its setup is missing.
             raise ScanUnavailableError
         return self._verdict(status, key, version_id)
 
-    async def _tag_status(self, key: str, version_id: str) -> ScanResultStatus | None:
+    async def _tag_status(self, bucket: str, key: str, version_id: str) -> ScanResultStatus | None:
+        if bucket != self._tags.bucket:
+            # Another bucket (policy sources): its objects are not scanned by this setup, and
+            # reading this bucket's tag for the same key would answer for a different object.
+            logger.error("no scan tag source for the upload's bucket key=%s", key)
+            return None
         try:
             tags = await self._tags.version_tags(key, version_id=version_id)
         except StorageError:

@@ -434,7 +434,7 @@ Sign-off before activating a real (non-synthetic) bundle:
 - Malware scan (NRC-3): GuardDuty Malware Protection for S3 on `uploads/` with object tagging
   on, and its scan-result events sent to the media queue. The media worker's role needs
   `s3:GetObjectVersionTagging` on `uploads/*` (the tag of the pinned version), and
-  `sqs:ReceiveMessage`, `sqs:DeleteMessage` and `sqs:ChangeMessageVisibility` on the media queue,
+  `sqs:ReceiveMessage` and `sqs:DeleteMessage` on the media queue,
   whose URL is `MEDIA_EVENTS_QUEUE_URL` (and a queue policy that lets only EventBridge send to it).
   The API role can write tags on `uploads/`, so a bucket policy should deny
   `s3:PutObjectTagging` and `s3:PutObjectVersionTagging` of the `GuardDutyMalwareScanStatus` tag
