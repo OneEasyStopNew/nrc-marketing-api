@@ -162,16 +162,16 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
     worker_url = test_env.test_worker_database_url.get_secret_value()
     monkeypatch.setenv("MIGRATION_DATABASE_URL", owner_url)
     config = Config(str(ROOT / "alembic.ini"))
-    # The real head of this branch, whatever is stacked on NRC-7 here.
     head = ScriptDirectory.from_config(config).get_current_head()
+    assert head is not None
     assert await _version(owner_url) == head
     at_head = await _worker_grants(owner_url)
     policy_columns = await _policy_column_grants(owner_url)
     assert policy_columns
     removed: set[tuple[str, str]] = set()
     try:
-        # Later tickets' revisions (channel accounts, social sets, publications, ...) sit on
-        # NRC-7's newest one: step down to it first, and count NRC-7's grants from there.
+        # Later revisions (other tickets', and main's media archive and cleanup) sit on NRC-7's
+        # newest one: step down to it first, and count NRC-7's grants from there.
         await asyncio.to_thread(command.downgrade, config, NRC_7_CHAIN[0])
         assert await _version(owner_url) == NRC_7_CHAIN[0]
         at_nrc_7 = await _worker_grants(owner_url)
@@ -200,7 +200,7 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
         # repaired by the next session's fixture, which migrates from base again.
         await asyncio.to_thread(command.upgrade, config, "head")
 
-    # And so does rolling forward to the real head.
+    # Back at the real head, every grant is as it was before the test.
     assert await _version(owner_url) == head
     assert await _worker_grants(owner_url) == at_head
     await _assert_policy_grants_held(worker_url)

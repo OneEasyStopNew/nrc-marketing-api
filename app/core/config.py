@@ -262,6 +262,37 @@ class Settings(RetrievalSettings):
     validation_model_mode: Literal["off", "simulator", "live"] = "off"
     # One of app.services.providers.text_judge.SUPPORTED_BEDROCK_JUDGE_MODEL_IDS.
     bedrock_validation_model_id: str | None = None
+    # A second model for the text judge, tried only when the first is retired, refused (access
+    # denied, bad request) or keeps giving answers that fail verification; throttling and timeouts
+    # are retried on the first model. Must differ from it. Its id is part of the reuse key.
+    bedrock_validation_fallback_model_id: str | None = None
+    # The rewrite-suggestion step's own model (NRC-7); unset uses the text judge's, so one model
+    # change doesn't have to move every step. Same fallback rule.
+    bedrock_suggestion_model_id: str | None = None
+    bedrock_suggestion_fallback_model_id: str | None = None
+    # Image validation (NRC-8): Amazon Textract reads the text, the text judge checks it, and this
+    # vision model judges the imagery rules. "off" answers 501; "simulator" (labelled SIMULATED
+    # OCR and judge, local and demo only) and "live" queue a job the connector worker runs. Live
+    # needs VALIDATION_MODEL_MODE=live and AWS_S3_BUCKET.
+    image_validation_mode: Literal["off", "simulator", "live"] = "off"
+    bedrock_image_model_id: str | None = None
+    bedrock_image_fallback_model_id: str | None = None
+    # Amazon Textract call timeout (connect and read, one attempt: the job retries), and the lowest
+    # word confidence (0-100) the run accepts without a person looking: a run with a word below it
+    # can't pass. A diagnostic, not a compliance claim.
+    ocr_timeout_seconds: float = Field(default=30, gt=0, le=120)
+    ocr_min_word_confidence: float = Field(default=80, ge=0, le=100)
+    # Overall time the worker waits for the stored image to download (an image is up to 20 MB, and
+    # the storage client's own read timeout applies per socket read, not to the whole download). A
+    # slower read is retried by the job; in live mode it must be below WORKER_LEASE_SECONDS.
+    image_read_timeout_seconds: float = Field(default=20, gt=0, le=120)
+    # Image validations queued or running at once per tenant (separate from the text limit: each
+    # one costs an OCR page and two model calls).
+    image_validation_max_active_jobs_per_tenant: int = Field(default=5, ge=1, le=50)
+    # Image validations a tenant may queue in 24 hours (reused results don't count): each pays for
+    # an OCR page and up to two model calls, and the active-jobs cap only bounds concurrency.
+    # The default is a placeholder until the product owner sets the real figure.
+    image_validation_max_jobs_per_tenant_per_day: int = Field(default=200, ge=1, le=100000)
     # Connect and read timeout per judge call (one attempt: BEDROCK_MAX_RETRIES doesn't apply,
     # the job retries), and the cap on the answer's tokens.
     validation_model_timeout_seconds: float = Field(default=30, gt=0, le=120)
@@ -540,6 +571,11 @@ class Settings(RetrievalSettings):
         if self.validation_model_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
             raise ValueError(
                 f"VALIDATION_MODEL_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
+                "set APP_ENV=local (or demo) for development"
+            )
+        if self.image_validation_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
+            raise ValueError(
+                f"IMAGE_VALIDATION_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
                 "set APP_ENV=local (or demo) for development"
             )
         return self

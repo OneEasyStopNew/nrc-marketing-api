@@ -118,12 +118,12 @@ def create_app() -> FastAPI:
         workflows.router,
         jobs.router,
         assets.router,
-        policy_uploads.router,
-        policy_admin.router,
         channel_accounts.router,
         social_access.router,
-        publications.router,
         approvals.router,
+        publications.router,
+        policy_uploads.router,
+        policy_admin.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
     app.include_router(health.router)

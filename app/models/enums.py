@@ -94,6 +94,15 @@ class ValidationInputKind(StrEnum):
     IMAGE = "image"
 
 
+class RegionSource(StrEnum):
+    """Where a finding's image_region came from. The frontend branches on it."""
+
+    # Read by OCR (Amazon Textract): exact for the words it boxes.
+    OCR = "ocr"
+    # Estimated by a vision model: shown as approximate, never as a pixel-exact box.
+    MODEL_ESTIMATE = "model_estimate"
+
+
 class Outcome(StrEnum):
     """Overall result. PASS is not approval and does not make content ready to publish."""
 

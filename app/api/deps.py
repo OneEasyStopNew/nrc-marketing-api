@@ -157,6 +157,7 @@ PublicationManager = Annotated[
     TenantContext, Depends(require_capability(Capability.PUBLICATION_MANAGE))
 ]
 ApprovalDecider = Annotated[TenantContext, Depends(require_capability(Capability.APPROVAL_DECIDE))]
+MediaArchiver = Annotated[TenantContext, Depends(require_capability(Capability.MEDIA_ARCHIVE))]
 
 
 async def get_approval_rules(settings: SettingsDep) -> ApprovalRules:
@@ -176,8 +177,6 @@ async def get_request_time() -> datetime:
 
 
 RequestTime = Annotated[datetime, Depends(get_request_time)]
-
-MediaArchiver = Annotated[TenantContext, Depends(require_capability(Capability.MEDIA_ARCHIVE))]
 
 IdempotencyKey = Annotated[
     str,

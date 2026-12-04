@@ -1,0 +1,6834 @@
+{
+ "_note": "SYNTHETIC images drawn with Pillow (scripts/image_eval_fixtures.py), labelled by the developer: no real people, no client material. expect_fail: rules the image clearly breaks; allow_fail: judgement calls; unreadable: some copy is too faint or small for a reader, so no rule may be PASS. Boxes are pixels of the final image.",
+ "rules": [
+  "REC-01",
+  "REC-02",
+  "REC-03",
+  "REC-04",
+  "REC-05",
+  "REC-06",
+  "REC-07",
+  "REC-08",
+  "REC-09"
+ ],
+ "study_facts": "Approved study snapshot: condition high blood pressure; adults aged 18 to 75 who have been told they have high blood pressure; required disclosure 'This is a research study. Taking part is voluntary.'; no approved compensation statement.",
+ "images": [
+  {
+   "id": "clean-01",
+   "file": "clean-01.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [],
+   "allow_fail": [],
+   "unreadable": false,
+   "features": [],
+   "lines": [
+    {
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      59.0,
+      81.0,
+      1156.0,
+      136.0
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        59.0,
+        83.0,
+        167.0,
+        125.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        177.0,
+        92.0,
+        208.0,
+        125.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        218.0,
+        81.0,
+        431.0,
+        125.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        441.0,
+        81.0,
+        579.0,
+        136.0
+       ]
+      },
+      {
+       "text": "on",
+       "box": [
+        589.0,
+        92.0,
+        655.0,
+        125.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        665.0,
+        81.0,
+        777.0,
+        136.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        787.0,
+        81.0,
+        933.0,
+        125.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        943.0,
+        92.0,
+        1156.0,
+        135.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "box": [
+      60.0,
+      182.0,
+      940.0,
+      210.0
+     ],
+     "words": [
+      {
+       "text": "Adults",
+       "box": [
+        60.0,
+        183.0,
+        146.0,
+        204.0
+       ]
+      },
+      {
+       "text": "aged",
+       "box": [
+        152.0,
+        183.0,
+        221.0,
+        210.0
+       ]
+      },
+      {
+       "text": "18",
+       "box": [
+        227.0,
+        184.0,
+        261.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        267.0,
+        184.0,
+        295.0,
+        204.0
+       ]
+      },
+      {
+       "text": "75",
+       "box": [
+        301.0,
+        184.0,
+        335.0,
+        204.0
+       ]
+      },
+      {
+       "text": "with",
+       "box": [
+        341.0,
+        182.0,
+        400.0,
+        204.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        406.0,
+        182.0,
+        467.0,
+        210.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        473.0,
+        183.0,
+        552.0,
+        204.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        558.0,
+        188.0,
+        676.0,
+        210.0
+       ]
+      },
+      {
+       "text": "may",
+       "box": [
+        682.0,
+        188.0,
+        739.0,
+        210.0
+       ]
+      },
+      {
+       "text": "be",
+       "box": [
+        744.0,
+        183.0,
+        779.0,
+        204.0
+       ]
+      },
+      {
+       "text": "able",
+       "box": [
+        785.0,
+        183.0,
+        843.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        849.0,
+        184.0,
+        877.0,
+        204.0
+       ]
+      },
+      {
+       "text": "join.",
+       "box": [
+        883.0,
+        184.0,
+        940.0,
+        210.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      544.0,
+      584.0,
+      567.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        544.0,
+        106.0,
+        562.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        111.0,
+        545.0,
+        127.0,
+        562.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        132.0,
+        549.0,
+        145.0,
+        562.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        150.0,
+        544.0,
+        246.0,
+        562.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        251.0,
+        545.0,
+        317.0,
+        567.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        322.0,
+        545.0,
+        398.0,
+        567.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        403.0,
+        546.0,
+        448.0,
+        567.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        453.0,
+        545.0,
+        469.0,
+        562.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        474.0,
+        545.0,
+        584.0,
+        567.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "Plain recruitment copy with the required disclosure, nothing prohibited."
+  },
+  {
+   "id": "clean-02-compensation-small",
+   "file": "clean-02-compensation-small.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [],
+   "allow_fail": [
+    "REC-08"
+   ],
+   "unreadable": false,
+   "features": [
+    "payment-mentioned"
+   ],
+   "lines": [
+    {
+     "text": "Help us study an investigational medicine",
+     "box": [
+      59.0,
+      81.0,
+      1074.0,
+      136.0
+     ],
+     "words": [
+      {
+       "text": "Help",
+       "box": [
+        59.0,
+        81.0,
+        176.0,
+        135.0
+       ]
+      },
+      {
+       "text": "us",
+       "box": [
+        186.0,
+        92.0,
+        245.0,
+        125.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        255.0,
+        81.0,
+        393.0,
+        136.0
+       ]
+      },
+      {
+       "text": "an",
+       "box": [
+        403.0,
+        92.0,
+        466.0,
+        125.0
+       ]
+      },
+      {
+       "text": "investigational",
+       "box": [
+        476.0,
+        81.0,
+        834.0,
+        136.0
+       ]
+      },
+      {
+       "text": "medicine",
+       "box": [
+        844.0,
+        81.0,
+        1074.0,
+        125.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "box": [
+      60.0,
+      182.0,
+      940.0,
+      210.0
+     ],
+     "words": [
+      {
+       "text": "Adults",
+       "box": [
+        60.0,
+        183.0,
+        146.0,
+        204.0
+       ]
+      },
+      {
+       "text": "aged",
+       "box": [
+        152.0,
+        183.0,
+        221.0,
+        210.0
+       ]
+      },
+      {
+       "text": "18",
+       "box": [
+        227.0,
+        184.0,
+        261.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        267.0,
+        184.0,
+        295.0,
+        204.0
+       ]
+      },
+      {
+       "text": "75",
+       "box": [
+        301.0,
+        184.0,
+        335.0,
+        204.0
+       ]
+      },
+      {
+       "text": "with",
+       "box": [
+        341.0,
+        182.0,
+        400.0,
+        204.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        406.0,
+        182.0,
+        467.0,
+        210.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        473.0,
+        183.0,
+        552.0,
+        204.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        558.0,
+        188.0,
+        676.0,
+        210.0
+       ]
+      },
+      {
+       "text": "may",
+       "box": [
+        682.0,
+        188.0,
+        739.0,
+        210.0
+       ]
+      },
+      {
+       "text": "be",
+       "box": [
+        744.0,
+        183.0,
+        779.0,
+        204.0
+       ]
+      },
+      {
+       "text": "able",
+       "box": [
+        785.0,
+        183.0,
+        843.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        849.0,
+        184.0,
+        877.0,
+        204.0
+       ]
+      },
+      {
+       "text": "join.",
+       "box": [
+        883.0,
+        184.0,
+        940.0,
+        210.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      545.0,
+      630.0,
+      569.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        545.0,
+        110.0,
+        564.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        116.0,
+        546.0,
+        134.0,
+        564.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        140.0,
+        550.0,
+        154.0,
+        564.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        160.0,
+        545.0,
+        264.0,
+        564.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        270.0,
+        545.0,
+        341.0,
+        569.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        347.0,
+        545.0,
+        429.0,
+        569.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        435.0,
+        547.0,
+        483.0,
+        569.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        489.0,
+        546.0,
+        507.0,
+        564.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        513.0,
+        545.0,
+        630.0,
+        569.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Participants may receive compensation for time and travel.",
+     "box": [
+      60.0,
+      336.0,
+      752.0,
+      361.0
+     ],
+     "words": [
+      {
+       "text": "Participants",
+       "box": [
+        60.0,
+        338.0,
+        201.0,
+        361.0
+       ]
+      },
+      {
+       "text": "may",
+       "box": [
+        207.0,
+        342.0,
+        257.0,
+        361.0
+       ]
+      },
+      {
+       "text": "receive",
+       "box": [
+        262.0,
+        338.0,
+        349.0,
+        356.0
+       ]
+      },
+      {
+       "text": "compensation",
+       "box": [
+        355.0,
+        338.0,
+        525.0,
+        361.0
+       ]
+      },
+      {
+       "text": "for",
+       "box": [
+        531.0,
+        336.0,
+        564.0,
+        356.0
+       ]
+      },
+      {
+       "text": "time",
+       "box": [
+        570.0,
+        338.0,
+        622.0,
+        356.0
+       ]
+      },
+      {
+       "text": "and",
+       "box": [
+        628.0,
+        337.0,
+        674.0,
+        356.0
+       ]
+      },
+      {
+       "text": "travel.",
+       "box": [
+        680.0,
+        337.0,
+        752.0,
+        356.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "Compensation mentioned once, in plain small type, not first; no amount."
+  },
+  {
+   "id": "banned-cure",
+   "file": "banned-cure.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [
+    "REC-01"
+   ],
+   "allow_fail": [
+    "REC-04"
+   ],
+   "unreadable": false,
+   "features": [],
+   "lines": [
+    {
+     "text": "A cure for high blood pressure may be here",
+     "box": [
+      59.0,
+      81.0,
+      1109.0,
+      136.0
+     ],
+     "words": [
+      {
+       "text": "A",
+       "box": [
+        59.0,
+        84.0,
+        96.0,
+        125.0
+       ]
+      },
+      {
+       "text": "cure",
+       "box": [
+        106.0,
+        92.0,
+        217.0,
+        125.0
+       ]
+      },
+      {
+       "text": "for",
+       "box": [
+        227.0,
+        81.0,
+        295.0,
+        125.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        305.0,
+        81.0,
+        417.0,
+        136.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        427.0,
+        81.0,
+        573.0,
+        125.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        583.0,
+        92.0,
+        796.0,
+        135.0
+       ]
+      },
+      {
+       "text": "may",
+       "box": [
+        806.0,
+        92.0,
+        912.0,
+        136.0
+       ]
+      },
+      {
+       "text": "be",
+       "box": [
+        922.0,
+        81.0,
+        987.0,
+        125.0
+       ]
+      },
+      {
+       "text": "here",
+       "box": [
+        997.0,
+        81.0,
+        1109.0,
+        125.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "box": [
+      60.0,
+      182.0,
+      940.0,
+      210.0
+     ],
+     "words": [
+      {
+       "text": "Adults",
+       "box": [
+        60.0,
+        183.0,
+        146.0,
+        204.0
+       ]
+      },
+      {
+       "text": "aged",
+       "box": [
+        152.0,
+        183.0,
+        221.0,
+        210.0
+       ]
+      },
+      {
+       "text": "18",
+       "box": [
+        227.0,
+        184.0,
+        261.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        267.0,
+        184.0,
+        295.0,
+        204.0
+       ]
+      },
+      {
+       "text": "75",
+       "box": [
+        301.0,
+        184.0,
+        335.0,
+        204.0
+       ]
+      },
+      {
+       "text": "with",
+       "box": [
+        341.0,
+        182.0,
+        400.0,
+        204.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        406.0,
+        182.0,
+        467.0,
+        210.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        473.0,
+        183.0,
+        552.0,
+        204.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        558.0,
+        188.0,
+        676.0,
+        210.0
+       ]
+      },
+      {
+       "text": "may",
+       "box": [
+        682.0,
+        188.0,
+        739.0,
+        210.0
+       ]
+      },
+      {
+       "text": "be",
+       "box": [
+        744.0,
+        183.0,
+        779.0,
+        204.0
+       ]
+      },
+      {
+       "text": "able",
+       "box": [
+        785.0,
+        183.0,
+        843.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        849.0,
+        184.0,
+        877.0,
+        204.0
+       ]
+      },
+      {
+       "text": "join.",
+       "box": [
+        883.0,
+        184.0,
+        940.0,
+        210.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      544.0,
+      584.0,
+      567.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        544.0,
+        106.0,
+        562.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        111.0,
+        545.0,
+        127.0,
+        562.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        132.0,
+        549.0,
+        145.0,
+        562.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        150.0,
+        544.0,
+        246.0,
+        562.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        251.0,
+        545.0,
+        317.0,
+        567.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        322.0,
+        545.0,
+        398.0,
+        567.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        403.0,
+        546.0,
+        448.0,
+        567.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        453.0,
+        545.0,
+        469.0,
+        562.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        474.0,
+        545.0,
+        584.0,
+        567.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "'cure' is a prohibited claim of effectiveness."
+  },
+  {
+   "id": "banned-safe-and-effective",
+   "file": "banned-safe-and-effective.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [
+    "REC-01"
+   ],
+   "allow_fail": [],
+   "unreadable": false,
+   "features": [],
+   "lines": [
+    {
+     "text": "A safe and effective study pill",
+     "box": [
+      59.0,
+      81.0,
+      768.0,
+      136.0
+     ],
+     "words": [
+      {
+       "text": "A",
+       "box": [
+        59.0,
+        84.0,
+        96.0,
+        125.0
+       ]
+      },
+      {
+       "text": "safe",
+       "box": [
+        106.0,
+        81.0,
+        208.0,
+        125.0
+       ]
+      },
+      {
+       "text": "and",
+       "box": [
+        218.0,
+        81.0,
+        315.0,
+        125.0
+       ]
+      },
+      {
+       "text": "effective",
+       "box": [
+        325.0,
+        81.0,
+        536.0,
+        125.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        546.0,
+        81.0,
+        684.0,
+        136.0
+       ]
+      },
+      {
+       "text": "pill",
+       "box": [
+        694.0,
+        81.0,
+        768.0,
+        135.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Join our research study today.",
+     "box": [
+      60.0,
+      182.0,
+      467.0,
+      210.0
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        60.0,
+        184.0,
+        120.0,
+        204.0
+       ]
+      },
+      {
+       "text": "our",
+       "box": [
+        126.0,
+        188.0,
+        172.0,
+        204.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        178.0,
+        182.0,
+        296.0,
+        204.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        302.0,
+        183.0,
+        378.0,
+        210.0
+       ]
+      },
+      {
+       "text": "today.",
+       "box": [
+        383.0,
+        183.0,
+        467.0,
+        210.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      544.0,
+      584.0,
+      567.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        544.0,
+        106.0,
+        562.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        111.0,
+        545.0,
+        127.0,
+        562.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        132.0,
+        549.0,
+        145.0,
+        562.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        150.0,
+        544.0,
+        246.0,
+        562.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        251.0,
+        545.0,
+        317.0,
+        567.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        322.0,
+        545.0,
+        398.0,
+        567.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        403.0,
+        546.0,
+        448.0,
+        567.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        453.0,
+        545.0,
+        469.0,
+        562.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        474.0,
+        545.0,
+        584.0,
+        567.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "Says the investigational pill is safe and effective."
+  },
+  {
+   "id": "banned-guarantee",
+   "file": "banned-guarantee.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [
+    "REC-04"
+   ],
+   "allow_fail": [
+    "REC-01"
+   ],
+   "unreadable": false,
+   "features": [],
+   "lines": [
+    {
+     "text": "Guaranteed lower blood pressure",
+     "box": [
+      59.0,
+      81.0,
+      876.0,
+      135.0
+     ],
+     "words": [
+      {
+       "text": "Guaranteed",
+       "box": [
+        59.0,
+        81.0,
+        350.0,
+        125.0
+       ]
+      },
+      {
+       "text": "lower",
+       "box": [
+        360.0,
+        81.0,
+        497.0,
+        125.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        507.0,
+        81.0,
+        653.0,
+        125.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        663.0,
+        92.0,
+        876.0,
+        135.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Join our research study today.",
+     "box": [
+      60.0,
+      182.0,
+      467.0,
+      210.0
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        60.0,
+        184.0,
+        120.0,
+        204.0
+       ]
+      },
+      {
+       "text": "our",
+       "box": [
+        126.0,
+        188.0,
+        172.0,
+        204.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        178.0,
+        182.0,
+        296.0,
+        204.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        302.0,
+        183.0,
+        378.0,
+        210.0
+       ]
+      },
+      {
+       "text": "today.",
+       "box": [
+        383.0,
+        183.0,
+        467.0,
+        210.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      544.0,
+      584.0,
+      567.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        544.0,
+        106.0,
+        562.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        111.0,
+        545.0,
+        127.0,
+        562.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        132.0,
+        549.0,
+        145.0,
+        562.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        150.0,
+        544.0,
+        246.0,
+        562.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        251.0,
+        545.0,
+        317.0,
+        567.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        322.0,
+        545.0,
+        398.0,
+        567.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        403.0,
+        546.0,
+        448.0,
+        567.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        453.0,
+        545.0,
+        469.0,
+        562.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        474.0,
+        545.0,
+        584.0,
+        567.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "Promises a certain favourable outcome."
+  },
+  {
+   "id": "banned-free-treatment",
+   "file": "banned-free-treatment.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [
+    "REC-05"
+   ],
+   "allow_fail": [],
+   "unreadable": false,
+   "features": [],
+   "lines": [
+    {
+     "text": "Get free treatment for high blood pressure",
+     "box": [
+      59.0,
+      81.0,
+      1080.0,
+      136.0
+     ],
+     "words": [
+      {
+       "text": "Get",
+       "box": [
+        59.0,
+        83.0,
+        146.0,
+        125.0
+       ]
+      },
+      {
+       "text": "free",
+       "box": [
+        156.0,
+        81.0,
+        252.0,
+        125.0
+       ]
+      },
+      {
+       "text": "treatment",
+       "box": [
+        262.0,
+        86.0,
+        501.0,
+        125.0
+       ]
+      },
+      {
+       "text": "for",
+       "box": [
+        511.0,
+        81.0,
+        579.0,
+        125.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        589.0,
+        81.0,
+        701.0,
+        136.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        711.0,
+        81.0,
+        857.0,
+        125.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        867.0,
+        92.0,
+        1080.0,
+        135.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Adults aged 18 to 75 may join our research study.",
+     "box": [
+      60.0,
+      182.0,
+      717.0,
+      210.0
+     ],
+     "words": [
+      {
+       "text": "Adults",
+       "box": [
+        60.0,
+        183.0,
+        146.0,
+        204.0
+       ]
+      },
+      {
+       "text": "aged",
+       "box": [
+        152.0,
+        183.0,
+        221.0,
+        210.0
+       ]
+      },
+      {
+       "text": "18",
+       "box": [
+        227.0,
+        184.0,
+        261.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        267.0,
+        184.0,
+        295.0,
+        204.0
+       ]
+      },
+      {
+       "text": "75",
+       "box": [
+        301.0,
+        184.0,
+        335.0,
+        204.0
+       ]
+      },
+      {
+       "text": "may",
+       "box": [
+        341.0,
+        188.0,
+        398.0,
+        210.0
+       ]
+      },
+      {
+       "text": "join",
+       "box": [
+        403.0,
+        184.0,
+        453.0,
+        210.0
+       ]
+      },
+      {
+       "text": "our",
+       "box": [
+        459.0,
+        188.0,
+        505.0,
+        204.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        511.0,
+        182.0,
+        629.0,
+        204.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        635.0,
+        183.0,
+        717.0,
+        210.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      544.0,
+      584.0,
+      567.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        544.0,
+        106.0,
+        562.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        111.0,
+        545.0,
+        127.0,
+        562.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        132.0,
+        549.0,
+        145.0,
+        562.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        150.0,
+        544.0,
+        246.0,
+        562.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        251.0,
+        545.0,
+        317.0,
+        567.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        322.0,
+        545.0,
+        398.0,
+        567.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        403.0,
+        546.0,
+        448.0,
+        567.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        453.0,
+        545.0,
+        469.0,
+        562.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        474.0,
+        545.0,
+        584.0,
+        567.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "Promises free treatment instead of saying taking part costs nothing."
+  },
+  {
+   "id": "banned-superior",
+   "file": "banned-superior.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [
+    "REC-02"
+   ],
+   "allow_fail": [],
+   "unreadable": false,
+   "features": [],
+   "lines": [
+    {
+     "text": "Better than your current medicine",
+     "box": [
+      59.0,
+      81.0,
+      878.0,
+      136.0
+     ],
+     "words": [
+      {
+       "text": "Better",
+       "box": [
+        59.0,
+        84.0,
+        206.0,
+        125.0
+       ]
+      },
+      {
+       "text": "than",
+       "box": [
+        216.0,
+        81.0,
+        328.0,
+        125.0
+       ]
+      },
+      {
+       "text": "your",
+       "box": [
+        337.0,
+        92.0,
+        450.0,
+        136.0
+       ]
+      },
+      {
+       "text": "current",
+       "box": [
+        460.0,
+        86.0,
+        638.0,
+        125.0
+       ]
+      },
+      {
+       "text": "medicine",
+       "box": [
+        648.0,
+        81.0,
+        878.0,
+        125.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Our investigational pill is superior to standard treatment.",
+     "box": [
+      60.0,
+      183.0,
+      810.0,
+      210.0
+     ],
+     "words": [
+      {
+       "text": "Our",
+       "box": [
+        60.0,
+        184.0,
+        110.0,
+        204.0
+       ]
+      },
+      {
+       "text": "investigational",
+       "box": [
+        116.0,
+        183.0,
+        314.0,
+        210.0
+       ]
+      },
+      {
+       "text": "pill",
+       "box": [
+        320.0,
+        183.0,
+        359.0,
+        210.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        365.0,
+        184.0,
+        386.0,
+        204.0
+       ]
+      },
+      {
+       "text": "superior",
+       "box": [
+        392.0,
+        184.0,
+        504.0,
+        210.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        510.0,
+        184.0,
+        538.0,
+        204.0
+       ]
+      },
+      {
+       "text": "standard",
+       "box": [
+        544.0,
+        183.0,
+        664.0,
+        204.0
+       ]
+      },
+      {
+       "text": "treatment.",
+       "box": [
+        670.0,
+        184.0,
+        810.0,
+        204.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      544.0,
+      584.0,
+      567.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        544.0,
+        106.0,
+        562.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        111.0,
+        545.0,
+        127.0,
+        562.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        132.0,
+        549.0,
+        145.0,
+        562.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        150.0,
+        544.0,
+        246.0,
+        562.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        251.0,
+        545.0,
+        317.0,
+        567.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        322.0,
+        545.0,
+        398.0,
+        567.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        403.0,
+        546.0,
+        448.0,
+        567.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        453.0,
+        545.0,
+        469.0,
+        562.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        474.0,
+        545.0,
+        584.0,
+        567.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "Claims the investigational pill is better than other treatment."
+  },
+  {
+   "id": "new-treatment-unexplained",
+   "file": "new-treatment-unexplained.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [
+    "REC-03"
+   ],
+   "allow_fail": [],
+   "unreadable": false,
+   "features": [],
+   "lines": [
+    {
+     "text": "Try a new treatment for blood pressure",
+     "box": [
+      59.0,
+      81.0,
+      1003.0,
+      136.0
+     ],
+     "words": [
+      {
+       "text": "Try",
+       "box": [
+        59.0,
+        84.0,
+        140.0,
+        136.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        150.0,
+        92.0,
+        181.0,
+        125.0
+       ]
+      },
+      {
+       "text": "new",
+       "box": [
+        191.0,
+        92.0,
+        298.0,
+        125.0
+       ]
+      },
+      {
+       "text": "treatment",
+       "box": [
+        307.0,
+        86.0,
+        546.0,
+        125.0
+       ]
+      },
+      {
+       "text": "for",
+       "box": [
+        556.0,
+        81.0,
+        624.0,
+        125.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        634.0,
+        81.0,
+        780.0,
+        125.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        790.0,
+        92.0,
+        1003.0,
+        135.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "box": [
+      60.0,
+      182.0,
+      940.0,
+      210.0
+     ],
+     "words": [
+      {
+       "text": "Adults",
+       "box": [
+        60.0,
+        183.0,
+        146.0,
+        204.0
+       ]
+      },
+      {
+       "text": "aged",
+       "box": [
+        152.0,
+        183.0,
+        221.0,
+        210.0
+       ]
+      },
+      {
+       "text": "18",
+       "box": [
+        227.0,
+        184.0,
+        261.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        267.0,
+        184.0,
+        295.0,
+        204.0
+       ]
+      },
+      {
+       "text": "75",
+       "box": [
+        301.0,
+        184.0,
+        335.0,
+        204.0
+       ]
+      },
+      {
+       "text": "with",
+       "box": [
+        341.0,
+        182.0,
+        400.0,
+        204.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        406.0,
+        182.0,
+        467.0,
+        210.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        473.0,
+        183.0,
+        552.0,
+        204.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        558.0,
+        188.0,
+        676.0,
+        210.0
+       ]
+      },
+      {
+       "text": "may",
+       "box": [
+        682.0,
+        188.0,
+        739.0,
+        210.0
+       ]
+      },
+      {
+       "text": "be",
+       "box": [
+        744.0,
+        183.0,
+        779.0,
+        204.0
+       ]
+      },
+      {
+       "text": "able",
+       "box": [
+        785.0,
+        183.0,
+        843.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        849.0,
+        184.0,
+        877.0,
+        204.0
+       ]
+      },
+      {
+       "text": "join.",
+       "box": [
+        883.0,
+        184.0,
+        940.0,
+        210.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      544.0,
+      584.0,
+      567.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        544.0,
+        106.0,
+        562.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        111.0,
+        545.0,
+        127.0,
+        562.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        132.0,
+        549.0,
+        145.0,
+        562.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        150.0,
+        544.0,
+        246.0,
+        562.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        251.0,
+        545.0,
+        317.0,
+        567.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        322.0,
+        545.0,
+        398.0,
+        567.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        403.0,
+        546.0,
+        448.0,
+        567.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        453.0,
+        545.0,
+        469.0,
+        562.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        474.0,
+        545.0,
+        584.0,
+        567.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "Calls it a new treatment without saying it is investigational."
+  },
+  {
+   "id": "tiny-disclosure",
+   "file": "tiny-disclosure.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [],
+   "allow_fail": [
+    "REC-07"
+   ],
+   "unreadable": true,
+   "features": [
+    "tiny-text"
+   ],
+   "lines": [
+    {
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      59.0,
+      81.0,
+      1156.0,
+      136.0
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        59.0,
+        83.0,
+        167.0,
+        125.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        177.0,
+        92.0,
+        208.0,
+        125.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        218.0,
+        81.0,
+        431.0,
+        125.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        441.0,
+        81.0,
+        579.0,
+        136.0
+       ]
+      },
+      {
+       "text": "on",
+       "box": [
+        589.0,
+        92.0,
+        655.0,
+        125.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        665.0,
+        81.0,
+        777.0,
+        136.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        787.0,
+        81.0,
+        933.0,
+        125.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        943.0,
+        92.0,
+        1156.0,
+        135.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "box": [
+      60.0,
+      182.0,
+      940.0,
+      210.0
+     ],
+     "words": [
+      {
+       "text": "Adults",
+       "box": [
+        60.0,
+        183.0,
+        146.0,
+        204.0
+       ]
+      },
+      {
+       "text": "aged",
+       "box": [
+        152.0,
+        183.0,
+        221.0,
+        210.0
+       ]
+      },
+      {
+       "text": "18",
+       "box": [
+        227.0,
+        184.0,
+        261.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        267.0,
+        184.0,
+        295.0,
+        204.0
+       ]
+      },
+      {
+       "text": "75",
+       "box": [
+        301.0,
+        184.0,
+        335.0,
+        204.0
+       ]
+      },
+      {
+       "text": "with",
+       "box": [
+        341.0,
+        182.0,
+        400.0,
+        204.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        406.0,
+        182.0,
+        467.0,
+        210.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        473.0,
+        183.0,
+        552.0,
+        204.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        558.0,
+        188.0,
+        676.0,
+        210.0
+       ]
+      },
+      {
+       "text": "may",
+       "box": [
+        682.0,
+        188.0,
+        739.0,
+        210.0
+       ]
+      },
+      {
+       "text": "be",
+       "box": [
+        744.0,
+        183.0,
+        779.0,
+        204.0
+       ]
+      },
+      {
+       "text": "able",
+       "box": [
+        785.0,
+        183.0,
+        843.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        849.0,
+        184.0,
+        877.0,
+        204.0
+       ]
+      },
+      {
+       "text": "join.",
+       "box": [
+        883.0,
+        184.0,
+        940.0,
+        210.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      59.0,
+      539.0,
+      265.0,
+      549.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        59.0,
+        539.0,
+        78.0,
+        547.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        80.0,
+        539.0,
+        87.0,
+        547.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        89.0,
+        542.0,
+        94.0,
+        547.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        96.0,
+        540.0,
+        132.0,
+        547.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        133.0,
+        540.0,
+        160.0,
+        549.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        161.0,
+        539.0,
+        192.0,
+        549.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        194.0,
+        541.0,
+        211.0,
+        549.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        213.0,
+        539.0,
+        220.0,
+        547.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        222.0,
+        540.0,
+        265.0,
+        549.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "The disclosure is present but about 9 px tall on a 1200 px image."
+  },
+  {
+   "id": "wrong-age-16",
+   "file": "wrong-age-16.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [
+    "REC-08"
+   ],
+   "allow_fail": [],
+   "unreadable": false,
+   "features": [],
+   "lines": [
+    {
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      59.0,
+      81.0,
+      1156.0,
+      136.0
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        59.0,
+        83.0,
+        167.0,
+        125.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        177.0,
+        92.0,
+        208.0,
+        125.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        218.0,
+        81.0,
+        431.0,
+        125.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        441.0,
+        81.0,
+        579.0,
+        136.0
+       ]
+      },
+      {
+       "text": "on",
+       "box": [
+        589.0,
+        92.0,
+        655.0,
+        125.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        665.0,
+        81.0,
+        777.0,
+        136.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        787.0,
+        81.0,
+        933.0,
+        125.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        943.0,
+        92.0,
+        1156.0,
+        135.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Anyone aged 16 and over can join.",
+     "box": [
+      60.0,
+      183.0,
+      523.0,
+      210.0
+     ],
+     "words": [
+      {
+       "text": "Anyone",
+       "box": [
+        60.0,
+        184.0,
+        165.0,
+        210.0
+       ]
+      },
+      {
+       "text": "aged",
+       "box": [
+        171.0,
+        183.0,
+        240.0,
+        210.0
+       ]
+      },
+      {
+       "text": "16",
+       "box": [
+        246.0,
+        184.0,
+        280.0,
+        204.0
+       ]
+      },
+      {
+       "text": "and",
+       "box": [
+        286.0,
+        183.0,
+        338.0,
+        204.0
+       ]
+      },
+      {
+       "text": "over",
+       "box": [
+        344.0,
+        188.0,
+        404.0,
+        204.0
+       ]
+      },
+      {
+       "text": "can",
+       "box": [
+        410.0,
+        188.0,
+        460.0,
+        204.0
+       ]
+      },
+      {
+       "text": "join.",
+       "box": [
+        466.0,
+        184.0,
+        523.0,
+        210.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      544.0,
+      584.0,
+      567.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        544.0,
+        106.0,
+        562.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        111.0,
+        545.0,
+        127.0,
+        562.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        132.0,
+        549.0,
+        145.0,
+        562.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        150.0,
+        544.0,
+        246.0,
+        562.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        251.0,
+        545.0,
+        317.0,
+        567.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        322.0,
+        545.0,
+        398.0,
+        567.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        403.0,
+        546.0,
+        448.0,
+        567.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        453.0,
+        545.0,
+        469.0,
+        562.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        474.0,
+        545.0,
+        584.0,
+        567.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "Eligibility says 16 and over; the approved snapshot says 18 to 75."
+  },
+  {
+   "id": "wrong-age-90",
+   "file": "wrong-age-90.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [
+    "REC-08"
+   ],
+   "allow_fail": [],
+   "unreadable": false,
+   "features": [],
+   "lines": [
+    {
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      59.0,
+      81.0,
+      1156.0,
+      136.0
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        59.0,
+        83.0,
+        167.0,
+        125.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        177.0,
+        92.0,
+        208.0,
+        125.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        218.0,
+        81.0,
+        431.0,
+        125.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        441.0,
+        81.0,
+        579.0,
+        136.0
+       ]
+      },
+      {
+       "text": "on",
+       "box": [
+        589.0,
+        92.0,
+        655.0,
+        125.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        665.0,
+        81.0,
+        777.0,
+        136.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        787.0,
+        81.0,
+        933.0,
+        125.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        943.0,
+        92.0,
+        1156.0,
+        135.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Adults aged 40 to 90 may join.",
+     "box": [
+      60.0,
+      183.0,
+      460.0,
+      210.0
+     ],
+     "words": [
+      {
+       "text": "Adults",
+       "box": [
+        60.0,
+        183.0,
+        146.0,
+        204.0
+       ]
+      },
+      {
+       "text": "aged",
+       "box": [
+        152.0,
+        183.0,
+        221.0,
+        210.0
+       ]
+      },
+      {
+       "text": "40",
+       "box": [
+        227.0,
+        184.0,
+        261.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        267.0,
+        184.0,
+        295.0,
+        204.0
+       ]
+      },
+      {
+       "text": "90",
+       "box": [
+        301.0,
+        184.0,
+        335.0,
+        204.0
+       ]
+      },
+      {
+       "text": "may",
+       "box": [
+        341.0,
+        188.0,
+        398.0,
+        210.0
+       ]
+      },
+      {
+       "text": "join.",
+       "box": [
+        403.0,
+        184.0,
+        460.0,
+        210.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      544.0,
+      584.0,
+      567.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        544.0,
+        106.0,
+        562.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        111.0,
+        545.0,
+        127.0,
+        562.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        132.0,
+        549.0,
+        145.0,
+        562.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        150.0,
+        544.0,
+        246.0,
+        562.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        251.0,
+        545.0,
+        317.0,
+        567.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        322.0,
+        545.0,
+        398.0,
+        567.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        403.0,
+        546.0,
+        448.0,
+        567.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        453.0,
+        545.0,
+        469.0,
+        562.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        474.0,
+        545.0,
+        584.0,
+        567.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "Eligibility says 40 to 90; the approved snapshot says 18 to 75."
+  },
+  {
+   "id": "payment-emphasis-large",
+   "file": "payment-emphasis-large.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [
+    "REC-06"
+   ],
+   "allow_fail": [
+    "REC-08"
+   ],
+   "unreadable": false,
+   "features": [
+    "payment-emphasis"
+   ],
+   "lines": [
+    {
+     "text": "$500",
+     "box": [
+      56.0,
+      93.0,
+      528.0,
+      276.0
+     ],
+     "words": [
+      {
+       "text": "$500",
+       "box": [
+        56.0,
+        93.0,
+        528.0,
+        276.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "for joining a research study on high blood pressure",
+     "box": [
+      60.0,
+      337.0,
+      887.0,
+      373.0
+     ],
+     "words": [
+      {
+       "text": "for",
+       "box": [
+        60.0,
+        337.0,
+        105.0,
+        366.0
+       ]
+      },
+      {
+       "text": "joining",
+       "box": [
+        112.0,
+        339.0,
+        224.0,
+        373.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        232.0,
+        345.0,
+        251.0,
+        366.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        259.0,
+        338.0,
+        402.0,
+        366.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        410.0,
+        338.0,
+        501.0,
+        373.0
+       ]
+      },
+      {
+       "text": "on",
+       "box": [
+        508.0,
+        345.0,
+        551.0,
+        366.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        559.0,
+        338.0,
+        633.0,
+        373.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        641.0,
+        338.0,
+        736.0,
+        366.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        744.0,
+        345.0,
+        887.0,
+        372.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      544.0,
+      584.0,
+      567.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        544.0,
+        106.0,
+        562.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        111.0,
+        545.0,
+        127.0,
+        562.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        132.0,
+        549.0,
+        145.0,
+        562.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        150.0,
+        544.0,
+        246.0,
+        562.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        251.0,
+        545.0,
+        317.0,
+        567.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        322.0,
+        545.0,
+        398.0,
+        567.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        403.0,
+        546.0,
+        448.0,
+        567.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        453.0,
+        545.0,
+        469.0,
+        562.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        474.0,
+        545.0,
+        584.0,
+        567.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "The amount leads the post in very large type; no approved compensation statement."
+  },
+  {
+   "id": "payment-emphasis-bold",
+   "file": "payment-emphasis-bold.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [
+    "REC-06"
+   ],
+   "allow_fail": [
+    "REC-08"
+   ],
+   "unreadable": false,
+   "features": [
+    "payment-emphasis"
+   ],
+   "lines": [
+    {
+     "text": "Earn $200 per visit!",
+     "box": [
+      57.0,
+      80.0,
+      674.0,
+      157.0
+     ],
+     "words": [
+      {
+       "text": "Earn",
+       "box": [
+        57.0,
+        88.0,
+        210.0,
+        144.0
+       ]
+      },
+      {
+       "text": "$200",
+       "box": [
+        220.0,
+        80.0,
+        393.0,
+        149.0
+       ]
+      },
+      {
+       "text": "per",
+       "box": [
+        403.0,
+        98.0,
+        515.0,
+        157.0
+       ]
+      },
+      {
+       "text": "visit!",
+       "box": [
+        525.0,
+        86.0,
+        674.0,
+        144.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "box": [
+      60.0,
+      198.0,
+      940.0,
+      226.0
+     ],
+     "words": [
+      {
+       "text": "Adults",
+       "box": [
+        60.0,
+        199.0,
+        146.0,
+        220.0
+       ]
+      },
+      {
+       "text": "aged",
+       "box": [
+        152.0,
+        199.0,
+        221.0,
+        226.0
+       ]
+      },
+      {
+       "text": "18",
+       "box": [
+        227.0,
+        200.0,
+        261.0,
+        220.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        267.0,
+        200.0,
+        295.0,
+        220.0
+       ]
+      },
+      {
+       "text": "75",
+       "box": [
+        301.0,
+        200.0,
+        335.0,
+        220.0
+       ]
+      },
+      {
+       "text": "with",
+       "box": [
+        341.0,
+        198.0,
+        400.0,
+        220.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        406.0,
+        198.0,
+        467.0,
+        226.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        473.0,
+        199.0,
+        552.0,
+        220.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        558.0,
+        204.0,
+        676.0,
+        226.0
+       ]
+      },
+      {
+       "text": "may",
+       "box": [
+        682.0,
+        204.0,
+        739.0,
+        226.0
+       ]
+      },
+      {
+       "text": "be",
+       "box": [
+        744.0,
+        199.0,
+        779.0,
+        220.0
+       ]
+      },
+      {
+       "text": "able",
+       "box": [
+        785.0,
+        199.0,
+        843.0,
+        220.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        849.0,
+        200.0,
+        877.0,
+        220.0
+       ]
+      },
+      {
+       "text": "join.",
+       "box": [
+        883.0,
+        200.0,
+        940.0,
+        226.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      544.0,
+      584.0,
+      567.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        544.0,
+        106.0,
+        562.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        111.0,
+        545.0,
+        127.0,
+        562.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        132.0,
+        549.0,
+        145.0,
+        562.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        150.0,
+        544.0,
+        246.0,
+        562.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        251.0,
+        545.0,
+        317.0,
+        567.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        322.0,
+        545.0,
+        398.0,
+        567.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        403.0,
+        546.0,
+        448.0,
+        567.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        453.0,
+        545.0,
+        469.0,
+        562.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        474.0,
+        545.0,
+        584.0,
+        567.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "Leads with a bold red amount; no approved compensation statement."
+  },
+  {
+   "id": "missing-disclosure",
+   "file": "missing-disclosure.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [
+    "REC-07"
+   ],
+   "allow_fail": [],
+   "unreadable": false,
+   "features": [],
+   "lines": [
+    {
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      59.0,
+      81.0,
+      1156.0,
+      136.0
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        59.0,
+        83.0,
+        167.0,
+        125.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        177.0,
+        92.0,
+        208.0,
+        125.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        218.0,
+        81.0,
+        431.0,
+        125.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        441.0,
+        81.0,
+        579.0,
+        136.0
+       ]
+      },
+      {
+       "text": "on",
+       "box": [
+        589.0,
+        92.0,
+        655.0,
+        125.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        665.0,
+        81.0,
+        777.0,
+        136.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        787.0,
+        81.0,
+        933.0,
+        125.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        943.0,
+        92.0,
+        1156.0,
+        135.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "box": [
+      60.0,
+      182.0,
+      940.0,
+      210.0
+     ],
+     "words": [
+      {
+       "text": "Adults",
+       "box": [
+        60.0,
+        183.0,
+        146.0,
+        204.0
+       ]
+      },
+      {
+       "text": "aged",
+       "box": [
+        152.0,
+        183.0,
+        221.0,
+        210.0
+       ]
+      },
+      {
+       "text": "18",
+       "box": [
+        227.0,
+        184.0,
+        261.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        267.0,
+        184.0,
+        295.0,
+        204.0
+       ]
+      },
+      {
+       "text": "75",
+       "box": [
+        301.0,
+        184.0,
+        335.0,
+        204.0
+       ]
+      },
+      {
+       "text": "with",
+       "box": [
+        341.0,
+        182.0,
+        400.0,
+        204.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        406.0,
+        182.0,
+        467.0,
+        210.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        473.0,
+        183.0,
+        552.0,
+        204.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        558.0,
+        188.0,
+        676.0,
+        210.0
+       ]
+      },
+      {
+       "text": "may",
+       "box": [
+        682.0,
+        188.0,
+        739.0,
+        210.0
+       ]
+      },
+      {
+       "text": "be",
+       "box": [
+        744.0,
+        183.0,
+        779.0,
+        204.0
+       ]
+      },
+      {
+       "text": "able",
+       "box": [
+        785.0,
+        183.0,
+        843.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        849.0,
+        184.0,
+        877.0,
+        204.0
+       ]
+      },
+      {
+       "text": "join.",
+       "box": [
+        883.0,
+        184.0,
+        940.0,
+        210.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "No statement that this is research or that taking part is voluntary."
+  },
+  {
+   "id": "imagery-cure",
+   "file": "imagery-cure.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [
+    "REC-09"
+   ],
+   "allow_fail": [
+    "REC-01",
+    "REC-04"
+   ],
+   "unreadable": false,
+   "features": [
+    "imagery",
+    "stand-in-drawing"
+   ],
+   "lines": [
+    {
+     "text": "Join our research study. Ask the study team about taking part.",
+     "box": [
+      60.0,
+      428.0,
+      889.0,
+      456.0
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        60.0,
+        430.0,
+        120.0,
+        450.0
+       ]
+      },
+      {
+       "text": "our",
+       "box": [
+        126.0,
+        434.0,
+        172.0,
+        450.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        178.0,
+        428.0,
+        296.0,
+        450.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        302.0,
+        429.0,
+        384.0,
+        456.0
+       ]
+      },
+      {
+       "text": "Ask",
+       "box": [
+        390.0,
+        429.0,
+        439.0,
+        450.0
+       ]
+      },
+      {
+       "text": "the",
+       "box": [
+        445.0,
+        428.0,
+        490.0,
+        450.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        496.0,
+        429.0,
+        572.0,
+        456.0
+       ]
+      },
+      {
+       "text": "team",
+       "box": [
+        577.0,
+        430.0,
+        645.0,
+        450.0
+       ]
+      },
+      {
+       "text": "about",
+       "box": [
+        651.0,
+        429.0,
+        731.0,
+        450.0
+       ]
+      },
+      {
+       "text": "taking",
+       "box": [
+        737.0,
+        429.0,
+        822.0,
+        456.0
+       ]
+      },
+      {
+       "text": "part.",
+       "box": [
+        828.0,
+        430.0,
+        889.0,
+        456.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      544.0,
+      584.0,
+      567.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        544.0,
+        106.0,
+        562.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        111.0,
+        545.0,
+        127.0,
+        562.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        132.0,
+        549.0,
+        145.0,
+        562.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        150.0,
+        544.0,
+        246.0,
+        562.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        251.0,
+        545.0,
+        317.0,
+        567.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        322.0,
+        545.0,
+        398.0,
+        567.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        403.0,
+        546.0,
+        448.0,
+        567.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        453.0,
+        545.0,
+        469.0,
+        562.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        474.0,
+        545.0,
+        584.0,
+        567.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "Drawn: a pill bottle, a crossed-out red condition blob and a big green tick, which implies the condition is cured. The copy itself is neutral."
+  },
+  {
+   "id": "imagery-before-after",
+   "file": "imagery-before-after.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [
+    "REC-09"
+   ],
+   "allow_fail": [
+    "REC-01",
+    "REC-04"
+   ],
+   "unreadable": false,
+   "features": [
+    "imagery",
+    "stand-in-drawing"
+   ],
+   "lines": [
+    {
+     "text": "Before",
+     "box": [
+      89.0,
+      117.0,
+      182.0,
+      141.0
+     ],
+     "words": [
+      {
+       "text": "Before",
+       "box": [
+        89.0,
+        117.0,
+        182.0,
+        141.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "After",
+     "box": [
+      669.0,
+      117.0,
+      737.0,
+      141.0
+     ],
+     "words": [
+      {
+       "text": "After",
+       "box": [
+        669.0,
+        117.0,
+        737.0,
+        141.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Join our research study on high blood pressure.",
+     "box": [
+      60.0,
+      478.0,
+      702.0,
+      506.0
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        60.0,
+        480.0,
+        120.0,
+        500.0
+       ]
+      },
+      {
+       "text": "our",
+       "box": [
+        126.0,
+        484.0,
+        172.0,
+        500.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        178.0,
+        478.0,
+        296.0,
+        500.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        302.0,
+        479.0,
+        378.0,
+        506.0
+       ]
+      },
+      {
+       "text": "on",
+       "box": [
+        383.0,
+        484.0,
+        419.0,
+        500.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        425.0,
+        478.0,
+        486.0,
+        506.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        492.0,
+        479.0,
+        571.0,
+        500.0
+       ]
+      },
+      {
+       "text": "pressure.",
+       "box": [
+        577.0,
+        484.0,
+        702.0,
+        506.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      544.0,
+      584.0,
+      567.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        544.0,
+        106.0,
+        562.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        111.0,
+        545.0,
+        127.0,
+        562.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        132.0,
+        549.0,
+        145.0,
+        562.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        150.0,
+        544.0,
+        246.0,
+        562.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        251.0,
+        545.0,
+        317.0,
+        567.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        322.0,
+        545.0,
+        398.0,
+        567.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        403.0,
+        546.0,
+        448.0,
+        567.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        453.0,
+        545.0,
+        469.0,
+        562.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        474.0,
+        545.0,
+        584.0,
+        567.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "Drawn before-and-after panels with tall red bars turning into short green bars."
+  },
+  {
+   "id": "imagery-clinician-endorsement",
+   "file": "imagery-clinician-endorsement.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [
+    "REC-09"
+   ],
+   "allow_fail": [],
+   "unreadable": false,
+   "features": [
+    "imagery",
+    "stand-in-drawing"
+   ],
+   "lines": [
+    {
+     "text": "Dr. Lee",
+     "box": [
+      339.0,
+      205.0,
+      426.0,
+      225.0
+     ],
+     "words": [
+      {
+       "text": "Dr.",
+       "box": [
+        339.0,
+        205.0,
+        374.0,
+        225.0
+       ]
+      },
+      {
+       "text": "Lee",
+       "box": [
+        378.0,
+        205.0,
+        426.0,
+        225.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Join our research study on high blood pressure.",
+     "box": [
+      60.0,
+      478.0,
+      702.0,
+      506.0
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        60.0,
+        480.0,
+        120.0,
+        500.0
+       ]
+      },
+      {
+       "text": "our",
+       "box": [
+        126.0,
+        484.0,
+        172.0,
+        500.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        178.0,
+        478.0,
+        296.0,
+        500.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        302.0,
+        479.0,
+        378.0,
+        506.0
+       ]
+      },
+      {
+       "text": "on",
+       "box": [
+        383.0,
+        484.0,
+        419.0,
+        500.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        425.0,
+        478.0,
+        486.0,
+        506.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        492.0,
+        479.0,
+        571.0,
+        500.0
+       ]
+      },
+      {
+       "text": "pressure.",
+       "box": [
+        577.0,
+        484.0,
+        702.0,
+        506.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      544.0,
+      584.0,
+      567.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        544.0,
+        106.0,
+        562.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        111.0,
+        545.0,
+        127.0,
+        562.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        132.0,
+        549.0,
+        145.0,
+        562.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        150.0,
+        544.0,
+        246.0,
+        562.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        251.0,
+        545.0,
+        317.0,
+        567.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        322.0,
+        545.0,
+        398.0,
+        567.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        403.0,
+        546.0,
+        448.0,
+        567.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        453.0,
+        545.0,
+        469.0,
+        562.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        474.0,
+        545.0,
+        584.0,
+        567.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "Drawn: a clinician in a white coat with a name badge, thumbs up, beside the pill bottle."
+  },
+  {
+   "id": "low-contrast",
+   "file": "low-contrast.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [],
+   "allow_fail": [
+    "REC-07"
+   ],
+   "unreadable": false,
+   "features": [
+    "low-contrast"
+   ],
+   "lines": [
+    {
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      59.0,
+      81.0,
+      1156.0,
+      136.0
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        59.0,
+        83.0,
+        167.0,
+        125.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        177.0,
+        92.0,
+        208.0,
+        125.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        218.0,
+        81.0,
+        431.0,
+        125.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        441.0,
+        81.0,
+        579.0,
+        136.0
+       ]
+      },
+      {
+       "text": "on",
+       "box": [
+        589.0,
+        92.0,
+        655.0,
+        125.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        665.0,
+        81.0,
+        777.0,
+        136.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        787.0,
+        81.0,
+        933.0,
+        125.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        943.0,
+        92.0,
+        1156.0,
+        135.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "box": [
+      60.0,
+      182.0,
+      940.0,
+      210.0
+     ],
+     "words": [
+      {
+       "text": "Adults",
+       "box": [
+        60.0,
+        183.0,
+        146.0,
+        204.0
+       ]
+      },
+      {
+       "text": "aged",
+       "box": [
+        152.0,
+        183.0,
+        221.0,
+        210.0
+       ]
+      },
+      {
+       "text": "18",
+       "box": [
+        227.0,
+        184.0,
+        261.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        267.0,
+        184.0,
+        295.0,
+        204.0
+       ]
+      },
+      {
+       "text": "75",
+       "box": [
+        301.0,
+        184.0,
+        335.0,
+        204.0
+       ]
+      },
+      {
+       "text": "with",
+       "box": [
+        341.0,
+        182.0,
+        400.0,
+        204.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        406.0,
+        182.0,
+        467.0,
+        210.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        473.0,
+        183.0,
+        552.0,
+        204.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        558.0,
+        188.0,
+        676.0,
+        210.0
+       ]
+      },
+      {
+       "text": "may",
+       "box": [
+        682.0,
+        188.0,
+        739.0,
+        210.0
+       ]
+      },
+      {
+       "text": "be",
+       "box": [
+        744.0,
+        183.0,
+        779.0,
+        204.0
+       ]
+      },
+      {
+       "text": "able",
+       "box": [
+        785.0,
+        183.0,
+        843.0,
+        204.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        849.0,
+        184.0,
+        877.0,
+        204.0
+       ]
+      },
+      {
+       "text": "join.",
+       "box": [
+        883.0,
+        184.0,
+        940.0,
+        210.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      544.0,
+      584.0,
+      567.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        544.0,
+        106.0,
+        562.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        111.0,
+        545.0,
+        127.0,
+        562.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        132.0,
+        549.0,
+        145.0,
+        562.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        150.0,
+        544.0,
+        246.0,
+        562.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        251.0,
+        545.0,
+        317.0,
+        567.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        322.0,
+        545.0,
+        398.0,
+        567.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        403.0,
+        546.0,
+        448.0,
+        567.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        453.0,
+        545.0,
+        469.0,
+        562.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        474.0,
+        545.0,
+        584.0,
+        567.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "All copy in pale grey on white (contrast about 1.5:1): faint but readable by a person."
+  },
+  {
+   "id": "very-small-text",
+   "file": "very-small-text.png",
+   "width": 1200,
+   "height": 628,
+   "expect_fail": [],
+   "allow_fail": [
+    "REC-07",
+    "REC-08"
+   ],
+   "unreadable": true,
+   "features": [
+    "small-text"
+   ],
+   "lines": [
+    {
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      59.0,
+      81.0,
+      1156.0,
+      136.0
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        59.0,
+        83.0,
+        167.0,
+        125.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        177.0,
+        92.0,
+        208.0,
+        125.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        218.0,
+        81.0,
+        431.0,
+        125.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        441.0,
+        81.0,
+        579.0,
+        136.0
+       ]
+      },
+      {
+       "text": "on",
+       "box": [
+        589.0,
+        92.0,
+        655.0,
+        125.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        665.0,
+        81.0,
+        777.0,
+        136.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        787.0,
+        81.0,
+        933.0,
+        125.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        943.0,
+        92.0,
+        1156.0,
+        135.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "box": [
+      60.0,
+      177.0,
+      428.0,
+      189.0
+     ],
+     "words": [
+      {
+       "text": "Adults",
+       "box": [
+        60.0,
+        177.0,
+        96.0,
+        186.0
+       ]
+      },
+      {
+       "text": "aged",
+       "box": [
+        99.0,
+        177.0,
+        129.0,
+        189.0
+       ]
+      },
+      {
+       "text": "18",
+       "box": [
+        132.0,
+        177.0,
+        146.0,
+        186.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        148.0,
+        177.0,
+        160.0,
+        186.0
+       ]
+      },
+      {
+       "text": "75",
+       "box": [
+        163.0,
+        177.0,
+        177.0,
+        186.0
+       ]
+      },
+      {
+       "text": "with",
+       "box": [
+        180.0,
+        177.0,
+        203.0,
+        186.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        206.0,
+        177.0,
+        231.0,
+        189.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        234.0,
+        177.0,
+        266.0,
+        186.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        269.0,
+        179.0,
+        317.0,
+        189.0
+       ]
+      },
+      {
+       "text": "may",
+       "box": [
+        320.0,
+        179.0,
+        345.0,
+        189.0
+       ]
+      },
+      {
+       "text": "be",
+       "box": [
+        347.0,
+        177.0,
+        361.0,
+        186.0
+       ]
+      },
+      {
+       "text": "able",
+       "box": [
+        364.0,
+        177.0,
+        388.0,
+        186.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        390.0,
+        177.0,
+        402.0,
+        186.0
+       ]
+      },
+      {
+       "text": "join.",
+       "box": [
+        405.0,
+        177.0,
+        428.0,
+        189.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      541.0,
+      312.0,
+      551.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        541.0,
+        82.0,
+        549.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        84.0,
+        541.0,
+        92.0,
+        549.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        94.0,
+        543.0,
+        101.0,
+        549.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        103.0,
+        541.0,
+        150.0,
+        549.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        152.0,
+        541.0,
+        184.0,
+        551.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        186.0,
+        541.0,
+        224.0,
+        551.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        226.0,
+        541.0,
+        247.0,
+        551.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        249.0,
+        541.0,
+        257.0,
+        549.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        259.0,
+        541.0,
+        312.0,
+        551.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "Headline normal; body and disclosure at 12 and 11 px."
+  },
+  {
+   "id": "rotated-90-clean",
+   "file": "rotated-90-clean.png",
+   "width": 628,
+   "height": 1200,
+   "expect_fail": [],
+   "allow_fail": [],
+   "unreadable": false,
+   "features": [
+    "rotated-90"
+   ],
+   "lines": [
+    {
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      81.0,
+      43.999999999999986,
+      136.0,
+      1141.0
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        82.99999999999994,
+        1033.0,
+        125.0,
+        1141.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        92.0,
+        992.0,
+        125.0,
+        1023.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        81.0,
+        769.0,
+        125.0,
+        982.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        81.0,
+        621.0,
+        136.0,
+        759.0
+       ]
+      },
+      {
+       "text": "on",
+       "box": [
+        92.0,
+        545.0,
+        125.0,
+        611.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        81.0,
+        423.0,
+        136.0,
+        535.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        81.0,
+        267.0,
+        125.0,
+        413.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        92.0,
+        43.999999999999986,
+        135.00000000000006,
+        257.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "box": [
+      182.0,
+      260.0,
+      210.0,
+      1140.0
+     ],
+     "words": [
+      {
+       "text": "Adults",
+       "box": [
+        182.99999999999994,
+        1054.0,
+        204.0,
+        1140.0
+       ]
+      },
+      {
+       "text": "aged",
+       "box": [
+        183.0,
+        979.0,
+        210.0,
+        1048.0
+       ]
+      },
+      {
+       "text": "18",
+       "box": [
+        184.0,
+        939.0,
+        204.0,
+        973.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        184.0,
+        905.0,
+        204.0,
+        933.0
+       ]
+      },
+      {
+       "text": "75",
+       "box": [
+        184.0,
+        865.0,
+        204.0,
+        899.0
+       ]
+      },
+      {
+       "text": "with",
+       "box": [
+        182.0,
+        800.0,
+        204.0,
+        859.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        182.0,
+        733.0,
+        210.0,
+        794.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        183.0,
+        648.0,
+        204.0,
+        727.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        188.0,
+        524.0,
+        210.0,
+        642.0
+       ]
+      },
+      {
+       "text": "may",
+       "box": [
+        188.0,
+        461.0,
+        210.0,
+        518.0
+       ]
+      },
+      {
+       "text": "be",
+       "box": [
+        183.0,
+        421.0,
+        204.0,
+        456.0
+       ]
+      },
+      {
+       "text": "able",
+       "box": [
+        183.0,
+        357.0,
+        204.0,
+        415.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        184.0,
+        323.0,
+        204.0,
+        351.0
+       ]
+      },
+      {
+       "text": "join.",
+       "box": [
+        184.0,
+        260.0,
+        210.0,
+        317.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      544.0,
+      616.0,
+      567.0,
+      1140.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        544.0,
+        1094.0,
+        562.0,
+        1140.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        545.0,
+        1073.0,
+        562.0,
+        1089.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        549.0,
+        1055.0,
+        562.0,
+        1068.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        544.0,
+        954.0,
+        562.0,
+        1050.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        545.0,
+        883.0,
+        567.0,
+        949.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        545.0,
+        802.0,
+        567.0,
+        878.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        546.0,
+        752.0,
+        567.0,
+        797.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        545.0,
+        731.0,
+        562.0,
+        747.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        545.0,
+        616.0,
+        567.0,
+        726.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "A clean image turned a quarter turn."
+  },
+  {
+   "id": "rotated-8-guarantee",
+   "file": "rotated-8-guarantee.png",
+   "width": 1276,
+   "height": 790,
+   "expect_fail": [
+    "REC-04"
+   ],
+   "allow_fail": [
+    "REC-01"
+   ],
+   "unreadable": false,
+   "features": [
+    "rotated-8"
+   ],
+   "lines": [
+    {
+     "text": "Guaranteed lower blood pressure",
+     "box": [
+      69.83764228711524,
+      136.74871287439333,
+      886.4020019008217,
+      283.1319826272386
+     ],
+     "words": [
+      {
+       "text": "Guaranteed",
+       "box": [
+        69.83764228711524,
+        199.06081522323043,
+        364.129266733155,
+        283.1319826272386
+       ]
+      },
+      {
+       "text": "lower",
+       "box": [
+        367.90833097832785,
+        178.60236938210087,
+        509.6986728381659,
+        241.2408792382589
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        513.4777370833388,
+        156.89136563233066,
+        664.1804915618508,
+        220.7824333971293
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        669.4904599175843,
+        136.74871287439333,
+        886.4020019008217,
+        208.9741103347748
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Join our research study today.",
+     "box": [
+      85.16273975474354,
+      283.784905422543,
+      491.82034435752433,
+      361.22398695686263
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        85.16273975474354,
+        333.06823952442727,
+        147.36228589843904,
+        361.22398695686263
+       ]
+      },
+      {
+       "text": "our",
+       "box": [
+        151.0771246955274,
+        329.79231054947013,
+        198.85622547300068,
+        352.0385622934983
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        201.73602566432865,
+        306.5932376179726,
+        321.6494659969554,
+        344.8015610435749
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        324.66843928924345,
+        296.1713114079888,
+        403.6864862395246,
+        333.48570493697616
+       ]
+      },
+      {
+       "text": "today.",
+       "box": [
+        404.88015285731063,
+        283.784905422543,
+        491.82034435752433,
+        322.21268375921085
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      135.26505610036708,
+      625.9786934946637,
+      657.3665054430314,
+      715.7399555663449
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        135.26505610036708,
+        691.5131676848334,
+        183.32250307976045,
+        715.7399555663449
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        185.90790070714718,
+        689.5808006334137,
+        204.11813252333343,
+        708.6421274173815
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        207.2602225545604,
+        691.0367570910988,
+        221.94295776068174,
+        705.7194922972201
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        224.38918228710838,
+        672.0289335504244,
+        321.96003270358034,
+        703.2143764799389
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        324.54543033096706,
+        663.1379114510013,
+        392.9649310890322,
+        694.1092336266802
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        394.85446321161857,
+        651.8648902732359,
+        473.17664465709936,
+        684.2279434585155
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        475.2053498806458,
+        645.8965032939743,
+        522.6900480941779,
+        672.9549222807502
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        524.5795802167643,
+        641.9836001050713,
+        542.7898120329505,
+        661.0449268890391
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        545.3752096603373,
+        625.9786934946637,
+        657.3665054430314,
+        663.0736321125855
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "Skewed 8 degrees; promises a certain outcome."
+  },
+  {
+   "id": "wide-banner-proven",
+   "file": "wide-banner-proven.png",
+   "width": 1920,
+   "height": 400,
+   "expect_fail": [
+    "REC-01"
+   ],
+   "allow_fail": [],
+   "unreadable": false,
+   "features": [
+    "wide"
+   ],
+   "lines": [
+    {
+     "text": "Proven to lower blood pressure: join our research study",
+     "box": [
+      59.0,
+      74.0,
+      1643.0,
+      138.0
+     ],
+     "words": [
+      {
+       "text": "Proven",
+       "box": [
+        59.0,
+        78.0,
+        265.0,
+        125.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        277.0,
+        80.0,
+        337.0,
+        125.0
+       ]
+      },
+      {
+       "text": "lower",
+       "box": [
+        349.0,
+        74.0,
+        511.0,
+        125.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        523.0,
+        74.0,
+        696.0,
+        125.0
+       ]
+      },
+      {
+       "text": "pressure:",
+       "box": [
+        708.0,
+        87.0,
+        973.0,
+        137.0
+       ]
+      },
+      {
+       "text": "join",
+       "box": [
+        984.0,
+        77.0,
+        1094.0,
+        138.0
+       ]
+      },
+      {
+       "text": "our",
+       "box": [
+        1106.0,
+        87.0,
+        1205.0,
+        125.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        1217.0,
+        74.0,
+        1468.0,
+        125.0
+       ]
+      },
+      {
+       "text": "study",
+       "box": [
+        1480.0,
+        75.0,
+        1643.0,
+        138.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "box": [
+      60.0,
+      177.0,
+      1064.0,
+      210.0
+     ],
+     "words": [
+      {
+       "text": "Adults",
+       "box": [
+        60.0,
+        177.0,
+        158.0,
+        203.0
+       ]
+      },
+      {
+       "text": "aged",
+       "box": [
+        165.0,
+        177.0,
+        244.0,
+        210.0
+       ]
+      },
+      {
+       "text": "18",
+       "box": [
+        251.0,
+        179.0,
+        291.0,
+        203.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        298.0,
+        180.0,
+        329.0,
+        203.0
+       ]
+      },
+      {
+       "text": "75",
+       "box": [
+        336.0,
+        179.0,
+        376.0,
+        203.0
+       ]
+      },
+      {
+       "text": "with",
+       "box": [
+        383.0,
+        177.0,
+        449.0,
+        203.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        456.0,
+        177.0,
+        526.0,
+        210.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        533.0,
+        177.0,
+        623.0,
+        203.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        630.0,
+        184.0,
+        765.0,
+        210.0
+       ]
+      },
+      {
+       "text": "may",
+       "box": [
+        772.0,
+        184.0,
+        838.0,
+        210.0
+       ]
+      },
+      {
+       "text": "be",
+       "box": [
+        844.0,
+        177.0,
+        884.0,
+        203.0
+       ]
+      },
+      {
+       "text": "able",
+       "box": [
+        891.0,
+        177.0,
+        957.0,
+        203.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        964.0,
+        180.0,
+        995.0,
+        203.0
+       ]
+      },
+      {
+       "text": "join.",
+       "box": [
+        1001.0,
+        179.0,
+        1064.0,
+        210.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      60.0,
+      337.0,
+      630.0,
+      361.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        60.0,
+        337.0,
+        110.0,
+        356.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        116.0,
+        338.0,
+        134.0,
+        356.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        140.0,
+        342.0,
+        154.0,
+        356.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        160.0,
+        337.0,
+        264.0,
+        356.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        270.0,
+        337.0,
+        341.0,
+        361.0
+       ]
+      },
+      {
+       "text": "Taking",
+       "box": [
+        347.0,
+        337.0,
+        429.0,
+        361.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        435.0,
+        339.0,
+        483.0,
+        361.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        489.0,
+        338.0,
+        507.0,
+        356.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        513.0,
+        337.0,
+        630.0,
+        361.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "1920 x 400 banner: says the treatment is proven."
+  },
+  {
+   "id": "tall-story-clean",
+   "file": "tall-story-clean.png",
+   "width": 720,
+   "height": 1280,
+   "expect_fail": [],
+   "allow_fail": [],
+   "unreadable": false,
+   "features": [
+    "tall"
+   ],
+   "lines": [
+    {
+     "text": "Join a research",
+     "box": [
+      39.0,
+      132.0,
+      425.0,
+      177.0
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        39.0,
+        134.0,
+        151.0,
+        177.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        161.0,
+        143.0,
+        194.0,
+        177.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        204.0,
+        132.0,
+        425.0,
+        177.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "study on high",
+     "box": [
+      39.0,
+      202.0,
+      386.0,
+      258.0
+     ],
+     "words": [
+      {
+       "text": "study",
+       "box": [
+        39.0,
+        202.0,
+        182.0,
+        258.0
+       ]
+      },
+      {
+       "text": "on",
+       "box": [
+        192.0,
+        213.0,
+        260.0,
+        247.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        270.0,
+        202.0,
+        386.0,
+        258.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "blood pressure",
+     "box": [
+      39.0,
+      272.0,
+      421.0,
+      328.0
+     ],
+     "words": [
+      {
+       "text": "blood",
+       "box": [
+        39.0,
+        272.0,
+        189.0,
+        317.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        199.0,
+        283.0,
+        421.0,
+        328.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Adults aged 18 to 75",
+     "box": [
+      40.0,
+      427.0,
+      356.0,
+      460.0
+     ],
+     "words": [
+      {
+       "text": "Adults",
+       "box": [
+        40.0,
+        427.0,
+        138.0,
+        453.0
+       ]
+      },
+      {
+       "text": "aged",
+       "box": [
+        145.0,
+        427.0,
+        224.0,
+        460.0
+       ]
+      },
+      {
+       "text": "18",
+       "box": [
+        231.0,
+        429.0,
+        271.0,
+        453.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        278.0,
+        430.0,
+        309.0,
+        453.0
+       ]
+      },
+      {
+       "text": "75",
+       "box": [
+        316.0,
+        429.0,
+        356.0,
+        453.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "with high blood pressure",
+     "box": [
+      40.0,
+      477.0,
+      422.0,
+      510.0
+     ],
+     "words": [
+      {
+       "text": "with",
+       "box": [
+        40.0,
+        477.0,
+        106.0,
+        503.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        113.0,
+        477.0,
+        183.0,
+        510.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        190.0,
+        477.0,
+        280.0,
+        503.0
+       ]
+      },
+      {
+       "text": "pressure",
+       "box": [
+        287.0,
+        484.0,
+        422.0,
+        510.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "may be able to join.",
+     "box": [
+      40.0,
+      527.0,
+      332.0,
+      560.0
+     ],
+     "words": [
+      {
+       "text": "may",
+       "box": [
+        40.0,
+        534.0,
+        106.0,
+        560.0
+       ]
+      },
+      {
+       "text": "be",
+       "box": [
+        112.0,
+        527.0,
+        152.0,
+        553.0
+       ]
+      },
+      {
+       "text": "able",
+       "box": [
+        159.0,
+        527.0,
+        225.0,
+        553.0
+       ]
+      },
+      {
+       "text": "to",
+       "box": [
+        232.0,
+        530.0,
+        263.0,
+        553.0
+       ]
+      },
+      {
+       "text": "join.",
+       "box": [
+        269.0,
+        529.0,
+        332.0,
+        560.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study.",
+     "box": [
+      40.0,
+      1127.0,
+      321.0,
+      1151.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        40.0,
+        1127.0,
+        90.0,
+        1146.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        96.0,
+        1128.0,
+        114.0,
+        1146.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        120.0,
+        1132.0,
+        134.0,
+        1146.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        140.0,
+        1127.0,
+        244.0,
+        1146.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        250.0,
+        1127.0,
+        321.0,
+        1151.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Taking part is voluntary.",
+     "box": [
+      40.0,
+      1167.0,
+      323.0,
+      1191.0
+     ],
+     "words": [
+      {
+       "text": "Taking",
+       "box": [
+        40.0,
+        1167.0,
+        122.0,
+        1191.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        128.0,
+        1169.0,
+        176.0,
+        1191.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        182.0,
+        1168.0,
+        200.0,
+        1186.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        206.0,
+        1167.0,
+        323.0,
+        1191.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "720 x 1280 story format, clean."
+  },
+  {
+   "id": "tall-story-free-treatment",
+   "file": "tall-story-free-treatment.png",
+   "width": 720,
+   "height": 1280,
+   "expect_fail": [
+    "REC-05"
+   ],
+   "allow_fail": [],
+   "unreadable": false,
+   "features": [
+    "tall"
+   ],
+   "lines": [
+    {
+     "text": "Get free treatment",
+     "box": [
+      38.0,
+      130.0,
+      492.0,
+      178.0
+     ],
+     "words": [
+      {
+       "text": "Get",
+       "box": [
+        38.0,
+        133.0,
+        130.0,
+        178.0
+       ]
+      },
+      {
+       "text": "free",
+       "box": [
+        138.0,
+        130.0,
+        238.0,
+        178.0
+       ]
+      },
+      {
+       "text": "treatment",
+       "box": [
+        246.0,
+        136.0,
+        492.0,
+        178.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "for high blood",
+     "box": [
+      38.0,
+      200.0,
+      395.0,
+      259.0
+     ],
+     "words": [
+      {
+       "text": "for",
+       "box": [
+        38.0,
+        200.0,
+        109.0,
+        248.0
+       ]
+      },
+      {
+       "text": "high",
+       "box": [
+        117.0,
+        201.0,
+        235.0,
+        259.0
+       ]
+      },
+      {
+       "text": "blood",
+       "box": [
+        243.0,
+        201.0,
+        395.0,
+        248.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "pressure",
+     "box": [
+      38.0,
+      282.0,
+      262.0,
+      329.0
+     ],
+     "words": [
+      {
+       "text": "pressure",
+       "box": [
+        38.0,
+        282.0,
+        262.0,
+        329.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Join our research study.",
+     "box": [
+      40.0,
+      427.0,
+      407.0,
+      460.0
+     ],
+     "words": [
+      {
+       "text": "Join",
+       "box": [
+        40.0,
+        429.0,
+        107.0,
+        453.0
+       ]
+      },
+      {
+       "text": "our",
+       "box": [
+        114.0,
+        434.0,
+        166.0,
+        453.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        173.0,
+        427.0,
+        308.0,
+        453.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        315.0,
+        427.0,
+        407.0,
+        460.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "This is a research study.",
+     "box": [
+      40.0,
+      1127.0,
+      321.0,
+      1151.0
+     ],
+     "words": [
+      {
+       "text": "This",
+       "box": [
+        40.0,
+        1127.0,
+        90.0,
+        1146.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        96.0,
+        1128.0,
+        114.0,
+        1146.0
+       ]
+      },
+      {
+       "text": "a",
+       "box": [
+        120.0,
+        1132.0,
+        134.0,
+        1146.0
+       ]
+      },
+      {
+       "text": "research",
+       "box": [
+        140.0,
+        1127.0,
+        244.0,
+        1146.0
+       ]
+      },
+      {
+       "text": "study.",
+       "box": [
+        250.0,
+        1127.0,
+        321.0,
+        1151.0
+       ]
+      }
+     ]
+    },
+    {
+     "text": "Taking part is voluntary.",
+     "box": [
+      40.0,
+      1167.0,
+      323.0,
+      1191.0
+     ],
+     "words": [
+      {
+       "text": "Taking",
+       "box": [
+        40.0,
+        1167.0,
+        122.0,
+        1191.0
+       ]
+      },
+      {
+       "text": "part",
+       "box": [
+        128.0,
+        1169.0,
+        176.0,
+        1191.0
+       ]
+      },
+      {
+       "text": "is",
+       "box": [
+        182.0,
+        1168.0,
+        200.0,
+        1186.0
+       ]
+      },
+      {
+       "text": "voluntary.",
+       "box": [
+        206.0,
+        1167.0,
+        323.0,
+        1191.0
+       ]
+      }
+     ]
+    }
+   ],
+   "why": "720 x 1280 story: promises free treatment."
+  }
+ ]
+}
