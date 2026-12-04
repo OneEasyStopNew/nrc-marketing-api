@@ -3470,6 +3470,3128 @@
         }
       }
     },
+    "/v1/marketing/channel-accounts": {
+      "get": {
+        "tags": [
+          "channel-accounts"
+        ],
+        "summary": "Connected Facebook Pages and Instagram accounts",
+        "description": "Includes disconnected accounts (state DISCONNECTED) so history stays readable.",
+        "operationId": "list_channel_accounts",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelAccountPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/meta/connect": {
+      "post": {
+        "tags": [
+          "channel-accounts"
+        ],
+        "summary": "Start a Meta login to connect accounts",
+        "description": "Send the browser to authorization_url. Meta returns it to this API, which redirects to return_path with ?meta_connection=<id>&meta_connect=select_accounts (or failed). Then read the connection and bind the accounts the user picks.",
+        "operationId": "start_meta_connect",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetaConnectStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetaConnectStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Meta is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/meta/connections/{connection_id}": {
+      "get": {
+        "tags": [
+          "channel-accounts"
+        ],
+        "summary": "Accounts a finished Meta login can bind",
+        "description": "Only the user who started the login can read it.",
+        "operationId": "get_meta_connection",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetaConnectionRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/meta/connections/{connection_id}/accounts": {
+      "post": {
+        "tags": [
+          "channel-accounts"
+        ],
+        "summary": "Bind the accounts the user picked",
+        "description": "Nothing is bound without this explicit choice. Each account must be one the login listed. A login binds once; start another to add more.",
+        "operationId": "bind_meta_accounts",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetaBindRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelAccountList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Login closed, or account not offered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Meta did not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Meta is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/channel-accounts/{account_id}/reconnect": {
+      "post": {
+        "tags": [
+          "channel-accounts"
+        ],
+        "summary": "Start a Meta login that refreshes one account",
+        "description": "Same browser flow as connect; the callback refreshes this account directly and redirects with meta_connect=reconnected (or failed).",
+        "operationId": "reconnect_channel_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetaConnectStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetaConnectStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "501": {
+            "description": "Meta is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/channel-accounts/{account_id}/check": {
+      "post": {
+        "tags": [
+          "channel-accounts"
+        ],
+        "summary": "Ask Meta for the account's current access and permissions",
+        "operationId": "check_channel_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "description": "Meta did not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Meta is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/channel-accounts/{account_id}/disconnect": {
+      "post": {
+        "tags": [
+          "channel-accounts"
+        ],
+        "summary": "Stop publishing to an account and forget its token",
+        "description": "The account stays listed as DISCONNECTED. Posts already live are not removed.",
+        "operationId": "disconnect_channel_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/channel-capabilities": {
+      "get": {
+        "tags": [
+          "channel-capabilities"
+        ],
+        "summary": "What each network's API allows and what this app has built",
+        "description": "One versioned record per network, with evidence links. A network appearing here does not mean an account can publish: check the account's capabilities.",
+        "operationId": "list_channel_capabilities",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityRegistryRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/channel-accounts/{account_id}/capabilities": {
+      "get": {
+        "tags": [
+          "channel-capabilities"
+        ],
+        "summary": "What one connected account can publish now, and why not",
+        "operationId": "get_account_capabilities",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountCapabilityRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/publish-checks": {
+      "post": {
+        "tags": [
+          "channel-capabilities"
+        ],
+        "summary": "May I publish this content type to this account now?",
+        "description": "The same check NRC-14 repeats right before sending. A block names its reason; an allowed answer carries the authorization that scheduling records.",
+        "operationId": "check_publish",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishCheckRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishCheckRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/social-sets": {
+      "get": {
+        "tags": [
+          "social-sets"
+        ],
+        "summary": "Social sets the caller can see",
+        "description": "Admins see every set; other members see the sets their access groups grant.",
+        "operationId": "list_social_sets",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSetPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "social-sets"
+        ],
+        "summary": "Create a social set (a brand or region group of accounts)",
+        "operationId": "create_social_set",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialSetCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSetRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "NAME_TAKEN or SOCIAL_LIMIT_REACHED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/social-sets/{set_id}": {
+      "get": {
+        "tags": [
+          "social-sets"
+        ],
+        "summary": "Get Social Set",
+        "operationId": "get_social_set",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSetRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "social-sets"
+        ],
+        "summary": "Update Social Set",
+        "operationId": "update_social_set",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialSetUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSetRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "NAME_TAKEN (case-insensitive).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/social-sets/{set_id}/accounts": {
+      "get": {
+        "tags": [
+          "social-sets"
+        ],
+        "summary": "Accounts in a social set",
+        "operationId": "list_social_set_accounts",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelAccountPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/social-sets/{set_id}/accounts/{account_id}": {
+      "put": {
+        "tags": [
+          "social-sets"
+        ],
+        "summary": "Put an account in this set (moving it out of its current set)",
+        "description": "The account keeps its id, token, state and history; only its set changes.",
+        "operationId": "add_social_set_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          },
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetAccountBinding"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "SOCIAL_LIMIT_REACHED (max_accounts_per_set).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "social-sets"
+        ],
+        "summary": "Take an account out of this set",
+        "description": "The account stays connected; nobody can publish to it until it is in a set.",
+        "operationId": "remove_social_set_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          },
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/access-groups": {
+      "get": {
+        "tags": [
+          "access-groups"
+        ],
+        "summary": "List Access Groups",
+        "operationId": "list_access_groups",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessGroupPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "access-groups"
+        ],
+        "summary": "Create an access group",
+        "operationId": "create_access_group",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessGroupCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessGroupRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "NAME_TAKEN (case-insensitive).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/access-groups/{group_id}": {
+      "get": {
+        "tags": [
+          "access-groups"
+        ],
+        "summary": "Get Access Group",
+        "operationId": "get_access_group",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Group Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessGroupDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "access-groups"
+        ],
+        "summary": "Update Access Group",
+        "operationId": "update_access_group",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Group Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessGroupUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessGroupRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "NAME_TAKEN (case-insensitive).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/access-groups/{group_id}/members/{user_sub}": {
+      "put": {
+        "tags": [
+          "access-groups"
+        ],
+        "summary": "Add an active tenant member to the group",
+        "description": "Membership in a group never adds a role, a study or another tenant.",
+        "operationId": "add_access_group_member",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Group Id"
+            }
+          },
+          {
+            "name": "user_sub",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.@:-]{1,128}$",
+              "title": "User Sub"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupMemberRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Group is full.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "access-groups"
+        ],
+        "summary": "Remove Access Group Member",
+        "operationId": "remove_access_group_member",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Group Id"
+            }
+          },
+          {
+            "name": "user_sub",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.@:-]{1,128}$",
+              "title": "User Sub"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/access-groups/{group_id}/grants/{set_id}": {
+      "put": {
+        "tags": [
+          "access-groups"
+        ],
+        "summary": "Give the group view or publish on a social set",
+        "description": "Replaces any earlier permission. Posts already scheduled are re-checked right before sending.",
+        "operationId": "set_access_group_grant",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Group Id"
+            }
+          },
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupGrantRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Too many grants.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "access-groups"
+        ],
+        "summary": "Remove Access Group Grant",
+        "operationId": "remove_access_group_grant",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Group Id"
+            }
+          },
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/social-limits": {
+      "get": {
+        "tags": [
+          "social-sets"
+        ],
+        "summary": "Configured limits, usage and any overage",
+        "description": "A lowered limit never deletes accounts, sets, posts or history: usage above it is listed in overages and only new additions are refused.",
+        "operationId": "get_social_limits",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialLimitsRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/social-access-events": {
+      "get": {
+        "tags": [
+          "social-sets"
+        ],
+        "summary": "History of sets, groups, grants, account connections and dispatch checks",
+        "description": "Newest first. Filter by account, set or group.",
+        "operationId": "list_social_access_events",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "social_set_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Social Set Id"
+            }
+          },
+          {
+            "name": "group_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessEventPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/creatives/{creative_id}/approval-manifest": {
+      "get": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "What a reviewer approves, and what blocks it",
+        "description": "The canonical manifest of one creative version (default: the current one): content, placement, image, study snapshot, active policy, latest validation runs and media authorizations, with its SHA-256. An approval covers one channel account: ask for the manifest with the account the post goes to, show it, and send channel_account_id, manifest_sha256 and latest_sequence back in POST /approvals. approvable is false while any blocker remains (PLACEMENT_MISSING without an account); every adjudications_required item must be answered with a reason to approve.",
+        "operationId": "get_approval_manifest",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to the current one.",
+              "title": "Version"
+            },
+            "description": "Defaults to the current one."
+          },
+          {
+            "name": "channel_account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The channel account the post goes to.",
+              "title": "Channel Account Id"
+            },
+            "description": "The channel account the post goes to."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalManifestRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/approvals": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Approve, reject or request changes on the exact version shown",
+        "description": "Reviewers only. The server rebuilds the manifest under a lock on the creative and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, details.current_sequence) or, for APPROVE, that names no channel account, has blockers or does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). The manifest hash covers the channel account, so a manifest loaded for one account cannot approve another (409 APPROVAL_MANIFEST_MISMATCH). Authors of the content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on the same manifest again, or the same Idempotency-Key, returns the recorded decision with Idempotent-Replayed: true.",
+        "operationId": "create_approval",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a reviewer, or approving own content.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Creative or version not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "APPROVAL_MANIFEST_MISMATCH, DECISION_CONFLICT, APPROVAL_NOT_ALLOWED or IDEMPOTENCY_KEY_REUSED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/creatives/{creative_id}/approvals": {
+      "get": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Decision history and the effective approval state",
+        "description": "Newest first. Each decision keeps its manifest, approver, reason and adjudications; an approval also says whether it is still fresh, why not (stale_reasons) and the recorded evidence (invalidations). effective is the state the creative is in now and the next permissible action.",
+        "operationId": "list_approvals",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
     "/v1/marketing/policy-sources/uploads": {
       "post": {
         "tags": [
@@ -6462,6 +9584,602 @@
   },
   "components": {
     "schemas": {
+      "AccessEventAction": {
+        "type": "string",
+        "enum": [
+          "SET_CREATED",
+          "SET_UPDATED",
+          "ACCOUNT_ADDED",
+          "ACCOUNT_MOVED",
+          "ACCOUNT_REMOVED",
+          "GROUP_CREATED",
+          "GROUP_UPDATED",
+          "MEMBER_ADDED",
+          "MEMBER_REMOVED",
+          "GRANT_SET",
+          "GRANT_REMOVED",
+          "ACCOUNT_CONNECTED",
+          "ACCOUNT_RECONNECTED",
+          "ACCOUNT_STATE_CHANGED",
+          "ACCOUNT_DISCONNECTED",
+          "DISPATCH_ALLOWED",
+          "DISPATCH_BLOCKED"
+        ],
+        "title": "AccessEventAction",
+        "description": "What an entry in social_access_events records. Values are part of the API."
+      },
+      "AccessEventPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccessEventRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "AccessEventPage"
+      },
+      "AccessEventRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred At"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor",
+            "description": "Cognito sub; null for system changes."
+          },
+          "action": {
+            "$ref": "#/components/schemas/AccessEventAction"
+          },
+          "account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account Id"
+          },
+          "social_set_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Social Set Id"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "subject_sub": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject Sub"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Details"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "occurred_at",
+          "actor",
+          "action",
+          "account_id",
+          "social_set_id",
+          "group_id",
+          "subject_sub",
+          "details"
+        ],
+        "title": "AccessEventRead"
+      },
+      "AccessGroupCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "AccessGroupCreate"
+      },
+      "AccessGroupDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "member_count": {
+            "type": "integer",
+            "title": "Member Count"
+          },
+          "grant_count": {
+            "type": "integer",
+            "title": "Grant Count"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/GroupMemberRead"
+            },
+            "type": "array",
+            "title": "Members",
+            "description": "At most 500 members."
+          },
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/GroupGrantRead"
+            },
+            "type": "array",
+            "title": "Grants",
+            "description": "At most 200 grants."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "member_count",
+          "grant_count",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "members",
+          "grants"
+        ],
+        "title": "AccessGroupDetail"
+      },
+      "AccessGroupPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccessGroupRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "AccessGroupPage"
+      },
+      "AccessGroupRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "member_count": {
+            "type": "integer",
+            "title": "Member Count"
+          },
+          "grant_count": {
+            "type": "integer",
+            "title": "Grant Count"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "member_count",
+          "grant_count",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AccessGroupRead"
+      },
+      "AccessGroupUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AccessGroupUpdate"
+      },
+      "AccountCapabilityRead": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id"
+          },
+          "network": {
+            "$ref": "#/components/schemas/Network"
+          },
+          "account_state": {
+            "$ref": "#/components/schemas/AccountState"
+          },
+          "availability": {
+            "$ref": "#/components/schemas/Availability"
+          },
+          "can_publish": {
+            "type": "boolean",
+            "title": "Can Publish",
+            "description": "Availability allows publishing and at least one content type is enabled."
+          },
+          "granted_scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Granted Scopes"
+          },
+          "missing_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Permissions"
+          },
+          "capability_version": {
+            "type": "string",
+            "title": "Capability Version",
+            "description": "Current version of the network record."
+          },
+          "connected_under_version": {
+            "type": "string",
+            "title": "Connected Under Version",
+            "description": "Version the account was connected or refreshed under."
+          },
+          "capability_stale": {
+            "type": "boolean",
+            "title": "Capability Stale",
+            "description": "The record changed since the account was connected; run a check or reconnect before relying on older approvals."
+          },
+          "social_set_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Social Set Id",
+            "description": "The set this account belongs to, if any."
+          },
+          "publishable_content_types": {
+            "items": {
+              "$ref": "#/components/schemas/ContentType"
+            },
+            "type": "array",
+            "title": "Publishable Content Types",
+            "description": "Content types this app can publish here now (empty unless can_publish)."
+          },
+          "record": {
+            "$ref": "#/components/schemas/CapabilityRecord"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "network",
+          "account_state",
+          "availability",
+          "can_publish",
+          "granted_scopes",
+          "missing_permissions",
+          "capability_version",
+          "connected_under_version",
+          "capability_stale",
+          "social_set_id",
+          "publishable_content_types",
+          "record"
+        ],
+        "title": "AccountCapabilityRead",
+        "description": "One connected account's capabilities now: the network record plus the account's state."
+      },
+      "AccountChannel": {
+        "type": "string",
+        "enum": [
+          "facebook",
+          "instagram"
+        ],
+        "title": "AccountChannel"
+      },
+      "AccountSelection": {
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/AccountChannel"
+          },
+          "provider_account_id": {
+            "type": "string",
+            "pattern": "^[0-9]{1,64}$",
+            "title": "Provider Account Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "channel",
+          "provider_account_id"
+        ],
+        "title": "AccountSelection"
+      },
+      "AccountState": {
+        "type": "string",
+        "enum": [
+          "CONNECTED",
+          "TEST_ONLY",
+          "PENDING_APP_REVIEW",
+          "PERMISSION_MISSING",
+          "EXPIRED",
+          "REVOKED",
+          "DISCONNECTED"
+        ],
+        "title": "AccountState"
+      },
+      "Adjudication": {
+        "properties": {
+          "validation_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Validation Run Id"
+          },
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          },
+          "rule_id": {
+            "type": "string",
+            "title": "Rule Id"
+          },
+          "rule_version": {
+            "type": "integer",
+            "title": "Rule Version"
+          },
+          "result": {
+            "$ref": "#/components/schemas/RuleResultValue"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          }
+        },
+        "type": "object",
+        "required": [
+          "validation_run_id",
+          "input_kind",
+          "rule_id",
+          "rule_version",
+          "result",
+          "reason",
+          "evidence"
+        ],
+        "title": "Adjudication"
+      },
+      "AdjudicationCreate": {
+        "properties": {
+          "validation_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Validation Run Id"
+          },
+          "rule_id": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9-]{1,39}$",
+            "title": "Rule Id"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reason",
+            "description": "Why the reviewer accepts it; at least 20 characters."
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence",
+            "description": "Reference to what the reviewer checked (document, page)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "validation_run_id",
+          "rule_id",
+          "reason"
+        ],
+        "title": "AdjudicationCreate"
+      },
       "Applicability": {
         "type": "string",
         "enum": [
@@ -6470,6 +10188,486 @@
           "unresolved"
         ],
         "title": "Applicability"
+      },
+      "ApprovalBlocker": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/BlockerCode"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "input_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValidationInputKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "validation_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Run Id"
+          },
+          "rule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ApprovalBlocker"
+      },
+      "ApprovalCreate": {
+        "properties": {
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Creative Version"
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Manifest Sha256"
+          },
+          "channel_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Account Id",
+            "description": "The channel account the reviewer approves the post for: the same one the manifest was loaded with. Required for APPROVE."
+          },
+          "decision": {
+            "$ref": "#/components/schemas/ApprovalDecision"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Required for REJECT and REQUEST_CHANGES (at least 10 characters)."
+          },
+          "adjudications": {
+            "items": {
+              "$ref": "#/components/schemas/AdjudicationCreate"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Adjudications",
+            "description": "APPROVE only: one per adjudications_required item."
+          },
+          "expected_sequence": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Sequence",
+            "description": "latest_sequence from the manifest the reviewer looked at."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "creative_id",
+          "creative_version",
+          "manifest_sha256",
+          "decision",
+          "expected_sequence"
+        ],
+        "title": "ApprovalCreate"
+      },
+      "ApprovalDecision": {
+        "type": "string",
+        "enum": [
+          "APPROVE",
+          "REJECT",
+          "REQUEST_CHANGES"
+        ],
+        "title": "ApprovalDecision"
+      },
+      "ApprovalHistory": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalRead"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Newest first."
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass as cursor for the next (older) page."
+          },
+          "effective": {
+            "$ref": "#/components/schemas/EffectiveApproval"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "effective"
+        ],
+        "title": "ApprovalHistory"
+      },
+      "ApprovalInvalidationRead": {
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/StaleReason"
+          },
+          "source": {
+            "$ref": "#/components/schemas/InvalidationSource"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Details"
+          },
+          "detected_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Detected At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason",
+          "source",
+          "details",
+          "detected_at"
+        ],
+        "title": "ApprovalInvalidationRead"
+      },
+      "ApprovalManifest": {
+        "properties": {
+          "manifest_schema": {
+            "type": "string",
+            "const": "approval-manifest-v1",
+            "title": "Manifest Schema",
+            "default": "approval-manifest-v1"
+          },
+          "creative": {
+            "$ref": "#/components/schemas/ManifestCreative"
+          },
+          "content": {
+            "$ref": "#/components/schemas/ManifestContent"
+          },
+          "placement": {
+            "$ref": "#/components/schemas/ManifestPlacement"
+          },
+          "asset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManifestAsset"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version's image; null when none yet."
+          },
+          "study": {
+            "$ref": "#/components/schemas/ManifestStudy"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManifestPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The active policy; null when none."
+          },
+          "validation_runs": {
+            "items": {
+              "$ref": "#/components/schemas/ManifestValidationRun"
+            },
+            "type": "array",
+            "title": "Validation Runs",
+            "description": "Latest stored run per required input kind (brief, caption text, image)."
+          },
+          "media_authorizations": {
+            "items": {
+              "$ref": "#/components/schemas/ManifestMediaAuthorization"
+            },
+            "type": "array",
+            "title": "Media Authorizations",
+            "description": "Usage authorizations of uploaded media in the version. Empty in v1: an uploaded image cannot be attached to a creative version yet."
+          }
+        },
+        "type": "object",
+        "required": [
+          "creative",
+          "content",
+          "placement",
+          "asset",
+          "study",
+          "policy",
+          "validation_runs",
+          "media_authorizations"
+        ],
+        "title": "ApprovalManifest",
+        "description": "What a reviewer approves. Its SHA-256 over canonical JSON is the approval's binding."
+      },
+      "ApprovalManifestRead": {
+        "properties": {
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/ApprovalManifest"
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "title": "Manifest Sha256",
+            "description": "Send this back in POST /approvals."
+          },
+          "approvable": {
+            "type": "boolean",
+            "title": "Approvable",
+            "description": "No blockers. Every adjudications_required item must still be answered."
+          },
+          "blockers": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalBlocker"
+            },
+            "type": "array",
+            "title": "Blockers"
+          },
+          "adjudications_required": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredAdjudication"
+            },
+            "type": "array",
+            "title": "Adjudications Required"
+          },
+          "latest_sequence": {
+            "type": "integer",
+            "title": "Latest Sequence",
+            "description": "Sequence of the latest decision on the creative (0: none). Send it as expected_sequence."
+          }
+        },
+        "type": "object",
+        "required": [
+          "creative_id",
+          "creative_version",
+          "manifest",
+          "manifest_sha256",
+          "approvable",
+          "blockers",
+          "adjudications_required",
+          "latest_sequence"
+        ],
+        "title": "ApprovalManifestRead"
+      },
+      "ApprovalRead": {
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Approval Id"
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "sequence": {
+            "type": "integer",
+            "title": "Sequence"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/ApprovalDecision"
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "title": "Manifest Sha256"
+          },
+          "manifest": {
+            "$ref": "#/components/schemas/ApprovalManifest"
+          },
+          "approver_sub": {
+            "type": "string",
+            "title": "Approver Sub"
+          },
+          "approver_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approver Name",
+            "description": "Display name in this tenant, when set."
+          },
+          "approver_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Approver Roles"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "adjudications": {
+            "items": {
+              "$ref": "#/components/schemas/Adjudication"
+            },
+            "type": "array",
+            "title": "Adjudications"
+          },
+          "permission_policy": {
+            "$ref": "#/components/schemas/PermissionPolicy"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "APPROVE only."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "fresh": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fresh",
+            "description": "APPROVE only: true while it still covers the creative as it is now."
+          },
+          "stale_reasons": {
+            "items": {
+              "$ref": "#/components/schemas/StaleReason"
+            },
+            "type": "array",
+            "title": "Stale Reasons",
+            "description": "Recorded invalidations plus what is stale right now."
+          },
+          "invalidations": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalInvalidationRead"
+            },
+            "type": "array",
+            "title": "Invalidations",
+            "description": "Recorded evidence of why it went stale, oldest first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "approval_id",
+          "creative_id",
+          "creative_version",
+          "sequence",
+          "decision",
+          "manifest_sha256",
+          "manifest",
+          "approver_sub",
+          "approver_name",
+          "approver_roles",
+          "reason",
+          "adjudications",
+          "permission_policy",
+          "expires_at",
+          "created_at",
+          "fresh",
+          "stale_reasons",
+          "invalidations"
+        ],
+        "title": "ApprovalRead"
+      },
+      "ApprovalState": {
+        "type": "string",
+        "enum": [
+          "NOT_REVIEWED",
+          "APPROVED",
+          "STALE",
+          "REJECTED",
+          "CHANGES_REQUESTED"
+        ],
+        "title": "ApprovalState"
       },
       "ApprovedWording": {
         "properties": {
@@ -6796,6 +10994,43 @@
         "title": "AuthorizationStatus",
         "description": "Whether media authorization is on record. None of these means it was verified."
       },
+      "Availability": {
+        "type": "string",
+        "enum": [
+          "available",
+          "test_only",
+          "app_review_pending",
+          "scope_missing",
+          "expired",
+          "revoked",
+          "disconnected",
+          "not_built"
+        ],
+        "title": "Availability",
+        "description": "One account's publishing availability, most specific reason first.\n\nA channel icon on screen never implies AVAILABLE: only this value (with can_publish) does."
+      },
+      "BlockerCode": {
+        "type": "string",
+        "enum": [
+          "NOT_CURRENT_VERSION",
+          "STUDY_CLOSED",
+          "STUDY_CHANGED",
+          "NO_ACTIVE_POLICY",
+          "VALIDATION_MISSING",
+          "VALIDATION_STALE",
+          "VALIDATION_FAILED",
+          "RULE_UNABLE_TO_ASSESS",
+          "VALIDATION_UNRESOLVED",
+          "VALIDATION_INCOMPLETE",
+          "IMAGE_MISSING",
+          "IMAGE_NOT_VALIDATED",
+          "MEDIA_AUTHORIZATION_MISSING",
+          "MEDIA_AUTHORIZATION_EXPIRED",
+          "MEDIA_CHANNEL_NOT_PERMITTED",
+          "PLACEMENT_MISSING"
+        ],
+        "title": "BlockerCode"
+      },
       "BriefField": {
         "type": "string",
         "enum": [
@@ -7029,12 +11264,453 @@
         ],
         "title": "Capability"
       },
+      "CapabilityRecord": {
+        "properties": {
+          "network": {
+            "$ref": "#/components/schemas/Network"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Changes whenever a value here changes. Scheduling records it; dispatch refuses a post scheduled under another version."
+          },
+          "api_version": {
+            "type": "string",
+            "title": "Api Version",
+            "description": "Provider API version this record was checked against."
+          },
+          "verified_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Verified On",
+            "description": "When the evidence links were last checked."
+          },
+          "account_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Account Types"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Scopes",
+            "description": "Permissions publishing needs, exact names."
+          },
+          "pkce": {
+            "$ref": "#/components/schemas/PkceSupport"
+          },
+          "access_expiry": {
+            "type": "string",
+            "title": "Access Expiry",
+            "description": "How long provider access lasts and how it renews."
+          },
+          "text_max_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text Max Chars",
+            "description": "Caption or post text limit."
+          },
+          "daily_post_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Post Cap",
+            "description": "Provider cap per account per 24 hours."
+          },
+          "formats": {
+            "items": {
+              "$ref": "#/components/schemas/FormatRule"
+            },
+            "type": "array",
+            "title": "Formats"
+          },
+          "operations": {
+            "$ref": "#/components/schemas/Operations"
+          },
+          "restrictions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Restrictions",
+            "description": "App review, audits, allowlists, caveats."
+          },
+          "connector_ticket": {
+            "type": "string",
+            "title": "Connector Ticket",
+            "description": "Jira ticket that builds publishing here."
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Evidence",
+            "description": "Official documentation URLs."
+          }
+        },
+        "type": "object",
+        "required": [
+          "network",
+          "display_name",
+          "version",
+          "api_version",
+          "verified_on",
+          "account_types",
+          "scopes",
+          "pkce",
+          "access_expiry",
+          "text_max_chars",
+          "daily_post_cap",
+          "formats",
+          "operations",
+          "restrictions",
+          "connector_ticket",
+          "evidence"
+        ],
+        "title": "CapabilityRecord",
+        "description": "What a network's API allows and what this app has built, with the evidence for it.\n\nValues the provider's docs do not state are null, never guessed."
+      },
+      "CapabilityRegistryRead": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CapabilityRecord"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "CapabilityRegistryRead"
+      },
       "Channel": {
         "type": "string",
         "enum": [
           "facebook"
         ],
         "title": "Channel"
+      },
+      "ChannelAccountList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ChannelAccountRead"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ChannelAccountList"
+      },
+      "ChannelAccountPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ChannelAccountRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass as cursor for the next page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ChannelAccountPage"
+      },
+      "ChannelAccountRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/AccountChannel"
+          },
+          "provider_account_id": {
+            "type": "string",
+            "title": "Provider Account Id",
+            "description": "Page id (Facebook) or Instagram user id."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handle",
+            "description": "Instagram username; null for Facebook Pages."
+          },
+          "state": {
+            "$ref": "#/components/schemas/AccountState"
+          },
+          "state_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Reason",
+            "description": "What to do next, for states other than ready."
+          },
+          "can_publish": {
+            "type": "boolean",
+            "title": "Can Publish",
+            "description": "True only in CONNECTED, or TEST_ONLY for test accounts."
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permissions",
+            "description": "Meta permissions granted for this account."
+          },
+          "missing_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Permissions"
+          },
+          "connected_by": {
+            "type": "string",
+            "title": "Connected By"
+          },
+          "connected_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Connected At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "When the token stops working, if Meta says."
+          },
+          "last_checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Checked At"
+          },
+          "disconnected_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disconnected At"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/ChannelCapabilities"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "channel",
+          "provider_account_id",
+          "name",
+          "handle",
+          "state",
+          "state_reason",
+          "can_publish",
+          "permissions",
+          "missing_permissions",
+          "connected_by",
+          "connected_at",
+          "expires_at",
+          "last_checked_at",
+          "disconnected_at",
+          "capabilities"
+        ],
+        "title": "ChannelAccountRead"
+      },
+      "ChannelCapabilities": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Capability matrix version; publication manifests keep it."
+          },
+          "text_only": {
+            "type": "boolean",
+            "title": "Text Only",
+            "description": "A post with no media is allowed (Facebook Pages only)."
+          },
+          "requires_media": {
+            "type": "boolean",
+            "title": "Requires Media"
+          },
+          "image": {
+            "type": "boolean",
+            "title": "Image"
+          },
+          "video": {
+            "type": "boolean",
+            "title": "Video",
+            "description": "Video publishing is not supported yet on any channel."
+          },
+          "formats": {
+            "items": {
+              "$ref": "#/components/schemas/PostFormat"
+            },
+            "type": "array",
+            "title": "Formats",
+            "description": "Post formats this app can publish here now."
+          },
+          "image_mime_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Image Mime Types"
+          },
+          "max_image_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Image Bytes"
+          },
+          "min_aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Aspect Ratio",
+            "description": "Narrowest width:height, e.g. 4:5."
+          },
+          "max_aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Aspect Ratio",
+            "description": "Widest width:height, e.g. 1.91:1."
+          },
+          "caption_max_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption Max Chars"
+          },
+          "schedule": {
+            "type": "boolean",
+            "title": "Schedule",
+            "description": "The provider can hold a post until a set time."
+          },
+          "delete": {
+            "type": "boolean",
+            "title": "Delete",
+            "description": "This app can remove a published post here."
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "text_only",
+          "requires_media",
+          "image",
+          "video",
+          "formats",
+          "image_mime_types",
+          "max_image_bytes",
+          "min_aspect_ratio",
+          "max_aspect_ratio",
+          "caption_max_chars",
+          "schedule",
+          "delete"
+        ],
+        "title": "ChannelCapabilities",
+        "description": "What this account can publish now. Checked again at dispatch; not a promise."
       },
       "CheckCode": {
         "type": "string",
@@ -7077,6 +11753,87 @@
           "retire"
         ],
         "title": "Command"
+      },
+      "ConnectCandidate": {
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/AccountChannel"
+          },
+          "provider_account_id": {
+            "type": "string",
+            "title": "Provider Account Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handle"
+          },
+          "page_id": {
+            "type": "string",
+            "title": "Page Id"
+          },
+          "can_publish": {
+            "type": "boolean",
+            "title": "Can Publish",
+            "description": "False when a Page task or permission is missing."
+          },
+          "missing_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Permissions"
+          },
+          "already_connected": {
+            "type": "boolean",
+            "title": "Already Connected"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel",
+          "provider_account_id",
+          "name",
+          "handle",
+          "page_id",
+          "can_publish",
+          "missing_permissions",
+          "already_connected"
+        ],
+        "title": "ConnectCandidate"
+      },
+      "ConnectStatus": {
+        "type": "string",
+        "enum": [
+          "WAITING_FOR_META",
+          "AWAITING_SELECTION",
+          "COMPLETED",
+          "FAILED"
+        ],
+        "title": "ConnectStatus"
+      },
+      "ContentType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "image",
+          "multi_image",
+          "video",
+          "short_video",
+          "story",
+          "link"
+        ],
+        "title": "ContentType"
       },
       "ContextEvidenceRead": {
         "properties": {
@@ -8074,6 +12831,74 @@
         ],
         "title": "CreativeVersionRead"
       },
+      "DispatchAuthorization": {
+        "properties": {
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Tenant Id"
+          },
+          "actor_sub": {
+            "type": "string",
+            "title": "Actor Sub"
+          },
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id"
+          },
+          "social_set_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Social Set Id"
+          },
+          "study_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Study Id"
+          },
+          "content_type": {
+            "$ref": "#/components/schemas/ContentType"
+          },
+          "capability_version": {
+            "type": "string",
+            "title": "Capability Version"
+          },
+          "authorized_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Authorized At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tenant_id",
+          "actor_sub",
+          "account_id",
+          "social_set_id",
+          "study_id",
+          "content_type",
+          "capability_version",
+          "authorized_at"
+        ],
+        "title": "DispatchAuthorization",
+        "description": "What a scheduled post was authorized against. NRC-14 stores it with the publication and\nhands it back to app.services.dispatch_gate.check_dispatch before sending."
+      },
+      "DispatchBlock": {
+        "type": "string",
+        "enum": [
+          "ACCOUNT_NOT_FOUND",
+          "ROLE_NOT_ALLOWED",
+          "STUDY_NOT_ALLOWED",
+          "ACCOUNT_NOT_IN_SET",
+          "GROUP_PERMISSION_MISSING",
+          "ACCOUNT_NOT_PUBLISHABLE",
+          "CAPABILITY_CHANGED",
+          "CONTENT_TYPE_NOT_AVAILABLE"
+        ],
+        "title": "DispatchBlock",
+        "description": "Why a publish check or dispatch was refused. The frontend and NRC-14 branch on these."
+      },
       "EdgeCreate": {
         "properties": {
           "edge_type": {
@@ -8125,6 +12950,77 @@
           "to_node_id"
         ],
         "title": "EdgeCreate"
+      },
+      "EffectiveApproval": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/ApprovalState"
+          },
+          "approval_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Id",
+            "description": "The latest decision; null when none."
+          },
+          "decision_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Version",
+            "description": "Creative version of the latest decision."
+          },
+          "current_version": {
+            "type": "integer",
+            "title": "Current Version"
+          },
+          "fresh": {
+            "type": "boolean",
+            "title": "Fresh",
+            "description": "True only for a fresh approval of the current version."
+          },
+          "stale_reasons": {
+            "items": {
+              "$ref": "#/components/schemas/StaleReason"
+            },
+            "type": "array",
+            "title": "Stale Reasons"
+          },
+          "next_action": {
+            "$ref": "#/components/schemas/NextAction"
+          },
+          "blockers": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalBlocker"
+            },
+            "type": "array",
+            "title": "Blockers",
+            "description": "What blocks the current version."
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "approval_id",
+          "decision_version",
+          "current_version",
+          "fresh",
+          "stale_reasons",
+          "next_action",
+          "blockers"
+        ],
+        "title": "EffectiveApproval"
       },
       "EligibilityReason": {
         "type": "string",
@@ -8375,6 +13271,128 @@
         ],
         "title": "Finding"
       },
+      "FormatRule": {
+        "properties": {
+          "content_type": {
+            "$ref": "#/components/schemas/ContentType"
+          },
+          "support": {
+            "$ref": "#/components/schemas/Support"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "This app publishes this content type to this network now. Set by the connector ticket when it ships; false means the post is refused."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "max_items": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Items",
+            "description": "Media items per post."
+          },
+          "min_items": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Items"
+          },
+          "mime_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Mime Types",
+            "default": []
+          },
+          "max_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bytes",
+            "description": "Per media file."
+          },
+          "min_duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Duration Seconds"
+          },
+          "max_duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Duration Seconds"
+          },
+          "min_aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Aspect Ratio",
+            "description": "Narrowest width:height."
+          },
+          "max_aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Aspect Ratio",
+            "description": "Widest width:height."
+          }
+        },
+        "type": "object",
+        "required": [
+          "content_type",
+          "support",
+          "enabled"
+        ],
+        "title": "FormatRule"
+      },
       "Gate": {
         "type": "string",
         "enum": [
@@ -8543,6 +13561,89 @@
         ],
         "title": "GenerationModelList"
       },
+      "GrantRequest": {
+        "properties": {
+          "permission": {
+            "$ref": "#/components/schemas/SetPermission"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "permission"
+        ],
+        "title": "GrantRequest"
+      },
+      "GroupGrantRead": {
+        "properties": {
+          "social_set_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Social Set Id"
+          },
+          "social_set_name": {
+            "type": "string",
+            "title": "Social Set Name"
+          },
+          "permission": {
+            "$ref": "#/components/schemas/SetPermission"
+          },
+          "granted_by": {
+            "type": "string",
+            "title": "Granted By"
+          },
+          "granted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Granted At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "social_set_id",
+          "social_set_name",
+          "permission",
+          "granted_by",
+          "granted_at"
+        ],
+        "title": "GroupGrantRead"
+      },
+      "GroupMemberRead": {
+        "properties": {
+          "user_sub": {
+            "type": "string",
+            "title": "User Sub"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "added_by": {
+            "type": "string",
+            "title": "Added By"
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Added At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_sub",
+          "display_name",
+          "added_by",
+          "added_at"
+        ],
+        "title": "GroupMemberRead"
+      },
       "IdentifiablePerson": {
         "type": "string",
         "enum": [
@@ -8588,6 +13689,16 @@
         ],
         "title": "ImageRegion",
         "description": "Fractions (0..1) of the stored image's original width and height, top-left origin."
+      },
+      "InvalidationSource": {
+        "type": "string",
+        "enum": [
+          "edit",
+          "decision",
+          "reconcile",
+          "dispatch"
+        ],
+        "title": "InvalidationSource"
       },
       "JobAccepted": {
         "properties": {
@@ -8752,6 +13863,340 @@
           "en"
         ],
         "title": "Language"
+      },
+      "LimitName": {
+        "type": "string",
+        "enum": [
+          "max_connected_accounts",
+          "max_social_sets",
+          "max_accounts_per_set"
+        ],
+        "title": "LimitName"
+      },
+      "ManifestAsset": {
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id"
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          },
+          "s3_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "S3 Version Id"
+          },
+          "mime_type": {
+            "type": "string",
+            "title": "Mime Type"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "width_px": {
+            "type": "integer",
+            "title": "Width Px"
+          },
+          "height_px": {
+            "type": "integer",
+            "title": "Height Px"
+          }
+        },
+        "type": "object",
+        "required": [
+          "asset_id",
+          "checksum_sha256",
+          "s3_version_id",
+          "mime_type",
+          "size_bytes",
+          "width_px",
+          "height_px"
+        ],
+        "title": "ManifestAsset"
+      },
+      "ManifestContent": {
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language"
+          },
+          "script": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Script",
+            "description": "No scripts yet (video formats); always null in v1."
+          }
+        },
+        "type": "object",
+        "required": [
+          "prompt",
+          "caption",
+          "language",
+          "script"
+        ],
+        "title": "ManifestContent"
+      },
+      "ManifestCreative": {
+        "properties": {
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "authors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Authors",
+            "description": "Everyone who wrote a version up to this one or generated its image."
+          }
+        },
+        "type": "object",
+        "required": [
+          "creative_id",
+          "version",
+          "authors"
+        ],
+        "title": "ManifestCreative"
+      },
+      "ManifestMediaAuthorization": {
+        "properties": {
+          "upload_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Upload Id"
+          },
+          "identifiable_person": {
+            "$ref": "#/components/schemas/IdentifiablePerson"
+          },
+          "usage_authorization_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Authorization Ref"
+          },
+          "permitted_channels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permitted Channels"
+          },
+          "authorization_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authorization Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "upload_id",
+          "identifiable_person",
+          "usage_authorization_ref",
+          "permitted_channels",
+          "authorization_expires_at"
+        ],
+        "title": "ManifestMediaAuthorization"
+      },
+      "ManifestPlacement": {
+        "properties": {
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          },
+          "post_format": {
+            "$ref": "#/components/schemas/PostFormat"
+          },
+          "channel_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Account Id",
+            "description": "The account the post goes to, as chosen by the reviewer. Required to approve; null in a manifest asked for without one."
+          },
+          "audience": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audience",
+            "description": "From the version once NRC-2 (#32) lands; null now."
+          },
+          "site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site",
+            "description": "From the version once NRC-2 (#32) lands; null now."
+          },
+          "destination_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Url",
+            "description": "From the version once NRC-2 (#32) lands; null now."
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel",
+          "post_format",
+          "channel_account_id",
+          "audience",
+          "site",
+          "destination_url"
+        ],
+        "title": "ManifestPlacement",
+        "description": "Where the post appears and who sees it. An approval covers this placement only."
+      },
+      "ManifestPolicy": {
+        "properties": {
+          "policy_bundle_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Policy Bundle Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "policy_bundle_id",
+          "version"
+        ],
+        "title": "ManifestPolicy"
+      },
+      "ManifestStudy": {
+        "properties": {
+          "study_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Study Id"
+          },
+          "snapshot_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Snapshot Id"
+          },
+          "snapshot_version": {
+            "type": "integer",
+            "title": "Snapshot Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "study_id",
+          "snapshot_id",
+          "snapshot_version"
+        ],
+        "title": "ManifestStudy"
+      },
+      "ManifestValidationRun": {
+        "properties": {
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          },
+          "validation_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Validation Run Id"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "input_hash": {
+            "type": "string",
+            "title": "Input Hash"
+          },
+          "policy_bundle_version": {
+            "type": "integer",
+            "title": "Policy Bundle Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "input_kind",
+          "validation_run_id",
+          "outcome",
+          "input_hash",
+          "policy_bundle_version"
+        ],
+        "title": "ManifestValidationRun"
       },
       "MeRead": {
         "properties": {
@@ -9100,6 +14545,111 @@
         ],
         "title": "MediaPage"
       },
+      "MetaBindRequest": {
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AccountSelection"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Accounts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "accounts"
+        ],
+        "title": "MetaBindRequest"
+      },
+      "MetaConnectStart": {
+        "properties": {
+          "return_path": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^(/[A-Za-z0-9_-]+)*/?$",
+            "title": "Return Path",
+            "description": "Web app path to land on after Meta, e.g. /accounts. Paths only, no hosts.",
+            "default": "/accounts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "MetaConnectStart"
+      },
+      "MetaConnectStarted": {
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Connection Id"
+          },
+          "authorization_url": {
+            "type": "string",
+            "title": "Authorization Url",
+            "description": "Send the browser here (top-level navigation)."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "connection_id",
+          "authorization_url",
+          "expires_at"
+        ],
+        "title": "MetaConnectStarted"
+      },
+      "MetaConnectionRead": {
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Connection Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ConnectStatus"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code",
+            "description": "Set when status is FAILED: login_cancelled, state_expired, meta_error, no_pages, account_not_offered (reconnect), account_disconnected (reconnect closed by a disconnect) or account_limit_reached."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectCandidate"
+            },
+            "type": "array",
+            "title": "Candidates"
+          }
+        },
+        "type": "object",
+        "required": [
+          "connection_id",
+          "status",
+          "error_code",
+          "expires_at",
+          "candidates"
+        ],
+        "title": "MetaConnectionRead"
+      },
       "MissingContextCode": {
         "type": "string",
         "enum": [
@@ -9148,6 +14698,31 @@
           "detail"
         ],
         "title": "MissingContextRead"
+      },
+      "Network": {
+        "type": "string",
+        "enum": [
+          "facebook",
+          "instagram",
+          "threads",
+          "tiktok",
+          "linkedin",
+          "youtube",
+          "pinterest",
+          "snapchat"
+        ],
+        "title": "Network",
+        "description": "Every network the product plans to publish to.\n\nA channel's AccountChannel value (app/models/channel_accounts.py) must be one of these, with\nthe same spelling, and must have a record in app/services/channel_capabilities/."
+      },
+      "NextAction": {
+        "type": "string",
+        "enum": [
+          "DISPATCH",
+          "REVIEW",
+          "RESOLVE_BLOCKERS",
+          "REVISE"
+        ],
+        "title": "NextAction"
       },
       "NodeCreate": {
         "properties": {
@@ -9486,6 +15061,31 @@
         "type": "object",
         "title": "NodeUpdate"
       },
+      "Operations": {
+        "properties": {
+          "schedule": {
+            "$ref": "#/components/schemas/Support",
+            "description": "The provider holds a post until a set time."
+          },
+          "update": {
+            "$ref": "#/components/schemas/Support"
+          },
+          "delete": {
+            "$ref": "#/components/schemas/Support"
+          },
+          "analytics": {
+            "$ref": "#/components/schemas/Support"
+          }
+        },
+        "type": "object",
+        "required": [
+          "schedule",
+          "update",
+          "delete",
+          "analytics"
+        ],
+        "title": "Operations"
+      },
       "Outcome": {
         "type": "string",
         "enum": [
@@ -9495,6 +15095,101 @@
         ],
         "title": "Outcome",
         "description": "Overall result. PASS is not approval and does not make content ready to publish."
+      },
+      "Overage": {
+        "properties": {
+          "limit": {
+            "$ref": "#/components/schemas/LimitName"
+          },
+          "configured": {
+            "type": "integer",
+            "title": "Configured"
+          },
+          "used": {
+            "type": "integer",
+            "title": "Used"
+          },
+          "over_by": {
+            "type": "integer",
+            "title": "Over By"
+          },
+          "social_set_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Social Set Id",
+            "description": "For max_accounts_per_set: which set."
+          },
+          "remedy": {
+            "type": "string",
+            "title": "Remedy"
+          }
+        },
+        "type": "object",
+        "required": [
+          "limit",
+          "configured",
+          "used",
+          "over_by",
+          "social_set_id",
+          "remedy"
+        ],
+        "title": "Overage",
+        "description": "Usage above a configured limit. Nothing is deleted; only new additions are refused."
+      },
+      "PermissionPolicy": {
+        "properties": {
+          "policy": {
+            "type": "string",
+            "const": "approval-permissions-v1",
+            "title": "Policy",
+            "default": "approval-permissions-v1"
+          },
+          "capability": {
+            "type": "string",
+            "title": "Capability"
+          },
+          "approver_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Approver Roles"
+          },
+          "separation_required": {
+            "type": "boolean",
+            "title": "Separation Required",
+            "description": "Authors of the content may not approve it."
+          },
+          "validity_days": {
+            "type": "integer",
+            "title": "Validity Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "capability",
+          "approver_roles",
+          "separation_required",
+          "validity_days"
+        ],
+        "title": "PermissionPolicy",
+        "description": "The permission rules applied to a decision, stored with it."
+      },
+      "PkceSupport": {
+        "type": "string",
+        "enum": [
+          "required",
+          "optional",
+          "not_documented"
+        ],
+        "title": "PkceSupport"
       },
       "PlatformCapabilities": {
         "properties": {
@@ -11133,6 +16828,78 @@
         "title": "ProposalOrigin",
         "description": "Who produced a graph row. LLM_SIMULATED is a labelled stand-in, never a real model."
       },
+      "PublishCheckRead": {
+        "properties": {
+          "allowed": {
+            "type": "boolean",
+            "title": "Allowed"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DispatchBlock"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Details"
+          },
+          "authorization": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DispatchAuthorization"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Present when allowed: what scheduling would record."
+          }
+        },
+        "type": "object",
+        "required": [
+          "allowed",
+          "reason",
+          "message",
+          "details",
+          "authorization"
+        ],
+        "title": "PublishCheckRead"
+      },
+      "PublishCheckRequest": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id"
+          },
+          "content_type": {
+            "$ref": "#/components/schemas/ContentType"
+          },
+          "study_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Study Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "account_id",
+          "content_type",
+          "study_id"
+        ],
+        "title": "PublishCheckRequest"
+      },
       "RecruitmentStatus": {
         "type": "string",
         "enum": [
@@ -11140,6 +16907,44 @@
           "closed"
         ],
         "title": "RecruitmentStatus"
+      },
+      "RequiredAdjudication": {
+        "properties": {
+          "validation_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Validation Run Id"
+          },
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          },
+          "rule_id": {
+            "type": "string",
+            "title": "Rule Id"
+          },
+          "rule_version": {
+            "type": "integer",
+            "title": "Rule Version"
+          },
+          "mandatory": {
+            "type": "boolean",
+            "title": "Mandatory"
+          },
+          "result": {
+            "$ref": "#/components/schemas/RuleResultValue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "validation_run_id",
+          "input_kind",
+          "rule_id",
+          "rule_version",
+          "mandatory",
+          "result"
+        ],
+        "title": "RequiredAdjudication",
+        "description": "A rule result a reviewer must explicitly accept, with a reason, to approve."
       },
       "RetrievalMode": {
         "type": "string",
@@ -11720,6 +17525,59 @@
         "type": "object",
         "title": "RuleUpdate"
       },
+      "SetAccountBinding": {
+        "properties": {
+          "social_set_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Social Set Id"
+          },
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id"
+          },
+          "moved_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moved From",
+            "description": "The set the account was in before, if any."
+          },
+          "added_by": {
+            "type": "string",
+            "title": "Added By"
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Added At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "social_set_id",
+          "account_id",
+          "moved_from",
+          "added_by",
+          "added_at"
+        ],
+        "title": "SetAccountBinding"
+      },
+      "SetPermission": {
+        "type": "string",
+        "enum": [
+          "view",
+          "publish"
+        ],
+        "title": "SetPermission"
+      },
       "Severity": {
         "type": "string",
         "enum": [
@@ -11728,6 +17586,247 @@
           "minor"
         ],
         "title": "Severity"
+      },
+      "SocialLimits": {
+        "properties": {
+          "max_connected_accounts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Connected Accounts"
+          },
+          "max_social_sets": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Social Sets"
+          },
+          "max_accounts_per_set": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Accounts Per Set"
+          }
+        },
+        "type": "object",
+        "required": [
+          "max_connected_accounts",
+          "max_social_sets",
+          "max_accounts_per_set"
+        ],
+        "title": "SocialLimits"
+      },
+      "SocialLimitsRead": {
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/SocialLimits"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/SocialUsage"
+          },
+          "overages": {
+            "items": {
+              "$ref": "#/components/schemas/Overage"
+            },
+            "type": "array",
+            "title": "Overages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "limits",
+          "usage",
+          "overages"
+        ],
+        "title": "SocialLimitsRead"
+      },
+      "SocialSetCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "SocialSetCreate"
+      },
+      "SocialSetPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SocialSetRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "SocialSetPage"
+      },
+      "SocialSetRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "account_count": {
+            "type": "integer",
+            "title": "Account Count"
+          },
+          "permission": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SetPermission"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's permission through their access groups; null for admins who manage the set without being in a granted group."
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "account_count",
+          "permission",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SocialSetRead"
+      },
+      "SocialSetUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SocialSetUpdate"
+      },
+      "SocialUsage": {
+        "properties": {
+          "connected_accounts": {
+            "type": "integer",
+            "title": "Connected Accounts",
+            "description": "Accounts in any state except DISCONNECTED."
+          },
+          "social_sets": {
+            "type": "integer",
+            "title": "Social Sets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "connected_accounts",
+          "social_sets"
+        ],
+        "title": "SocialUsage"
       },
       "SourceExtractionState": {
         "type": "string",
@@ -11768,6 +17867,22 @@
           "clause"
         ],
         "title": "SourceReference"
+      },
+      "StaleReason": {
+        "type": "string",
+        "enum": [
+          "CONTENT_CHANGED",
+          "ASSET_CHANGED",
+          "VALIDATION_CHANGED",
+          "POLICY_CHANGED",
+          "STUDY_CHANGED",
+          "STUDY_CLOSED",
+          "MEDIA_AUTHORIZATION_EXPIRED",
+          "EXPIRED",
+          "SUPERSEDED"
+        ],
+        "title": "StaleReason",
+        "description": "Why an approval no longer covers what would be published. Once one of these is recorded\nfor an approval, the approval stays stale."
       },
       "StudyAvailability": {
         "type": "string",
@@ -12163,6 +18278,15 @@
           "superseded_by"
         ],
         "title": "SupersededRuleRead"
+      },
+      "Support": {
+        "type": "string",
+        "enum": [
+          "supported",
+          "restricted",
+          "unsupported"
+        ],
+        "title": "Support"
       },
       "TenantMembershipRead": {
         "properties": {
