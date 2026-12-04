@@ -229,6 +229,9 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # columns, a column grant not listed here), and saves where each folder's scan stopped.
         "storage_cleanup_intents": {"SELECT", "INSERT"},
         "storage_cleanup_cursors": {"SELECT", "INSERT", "UPDATE"},
+        # GuardDuty scan results taken off the media queue; the status and report time are a
+        # column grant not listed here, and there is no delete.
+        "media_scan_results": {"SELECT", "INSERT"},
     }
     rows = (
         await connection.execute(
