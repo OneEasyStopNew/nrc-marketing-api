@@ -10,8 +10,14 @@ the last success, or after the backoff of a failure, and not leased by another s
 another. Each set is synced with app.services.ad_spend.sync_social_set under its own tenant. A
 failure or Meta throttling is recorded on that set (with a backoff, or Meta's own estimate) and
 the run moves on; the last good figures stay. Any other failure is recorded as INTERNAL_ERROR on
-the set (lease freed, backoff) and logged with its traceback. Logs carry ids and error codes,
-never tokens.
+the set (lease freed, backoff) and logged with its traceback. A set another run synced or put in
+backoff since it was listed is skipped (the claim checks it is still due). Logs carry ids and
+error codes, never tokens.
+
+On SIGTERM the run takes no further set, gives the running sync AD_SPEND_STOP_GRACE_SECONDS to
+finish, then cancels it; the cancelled sync frees its set (recorded as CANCELLED) before the
+process exits, so only a killed process leaves a set held until its lease runs out. Schedule it
+with no overlapping runs (a Kubernetes CronJob with concurrencyPolicy: Forbid).
 """
 
 import asyncio
@@ -29,7 +35,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.core.crypto import TokenCipher
-from app.core.errors import AdAccountNotReadableError, AdSpendSyncRunningError, NotFoundError
+from app.core.errors import (
+    AdAccountNotReadableError,
+    AdSpendSyncNotDueError,
+    AdSpendSyncRunningError,
+    NotFoundError,
+)
 from app.core.logging import configure_logging
 from app.db.session import bind_tenant, create_engine, create_sessionmaker
 from app.models.ad_spend import SyncOutcome
@@ -44,10 +55,12 @@ _DUE = text("SELECT tenant_id, social_set_id FROM ad_spend_sync_due(:batch)")
 
 @dataclass(slots=True)
 class AdSpendRunReport:
-    # Sets synced, failed or throttled; skipped ones were busy or no longer readable.
+    # Sets synced, failed or throttled; skipped ones were busy, not due any more or no longer
+    # readable; cancelled ones were stopped on a signal after the grace.
     outcomes: Counter[SyncOutcome] = field(default_factory=Counter)
     skipped: int = 0
     errors: int = 0
+    cancelled: int = 0
 
 
 async def due_sets(
@@ -75,20 +88,44 @@ async def run_once(
     if not settings.ad_spend_sync_enabled:
         logger.info("ad spend sync is off (AD_SPEND_SYNC_ENABLED=false); nothing read")
         return report
+    stop = stop or asyncio.Event()
     for tenant_id, set_id in await due_sets(sessions, settings.ad_spend_sync_batch_size):
-        if stop is not None and stop.is_set():
+        if stop.is_set():
             logger.info("ad spend sync stopping early on a signal; the rest waits for next run")
             break
-        await _sync_one(sessions, graph, cipher, settings, report, tenant_id, set_id, now)
+        sync = asyncio.create_task(
+            _sync_one(sessions, graph, cipher, settings, report, tenant_id, set_id, now)
+        )
+        await _finish_or_cancel(sync, stop, settings.ad_spend_stop_grace_seconds)
+        if sync.cancelled():
+            report.cancelled += 1
     logger.info(
-        "ad spend sync finished synced=%s failed=%s throttled=%s skipped=%s errors=%s",
+        "ad spend sync finished synced=%s failed=%s throttled=%s skipped=%s errors=%s cancelled=%s",
         report.outcomes[SyncOutcome.SUCCEEDED],
         report.outcomes[SyncOutcome.FAILED],
         report.outcomes[SyncOutcome.THROTTLED],
         report.skipped,
         report.errors,
+        report.cancelled,
     )
     return report
+
+
+async def _finish_or_cancel(sync: asyncio.Task[None], stop: asyncio.Event, grace: float) -> None:
+    """Wait for one set's sync; once stop is set, give it `grace` seconds, then cancel it."""
+    stopped = asyncio.create_task(stop.wait())
+    try:
+        await asyncio.wait({sync, stopped}, return_when=asyncio.FIRST_COMPLETED)
+        if not sync.done():
+            logger.info("ad spend sync stopping: waiting up to %ss for the running sync", grace)
+            await asyncio.wait({sync}, timeout=grace)
+    finally:
+        # Also when this run is cancelled itself: never leave the sync running on its own. It
+        # frees its set when cancelled (CANCELLED).
+        stopped.cancel()
+        if not sync.done():
+            sync.cancel()
+        await asyncio.wait({sync, stopped})
 
 
 async def _sync_one(
@@ -113,9 +150,15 @@ async def _sync_one(
                 settings=settings,
                 now=now or datetime.now(UTC),
             )
-        except (AdSpendSyncRunningError, AdAccountNotReadableError, NotFoundError) as skip:
-            # Changed between listing and syncing (another sync took it, a disconnect), or this
-            # sync outlived its lease and wrote nothing (AdSpendSyncLeaseLostError); not an error.
+        except (
+            AdSpendSyncRunningError,
+            AdSpendSyncNotDueError,
+            AdAccountNotReadableError,
+            NotFoundError,
+        ) as skip:
+            # Changed between listing and syncing (another run took or synced it, a disconnect,
+            # the ad account removed), or this sync outlived its lease and wrote nothing
+            # (AdSpendSyncLeaseLostError); not an error.
             logger.info("ad spend sync skipped tenant=%s set=%s: %s", tenant_id, set_id, skip.code)
             report.skipped += 1
             return

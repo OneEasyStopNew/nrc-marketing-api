@@ -241,6 +241,9 @@ class Settings(RetrievalSettings):
     ad_spend_stale_after_seconds: int = Field(default=10_800, ge=600, le=604_800)
     # The least time between two syncs an admin asks for, per set (each costs Meta rate limit).
     ad_spend_manual_min_interval_seconds: int = Field(default=300, ge=0, le=86_400)
+    # On SIGTERM the job lets the running sync finish this long, then cancels it (the cancelled
+    # sync frees its set). Keep it well under the pod's terminationGracePeriodSeconds.
+    ad_spend_stop_grace_seconds: float = Field(default=20, ge=0, le=300)
     # Pacing alert: spend at least this many percent above the prorated budget.
     ad_pacing_tolerance_pct: int = Field(default=20, ge=0, le=500)
     # The web app's address; after the callback the browser lands on its accounts page.
