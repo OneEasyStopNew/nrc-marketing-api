@@ -8,13 +8,14 @@ import pytest
 
 from app.models import ValidationRun
 from app.models.enums import Severity, ValidationInputKind
-from app.schemas.common import MAX_CAPTION_CHARS
+from app.schemas.common import MAX_CAPTION_CHARS, MAX_IMAGE_TEXT_CHARS, MAX_IMAGE_TEXT_LINES
 from app.schemas.validations import Finding, RuleResult, RuleResultValue, SourceReference
 from app.services import text_suggestions
 from app.services.text_suggestions import InvalidSuggestionError, _Field, reuse_key, verify
 
 BRIEF = ValidationInputKind.BRIEF
 CAPTION = ValidationInputKind.TEXT
+IMAGE_TEXT = ValidationInputKind.IMAGE_TEXT
 CAPTION_TEXT = "Guaranteed relief. Join our study."
 
 
@@ -206,3 +207,85 @@ def test_no_reuse_key_when_a_run_has_none() -> None:
 
 def test_every_field_has_a_role_and_a_length_limit() -> None:
     assert set(text_suggestions.ROLES) == set(text_suggestions.MAX_CHARS)
+
+
+IMAGE_TEXT_TEXT = "Guaranteed results\n$300 for your time"
+TWO_LINES = "Join our study\nFind out if you qualify"
+
+
+def _image_text(replacement: str) -> str:
+    return _answer(input_kind="image_text", replacement=replacement)
+
+
+def _image_text_field() -> _Field:
+    return _field(IMAGE_TEXT, IMAGE_TEXT_TEXT, ("REC-04",), key="i1")
+
+
+def test_a_replacement_for_image_text_is_accepted() -> None:
+    answer = verify(_image_text(TWO_LINES), False, [_image_text_field()])
+
+    (item,) = answer.suggestions
+    assert (item.input_kind, item.replacement) == (IMAGE_TEXT, TWO_LINES)
+
+
+def test_image_text_replacements_stop_at_the_draft_limit() -> None:
+    # The same limit as the draft field (n and n + 1).
+    at_limit = verify(_image_text("x" * MAX_IMAGE_TEXT_CHARS), False, [_image_text_field()])
+
+    assert len(at_limit.suggestions[0].replacement) == MAX_IMAGE_TEXT_CHARS
+    with pytest.raises(InvalidSuggestionError, match="too long"):
+        verify(_image_text("x" * (MAX_IMAGE_TEXT_CHARS + 1)), False, [_image_text_field()])
+
+
+def test_image_text_replacements_stop_at_the_line_limit() -> None:
+    at_limit = "\n".join(f"Line {n}" for n in range(MAX_IMAGE_TEXT_LINES))
+    over = "\n".join(f"Line {n}" for n in range(MAX_IMAGE_TEXT_LINES + 1))
+
+    assert verify(_image_text(at_limit), False, [_image_text_field()]).suggestions
+    with pytest.raises(InvalidSuggestionError, match="invalid image text"):
+        verify(_image_text(over), False, [_image_text_field()])
+
+
+def test_an_image_text_replacement_with_a_blank_line_is_rejected() -> None:
+    blank_between = "Join our study\n\nFind out if you qualify"
+
+    with pytest.raises(InvalidSuggestionError, match="invalid image text"):
+        verify(_image_text(blank_between), False, [_image_text_field()])
+
+
+def test_a_caption_replacement_may_still_have_blank_lines() -> None:
+    # Only image text is one line per rendered line.
+    paragraphs = "Join our study.\n\nFind out more."
+
+    answer = verify(_answer(replacement=paragraphs), False, [_field()])
+
+    assert answer.suggestions[0].replacement == paragraphs
+
+
+def test_image_text_variants_are_capped_like_other_fields() -> None:
+    options = [{"input_kind": "image_text", "replacement": f"Option {n}"} for n in range(4)]
+
+    with pytest.raises(InvalidSuggestionError, match="too many"):
+        verify(_variants(*options), False, [_image_text_field()])
+
+
+def test_the_prompt_names_every_field_it_may_answer_for() -> None:
+    prompt = text_suggestions.SYSTEM_PROMPT
+
+    assert "image_text" in prompt
+    assert "brief|image_text|text" in prompt
+
+
+def test_the_prompt_version_changes_with_image_text() -> None:
+    previous: str = "suggest-prompt-v2"
+
+    assert previous != text_suggestions.PROMPT_VERSION
+
+
+def test_the_reuse_key_changes_with_the_image_text_run() -> None:
+    fields = [_field(BRIEF, key="b1"), _field(IMAGE_TEXT, key="i1"), _field(CAPTION, key="c1")]
+    base = reuse_key(fields, "model-a")
+
+    assert base is not None
+    assert reuse_key([fields[0], _field(IMAGE_TEXT, key="i2"), fields[2]], "model-a") != base
+    assert reuse_key([fields[0], fields[2]], "model-a") != base

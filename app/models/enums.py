@@ -92,6 +92,9 @@ class ValidationInputKind(StrEnum):
     BRIEF = "brief"
     TEXT = "text"
     IMAGE = "image"
+    # The words to render inside the image (CreativeVersion.image_text), checked as text. Added
+    # last so the order other code sorts by (approval gate) stays as it was.
+    IMAGE_TEXT = "image_text"
 
 
 class Outcome(StrEnum):

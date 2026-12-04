@@ -2,9 +2,10 @@
 
 The text_suggestion job waits until every field run of its set is stored (or its job ended), up
 to the job's deadline. Then, only when some field has a FAIL rule result, it makes one model call
-that sees every field together (the brief is the scene for the image generator, the caption
-carries the study facts and disclosures) and proposes a replacement for each failed field. Fields
-that are only UNABLE_TO_ASSESS get none: a rewrite can't supply a missing policy source.
+that sees every field together (the brief is the scene for the image generator, image text the
+words in the image, the caption carries the study facts and disclosures) and proposes a
+replacement for each failed field. Fields that are only UNABLE_TO_ASSESS get none: a rewrite
+can't supply a missing policy source.
 
 The answer is untrusted. It is accepted only as the exact JSON asked for, for failed fields
 only, naming only rules that field failed, within the field's length limit, and changed. Each
@@ -26,7 +27,7 @@ from datetime import datetime
 from typing import Final
 from uuid import UUID
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -47,7 +48,7 @@ from app.models.enums import (
     SuggestionState,
     ValidationInputKind,
 )
-from app.schemas.common import MAX_CAPTION_CHARS, MAX_PROMPT_CHARS
+from app.schemas.common import MAX_CAPTION_CHARS, MAX_IMAGE_TEXT_CHARS, MAX_PROMPT_CHARS, ImageText
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import Finding, RuleResult, RuleResultValue, TextSuggestionItem
@@ -67,19 +68,23 @@ from app.services.text_sets import FieldRuns, StoredSuggestions
 from app.services.validations import Judged
 
 # Recorded on each stored suggestion; change it whenever SYSTEM_PROMPT or the payload changes.
-PROMPT_VERSION: Final = "suggest-prompt-v2"
+PROMPT_VERSION: Final = "suggest-prompt-v3"
 # How long the job waits before looking at its fields again.
 WAIT_SECONDS: Final = 2.0
 MAX_CHARS: Final[Mapping[ValidationInputKind, int]] = {
     ValidationInputKind.BRIEF: MAX_PROMPT_CHARS,
     ValidationInputKind.TEXT: MAX_CAPTION_CHARS,
+    ValidationInputKind.IMAGE_TEXT: MAX_IMAGE_TEXT_CHARS,
 }
 ROLES: Final[Mapping[ValidationInputKind, str]] = {
     ValidationInputKind.BRIEF: "brief: the scene description sent to the image generator",
     ValidationInputKind.TEXT: "caption: the posted text, which carries the study facts and "
     "required disclosures",
+    ValidationInputKind.IMAGE_TEXT: "image_text: the words rendered inside the image, one line per "
+    "line; short, and the caption carries the disclosures",
 }
 _ACTIVE: Final = frozenset({ExecutionState.QUEUED, ExecutionState.RUNNING})
+_IMAGE_TEXT: Final = TypeAdapter(ImageText)
 
 SYSTEM_PROMPT: Final = """You propose compliant rewrites of marketing text for a clinical \
 research study. You are given JSON with "fields" and "study_facts".
@@ -96,6 +101,8 @@ rules and keep the field's role. Make the options genuinely different. Each opti
 failed rules it fixes in "rule_ids"; prefer options that fix all of the field's failed rules:
 - brief: stays a visual scene for the image generator. Study details, disclosures and claims \
 belong in the caption, not here.
+- image_text: the words rendered inside the image, one line per line (at most six lines, no \
+blank line). Keep it short; disclosures belong in the caption, not here.
 - text (caption): the post itself; it carries the study facts and required disclosures.
 Read all fields together so they stay consistent. Use only facts from "study_facts": never \
 invent ages, amounts, dates, places, outcomes or benefits. Keep the language of the text. Change \
@@ -103,8 +110,8 @@ only what the failed rules need when you can (scope FLAGGED_PART); rewrite the f
 WHOLE_FIELD) only when a small change can't fix it.
 
 Answer with only this JSON, no other text:
-{"suggestions": [{"input_kind": "brief|text", "replacement": "the whole new field text", \
-"scope": "FLAGGED_PART|WHOLE_FIELD", "rule_ids": ["..."], "rationale": "one sentence"}]}
+{"suggestions": [{"input_kind": "brief|image_text|text", "replacement": "the whole new field \
+text", "scope": "FLAGGED_PART|WHOLE_FIELD", "rule_ids": ["..."], "rationale": "one sentence"}]}
 
 Rules for the answer:
 - Up to three suggestions per field, only for fields with "failed_rules". Each option has a
@@ -491,6 +498,12 @@ def _check_item(item: SuggestAnswerItem, field: _Field) -> None:
         raise InvalidSuggestionError("rule not failed")
     if len(item.replacement) > MAX_CHARS[field.kind]:
         raise InvalidSuggestionError("too long")
+    if field.kind is ValidationInputKind.IMAGE_TEXT:
+        # The draft field's own rules (lines, blank lines), so an option can be saved as it is.
+        try:
+            _IMAGE_TEXT.validate_python(item.replacement)
+        except ValidationError:
+            raise InvalidSuggestionError("invalid image text") from None
     if " ".join(item.replacement.split()) == " ".join(field.text.split()):
         raise InvalidSuggestionError("unchanged")
 

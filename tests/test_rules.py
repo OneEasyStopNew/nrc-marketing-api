@@ -1,5 +1,6 @@
 # Deterministic brief and caption checks (app.services.rules): no database, no network.
 
+import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -19,10 +20,12 @@ from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import RuleResultValue, SourceReference
 from app.services import rules
 from app.services.providers.text_judge import JudgeFinding, JudgeRuleAnswer
+from scripts.import_policy_graph import SYNTHETIC_GRAPH_PATH
 from scripts.seed_demo import DEMO_POLICY_NAME, DEMO_POLICY_RULES, SYNTHETIC_FACTS
 
 BRIEF = ValidationInputKind.BRIEF
 TEXT = ValidationInputKind.TEXT
+IMAGE_TEXT = ValidationInputKind.IMAGE_TEXT
 DISCLOSURE = "This is a research study. Taking part is voluntary."
 # The two captions rehearsed for the demo (steps 4 and 6 of the run sheet).
 FAILING_CAPTION = (
@@ -545,3 +548,64 @@ def test_results_from_the_policy_context_only_ever_get_stricter() -> None:
     assert results["REC-01"] is RuleResultValue.UNABLE_TO_ASSESS
     assert results["REC-04"] is RuleResultValue.FAIL
     assert changed.outcome is Outcome.FAIL
+
+
+# Words to appear inside the image (F64). Decided 4 Dec (Firoz, option A): the claim, promise,
+# payment and study-fact rules apply; the disclosure rule (caption) and the picture rule do not.
+IMAGE_TEXT_RULES = {"REC-01", "REC-02", "REC-03", "REC-04", "REC-05", "REC-06", "REC-08"}
+SAMPLE_BUNDLE_PATH = SYNTHETIC_GRAPH_PATH.with_name("synthetic_sample_bundle.json")
+
+
+def _graph_kinds(path: object) -> dict[str, set[str]]:
+    with open(str(path), encoding="utf-8") as handle:
+        nodes = json.load(handle)["nodes"]
+    return {n["node_key"]: set(n["input_kinds"]) for n in nodes if n["node_type"] == "RULE"}
+
+
+def test_image_text_takes_the_claim_and_fact_rules_but_not_disclosure_or_picture() -> None:
+    assert set(rules.applicable_rules(_policy(), IMAGE_TEXT)) == IMAGE_TEXT_RULES
+
+
+@pytest.mark.parametrize("path", [SYNTHETIC_GRAPH_PATH, SAMPLE_BUNDLE_PATH])
+def test_the_synthetic_graphs_give_image_text_the_same_rules(path: object) -> None:
+    kinds = _graph_kinds(path)
+
+    assert {rule for rule, applies in kinds.items() if "image_text" in applies} == IMAGE_TEXT_RULES
+
+
+def _code_fails(text: str) -> set[str]:
+    evaluation = rules.evaluate_text(IMAGE_TEXT, text, _policy(), FACTS)
+    return {r.rule_id for r in evaluation.rule_results if r.result is RuleResultValue.FAIL}
+
+
+def test_a_wrong_age_range_in_image_text_fails_the_study_facts_rule() -> None:
+    # S17: the image says 18 to 65, the approved range is 18 to 75.
+    assert _code_fails("Ages 18-65 only. Join our blood pressure study") == {"REC-08"}
+
+
+def test_a_promise_and_an_unapproved_payment_in_image_text_fail() -> None:
+    # S18: "Guaranteed" promises an outcome, an amount is payment wording (REC-06 matches "$300"
+    # by code), and the study has no approved compensation.
+    assert _code_fails("Guaranteed results. $300 for your time") == {"REC-04", "REC-06", "REC-08"}
+
+
+def test_image_text_that_makes_no_claim_fails_no_code_rule() -> None:
+    # S02
+    assert _code_fails("Research study for adults with high blood pressure") == set()
+
+
+def test_image_text_is_not_asked_for_the_disclosure() -> None:
+    # The caption carries it, so image text without it breaks no rule.
+    assert "REC-07" not in {
+        r.rule_id
+        for r in rules.evaluate_text(IMAGE_TEXT, "Join our study", _policy(), FACTS).rule_results
+    }
+
+
+def test_a_rule_may_list_every_kind_but_not_more() -> None:
+    every = list(ValidationInputKind)
+    rule = {**DEMO_POLICY_RULES[0], "applies_to": every}
+
+    assert PolicyRule.model_validate(rule).applies_to == every
+    with pytest.raises(ValueError, match=f"at most {len(every)} items"):
+        PolicyRule.model_validate({**rule, "applies_to": [*every, every[0]]})

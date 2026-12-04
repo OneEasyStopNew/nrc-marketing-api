@@ -84,6 +84,7 @@ async def _creative(
     world: World,
     prompt: str = CLEAN_PROMPT,
     caption: str | None = None,
+    image_text: str | None = None,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "study_id": str(world.a.study_id),
@@ -94,6 +95,8 @@ async def _creative(
     }
     if caption is not None:
         body["caption"] = caption
+    if image_text is not None:
+        body["image_text"] = image_text
     response = await client.post(
         f"{API}/creatives",
         headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
@@ -164,7 +167,7 @@ async def test_a_brief_only_draft_validates_its_brief_and_needs_no_suggestion(
     accepted = await _accepted(client, auth, world, creative)
     assert accepted["state"] == "QUEUED"
     assert [f["input_kind"] for f in accepted["fields"]] == ["brief"]
-    assert accepted["not_provided"] == ["text"]
+    assert accepted["not_provided"] == ["image_text", "text"]
     pending = await _read(client, auth, world, accepted["text_set_id"])
     assert (pending["state"], pending["outcome"], pending["suggestions"]["result"]) == (
         "QUEUED",
@@ -498,3 +501,120 @@ async def test_neither_role_can_change_a_stored_suggestion(
         with pytest.raises(DBAPIError, match="permission denied for table text_"):
             await connection.execute(text(statement))
         await savepoint.rollback()
+
+
+# Words to appear inside the image (F64): the third field of a set, between brief and caption.
+# S02, S17 and S18 of the text validation scenarios.
+S02_IMAGE_TEXT = "Research study for adults with high blood pressure"
+S17_IMAGE_TEXT = "Ages 18-65 only. Join our blood pressure study"
+S18_IMAGE_TEXT = "Guaranteed results. $300 for your time"
+AGES_CAPTION = (
+    "Adults aged 18 to 75 with high blood pressure may be able to take part in a study of an "
+    f"investigational treatment for blood pressure. {DISCLOSURE}"
+)
+
+
+async def test_image_text_is_the_second_field_of_a_set(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    creative = await _creative(client, auth, world, caption=AGES_CAPTION, image_text=S02_IMAGE_TEXT)
+
+    accepted = await _accepted(client, auth, world, creative)
+    assert [f["input_kind"] for f in accepted["fields"]] == ["brief", "image_text", "text"]
+    assert accepted["not_provided"] == []
+    await _work(sessions)
+    done = await _read(client, auth, world, accepted["text_set_id"])
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "PASS")
+    assert [f["input_kind"] for f in done["fields"]] == ["brief", "image_text", "text"]
+    assert done["not_provided"] == []
+    assert done["suggestions"]["result"] == "NOT_NEEDED"
+
+
+async def test_a_draft_without_image_text_lists_it_as_not_provided(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    creative = await _creative(client, auth, world, caption=CLEAN_CAPTION)
+
+    accepted = await _accepted(client, auth, world, creative)
+    await _work(sessions)
+    done = await _read(client, auth, world, accepted["text_set_id"])
+
+    assert [f["input_kind"] for f in done["fields"]] == ["brief", "text"]
+    assert done["not_provided"] == ["image_text"]
+    # Nothing is missing that the outcome should count against the draft.
+    assert done["outcome"] == "PASS"
+
+
+async def test_a_wrong_age_range_in_image_text_flags_that_field_only(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    creative = await _creative(client, auth, world, caption=AGES_CAPTION, image_text=S17_IMAGE_TEXT)
+    accepted = await _accepted(client, auth, world, creative)
+
+    await _work(sessions)
+    done = await _read(client, auth, world, accepted["text_set_id"])
+
+    assert done["outcome"] == "FAIL"
+    by_kind = {f["input_kind"]: f for f in done["fields"]}
+    assert by_kind["brief"]["outcome"] == by_kind["text"]["outcome"] == "PASS"
+    assert by_kind["image_text"]["outcome"] == "FAIL"
+    assert [x["rule_id"] for x in by_kind["image_text"]["findings"]] == ["REC-08"]
+    (item,) = done["suggestions"]["items"]
+    assert (item["input_kind"], item["rule_ids"]) == ("image_text", ["REC-08"])
+    assert "18-65" not in item["replacement"]
+
+
+async def test_a_promise_and_a_payment_in_image_text_are_both_flagged(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    creative = await _creative(client, auth, world, caption=AGES_CAPTION, image_text=S18_IMAGE_TEXT)
+    accepted = await _accepted(client, auth, world, creative)
+
+    await _work(sessions)
+    done = await _read(client, auth, world, accepted["text_set_id"])
+
+    by_kind = {f["input_kind"]: f for f in done["fields"]}
+    flagged = {x["rule_id"] for x in by_kind["image_text"]["findings"]}
+    assert {"REC-04", "REC-08"} <= flagged
+    assert "REC-07" not in {r["rule_id"] for r in by_kind["image_text"]["rule_results"]}
+
+
+async def test_unchanged_image_text_keeps_its_result_when_a_caption_is_added(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    # Decided 2 Dec: a field whose text and context are unchanged returns its stored result.
+    creative = await _creative(client, auth, world, image_text=S02_IMAGE_TEXT)
+    await _accepted(client, auth, world, creative)
+    await _work(sessions)
+    patched = await client.patch(
+        f"{API}/creatives/{creative['id']}",
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": f'"{creative["version"]}"'}),
+        json={"caption": AGES_CAPTION},
+    )
+    assert patched.status_code == 200, patched.text
+
+    second = await _accepted(client, auth, world, patched.json())
+
+    # A reused field is stored again at once; only the caption is queued to be checked.
+    states = {f["input_kind"]: f["state"] for f in second["fields"]}
+    assert states == {"brief": "SUCCEEDED", "image_text": "SUCCEEDED", "text": "QUEUED"}
+
+
+async def test_image_text_over_the_draft_limit_is_refused_before_validation(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World
+) -> None:
+    response = await client.post(
+        f"{API}/creatives",
+        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={
+            "study_id": str(world.a.study_id),
+            "prompt": CLEAN_PROMPT,
+            "image_text": "x" * 301,
+            "language": "en",
+            "channel": "facebook",
+            "post_format": "feed_image",
+        },
+    )
+
+    assert response.status_code == 422

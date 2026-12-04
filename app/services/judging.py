@@ -40,7 +40,8 @@ from app.services.providers.text_judge import (
 # Change it whenever BASE_PROMPT, a FIELD_GUIDANCE entry or the user message layout changes (it is
 # part of the reuse key, so an old result is never reused under new instructions). v2 (2 Dec):
 # a scene brief with nothing relevant passes instead of being "not marketing copy" (F76).
-PROMPT_TEMPLATE_VERSION: Final = "judge-prompt-v2"
+# v3 (4 Dec): guidance for the words to appear inside the image (F64).
+PROMPT_TEMPLATE_VERSION: Final = "judge-prompt-v3"
 # Bounds on what one prompt carries: the rules' own evidence first, then search matches.
 MAX_EVIDENCE_ITEMS: Final = 40
 MAX_EXCERPT_CHARS: Final = 600
@@ -114,6 +115,11 @@ claims, promises, eligibility statements, amounts and comparisons count even whe
 implied. If the caption also says what words or picture appear in the image, judge that part \
 too. Do not judge anything that is not in "rules": a requirement that is not listed there (for \
 example a required disclosure checked elsewhere) is not yours to judge.""",
+    ValidationInputKind.IMAGE_TEXT: """The text is WORDS TO APPEAR INSIDE THE IMAGE (a headline, \
+a label, a slogan). It is rendered as pixels, so judge it like a caption: every claim, promise, \
+eligibility statement or comparison in it counts, even in few words. Short text is easy to \
+over-read: do not invent a claim that is not in the words. Judge only the rules in "rules". \
+Required disclosures belong to the caption, so their absence here is not a violation.""",
 }
 
 logger = logging.getLogger(__name__)
