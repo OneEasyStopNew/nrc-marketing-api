@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.api.deps import get_optional_storage, get_storage
 from app.core.config import LEASE_MIN_SECONDS, Settings, get_settings
 from app.models.enums import ScanResultStatus
-from app.services.scan_events import GuardDutyScanEvent, ScanResultStore
+from app.services.scan_events import GuardDutyScanEvent, ScanResultStore, SqsScanQueue
 from app.services.scanning import (
     GUARDDUTY_TAG,
     GuardDutyScanner,
@@ -1112,6 +1112,48 @@ async def test_a_clean_verdict_for_an_older_copy_of_the_key_does_not_pass_the_up
     assert (await _row(connection, world.a, asset_id)).state == "READY"
 
 
+@needs_seaweedfs
+@pytest.mark.parametrize(
+    ("status", "parsed"),
+    [
+        pytest.param(None, False, id="no-result-yet"),
+        pytest.param(ScanResultStatus.THREATS_FOUND, False, id="threats-found"),
+        pytest.param(ScanResultStatus.UNSUPPORTED, False, id="unsupported"),
+        pytest.param(ScanResultStatus.ACCESS_DENIED, False, id="access-denied"),
+        pytest.param(ScanResultStatus.FAILED, False, id="failed"),
+        pytest.param(ScanResultStatus.NO_THREATS_FOUND, True, id="no-threats-found"),
+    ],
+)
+async def test_no_parser_reads_the_file_before_a_clean_verdict(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    status: ScanResultStatus | None,
+    parsed: bool,
+) -> None:
+    inspected: list[Path] = []
+    real = media_worker._inspect_file
+
+    async def spy(run: Any, upload: Any, path: Path) -> Any:
+        inspected.append(path)
+        return await real(run, upload, path)
+
+    monkeypatch.setattr(media_worker, "_inspect_file", spy)
+    asset_id = await _quarantined(client, auth, world.a)
+    if status is not None:
+        await _report(sessions, await _where(connection, world.a, asset_id), status)
+
+    assert await _run(sessions, storage, _guardduty(sessions, storage), settings) == 1
+
+    # ffprobe, ffmpeg and the image decoder all start from _inspect_file.
+    assert bool(inspected) is parsed
+
+
 # ---- Startup refusals
 
 
@@ -1144,6 +1186,73 @@ def test_worker_starts_with_storage_and_the_labelled_simulator(settings: Setting
     assert built_storage.bucket == BUCKET
     assert isinstance(scanner, SimulatedScanner)
     assert (scanner.engine, scanner.simulated) == ("SIMULATED", True)
+
+
+def test_worker_starts_with_the_guardduty_scanner_in_live_mode(
+    settings: Settings, sessions: Sessions
+) -> None:
+    live = settings.model_copy(update={"app_env": "staging", "malware_scan_mode": "live"})
+
+    built_storage, scanner = build_dependencies(live, ScanResultStore(sessions))
+
+    assert built_storage.bucket == BUCKET
+    assert isinstance(scanner, GuardDutyScanner)
+    assert (scanner.engine, scanner.simulated) == ("GUARDDUTY_S3", False)
+
+
+async def test_a_live_worker_takes_scan_results_off_the_queue_when_one_is_set(
+    settings: Settings, sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[object] = []
+    entered = asyncio.Event()
+
+    async def consume(queue: object, store: object, stop: asyncio.Event, _: Settings) -> None:
+        started.append(queue)
+        entered.set()
+        await stop.wait()
+
+    monkeypatch.setattr(media_worker, "consume_scan_events", consume)
+    live = settings.model_copy(
+        update={
+            "malware_scan_mode": "live",
+            "media_events_queue_url": "https://sqs.test.invalid/000000000000/media-queue",
+        }
+    )
+    stop = asyncio.Event()
+
+    task = media_worker._start_scan_events(live, ScanResultStore(sessions), stop)
+
+    assert task is not None
+    async with asyncio.timeout(10):
+        await entered.wait()
+    # The consumer got the real SQS queue client, built at start-up.
+    assert [type(queue) for queue in started] == [SqsScanQueue]
+    await media_worker._stop_scan_events(task)
+    assert task.done()
+
+
+async def test_a_live_worker_without_a_queue_says_so_and_relies_on_the_tag(
+    settings: Settings, sessions: Sessions, caplog: pytest.LogCaptureFixture
+) -> None:
+    live = settings.model_copy(update={"malware_scan_mode": "live", "media_events_queue_url": None})
+
+    with caplog.at_level(logging.WARNING, logger=WORKER_LOGGER):
+        task = media_worker._start_scan_events(live, ScanResultStore(sessions), asyncio.Event())
+
+    assert task is None
+    assert any("MEDIA_EVENTS_QUEUE_URL is not set" in m for m in _messages(caplog, logging.WARNING))
+
+
+async def test_the_simulator_worker_never_reads_a_queue(
+    settings: Settings, sessions: Sessions
+) -> None:
+    with_queue = settings.model_copy(
+        update={"media_events_queue_url": "https://sqs.test.invalid/000000000000/media-queue"}
+    )
+
+    task = media_worker._start_scan_events(with_queue, ScanResultStore(sessions), asyncio.Event())
+
+    assert task is None
 
 
 # ---- Tenants

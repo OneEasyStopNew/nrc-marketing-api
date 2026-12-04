@@ -6,11 +6,14 @@ uploads one at a time through lease_media_uploads(), which returns ids only; eve
 in a session bound to the upload's tenant, so row-level security applies.
 
 For each upload it reads exactly the pinned S3 version, then checks, in order: size and SHA-256
-against the declaration, the real file type (images: decoded, with the pixel cap; policy files:
-signature and encoding, see app.services.upload_purposes), the type against the declaration and
-the accepted types, and finally the malware scan. Only a clean
-upload becomes READY, in the same transaction as its immutable assets row; any failed check ends
-it as REJECTED with a safe reason. Nothing reaches validation or generation before that.
+against the declaration, the malware scan (a clean verdict for that exact version), the real file
+type (images: decoded, with the pixel cap; policy files: signature and encoding, see
+app.services.upload_purposes; videos: ffprobe and ffmpeg), and the type against the declaration
+and the accepted types. The scan comes before any parsing, so no parser reads bytes without a
+clean verdict. Only a clean upload becomes READY, in the same transaction as its immutable assets
+row; any failed check ends it as REJECTED with a safe reason. Nothing reaches validation or
+generation before that. In live mode the scanner is GuardDuty Malware Protection for S3, see
+app.services.scanning.
 
 Delivery is at least once. Every change is fenced on this worker's lease and guarded on the
 state, so a crashed, slow or duplicate worker can never move an upload twice or regress it. A
@@ -287,10 +290,15 @@ async def _examine(run: _Run, upload: MediaUpload) -> _Found:
             return _Found(reject=UploadReasonCode.SIZE_MISMATCH)
         if fetched.sha256_hex != upload.declared_checksum_sha256:
             return _Found(reject=UploadReasonCode.CHECKSUM_MISMATCH)
+        # The verdict comes first: ffprobe, ffmpeg and the image decoder never parse bytes that
+        # have no clean verdict.
+        scanned = await _scan(run, upload, path)
+        if scanned.verdict is None or scanned.verdict.outcome is not ScanOutcome.CLEAN:
+            return scanned
         found = await _inspect_file(run, upload, path)
         if found.info is None:
             return found
-        return await _scan(run, upload, path, found.info)
+        return _Found(info=found.info, verdict=scanned.verdict)
 
 
 async def _inspect_file(run: _Run, upload: MediaUpload, path: Path) -> _Found:
@@ -314,7 +322,7 @@ async def _inspect_file(run: _Run, upload: MediaUpload, path: Path) -> _Found:
     return _Found(info=info)
 
 
-async def _scan(run: _Run, upload: MediaUpload, path: Path, info: InspectedFile) -> _Found:
+async def _scan(run: _Run, upload: MediaUpload, path: Path) -> _Found:
     try:
         # The lease is renewed while this runs, so only this timeout ends a scan that hangs.
         async with asyncio.timeout(run.settings.malware_scan_timeout_seconds):
@@ -326,14 +334,14 @@ async def _scan(run: _Run, upload: MediaUpload, path: Path, info: InspectedFile)
         return _Found(reject=UploadReasonCode.INSPECTION_FAILED)
     except ScanUnavailableError, TimeoutError:
         return _Found(retry=UploadReasonCode.SCAN_UNAVAILABLE)
-    return _Found(info=info, verdict=verdict)
+    return _Found(verdict=verdict)
 
 
 async def _record(db: AsyncSession, run: _Run, upload: MediaUpload, found: _Found) -> None:
     if found.retry is not None:
         await _retry_later(db, run, upload, found.retry)
         return
-    if found.reject is not None or found.info is None or found.verdict is None:
+    if found.reject is not None or found.verdict is None:
         await _reject(db, run, upload, found.reject or UploadReasonCode.INSPECTION_FAILED)
         return
     verdict = found.verdict
@@ -348,6 +356,10 @@ async def _record(db: AsyncSession, run: _Run, upload: MediaUpload, found: _Foun
     if verdict.outcome is not ScanOutcome.CLEAN:
         # Only an explicit CLEAN verdict passes; anything else is a scanner fault.
         await _retry_later(db, run, upload, UploadReasonCode.SCAN_UNAVAILABLE)
+        return
+    if found.info is None:
+        # A clean verdict passes only together with the file checks.
+        await _reject(db, run, upload, UploadReasonCode.INSPECTION_FAILED)
         return
     await _ready(db, run, upload, found.info, verdict, scan)
 
