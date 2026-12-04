@@ -253,10 +253,17 @@ def _error(code: str, status: int = 400) -> ClientError:
     return ClientError(response, "DetectDocumentText")
 
 
+def _adapter(client: object, call_budget_seconds: float = 5) -> TextractOcr:
+    return TextractOcr(
+        client=client,  # type: ignore[arg-type]  # a fake with detect_document_text() only
+        call_budget_seconds=call_budget_seconds,
+    )
+
+
 async def test_the_adapter_sends_the_bytes_and_parses_the_answer() -> None:
     client = FakeTextract(_response())
 
-    result = await TextractOcr(client=client, call_budget_seconds=5).read(b"PNG")
+    result = await _adapter(client).read(b"PNG")
 
     assert client.documents == [b"PNG"]
     assert result.text() == "Free treatment\nJoin"
@@ -283,7 +290,7 @@ async def test_each_textract_error_maps_to_retry_or_give_up(
     client = FakeTextract(_error(code, status))
 
     with pytest.raises(expected, match=code if code != "Whatever" else "Whatever") as caught:
-        await TextractOcr(client=client, call_budget_seconds=5).read(b"PNG")
+        await _adapter(client).read(b"PNG")
 
     assert caught.value.retryable is retryable  # type: ignore[attr-defined]  # ProviderError
     # The provider's own message can echo the request: only the code is kept.
@@ -299,7 +306,7 @@ async def test_a_call_past_its_budget_is_unavailable() -> None:
             return _response()
 
     with pytest.raises(ProviderUnavailableError, match="did not answer in time"):
-        await TextractOcr(client=Slow(), call_budget_seconds=0.05).read(b"x")
+        await _adapter(Slow(), 0.05).read(b"x")
 
 
 # ---- the simulator and the factory

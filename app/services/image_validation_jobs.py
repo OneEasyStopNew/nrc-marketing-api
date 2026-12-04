@@ -58,7 +58,7 @@ from app.services import image_judging, judging, policies, rules, validation_job
 from app.services.jobs import transition
 from app.services.media import ImageInfo, MediaRejectedError, inspect_header
 from app.services.policy_context import PolicyContextProvider, StoredManifest
-from app.services.providers.base import ProviderError
+from app.services.providers.base import ProviderError, ProviderUnavailableError
 from app.services.providers.ocr import OcrProvider, OcrResult
 from app.services.providers.text_judge import (
     ImageInput,
@@ -99,6 +99,9 @@ SIMULATED_OCR_GAP: Final = CoverageGap(
 )
 OCR_FAILED_REASON: Final = (
     "The text in the image could not be read ({failure}); a person must review it."
+)
+IMAGE_READ_FAILED_REASON: Final = (
+    "The stored image could not be read in time, so its text was not read; a person must review it."
 )
 OCR_TOO_LARGE_REASON: Final = (
     "The image is larger than the OCR service reads, so its text was not read; a person must "
@@ -239,6 +242,10 @@ async def run(
     if ctx.expired():
         return await _store(db, ctx, _unread(ctx.policy, DEADLINE_REASON))
     image = await _read_image(db, ctx, tools, asset)
+    if image is None or isinstance(image, float):
+        return image
+    if isinstance(image, ModelCheckFailure):
+        return await _store(db, ctx, _unread(ctx.policy, IMAGE_READ_FAILED_REASON))
     if len(image.content) > TEXTRACT_MAX_IMAGE_BYTES:
         return await _store(db, ctx, _unread(ctx.policy, OCR_TOO_LARGE_REASON))
     read = await _read_text(db, ctx, tools, image.content)
@@ -319,11 +326,23 @@ def _size_limit(settings: Settings) -> int:
     return max(settings.upload_image_max_bytes, settings.max_generated_image_bytes)
 
 
-async def _read_image(db: AsyncSession, ctx: _JobContext, tools: _Tools, asset: Asset) -> _Image:
-    """The pinned image's bytes, verified against the pin, and the copy the vision model gets."""
+async def _read_image(
+    db: AsyncSession, ctx: _JobContext, tools: _Tools, asset: Asset
+) -> _Image | ModelCheckFailure | float | None:
+    """The pinned image's bytes, verified against the pin, and the copy the vision model gets.
+
+    A download that outlasts IMAGE_READ_TIMEOUT_SECONDS is retried like a throttled provider call:
+    the delay before the next try, why to give up, or None when another path finished the job.
+    """
     await tools.heartbeat(db)
     try:
-        content = await tools.storage.read(asset.s3_key, version_id=asset.s3_version_id)
+        # The storage client's read timeout applies per socket read, so a slow 20 MB download needs
+        # its own overall limit, below the lease.
+        async with asyncio.timeout(ctx.settings.image_read_timeout_seconds):
+            content = await tools.storage.read(asset.s3_key, version_id=asset.s3_version_id)
+    except TimeoutError:
+        error = ProviderUnavailableError("The stored image did not download in time")
+        return await validation_jobs.retry_or_give_up(db, ctx.job, error, tools.retry_delay)
     except StorageError:
         # Storage is down or the object is gone; the job is not retried for a missing object.
         raise ValidationJobError("The stored image could not be read.") from None
