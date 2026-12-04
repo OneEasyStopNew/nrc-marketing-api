@@ -439,8 +439,12 @@ async def check_ad_account(
     """
     row = await _row(db, ctx, set_id, lock=True)
     if row.state is AccountState.DISCONNECTED or row.token_encrypted is None:
+        # Read before the rollback, which expires the row's attributes.
+        unchanged = AdAccountHealthRead(
+            ad_account=to_read(row), checked=False, recent_rejections=[]
+        )
         await db.rollback()
-        return AdAccountHealthRead(ad_account=to_read(row), checked=False, recent_rejections=[])
+        return unchanged
     before = (row.state, row.account_status, row.disable_reason, tuple(row.missing_permissions))
     rejections: list[RejectedAd] = []
     info: TokenInfo | None = None
