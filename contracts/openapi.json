@@ -18216,7 +18216,8 @@
           "TOKEN_INVALID",
           "REPORT_TOO_LARGE",
           "TOKEN_UNREADABLE",
-          "INTERNAL_ERROR"
+          "INTERNAL_ERROR",
+          "CANCELLED"
         ],
         "title": "SyncErrorCode",
         "description": "Why the last sync attempt failed. The stored figures are the last good ones."

@@ -42,10 +42,13 @@ Contract: `contracts/openapi.json` (tag `ad-spend`). Examples: `contracts/exampl
 One sync of a set (`app/services/ad_spend.py::sync_social_set`), always run by the scheduled job:
 
 1. Checks the ad account is usable (state CONNECTED or TEST_ONLY, token kept, `ads_read`
-   granted) and takes the set's lease (`ad_spend_syncs.lease_until`). The lease is longer than
-   the slowest report the settings allow (6 listings x 100 pages x `HTTP_TIMEOUT_SECONDS`, plus
-   5 minutes; at least 15 minutes), and a sync writes only while the row still holds the lease
-   it took: the write transaction locks the sync row (`FOR UPDATE`) and compares. A sync that
+   granted) and takes the set's lease (`ad_spend_syncs.lease_until`), but only while the set is
+   free and still due: a set another run synced or put in backoff since it was listed is left
+   alone (the worker counts it as skipped, Meta is not called). The lease is longer than the
+   slowest report slice the settings allow (7 listings x 100 pages x `HTTP_TIMEOUT_SECONDS`,
+   plus 5 minutes; at least 15 minutes) and is extended by as much before each further slice. A
+   sync writes only while the row still holds the lease it took: the write transaction locks the
+   sync row (`FOR UPDATE`) and compares. A sync that
    outlived its lease anyway (another one took the set over) writes nothing and is logged
    (`ad spend sync lost its lease`). So two syncs of one set never both write, and older
    figures never land over newer ones.
@@ -53,10 +56,13 @@ One sync of a set (`app/services/ad_spend.py::sync_social_set`), always run by t
    It is never logged or returned.
 3. Reads, all with GET and Graph version `META_GRAPH_VERSION` (`v26.0`, as NRC-51):
    `act_<id>/campaigns`, `act_<id>/adsets` (budgets only), `act_<id>/ads`, then
-   `act_<id>/insights` with `level=campaign` and `level=ad`, `time_increment=1`,
-   `time_range={since, until}`, fields `spend,impressions,clicks,results`, and once more with
-   `level=campaign&date_preset=maximum` for lifetime spend. Paged; more than 100 pages fails
-   the sync as `REPORT_TOO_LARGE` rather than store part of it.
+   `act_<id>/insights` with `level=campaign` and `level=ad` (with `adset_id`),
+   `time_increment=1`, `time_range={since, until}`, fields `spend,impressions,clicks,results`,
+   and with `date_preset=maximum` at `level=campaign` and `level=adset` for lifetime spend.
+   The window is read in slices of 30 days, oldest first, and merged before anything is written.
+   Paged; a listing over 100 pages fails the sync as `REPORT_TOO_LARGE` rather than store part
+   of it, with a message naming the slice; the set then waits `AD_SPEND_RETRY_MAX_SECONDS` (6 h)
+   instead of retrying every run.
 4. Days read: the first sync reads `AD_SPEND_SYNC_BACKFILL_DAYS` (90); later ones re-read the
    last `AD_SPEND_SYNC_LOOKBACK_DAYS` (28, Meta revises recent days as attribution settles) plus
    any gap since the last sync. "Today" is the ad account's local day, computed in Postgres.
@@ -69,19 +75,20 @@ One sync of a set (`app/services/ad_spend.py::sync_social_set`), always run by t
 
 Failures never touch the stored figures. The sync row records `last_outcome` (FAILED or
 THROTTLED), `last_error_code` (`META_ERROR`, `THROTTLED`, `TOKEN_INVALID`, `REPORT_TOO_LARGE`,
-`TOKEN_UNREADABLE`, or `INTERNAL_ERROR` for anything else, such as a database error, which the
-worker also logs with its traceback), the message (Meta's, never a token), and
+`TOKEN_UNREADABLE`, `CANCELLED` when the job stopped mid-sync, or `INTERNAL_ERROR` for anything
+else, such as a database error, which the worker also logs with its traceback), the message (Meta's, never a token), and
 `next_attempt_at`: exponential backoff with jitter (`AD_SPEND_RETRY_BASE_SECONDS` 300 doubling
 up to `AD_SPEND_RETRY_MAX_SECONDS` 6 h), or Meta's own estimate when it gives a longer one.
-Every failure frees the lease at once; only a killed process leaves it to run out. A token Meta rejects is left to NRC-51's health
-check (`POST .../ad-account/check`) to mark EXPIRED or REVOKED.
+Every failure and a cancelled sync free the lease at once; only a process killed without its
+SIGTERM grace (SIGKILL, a node lost) leaves the lease to run out. A token Meta rejects is left
+to NRC-51's health check (`POST .../ad-account/check`) to mark EXPIRED or REVOKED.
 
 Rate limits: error codes 4, 17, 613, 80000, 80003, 80004 and 80014 are throttling. The client
 reads `X-Business-Use-Case-Usage`, `X-Ad-Account-Usage` and `X-FB-Ads-Insights-Throttle` on
 every response and stops the sync (THROTTLED) once any reported use reaches
 `AD_SPEND_USAGE_CEILING_PCT` (75%), waiting `estimated_time_to_regain_access` /
 `reset_time_duration` when Meta gives them. There are no retries inside a sync: the next
-scheduled run is the retry.
+scheduled run is the retry, after the backoff.
 
 ## Scheduling
 
@@ -93,7 +100,10 @@ run it from a cron schedule (every 15 minutes is enough; each set is only due on
 for up to `AD_SPEND_SYNC_BATCH_SIZE` due sets across tenants: never synced first, then the ones
 an admin asked for, then the longest waiting. A set bound to another ad account is due at once.
 It syncs each under its own tenant (RLS), one after another. One set's failure is recorded and
-the run moves on. On SIGTERM it stops before the next set.
+the run moves on. On SIGTERM it takes no further set, gives the running sync
+`AD_SPEND_STOP_GRACE_SECONDS` (20) to finish, then cancels it; the cancelled sync frees its set
+(`CANCELLED`, figures kept) before the process exits. Keep the grace under the pod's
+`terminationGracePeriodSeconds` (30 by default).
 
 **Off unless configured:** `AD_SPEND_SYNC_ENABLED=false` (default) makes the job exit at once
 without calling Meta and asking for a sync answer 501. The reads still serve stored figures, with
@@ -101,7 +111,9 @@ without calling Meta and asking for a sync answer 501. The reads still serve sto
 
 No Helm CronJob is added here: the chart is on NRC-26's branch (not in this base). When it
 lands, add a CronJob running `python -m app.workers.ad_spend` with the worker image, service
-account and secrets of the connector worker.
+account and secrets of the connector worker, and `concurrencyPolicy: Forbid` so runs never
+overlap (the claim would still keep two runs off one set, but they would compete for Meta's
+limit).
 
 ## Freshness
 
@@ -114,6 +126,9 @@ account and secrets of the connector worker.
   `last_outcome`, `last_trigger` (SCHEDULED or MANUAL), `last_error_code`, `last_error_message`,
   `next_sync_after`.
 - `synced_from_date` / `synced_to_date`: days the stored figures cover; `covers_window`.
+  Totals, daily rows and campaign and ad metrics only count days within this coverage of the
+  current binding: rows left from before a gap, or from an earlier binding of the same ad
+  account, are not added in.
 - `complete`: the window is covered and ended more than the lookback before the last synced
   day, so Meta won't revise it again (like NRC-45's `complete`).
 - `sync_paused_reason`: the sync is off, or the ad account isn't readable (disconnected,
@@ -127,15 +142,19 @@ Evaluated per campaign at every successful sync (`evaluate_pacing`), with
 `AD_PACING_TOLERANCE_PCT` (default 20):
 
 - Budget: the campaign's daily or lifetime budget. Without one, the sum of its ad sets'
-  budgets, counting the ad sets whose spend the actual figure includes:
-  - lifetime: every ad set not deleted (one that finished or was paused spent part of the
+  budgets, counting these ad sets, and actual spend is then those ad sets' spend only:
+  - lifetime: every ad set Meta still lists (one that finished or was paused spent part of the
     lifetime spend); the flight runs from the earliest start to the latest end;
   - daily: the ad sets running now or that spent today (one paused this afternoon spent part of
     today's spend).
-  While none qualifies (all paused, nothing spent), all ad sets show the budget the campaign
-  would run with. A mix of daily and lifetime budgets: NO_BUDGET.
+  A deleted ad set is not listed, so neither its budget nor its spend counts: A ($500, spent
+  $400, deleted) and B ($500, spent $50, halfway) paces B's $50 against $250 (ON_TRACK), not the
+  campaign's $450 (AHEAD). While no daily ad set qualifies (all paused, nothing spent), all ad
+  sets show the budget the campaign would run with. No ad set left, or a mix of daily and
+  lifetime budgets: NO_BUDGET.
 - **Daily budget:** expected = budget x (time elapsed in the account's local day, at least 1 h)
-  / (length of that day, 23 to 25 h on DST days); actual = today's spend.
+  / (length of that day, 23 to 25 h on DST days); actual = today's spend (of the counted ad
+  sets, for an ad set budget).
 - **Lifetime budget:** expected = budget x (now - start, at least 1 day) / (stop - start),
   capped at the budget; actual = spend since the campaign began (`date_preset=maximum`).
 - Shares are computed in Decimal from whole seconds. ratio = actual / expected.
@@ -149,7 +168,9 @@ OVER_BUDGET is a warning to look, not proof of overspend.
 
 Alert state is in `pacing` on each campaign (`state`, `alert`, `ratio`, `expected_spend`,
 `actual_spend`, `tolerance_pct`, `evaluated_at`) and in the summary's `pacing_alert_count` and
-`pacing_alerts` (the first 50 by Meta campaign id). Entering
+`pacing_alerts` (the first 50 by Meta campaign id). The count and the list only include
+campaigns Meta listed at the last successful sync of the current binding, so there are none
+before that sync. Entering
 AHEAD or OVER_BUDGET writes `AD_PACING_ALERT` to `social_access_events` (the audit trail NRC-51
 uses for ad account changes) and logs `ad pacing alert ...` at WARNING; leaving it writes
 `AD_PACING_CLEARED`. A campaign staying in the same state writes nothing more.
@@ -179,9 +200,10 @@ Meta campaign id they create to join to spend, results and pacing; nothing here 
 
 `ad_spend_syncs` (one per set: freshness, error, backoff, lease, coverage), `ad_campaigns`,
 `ad_campaign_ads`, `ad_daily_metrics` (one row per day per campaign and per ad). All have RLS
-ENABLE + FORCE with `tenant_isolation`. `marketing_app` and `marketing_worker` may SELECT,
-INSERT and UPDATE the first three; `ad_daily_metrics` gets SELECT, INSERT and DELETE (a sync
-replaces its window and never updates a row). The
+ENABLE + FORCE with `tenant_isolation`. `marketing_app` (the API) may SELECT the figures and
+SELECT, INSERT and UPDATE `ad_spend_syncs` (asking for a sync upserts it). `marketing_worker`
+may SELECT, INSERT and UPDATE the first three; `ad_daily_metrics` gets SELECT, INSERT and DELETE
+(a sync replaces its window and never updates a row). The
 worker may now SELECT `social_set_ad_accounts` (to decrypt the token). Migration
 `7f19e5eae716` (after NRC-51's `3fead7c51ed6`); its downgrade drops the figures, which the next
 sync reads again.
@@ -193,7 +215,8 @@ sync reads again.
 `AD_SPEND_SYNC_BATCH_SIZE` (50), `AD_SPEND_USAGE_CEILING_PCT` (75),
 `AD_SPEND_RETRY_BASE_SECONDS` (300), `AD_SPEND_RETRY_MAX_SECONDS` (21600),
 `AD_SPEND_STALE_AFTER_SECONDS` (10800, not below the interval),
-`AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS` (300), `AD_PACING_TOLERANCE_PCT` (20). No new secret.
+`AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS` (300), `AD_SPEND_STOP_GRACE_SECONDS` (20),
+`AD_PACING_TOLERANCE_PCT` (20). No new secret.
 
 ## What is simulated
 
