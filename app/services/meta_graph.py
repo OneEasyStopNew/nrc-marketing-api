@@ -280,6 +280,10 @@ class MetaAdsGraph(Protocol):
     async def debug_token(self, token: SecretStr) -> TokenInfo: ...
 
 
+class MetaConnectGraph(MetaGraph, MetaAdsGraph, Protocol):
+    """Everything the shared OAuth callback may need: organic (NRC-13) and ads (NRC-51) logins."""
+
+
 AD_ACCOUNT_FIELDS: Final = (
     "account_id,name,currency,timezone_name,account_status,disable_reason,spend_cap,"
     "amount_spent,business{id,name}"

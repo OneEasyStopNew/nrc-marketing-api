@@ -110,7 +110,8 @@ class ExportNotReadyError(ConflictError):
 
 
 class AccountNotOfferedError(ConflictError):
-    # details: channel and provider_account_id of the first selection the Meta login did not list.
+    # details: channel and provider_account_id of the first selection the Meta login did not list
+    # (ad_account_id for an ads login, NRC-51).
     code = "ACCOUNT_NOT_OFFERED"
     default_message = "That account was not offered by this Meta login."
 

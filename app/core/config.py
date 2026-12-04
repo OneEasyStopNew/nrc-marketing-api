@@ -214,6 +214,11 @@ class Settings(RetrievalSettings):
     # live: Advanced Access granted.
     meta_app_mode: Literal["development", "in_review", "live"] = "development"
     meta_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # Ads permissions (NRC-51). standard: people with a role on the Meta app can use their own
+    # ad accounts, which is all NRC's own ad account needs. in_review: Advanced Access for
+    # ads_read/ads_management is submitted (ad accounts show PENDING_APP_REVIEW). advanced:
+    # granted. META_APP_MODE=development still makes every ad account TEST_ONLY.
+    meta_ads_access: Literal["standard", "in_review", "advanced"] = "standard"
     # The web app's address; after the callback the browser lands on its accounts page.
     web_app_url: HttpUrl | None = None
     # 32-byte AES key, base64, prefixed with a key id: "<key-id>:<base64>". Encrypts provider
