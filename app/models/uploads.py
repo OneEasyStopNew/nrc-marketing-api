@@ -24,6 +24,7 @@ from app.models.enums import (
     CleanupOutcome,
     CleanupReason,
     IdentifiablePerson,
+    ScanResultStatus,
     UploadPurpose,
     UploadState,
     enum_column,
@@ -213,3 +214,26 @@ class StorageCleanupCursor(Base):
     key_marker: Mapped[str | None] = mapped_column(String(1024))
     version_marker: Mapped[str | None] = mapped_column(String(1024))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class MediaScanResult(Base):
+    """The malware scan result GuardDuty reported for one object version.
+
+    Written by the media worker from the scan-result events on the media queue, and read by the
+    GuardDuty scanner. Keyed by bucket, key and version id, so a result only ever applies to the
+    version it was reported for (a later upload to the same key has another version id). Not
+    tenant data: an event carries no tenant, so there is no RLS. marketing_worker may select,
+    insert and change the status; marketing_app gets nothing.
+    """
+
+    __tablename__ = "media_scan_results"
+
+    bucket: Mapped[str] = mapped_column(String(63), primary_key=True)
+    s3_key: Mapped[str] = mapped_column(String(1024), primary_key=True)
+    s3_version_id: Mapped[str] = mapped_column(String(1024), primary_key=True)
+    status: Mapped[ScanResultStatus] = mapped_column(enum_column(ScanResultStatus))
+    # When the scan finished, as GuardDuty reports it; a newer report replaces an older one.
+    reported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

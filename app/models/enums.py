@@ -411,6 +411,16 @@ class CleanupReason(StrEnum):
     STRAY_VERSION = "STRAY_VERSION"
 
 
+class ScanResultStatus(StrEnum):
+    # GuardDuty Malware Protection for S3 scan results (event scanResultStatus, and the value of
+    # the GuardDutyMalwareScanStatus object tag). Only NO_THREATS_FOUND is clean.
+    NO_THREATS_FOUND = "NO_THREATS_FOUND"
+    THREATS_FOUND = "THREATS_FOUND"
+    UNSUPPORTED = "UNSUPPORTED"
+    ACCESS_DENIED = "ACCESS_DENIED"
+    FAILED = "FAILED"
+
+
 class CleanupOutcome(StrEnum):
     # How a deletion intent (storage_cleanup_intents) was settled; NULL while still open.
     DELETED = "DELETED"
