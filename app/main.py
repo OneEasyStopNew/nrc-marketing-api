@@ -23,6 +23,7 @@ from app.api.routes import (
     policies,
     policy_admin,
     policy_uploads,
+    social_access,
     studies,
     workflows,
 )
@@ -114,6 +115,7 @@ def create_app() -> FastAPI:
         jobs.router,
         assets.router,
         channel_accounts.router,
+        social_access.router,
         approvals.router,
         policy_uploads.router,
         policy_admin.router,
@@ -130,7 +132,7 @@ def create_app() -> FastAPI:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=list(settings.cors_origins),
-            allow_methods=["GET", "POST", "PATCH"],
+            allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE"],
             allow_headers=[
                 "Authorization",
                 "Content-Type",

@@ -19,6 +19,15 @@ from app.models.policy_graph import (
     PolicySource,
     PolicySourceClause,
 )
+from app.models.social_access import (
+    AccessGroup,
+    AccessGroupGrant,
+    AccessGroupMember,
+    SocialAccessEvent,
+    SocialEntitlement,
+    SocialSet,
+    SocialSetAccount,
+)
 from app.models.studies import Study, StudySnapshot
 from app.models.tenancy import Membership, MembershipStudy, Tenant
 from app.models.uploads import (
@@ -30,6 +39,9 @@ from app.models.uploads import (
 from app.models.validations import TextSuggestion, TextValidationSet, ValidationRun
 
 __all__ = [
+    "AccessGroup",
+    "AccessGroupGrant",
+    "AccessGroupMember",
     "Approval",
     "ApprovalInvalidation",
     "Asset",
@@ -58,6 +70,10 @@ __all__ = [
     "PolicySource",
     "PolicySourceClause",
     "ProviderSpend",
+    "SocialAccessEvent",
+    "SocialEntitlement",
+    "SocialSet",
+    "SocialSetAccount",
     "StorageCleanupAudit",
     "StorageCleanupCursor",
     "StorageCleanupIntent",
