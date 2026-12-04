@@ -604,3 +604,15 @@ class ReviewItemKind(StrEnum):
     NODE = "node"
     EDGE = "edge"
     WORDING = "wording"
+
+
+class GenerationRequestReason(StrEnum):
+    # details.reason of GENERATION_REQUEST_INVALID: the frontend branches on these.
+    MODEL_NOT_ENABLED = "MODEL_NOT_ENABLED"
+    IMAGE_TEXT_REQUIRED = "IMAGE_TEXT_REQUIRED"
+    # The draft has image text and the chosen model, or the switch for style templates, can't
+    # put it in the image.
+    IMAGE_TEXT_NOT_SUPPORTED = "IMAGE_TEXT_NOT_SUPPORTED"
+    # The text can't go in the model's prompt as it is (for example a line with a quote mark).
+    IMAGE_TEXT_INVALID = "IMAGE_TEXT_INVALID"
+    BRIEF_TOO_LONG = "BRIEF_TOO_LONG"

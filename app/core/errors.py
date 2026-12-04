@@ -328,7 +328,7 @@ class ValidationLimitError(AppError):
 
 
 class GenerationRequestError(AppError):
-    # details.reason is MODEL_NOT_ENABLED, IMAGE_TEXT_REQUIRED or BRIEF_TOO_LONG.
+    # details.reason is a GenerationRequestReason.
     code = "GENERATION_REQUEST_INVALID"
     default_message = "This generation request cannot be accepted."
 

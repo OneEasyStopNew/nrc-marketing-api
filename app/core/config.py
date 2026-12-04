@@ -120,6 +120,15 @@ class Settings(RetrievalSettings):
     # the agreed image budget per generation (17 Nov 2026; images only, video has none yet). One
     # dollar bounds a typo; a still image costing more is a misconfiguration.
     generation_max_cost_usd_per_image: Decimal = Field(default=Decimal("0.09"), ge=0, le=1)
+    # Rollout switch (Firoz, NRC-10): wraps the brief in the model's approved style template
+    # (app.services.providers.prompt_templates; Soul 2 has none). Off sends the brief as typed.
+    # Read by the API (a draft with image text is admitted only while it is on) and by the worker
+    # (what is sent): both must get the same value, from the same chart env, or text jobs are
+    # accepted and then fail PROMPT_TEMPLATE_UNAVAILABLE. Remove once Vishnu has the repeat-run
+    # results and has decided the default: delete this setting, the gate in
+    # connector._template_version and the check in jobs._check_request_fits, and keep the tests
+    # of the off path.
+    generation_prompt_templates_enabled: bool = False
     # Cap on provider spend across all tenants (reserved estimates plus committed costs), kept per
     # provider in provider_spend. A job that would pass it fails BUDGET_EXHAUSTED before submit.
     # 250 times the default: room to grow, but a typo cannot remove the cap.

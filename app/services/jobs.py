@@ -19,10 +19,17 @@ from app.core.errors import (
     GenerationRequestError,
     JobNotCancellableError,
     NotFoundError,
+    ValidationNotPassedError,
 )
 from app.db.session import bind_tenant
 from app.models import Creative, CreativeVersion, CreditReservation, Job, OutboxEvent, Tenant
-from app.models.enums import FORMAT_SPECS, ExecutionState, FormatSpec, JobStage
+from app.models.enums import (
+    FORMAT_SPECS,
+    ExecutionState,
+    FormatSpec,
+    GenerationRequestReason,
+    JobStage,
+)
 from app.models.jobs import ReservationState
 from app.schemas.jobs import (
     CreativeJobCreate,
@@ -35,6 +42,11 @@ from app.schemas.jobs import (
 from app.services import generation_checks, idempotency
 from app.services.providers.base import HIGGSFIELD_NAME
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
+from app.services.providers.prompt_templates import (
+    PromptTemplateError,
+    build_prompt,
+    check_image_text,
+)
 from app.services.providers.simulator import SIMULATOR_MODEL, SIMULATOR_NAME
 
 logger = logging.getLogger(__name__)
@@ -100,11 +112,17 @@ async def accept_creative_job(
 
     chosen = _choose_model(settings, data.model)
     provider, model = _provider_for(settings, chosen)
-    eligible = await generation_checks.assert_generation_eligible(
-        db, ctx, data.creative_id, data.creative_version
-    )
+    try:
+        eligible = await generation_checks.assert_generation_eligible(
+            db, ctx, data.creative_id, data.creative_version
+        )
+    except ValidationNotPassedError as error:
+        # Validating the image text can't help a model that cannot render it: say that first.
+        if chosen is not None and (error.details or {}).get("input_kind") == "image_text":
+            await _check_request_fits(db, ctx.tenant_id, data, chosen, settings)
+        raise
     if chosen is not None:
-        await _check_request_fits(db, ctx.tenant_id, data, chosen)
+        await _check_request_fits(db, ctx.tenant_id, data, chosen, settings)
     # Serialise admission per tenant, so two requests cannot both take the last slot.
     await db.execute(
         select(func.pg_advisory_xact_lock(func.hashtextextended(f"generation:{ctx.tenant_id}", 0)))
@@ -162,6 +180,9 @@ class JobContent:
     # What a generation job was accepted for: its creative version's prompt and format.
     prompt: str
     spec: FormatSpec
+    # One entry per line of the version's image text; empty when it has none. Versions are
+    # immutable, so a resend reads the same lines the job was priced with.
+    image_text: tuple[str, ...]
 
 
 class JobContentMissingError(Exception):
@@ -174,7 +195,9 @@ async def job_content(db: AsyncSession, job: Job) -> JobContent:
     # Runs under the job's tenant (RLS); the version is fixed on the job when it is accepted.
     row = (
         await db.execute(
-            select(CreativeVersion.prompt, CreativeVersion.post_format).where(
+            select(
+                CreativeVersion.prompt, CreativeVersion.post_format, CreativeVersion.image_text
+            ).where(
                 CreativeVersion.tenant_id == job.tenant_id,
                 CreativeVersion.creative_id == job.creative_id,
                 CreativeVersion.version == job.creative_version,
@@ -183,7 +206,11 @@ async def job_content(db: AsyncSession, job: Job) -> JobContent:
     ).one_or_none()
     if row is None:
         raise JobContentMissingError("The job's creative version could not be found.")
-    return JobContent(prompt=row.prompt, spec=FORMAT_SPECS[row.post_format])
+    return JobContent(
+        prompt=row.prompt,
+        spec=FORMAT_SPECS[row.post_format],
+        image_text=() if row.image_text is None else tuple(row.image_text.split("\n")),
+    )
 
 
 def provider_idempotency_key(job_id: UUID) -> str:
@@ -462,7 +489,8 @@ def _choose_model(settings: Settings, requested: str | None) -> str | None:
         return None
     if model not in settings.enabled_image_models or model not in PINNED_MODELS:
         raise GenerationRequestError(
-            "This image model is not available.", details={"reason": "MODEL_NOT_ENABLED"}
+            "This image model is not available.",
+            details={"reason": GenerationRequestReason.MODEL_NOT_ENABLED},
         )
     return model
 
@@ -477,27 +505,77 @@ def _provider_for(settings: Settings, model: str | None) -> tuple[str, str]:
 
 
 async def _check_request_fits(
-    db: AsyncSession, tenant_id: UUID, data: CreativeJobCreate, model: str
+    db: AsyncSession, tenant_id: UUID, data: CreativeJobCreate, model: str, settings: Settings
 ) -> None:
-    # Drafts have no image-text field yet (drafts are Dinesh's), so every draft is no-text mode:
-    # the text-in-image model needs that field and its validation first.
-    if PINNED_MODELS[model].text_in_image:
-        raise GenerationRequestError(
-            "This model is only for images with text; add the text to show in the image first.",
-            details={"reason": "IMAGE_TEXT_REQUIRED"},
+    # A draft with image text goes only to a model that renders text, through its style template;
+    # a text model without image text has nothing to render.
+    row = (
+        await db.execute(
+            select(
+                CreativeVersion.prompt, CreativeVersion.post_format, CreativeVersion.image_text
+            ).where(
+                CreativeVersion.tenant_id == tenant_id,
+                CreativeVersion.creative_id == data.creative_id,
+                CreativeVersion.version == data.creative_version,
+            )
         )
-    brief = await db.scalar(
-        select(func.char_length(CreativeVersion.prompt)).where(
-            CreativeVersion.tenant_id == tenant_id,
-            CreativeVersion.creative_id == data.creative_id,
-            CreativeVersion.version == data.creative_version,
-        )
-    )
+    ).one_or_none()
+    prompt = None if row is None else row.prompt
+    post_format = None if row is None else row.post_format
+    image_text = None if row is None else row.image_text
+    brief = None if prompt is None else len(prompt)
+    pinned = PINNED_MODELS[model]
+    if image_text is None:
+        if pinned.text_in_image:
+            raise GenerationRequestError(
+                "This model is only for images with text; add the text to show in the image first.",
+                details={"reason": GenerationRequestReason.IMAGE_TEXT_REQUIRED},
+            )
+    else:
+        if (
+            not pinned.text_in_image
+            or pinned.prompt_template is None
+            or not settings.generation_prompt_templates_enabled
+        ):
+            raise GenerationRequestError(
+                "This model cannot put the image text in the image; choose a model that can.",
+                details={"reason": GenerationRequestReason.IMAGE_TEXT_NOT_SUPPORTED},
+            )
+        try:
+            check_image_text(image_text.split("\n"))
+        except PromptTemplateError as error:
+            raise GenerationRequestError(
+                "The image text has a line this model cannot show exactly; edit it first.",
+                details={"reason": GenerationRequestReason.IMAGE_TEXT_INVALID},
+            ) from error
+        if prompt is not None and post_format is not None:
+            # The real prompt, not an assumed template room: it also needs wording for the
+            # draft's aspect ratio, and the text may have grown when it was normalised.
+            try:
+                built = build_prompt(
+                    pinned.prompt_template,
+                    prompt,
+                    FORMAT_SPECS[post_format].aspect_ratio,
+                    image_text.split("\n"),
+                )
+            except PromptTemplateError as error:
+                raise GenerationRequestError(
+                    "This model's style template has no layout for this post format.",
+                    details={"reason": GenerationRequestReason.IMAGE_TEXT_NOT_SUPPORTED},
+                ) from error
+            if len(built) > pinned.max_prompt_chars:
+                raise GenerationRequestError(
+                    "The brief and image text together are longer than this model allows.",
+                    details={
+                        "reason": GenerationRequestReason.BRIEF_TOO_LONG,
+                        "max_brief_chars": max_brief_chars(model),
+                    },
+                )
     limit = max_brief_chars(model)
     if brief is not None and brief > limit:
         raise GenerationRequestError(
             f"The brief is longer than this model's {limit} characters.",
-            details={"reason": "BRIEF_TOO_LONG", "max_brief_chars": limit},
+            details={"reason": GenerationRequestReason.BRIEF_TOO_LONG, "max_brief_chars": limit},
         )
 
 
