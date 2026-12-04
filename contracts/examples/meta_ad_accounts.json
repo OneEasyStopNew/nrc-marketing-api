@@ -1,0 +1,187 @@
+{
+  "_note": "NRC-51 sample responses for the ad account of a social set. Validated against the API schemas by tests/test_contract.py. The ad account 2235656277295249 is the staging sandbox (no payment method, so nothing can spend); every other id, name and time is synthetic. Flow: POST /integrations/meta/ads/connect -> send the browser to authorization_url -> Meta -> GET /webhooks/meta/oauth/callback (this API) -> 303 to <web>/accounts?meta_connection=<id>&meta_connect=select_accounts -> GET /integrations/meta/ads/connections/{id} -> admin picks one -> PUT /social-sets/{set}/ad-account -> POST .../ad-account/check. Money is in the currency's basic unit (cents for USD). Tokens never reach the browser.",
+  "meta_ads_connect_started": {
+    "request": "POST /v1/marketing/integrations/meta/ads/connect  {\"return_path\": \"/settings/ads\"}",
+    "status": 201,
+    "schema": "MetaConnectStarted",
+    "body": {
+      "connection_id": "5a1d7c3e-2b4f-4e8a-9c6d-0f1e2d3c4b5a",
+      "authorization_url": "https://www.facebook.com/v26.0/dialog/oauth?client_id=1234567890&redirect_uri=https%3A%2F%2Fapi.example.org%2Fwebhooks%2Fmeta%2Foauth%2Fcallback&state=7b0e6a52....<secret>&scope=business_management%2Cads_read%2Cads_management&response_type=code&auth_type=rerequest",
+      "expires_at": "2026-12-04T09:30:00Z"
+    }
+  },
+  "meta_ads_connection_awaiting_selection": {
+    "request": "GET /v1/marketing/integrations/meta/ads/connections/5a1d7c3e-2b4f-4e8a-9c6d-0f1e2d3c4b5a  (only the admin who started it)",
+    "status": 200,
+    "schema": "MetaAdsConnectionRead",
+    "body": {
+      "connection_id": "5a1d7c3e-2b4f-4e8a-9c6d-0f1e2d3c4b5a",
+      "status": "AWAITING_SELECTION",
+      "error_code": null,
+      "expires_at": "2026-12-04T09:40:00Z",
+      "permissions": ["ads_management", "ads_read"],
+      "missing_permissions": [],
+      "ad_accounts": [
+        {
+          "ad_account_id": "2235656277295249",
+          "name": "NRC Staging Sandbox",
+          "currency": "USD",
+          "timezone_name": "America/New_York",
+          "account_status": 1,
+          "account_status_name": "ACTIVE",
+          "disable_reason": 0,
+          "disable_reason_name": "NONE",
+          "spend_cap": null,
+          "amount_spent": 0,
+          "business_id": "800000000000001",
+          "business_name": "NRC Business Portfolio"
+        }
+      ]
+    }
+  },
+  "meta_ads_connection_no_ad_accounts": {
+    "request": "GET /v1/marketing/integrations/meta/ads/connections/6b2e8d4f-3c5a-4f9b-8d7e-1a2b3c4d5e6f",
+    "status": 200,
+    "schema": "MetaAdsConnectionRead",
+    "body": {
+      "connection_id": "6b2e8d4f-3c5a-4f9b-8d7e-1a2b3c4d5e6f",
+      "status": "FAILED",
+      "error_code": "no_ad_accounts",
+      "expires_at": "2026-12-04T09:30:00Z",
+      "permissions": ["ads_read"],
+      "missing_permissions": ["ads_management"],
+      "ad_accounts": []
+    }
+  },
+  "ad_account_bound_test_only": {
+    "request": "PUT /v1/marketing/social-sets/0e4c2a18-7d6b-4f3e-9a8c-5b1d2e3f4a6b/ad-account  {\"connection_id\": \"5a1d7c3e-2b4f-4e8a-9c6d-0f1e2d3c4b5a\", \"ad_account_id\": \"2235656277295249\"}  (staging: META_APP_MODE=development)",
+    "status": 200,
+    "schema": "SocialSetAdAccountRead",
+    "body": {
+      "ad_account_id": "2235656277295249",
+      "name": "NRC Staging Sandbox",
+      "currency": "USD",
+      "timezone_name": "America/New_York",
+      "account_status": 1,
+      "account_status_name": "ACTIVE",
+      "disable_reason": 0,
+      "disable_reason_name": "NONE",
+      "spend_cap": null,
+      "amount_spent": 0,
+      "business_id": "800000000000001",
+      "business_name": "NRC Business Portfolio",
+      "id": "3f9a1b2c-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+      "social_set_id": "0e4c2a18-7d6b-4f3e-9a8c-5b1d2e3f4a6b",
+      "state": "TEST_ONLY",
+      "state_reason": "The Meta app is in development mode: only ad accounts of people with a role on the app can be used.",
+      "permissions": ["ads_management", "ads_read"],
+      "missing_permissions": [],
+      "connected_by": "cognito-sub-admin-1",
+      "connected_at": "2026-12-04T09:31:12Z",
+      "expires_at": "2027-02-02T09:31:12Z",
+      "last_checked_at": "2026-12-04T09:31:12Z",
+      "disconnected_at": null,
+      "capabilities": {
+        "read_ads": true,
+        "manage_ads": true,
+        "can_deliver": true,
+        "reasons": []
+      }
+    }
+  },
+  "ad_account_permission_missing": {
+    "request": "GET /v1/marketing/social-sets/0e4c2a18-7d6b-4f3e-9a8c-5b1d2e3f4a6b/ad-account  (ads_management declined at login)",
+    "status": 200,
+    "schema": "SocialSetAdAccountRead",
+    "body": {
+      "ad_account_id": "2235656277295249",
+      "name": "NRC Staging Sandbox",
+      "currency": "USD",
+      "timezone_name": "America/New_York",
+      "account_status": 1,
+      "account_status_name": "ACTIVE",
+      "disable_reason": 0,
+      "disable_reason_name": "NONE",
+      "spend_cap": null,
+      "amount_spent": 0,
+      "business_id": "800000000000001",
+      "business_name": "NRC Business Portfolio",
+      "id": "3f9a1b2c-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+      "social_set_id": "0e4c2a18-7d6b-4f3e-9a8c-5b1d2e3f4a6b",
+      "state": "PERMISSION_MISSING",
+      "state_reason": "Meta did not grant: ads_management. Connect the ad account again and allow them.",
+      "permissions": ["ads_read"],
+      "missing_permissions": ["ads_management"],
+      "connected_by": "cognito-sub-admin-1",
+      "connected_at": "2026-12-04T09:31:12Z",
+      "expires_at": "2027-02-02T09:31:12Z",
+      "last_checked_at": "2026-12-04T09:31:12Z",
+      "disconnected_at": null,
+      "capabilities": {
+        "read_ads": false,
+        "manage_ads": false,
+        "can_deliver": false,
+        "reasons": ["The ad account is PERMISSION_MISSING.", "Meta did not grant ads_management."]
+      }
+    }
+  },
+  "ad_account_health_with_rejection": {
+    "request": "POST /v1/marketing/social-sets/0e4c2a18-7d6b-4f3e-9a8c-5b1d2e3f4a6b/ad-account/check",
+    "status": 200,
+    "schema": "AdAccountHealthRead",
+    "body": {
+      "ad_account": {
+        "ad_account_id": "2235656277295249",
+        "name": "NRC Staging Sandbox",
+        "currency": "USD",
+        "timezone_name": "America/New_York",
+        "account_status": 1,
+        "account_status_name": "ACTIVE",
+        "disable_reason": 0,
+        "disable_reason_name": "NONE",
+        "spend_cap": null,
+        "amount_spent": 0,
+        "business_id": "800000000000001",
+        "business_name": "NRC Business Portfolio",
+        "id": "3f9a1b2c-4d5e-4f60-8a7b-9c0d1e2f3a4b",
+        "social_set_id": "0e4c2a18-7d6b-4f3e-9a8c-5b1d2e3f4a6b",
+        "state": "TEST_ONLY",
+        "state_reason": "The Meta app is in development mode: only ad accounts of people with a role on the app can be used.",
+        "permissions": ["ads_management", "ads_read"],
+        "missing_permissions": [],
+        "connected_by": "cognito-sub-admin-1",
+        "connected_at": "2026-12-04T09:31:12Z",
+        "expires_at": "2027-02-02T09:31:12Z",
+        "last_checked_at": "2026-12-04T10:05:40Z",
+        "disconnected_at": null,
+        "capabilities": {
+          "read_ads": true,
+          "manage_ads": true,
+          "can_deliver": true,
+          "reasons": []
+        }
+      },
+      "checked": true,
+      "recent_rejections": [
+        {
+          "ad_id": "120000000000001",
+          "name": "Sleep study recruitment - draft A",
+          "effective_status": "DISAPPROVED",
+          "reasons": ["Personal Health: Ads must not imply knowledge of a person's health condition."]
+        }
+      ]
+    }
+  },
+  "ad_account_none": {
+    "request": "GET /v1/marketing/social-sets/7c3b1a29-8e4d-4a2f-b6c5-d9e8f7a6b5c4/ad-account  (no ad account bound yet)",
+    "status": 404,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "NOT_FOUND",
+      "message": "This social set has no ad account.",
+      "request_id": "req-5d2f3a1b",
+      "details": null,
+      "retryable": false
+    }
+  }
+}
