@@ -156,7 +156,7 @@ DEMO_POLICY_RULES: tuple[dict[str, object], ...] = (
         "gate": "completeness",
         "severity": "critical",
         "mandatory": True,
-        "applies_to": ["text"],
+        "applies_to": ["text", "image"],
         "source": {"source_id": "study-snapshot", "clause": "required_disclosures"},
     },
     {
@@ -168,7 +168,7 @@ DEMO_POLICY_RULES: tuple[dict[str, object], ...] = (
         "gate": "study_facts",
         "severity": "critical",
         "mandatory": True,
-        "applies_to": ["brief", "text", "image_text"],
+        "applies_to": ["brief", "text", "image", "image_text"],
         "source": {"source_id": "study-snapshot", "clause": "facts"},
     },
     {

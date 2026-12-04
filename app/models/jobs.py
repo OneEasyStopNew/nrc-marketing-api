@@ -81,7 +81,16 @@ class Job(Base):
             ["assets.tenant_id", "assets.id"],
             use_alter=True,
         ),
+        # Named: the default name is taken by the result_asset_id key above.
+        ForeignKeyConstraint(
+            ["tenant_id", "asset_id"],
+            ["assets.tenant_id", "assets.id"],
+            use_alter=True,
+            name="fk_jobs_asset_id_assets",
+        ),
         Index("ix_jobs_tenant_id_state", "tenant_id", "state"),
+        # The asset's foreign key is checked on every asset delete; never a full scan.
+        Index("ix_jobs_tenant_id_asset_id", "tenant_id", "asset_id"),
         # provider_in_flight() runs under a lock every submit waits on: never a full scan.
         Index(
             "ix_jobs_provider_in_flight",
@@ -134,6 +143,12 @@ class Job(Base):
     failure_code: Mapped[str | None] = mapped_column(String(64))
     failure_message: Mapped[str | None] = mapped_column(String(FAILURE_MESSAGE_MAX_CHARS))
     result_asset_id: Mapped[UUID | None]
+    # Image validation jobs (NRC-8): the exact asset version checked, pinned at accept so a later
+    # edit or overlay (a new asset row) never changes what this job reads. NULL for other jobs.
+    asset_id: Mapped[UUID | None]
+    asset_checksum_sha256: Mapped[str | None] = mapped_column(String(64))
+    asset_s3_version_id: Mapped[str | None] = mapped_column(String(1024))
+    ocr_engine_version: Mapped[str | None] = mapped_column(String(64))
     created_by: Mapped[str] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

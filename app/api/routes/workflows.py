@@ -14,7 +14,6 @@ from app.api.deps import (
     IdempotencyKey,
     SettingsDep,
     ValidationRunner,
-    require_stubs,
 )
 from app.core.errors import NotFoundError
 from app.schemas.common import ErrorBody
@@ -64,7 +63,12 @@ _VALIDATIONS: dict[int | str, dict[str, Any]] = {
     "job_id equals validation_run_id. An equal request for the same creative version made "
     "while its run is still queued or running gets that run back (its id, state QUEUED or "
     "RUNNING) instead of a second job; two clicks can therefore return the same "
-    "validation_run_id. Images need DEMO_STUBS (501 otherwise); poll those until SUCCEEDED. "
+    "validation_run_id. Images (input_kind image with an asset_id) are queued the same way when "
+    "IMAGE_VALIDATION_MODE is on (or answered by DEMO_STUBS), and 501 otherwise: the asset must be "
+    "an image of the creative's study, or one generated for the creative, and its exact stored "
+    "version and hash are pinned, so an edited or overlaid image (a new asset) is a new check. "
+    "Image runs have their own limit of queued or running validations and a daily limit per "
+    "tenant, both 429 VALIDATION_LIMIT_REACHED (retry later). Poll until SUCCEEDED. "
     "A retry with the same "
     "Idempotency-Key and body returns the original run. Each brief or caption run also stores "
     "the policy context it was checked against (see GET /validations/{validation_run_id}/context). "
@@ -84,9 +88,9 @@ async def create_validation(
     settings: SettingsDep,
     response: Response,
 ) -> ValidationAccepted:
-    if body.input_kind is ValidationInputKind.IMAGE:
-        service = require_stubs(stubs, "Image validation")
-        accepted, replayed = await service.start_validation(db, ctx, body, idempotency_key)
+    if body.input_kind is ValidationInputKind.IMAGE and stubs is not None:
+        # DEMO_STUBS keeps answering images with its labelled simulated result.
+        accepted, replayed = await stubs.start_validation(db, ctx, body, idempotency_key)
     else:
         accepted, replayed = await validations.create_validation(
             db, ctx, body, idempotency_key, settings

@@ -16,6 +16,7 @@ from app.models.channel_accounts import AccountState
 from app.schemas.channel_capabilities import CapabilityRecord
 from app.schemas.social_access import DispatchAuthorization
 from app.services import channel_capabilities
+from app.services.channel_accounts import CAPABILITY_VERSION
 from app.services.dispatch_gate import check_dispatch
 from tests.conftest import AuthHeaders, Sessions, World, as_tenant_owner, bind_test_tenant
 from tests.social_world import API, Api, SocialWorld, events, seed_social_world
@@ -87,7 +88,7 @@ async def test_a_publisher_in_a_publishing_group_is_allowed_with_an_authorizatio
     assert (body["allowed"], body["reason"]) == (True, None)
     assert body["authorization"]["social_set_id"] == scene.set_id
     assert body["authorization"]["actor_sub"] == "publisher-a"
-    assert body["authorization"]["capability_version"] == "meta-v26.0-2026-11-25"
+    assert body["authorization"]["capability_version"] == CAPABILITY_VERSION
 
 
 async def test_a_test_only_account_can_publish_to_the_meta_apps_testers(scene: Scene) -> None:
@@ -111,7 +112,7 @@ async def test_preflight_names_why_it_refuses(scene: Scene) -> None:
         "creator role": await scene.check("creator-a", account=scene.social.a_fb2),
         "not in a set": await scene.check(account=scene.social.a_fb2),
         "instagram not built": await scene.check(account=scene.social.a_ig),
-        "text not built": await scene.check(content_type="text"),
+        "link not built": await scene.check(content_type="link"),
         "unknown study": await scene.check(study=uuid4()),
     }
 
@@ -119,7 +120,7 @@ async def test_preflight_names_why_it_refuses(scene: Scene) -> None:
         "creator role": "ROLE_NOT_ALLOWED",
         "not in a set": "ACCOUNT_NOT_IN_SET",
         "instagram not built": "ACCOUNT_NOT_PUBLISHABLE",
-        "text not built": "CONTENT_TYPE_NOT_AVAILABLE",
+        "link not built": "CONTENT_TYPE_NOT_AVAILABLE",
         "unknown study": "STUDY_NOT_ALLOWED",
     }
     assert reasons["instagram not built"].json()["details"]["availability"] == "not_built"
@@ -233,7 +234,7 @@ async def test_a_capability_change_after_scheduling_blocks_dispatch(
 
     assert decision.reason == "CAPABILITY_CHANGED"
     assert decision.details == {
-        "scheduled_version": "meta-v26.0-2026-11-25",
+        "scheduled_version": CAPABILITY_VERSION,
         "current_version": "meta-v27.0-new",
     }
 

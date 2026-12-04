@@ -58,6 +58,7 @@ from app.services.policy_context.manifest import ContextManifest
 from app.services.providers.base import ProviderError
 from app.services.providers.text_judge import (
     MAX_VARIANTS_PER_FIELD,
+    FallbackTextJudge,
     JudgeRequest,
     SuggestAnswer,
     SuggestAnswerItem,
@@ -260,7 +261,7 @@ async def _suggest(
         return _Outcome(SuggestionState.NOT_NEEDED, StoredSuggestions(items=[]))
     if judge is None:
         return _unavailable(SuggestionFailure.MODEL_OFF)
-    key = reuse_key(fields, judge.model_id)
+    key = reuse_key(fields, _configured_models(judge))
     if key is not None:
         prior = await db.scalar(
             select(TextSuggestion)
@@ -291,7 +292,7 @@ async def _suggest(
         fields, checked, target.facts, settings.validation_model_max_output_tokens
     )
     try:
-        answer, attempts = await ask(
+        answer, attempts, answered_by = await ask(
             judge,
             request,
             flagged,
@@ -300,7 +301,7 @@ async def _suggest(
         )
     except ProviderError as error:
         return await _retry_or_give_up(db, job, error, judged, retry_delay)
-    judged = Judged(model_id=judge.model_id, prompt_version=PROMPT_VERSION, attempts=attempts)
+    judged = Judged(model_id=answered_by, prompt_version=PROMPT_VERSION, attempts=attempts)
     if answer is None:
         return _unavailable(SuggestionFailure.INVALID_ANSWER, judged)
     items = [
@@ -366,6 +367,14 @@ async def _field_rules(
         return None
     manifest = ContextManifest.model_validate(record.manifest)
     return await validations.graph_rules(db, tenant_id, manifest, policy)
+
+
+def _configured_models(judge: TextJudge) -> str:
+    # The models a result may come from: part of the reuse key, so moving a model (or its
+    # fallback) never reuses another's suggestions.
+    if isinstance(judge, FallbackTextJudge):
+        return f"{judge.primary.model_id}|{judge.fallback.model_id}"
+    return judge.model_id
 
 
 def reuse_key(fields: Sequence[_Field], model_id: str) -> str | None:
@@ -441,24 +450,37 @@ async def ask(
     *,
     max_attempts: int,
     before_call: Callable[[], Awaitable[None]] | None = None,
-) -> tuple[SuggestAnswer | None, int]:
-    """The verified answer and the calls made, retrying only an invalid answer. Provider errors
-    propagate, so the job decides when to try again."""
-    for attempt in range(1, max_attempts + 1):
+) -> tuple[SuggestAnswer | None, int, str]:
+    """The verified answer, the calls made and the model that gave it (or the model last asked),
+    retrying only an invalid answer; a fallback model gets one more try after the first model's
+    attempts. Provider errors propagate, so the job decides when to try again."""
+    fallback = judge.fallback if isinstance(judge, FallbackTextJudge) else None
+    total = max_attempts + (1 if fallback is not None else 0)
+    answered_by = judge.model_id
+    calls = 0
+    for attempt in range(1, total + 1):
         if before_call is not None:
             await before_call()
-        reply = await judge.judge(request)
+        if attempt > max_attempts:
+            # The extra try exists only with a fallback that hasn't answered yet.
+            if fallback is None or answered_by == fallback.model_id:
+                break
+            reply = await fallback.judge(request)
+        else:
+            reply = await judge.judge(request)
+        calls += 1
+        answered_by = reply.model_id
         try:
-            return verify(reply.raw, judging.truncated(reply), flagged), attempt
+            return verify(reply.raw, judging.truncated(reply), flagged), calls, answered_by
         except InvalidSuggestionError as error:
             # Ids and the reason only: never the prompt, the text or the reply.
             logger.warning(
                 "suggestion answer rejected model=%s attempt=%d reason=%s",
-                judge.model_id,
+                answered_by,
                 attempt,
                 error,
             )
-    return None, max_attempts
+    return None, calls, answered_by
 
 
 def verify(raw: str, cut_off: bool, flagged: Sequence[_Field]) -> SuggestAnswer:

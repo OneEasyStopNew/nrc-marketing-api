@@ -221,6 +221,38 @@ class UploadNotPendingError(ConflictError):
     default_message = "This upload is no longer waiting for its file."
 
 
+class PublicationNotAllowedError(ConflictError):
+    # details.reason is a BlockReason (app.services.publication_checks), e.g. CREATIVE_EDITED.
+    code = "PUBLICATION_NOT_ALLOWED"
+    default_message = "This creative version cannot be published to that account now."
+
+
+class PublicationExistsError(ConflictError):
+    # details.publication_id: the live publication of the same version to the same account.
+    code = "PUBLICATION_EXISTS"
+    default_message = "This version already has a publication for that account."
+
+
+class PublicationStateError(ConflictError):
+    # details.state, and details.residual_risk when the post may already be live.
+    code = "PUBLICATION_STATE_CONFLICT"
+    default_message = "This publication cannot do that in its current state."
+
+
+class ReconcileNeedsReviewError(ConflictError):
+    # No provider id is recorded, so nothing can be looked up safely; a person must check the
+    # Page and resolve it (confirmed_published with the post id, or confirmed_not_published).
+    code = "RECONCILE_NEEDS_REVIEW"
+    default_message = "No provider id was recorded; check the Page and resolve it by hand."
+
+
+class ScheduleTimeInvalidError(AppError):
+    # details.reason: UNKNOWN_TIMEZONE, NONEXISTENT_LOCAL_TIME, AMBIGUOUS_LOCAL_TIME, TOO_SOON or
+    # TOO_FAR.
+    code = "SCHEDULE_TIME_INVALID"
+    default_message = "The scheduled time cannot be used."
+
+
 class AssetArchivedError(ConflictError):
     # The file was removed from the library; restore it before using it for anything new.
     code = "ASSET_ARCHIVED"
