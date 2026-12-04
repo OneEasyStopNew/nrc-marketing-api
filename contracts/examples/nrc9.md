@@ -46,14 +46,15 @@ while video validation is switched off for the environment.
 - `audio.status` is a closed set: `PROCESSED`, `NO_AUDIO` (a silent video is valid and does not
   block a PASS), `LANGUAGE_NOT_SUPPORTED`, `TRANSCRIPT_FAILED`, `AUDIO_UNDECODABLE`. The last
   three mean the speech was not checked.
-- A `coverage_gaps[].reason` starts with a bracketed code you can branch on: `TRANSCRIPT_FAILED`,
+- A video's `coverage_gaps[].reason` for incomplete coverage reads `The video's coverage is
+  incomplete (CODE: detail).` Read the code between `(` and `:`: `TRANSCRIPT_FAILED`,
   `LANGUAGE_NOT_SUPPORTED`, `AUDIO_UNDECODABLE`, `NO_FRAMES`, `OCR_FAILED`, `UNEXAMINED_SPANS`.
 - `disclosure` is null when the study needs no disclosure wording. Otherwise it shows how long the
   wording was on screen (`lower_ms` to `upper_ms`, because frames are sampled), its contrast and
   text height, each `MET`, `BELOW_VALUE`, `UNDETERMINED`, `MISSING` or `NOT_CHECKED`.
 - `disclosure.value_source` is `DEMO` until NRC approves the values (visible time, contrast, text
-  height). A shortfall against demo values is `NEEDS_REVIEW`, never `FAIL`: label them "demo
-  values" in the UI.
+  height). A shortfall against demo values is `NEEDS_REVIEW`, never `FAIL`, and creates no finding:
+  the numbers are only in `video_coverage.disclosure`. Label them "demo values" in the UI.
 
 ## Failures that need no client code
 

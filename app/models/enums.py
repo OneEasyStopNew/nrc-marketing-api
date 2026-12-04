@@ -321,8 +321,8 @@ class FrameStrategy(StrEnum):
 
 
 class VideoCoverageReason(StrEnum):
-    """Why a video's coverage can't support a PASS; sent in a coverage gap's reason, in brackets.
-    The frontend branches on these values."""
+    """Why a video's coverage can't support a PASS; sent in a coverage gap's reason, in
+    parentheses ("... incomplete (CODE: detail)."). The frontend branches on these values."""
 
     TRANSCRIPT_FAILED = "TRANSCRIPT_FAILED"
     LANGUAGE_NOT_SUPPORTED = "LANGUAGE_NOT_SUPPORTED"

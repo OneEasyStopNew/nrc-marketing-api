@@ -1,5 +1,5 @@
 {
-  "_note": "NRC-9 video validation sample responses for frontend mocks. All data is synthetic. POST /validations with input_kind video and an asset_id answers 202 like any validation; poll GET /validations/{id} until state is SUCCEEDED (or FAILED). Every time is milliseconds from the start of the ORIGINAL video file: seek a player straight to video.start_ms. video.source says what the finding is about: overlay (on-screen text), audio (speech, with transcript_text) or visual (a scene). video.region is a fraction (0..1) of the frame, top-left origin, and only an overlay finding read by OCR has one. A finding with no video object has no known time: show it as unlocalised. video and video_coverage are omitted (not null) for image and text runs. video_coverage says what was and was not examined: frames are sampled, never all-frame verification, so show sampling_note. A coverage gap's reason starts with a bracketed code (TRANSCRIPT_FAILED, LANGUAGE_NOT_SUPPORTED, AUDIO_UNDECODABLE, NO_FRAMES, OCR_FAILED, UNEXAMINED_SPANS) that you can branch on. The disclosure values are DEMO placeholders until NRC approves them: a shortfall against them is NEEDS_REVIEW, never FAIL. Validated against the API schemas by tests/test_contract.py.",
+  "_note": "NRC-9 video validation sample responses for frontend mocks. All data is synthetic. POST /validations with input_kind video and an asset_id answers 202 like any validation; poll GET /validations/{id} until state is SUCCEEDED (or FAILED). Every time is milliseconds from the start of the ORIGINAL video file: seek a player straight to video.start_ms. video.source says what the finding is about: overlay (on-screen text), audio (speech, with transcript_text) or visual (a scene). video.region is a fraction (0..1) of the frame, top-left origin, and only an overlay finding read by OCR has one. A finding with no video object has no known time: show it as unlocalised. video and video_coverage are omitted (not null) for image and text runs. video_coverage says what was and was not examined: frames are sampled, never all-frame verification, so show sampling_note. A video coverage gap's reason reads \"The video's coverage is incomplete (CODE: detail).\" with CODE one of TRANSCRIPT_FAILED, LANGUAGE_NOT_SUPPORTED, AUDIO_UNDECODABLE, NO_FRAMES, OCR_FAILED, UNEXAMINED_SPANS: read it between \"(\" and \":\" to branch on it. The disclosure values are DEMO placeholders until NRC approves them: a shortfall against them is NEEDS_REVIEW with no finding (the evidence is in video_coverage.disclosure), never FAIL. Validated against the API schemas by tests/test_contract.py.",
   "video_validation_accepted_queued": {
     "schema": "ValidationAccepted",
     "body": {
@@ -24,14 +24,38 @@
       "study_snapshot_version": 1,
       "policy_bundle_version": 1,
       "gates": [
-        {"gate": "completeness", "outcome": "PASS"},
-        {"gate": "study_facts", "outcome": "PASS"},
-        {"gate": "policy", "outcome": "PASS"},
-        {"gate": "media", "outcome": "PASS"}
+        {
+          "gate": "completeness",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "media",
+          "outcome": "PASS"
+        }
       ],
       "rule_results": [
-        {"rule_id": "REC-01", "rule_version": 1, "mandatory": true, "result": "FAIL", "reason": null},
-        {"rule_id": "REC-07", "rule_version": 1, "mandatory": true, "result": "PASS", "reason": null}
+        {
+          "rule_id": "REC-01",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "FAIL",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-07",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        }
       ],
       "findings": [
         {
@@ -39,7 +63,11 @@
           "rule_version": 1,
           "severity": "critical",
           "explanation": "The narrator says the product is safe and effective, which is a prohibited claim.",
-          "source": {"source_id": "[SYNTHETIC] FDA guidance", "clause": "FDA-1", "excerpt": null},
+          "source": {
+            "source_id": "[SYNTHETIC] FDA guidance",
+            "clause": "FDA-1",
+            "excerpt": null
+          },
           "text_span": null,
           "image_region": null,
           "region_source": null,
@@ -50,7 +78,11 @@
             "start_ms": 4200,
             "end_ms": 6100,
             "source": "audio",
-            "frame_ms": [4000, 5000, 6000],
+            "frame_ms": [
+              4000,
+              5000,
+              6000
+            ],
             "transcript_text": "This new treatment is safe and effective for everyone.",
             "region": null
           }
@@ -59,12 +91,27 @@
       "coverage_gaps": [],
       "video_coverage": {
         "duration_ms": 18000,
-        "audio": {"status": "PROCESSED", "processed_ms": 18000, "languages": ["en"], "engine_version": "transcribe-sample-1"},
-        "frames": {"strategy": "FIXED_INTERVAL", "interval_ms": 1000, "sampled": 18, "skipped": 0, "covered_ms": 18000, "ocr_read": 18, "ocr_failed": 0},
+        "audio": {
+          "status": "PROCESSED",
+          "processed_ms": 18000,
+          "languages": [
+            "en"
+          ],
+          "engine_version": "transcribe-sample-1"
+        },
+        "frames": {
+          "strategy": "FIXED_INTERVAL",
+          "interval_ms": 1000,
+          "sampled": 18,
+          "skipped": 0,
+          "covered_ms": 18000,
+          "ocr_read": 18,
+          "ocr_failed": 0
+        },
         "unreadable_spans": [],
         "unexamined_spans": [],
         "disclosure": null,
-        "sampling_note": "Frames were sampled once per second; this is not an all-frame check."
+        "sampling_note": "Frames are sampled at a fixed interval. This is not all-frame verification: text shown between two sampled frames can be missed."
       }
     }
   },
@@ -84,42 +131,51 @@
       "study_snapshot_version": 1,
       "policy_bundle_version": 1,
       "gates": [
-        {"gate": "completeness", "outcome": "PASS"},
-        {"gate": "study_facts", "outcome": "PASS"},
-        {"gate": "policy", "outcome": "PASS"},
-        {"gate": "media", "outcome": "PASS"}
+        {
+          "gate": "completeness",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "media",
+          "outcome": "PASS"
+        }
       ],
       "rule_results": [
-        {"rule_id": "REC-07", "rule_version": 1, "mandatory": true, "result": "NEEDS_REVIEW", "reason": "The disclosure was on screen for less than the demo minimum; a person must review it."}
-      ],
-      "findings": [
         {
           "rule_id": "REC-07",
           "rule_version": 1,
-          "severity": "major",
-          "explanation": "The required disclosure was visible for about 1.5 seconds, below the demo minimum of 3 seconds.",
-          "source": {"source_id": "[SYNTHETIC] FDA guidance", "clause": "FDA-1", "excerpt": null},
-          "text_span": null,
-          "image_region": null,
-          "region_source": null,
-          "offending_excerpt": "This is a research study. Taking part is voluntary.",
-          "suggested_correction": null,
-          "needs_human_decision": true,
-          "video": {
-            "start_ms": 12000,
-            "end_ms": 13500,
-            "source": "overlay",
-            "frame_ms": [12000, 13000],
-            "transcript_text": null,
-            "region": {"x": 0.1, "y": 0.86, "width": 0.8, "height": 0.06}
-          }
+          "mandatory": true,
+          "result": "NEEDS_REVIEW",
+          "reason": "The required wording was on screen for a shorter time, or smaller or fainter, than the demo values ask."
         }
       ],
+      "findings": [],
       "coverage_gaps": [],
       "video_coverage": {
         "duration_ms": 20000,
-        "audio": {"status": "NO_AUDIO", "processed_ms": 0, "languages": [], "engine_version": null},
-        "frames": {"strategy": "FIXED_INTERVAL", "interval_ms": 1000, "sampled": 20, "skipped": 0, "covered_ms": 20000, "ocr_read": 20, "ocr_failed": 0},
+        "audio": {
+          "status": "NO_AUDIO",
+          "processed_ms": 0,
+          "languages": [],
+          "engine_version": null
+        },
+        "frames": {
+          "strategy": "FIXED_INTERVAL",
+          "interval_ms": 1000,
+          "sampled": 20,
+          "skipped": 0,
+          "covered_ms": 20000,
+          "ocr_read": 20,
+          "ocr_failed": 0
+        },
         "unreadable_spans": [],
         "unexamined_spans": [],
         "disclosure": {
@@ -149,7 +205,7 @@
             }
           ]
         },
-        "sampling_note": "Frames were sampled once per second; this is not an all-frame check."
+        "sampling_note": "Frames are sampled at a fixed interval. This is not all-frame verification: text shown between two sampled frames can be missed."
       }
     }
   },
@@ -169,26 +225,60 @@
       "study_snapshot_version": 1,
       "policy_bundle_version": 1,
       "gates": [
-        {"gate": "completeness", "outcome": "PASS"},
-        {"gate": "study_facts", "outcome": "PASS"},
-        {"gate": "policy", "outcome": "PASS"},
-        {"gate": "media", "outcome": "PASS"}
+        {
+          "gate": "completeness",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "media",
+          "outcome": "PASS"
+        }
       ],
       "rule_results": [
-        {"rule_id": "REC-01", "rule_version": 1, "mandatory": true, "result": "UNABLE_TO_ASSESS", "reason": "The speech could not be transcribed, so the spoken words were not checked."}
+        {
+          "rule_id": "REC-01",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "UNABLE_TO_ASSESS",
+          "reason": "The video's coverage is incomplete (TRANSCRIPT_FAILED: the speech could not be transcribed)."
+        }
       ],
       "findings": [],
       "coverage_gaps": [
-        {"rule_id": null, "reason": "[TRANSCRIPT_FAILED] The speech could not be transcribed; the spoken words were not checked and a person must review the video."}
+        {
+          "rule_id": "REC-01",
+          "reason": "The video's coverage is incomplete (TRANSCRIPT_FAILED: the speech could not be transcribed)."
+        }
       ],
       "video_coverage": {
         "duration_ms": 15000,
-        "audio": {"status": "TRANSCRIPT_FAILED", "processed_ms": 0, "languages": [], "engine_version": null},
-        "frames": {"strategy": "FIXED_INTERVAL", "interval_ms": 1000, "sampled": 15, "skipped": 0, "covered_ms": 15000, "ocr_read": 15, "ocr_failed": 0},
+        "audio": {
+          "status": "TRANSCRIPT_FAILED",
+          "processed_ms": 0,
+          "languages": [],
+          "engine_version": null
+        },
+        "frames": {
+          "strategy": "FIXED_INTERVAL",
+          "interval_ms": 1000,
+          "sampled": 15,
+          "skipped": 0,
+          "covered_ms": 15000,
+          "ocr_read": 15,
+          "ocr_failed": 0
+        },
         "unreadable_spans": [],
         "unexamined_spans": [],
         "disclosure": null,
-        "sampling_note": "Frames were sampled once per second; this is not an all-frame check."
+        "sampling_note": "Frames are sampled at a fixed interval. This is not all-frame verification: text shown between two sampled frames can be missed."
       }
     }
   },
@@ -208,21 +298,58 @@
       "study_snapshot_version": 1,
       "policy_bundle_version": 1,
       "gates": [
-        {"gate": "completeness", "outcome": "PASS"},
-        {"gate": "study_facts", "outcome": "PASS"},
-        {"gate": "policy", "outcome": "PASS"},
-        {"gate": "media", "outcome": "PASS"}
+        {
+          "gate": "completeness",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "media",
+          "outcome": "PASS"
+        }
       ],
       "rule_results": [
-        {"rule_id": "REC-01", "rule_version": 1, "mandatory": true, "result": "PASS", "reason": null},
-        {"rule_id": "REC-07", "rule_version": 1, "mandatory": true, "result": "PASS", "reason": null}
+        {
+          "rule_id": "REC-01",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-07",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        }
       ],
       "findings": [],
       "coverage_gaps": [],
       "video_coverage": {
         "duration_ms": 10000,
-        "audio": {"status": "NO_AUDIO", "processed_ms": 0, "languages": [], "engine_version": null},
-        "frames": {"strategy": "FIXED_INTERVAL", "interval_ms": 1000, "sampled": 10, "skipped": 0, "covered_ms": 10000, "ocr_read": 10, "ocr_failed": 0},
+        "audio": {
+          "status": "NO_AUDIO",
+          "processed_ms": 0,
+          "languages": [],
+          "engine_version": null
+        },
+        "frames": {
+          "strategy": "FIXED_INTERVAL",
+          "interval_ms": 1000,
+          "sampled": 10,
+          "skipped": 0,
+          "covered_ms": 10000,
+          "ocr_read": 10,
+          "ocr_failed": 0
+        },
         "unreadable_spans": [],
         "unexamined_spans": [],
         "disclosure": {
@@ -252,7 +379,7 @@
             }
           ]
         },
-        "sampling_note": "Frames were sampled once per second; this is not an all-frame check."
+        "sampling_note": "Frames are sampled at a fixed interval. This is not all-frame verification: text shown between two sampled frames can be missed."
       }
     }
   },
