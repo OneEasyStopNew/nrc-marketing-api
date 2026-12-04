@@ -21,6 +21,7 @@ from app.api.routes import (
     policies,
     policy_admin,
     policy_uploads,
+    studies,
     workflows,
 )
 from app.auth.tokens import JwksClient, LocalJwks, SigningKeyProvider
@@ -89,6 +90,7 @@ def create_app() -> FastAPI:
     register_exception_handlers(app)
     for router in (
         me.router,
+        studies.router,
         creatives.router,
         policies.router,
         workflows.router,

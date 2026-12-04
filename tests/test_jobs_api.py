@@ -143,9 +143,41 @@ async def test_closed_study_is_not_eligible(
     await connection.execute(text("RESET ROLE"))
     await connection.execute(
         text(
-            "INSERT INTO study_snapshots (id, tenant_id, study_id, version, recruitment_status,"
-            " language, facts, source_ref, approved_by, approved_at, is_synthetic)"
-            " SELECT gen_random_uuid(), tenant_id, study_id, 2, 'closed', language, facts,"
+            "INSERT INTO study_snapshots (id, tenant_id, study_id, version, title, title_source,"
+            " recruitment_status, language, facts, source_ref, approved_by, approved_at,"
+            " is_synthetic)"
+            " SELECT gen_random_uuid(), tenant_id, study_id, 2, title, 'source', 'closed',"
+            " language, facts, source_ref, approved_by, approved_at, true"
+            " FROM study_snapshots WHERE id = :id"
+        ),
+        {"id": world.a.snapshot_id},
+    )
+    await connection.execute(text("SET LOCAL ROLE marketing_app"))
+
+    response = await _post_job(client, auth, world, creative_id)
+
+    assert response.status_code == 409
+    assert _error(response)["code"] == "GENERATION_NOT_ELIGIBLE"
+    assert _error(response)["details"] == {"reason": "STUDY_CLOSED"}
+
+
+async def test_study_whose_approved_end_passed_is_not_eligible(
+    sessions: Sessions,
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    connection: AsyncConnection,
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+    # Snapshot version 2 is still "recruiting" but its approved end date passed a minute ago.
+    await connection.execute(text("RESET ROLE"))
+    await connection.execute(
+        text(
+            "INSERT INTO study_snapshots (id, tenant_id, study_id, version, title, title_source,"
+            " recruitment_status, recruitment_starts_at, recruitment_ends_at, language, facts,"
+            " source_ref, approved_by, approved_at, is_synthetic)"
+            " SELECT gen_random_uuid(), tenant_id, study_id, 2, title, 'source', 'recruiting',"
+            " now() - interval '30 days', now() - interval '1 minute', language, facts,"
             " source_ref, approved_by, approved_at, true FROM study_snapshots WHERE id = :id"
         ),
         {"id": world.a.snapshot_id},
