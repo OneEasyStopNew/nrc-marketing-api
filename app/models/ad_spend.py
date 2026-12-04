@@ -46,7 +46,25 @@ class SyncOutcome(StrEnum):
 
 class SyncTrigger(StrEnum):
     SCHEDULED = "SCHEDULED"
+    # An admin asked for a sync now (POST .../ad-spend/sync); the worker ran it.
     MANUAL = "MANUAL"
+
+
+class SyncErrorCode(StrEnum):
+    """Why the last sync attempt failed. The stored figures are the last good ones."""
+
+    # Meta answered with an error (or not at all).
+    META_ERROR = "META_ERROR"
+    # Meta's rate limits, or our own usage ceiling, stopped the report.
+    THROTTLED = "THROTTLED"
+    # Meta refused the stored token; NRC-51's health check marks the ad account.
+    TOKEN_INVALID = "TOKEN_INVALID"  # noqa: S105 - an error code, not a secret
+    # More pages than REPORT_MAX_PAGES: nothing partial is stored.
+    REPORT_TOO_LARGE = "REPORT_TOO_LARGE"
+    # The stored token can't be decrypted (wrong TOKEN_ENCRYPTION_KEY, or damaged).
+    TOKEN_UNREADABLE = "TOKEN_UNREADABLE"  # noqa: S105 - an error code, not a secret
+    # Anything else (database error, a bug); logged with its traceback.
+    INTERNAL_ERROR = "INTERNAL_ERROR"
 
 
 class MetricLevel(StrEnum):
@@ -103,18 +121,21 @@ class AdSpendSync(Base):
     social_set_id: Mapped[UUID]
     # The Meta ad account the coverage below belongs to.
     ad_account_id: Mapped[str] = mapped_column(String(64))
-    # A sync in progress holds the lease; another one (worker or manual) skips the set.
+    # A sync in progress holds the lease; another one skips the set. A sync writes only while
+    # the lease is still the one it took (a late sync never writes over a newer one).
     lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_outcome: Mapped[SyncOutcome | None] = mapped_column(enum_column(SyncOutcome))
     last_trigger: Mapped[SyncTrigger | None] = mapped_column(enum_column(SyncTrigger))
-    last_error_code: Mapped[str | None] = mapped_column(String(64))
+    last_error_code: Mapped[SyncErrorCode | None] = mapped_column(enum_column(SyncErrorCode))
     last_error_message: Mapped[str | None] = mapped_column(Text)
     consecutive_failures: Mapped[int] = mapped_column(Integer, default=0)
     # The scheduler syncs the set again from then on (interval after a success, backoff after a
     # failure, Meta's estimate when throttled).
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # An admin asked for a sync at this time; the worker takes the set first and clears it.
+    manual_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Days (in the ad account's time zone) the stored daily figures cover.
     synced_from_date: Mapped[date | None] = mapped_column(Date)
     synced_to_date: Mapped[date | None] = mapped_column(Date)

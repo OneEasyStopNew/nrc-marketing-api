@@ -595,6 +595,9 @@ RECENT_REJECTIONS: Final = 25
 _LIST_PAGE_SIZE: Final = 200
 _INSIGHTS_PAGE_SIZE: Final = 500
 REPORT_MAX_PAGES: Final = 100
+# ads_report reads this many listings (campaigns, ad sets, ads, daily insights per campaign and
+# per ad, lifetime spend), each up to REPORT_MAX_PAGES pages.
+REPORT_LISTINGS: Final = 6
 CAMPAIGN_FIELDS: Final = (
     "id,name,objective,status,effective_status,daily_budget,lifetime_budget,start_time,stop_time"
 )

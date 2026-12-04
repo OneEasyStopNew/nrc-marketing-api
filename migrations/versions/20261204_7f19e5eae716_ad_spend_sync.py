@@ -6,10 +6,11 @@ lifetime spend and pacing), ad_campaign_ads (status) and ad_daily_metrics (spend
 clicks and results per day, per campaign and per ad). Campaigns and ads are keyed by Meta's ids,
 so NRC-52's campaigns can link to them later by meta_campaign_id.
 
-Grants: marketing_app (manual sync and reads) and marketing_worker (scheduled sync) may read, add
-and update these rows; only ad_daily_metrics may be deleted from, because a sync replaces the
-days it read. The worker may now read social_set_ad_accounts (the stored token, which it
-decrypts with TOKEN_ENCRYPTION_KEY).
+Grants: marketing_app (reads, and asking for a sync) and marketing_worker (the sync) may read,
+add and update the sync, campaign and ad rows. ad_daily_metrics rows are never updated: a sync
+deletes the days it read and inserts them again, so that table gets SELECT, INSERT and DELETE.
+The worker may now read social_set_ad_accounts (the stored token, which it decrypts with
+TOKEN_ENCRYPTION_KEY).
 
 ad_spend_sync_due(batch) is a SECURITY DEFINER function, like upload_cleanup_candidates(): the
 worker sees one tenant at a time, so the function lists the sets due for a sync across tenants,
@@ -43,12 +44,13 @@ GRANTS = {
     SYNCS: "SELECT, INSERT, UPDATE",
     CAMPAIGNS: "SELECT, INSERT, UPDATE",
     ADS: "SELECT, INSERT, UPDATE",
-    METRICS: "SELECT, INSERT, UPDATE, DELETE",
+    METRICS: "SELECT, INSERT, DELETE",
 }
 DUE_FUNCTION = "ad_spend_sync_due(integer)"
-# Sets whose ad account can be read (usable state, token kept, ads_read granted) and whose next
-# sync is due and not leased. Never synced first, then the longest waiting. batch is clamped to
-# 1..500. Ids only.
+# Sets whose ad account can be read (usable state, token kept, ads_read granted), whose next sync
+# is due (or that were bound to another ad account since) and that are not leased. Never synced
+# first, then the ones an admin asked for, then the longest waiting. batch is clamped to 1..500.
+# Ids only.
 CREATE_DUE_FUNCTION = """
 CREATE FUNCTION ad_spend_sync_due(batch integer)
 RETURNS TABLE (tenant_id uuid, social_set_id uuid)
@@ -63,14 +65,24 @@ AS $$
       AND a.token_encrypted IS NOT NULL
       AND 'ads_read' = ANY (a.granted_scopes)
       AND (s.id IS NULL
-           OR ((s.next_attempt_at IS NULL OR s.next_attempt_at <= clock_timestamp())
+           OR ((s.next_attempt_at IS NULL
+                OR s.next_attempt_at <= clock_timestamp()
+                OR s.ad_account_id <> a.ad_account_id)
                AND (s.lease_until IS NULL OR s.lease_until <= clock_timestamp())))
-    ORDER BY s.last_attempt_at NULLS FIRST, a.id
+    ORDER BY s.id IS NOT NULL, s.manual_requested_at IS NULL, s.last_attempt_at NULLS FIRST, a.id
     LIMIT LEAST(GREATEST(batch, 1), 500)
 $$
 """
 OUTCOMES = ("SUCCEEDED", "FAILED", "THROTTLED")
 TRIGGERS = ("SCHEDULED", "MANUAL")
+ERROR_CODES = (
+    "META_ERROR",
+    "THROTTLED",
+    "TOKEN_INVALID",
+    "REPORT_TOO_LARGE",
+    "TOKEN_UNREADABLE",
+    "INTERNAL_ERROR",
+)
 BUDGET_TYPES = ("DAILY", "LIFETIME", "NONE")
 BUDGET_LEVELS = ("CAMPAIGN", "AD_SET", "NONE")
 PACING_STATES = ("ON_TRACK", "AHEAD", "OVER_BUDGET", "NO_BUDGET", "NOT_RUNNING")
@@ -115,10 +127,11 @@ def upgrade() -> None:
         sa.Column("last_synced_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_outcome", _enum("syncoutcome", OUTCOMES), nullable=True),
         sa.Column("last_trigger", _enum("synctrigger", TRIGGERS), nullable=True),
-        sa.Column("last_error_code", sa.String(length=64), nullable=True),
+        sa.Column("last_error_code", _enum("syncerrorcode", ERROR_CODES), nullable=True),
         sa.Column("last_error_message", sa.Text(), nullable=True),
         sa.Column("consecutive_failures", sa.Integer(), nullable=False),
         sa.Column("next_attempt_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("manual_requested_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("synced_from_date", sa.Date(), nullable=True),
         sa.Column("synced_to_date", sa.Date(), nullable=True),
         sa.Column("peak_usage_pct", sa.Integer(), nullable=True),

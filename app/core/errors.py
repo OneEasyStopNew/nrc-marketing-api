@@ -135,6 +135,13 @@ class AdSpendSyncRunningError(ConflictError):
     retryable = True
 
 
+class AdSpendSyncLeaseLostError(AdSpendSyncRunningError):
+    # NRC-54, worker only: a sync outlived its lease and another sync took the set over; the late
+    # one writes nothing, so it never puts older figures over newer ones.
+    code = "AD_SPEND_SYNC_LEASE_LOST"
+    default_message = "Another sync took this ad account over; this one wrote nothing."
+
+
 class SocialLimitReachedError(ConflictError):
     # A configured social limit (NRC-31) refuses this addition. Nothing existing is removed.
     # details: limit, configured, used, requested, remedy (and social_set_id for per-set limits).
@@ -249,10 +256,10 @@ class ValidationLimitError(AppError):
 
 
 class AdSpendSyncTooSoonError(AppError):
-    # NRC-54: a manual sync within AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS of the last attempt, or
-    # while Meta's rate limit is cooling down. details.retry_after_at: when it may run.
+    # NRC-54: a sync asked for within AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS of the last attempt or
+    # request, or while Meta's rate limit is cooling down. details.retry_after_at: when it may.
     code = "AD_SPEND_SYNC_TOO_SOON"
-    default_message = "This ad account was synced moments ago; try again later."
+    default_message = "This ad account was synced or asked for moments ago; try again later."
     retryable = True
 
 
