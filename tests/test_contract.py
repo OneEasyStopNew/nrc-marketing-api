@@ -9,6 +9,13 @@ from pydantic import BaseModel
 from app.models.enums import JobStage
 from app.schemas.approvals import ApprovalHistory, ApprovalManifestRead, ApprovalRead
 from app.schemas.assets import ArchiveState, AssetRead, MediaPage
+from app.schemas.channel_accounts import (
+    ChannelAccountList,
+    ChannelAccountPage,
+    ChannelAccountRead,
+    MetaConnectionRead,
+    MetaConnectStarted,
+)
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import CreativeRead, CreativeVersionPage
 from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
@@ -50,6 +57,9 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         ApprovalRead,
         ArchiveState,
         AssetRead,
+        ChannelAccountList,
+        ChannelAccountPage,
+        ChannelAccountRead,
         ContextRead,
         CreativeRead,
         CreativeVersionPage,
@@ -60,6 +70,8 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         JobRead,
         MediaPage,
         MeRead,
+        MetaConnectStarted,
+        MetaConnectionRead,
         PlatformCapabilities,
         PolicyAuditPage,
         PolicyBundleChecks,

@@ -2,6 +2,7 @@
 
 from app.models.approvals import Approval, ApprovalInvalidation
 from app.models.assets import Asset, AssetArchiveEvent
+from app.models.channel_accounts import ChannelAccount, MetaConnectSession
 from app.models.context_manifests import ContextManifestRecord
 from app.models.creatives import Creative, CreativeVersion
 from app.models.idempotency import IdempotencyRecord
@@ -33,6 +34,7 @@ __all__ = [
     "ApprovalInvalidation",
     "Asset",
     "AssetArchiveEvent",
+    "ChannelAccount",
     "ContextManifestRecord",
     "Creative",
     "CreativeVersion",
@@ -43,6 +45,7 @@ __all__ = [
     "MediaUpload",
     "Membership",
     "MembershipStudy",
+    "MetaConnectSession",
     "OutboxEvent",
     "PolicyAuditEvent",
     "PolicyBundle",
