@@ -1,5 +1,6 @@
 # Application factory. Run with: uvicorn app.main:create_app --factory
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -32,6 +33,12 @@ from app.auth.tokens import JwksClient, LocalJwks, SigningKeyProvider
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.core.request_context import REQUEST_ID_HEADER, RequestContextMiddleware
+from app.core.tracing import (
+    API_SERVICE_NAME,
+    configure_tracing,
+    instrument_app,
+    instrument_engine,
+)
 from app.db.session import create_engine, create_sessionmaker
 from app.services.channel_accounts import meta_config
 from app.services.demo_stubs import DemoStubs
@@ -51,6 +58,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_pillow(settings)
     engine = create_engine(settings)
+    tracer_provider = app.state.tracer_provider
+    if tracer_provider is not None:
+        instrument_engine(engine, tracer_provider)
     try:
         async with httpx.AsyncClient(timeout=settings.http_timeout_seconds) as http:
             app.state.sessionmaker = create_sessionmaker(engine)
@@ -90,6 +100,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             yield
     finally:
         await engine.dispose()
+        if tracer_provider is not None:
+            # Flushes the last spans to the collector: network I/O, so off the event loop.
+            await asyncio.to_thread(tracer_provider.shutdown)
 
 
 def _operation_id(route: APIRoute) -> str:
@@ -100,6 +113,8 @@ def _operation_id(route: APIRoute) -> str:
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
+    # Before the lifespan creates any HTTP client, so httpx and botocore calls are traced.
+    tracer_provider = configure_tracing(settings, API_SERVICE_NAME)
     app = FastAPI(
         title="NRC Marketing API",
         version=API_VERSION,
@@ -109,6 +124,7 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if settings.enable_docs else None,
         generate_unique_id_function=_operation_id,
     )
+    app.state.tracer_provider = tracer_provider
     register_exception_handlers(app)
     for router in (
         me.router,
@@ -148,4 +164,6 @@ def create_app() -> FastAPI:
             ],
             expose_headers=["ETag", "Location", "Idempotent-Replayed", REQUEST_ID_HEADER],
         )
+    if tracer_provider is not None:
+        instrument_app(app, tracer_provider)
     return app

@@ -1,0 +1,69 @@
+{{- with .Values.worker.keda }}
+{{- if .enabled }}
+{{- if or (lt (int .minReplicas) 0) (lt (int .maxReplicas) 1) (gt (int .minReplicas) (int .maxReplicas)) }}
+{{- fail "worker.keda: need 0 <= minReplicas <= maxReplicas and maxReplicas >= 1" }}
+{{- end }}
+{{- if gt (int .maxReplicas) (int .replicaCeiling) }}
+{{- fail (printf "worker.keda.maxReplicas %v is above worker.keda.replicaCeiling %v: every replica holds DB_POOL_SIZE + DB_MAX_OVERFLOW connections (docs/capacity.md)" .maxReplicas .replicaCeiling) }}
+{{- end }}
+{{- if not .eventTypes }}
+{{- fail "worker.keda.eventTypes must list the event types the worker leases" }}
+{{- end }}
+{{- range .eventTypes }}
+{{- if not (regexMatch "^[a-z][a-z0-9_.]{0,63}$" .) }}
+{{- fail (printf "worker.keda.eventTypes: %q is not an event type" .) }}
+{{- end }}
+{{- end }}
+{{- $workerName := include "nrc.workerName" $ }}
+{{- $secret := .connection.secretName | default (first $.Values.secrets.worker) }}
+# Scales the connector worker on its real queue: due, unprocessed outbox events, counted by the
+# outbox_backlog() database function (a number only; marketing_worker may call it). KEDA owns
+# the replica count through its own HPA; nothing else may target this Deployment.
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ $workerName }}-keda
+  labels:
+    {{- include "nrc.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  secretTargetRef:
+    # A libpq URL (postgresql://...?sslmode=require) for marketing_worker; KEDA's driver can't
+    # read the app's postgresql+asyncpg URL.
+    - parameter: connection
+      name: {{ required "worker.keda.connection.secretName (or secrets.worker) is required" $secret }}
+      key: {{ .connection.secretKey }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ $workerName }}
+  labels:
+    {{- include "nrc.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  scaleTargetRef:
+    name: {{ $workerName }}
+  minReplicaCount: {{ .minReplicas }}
+  maxReplicaCount: {{ .maxReplicas }}
+  pollingInterval: {{ .pollingIntervalSeconds }}
+  cooldownPeriod: {{ .cooldownPeriodSeconds }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        # Remove one replica at a time; each finishes or releases its lease on SIGTERM.
+        scaleDown:
+          stabilizationWindowSeconds: {{ .cooldownPeriodSeconds }}
+          policies:
+            - {type: Pods, value: 1, periodSeconds: 60}
+  triggers:
+    - type: postgresql
+      metadata:
+        query: "SELECT outbox_backlog(ARRAY[{{ range $i, $t := .eventTypes }}{{ if $i }}, {{ end }}'{{ $t }}'{{ end }}])"
+        # Due events per replica before another is added.
+        targetQueryValue: {{ .eventsPerReplica | quote }}
+        activationTargetQueryValue: "0"
+      authenticationRef:
+        name: {{ $workerName }}-keda
+{{- end }}
+{{- end }}

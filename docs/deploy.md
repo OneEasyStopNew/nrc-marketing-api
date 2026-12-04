@@ -1,0 +1,328 @@
+# Deploying the backend (NRC-26)
+
+Two images, five workloads, one Helm chart: `deploy/helm/nrc-marketing-api`.
+
+| Workload (staging name) | Image | Runs | Notes |
+|---|---|---|---|
+| `marketing-api` | API | uvicorn (the image's CMD) on :8000 | 2 replicas spread over zones, PDB, probes on `/livez` and `/readyz` |
+| `connector-worker` | API | `python -m app.workers.connector` | leases outbox events from the DB; no HTTP port |
+| `media-worker` | worker | `python -m app.workers.media` | inspects uploads (NRC-3, NRC-4); **0 replicas in staging** until the live malware scanner exists (below) |
+| `policy-worker` | API | `python -m app.workers.policy` | extracts policy sources and builds bundles (NRC-4); 1 replica, no HTTP port (below) |
+| `nrc-marketing-api-migrations` | API | `scripts.ensure_db_roles --set-passwords`, then `alembic upgrade head` | Helm pre-install/pre-upgrade hook, before any new pod |
+
+The API image is a plain `docker build .` (the Dockerfile's last stage). The worker image is
+`docker build --target worker`: the same layers plus ffmpeg/ffprobe, which the media worker
+needs and the API doesn't. In staging each has its own ECR repository, both tagged with the
+commit: `nrc-stg/marketing-api` and `nrc-stg/media-worker` (pinned in `values-staging.yaml`; the
+deploy stops if the workflow's `WORKER_REPOSITORY` differs). The chart refuses to render the media
+worker without `mediaWorker.image.tag`, or with the API image.
+
+Names default to `<release>-api` / `<release>-worker` / `<release>-media-worker` /
+`<release>-policy-worker`; staging fixes them in `values-staging.yaml` (`api.name`, `worker.name`,
+`mediaWorker.name`, `policyWorker.name`). Pods run as uid
+10001, read-only root filesystem, no Linux capabilities, no Kubernetes API token.
+
+## How a deploy runs
+
+GitHub Actions > **Deploy staging** > Run workflow (from `main`):
+
+1. the full CI (lint, types, migrations, tests, chart render) runs first;
+2. OIDC into AWS (role `nrc-stg-gha-api-deploy`, trusted only from this repository's `staging`
+   environment), build both images and push `nrc-stg/marketing-api:<commit sha>` and
+   `nrc-stg/media-worker:<commit sha>`. ECR tags are immutable, so a rerun of the same commit
+   reuses them. The run summary records the commit and both image digests ("Deployed build"), and
+   "Show what is running" lists the digest each pod pulled;
+3. the three database Secrets and the Meta Secret are rebuilt from Secrets Manager (below). RDS
+   rotates the nrc_admin password, so it is read on every deploy;
+4. `deploy/helm-deploy.sh deploy`, which runs `helm upgrade --install --rollback-on-failure
+   --wait`: the migration job runs first; if it fails, nothing else changes. If the new pods
+   don't become ready, Helm puts the previous release back.
+
+The schema is never rolled back. Every migration must work with the previous release's code
+too: add columns and tables first, remove them in a later release.
+
+### First Helm deploy (cutover from the old manifests)
+
+Staging first ran from plain manifests (nrc-platform-infra `k8s/app`): Deployments
+`marketing-api` and `connector-worker`, Service `marketing-api` and the binding to target group
+`nrc-stg-api`. The Deployments have the chart's names but their own selectors, which can't
+change. Run the workflow with **first_helm_cutover** ticked. It rehearses the cutover on kind
+first, then the Plan step lists what it found, and `deploy/helm-deploy.sh` does this:
+
+| Step | What happens | If it fails |
+|---|---|---|
+| 1. migrate | The chart's migration job (roles, then `alembic upgrade head`) runs on its own. | Nothing else has changed. The old API and worker keep serving as before. |
+| 2. hand over | The old objects are saved to Secret `nrc-marketing-api-cutover-backup`. The old API pods get the chart's selector labels. The Service is pointed at that selector, and the script checks that it keeps the same ready endpoints, so the target group doesn't change. The old Deployments are deleted with `--cascade=orphan`, so their pods keep running. The Service and binding are marked as Helm's. | If the Service would lose endpoints, its selector is put back and the run stops. |
+| 3. install | `helm upgrade --install --rollback-on-failure --wait`. Helm adopts the Service and binding in place, never recreating them, and starts the new pods next to the old ones. | Helm removes only the new pods. The Service and binding have `helm.sh/resource-policy: keep`, so the old pods keep serving through them. |
+| 4. retire | When the new pods are ready, the old API pods leave the Service and the target group. After 30 s the old ReplicaSets and the backup are deleted. | Run the deploy again. It carries on from here. |
+
+Only this release's objects are touched, even if other apps share the namespace. The old
+Deployments, Service and binding are found by their exact names, and the run stops if another
+Helm release owns one. Their ReplicaSets and pods are found by owner reference, not by label
+alone. The old ReplicaSets get the label `nrc-marketing/cutover-release=<release>` at the
+handover, and only those are retired or, on restore, unmarked.
+
+Without the tick, the run stops and lists the old objects. If an object of another name is in
+the way, or a binding with another name already uses the target group, the Plan step stops before
+anything changes. A different binding name goes into `api.targetGroupBinding.name`.
+
+On every deploy, not just the first, the Plan step also checks that each ServiceAccount a
+Deployment (with replicas above 0) or CronJob runs under either exists in the namespace or is
+made by the chart. Otherwise the pods would never be created and `--wait` would time out after
+the migration has already run. It names the missing accounts; infra makes the Pod Identity ones.
+
+**Rollback while the cutover is unfinished** (steps 2 to 4 failed, so the old pods are still
+serving): either fix the problem and run the workflow again with the tick, or put the old
+objects back exactly as they were:
+
+```bash
+RELEASE=nrc-marketing-api NAMESPACE=nrc-marketing CHART=deploy/helm/nrc-marketing-api \
+  deploy/helm-deploy.sh restore -f deploy/helm/nrc-marketing-api/values-staging.yaml \
+  --set image.tag=<sha> --set mediaWorker.image.tag=<sha>
+```
+
+`restore` uninstalls the release, which keeps the Service and binding. It recreates the old
+Deployments from the backup, and they take their running pods back without a restart. It then
+resets the Service selector, ports, labels and annotations and the binding's labels and
+annotations from the backup, and deletes the backup.
+
+**After the cutover** there is no way back to the plain manifests. Roll back with Helm
+(`helm rollback`, below). Don't apply `k8s/app` again: those objects now belong to the release.
+
+**Rehearsal.** `deploy/rehearsal/rehearse-first-cutover.sh` runs the same script on a throwaway
+kind cluster. It uses stand-ins for the old manifests (`old-manifests.yaml`), for the image (a
+busybox that answers the probes and fails its migration on demand) and for the binding CRD, with
+no load balancer controller. Eight scenarios: no tick, a second binding, a missing ServiceAccount, a failed migration, new
+pods that never get ready followed by restore, a good cutover, then a failed and a good later
+upgrade. Another app runs in the same namespace (`other-app.yaml`): its pods match the old API's
+selector and its ReplicaSet is marked to retire by another release. The rehearsal checks that
+deploy and restore leave it exactly as it was. A prober calls the Service every second
+throughout, and one failed request fails the run. CI runs it on PRs that touch `deploy/` (workflow **Helm cutover rehearsal**). Locally it
+needs docker, kind, kubectl, Helm 4, jq and yq.
+
+What kind can't show: the AWS Load Balancer Controller registering and deregistering targets. The
+rehearsal checks the binding is never deleted, recreated or changed, and that the Service's ready
+endpoints never drop the serving pods. Those endpoints are what the controller registers.
+
+## What staging provides (infra)
+
+GitHub `staging` environment variables (set by infra): `AWS_REGION`, `AWS_ROLE_ARN`,
+`ECR_REGISTRY`, `EKS_CLUSTER`.
+
+Secrets the workflow builds in namespace `nrc-marketing` (the database sources are Secrets
+Manager login secrets with `username` and `password`; every URL goes through RDS Proxy with
+`?ssl=require`):
+
+| Secret | Keys | Read by | Built from |
+|---|---|---|---|
+| `marketing-db-app` | `DATABASE_URL` | API | `nrc/stg/db-app` |
+| `marketing-db-worker` | `DATABASE_URL`, `WORKER_DATABASE_URL`, `KEDA_DATABASE_URL` | connector worker, media worker | `nrc/stg/db-worker` (the workers connect only with `WORKER_DATABASE_URL`) |
+| `marketing-db-admin` | `MIGRATION_DATABASE_URL`, `APP_DB_PASSWORD`, `WORKER_DB_PASSWORD` | migration job | the RDS-managed nrc_admin secret, plus the two passwords above |
+| `marketing-meta` | `META_APP_ID`, `META_APP_SECRET`, `TOKEN_ENCRYPTION_KEY` | API (connect flow, sealing tokens), connector worker (publishing with them) | `nrc/stg/meta` keys `app_id`, `app_secret`, `token_encryption_key` |
+
+Every value must be non-empty and on one line, or the step stops and names the secret and key
+(never the value). The deploy role needs `secretsmanager:GetSecretValue` on `nrc/stg/meta` as
+well as on the database secrets.
+
+Meta (NRC-13): the staging Meta app belongs to OctavoLab and is in development mode
+(`META_APP_MODE=development`): only people with a role on the app can connect. The registered
+redirect URI is `https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/meta/oauth/callback`
+(`META_OAUTH_REDIRECT_URI`). The API serves it at `/webhooks/meta/oauth/callback`, outside `/v1`,
+and API Gateway sends it to a second target group, `nrc-stg-webhooks`, bound to the same Service
+(`api.webhookTargetGroupBinding`). The Graph API version is the one pinned in the code.
+
+The migration job sets the two passwords on `marketing_app` and `marketing_worker` (as SCRAM
+verifiers, so the clear password never reaches the database logs), because RDS Proxy logs in
+with the same secrets.
+
+Pod Identity, on existing ServiceAccounts (the chart doesn't create them):
+
+- `marketing-api` (role `nrc-stg-pod-marketing-api`): S3 media, KMS. No Bedrock, so
+  `EMBEDDING_MODE=off` in the API.
+- `connector-worker` (role `nrc-stg-pod-connector-worker`): S3 media, KMS, the Higgsfield
+  secret (`nrc/stg/higgsfield`, read at startup), queues, Bedrock.
+- `media-worker` (role `nrc-stg-pod-media-worker`): S3 on `nrc-stg-media-694702802041`, the
+  evidence bucket and `nrc-stg-policy-694702802041` (Get, GetVersion, tagging), `kms:Decrypt`.
+- `policy-worker` (role `nrc-stg-pod-policy-worker`): S3 on the three buckets, Bedrock, Textract.
+- `nrc-marketing-migrations`: created by the chart, no AWS access.
+
+Since 4 Dec every app role has the same broad staging access (any Bedrock model the account has,
+Textract, Rekognition, Transcribe, Comprehend, Translate, read/write on the three buckets, any
+`nrc/stg/*` secret; deletes only under `uploads/`, `generated-images/` and evidence). The deploy
+role reads `nrc/stg/*`, so `nrc/stg/meta` is covered.
+
+Networking: the internal ALB's target group `nrc-stg-api` is bound to Service `marketing-api`
+port 8000 (target type `ip`, health check `/readyz`) by the chart's TargetGroupBinding.
+Deleting a binding deregisters every target in the group, so the binding and the Service carry
+`helm.sh/resource-policy: keep`. Helm never deletes them, and `helm uninstall` leaves them in
+place. If the release is removed for good, delete them by hand.
+
+The webhooks target group `nrc-stg-webhooks` gets a second binding on the same Service
+(`marketing-api-webhooks`, label `nrc-marketing/target-group: webhooks`, also kept by Helm). It
+is on in staging (ARN from Prabhu, 4 Dec); the render fails if it is on without an ARN, or with
+the API's own target group. The first cutover hands over only the API's binding, and Helm
+creates the webhooks one; a binding someone else already made on that target group stops the
+Plan step.
+
+`api.forwardedAllowIps` is the internal ALB's three subnets (`10.40.64.0/19`, `10.40.96.0/19`,
+`10.40.128.0/19`), so uvicorn takes the client IP and scheme from `X-Forwarded-*` only when the
+request comes from the ALB.
+
+The run refuses to deploy while `values-staging.yaml` still has a `replace-with` placeholder.
+
+Test users (one per role, NRC Demo tenant) sign in only through the hosted login (code + PKCE);
+`USER_PASSWORD_AUTH` is off for the web client. Passwords are shared directly, never in the repo.
+
+## Checking a deploy
+
+```powershell
+kubectl -n nrc-marketing get deploy,pods,jobs,targetgroupbindings -l app.kubernetes.io/instance=nrc-marketing-api
+kubectl -n nrc-marketing logs job/nrc-marketing-api-migrations -c db-roles
+kubectl -n nrc-marketing logs job/nrc-marketing-api-migrations -c alembic
+helm -n nrc-marketing history nrc-marketing-api
+```
+
+Rolling back the pods by hand: `helm -n nrc-marketing rollback nrc-marketing-api <revision>`.
+
+Render the chart locally (Helm 4):
+
+```powershell
+helm lint deploy/helm/nrc-marketing-api -f deploy/helm/nrc-marketing-api/values-staging.yaml --set image.tag=local --set mediaWorker.image.tag=local-worker --strict
+helm template nrc-marketing-api deploy/helm/nrc-marketing-api -f deploy/helm/nrc-marketing-api/values-staging.yaml --set image.tag=local --set mediaWorker.image.tag=local-worker
+```
+
+## Media worker
+
+`media-worker` runs `python -m app.workers.media` from the worker image as `marketing_worker`
+(`marketing-db-worker`), under the existing `media-worker` ServiceAccount. Like the connector
+worker it has no port and no probes: it leases uploads from the database, and a crash restarts
+the container while the expired lease goes to the next lease. `mediaWorker.enabled: false`
+leaves it out of an environment.
+
+**Not running in staging yet.** `MALWARE_SCAN_MODE` is `live` (the default; the simulator is
+refused outside local and demo) and the live scanner isn't built yet (Firoz, NRC-3). Without a
+scanner the worker exits at start, so a pod would crash-loop and `helm upgrade --wait` would fail
+the deploy and roll it back. Staging therefore deploys the Deployment with `replicas: 0`. Until
+it runs, uploads stay `QUARANTINED` and never become assets; policy sources wait the same way.
+Set `mediaWorker.replicas: 1` in the change that ships the scanner, and check the log line
+`media worker started scan_engine=...`.
+
+Sizing (`values.yaml`, `mediaWorker`), from how the worker runs:
+
+| | Value | Why |
+|---|---|---|
+| `/tmp` emptyDir | 512Mi | One upload at a time per pod, streamed to a temp directory under `/tmp` (`TMPDIR` unset) and removed when its inspection ends: at most 100 MiB (`UPLOAD_VIDEO_MAX_BYTES`; images 20 MiB, policy sources 50 MiB). An OOM kill or restart skips that cleanup, and an emptyDir survives container restarts, so a leftover can sit next to the next upload: 2 x 100 MiB, plus room for one more leftover. ffprobe and ffmpeg write nothing (`-f null`). Past the limit the kubelet evicts the pod; its replacement starts with an empty `/tmp`. Raise it with `UPLOAD_VIDEO_MAX_BYTES`. |
+| ephemeral storage | request 512Mi, limit 1Gi | The emptyDir plus logs (the root filesystem is read-only). |
+| memory | request 1Gi, limit 2560Mi | Each ffprobe/ffmpeg child has an address-space limit of `VIDEO_TOOL_MEMORY_BYTES` (2 GiB). The worker itself holds at most one decoded image (25 MP, about 100 MB) or one policy source (50 MiB) on top of about 300 MB. With the limit above both, a greedy clip fails inside its own 2 GiB (a clean rejection) instead of the kernel OOM-killing the container (a lost attempt and a leftover file). Most uploads need far less, so the request is 1Gi. |
+| CPU | request 500m, no limit | Decoding a clip is CPU-bound and must finish within `VIDEO_DECODE_TIMEOUT_SECONDS` (120 s). |
+| grace period | 180 s | On SIGTERM the worker stops leasing once its current batch ends. A pod killed mid-inspection costs that upload one of its `MEDIA_INSPECTION_MAX_ATTEMPTS` (3). |
+
+Policy source files go to their own bucket, `POLICY_SOURCE_BUCKET=nrc-stg-policy-694702802041`.
+The media worker reads it; the API signs the upload URLs and reads the object's head when an
+upload completes.
+
+## Policy worker
+
+`policy-worker` runs `python -m app.workers.policy` (NRC-4) from the API image (pure Python, no
+ffmpeg) as `marketing_worker` (`marketing-db-worker`), under the existing `policy-worker`
+ServiceAccount. It leases policy sources and bundle builds from the database: it extracts the
+clauses of a source, then builds the bundle's index. No port and no probes, like the other
+workers; a crash restarts the container and the expired lease goes to the next lease.
+`policyWorker.enabled: false` leaves it out of an environment.
+
+It only extracts sources whose upload the media worker has made `READY`. In staging the media
+worker is at 0 replicas, so the policy worker starts and waits; the first policy file is
+extracted once the live scanner ships. It refuses to start without `POLICY_SOURCE_BUCKET`.
+
+Sizing (`values.yaml`, `policyWorker`):
+
+| | Value | Why |
+|---|---|---|
+| memory | request 512Mi, limit 1536Mi | One source at a time (at most 50 MiB, `POLICY_SOURCE_MAX_BYTES`), parsed with pypdf in a child process (500 pages, 5M characters at most). Parent about 300 MB, child about 800 MB at the worst case. Past the limit the kernel kills the child and that source ends `UNREADABLE`, not a lost lease. |
+| CPU | request 250m, no limit | Parsing is CPU-bound and must finish within `POLICY_EXTRACTION_TIMEOUT_SECONDS` (30 s). |
+| `/tmp` emptyDir | 256Mi | The worker writes no files (the source is held in memory); `/tmp` is there for libraries that expect one. |
+| ephemeral storage | request 128Mi, limit 512Mi | The emptyDir plus logs (read-only root filesystem). |
+| grace period | 90 s | On SIGTERM it takes no new lease; the current extraction ends within its 30 s timeout and an index build writes in one transaction. A pod killed mid-item costs it one of `POLICY_WORKER_MAX_ATTEMPTS`. |
+
+## Infra answers (Prabhu, 4 Dec)
+
+All staging values are in `values-staging.yaml`; nothing is waiting on infra for the deploy:
+the webhooks target group ARN, the ALB subnets, the Postgres (RDS Proxy) subnets, the
+`policy-worker` ServiceAccount, Mistral Large 3 and Textract for the connector worker, and the
+deploy role on `nrc/stg/*`. Outside Helm, `nrc-marketing` has only the old `marketing-api` and
+`connector-worker` (image `0e0bdb3`), which the first cutover takes over. GuardDuty Malware
+Protection scans the buckets and writes its result as an object tag, which the live scanner
+will read.
+
+`tests/test_chart_values.py` loads the staging env into the app's own settings and checks what
+the app does with it: live text and image validation on the chosen model (Textract for OCR),
+approvals that expire after one day with a separate reviewer, the Meta callback on the path the
+API serves, and publishing off. It runs in CI on every commit, so it covers the deploy commit.
+`PUBLISHING_MODE` goes to `live` only with a values change made on purpose.
+
+Waiting on code: the live malware scanner (Firoz, #58) before `mediaWorker.replicas` goes to 1.
+
+## Network policies (off in staging)
+
+`networkPolicy.enabled` adds a default deny for every pod of the release, then: the API accepts
+port 8000 only from `networkPolicy.apiIngressCIDRs` (the internal ALB's subnets); the API and the
+workers may reach cluster DNS, Postgres (`networkPolicy.postgres.cidrs`, port 5432), HTTPS
+anywhere (S3, Secrets Manager, Cognito, Bedrock, Higgsfield and its CDN have no fixed addresses)
+and the node's Pod Identity agent (169.254.170.23:80); the migration job reaches DNS and Postgres
+only. The two CIDR lists are required when it is on, so a half-configured policy can't render.
+
+Staging keeps it off: the VPC CNI network policy agent is off in nrc-stg (Prabhu, 3 Dec), and
+without it the objects are accepted and silently ignored. The two CIDR lists are already in
+`values-staging.yaml` (the ALB's three /19 subnets, and the three /22 database subnets). Once
+infra turns the agent on, set `networkPolicy.enabled: true`, deploy, and check the API through
+the ALB, a job end to end, and that a pod in another namespace can't reach `marketing-api:8000`.
+
+## Worker scaling with KEDA (off in staging)
+
+`worker.keda.enabled` replaces the worker's fixed replica count with a KEDA ScaledObject. KEDA's
+PostgreSQL scaler runs `SELECT outbox_backlog(ARRAY['job.run', 'validation.run'])` (due,
+unprocessed generation and validation events; a count only, see migration `292d90b00062`) as
+`marketing_worker`, using `KEDA_DATABASE_URL` from `marketing-db-worker` (a libpq URL, which the
+deploy workflow writes). `worker.keda.eventTypes` must list every key of the worker's
+`EVENT_HANDLERS`, or work of a missing type never scales a worker up. One replica per 5 due
+events, between `minReplicas` (1) and `maxReplicas` (3), never above `replicaCeiling` (6); one
+replica removed a minute at most. The API keeps its CPU HPA; no HPA targets the worker. More
+workers clear a backlog of polls and downloads faster but never send more to Higgsfield than
+`GENERATION_MAX_IN_FLIGHT_PER_PROVIDER`.
+
+Needs KEDA in the cluster and a security group rule from the KEDA operator to RDS Proxy.
+
+## Upload cleanup job (off in staging)
+
+`uploadCleanup.enabled` adds a CronJob that runs `python -m app.workers.cleanup` (NRC-3) once an
+hour at :17 UTC, as `marketing_worker` with `marketing-db-worker`. One run at a time
+(`concurrencyPolicy: Forbid`, and the job's own advisory lock); a failed run is not retried in
+place, because the next run retries storage failures, settles deletion intents a killed run left
+open and resumes the stray scan. A run is stopped after 30 minutes. It deletes nothing unless
+`env.UPLOAD_CLEANUP_MODE` is `delete` (default `dry_run`, which only logs what it would delete);
+production refuses `delete` until NRC confirms the retention policy. The README's "Upload cleanup
+job" section explains the logs and the audit tables.
+
+It runs under its own ServiceAccount (`nrc-marketing-upload-cleanup`, created by the chart), so
+only its role can delete object versions. Before turning it on, infra needs: versioning on
+`nrc-stg-media-694702802041`, and a Pod Identity association for that account with
+`s3:GetBucketVersioning`, `s3:ListBucketVersions` on `uploads/` and `generated-images/`, and
+`s3:DeleteObjectVersion` on those two prefixes only (delete mode). With network policies on, it
+gets the worker's egress (DNS, Postgres, HTTPS, Pod Identity agent) and no ingress.
+
+## Traces, alerts, runbooks, capacity
+
+- Traces and logs: [observability.md](observability.md) (off until a collector exists).
+- Alerts: `deploy/monitoring/alerts.yaml`, each with its signal, threshold, status and runbook.
+- Runbooks: [stuck jobs](runbooks/stuck-jobs.md), [failing outbox events](runbooks/outbox-failures.md),
+  [provider outage](runbooks/provider-outage.md), [cost spike and generation pause](runbooks/cost-spike.md),
+  [publish pause (NRC-14)](runbooks/publish-pause.md), [backup and restore](runbooks/backup-restore.md),
+  [rollback](runbooks/rollback.md), plus [durable jobs](runbooks/durable-jobs.md).
+- Capacity, cost, the connection budget, prerequisites and the load test: [capacity.md](capacity.md).
+
+## Not covered yet (rest of NRC-26)
+
+Needs AWS access or infra work: the network policy agent, KEDA in the cluster, the upload
+cleanup job's versioned bucket and AWS role, a trace collector, log shipping and the alarms
+themselves, the backup/restore drill, the rollback rehearsal and a load test run on staging, and
+API Gateway/WAF. Also open: image signing and scanning gates, and Argo CD promotion.
