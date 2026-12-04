@@ -32,6 +32,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import shutil
 import tempfile
 import time
@@ -65,6 +66,7 @@ from app.schemas.policies import PolicyBundleRead
 from app.schemas.validations import CoverageGap, VideoCoverage
 from app.services import judging, policies, rules, validation_jobs, validations, video_judging
 from app.services.jobs import transition
+from app.services.media import MediaRejectedError
 from app.services.policy_context import PolicyContextProvider, StoredManifest
 from app.services.providers.base import (
     ProviderConfigError,
@@ -121,7 +123,11 @@ from app.services.video_coverage import (
 )
 from app.services.video_frames import SampledFrame, Sampling, sample_frames
 from app.services.video_judging import VideoFindingResult, VideoJudgement
-from app.services.video_probe import stored_video_refusal
+from app.services.video_probe import (
+    VideoProbeUnavailableError,
+    check_audio_decodes,
+    stored_video_refusal,
+)
 from app.services.video_stages import StageKey, StageStore, StageSummary, run_stage
 from app.services.video_timeline import FrameText, TextLine, Timeline, build_timeline
 
@@ -138,6 +144,12 @@ _RENEWALS_PER_LEASE: Final = 3
 _MIN_RENEWAL_SECONDS: Final = 1.0
 # Characters of the judge's input hash kept in its tool version (the column holds 64).
 _JUDGE_HASH_CHARS: Final = 40
+# Only a line with a real word (a run of at least this many letters) makes a low OCR confidence
+# count: Textract also "reads" stray marks and characters from pictures, and a violation is words.
+# Decided by Firoz, 4 Dec 2026, after the live runs. A garbled word with digits inside ("c8re") has
+# no such run and is not counted.
+_MIN_WORD_LETTERS: Final = 3
+_WORD: Final = re.compile(rf"[^\W\d_]{{{_MIN_WORD_LETTERS},}}")
 # Frames of the OCR stage stored together, and the hash characters kept in a batch's tool version.
 # A retry re-reads at most one batch of frames (each frame is a paid Textract page).
 _OCR_BATCH_FRAMES: Final = 10
@@ -456,7 +468,8 @@ def _video_of(
 async def _read_video(db: AsyncSession, ctx: _JobContext, tools: _Tools) -> _Evidence:
     # The OCR and transcript stages, then what the checks need of them.
     ocr = await _ocr_stage(db, ctx, tools)
-    transcript, transcript_simulated = await _transcript_stage(db, ctx, tools)
+    audio_decodable = ocr.checkpoint.audio_decodable
+    transcript, transcript_simulated = await _transcript_stage(db, ctx, tools, audio_decodable)
     frames = tuple(ocr.frames)
     sightings = _sightings(frames)
     return _Evidence(
@@ -465,7 +478,9 @@ async def _read_video(db: AsyncSession, ctx: _JobContext, tools: _Tools) -> _Evi
         sampling=ocr.sampling,
         transcript=transcript,
         sightings=sightings,
-        timeline=build_timeline(frames, transcript, _notes(ctx, frames, ocr.sampling, transcript)),
+        timeline=build_timeline(
+            frames, transcript, _notes(ctx, frames, ocr.sampling, transcript, audio_decodable)
+        ),
         simulated=ocr.checkpoint.is_simulated or transcript_simulated,
     )
 
@@ -538,6 +553,10 @@ async def _ocr_clip(
         except VideoToolUnavailableError as error:
             # ffmpeg could not start or ran past its timeout: transient, so the job retries.
             raise ProviderUnavailableError(error.message) from None
+        # While the file is at hand: can the sound be taken out? (None for a clip without sound.)
+        audio_decodable = (
+            await _audio_decodes(db, ctx, tools, path) if ctx.video.has_audio else None
+        )
     frames: list[FrameText] = []
     for start in range(0, len(sampling.frames), _OCR_BATCH_FRAMES):
         batch = sampling.frames[start : start + _OCR_BATCH_FRAMES]
@@ -549,7 +568,22 @@ async def _ocr_clip(
         interval_ms=ctx.settings.video_keyframe_interval_ms,
         sampling=sampling,
         frames=frames,
+        audio_decodable=audio_decodable,
     )
+
+
+async def _audio_decodes(db: AsyncSession, ctx: _JobContext, tools: _Tools, path: Path) -> bool:
+    # Decodes the first audio track to nowhere. Damaged sound is never sent to Transcribe (it would
+    # be paid for and fail); the coverage then says AUDIO_UNDECODABLE and no rule passes. The
+    # upload check decoded the file once, so this is the same bytes checked again, cheaply.
+    try:
+        await _while_renewing(db, tools, ctx.settings, check_audio_decodes(path, ctx.settings))
+    except MediaRejectedError:
+        return False
+    except VideoProbeUnavailableError:
+        # The decoder could not start or ran past its timeout: transient, so the job retries.
+        raise ProviderUnavailableError("The audio could not be checked in time.") from None
+    return True
 
 
 async def _download(db: AsyncSession, ctx: _JobContext, tools: _Tools, path: Path) -> None:
@@ -634,11 +668,12 @@ def _line_box(boxes: list[Box]) -> Box | None:
 
 
 async def _transcript_stage(
-    db: AsyncSession, ctx: _JobContext, tools: _Tools
+    db: AsyncSession, ctx: _JobContext, tools: _Tools, audio_decodable: bool | None
 ) -> tuple[Transcript | None, bool]:
     """The transcript and whether a simulator made it. None for a clip without sound (nothing to
-    transcribe) and for one whose transcription failed for good (the coverage says which)."""
-    if not ctx.video.has_audio:
+    transcribe), for sound that does not decode (not sent: it would be paid for and fail) and for
+    one whose transcription failed for good (the coverage says which)."""
+    if not ctx.video.has_audio or audio_decodable is False:
         return None, False
     engine = tools.transcriber.engine_version
     # The same token always means the same Transcribe job, so a retry never starts a second one.
@@ -685,6 +720,7 @@ def _notes(
     frames: tuple[FrameText, ...],
     sampling: Sampling,
     transcript: Transcript | None,
+    audio_decodable: bool | None,
 ) -> list[str]:
     # What could not be read, as the judge should know it (the same facts the coverage manifest
     # reports, in words).
@@ -696,6 +732,8 @@ def _notes(
         notes.append(f"NOTE: only the first {sampling.covered_ms} ms of the video were sampled.")
     if not ctx.video.has_audio:
         notes.append("NOTE: the video has no audio track.")
+    elif audio_decodable is False:
+        notes.append("NOTE: the audio could not be decoded, so the speech was not checked.")
     elif transcript is None:
         notes.append("NOTE: the speech could not be transcribed.")
     else:
@@ -915,8 +953,12 @@ def _assemble(
             interval_ms=checkpoint.interval_ms,
             sampling=evidence.sampling,
             ocr_failed_ms=frozenset(frame.ms for frame in evidence.frames if frame.failed),
-            # An asset that was inspected and decoded at upload: its sound decodes.
-            audio=AudioInput(has_audio=ctx.video.has_audio, transcript=evidence.transcript),
+            audio=AudioInput(
+                has_audio=ctx.video.has_audio,
+                # None: no sound, or a checkpoint from before the check existed (not reused).
+                decodable=checkpoint.audio_decodable is not False,
+                transcript=evidence.transcript,
+            ),
             supported_languages=SUPPORTED_SPEECH_LANGUAGES,
             disclosure=check,
         )
@@ -994,7 +1036,9 @@ def _with_reading_gaps(
         1
         for frame in evidence.frames
         for line in frame.lines
-        if line.min_confidence is not None and line.min_confidence < minimum_confidence
+        if line.min_confidence is not None
+        and line.min_confidence < minimum_confidence
+        and _WORD.search(line.text)
     )
     if low:
         gaps.append(CoverageGap(reason=LOW_CONFIDENCE_GAP.format(count=low)))

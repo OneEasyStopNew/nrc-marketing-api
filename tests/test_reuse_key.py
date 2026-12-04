@@ -401,7 +401,7 @@ def test_a_new_video_prompt_transcript_or_ocr_engine_version_changes_the_key(
 
 
 def test_the_video_pipeline_version_is_v1() -> None:
-    assert validations.VIDEO_PIPELINE_VERSION == "video-pipeline-v1"
+    assert validations.VIDEO_PIPELINE_VERSION == "video-pipeline-v2"
 
 
 def test_the_same_bytes_in_another_asset_row_give_the_same_video_key() -> None:

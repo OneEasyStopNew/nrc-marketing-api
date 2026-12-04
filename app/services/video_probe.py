@@ -478,7 +478,26 @@ async def check_decodes(path: Path, settings: Settings) -> None:
         raise VideoDecodeTimeoutError(PROBE_TIMED_OUT) from None
 
 
-async def _decode(path: Path, settings: Settings) -> None:
+async def check_audio_decodes(path: Path, settings: Settings) -> None:
+    """Decode the first audio track once, to nowhere: the sound can be taken out of the file.
+
+    The video job runs it before it pays for a transcription. The file must have an audio track
+    (a clip without one has nothing to decode and is refused like a damaged one).
+
+    Raises:
+        MediaRejectedError: VIDEO_CORRUPT, the decoder reported an error.
+        VideoProbeUnavailableError: the decoder could not run, or ran past its timeout (retry
+            later).
+    """
+    try:
+        await _decode(path, settings, audio_only=True)
+    except VideoProbeTimeoutError:
+        raise VideoDecodeTimeoutError(PROBE_TIMED_OUT) from None
+
+
+async def _decode(path: Path, settings: Settings, *, audio_only: bool = False) -> None:
+    # audio_only: decode the first audio track and ignore the picture.
+    only_audio = ["-vn", "-map", "0:a:0"] if audio_only else []
     await run_limited(
         [
             settings.video_decode_binary,
@@ -492,6 +511,7 @@ async def _decode(path: Path, settings: Settings) -> None:
             str(DECODE_THREADS),
             "-i",
             f"file:{path}",
+            *only_audio,
             "-f",
             "null",
             "-",

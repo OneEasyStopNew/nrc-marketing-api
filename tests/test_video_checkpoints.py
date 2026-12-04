@@ -78,6 +78,29 @@ def test_the_ocr_stage_gives_back_the_sampling_and_the_text_it_read() -> None:
     assert stage.checkpoint.is_simulated is False
 
 
+@pytest.mark.parametrize("decodable", [True, False, None])
+def test_whether_the_sound_decoded_is_kept_with_the_ocr_stage(decodable: bool | None) -> None:
+    sampling = Sampling(frames=(SampledFrame(ms=0, jpeg=b""),), covered_ms=1000, skipped_count=0)
+    summary = ocr_summary(
+        engine_version="test-ocr",
+        is_simulated=False,
+        duration_ms=1000,
+        interval_ms=1000,
+        sampling=sampling,
+        frames=_frames(),
+        audio_decodable=decodable,
+    )
+
+    assert read_ocr(summary).checkpoint.audio_decodable is decodable
+
+
+def test_an_ocr_checkpoint_without_the_audio_field_reads_as_not_checked() -> None:
+    summary = _ocr_summary()
+    summary.pop("audio_decodable")
+
+    assert read_ocr(summary).checkpoint.audio_decodable is None
+
+
 def test_a_batch_of_frames_reads_back_as_it_was_written() -> None:
     summary = frames_summary(_frames())
 

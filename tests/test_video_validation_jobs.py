@@ -28,6 +28,7 @@ from app.db.session import bind_tenant
 from app.models import Job, ValidationRun, VideoStageResult
 from app.models.enums import ExecutionState, ValidationInputKind, VideoStage
 from app.services import validations, video_validation_jobs
+from app.services.media import MediaRejectedError
 from app.services.policy_context import AuroraPolicyContextProvider
 from app.services.providers.base import (
     ProviderConfigError,
@@ -61,6 +62,7 @@ from app.services.providers.video_aws import caller_account_id
 from app.services.storage import DownloadedObject, StorageError
 from app.services.validations import VALIDATION_RUN_EVENT, VIDEO_JOB_KIND
 from app.services.video_frames import SampledFrame, Sampling
+from app.services.video_probe import VideoDecodeTimeoutError
 from app.workers import connector
 from app.workers.common import WorkerConfigError
 from app.workers.connector import JobRunHandler, LeaseLostError, VideoValidationHandler, run_once
@@ -135,11 +137,20 @@ STRIPES = _jpeg(0, 255)
 FAINT = _jpeg(110, 140)
 
 
-def _ocr_of(*lines: str, confidence: float | None = 99.0, simulated: bool = False) -> OcrResult:
-    # Every word of line i gets a box on row i.
+def _ocr_of(
+    *lines: str,
+    confidence: float | None = 99.0,
+    simulated: bool = False,
+    low: frozenset[str] = frozenset(),
+) -> OcrResult:
+    # Every word of line i gets a box on row i. A line named in `low` is read at 40% confidence.
     rows = [
         tuple(
-            OcrWord(word, (0.1 * n, 0.1 * row, 0.1 * n + 0.08, 0.1 * row + 0.05), confidence)
+            OcrWord(
+                word,
+                (0.1 * n, 0.1 * row, 0.1 * n + 0.08, 0.1 * row + 0.05),
+                40.0 if line in low else confidence,
+            )
             for n, word in enumerate(line.split(), start=1)
         )
         for row, line in enumerate(lines)
@@ -173,6 +184,8 @@ class ScriptedOcr:
     def __init__(self, lines: Lines | None = None, confidence: float | None = 99.0) -> None:
         self.lines = lines or (lambda ms: CLEAN_SCREEN)
         self.confidence = confidence
+        # Lines read at low confidence whatever `confidence` says.
+        self.low: frozenset[str] = frozenset()
         self.calls: list[int] = []
         self.guard: Guard | None = None
         self.delay = 0.0
@@ -187,7 +200,7 @@ class ScriptedOcr:
         outcome = self.lines(ms)
         if isinstance(outcome, ProviderError):
             raise outcome
-        return _ocr_of(*outcome, confidence=self.confidence)
+        return _ocr_of(*outcome, confidence=self.confidence, low=self.low)
 
 
 class ScriptedTranscriber:
@@ -371,6 +384,20 @@ class GuardedHandler(VideoValidationHandler):
         return await super().handle(db, job, step)
 
 
+class FakeAudioCheck:
+    """Stands in for check_audio_decodes (ffmpeg): the sound decodes unless `error` is set."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.error: Exception | None = None
+
+    async def __call__(self, path: Path, settings: Settings) -> None:
+        self.calls += 1
+        assert await asyncio.to_thread(path.exists), "the video is downloaded before the check"
+        if self.error is not None:
+            raise self.error
+
+
 @dataclass
 class Rig:
     ocr: ScriptedOcr
@@ -379,6 +406,7 @@ class Rig:
     storage: FakeStorage
     frames: FakeFrames
     guard: Guard
+    audio: FakeAudioCheck = field(default_factory=FakeAudioCheck)
 
     def handler(self) -> GuardedHandler:
         return GuardedHandler(
@@ -404,6 +432,7 @@ def rig(monkeypatch: pytest.MonkeyPatch) -> Rig:
     for part in (made.ocr, made.transcriber, made.judge, made.storage):
         part.guard = made.guard
     monkeypatch.setattr(video_validation_jobs, "sample_frames", made.frames)
+    monkeypatch.setattr(video_validation_jobs, "check_audio_decodes", made.audio)
     return made
 
 
@@ -1106,6 +1135,74 @@ async def test_a_failed_transcript_on_a_clip_with_sound_cannot_pass(
     assert "NOTE: the speech could not be transcribed." in rig.judge.prompts[0].user
 
 
+async def test_sound_that_does_not_decode_is_not_transcribed_and_cannot_pass(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.audio.error = MediaRejectedError("VIDEO_CORRUPT", "damaged")
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert done["video_coverage"]["audio"]["status"] == "AUDIO_UNDECODABLE"
+    assert done["video_coverage"]["audio"]["processed_ms"] == 0
+    assert any("AUDIO_UNDECODABLE" in gap["reason"] for gap in done["coverage_gaps"])
+    assert "PASS" not in {r["result"] for r in done["rule_results"] if r["mandatory"]}
+    # No paid transcription for sound that can't be taken out; the screen was still read and judged.
+    assert rig.transcriber.calls == 0
+    assert len(rig.judge.prompts) == 1
+    assert "NOTE: the audio could not be decoded" in rig.judge.prompts[0].user
+    assert VideoStage.TRANSCRIPT not in await _checkpoints(sessions, world.a)
+
+
+async def test_sound_that_decodes_is_checked_once_and_a_silent_clip_is_not_checked(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig)
+    assert rig.audio.calls == 1
+    assert rig.transcriber.calls == 1
+
+    silent = await _queued(
+        client, auth, world, connection, rig, data=b"another clip", audio_codec=None
+    )
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, silent.run_id)
+
+    assert done["video_coverage"]["audio"]["status"] == "NO_AUDIO"
+    assert rig.audio.calls == 1
+
+
+async def test_an_audio_check_that_cannot_run_is_retried_and_stores_nothing_yet(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.audio.error = VideoDecodeTimeoutError("the decoder timed out")
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+
+    job = await _job(sessions, queued.run_id)
+    assert (job.state, job.attempt_count) == (ExecutionState.RUNNING, 1)
+    assert await _run_row(sessions, queued.run_id) is None
+    assert rig.transcriber.calls == 0
+
+
 async def test_a_failure_that_the_transcript_stage_finds_is_not_stored_as_a_checkpoint(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
@@ -1287,6 +1384,45 @@ async def test_text_read_with_low_confidence_cannot_pass(
 
     assert done["outcome"] == "NEEDS_REVIEW"
     assert any("minimum OCR confidence" in gap["reason"] for gap in done["coverage_gaps"])
+
+
+@pytest.mark.parametrize(
+    ("junk", "blocks"),
+    [
+        ("옷 옷 옷", False),  # stray characters read from a picture
+        ("/ ~ |", False),
+        ("ok no", False),  # words, but no run of 3 letters
+        ("Buy", True),  # exactly 3 letters is a word
+        ("Learn more today", True),
+        ("c8re", False),  # a garbled word with a digit has no run of 3 letters (known limit)
+    ],
+    ids=["hangul", "marks", "short words", "three letters", "words", "digit inside"],
+)
+async def test_only_a_low_confidence_line_with_a_real_word_blocks_a_pass(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    junk: str,
+    blocks: bool,
+) -> None:
+    # Textract also reads marks and characters out of pictures. They are not text a violation can
+    # hide in, so they don't keep every video with graphics from passing.
+    rig.ocr.lines = lambda ms: (*CLEAN_SCREEN, junk)
+    rig.ocr.low = frozenset({junk})
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    held = [g for g in done["coverage_gaps"] if "minimum OCR confidence" in g["reason"]]
+    assert bool(held) is blocks
+    assert done["outcome"] == ("NEEDS_REVIEW" if blocks else "PASS")
+    if blocks:
+        # One line per sampled frame (0 to 4000 ms every second).
+        assert held[0]["reason"].startswith("5 line(s)")
 
 
 async def test_a_simulated_video_model_alone_keeps_the_run_from_passing(

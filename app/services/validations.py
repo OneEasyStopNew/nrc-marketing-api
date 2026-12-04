@@ -134,8 +134,10 @@ MEDIA_INPUT_BY_JOB_KIND: Final = MappingProxyType(
 # Part of a video's reuse key. A change to the pipeline itself (a stage, how the stages' results
 # are combined) that no setting or version in the key's "video" part shows bumps this, so a stored
 # result is never reused across it. v1: the worker pipeline of NRC-9 (frames and OCR, transcript,
-# one video model call, the code checks, the coverage rules).
-VIDEO_PIPELINE_VERSION: Final = "video-pipeline-v1"
+# one video model call, the code checks, the coverage rules). v2: a low-confidence OCR line counts
+# only when it holds a real word; the sound is checked to decode before it is transcribed; a
+# container a little longer than its picture is covered.
+VIDEO_PIPELINE_VERSION: Final = "video-pipeline-v2"
 # The job of a text set that proposes rewrites once its fields are checked (app.services.
 # text_suggestions); its id is the set's id. It runs on the same event and counts toward the
 # same per-tenant limit.

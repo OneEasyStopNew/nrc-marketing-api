@@ -37,7 +37,7 @@ from app.services.video_timeline import FrameText, TextLine
 
 # Bumped when a summary's layout, or how a value in it is measured (the contrast estimate),
 # changes: part of each stage's tool version, so an old checkpoint is never read as a new one.
-OCR_STAGE_FORMAT: Final = "s1"
+OCR_STAGE_FORMAT: Final = "s2"  # s2: audio_decodable
 TRANSCRIPT_STAGE_FORMAT: Final = "t1"
 # Frames of a clip and lines of a frame: far above any real clip; the summary size cap bounds the
 # rest.
@@ -76,6 +76,9 @@ class OcrCheckpoint(_Record):
     interval_ms: int = Field(ge=1)
     covered_ms: int = Field(ge=0)
     skipped: int = Field(ge=0)
+    # Whether the first audio track decoded (checked while the file was at hand); None for a clip
+    # without sound.
+    audio_decodable: bool | None = None
     frames: list[FrameRecord] = Field(max_length=MAX_FRAMES)
 
 
@@ -145,6 +148,7 @@ def ocr_summary(
     interval_ms: int,
     sampling: Sampling,
     frames: list[FrameText],
+    audio_decodable: bool | None = None,
 ) -> dict[str, object]:
     record = OcrCheckpoint(
         engine_version=engine_version,
@@ -153,6 +157,7 @@ def ocr_summary(
         interval_ms=interval_ms,
         covered_ms=sampling.covered_ms,
         skipped=sampling.skipped_count,
+        audio_decodable=audio_decodable,
         frames=_frame_records(frames),
     )
     return record.model_dump(mode="json")
