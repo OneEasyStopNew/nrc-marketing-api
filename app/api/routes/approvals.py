@@ -35,7 +35,13 @@ router = APIRouter(tags=["approvals"])
     "manifest_sha256 and latest_sequence back in POST /approvals. approvable is false while any "
     "blocker remains (PLACEMENT_MISSING without an account); every adjudications_required item "
     "must be answered with a reason to approve.",
-    responses={404: {"model": ErrorBody}},
+    responses={
+        404: {
+            "model": ErrorBody,
+            "description": "Creative or version not found, or a channel account the caller "
+            "can't use (not in their groups, not connected, another channel or tenant).",
+        }
+    },
 )
 async def get_approval_manifest(
     creative_id: UUID,
@@ -68,7 +74,11 @@ async def get_approval_manifest(
     "Idempotent-Replayed: true.",
     responses={
         403: {"model": ErrorBody, "description": "Not a reviewer, or approving own content."},
-        404: {"model": ErrorBody, "description": "Creative or version not found."},
+        404: {
+            "model": ErrorBody,
+            "description": "Creative or version not found, or a channel account the caller "
+            "can't use.",
+        },
         409: {
             "model": ErrorBody,
             "description": "APPROVAL_MANIFEST_MISMATCH, DECISION_CONFLICT, APPROVAL_NOT_ALLOWED "

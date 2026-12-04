@@ -48,7 +48,9 @@ from tests.approval_flow import (
     edit,
     get_manifest,
     history,
+    image_pin,
     image_run,
+    review_accounts,
     validate,
 )
 from tests.conftest import AuthHeaders, IntegrationEnv, SeededTenant, Sessions, StaticKeys
@@ -94,6 +96,7 @@ async def tenant(committed_tenant: SeededTenant, owner_engine: AsyncEngine) -> S
             )
             for study in (committed_tenant.study_id, committed_tenant.closed_study_id)
         )
+        db.add_all(review_accounts(committed_tenant.tenant_id))
         await db.commit()
     return committed_tenant
 
@@ -125,8 +128,8 @@ async def _ready(
         await validate(http, auth, tenant.tenant_id, creative["id"], 1, kind, worker)
     async with AsyncSession(owner_engine, sync_session_class=TenantSession) as db:
         await bind_tenant(db, tenant.tenant_id)
-        _, checksum = await add_image(db, tenant, creative["id"], 1)
-        db.add(image_run(tenant, creative["id"], 1, checksum))
+        asset_id, checksum = await add_image(db, tenant, creative["id"], 1)
+        db.add(image_run(tenant, creative["id"], 1, checksum, pin=await image_pin(db, asset_id)))
         await db.commit()
     return creative
 

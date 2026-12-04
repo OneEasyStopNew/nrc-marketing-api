@@ -19,6 +19,12 @@ from app.models.policy_graph import (
     PolicySource,
     PolicySourceClause,
 )
+from app.models.publications import (
+    Publication,
+    PublicationAccountBackoff,
+    PublicationAttempt,
+    TenantPublishingPause,
+)
 from app.models.social_access import (
     AccessGroup,
     AccessGroupGrant,
@@ -70,6 +76,9 @@ __all__ = [
     "PolicySource",
     "PolicySourceClause",
     "ProviderSpend",
+    "Publication",
+    "PublicationAccountBackoff",
+    "PublicationAttempt",
     "SocialAccessEvent",
     "SocialEntitlement",
     "SocialSet",
@@ -80,6 +89,7 @@ __all__ = [
     "Study",
     "StudySnapshot",
     "Tenant",
+    "TenantPublishingPause",
     "TextSuggestion",
     "TextValidationSet",
     "ValidationRun",

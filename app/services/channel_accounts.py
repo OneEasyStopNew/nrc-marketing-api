@@ -56,7 +56,7 @@ from app.services.meta_graph import (
 logger = logging.getLogger(__name__)
 
 # Bump whenever a value below changes; publication manifests record the version they relied on.
-CAPABILITY_VERSION: Final = "meta-v26.0-2026-11-25"
+CAPABILITY_VERSION: Final = "meta-v26.0-2026-12-01"
 # Sources: Meta's Graph API Page feed/photos and IG User Media references (Nov 2026). Values
 # Meta does not state are null rather than guessed. Publishing itself is NRC-14 (Facebook) and
 # NRC-15 (Instagram); Instagram has no post format in this app yet.
@@ -67,7 +67,7 @@ CAPABILITIES: Final = MappingProxyType(
             text_only=True,
             requires_media=False,
             image=True,
-            video=False,
+            video=True,
             formats=[PostFormat.FEED_IMAGE],
             image_mime_types=["image/jpeg", "image/png"],
             max_image_bytes=None,
@@ -158,6 +158,26 @@ def _session_context(tenant_id: UUID, session_id: UUID) -> str:
 
 def _account_context(tenant_id: UUID, account_id: UUID) -> str:
     return f"channel-account:{tenant_id}:{account_id}"
+
+
+def seal_account_token(cipher: TokenCipher, account: ChannelAccount, token: str) -> str:
+    """The account's Page token encrypted at rest, bound to the tenant and account."""
+    return cipher.encrypt(token, context=_account_context(account.tenant_id, account.id))
+
+
+def decrypt_account_token(cipher: TokenCipher, account: ChannelAccount) -> SecretStr:
+    """The account's Page token, for the publishing worker (NRC-14). Never log or return it.
+
+    Raises:
+        TokenDecryptError: no token stored, or it was not sealed for this account with this key.
+    """
+    if account.token_encrypted is None:
+        raise TokenDecryptError("the account has no stored token")
+    return SecretStr(
+        cipher.decrypt(
+            account.token_encrypted, context=_account_context(account.tenant_id, account.id)
+        )
+    )
 
 
 def derive_state(missing: Iterable[str], mode: str) -> tuple[AccountState, str | None]:
@@ -484,9 +504,8 @@ def _apply_page(
         account.name = page.name
     # Page tokens made from a long-lived user token have no fixed expiry; check_account() asks
     # Meta for the real status.
-    account.token_encrypted = config.cipher.encrypt(
-        page.access_token.get_secret_value(),
-        context=_account_context(account.tenant_id, account.id),
+    account.token_encrypted = seal_account_token(
+        config.cipher, account, page.access_token.get_secret_value()
     )
     account.token_expires_at = None
     account.capability_version = CAPABILITY_VERSION

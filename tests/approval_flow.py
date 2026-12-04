@@ -1,8 +1,9 @@
 """Shared steps of the approval tests (NRC-12): a validated creative, its image, its manifest.
 
-Image validation (NRC-8) is not stored by the API yet, so image runs are inserted here exactly
-as NRC-8 will store them: a succeeded IMAGE run of the version, against the active policy, whose
-input_hash is the asset's checksum.
+Most tests insert image runs directly, as NRC-8 (#36) stores them: a succeeded IMAGE run of the
+version, against the active policy, whose input_hash is the asset's checksum and which names the
+asset and stored version it checked (validation_runs.asset_id, asset_checksum_sha256,
+asset_s3_version_id). tests/test_approval_image_runs.py makes them through #36's worker instead.
 """
 
 import hashlib
@@ -12,13 +13,18 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Asset, Job, ValidationRun
+from app.models import Asset, ChannelAccount, Job, ValidationRun
+from app.models.channel_accounts import AccountChannel, AccountState
 from app.models.enums import Channel, ExecutionState, Outcome, ValidationInputKind
 from app.schemas.validations import RuleResultValue
 from app.services.approval_placement import DispatchPlacement
+from app.services.channel_accounts import CAPABILITY_VERSION
+from app.services.image_run_pins import ImageRunPin
 from tests.conftest import AuthHeaders, SeededTenant, Sessions, store_validations
+from tests.social_world import FAKE_TOKEN
 
 API = "/v1/marketing"
 CLEAN_PROMPT = "Invite adults with high blood pressure to learn about our research study."
@@ -27,12 +33,36 @@ RISKY_PROMPT = "Guaranteed results! Try this new drug for free treatment."
 # The image rules of the synthetic policy, and whether each is mandatory.
 IMAGE_RULES: Mapping[str, bool] = {"REC-01": True, "REC-04": True, "REC-06": False, "REC-09": True}
 REASON = "Checked the image against the approved study materials; it shows no outcome claim."
-# The Facebook Page a reviewer approves posts for, and another one. Channel accounts (NRC-13) are
-# not on this branch, so these are just the ids the reviewer and the dispatch name.
+# The Facebook Page a reviewer approves posts for, and another one: connected Pages of tenant A
+# in no social set, so every member sees them (review_accounts adds them).
 ACCOUNT_ID = UUID("6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7")
 OTHER_ACCOUNT_ID = UUID("0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d")
 # Where a dispatch of an approval for ACCOUNT_ID publishes.
 PLACEMENT = DispatchPlacement(channel=Channel.FACEBOOK, channel_account_id=ACCOUNT_ID)
+
+
+def review_accounts(tenant_id: UUID) -> list[ChannelAccount]:
+    """ACCOUNT_ID and OTHER_ACCOUNT_ID as connected Facebook Pages of the tenant, for the caller
+    to add. Their token is a placeholder, never decrypted."""
+    return [
+        ChannelAccount(
+            id=account_id,
+            tenant_id=tenant_id,
+            channel=AccountChannel.FACEBOOK,
+            provider_account_id=page_id,
+            page_id=page_id,
+            name=name,
+            state=AccountState.CONNECTED,
+            token_encrypted=FAKE_TOKEN,
+            capability_version=CAPABILITY_VERSION,
+            connected_by="admin-a",
+            connected_at=datetime(2026, 11, 30, tzinfo=UTC),
+        )
+        for account_id, page_id, name in (
+            (ACCOUNT_ID, "104567890123456", "Synthetic Clinic North"),
+            (OTHER_ACCOUNT_ID, "104567890123457", "Synthetic Clinic South"),
+        )
+    ]
 
 
 async def create_creative(
@@ -121,6 +151,7 @@ def image_run(
     version: int,
     checksum: str,
     *,
+    pin: ImageRunPin,
     results: Mapping[str, RuleResultValue] | None = None,
     outcome: Outcome | None = None,
     policy_version: int = 1,
@@ -136,6 +167,9 @@ def image_run(
         state=ExecutionState.SUCCEEDED,
         outcome=_outcome(values) if outcome is None else outcome,
         input_hash=checksum,
+        asset_id=pin.asset_id,
+        asset_checksum_sha256=checksum,
+        asset_s3_version_id=pin.s3_version_id,
         policy_bundle_id=tenant.policy_bundle_id,
         policy_bundle_version=policy_version,
         study_snapshot_version=1,
@@ -160,6 +194,13 @@ def image_run(
         # created_at.
         created_at=datetime.now(UTC),
     )
+
+
+async def image_pin(db: AsyncSession, asset_id: UUID) -> ImageRunPin:
+    """The asset and stored object version an image run of this asset checks."""
+    version = await db.scalar(select(Asset.s3_version_id).where(Asset.id == asset_id))
+    assert version is not None
+    return ImageRunPin(asset_id=asset_id, s3_version_id=version)
 
 
 async def add_image(
