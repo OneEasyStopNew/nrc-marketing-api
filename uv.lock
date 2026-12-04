@@ -803,7 +803,6 @@ dependencies = [
     { name = "alembic" },
     { name = "asyncpg" },
     { name = "boto3" },
-    { name = "boto3-stubs", extra = ["bedrock-runtime", "s3", "secretsmanager", "textract"] },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pgvector" },
@@ -820,7 +819,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "asgi-lifespan" },
-    { name = "boto3-stubs", extra = ["bedrock-runtime", "s3", "secretsmanager"] },
+    { name = "boto3-stubs", extra = ["bedrock-runtime", "s3", "secretsmanager", "textract"] },
     { name = "cryptography" },
     { name = "jsonschema" },
     { name = "mypy" },
@@ -834,7 +833,6 @@ requires-dist = [
     { name = "alembic", specifier = ">=1.16" },
     { name = "asyncpg", specifier = ">=0.31" },
     { name = "boto3", specifier = ">=1.40" },
-    { name = "boto3-stubs", extras = ["bedrock-runtime", "s3", "secretsmanager", "textract"], specifier = ">=1.40" },
     { name = "fastapi", specifier = ">=0.120" },
     { name = "httpx", specifier = ">=0.28" },
     { name = "pgvector", specifier = ">=0.5.1" },
@@ -851,7 +849,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "asgi-lifespan", specifier = ">=2.1" },
-    { name = "boto3-stubs", extras = ["bedrock-runtime", "s3", "secretsmanager"], specifier = ">=1.40" },
+    { name = "boto3-stubs", extras = ["bedrock-runtime", "s3", "secretsmanager", "textract"], specifier = ">=1.40" },
     { name = "cryptography", specifier = ">=44" },
     { name = "jsonschema", specifier = "==4.23.0" },
     { name = "mypy", specifier = ">=1.17" },
