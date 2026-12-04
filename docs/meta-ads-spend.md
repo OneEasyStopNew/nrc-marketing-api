@@ -24,10 +24,10 @@ unknown campaign. Dates are days in the ad account's time zone; `to_date` is inc
 
 | Method and path | What |
 |---|---|
-| `GET /social-sets/{set}/ad-spend?from_date&to_date` | Totals, a daily series (days not synced yet are `synced: false` with null metrics), freshness, campaigns AHEAD or OVER_BUDGET, and the after-Dec-15 figures as `pending` |
+| `GET /social-sets/{set}/ad-spend?from_date&to_date` | Totals, a daily series (days not synced yet are `synced: false` with null metrics), freshness, `campaigns` (listed by Meta at the last successful sync), `pacing_alert_count` and up to 50 `pacing_alerts` (AHEAD or OVER_BUDGET), and the after-Dec-15 figures as `pending` |
 | `GET /social-sets/{set}/ad-campaigns?from_date&to_date&cursor&limit` | Campaigns with status, budget, lifetime spend, pacing and window metrics (cursor = Meta campaign id) |
 | `GET /social-sets/{set}/ad-campaigns/{meta_campaign_id}/ads?...` | Ads of one campaign with status and window metrics |
-| `POST /social-sets/{set}/ad-spend/sync` | Sync now (the same sync the schedule runs). 429 within `AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS` of the last attempt or while Meta's limit cools down; 409 if the ad account isn't readable or a sync is running; 503 when Meta fails (recorded, figures kept); 501 when the sync is off or Meta isn't configured |
+| `POST /social-sets/{set}/ad-spend/sync` | Ask for a sync now: **202** with `requested_at` and the current freshness. Nothing calls Meta in the request; the set is marked due and the scheduled job takes it first on its next run. Poll `GET .../ad-spend` until `last_synced_at` (or `last_attempt_at` with a `last_error_code`) is after `requested_at`. 429 within `AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS` of the last attempt or request, or while Meta's limit cools down; 409 if the ad account isn't readable or a sync is running; 501 when the sync is off or Meta isn't configured |
 
 Money is a decimal string in the ad account currency, major units (`"12.34"` USD). Insights
 reports spend that way; budgets come from Meta in minor units (cents) and are converted with
@@ -39,11 +39,16 @@ Contract: `contracts/openapi.json` (tag `ad-spend`). Examples: `contracts/exampl
 
 ## The sync
 
-One sync of a set (`app/services/ad_spend.py::sync_social_set`):
+One sync of a set (`app/services/ad_spend.py::sync_social_set`), always run by the scheduled job:
 
 1. Checks the ad account is usable (state CONNECTED or TEST_ONLY, token kept, `ads_read`
-   granted) and takes the set's lease (`ad_spend_syncs.lease_until`, 15 minutes), so the
-   schedule and a manual sync never run the same set at once.
+   granted) and takes the set's lease (`ad_spend_syncs.lease_until`). The lease is longer than
+   the slowest report the settings allow (6 listings x 100 pages x `HTTP_TIMEOUT_SECONDS`, plus
+   5 minutes; at least 15 minutes), and a sync writes only while the row still holds the lease
+   it took: the write transaction locks the sync row (`FOR UPDATE`) and compares. A sync that
+   outlived its lease anyway (another one took the set over) writes nothing and is logged
+   (`ad spend sync lost its lease`). So two syncs of one set never both write, and older
+   figures never land over newer ones.
 2. Decrypts the stored token exactly as NRC-51 does (context `meta-ad-account:<tenant>:<id>`).
    It is never logged or returned.
 3. Reads, all with GET and Graph version `META_GRAPH_VERSION` (`v26.0`, as NRC-51):
@@ -55,14 +60,20 @@ One sync of a set (`app/services/ad_spend.py::sync_social_set`):
 4. Days read: the first sync reads `AD_SPEND_SYNC_BACKFILL_DAYS` (90); later ones re-read the
    last `AD_SPEND_SYNC_LOOKBACK_DAYS` (28, Meta revises recent days as attribution settles) plus
    any gap since the last sync. "Today" is the ad account's local day, computed in Postgres.
-5. Writes everything in one transaction: campaigns and ads are upserted by Meta id, and the
+5. Writes everything in one transaction: campaigns and ads are upserted by Meta id (in chunks
+   of 1,000, and each id once, the last row winning when Meta repeats one across pages), and the
    window's daily rows are replaced. **Syncing a day again overwrites it, never adds to it.**
+   If the window starts after the day following the covered days (the set was not synced for
+   longer than the backfill), the coverage restarts at the window, so the days in between show
+   `synced: false`, not zeros.
 
 Failures never touch the stored figures. The sync row records `last_outcome` (FAILED or
 THROTTLED), `last_error_code` (`META_ERROR`, `THROTTLED`, `TOKEN_INVALID`, `REPORT_TOO_LARGE`,
-`TOKEN_UNREADABLE`), Meta's message (no token), and `next_attempt_at`: exponential backoff with
-jitter (`AD_SPEND_RETRY_BASE_SECONDS` 300 doubling up to `AD_SPEND_RETRY_MAX_SECONDS` 6 h), or
-Meta's own estimate when it gives a longer one. A token Meta rejects is left to NRC-51's health
+`TOKEN_UNREADABLE`, or `INTERNAL_ERROR` for anything else, such as a database error, which the
+worker also logs with its traceback), the message (Meta's, never a token), and
+`next_attempt_at`: exponential backoff with jitter (`AD_SPEND_RETRY_BASE_SECONDS` 300 doubling
+up to `AD_SPEND_RETRY_MAX_SECONDS` 6 h), or Meta's own estimate when it gives a longer one.
+Every failure frees the lease at once; only a killed process leaves it to run out. A token Meta rejects is left to NRC-51's health
 check (`POST .../ad-account/check`) to mark EXPIRED or REVOKED.
 
 Rate limits: error codes 4, 17, 613, 80000, 80003, 80004 and 80014 are throttling. The client
@@ -79,12 +90,13 @@ run it from a cron schedule (every 15 minutes is enough; each set is only due on
 `AD_SPEND_SYNC_INTERVAL_SECONDS`, default 1 h). It connects as `marketing_worker`
 (`WORKER_DATABASE_URL`) and needs `META_APP_ID`, `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`
 (the same key the API uses). It asks `ad_spend_sync_due(batch)` (SECURITY DEFINER, ids only)
-for up to `AD_SPEND_SYNC_BATCH_SIZE` due sets across tenants, then syncs each under its own
-tenant (RLS), one after another. One set's failure is logged and the run moves on. On SIGTERM
-it stops before the next set.
+for up to `AD_SPEND_SYNC_BATCH_SIZE` due sets across tenants: never synced first, then the ones
+an admin asked for, then the longest waiting. A set bound to another ad account is due at once.
+It syncs each under its own tenant (RLS), one after another. One set's failure is recorded and
+the run moves on. On SIGTERM it stops before the next set.
 
 **Off unless configured:** `AD_SPEND_SYNC_ENABLED=false` (default) makes the job exit at once
-without calling Meta and the manual sync answer 501. The reads still serve stored figures, with
+without calling Meta and asking for a sync answer 501. The reads still serve stored figures, with
 `sync_paused_reason` saying the sync is off.
 
 No Helm CronJob is added here: the chart is on NRC-26's branch (not in this base). When it
@@ -96,7 +108,8 @@ account and secrets of the connector worker.
 `freshness` in every read, with NRC-45's names where they fit:
 
 - `source`: `meta_ads_insights`; `as_of`: when the response was read.
-- `status`: FRESH (synced within `AD_SPEND_STALE_AFTER_SECONDS`, 3 h), STALE, or NEVER_SYNCED.
+- `status`: FRESH (last successful sync within `AD_SPEND_STALE_AFTER_SECONDS`, 3 h), STALE
+  (longer ago, whatever happened since: see `last_outcome`), or NEVER_SYNCED.
 - `last_synced_at` (last success: the figures are Meta's as of then), `last_attempt_at`,
   `last_outcome`, `last_trigger` (SCHEDULED or MANUAL), `last_error_code`, `last_error_message`,
   `next_sync_after`.
@@ -113,23 +126,30 @@ The UI should show "as of `last_synced_at`" and flag STALE or a set `last_error_
 Evaluated per campaign at every successful sync (`evaluate_pacing`), with
 `AD_PACING_TOLERANCE_PCT` (default 20):
 
-- Budget: the campaign's daily or lifetime budget; without one, the sum of its active ad sets'
-  budgets (all ad sets while none is active) when they are all daily or all lifetime. Otherwise
-  NO_BUDGET.
+- Budget: the campaign's daily or lifetime budget. Without one, the sum of its ad sets'
+  budgets, counting the ad sets whose spend the actual figure includes:
+  - lifetime: every ad set not deleted (one that finished or was paused spent part of the
+    lifetime spend); the flight runs from the earliest start to the latest end;
+  - daily: the ad sets running now or that spent today (one paused this afternoon spent part of
+    today's spend).
+  While none qualifies (all paused, nothing spent), all ad sets show the budget the campaign
+  would run with. A mix of daily and lifetime budgets: NO_BUDGET.
 - **Daily budget:** expected = budget x (time elapsed in the account's local day, at least 1 h)
   / (length of that day, 23 to 25 h on DST days); actual = today's spend.
 - **Lifetime budget:** expected = budget x (now - start, at least 1 day) / (stop - start),
   capped at the budget; actual = spend since the campaign began (`date_preset=maximum`).
-- ratio = actual / expected. **OVER_BUDGET** when actual > the whole budget (today's, or the
-  flight's); **AHEAD** when ratio >= 1 + tolerance/100; else ON_TRACK. Not ACTIVE or before its
-  start: NOT_RUNNING. A campaign Meta no longer lists becomes NOT_RUNNING.
+- Shares are computed in Decimal from whole seconds. ratio = actual / expected.
+  **OVER_BUDGET** when actual > the whole budget (today's, or the flight's); **AHEAD** when
+  ratio >= 1 + tolerance/100; else ON_TRACK. Not ACTIVE, before its start, or from its stop
+  time on: NOT_RUNNING. A campaign Meta no longer lists becomes NOT_RUNNING.
 
 The minimum elapsed times keep the first minutes of delivery from alerting on cents. Meta may
 spend up to 75% over a daily budget on a given day and balance it over the week, so a daily
 OVER_BUDGET is a warning to look, not proof of overspend.
 
 Alert state is in `pacing` on each campaign (`state`, `alert`, `ratio`, `expected_spend`,
-`actual_spend`, `tolerance_pct`, `evaluated_at`) and in the summary's `pacing_alerts`. Entering
+`actual_spend`, `tolerance_pct`, `evaluated_at`) and in the summary's `pacing_alert_count` and
+`pacing_alerts` (the first 50 by Meta campaign id). Entering
 AHEAD or OVER_BUDGET writes `AD_PACING_ALERT` to `social_access_events` (the audit trail NRC-51
 uses for ad account changes) and logs `ad pacing alert ...` at WARNING; leaving it writes
 `AD_PACING_CLEARED`. A campaign staying in the same state writes nothing more.
@@ -160,7 +180,8 @@ Meta campaign id they create to join to spend, results and pacing; nothing here 
 `ad_spend_syncs` (one per set: freshness, error, backoff, lease, coverage), `ad_campaigns`,
 `ad_campaign_ads`, `ad_daily_metrics` (one row per day per campaign and per ad). All have RLS
 ENABLE + FORCE with `tenant_isolation`. `marketing_app` and `marketing_worker` may SELECT,
-INSERT and UPDATE them, plus DELETE on `ad_daily_metrics` (a sync replaces its window). The
+INSERT and UPDATE the first three; `ad_daily_metrics` gets SELECT, INSERT and DELETE (a sync
+replaces its window and never updates a row). The
 worker may now SELECT `social_set_ad_accounts` (to decrypt the token). Migration
 `7f19e5eae716` (after NRC-51's `3fead7c51ed6`); its downgrade drops the figures, which the next
 sync reads again.
