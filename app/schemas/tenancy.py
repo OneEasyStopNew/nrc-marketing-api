@@ -6,7 +6,15 @@ from uuid import UUID
 from pydantic import Field
 
 from app.auth.access import Capability, Role
-from app.models.enums import Channel, Language, PostFormat, RecruitmentStatus
+from app.models.enums import (
+    BriefField,
+    CallToAction,
+    Channel,
+    Language,
+    PostFormat,
+    RecruitmentStatus,
+    TitleSource,
+)
 from app.schemas.common import ApiModel
 from app.schemas.policies import PolicySummary
 
@@ -40,11 +48,31 @@ class StudyFacts(ApiModel):
 
 class StudySnapshotRead(ApiModel):
     study_id: UUID
-    study_title: str
+    study_title: str = Field(
+        description="The title approved with this snapshot. A later rename does not change it."
+    )
+    study_title_source: TitleSource = Field(
+        description="source: the title came with this snapshot from its source. inferred: the "
+        "snapshot was stored before titles were kept per snapshot, so study_title is the study's "
+        "title when that change was made, not necessarily the one approved with this version. "
+        "Show inferred titles as such."
+    )
     study_external_ref: str | None
     snapshot_id: UUID
     version: int
-    recruitment_status: RecruitmentStatus
+    recruitment_status: RecruitmentStatus = Field(
+        description="The source's explicit decision. closed wins over the recruitment dates."
+    )
+    recruitment_starts_at: datetime | None = Field(
+        description="Approved start of recruitment, from the source. Null when the source gave "
+        "none: unknown, never filled in. The window is half-open, so recruiting starts at this "
+        "instant."
+    )
+    recruitment_ends_at: datetime | None = Field(
+        description="Approved end of recruitment, from the source; always after "
+        "recruitment_starts_at. Null when the source gave none (open-ended or unknown). "
+        "Recruitment has ended at this instant."
+    )
     language: Language
     facts: StudyFacts
     source_ref: str
@@ -59,6 +87,10 @@ class PostFormatOption(ApiModel):
     aspect_ratio: str
     width_px: int
     height_px: int
+    link_fields: list[BriefField] = Field(
+        description="A post with a link fills all of these, or none. Not enforced on save; "
+        "missing ones show in the creative's brief_issues."
+    )
 
 
 class ContextRead(ApiModel):
@@ -69,4 +101,5 @@ class ContextRead(ApiModel):
     studies: list[StudySnapshotRead]
     languages: list[Language]
     post_formats: list[PostFormatOption]
+    call_to_actions: list[CallToAction]
     active_policy: PolicySummary | None = Field(description="Null until a policy is loaded.")
