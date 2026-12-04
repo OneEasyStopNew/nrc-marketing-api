@@ -471,6 +471,46 @@ class IdentifiablePerson(StrEnum):
     UNKNOWN = "unknown"
 
 
+# Human approval (NRC-12): stored on approvals and approval_invalidations, shown by the API.
+
+
+class ApprovalDecision(StrEnum):
+    APPROVE = "APPROVE"
+    REJECT = "REJECT"
+    REQUEST_CHANGES = "REQUEST_CHANGES"
+
+
+class StaleReason(StrEnum):
+    """Why an approval no longer covers what would be published. Once one of these is recorded
+    for an approval, the approval stays stale."""
+
+    # A newer creative version exists (an edit of the text, channel, format or language).
+    CONTENT_CHANGED = "CONTENT_CHANGED"
+    # The version's image is a different stored object than the one approved.
+    ASSET_CHANGED = "ASSET_CHANGED"
+    # A validation run newer than the approved one exists for the version.
+    VALIDATION_CHANGED = "VALIDATION_CHANGED"
+    # Another policy version is active, or none is (activation or retraction).
+    POLICY_CHANGED = "POLICY_CHANGED"
+    # The study has a newer snapshot than the one the version was written against.
+    STUDY_CHANGED = "STUDY_CHANGED"
+    STUDY_CLOSED = "STUDY_CLOSED"
+    MEDIA_AUTHORIZATION_EXPIRED = "MEDIA_AUTHORIZATION_EXPIRED"
+    # The approval's validity period ended.
+    EXPIRED = "EXPIRED"
+    # A later decision on the creative replaced it.
+    SUPERSEDED = "SUPERSEDED"
+
+
+class InvalidationSource(StrEnum):
+    # What recorded an invalidation: the edit itself, the next decision on the creative, the
+    # periodic reconcile, or the dispatch guard.
+    EDIT = "edit"
+    DECISION = "decision"
+    RECONCILE = "reconcile"
+    DISPATCH = "dispatch"
+
+
 @dataclass(frozen=True, slots=True)
 class FormatSpec:
     channel: Channel
