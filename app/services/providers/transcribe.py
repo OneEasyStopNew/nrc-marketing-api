@@ -237,6 +237,9 @@ class AwsTranscriber:
             # One bound over the checks, the polling and the read. A thread can't be stopped, so
             # a call past it finishes unseen; the retry finds the job by its name.
             async with asyncio.timeout(self._timeout_seconds):
+                # shortcut: Transcribe reads the key without a version id, so an overwrite after
+                # this check is not seen; assets are immutable and it needs write access to the
+                # bucket. Upgrade: copy the pinned version to a fixed key first.
                 await asyncio.to_thread(confirm_pinned_version, self._s3, media)
                 name = await self._ensure_started(media, name)
                 await self._wait_until_done(name, on_wait)
