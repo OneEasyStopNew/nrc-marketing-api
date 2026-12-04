@@ -561,6 +561,8 @@ class GenerationRequestReason(StrEnum):
     # The draft has image text and the chosen model, or the switch for style templates, can't
     # put it in the image.
     IMAGE_TEXT_NOT_SUPPORTED = "IMAGE_TEXT_NOT_SUPPORTED"
+    # The draft's image text has no validation PASS to generate from.
+    IMAGE_TEXT_NOT_VALIDATED = "IMAGE_TEXT_NOT_VALIDATED"
     # The text can't go in the model's prompt as it is (for example a line with a quote mark).
     IMAGE_TEXT_INVALID = "IMAGE_TEXT_INVALID"
     BRIEF_TOO_LONG = "BRIEF_TOO_LONG"
