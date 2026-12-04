@@ -158,8 +158,11 @@ async def sample_frames(path: Path, *, duration_ms: int, settings: Settings) -> 
         frames = await asyncio.to_thread(_read_frames, directory, interval)
     if not frames:
         raise VideoFrameError("No frames could be taken from the video.")
-    return Sampling(
-        frames=tuple(frames),
-        covered_ms=min(duration_ms, len(frames) * interval),
-        skipped_count=inside - count,
-    )
+    covered = min(duration_ms, len(frames) * interval)
+    skipped = inside - count
+    if skipped == 0 and duration_ms - covered < interval:
+        # The container is a little longer than its picture (AAC padding makes the audio a few tens
+        # of ms longer in most MP4s), so the tool had no frame for the last instant: less than one
+        # interval is left and nothing was cut by the frame cap, so nothing is unexamined.
+        covered = duration_ms
+    return Sampling(frames=tuple(frames), covered_ms=covered, skipped_count=skipped)
