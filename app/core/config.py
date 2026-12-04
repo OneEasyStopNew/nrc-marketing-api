@@ -262,11 +262,9 @@ class Settings(RetrievalSettings):
     # (NRC-3 item 8) exists.
     upload_max_pending_per_tenant: int = Field(default=20, ge=1, le=1000)
     # Defaults to the strict value: a deployment that forgets it gets no simulator. The simulator
-    # marks its verdicts as simulated; live needs a real scanner, and the media worker refuses to
-    # start without one.
-    # Temporary (owner Firoz, NRC-3): "simulator" exists only until Prabhu picks the scanner. When
-    # the live scanner lands, keep this setting for local use but add its implementation in
-    # app.services.scanning.build_scanner and remove the live-mode refusal test named there.
+    # marks its verdicts as simulated; live reads GuardDuty Malware Protection for S3 verdicts
+    # (app.services.scanning.GuardDutyScanner), and the media worker refuses to start in live mode
+    # without storage and the result table. "simulator" stays for local and demo use.
     malware_scan_mode: Literal["simulator", "live"] = "live"
     # Longest one malware scan may take before the upload waits and is retried
     # (SCAN_UNAVAILABLE). Bounds a scanner that never answers.

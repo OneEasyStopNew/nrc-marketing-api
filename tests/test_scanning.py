@@ -230,6 +230,15 @@ def test_scan_unavailable_is_retryable_with_a_stable_code() -> None:
         raise error
 
 
+def test_blank_queue_settings_mean_no_queue() -> None:
+    # A copy of the example environment file leaves these blank; that must not become a queue
+    # named "".
+    settings = _settings(media_events_queue_url="", aws_endpoint_url_sqs="  ")
+
+    assert settings.media_events_queue_url is None
+    assert settings.aws_endpoint_url_sqs is None
+
+
 def test_scan_not_possible_is_not_retryable_with_a_stable_code() -> None:
     error = ScanNotPossibleError()
 
