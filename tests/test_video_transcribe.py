@@ -112,6 +112,8 @@ class FakeTranscribe:
         self.start_error: Exception | None = None
         self.get_error: Exception | None = None
         self.final_status = "COMPLETED"
+        # A job that already ended keeps its status whatever final_status is set to later.
+        self.final_by_name: dict[str, str] = {}
         self.raw_reply: dict[str, Any] | None = None
         self.appears_after_miss: dict[str, Any] | None = None
         self._polls: dict[str, int] = {}
@@ -130,7 +132,8 @@ class FakeTranscribe:
             raise _client_error("BadRequestException")
         seen = self._polls.get(TranscriptionJobName, 0)
         self._polls[TranscriptionJobName] = seen + 1
-        status = self.final_status if seen >= self.polls_until_done else "IN_PROGRESS"
+        done = self.final_by_name.get(TranscriptionJobName, self.final_status)
+        status = done if seen >= self.polls_until_done else "IN_PROGRESS"
         return {"TranscriptionJob": {**job, "TranscriptionJobStatus": status}}
 
     def start_transcription_job(self, **kwargs: Any) -> dict[str, Any]:
@@ -339,6 +342,43 @@ async def test_a_failed_job_is_not_started_again_under_its_name() -> None:
 
     assert caught.value.retryable is False
     assert len(transcribe.start_calls) == 1
+
+
+async def test_a_later_check_starts_a_new_job_after_a_failed_one() -> None:
+    transcribe = FakeTranscribe(polls_until_done=0)
+    transcribe.final_status = "FAILED"
+    with pytest.raises(ProviderRejectedError, match="could not process"):
+        await _transcriber(transcribe).transcribe(MEDIA, TOKEN)
+    # The first job stays failed; the service now works.
+    transcribe.final_by_name[job_name_for(TOKEN)] = "FAILED"
+    transcribe.final_status = "COMPLETED"
+
+    result = await _transcriber(transcribe).transcribe(MEDIA, TOKEN)
+
+    assert result.text == "Hello, world"
+    assert [call["TranscriptionJobName"] for call in transcribe.start_calls] == [
+        job_name_for(TOKEN),
+        f"{job_name_for(TOKEN)}-r1",
+    ]
+    # A third check finds the finished replacement and starts nothing.
+    await _transcriber(transcribe).transcribe(MEDIA, TOKEN)
+    assert len(transcribe.start_calls) == 2
+
+
+async def test_a_file_that_fails_on_every_try_stops_after_the_last_new_name() -> None:
+    transcribe = FakeTranscribe(polls_until_done=0)
+    transcribe.final_status = "FAILED"
+
+    for _ in range(3):  # the token's own job, then two replacements
+        with pytest.raises(ProviderRejectedError, match="could not process"):
+            await _transcriber(transcribe).transcribe(MEDIA, TOKEN)
+    assert len(transcribe.start_calls) == 3
+
+    with pytest.raises(ProviderRejectedError, match="every try") as caught:
+        await _transcriber(transcribe).transcribe(MEDIA, TOKEN)
+
+    assert caught.value.retryable is False
+    assert len(transcribe.start_calls) == 3
 
 
 # ---- the version check

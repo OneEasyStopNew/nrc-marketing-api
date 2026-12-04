@@ -79,7 +79,7 @@ async def _insert_as(
     tenant_id: UUID,
     asset_id: UUID,
     *,
-    stage: VideoStage = VideoStage.PROBE,
+    stage: VideoStage = VideoStage.OCR,
     tool: str = TOOL,
     checksum: str = CHECKSUM,
 ) -> None:
@@ -125,9 +125,9 @@ async def test_two_jobs_on_the_same_bytes_share_one_checkpoint(
 @pytest.mark.parametrize(
     ("stage", "tool", "checksum"),
     [
-        (VideoStage.AUDIO, TOOL, CHECKSUM),
-        (VideoStage.PROBE, "ffprobe 7.2", CHECKSUM),
-        (VideoStage.PROBE, TOOL, "b" * 64),
+        (VideoStage.TRANSCRIPT, TOOL, CHECKSUM),
+        (VideoStage.OCR, "ffprobe 7.2", CHECKSUM),
+        (VideoStage.OCR, TOOL, "b" * 64),
     ],
     ids=["other stage", "newer tool version", "other bytes"],
 )
@@ -178,7 +178,7 @@ async def test_the_model_writes_and_reads_a_checkpoint_with_its_output_and_summa
             tenant_id=world.a.tenant_id,
             asset_id=asset_id,
             asset_checksum_sha256=CHECKSUM,
-            stage=VideoStage.KEYFRAMES,
+            stage=VideoStage.JUDGE,
             tool_version=TOOL,
             output_key="video-stages/keyframes/synthetic.zip",
             summary={"frame_times_ms": [0, 5000, 10000]},
@@ -195,7 +195,7 @@ async def test_the_model_writes_and_reads_a_checkpoint_with_its_output_and_summa
         )
     ).one()
 
-    assert stored.stage is VideoStage.KEYFRAMES
+    assert stored.stage is VideoStage.JUDGE
     assert stored.output_key == "video-stages/keyframes/synthetic.zip"
     assert stored.summary == {"frame_times_ms": [0, 5000, 10000]}
     # The database default, timezone-aware.
@@ -259,7 +259,7 @@ async def test_another_tenant_cannot_write_a_checkpoint_for_this_tenant(
                 "tenant": world.a.tenant_id,
                 "asset": asset_id,
                 "checksum": CHECKSUM,
-                "stage": VideoStage.PROBE.value,
+                "stage": VideoStage.OCR.value,
                 "tool": TOOL,
             },
         )

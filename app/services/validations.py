@@ -711,6 +711,8 @@ def reuse_key(
             "transcript_engine": transcribe_engine_version_for(settings),
             "keyframe_interval_ms": settings.video_keyframe_interval_ms,
             "keyframe_max_count": settings.video_keyframe_max_count,
+            # The frames are shrunk to this, so it changes what the OCR reads.
+            "frame_long_edge_px": settings.upload_video_max_long_edge,
             "ocr_engine": video_engine_version_for(settings),
             "ocr_min_word_confidence": settings.ocr_min_word_confidence,
             "disclosure_min_visible_ms": settings.video_disclosure_min_visible_ms,
@@ -1121,8 +1123,8 @@ async def queue(
             attempt_count=0,
             max_attempts=settings.validation_job_max_attempts,
             deadline_at=now + timedelta(seconds=settings.validation_job_deadline_seconds),
-            # A video job names no model or OCR engine yet: its pipeline (and the models it
-            # records) is a later step.
+            # A video job row names no model or OCR engine: the stored run records the ones that
+            # decided it (the video model, and the OCR engine of the frames).
             model=None
             if is_video
             else judge_model_id(settings)

@@ -172,6 +172,24 @@ def test_the_short_edge_cannot_be_above_the_long_edge() -> None:
         _settings(upload_video_max_long_edge=1000, upload_video_max_short_edge=1001)
 
 
+def test_the_job_deadline_must_fit_the_transcript_and_the_model_call_when_video_is_on() -> None:
+    # 300 s of transcription plus a 45 s model call: 345 fits, 344 does not.
+    on = {"app_env": "local", "video_validation_mode": "simulator"}
+    assert _settings(**on, validation_job_deadline_seconds=345)
+    with pytest.raises(ValidationError, match="validation_job_deadline_seconds must be at least"):
+        _settings(**on, validation_job_deadline_seconds=344)
+
+
+def test_the_job_deadline_is_not_tied_to_video_settings_while_video_is_off() -> None:
+    assert _settings(video_validation_mode="off", validation_job_deadline_seconds=60)
+
+
+def test_the_default_deadline_fits_the_default_transcribe_timeout() -> None:
+    settings = _settings(app_env="local", video_validation_mode="simulator")
+
+    assert settings.validation_job_deadline_seconds == 600
+
+
 def test_upload_video_types_are_normalised() -> None:
     assert _settings(upload_video_types=" VIDEO/MP4 ").upload_video_types == ("video/mp4",)
 
@@ -389,7 +407,7 @@ def test_video_provider_defaults() -> None:
 
     assert settings.bedrock_video_model_id is None
     assert settings.video_transcript_s3_prefix == "video-transcripts/"
-    assert settings.video_transcribe_timeout_seconds == 600
+    assert settings.video_transcribe_timeout_seconds == 300
     assert settings.video_model_timeout_seconds == 45
     assert settings.video_model_max_output_tokens == 4000
 

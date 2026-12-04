@@ -29,6 +29,8 @@ from app.schemas.validations import RuleResultValue
 # Two sightings are one appearance when their gap is at most 1.5 sample intervals (3 / 2).
 _GAP_NUMERATOR: Final = 3
 _GAP_DENOMINATOR: Final = 2
+# Most consecutive lines of one frame joined to find a disclosure that wraps.
+_MAX_WRAPPED_LINES: Final = 6
 # Each end of an appearance may hide up to one sample interval, so the upper bound adds two.
 _UNSEEN_INTERVALS: Final = 2
 _MAX_CHANNEL: Final = 255
@@ -245,6 +247,53 @@ def _phrase_pattern(required_text: str) -> re.Pattern[str]:
     return re.compile(rf"(?<!\w){body}(?!\w)", re.IGNORECASE)
 
 
+def _joined(lines: Sequence[TextSighting]) -> TextSighting:
+    # One wrapped disclosure as a single sighting. Its box keeps the shortest line's height, so the
+    # text-height check measures the smallest letters, not the height of every line together; its
+    # contrast is unmeasured when any line's is.
+    if len(lines) == 1:
+        return lines[0]
+    shortest = min(lines, key=lambda item: item.box[3] - item.box[1])
+    contrasts = [item.contrast_ratio for item in lines]
+    return TextSighting(
+        ms=lines[0].ms,
+        text=" ".join(item.text for item in lines),
+        box=(
+            min(item.box[0] for item in lines),
+            shortest.box[1],
+            max(item.box[2] for item in lines),
+            shortest.box[3],
+        ),
+        contrast_ratio=None if None in contrasts else min(c for c in contrasts if c is not None),
+    )
+
+
+def _matching(sightings: Sequence[TextSighting], pattern: re.Pattern[str]) -> list[TextSighting]:
+    """The sightings that show the wording, one per place it is shown: a line, or the shortest run
+    of consecutive lines of one frame whose joined text holds it (a wrapped caption is several OCR
+    lines)."""
+    frames: dict[int, list[TextSighting]] = {}
+    for item in sightings:
+        frames.setdefault(item.ms, []).append(item)
+    found: list[TextSighting] = []
+    for lines in frames.values():
+        texts = [" ".join(item.text.split()) for item in lines]
+        runs: list[tuple[int, int]] = []
+        for start in range(len(lines)):
+            for end in range(start + 1, min(len(lines), start + _MAX_WRAPPED_LINES) + 1):
+                if pattern.search(" ".join(texts[start:end])):
+                    runs.append((start, end))
+                    break
+        # A run that holds a shorter run is the same place shown with extra lines around it.
+        minimal = [
+            run
+            for run in runs
+            if not any(other != run and run[0] <= other[0] and other[1] <= run[1] for other in runs)
+        ]
+        found.extend(_joined(lines[start:end]) for start, end in minimal)
+    return found
+
+
 def check_disclosure(
     sightings: Sequence[TextSighting],
     *,
@@ -260,7 +309,7 @@ def check_disclosure(
     pattern = _phrase_pattern(required_text)
     if any(sighting.ms > duration_ms for sighting in sightings):
         raise VideoCheckInputError("a sighting is later than the end of the clip")
-    matching = [item for item in sightings if pattern.search(" ".join(item.text.split()))]
+    matching = _matching(sightings, pattern)
     appearances = tuple(
         _appearance(group, values, sample_interval_ms, duration_ms)
         for group in _group(matching, sample_interval_ms)

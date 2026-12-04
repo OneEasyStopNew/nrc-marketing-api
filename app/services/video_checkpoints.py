@@ -65,6 +65,10 @@ class FrameRecord(_Record):
     lines: list[_LineRecord] = Field(default_factory=list, max_length=MAX_LINES_PER_FRAME)
 
 
+class FramesCheckpoint(_Record):
+    frames: list[FrameRecord] = Field(max_length=MAX_FRAMES)
+
+
 class OcrCheckpoint(_Record):
     engine_version: str = Field(min_length=1, max_length=64)
     is_simulated: bool
@@ -149,24 +153,47 @@ def ocr_summary(
         interval_ms=interval_ms,
         covered_ms=sampling.covered_ms,
         skipped=sampling.skipped_count,
-        frames=[
-            FrameRecord(
-                ms=frame.ms,
-                failed=frame.failed,
-                lines=[
-                    (
-                        line.text,
-                        None if line.box is None else _rounded(line.box),
-                        line.min_confidence,
-                        None if line.contrast is None else round(line.contrast, _CONTRAST_DIGITS),
-                    )
-                    for line in frame.lines
-                ],
-            )
-            for frame in frames
-        ],
+        frames=_frame_records(frames),
     )
     return record.model_dump(mode="json")
+
+
+def _frame_records(frames: list[FrameText]) -> list[FrameRecord]:
+    return [
+        FrameRecord(
+            ms=frame.ms,
+            failed=frame.failed,
+            lines=[
+                (
+                    line.text,
+                    None if line.box is None else _rounded(line.box),
+                    line.min_confidence,
+                    None if line.contrast is None else round(line.contrast, _CONTRAST_DIGITS),
+                )
+                for line in frame.lines
+            ],
+        )
+        for frame in frames
+    ]
+
+
+def _frame_texts(records: list[FrameRecord]) -> list[FrameText]:
+    return [
+        FrameText(
+            ms=frame.ms, failed=frame.failed, lines=tuple(TextLine(*line) for line in frame.lines)
+        )
+        for frame in records
+    ]
+
+
+def frames_summary(frames: list[FrameText]) -> dict[str, object]:
+    """The frames of one OCR batch (a few frames of a clip), kept so that a retry that was
+    interrupted later in the clip does not read them again."""
+    return FramesCheckpoint(frames=_frame_records(frames)).model_dump(mode="json")
+
+
+def read_frames(summary: dict[str, object]) -> list[FrameText]:
+    return _frame_texts(_read(FramesCheckpoint, summary).frames)
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,14 +212,7 @@ class OcrStage:
 
     @property
     def frames(self) -> list[FrameText]:
-        return [
-            FrameText(
-                ms=frame.ms,
-                failed=frame.failed,
-                lines=tuple(TextLine(*line) for line in frame.lines),
-            )
-            for frame in self.checkpoint.frames
-        ]
+        return _frame_texts(self.checkpoint.frames)
 
 
 def read_ocr(summary: dict[str, object]) -> OcrStage:

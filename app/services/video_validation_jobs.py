@@ -79,6 +79,7 @@ from app.services.providers.video import (
     Transcript,
     VideoJudge,
     VideoLocation,
+    VideoResponseLostError,
     VideoVersionChangedError,
 )
 from app.services.storage import (
@@ -92,8 +93,10 @@ from app.services.video_checkpoints import (
     OCR_STAGE_FORMAT,
     TRANSCRIPT_STAGE_FORMAT,
     OcrStage,
+    frames_summary,
     judge_summary,
     ocr_summary,
+    read_frames,
     read_judgement,
     read_ocr,
     read_transcript,
@@ -135,6 +138,10 @@ _RENEWALS_PER_LEASE: Final = 3
 _MIN_RENEWAL_SECONDS: Final = 1.0
 # Characters of the judge's input hash kept in its tool version (the column holds 64).
 _JUDGE_HASH_CHARS: Final = 40
+# Frames of the OCR stage stored together, and the hash characters kept in a batch's tool version.
+# A retry re-reads at most one batch of frames (each frame is a paid Textract page).
+_OCR_BATCH_FRAMES: Final = 10
+_BATCH_HASH_CHARS: Final = 32
 
 DEADLINE_REASON: Final = (
     "The check ran past its deadline before the video was read; a person must review it."
@@ -467,11 +474,12 @@ async def _ocr_stage(db: AsyncSession, ctx: _JobContext, tools: _Tools) -> OcrSt
     settings = ctx.settings
     tool_version = (
         f"{tools.ocr.engine_version}:i{settings.video_keyframe_interval_ms}"
-        f":n{settings.video_keyframe_max_count}:{OCR_STAGE_FORMAT}"
+        f":n{settings.video_keyframe_max_count}:e{settings.upload_video_max_long_edge}"
+        f":{OCR_STAGE_FORMAT}"
     )
 
     async def compute() -> StageSummary:
-        return await _ocr_clip(db, ctx, tools), None
+        return await _ocr_clip(db, ctx, tools, tool_version), None
 
     stage = await run_stage(
         StageStore(db),
@@ -482,7 +490,39 @@ async def _ocr_stage(db: AsyncSession, ctx: _JobContext, tools: _Tools) -> OcrSt
     return read_ocr(stage.summary)
 
 
-async def _ocr_clip(db: AsyncSession, ctx: _JobContext, tools: _Tools) -> dict[str, object]:
+async def _ocr_batch(
+    db: AsyncSession,
+    ctx: _JobContext,
+    tools: _Tools,
+    stage_version: str,
+    start: int,
+    batch: tuple[SampledFrame, ...],
+) -> list[FrameText]:
+    # A few frames read together and stored at once: a retry (a throttled frame, a dead worker)
+    # reads again only the batch it was in, never the frames of the batches before it.
+    version = f"ocr-batch:{_digest(stage_version, _OCR_BATCH_FRAMES)[:_BATCH_HASH_CHARS]}:{start}"
+
+    async def compute() -> StageSummary:
+        frames: list[FrameText] = []
+        for frame in batch:
+            if ctx.expired():
+                raise _DeadlinePassed
+            await tools.heartbeat(db)
+            frames.append(await _ocr_frame(ctx, tools, frame))
+        return frames_summary(frames), None
+
+    stage = await run_stage(
+        StageStore(db),
+        ctx.stage_key(VideoStage.OCR_BATCH, version),
+        compute,
+        heartbeat=tools.heartbeat,
+    )
+    return read_frames(stage.summary)
+
+
+async def _ocr_clip(
+    db: AsyncSession, ctx: _JobContext, tools: _Tools, tool_version: str
+) -> dict[str, object]:
     if ctx.expired():
         raise _DeadlinePassed
     async with _workdir() as directory:
@@ -499,11 +539,9 @@ async def _ocr_clip(db: AsyncSession, ctx: _JobContext, tools: _Tools) -> dict[s
             # ffmpeg could not start or ran past its timeout: transient, so the job retries.
             raise ProviderUnavailableError(error.message) from None
     frames: list[FrameText] = []
-    for frame in sampling.frames:
-        if ctx.expired():
-            raise _DeadlinePassed
-        await tools.heartbeat(db)
-        frames.append(await _ocr_frame(ctx, tools, frame))
+    for start in range(0, len(sampling.frames), _OCR_BATCH_FRAMES):
+        batch = sampling.frames[start : start + _OCR_BATCH_FRAMES]
+        frames.extend(await _ocr_batch(db, ctx, tools, tool_version, start, batch))
     return ocr_summary(
         engine_version=tools.ocr.engine_version,
         is_simulated=tools.ocr.is_simulated,
@@ -755,6 +793,11 @@ async def _review(
         return _failed(judged, ModelCheckFailure.DEADLINE_PASSED)
     except _InvalidAnswer as invalid:
         judgement = invalid.judgement
+    except VideoResponseLostError as error:
+        # The request was sent and may be billed: a blind repeat would pay again (NRC-29), so the
+        # run is stored for review with the rest checked, never retried.
+        logger.warning("video model answer lost job=%s code=%s", ctx.job.id, error.code)
+        return _failed(judged, ModelCheckFailure.MODEL_UNAVAILABLE)
     except ProviderError as error:
         _refuse_fatal(error)
         outcome = await validation_jobs.retry_or_give_up(db, ctx.job, error, tools.retry_delay)

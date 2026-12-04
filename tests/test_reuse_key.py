@@ -355,6 +355,7 @@ VIDEO_CHANGES: dict[str, Callable[[], str]] = {
     # How the frames are read.
     "keyframe interval": lambda: _video_key(video_keyframe_interval_ms=500),
     "keyframe max count": lambda: _video_key(video_keyframe_max_count=60),
+    "frame long edge": lambda: _video_key(upload_video_max_long_edge=1280),
     "ocr min word confidence": lambda: _video_key(ocr_min_word_confidence=95.0),
     # What decides a disclosure's PASS: a PASS stored under looser values is never reused under
     # stricter ones, nor a demo result as an approved one.
@@ -434,6 +435,7 @@ def test_every_part_of_a_video_key_has_a_test_above(monkeypatch: pytest.MonkeyPa
         "transcript_engine",
         "keyframe_interval_ms",
         "keyframe_max_count",
+        "frame_long_edge_px",
         "ocr_engine",
         "ocr_min_word_confidence",
         "disclosure_min_visible_ms",

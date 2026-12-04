@@ -180,6 +180,70 @@ def test_other_text_in_the_frame_is_ignored() -> None:
 # Missing text
 
 
+def _wrapped(ms: int, *, first_contrast: float | None = 9.0) -> list[TextSighting]:
+    # The wording split over two OCR lines of one frame.
+    return [
+        sighting(ms, "Results not", top=0.70, bottom=0.76, contrast=first_contrast),
+        sighting(ms, "typical", top=0.77, bottom=0.82, contrast=9.0),
+    ]
+
+
+def test_wording_wrapped_over_two_lines_is_found_and_timed() -> None:
+    frames = [line for ms in range(0, 3501, 500) for line in _wrapped(ms)]
+
+    check = run(frames, check_values=values(3000))
+
+    assert check.duration is CheckOutcome.MET
+    assert len(check.appearances) == 1
+    assert (check.appearances[0].first_ms, check.appearances[0].last_ms) == (0, 3500)
+
+
+def test_a_wrapped_disclosure_is_measured_by_its_smallest_line() -> None:
+    frames = [line for ms in range(0, 3501, 500) for line in _wrapped(ms)]
+
+    # The lines are 0.06 and 0.05 high: together 0.12, which must not pass a 0.055 minimum.
+    check = run(frames, check_values=values(3000, height=0.055))
+
+    assert check.appearances[0].height_fraction == pytest.approx(0.05)
+    assert check.height is CheckOutcome.BELOW_VALUE
+
+
+def test_a_wrapped_disclosure_with_one_unmeasured_line_has_no_contrast_pass() -> None:
+    frames = [line for ms in range(0, 3501, 500) for line in _wrapped(ms, first_contrast=None)]
+
+    check = run(frames, check_values=values(3000, contrast=4.5))
+
+    assert check.appearances[0].contrast_unmeasured is True
+    assert check.contrast is CheckOutcome.UNDETERMINED
+
+
+def test_lines_between_the_two_halves_of_the_wording_do_not_join_them() -> None:
+    frames = [
+        line
+        for ms in range(0, 3501, 500)
+        for line in (
+            sighting(ms, "Results not"),
+            sighting(ms, "Buy now"),
+            sighting(ms, "typical"),
+        )
+    ]
+
+    assert run(frames).overall is CheckOutcome.MISSING
+
+
+def test_extra_lines_around_a_one_line_disclosure_do_not_add_a_second_appearance() -> None:
+    frames = [
+        line
+        for ms in range(0, 3501, 500)
+        for line in (sighting(ms, "Learn more"), sighting(ms), sighting(ms, "Buy now"))
+    ]
+
+    check = run(frames)
+
+    assert len(check.appearances) == 1
+    assert check.appearances[0].height_fraction == pytest.approx(0.25)
+
+
 def test_missing_text_with_complete_coverage_is_missing_and_needs_review() -> None:
     result = run([sighting(0, "Buy now")], complete=True)
     assert result.overall is CheckOutcome.MISSING

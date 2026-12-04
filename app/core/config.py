@@ -246,7 +246,7 @@ class Settings(RetrievalSettings):
     video_transcript_s3_prefix: str = "video-transcripts/"
     # How long one transcription may take, polling included. A job still running at the deadline
     # fails retryably, and the retry finds the same Transcribe job by its name.
-    video_transcribe_timeout_seconds: int = Field(default=600, ge=30, le=1800)
+    video_transcribe_timeout_seconds: int = Field(default=300, ge=30, le=1800)
     # Connect and read timeout per video model call (one attempt: the job retries), and the cap on
     # the answer's tokens. The job renews its lease before the call, so in live mode the timeout
     # must be below WORKER_LEASE_SECONDS (default 60) or the worker refuses to start; 45 fits.
@@ -475,6 +475,23 @@ class Settings(RetrievalSettings):
         long_edge = info.data.get("upload_video_max_long_edge")
         if long_edge is not None and value > long_edge:
             raise ValueError("upload_video_max_short_edge must not be above the long edge")
+        return value
+
+    @field_validator("validation_job_deadline_seconds")
+    @classmethod
+    def _deadline_leaves_time_after_the_transcript(cls, value: int, info: ValidationInfo) -> int:
+        # Video jobs share this deadline. A transcription that takes its whole timeout, then one
+        # video model call, must still fit, or the run is stored as "past its deadline" after the
+        # transcript and OCR were paid. (A field validator on the later field, as above.)
+        transcribe = info.data.get("video_transcribe_timeout_seconds")
+        model = info.data.get("video_model_timeout_seconds")
+        if info.data.get("video_validation_mode") == "off" or transcribe is None or model is None:
+            return value
+        if value < transcribe + model:
+            raise ValueError(
+                "validation_job_deadline_seconds must be at least video_transcribe_timeout_seconds "
+                "plus video_model_timeout_seconds while video validation is on"
+            )
         return value
 
     @field_validator("policy_source_bucket", mode="before")

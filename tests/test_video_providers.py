@@ -73,7 +73,7 @@ def test_the_defaults_pass_the_live_checks_once_the_required_items_are_set() -> 
     # Only what live mode must be given is set; every other value is the default.
     settings = _live()
 
-    assert settings.video_transcribe_timeout_seconds == 600
+    assert settings.video_transcribe_timeout_seconds == 300
     assert settings.video_model_timeout_seconds == 45
     assert missing_live_video_settings(settings) == []
 

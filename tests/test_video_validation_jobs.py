@@ -54,6 +54,7 @@ from app.services.providers.video import (
     Transcript,
     VideoJudgeReply,
     VideoLocation,
+    VideoResponseLostError,
     VideoVersionChangedError,
 )
 from app.services.providers.video_aws import caller_account_id
@@ -705,7 +706,7 @@ async def test_every_stage_leaves_a_checkpoint(
     await _work(sessions, rig)
 
     assert await _checkpoints(sessions, world.a) == sorted(
-        [VideoStage.OCR, VideoStage.TRANSCRIPT, VideoStage.JUDGE]
+        [VideoStage.OCR, VideoStage.OCR_BATCH, VideoStage.TRANSCRIPT, VideoStage.JUDGE]
     )
 
 
@@ -1417,7 +1418,9 @@ async def test_throttling_by_the_model_waits_and_nothing_is_stored_yet(
     assert (job.state, job.attempt_count) == (ExecutionState.RUNNING, 1)
     assert await _run_row(sessions, queued.run_id) is None
     # The earlier stages are kept for the retry.
-    assert await _checkpoints(sessions, world.a) == sorted([VideoStage.OCR, VideoStage.TRANSCRIPT])
+    assert await _checkpoints(sessions, world.a) == sorted(
+        [VideoStage.OCR, VideoStage.OCR_BATCH, VideoStage.TRANSCRIPT]
+    )
 
 
 async def test_a_model_that_stays_unavailable_ends_as_needs_review_with_the_rest_checked(
@@ -1442,6 +1445,29 @@ async def test_a_model_that_stays_unavailable_ends_as_needs_review_with_the_rest
     done = await _read(client, auth, world, queued.run_id)
 
     assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert _results(done)["REC-01"] == "UNABLE_TO_ASSESS"
+    assert any("MODEL_UNAVAILABLE" in r["reason"] for r in done["rule_results"] if r["reason"])
+    assert _results(done)["REC-07"] == "PASS"
+
+
+async def test_a_lost_model_answer_is_never_asked_for_again(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # The request was sent and may be billed: the run is stored for review, not retried.
+    rig.judge.errors = [VideoResponseLostError("no answer in time")]
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert len(rig.judge.prompts) == 1
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert (await _job(sessions, queued.run_id)).attempt_count == 0
     assert _results(done)["REC-01"] == "UNABLE_TO_ASSESS"
     assert any("MODEL_UNAVAILABLE" in r["reason"] for r in done["rule_results"] if r["reason"])
     assert _results(done)["REC-07"] == "PASS"
@@ -1592,6 +1618,67 @@ async def test_a_changed_keyframe_interval_reads_the_frames_again(
     assert rig.transcriber.calls == 1
 
 
+async def test_a_throttled_frame_re_reads_only_the_batch_it_was_in(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # 17 frames (every 250 ms of the 4 s clip) are read in batches of 10 and 7. The frame at
+    # 3000 ms is throttled once, in the second batch.
+    throttled = [True]
+
+    def lines(ms: int) -> tuple[str, ...] | ProviderError:
+        if ms == 3000 and throttled:
+            throttled.clear()
+            return ProviderRateLimitedError("throttled")
+        return CLEAN_SCREEN
+
+    rig.ocr.lines = lines
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig, video_keyframe_interval_ms=250)
+    assert await _run_row(sessions, queued.run_id) is None
+    # The first batch is stored; the second was cut at its 3rd frame.
+    assert await _checkpoints(sessions, world.a) == [VideoStage.OCR_BATCH]
+    assert len(rig.ocr.calls) == 10 + 3
+
+    await _make_due(sessions, queued.run_id)
+    await _work(sessions, rig, video_keyframe_interval_ms=250)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert done["state"] == "SUCCEEDED"
+    assert done["video_coverage"]["frames"]["sampled"] == 17
+    # Each of the first batch's frames was paid once; only the second batch was read again.
+    assert len(rig.ocr.calls) == 10 + 3 + 7
+    assert all(rig.ocr.calls.count(ms) == 1 for ms in range(0, 2500, 250))
+    assert rig.ocr.calls.count(2500) == 2
+
+
+async def test_a_changed_frame_size_limit_reads_the_frames_again(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript(languages=frozenset({"en", "es"}))
+    first = await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig)
+    creative = await _creative(client, auth, world.a)
+    await _post(client, auth, world, creative, first.asset)
+
+    await _work(sessions, rig, upload_video_max_long_edge=1280)
+
+    # The frames were scaled to another size, so their OCR is not the stored one.
+    assert rig.frames.calls == 2
+    assert len(rig.ocr.calls) == 5 + 5
+    assert rig.transcriber.calls == 1
+
+
 async def test_the_judge_checkpoint_is_not_shared_with_a_job_that_asked_something_else(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
@@ -1631,7 +1718,9 @@ async def test_a_cancelled_worker_keeps_the_stages_it_finished(
     await asyncio.wait({task})
 
     assert task.cancelled()
-    assert await _checkpoints(sessions, world.a) == sorted([VideoStage.OCR, VideoStage.TRANSCRIPT])
+    assert await _checkpoints(sessions, world.a) == sorted(
+        [VideoStage.OCR, VideoStage.OCR_BATCH, VideoStage.TRANSCRIPT]
+    )
     assert await _run_row(sessions, queued.run_id) is None
     job = await _job(sessions, queued.run_id)
     assert job.state is ExecutionState.RUNNING

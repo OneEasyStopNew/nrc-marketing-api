@@ -59,6 +59,9 @@ _CONFLICT_CODES: Final = frozenset({"ConflictException"})
 # Anchored: pydantic's pattern is a search, not a full match.
 _LANGUAGE_PATTERN: Final = r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"
 _RUNNING: Final = frozenset({"QUEUED", "IN_PROGRESS"})
+_FAILED: Final = "FAILED"
+# New job names tried after a FAILED one for the same token (each is a billed job when it runs).
+_MAX_RESTARTS: Final = 2
 
 
 def job_name_for(job_token: str) -> str:
@@ -235,7 +238,7 @@ class AwsTranscriber:
             # a call past it finishes unseen; the retry finds the job by its name.
             async with asyncio.timeout(self._timeout_seconds):
                 await asyncio.to_thread(confirm_pinned_version, self._s3, media)
-                await self._ensure_started(media, name)
+                name = await self._ensure_started(media, name)
                 await self._wait_until_done(name, on_wait)
                 data = await asyncio.to_thread(self._read_result, self._output_key(name))
         except TimeoutError:
@@ -254,10 +257,23 @@ class AwsTranscriber:
     def _output_key(self, name: str) -> str:
         return f"{self._output_prefix}{name}.json"
 
-    async def _ensure_started(self, media: VideoLocation, name: str) -> None:
-        """Start the job unless one with this name exists; never a second job for one token."""
-        if await asyncio.to_thread(self._job_status, name, media) is None:
-            await asyncio.to_thread(self._start, media, name)
+    async def _ensure_started(self, media: VideoLocation, name: str) -> str:
+        """The name of the job to wait for: the token's job, started unless one exists.
+
+        A job that ended FAILED stays failed under its name (and a name can't be started twice), so
+        a later check would fail for good even when the failure was transient. The next one starts
+        under the next name, at most _MAX_RESTARTS times; never a second job while one is running
+        or finished.
+        """
+        for generation in range(_MAX_RESTARTS + 1):
+            candidate = name if generation == 0 else f"{name}-r{generation}"
+            status = await asyncio.to_thread(self._job_status, candidate, media)
+            if status is None:
+                await asyncio.to_thread(self._start, media, candidate)
+                return candidate
+            if status != _FAILED:
+                return candidate
+        raise ProviderRejectedError("The transcription service failed on every try for this video")
 
     def _job_status(self, name: str, media: VideoLocation) -> str | None:
         """The job's status, or None when no job has this name. Raises when the name belongs to a

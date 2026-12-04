@@ -523,11 +523,10 @@ FORMAT_SPECS: Final[Mapping[PostFormat, FormatSpec]] = MappingProxyType(
 
 class VideoStage(StrEnum):
     # One media stage of a video validation (NRC-9); the stage column of video_stage_results.
-    PROBE = "PROBE"
-    AUDIO = "AUDIO"
-    KEYFRAMES = "KEYFRAMES"
     TRANSCRIPT = "TRANSCRIPT"
     OCR = "OCR"
+    # A few frames of the OCR stage, stored as they are read so a retry skips them.
+    OCR_BATCH = "OCR_BATCH"
     JUDGE = "JUDGE"
 
 

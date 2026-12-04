@@ -15,8 +15,10 @@ from app.services.providers.video import TimedWord, Transcript
 from app.services.video_checkpoints import (
     MAX_FRAMES,
     MAX_LINES_PER_FRAME,
+    frames_summary,
     judge_summary,
     ocr_summary,
+    read_frames,
     read_judgement,
     read_ocr,
     read_transcript,
@@ -74,6 +76,20 @@ def test_the_ocr_stage_gives_back_the_sampling_and_the_text_it_read() -> None:
     assert all(frame.jpeg == b"" for frame in sampling.frames)
     assert (stage.checkpoint.engine_version, stage.checkpoint.duration_ms) == ("test-ocr", 5000)
     assert stage.checkpoint.is_simulated is False
+
+
+def test_a_batch_of_frames_reads_back_as_it_was_written() -> None:
+    summary = frames_summary(_frames())
+
+    assert json.loads(json.dumps(summary)) == summary
+    assert read_frames(summary) == _frames()
+
+
+def test_a_batch_that_is_not_what_the_job_wrote_is_a_typed_error() -> None:
+    with pytest.raises(VideoStageError, match="not in the layout"):
+        read_frames({"frames": [{"ms": -1}]})
+    with pytest.raises(VideoStageError, match="not in the layout"):
+        read_frames({"frames": [], "extra": 1})
 
 
 def test_the_ocr_summary_is_plain_json_with_boxes_and_contrast_rounded() -> None:
