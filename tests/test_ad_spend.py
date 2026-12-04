@@ -5,10 +5,12 @@
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
@@ -21,31 +23,41 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.api.routes.channel_accounts import get_meta_config, get_meta_graph
 from app.core.config import Settings, get_settings
 from app.core.crypto import TokenCipher
+from app.core.errors import AdSpendSyncLeaseLostError, AdSpendSyncRunningError
+from app.db.session import bind_tenant
 from app.models import Membership
 from app.models.ad_spend import BudgetLevel, BudgetType, PacingState, SyncOutcome
 from app.services import meta_graph as meta_graph_module
 from app.services.ad_spend import (
     Budget,
     LocalDay,
+    Pacing,
+    SyncResult,
     campaign_budget,
+    coverage,
     evaluate_pacing,
     local_day,
+    sync_lease,
+    sync_social_set,
     to_major,
 )
 from app.services.channel_accounts import MetaConfig, require_config
 from app.services.meta_graph import (
     HttpMetaGraph,
+    MetaAd,
     MetaAdSet,
+    MetaCampaign,
     MetaGraphError,
     MetaReportTooLargeError,
     MetaThrottledError,
     read_usage,
 )
-from app.workers.ad_spend import run_once
+from app.workers.ad_spend import AdSpendRunReport, run_once
 from tests.conftest import AuthHeaders, Sessions, World, _session, app_session, owner_sql
 from tests.meta_world import (
     AWARENESS,
     AWARENESS_ADS,
+    CLIENT_ACCOUNT,
     KEY,
     LEADS,
     LEADS_AD_SET,
@@ -60,6 +72,8 @@ from tests.meta_world import (
 
 API = "/v1/marketing"
 TABLES = ("ad_spend_syncs", "ad_campaigns", "ad_campaign_ads", "ad_daily_metrics")
+CIPHER = TokenCipher(SecretStr(KEY))
+Worker = Callable[[], Awaitable[AdSpendRunReport]]
 
 
 @pytest.fixture
@@ -93,6 +107,15 @@ def app_overrides(
     }
 
 
+@pytest.fixture
+def worker(sessions: Sessions, meta_graph: FakeAdsGraph, settings: list[Settings]) -> Worker:
+    # One run of the scheduled job (python -m app.workers.ad_spend), as marketing_worker.
+    async def run() -> AdSpendRunReport:
+        return await run_once(sessions, meta_graph, CIPHER, settings[0])
+
+    return run
+
+
 @pytest.fixture(autouse=True)
 async def admins(connection: AsyncConnection, world: World) -> None:
     async with _as_owner(connection), _session(connection) as db:
@@ -105,42 +128,78 @@ async def admins(connection: AsyncConnection, world: World) -> None:
         await db.commit()
 
 
-async def _bound_set(
-    client: httpx.AsyncClient, auth: AuthHeaders, tenant: UUID, sub: str = "admin-a"
-) -> str:
+async def _bind(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    tenant: UUID,
+    set_id: str,
+    account_id: str,
+    sub: str = "admin-a",
+) -> None:
     headers = auth(sub, tenant)
-    created = await client.post(
-        f"{API}/social-sets", headers=headers, json={"name": f"Set {uuid4().hex[:6]}"}
-    )
-    assert created.status_code == 201, created.text
-    set_id: str = created.json()["id"]
     started = await client.post(f"{API}/integrations/meta/ads/connect", headers=headers, json={})
     state = parse_qs(urlsplit(started.json()["authorization_url"]).query)["state"][0]
     await _callback(client, state=state, code="good-code")
     bound = await client.put(
         f"{API}/social-sets/{set_id}/ad-account",
         headers=headers,
-        json={
-            "connection_id": started.json()["connection_id"],
-            "ad_account_id": SANDBOX.account_id,
-        },
+        json={"connection_id": started.json()["connection_id"], "ad_account_id": account_id},
     )
     assert bound.status_code == 200, bound.text
+
+
+async def _bound_set(
+    client: httpx.AsyncClient, auth: AuthHeaders, tenant: UUID, sub: str = "admin-a"
+) -> str:
+    created = await client.post(
+        f"{API}/social-sets", headers=auth(sub, tenant), json={"name": f"Set {uuid4().hex[:6]}"}
+    )
+    assert created.status_code == 201, created.text
+    set_id: str = created.json()["id"]
+    await _bind(client, auth, tenant, set_id, SANDBOX.account_id, sub)
     return set_id
 
 
-async def _sync(
+async def _ask(
     client: httpx.AsyncClient, auth: AuthHeaders, tenant: UUID, set_id: str
 ) -> httpx.Response:
+    # An admin asks for a sync now (POST .../ad-spend/sync).
     return await client.post(
         f"{API}/social-sets/{set_id}/ad-spend/sync", headers=auth("admin-a", tenant)
     )
 
 
-def _week(sync_body: dict[str, object]) -> dict[str, str]:
-    # The last 7 days the sync covered, in the ad account's time zone.
-    freshness = sync_body["freshness"]
+async def _summary(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    tenant: UUID,
+    set_id: str,
+    window: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    response = await client.get(
+        f"{API}/social-sets/{set_id}/ad-spend",
+        headers=auth("admin-a", tenant),
+        params=window or {"from_date": "2026-12-01", "to_date": "2026-12-01"},
+    )
+    assert response.status_code == 200, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def _sync(
+    client: httpx.AsyncClient, auth: AuthHeaders, tenant: UUID, set_id: str, worker: Worker
+) -> dict[str, Any]:
+    """Ask for a sync, run the scheduled job once, and return the set's freshness after it."""
+    asked = await _ask(client, auth, tenant, set_id)
+    assert asked.status_code == 202, asked.text
+    await worker()
+    freshness = (await _summary(client, auth, tenant, set_id))["freshness"]
     assert isinstance(freshness, dict)
+    return freshness
+
+
+def _week(freshness: dict[str, Any]) -> dict[str, str]:
+    # The last 7 days the sync covered, in the ad account's time zone.
     last = date.fromisoformat(str(freshness["synced_to_date"]))
     return {"from_date": str(last - timedelta(days=6)), "to_date": str(last)}
 
@@ -155,31 +214,65 @@ async def _events(connection: AsyncConnection, tenant: UUID) -> list[tuple[str, 
     return [(row.action, row.details) for row in rows]
 
 
-# ---- Sync and reads through the API
+async def _sync_row(connection: AsyncConnection, tenant: UUID, set_id: str | UUID) -> Any:
+    (row,) = await owner_sql(
+        connection,
+        tenant,
+        "SELECT last_outcome, last_error_code, last_trigger, last_synced_at, lease_until,"
+        " consecutive_failures, next_attempt_at, manual_requested_at, synced_from_date,"
+        " synced_to_date, next_attempt_at - now() AS wait"
+        " FROM ad_spend_syncs WHERE social_set_id = :s",
+        {"s": str(set_id)},
+    )
+    return row
+
+
+async def _direct_sync(
+    sessions: Sessions,
+    tenant: UUID,
+    set_id: str | UUID,
+    graph: FakeAdsGraph,
+    settings: Settings,
+    now: datetime,
+) -> SyncResult:
+    # One sync as the worker runs it, at a chosen time.
+    async with sessions() as db:
+        await bind_tenant(db, tenant)
+        return await sync_social_set(
+            db, tenant, UUID(str(set_id)), graph=graph, cipher=CIPHER, settings=settings, now=now
+        )
+
+
+# ---- Asking for a sync, the scheduled job, and the reads
 
 
 async def test_a_sync_shows_spend_results_status_and_freshness_per_campaign_and_ad(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders, meta_graph: FakeAdsGraph
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    worker: Worker,
 ) -> None:
     tenant = world.a.tenant_id
     set_id = await _bound_set(client, auth, tenant)
 
-    synced = await _sync(client, auth, tenant, set_id)
+    asked = await _ask(client, auth, tenant, set_id)
 
-    assert synced.status_code == 200, synced.text
-    body = synced.json()
-    assert (body["outcome"], body["campaigns"], body["ads"], body["days"]) == (
-        "SUCCEEDED",
-        2,
-        2,
-        90,  # first sync: AD_SPEND_SYNC_BACKFILL_DAYS
-    )
-    assert body["freshness"]["status"] == "FRESH"
-    assert body["freshness"]["last_trigger"] == "MANUAL"
+    # Asking reads nothing from Meta: the scheduled job does, and takes the set first.
+    assert asked.status_code == 202, asked.text
+    assert meta_graph.report_calls == []
+    body = asked.json()
+    assert body["freshness"]["status"] == "NEVER_SYNCED"
+    assert datetime.fromisoformat(body["freshness"]["next_sync_after"]) <= datetime.now(UTC)
+    report = await worker()
+    assert report.outcomes[SyncOutcome.SUCCEEDED] == 1
     ((account_id, since, until),) = meta_graph.report_calls
-    assert (account_id, (until - since).days) == (SANDBOX.account_id, 89)
+    assert (account_id, (until - since).days) == (SANDBOX.account_id, 89)  # 90-day backfill
+    row = await _sync_row(connection, tenant, set_id)
+    assert (row.last_trigger, row.manual_requested_at, row.lease_until) == ("MANUAL", None, None)
 
-    week = _week(body)
+    week = _week((await _summary(client, auth, tenant, set_id))["freshness"])
     headers = auth("admin-a", tenant)
     summary = await client.get(f"{API}/social-sets/{set_id}/ad-spend", headers=headers, params=week)
     campaigns = await client.get(
@@ -211,10 +304,11 @@ async def test_a_sync_shows_spend_results_status_and_freshness_per_campaign_and_
     fresh = data["freshness"]
     assert fresh["source"] == "meta_ads_insights"
     assert (fresh["status"], fresh["covers_window"], fresh["complete"]) == ("FRESH", True, False)
+    assert (fresh["last_trigger"], fresh["last_outcome"]) == ("MANUAL", "SUCCEEDED")
     assert fresh["last_synced_at"] is not None
     assert fresh["last_error_code"] is None
     assert fresh["sync_paused_reason"] is None
-    assert data["campaigns"] == 2
+    assert (data["campaigns"], data["pacing_alert_count"]) == (2, 0)
     assert [p["figure"] for p in data["pending"]] == [
         "cost_per_enrolled",
         "screened_per_campaign",
@@ -254,7 +348,7 @@ async def test_a_sync_shows_spend_results_status_and_freshness_per_campaign_and_
     assert (first["effective_status"], first["meta_adset_id"]) == ("ACTIVE", "120000000000202")
     assert first["metrics"]["spend"] == "70.00"
     assert first["metrics"]["results"] == 14
-    for response in (synced, summary, campaigns, ads):
+    for response in (asked, summary, campaigns, ads):
         assert USER_TOKEN not in response.text
 
 
@@ -264,36 +358,31 @@ async def test_syncing_again_overwrites_the_days_it_reads_and_never_double_count
     world: World,
     auth: AuthHeaders,
     meta_graph: FakeAdsGraph,
+    worker: Worker,
 ) -> None:
     tenant = world.a.tenant_id
     set_id = await _bound_set(client, auth, tenant)
-    first = (await _sync(client, auth, tenant, set_id)).json()
+    first = await _sync(client, auth, tenant, set_id, worker)
     rows_before = await owner_sql(connection, tenant, "SELECT count(*) AS n FROM ad_daily_metrics")
 
-    # Meta revises the figures (attribution settles); the same sync runs again.
+    # Meta revises the figures (attribution settles), and repeats rows across pages; the same
+    # sync runs again.
     meta_graph.campaign_days[AWARENESS.campaign_id] = DayFigures(Decimal("20.00"), 1500, 50, 4)
-    second = await _sync(client, auth, tenant, set_id)
+    meta_graph.repeat_rows = True
+    await _sync(client, auth, tenant, set_id, worker)
 
-    assert second.status_code == 200, second.text
-    assert second.json()["days"] == 28  # AD_SPEND_SYNC_LOOKBACK_DAYS
+    (_, since, until) = meta_graph.report_calls[-1]
+    assert (until - since).days + 1 == 28  # AD_SPEND_SYNC_LOOKBACK_DAYS
     rows_after = await owner_sql(connection, tenant, "SELECT count(*) AS n FROM ad_daily_metrics")
     assert rows_after[0].n == rows_before[0].n  # replaced, not added
-    week = await client.get(
-        f"{API}/social-sets/{set_id}/ad-spend",
-        headers=auth("admin-a", tenant),
-        params=_week(first),
-    )
-    assert week.json()["totals"]["spend"] == "140.00"  # 7 x 20.00, not 7 x 32.50
+    week = await _summary(client, auth, tenant, set_id, _week(first))
+    assert week["totals"]["spend"] == "140.00"  # 7 x 20.00
     # Days older than the lookback were not read again and keep their figures.
-    synced_to = date.fromisoformat(first["freshness"]["synced_to_date"])
-    old = synced_to - timedelta(days=40)
-    older = await client.get(
-        f"{API}/social-sets/{set_id}/ad-spend",
-        headers=auth("admin-a", tenant),
-        params={"from_date": str(old), "to_date": str(old)},
-    )
-    assert older.json()["totals"]["spend"] == "12.50"
-    assert older.json()["freshness"]["complete"] is True
+    synced_to = date.fromisoformat(str(first["synced_to_date"]))
+    old = str(synced_to - timedelta(days=40))
+    older = await _summary(client, auth, tenant, set_id, {"from_date": old, "to_date": old})
+    assert older["totals"]["spend"] == "12.50"
+    assert older["freshness"]["complete"] is True
 
 
 @pytest.mark.parametrize(
@@ -314,72 +403,256 @@ async def test_a_failed_sync_records_why_and_keeps_the_last_good_figures(
     world: World,
     auth: AuthHeaders,
     meta_graph: FakeAdsGraph,
+    worker: Worker,
     error: MetaGraphError,
     code: str,
     outcome: str,
 ) -> None:
     tenant = world.a.tenant_id
     set_id = await _bound_set(client, auth, tenant)
-    good = (await _sync(client, auth, tenant, set_id)).json()
+    good = await _sync(client, auth, tenant, set_id, worker)
     meta_graph.report_error = error
 
-    failed = await _sync(client, auth, tenant, set_id)
-    summary = await client.get(
-        f"{API}/social-sets/{set_id}/ad-spend", headers=auth("admin-a", tenant), params=_week(good)
-    )
+    await _sync(client, auth, tenant, set_id, worker)
+    data = await _summary(client, auth, tenant, set_id, _week(good))
 
-    assert failed.status_code == 503
-    assert failed.json()["code"] == "DEPENDENCY_UNAVAILABLE"
-    assert failed.json()["details"]["error_code"] == code
-    retry_at = datetime.fromisoformat(failed.json()["details"]["retry_after_at"])
-    assert retry_at > datetime.now(UTC)
-    data = summary.json()
     assert data["totals"]["spend"] == "87.50"  # untouched
     fresh = data["freshness"]
+    assert isinstance(fresh, dict)
     assert (fresh["last_outcome"], fresh["last_error_code"]) == (outcome, code)
-    assert fresh["last_synced_at"] == good["freshness"]["last_synced_at"]
+    assert fresh["last_synced_at"] == good["last_synced_at"]
     assert fresh["last_attempt_at"] != fresh["last_synced_at"]
-    assert USER_TOKEN not in failed.text
+    retry_at = datetime.fromisoformat(fresh["next_sync_after"])
+    assert retry_at > datetime.now(UTC)
     if outcome == "THROTTLED":
-        # Meta's estimate (30 minutes) is waited out, and a manual sync is refused until then.
+        # Meta's estimate (30 minutes) is waited out, and asking again is refused until then.
         assert retry_at >= datetime.now(UTC) + timedelta(seconds=1700)
-        again = await _sync(client, auth, tenant, set_id)
+        again = await _ask(client, auth, tenant, set_id)
         assert again.status_code == 429
         assert again.json()["code"] == "AD_SPEND_SYNC_TOO_SOON"
         assert again.json()["retryable"] is True
 
 
-async def test_a_manual_sync_moments_after_another_is_refused(
+async def test_asking_again_moments_later_is_refused(
     client: httpx.AsyncClient, world: World, auth: AuthHeaders, settings: list[Settings]
 ) -> None:
     settings[0] = settings[0].model_copy(update={"ad_spend_manual_min_interval_seconds": 300})
     tenant = world.a.tenant_id
     set_id = await _bound_set(client, auth, tenant)
 
-    first = await _sync(client, auth, tenant, set_id)
-    second = await _sync(client, auth, tenant, set_id)
+    first = await _ask(client, auth, tenant, set_id)
+    second = await _ask(client, auth, tenant, set_id)
 
-    assert (first.status_code, second.status_code) == (200, 429)
+    assert (first.status_code, second.status_code) == (202, 429)
     retry_at = datetime.fromisoformat(second.json()["details"]["retry_after_at"])
     assert timedelta(seconds=290) < retry_at - datetime.now(UTC) <= timedelta(seconds=300)
 
 
 async def test_a_running_sync_holds_the_set(
-    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    worker: Worker,
 ) -> None:
     tenant = world.a.tenant_id
     set_id = await _bound_set(client, auth, tenant)
-    await _sync(client, auth, tenant, set_id)
+    await _sync(client, auth, tenant, set_id, worker)
     await owner_sql(
         connection,
         tenant,
         "UPDATE ad_spend_syncs SET lease_until = now() + interval '5 minutes'",
     )
 
-    held = await _sync(client, auth, tenant, set_id)
+    held = await _ask(client, auth, tenant, set_id)
 
     assert held.status_code == 409
     assert held.json()["code"] == "AD_SPEND_SYNC_RUNNING"
+
+
+async def test_a_sync_that_outlived_its_lease_writes_nothing_over_the_newer_one(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    meta_graph: FakeAdsGraph,
+    settings: list[Settings],
+) -> None:
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+    start = datetime.now(UTC) - timedelta(hours=2)
+    late = start + sync_lease(settings[0]) + timedelta(minutes=1)
+    newer = FakeAdsGraph()
+    newer.campaign_days[AWARENESS.campaign_id] = DayFigures(Decimal("99.00"), 10, 1, 1)
+    took_over: list[SyncResult] = []
+
+    async def take_over() -> None:
+        # The first sync's lease ran out while Meta was answering; another sync takes the set.
+        took_over.append(await _direct_sync(sessions, tenant, set_id, newer, settings[0], late))
+
+    meta_graph.during_report = take_over
+
+    with pytest.raises(AdSpendSyncLeaseLostError):
+        await _direct_sync(sessions, tenant, set_id, meta_graph, settings[0], start)
+
+    assert [r.outcome for r in took_over] == [SyncOutcome.SUCCEEDED]
+    spends = await owner_sql(
+        connection,
+        tenant,
+        "SELECT DISTINCT spend FROM ad_daily_metrics WHERE level = 'CAMPAIGN'"
+        " AND meta_object_id = :c",
+        {"c": AWARENESS.campaign_id},
+    )
+    assert [r.spend for r in spends] == [Decimal("99.0000")]  # the newer figures only
+    row = await _sync_row(connection, tenant, set_id)
+    assert (row.last_synced_at, row.lease_until, row.last_outcome) == (late, None, "SUCCEEDED")
+
+
+async def test_two_syncs_of_one_set_never_run_at_once(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    meta_graph: FakeAdsGraph,
+    settings: list[Settings],
+) -> None:
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+    now = datetime.now(UTC)
+    second = FakeAdsGraph()
+    refused: list[Exception] = []
+
+    async def claim_too() -> None:
+        try:
+            await _direct_sync(sessions, tenant, set_id, second, settings[0], now)
+        except AdSpendSyncRunningError as error:
+            refused.append(error)
+
+    meta_graph.during_report = claim_too
+
+    first = await _direct_sync(sessions, tenant, set_id, meta_graph, settings[0], now)
+
+    assert first.outcome is SyncOutcome.SUCCEEDED
+    assert [type(e) for e in refused] == [AdSpendSyncRunningError]
+    assert second.report_calls == []
+    assert (await _sync_row(connection, tenant, set_id)).lease_until is None
+
+
+async def test_a_set_bound_to_another_ad_account_starts_its_coverage_again(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    worker: Worker,
+) -> None:
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+    await _sync(client, auth, tenant, set_id, worker)
+
+    await _bind(client, auth, tenant, set_id, CLIENT_ACCOUNT.account_id)
+    before = await _summary(client, auth, tenant, set_id)
+    report = await worker()  # due at once, without being asked
+    after = await _summary(client, auth, tenant, set_id)
+
+    assert before["freshness"]["status"] == "NEVER_SYNCED"
+    assert (before["ad_account_id"], before["currency"]) == (CLIENT_ACCOUNT.account_id, "EUR")
+    assert report.outcomes[SyncOutcome.SUCCEEDED] == 1
+    (_, since, until) = meta_graph.report_calls[-1]
+    assert (meta_graph.report_calls[-1][0], (until - since).days + 1) == (
+        CLIENT_ACCOUNT.account_id,
+        90,  # the full backfill, not the lookback
+    )
+    row = await _sync_row(connection, tenant, set_id)
+    assert (row.synced_from_date, row.synced_to_date) == (since, until)
+    assert after["freshness"]["status"] == "FRESH"
+
+
+async def test_days_missed_for_longer_than_the_backfill_are_not_shown_as_synced(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    meta_graph: FakeAdsGraph,
+    settings: list[Settings],
+) -> None:
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+    start = datetime(2026, 6, 1, 16, tzinfo=UTC)
+    await _direct_sync(sessions, tenant, set_id, meta_graph, settings[0], start)
+
+    # Not synced for 150 days: the next sync reads the backfill (90 days) only.
+    await _direct_sync(
+        sessions, tenant, set_id, meta_graph, settings[0], start + timedelta(days=150)
+    )
+    gap = await _summary(
+        client, auth, tenant, set_id, {"from_date": "2026-06-20", "to_date": "2026-06-21"}
+    )
+
+    (_, since, _) = meta_graph.report_calls[-1]
+    assert gap["freshness"]["synced_from_date"] == str(since)
+    assert [(d["synced"], d["metrics"]) for d in gap["daily"]] == [(False, None)] * 2
+    assert gap["freshness"]["covers_window"] is False
+
+
+async def test_hundreds_of_campaigns_and_ads_are_stored_once_each(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    worker: Worker,
+) -> None:
+    # More rows than one statement can carry (asyncpg: 32,767 parameters; 23 per campaign, 13
+    # per ad), and Meta repeating some of them across pages.
+    many_campaigns = [
+        MetaCampaign(
+            campaign_id=str(130000000000000 + n),
+            name=f"Synthetic campaign {n}",
+            objective="OUTCOME_LEADS",
+            status="PAUSED",
+            effective_status="PAUSED",
+            daily_budget=None,
+            lifetime_budget=None,
+            start_time=None,
+            stop_time=None,
+        )
+        for n in range(1500)
+    ]
+    many_ads = [
+        MetaAd(
+            ad_id=str(140000000000000 + n),
+            name=f"Synthetic ad {n}",
+            campaign_id=many_campaigns[n % 1500].campaign_id,
+            adset_id=None,
+            status="PAUSED",
+            effective_status="PAUSED",
+        )
+        for n in range(2600)
+    ]
+    renamed = replace(AWARENESS, name="Renamed on page 2")
+    meta_graph.campaigns = [AWARENESS, LEADS, *many_campaigns, renamed]
+    meta_graph.ads = [*AWARENESS_ADS, *many_ads]
+    meta_graph.repeat_rows = True
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+
+    await _sync(client, auth, tenant, set_id, worker)
+
+    (campaigns,) = await owner_sql(connection, tenant, "SELECT count(*) AS n FROM ad_campaigns")
+    (ads,) = await owner_sql(connection, tenant, "SELECT count(*) AS n FROM ad_campaign_ads")
+    (name,) = await owner_sql(
+        connection,
+        tenant,
+        "SELECT name FROM ad_campaigns WHERE meta_campaign_id = :c",
+        {"c": AWARENESS.campaign_id},
+    )
+    summary = await _summary(client, auth, tenant, set_id)
+    assert (campaigns.n, ads.n, name.name) == (1502, 2602, "Renamed on page 2")
+    assert summary["campaigns"] == 1502
+    assert summary["totals"]["spend"] == "12.50"  # one day, once
 
 
 async def test_spend_running_ahead_of_budget_raises_a_pacing_alert_and_clears_it(
@@ -388,6 +661,7 @@ async def test_spend_running_ahead_of_budget_raises_a_pacing_alert_and_clears_it
     world: World,
     auth: AuthHeaders,
     meta_graph: FakeAdsGraph,
+    worker: Worker,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     tenant = world.a.tenant_id
@@ -396,15 +670,11 @@ async def test_spend_running_ahead_of_budget_raises_a_pacing_alert_and_clears_it
     meta_graph.campaign_days[AWARENESS.campaign_id] = DayFigures(Decimal("80.00"), 9000, 300, 5)
 
     with caplog.at_level(logging.WARNING, logger="app.services.ad_spend"):
-        alerted = await _sync(client, auth, tenant, set_id)
-    summary = await client.get(
-        f"{API}/social-sets/{set_id}/ad-spend",
-        headers=auth("admin-a", tenant),
-        params=_week(alerted.json()),
-    )
+        fresh = await _sync(client, auth, tenant, set_id, worker)
+    summary = await _summary(client, auth, tenant, set_id, _week(fresh))
 
-    assert alerted.json()["pacing_alerts"] == 1
-    (alert,) = summary.json()["pacing_alerts"]
+    assert summary["pacing_alert_count"] == 1
+    (alert,) = summary["pacing_alerts"]
     assert alert["meta_campaign_id"] == AWARENESS.campaign_id
     pacing = alert["pacing"]
     assert (pacing["state"], pacing["alert"], pacing["actual_spend"]) == (
@@ -419,8 +689,8 @@ async def test_spend_running_ahead_of_budget_raises_a_pacing_alert_and_clears_it
 
     # Spend drops back under the prorated budget: the alert clears, once.
     meta_graph.campaign_days[AWARENESS.campaign_id] = DayFigures(Decimal("0.50"), 90, 3, 0)
-    await _sync(client, auth, tenant, set_id)
-    await _sync(client, auth, tenant, set_id)
+    await _sync(client, auth, tenant, set_id, worker)
+    await _sync(client, auth, tenant, set_id, worker)
 
     events = await _events(connection, tenant)
     assert [action for action, _ in events] == ["AD_PACING_ALERT", "AD_PACING_CLEARED"]
@@ -438,22 +708,26 @@ async def test_a_campaign_meta_no_longer_lists_stops_pacing(
     world: World,
     auth: AuthHeaders,
     meta_graph: FakeAdsGraph,
+    worker: Worker,
 ) -> None:
     tenant = world.a.tenant_id
     set_id = await _bound_set(client, auth, tenant)
     meta_graph.campaign_days[AWARENESS.campaign_id] = DayFigures(Decimal("80.00"), 9000, 300, 5)
-    await _sync(client, auth, tenant, set_id)
+    await _sync(client, auth, tenant, set_id, worker)
 
     meta_graph.campaigns = [LEADS]  # deleted on Meta
-    await _sync(client, auth, tenant, set_id)
+    await _sync(client, auth, tenant, set_id, worker)
     page = await client.get(
         f"{API}/social-sets/{set_id}/ad-campaigns",
         headers=auth("admin-a", tenant),
         params={"from_date": "2026-12-01", "to_date": "2026-12-01"},
     )
+    summary = await _summary(client, auth, tenant, set_id)
 
     gone = next(c for c in page.json()["items"] if c["meta_campaign_id"] == AWARENESS.campaign_id)
     assert gone["pacing"]["state"] == "NOT_RUNNING"
+    # Only what Meta listed at the last sync is counted; no alert is left open.
+    assert (summary["campaigns"], summary["pacing_alert_count"]) == (1, 0)
     assert [action for action, _ in await _events(connection, tenant)] == [
         "AD_PACING_ALERT",
         "AD_PACING_CLEARED",
@@ -471,49 +745,50 @@ async def test_the_sync_is_off_unless_switched_on(
     tenant = world.a.tenant_id
     set_id = await _bound_set(client, auth, tenant)
 
-    refused = await _sync(client, auth, tenant, set_id)
-    summary = await client.get(
-        f"{API}/social-sets/{set_id}/ad-spend",
-        headers=auth("admin-a", tenant),
-        params={"from_date": "2026-12-01", "to_date": "2026-12-03"},
+    refused = await _ask(client, auth, tenant, set_id)
+    data = await _summary(
+        client, auth, tenant, set_id, {"from_date": "2026-12-01", "to_date": "2026-12-03"}
     )
 
     assert refused.status_code == 501
     assert meta_graph.report_calls == []
-    data = summary.json()
-    assert data["freshness"]["status"] == "NEVER_SYNCED"
-    assert "AD_SPEND_SYNC_ENABLED" in data["freshness"]["sync_paused_reason"]
+    fresh = data["freshness"]
+    assert isinstance(fresh, dict)
+    assert fresh["status"] == "NEVER_SYNCED"
+    assert "AD_SPEND_SYNC_ENABLED" in fresh["sync_paused_reason"]
     # Days never synced are not zeros.
     assert [(d["synced"], d["metrics"]) for d in data["daily"]] == [(False, None)] * 3
 
 
 async def test_an_unreadable_ad_account_is_not_synced(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders, meta_graph: FakeAdsGraph
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    worker: Worker,
 ) -> None:
     tenant = world.a.tenant_id
     set_id = await _bound_set(client, auth, tenant)
     headers = auth("admin-a", tenant)
     await client.post(f"{API}/social-sets/{set_id}/ad-account/disconnect", headers=headers)
 
-    refused = await _sync(client, auth, tenant, set_id)
-    summary = await client.get(
-        f"{API}/social-sets/{set_id}/ad-spend",
-        headers=headers,
-        params={"from_date": "2026-12-01", "to_date": "2026-12-01"},
-    )
+    refused = await _ask(client, auth, tenant, set_id)
+    report = await worker()
+    summary = await _summary(client, auth, tenant, set_id)
 
     assert refused.status_code == 409
     assert refused.json()["code"] == "AD_ACCOUNT_NOT_READABLE"
-    assert "DISCONNECTED" in summary.json()["freshness"]["sync_paused_reason"]
+    assert sum(report.outcomes.values()) == 0
+    assert "DISCONNECTED" in summary["freshness"]["sync_paused_reason"]
     assert meta_graph.report_calls == []
 
 
 async def test_campaigns_and_ads_page_with_a_cursor(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, worker: Worker
 ) -> None:
     tenant = world.a.tenant_id
     set_id = await _bound_set(client, auth, tenant)
-    await _sync(client, auth, tenant, set_id)
+    await _sync(client, auth, tenant, set_id, worker)
     headers = auth("admin-a", tenant)
     window = {"from_date": "2026-12-01", "to_date": "2026-12-01", "limit": "1"}
 
@@ -565,10 +840,10 @@ async def test_invalid_windows_and_cursors_are_refused(
 
 
 async def test_only_admins_of_the_tenant_read_or_sync_spend(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, worker: Worker
 ) -> None:
     set_a = await _bound_set(client, auth, world.a.tenant_id)
-    await _sync(client, auth, world.a.tenant_id, set_a)
+    await _sync(client, auth, world.a.tenant_id, set_a, worker)
     window = {"from_date": "2026-12-01", "to_date": "2026-12-01"}
     paths = [
         f"/social-sets/{set_a}/ad-spend",
@@ -633,10 +908,14 @@ async def test_the_spend_tables_are_tenant_isolated_with_least_privilege(
         (table, True, True, 1) for table in TABLES
     }
     held = {(g.table_name, g.grantee, g.privilege_type) for g in grants}
-    write = {"SELECT", "INSERT", "UPDATE"}
     for role in ("marketing_app", "marketing_worker"):
         for table in TABLES:
-            expected = write | {"DELETE"} if table == "ad_daily_metrics" else write
+            # Daily figures are replaced (deleted and inserted), never updated.
+            expected = (
+                {"SELECT", "INSERT", "DELETE"}
+                if table == "ad_daily_metrics"
+                else {"SELECT", "INSERT", "UPDATE"}
+            )
             assert {p for t, g, p in held if t == table and g == role} == expected
     assert {p for t, g, p in held if t == "social_set_ad_accounts" and g == "marketing_worker"} == {
         "SELECT"
@@ -645,10 +924,14 @@ async def test_the_spend_tables_are_tenant_isolated_with_least_privilege(
 
 
 async def test_another_tenant_never_sees_the_figures(
-    connection: AsyncConnection, client: httpx.AsyncClient, world: World, auth: AuthHeaders
+    connection: AsyncConnection,
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    worker: Worker,
 ) -> None:
     set_a = await _bound_set(client, auth, world.a.tenant_id)
-    await _sync(client, auth, world.a.tenant_id, set_a)
+    await _sync(client, auth, world.a.tenant_id, set_a, worker)
 
     # As the API's role with tenant B bound, none of A's rows is visible.
     async with app_session(connection) as db:
@@ -671,16 +954,14 @@ async def test_the_scheduled_sync_reads_due_sets_once_per_interval_as_the_worker
     client: httpx.AsyncClient,
     world: World,
     auth: AuthHeaders,
-    sessions: Sessions,
     meta_graph: FakeAdsGraph,
-    settings: list[Settings],
+    worker: Worker,
 ) -> None:
     set_a = await _bound_set(client, auth, world.a.tenant_id)
     set_b = await _bound_set(client, auth, world.b.tenant_id, sub="admin-b")
-    cipher = TokenCipher(SecretStr(KEY))
 
-    first = await run_once(sessions, meta_graph, cipher, settings[0])
-    second = await run_once(sessions, meta_graph, cipher, settings[0])
+    first = await worker()
+    second = await worker()
 
     assert first.outcomes[SyncOutcome.SUCCEEDED] == 2
     assert sum(second.outcomes.values()) == 0  # not due until AD_SPEND_SYNC_INTERVAL_SECONDS
@@ -702,9 +983,8 @@ async def test_the_scheduled_sync_backs_off_after_throttling_and_skips_unreadabl
     connection: AsyncConnection,
     world: World,
     auth: AuthHeaders,
-    sessions: Sessions,
     meta_graph: FakeAdsGraph,
-    settings: list[Settings],
+    worker: Worker,
 ) -> None:
     tenant = world.a.tenant_id
     throttled_set = await _bound_set(client, auth, tenant)
@@ -713,26 +993,53 @@ async def test_the_scheduled_sync_backs_off_after_throttling_and_skips_unreadabl
         f"{API}/social-sets/{disconnected}/ad-account/disconnect", headers=auth("admin-a", tenant)
     )
     meta_graph.report_error = MetaThrottledError("Too many calls", code=80004, regain_seconds=600)
-    cipher = TokenCipher(SecretStr(KEY))
 
-    first = await run_once(sessions, meta_graph, cipher, settings[0])
-    second = await run_once(sessions, meta_graph, cipher, settings[0])
+    first = await worker()
+    second = await worker()
 
     assert first.outcomes[SyncOutcome.THROTTLED] == 1
     assert sum(second.outcomes.values()) == 0
     assert [call[0] for call in meta_graph.report_calls] == [SANDBOX.account_id]
-    (row,) = await owner_sql(
-        connection,
-        tenant,
-        "SELECT social_set_id, last_outcome, consecutive_failures, next_attempt_at - now() AS wait"
-        " FROM ad_spend_syncs",
-    )
-    assert (str(row.social_set_id), row.last_outcome, row.consecutive_failures) == (
-        throttled_set,
-        "THROTTLED",
-        1,
-    )
+    row = await _sync_row(connection, tenant, throttled_set)
+    assert (row.last_outcome, row.consecutive_failures, row.lease_until) == ("THROTTLED", 1, None)
     assert row.wait >= timedelta(seconds=590)
+
+
+async def test_a_crash_inside_a_sync_is_recorded_and_frees_the_set(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    worker: Worker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+    good = await _sync(client, auth, tenant, set_id, worker)
+    # Not a Meta answer: a bug, a database failure.
+    meta_graph.report_error = RuntimeError("synthetic bug")
+
+    asked = await _ask(client, auth, tenant, set_id)
+    with caplog.at_level(logging.ERROR, logger="app.workers.ad_spend"):
+        report = await worker()
+    row = await _sync_row(connection, tenant, set_id)
+    again = await _ask(client, auth, tenant, set_id)
+    data = await _summary(client, auth, tenant, set_id, _week(good))
+
+    assert asked.status_code == 202
+    assert (report.errors, sum(report.outcomes.values())) == (1, 0)
+    assert any("ad spend sync crashed" in r.getMessage() for r in caplog.records)
+    assert (row.last_outcome, row.last_error_code, row.lease_until) == (
+        "FAILED",
+        "INTERNAL_ERROR",
+        None,
+    )
+    assert (row.consecutive_failures, row.manual_requested_at) == (1, None)
+    assert row.wait > timedelta(0)  # backs off
+    assert again.status_code == 202  # not held by a stale lease
+    assert data["totals"]["spend"] == "87.50"  # last good figures
+    assert data["freshness"]["last_error_code"] == "INTERNAL_ERROR"
 
 
 async def test_the_scheduled_sync_does_nothing_when_switched_off(
@@ -746,7 +1053,7 @@ async def test_the_scheduled_sync_does_nothing_when_switched_off(
     await _bound_set(client, auth, world.a.tenant_id)
     off = settings[0].model_copy(update={"ad_spend_sync_enabled": False})
 
-    report = await run_once(sessions, meta_graph, TokenCipher(SecretStr(KEY)), off)
+    report = await run_once(sessions, meta_graph, CIPHER, off)
 
     assert sum(report.outcomes.values()) == 0
     assert meta_graph.report_calls == []
@@ -764,22 +1071,18 @@ async def test_an_unreadable_token_is_recorded_not_raised(
     other_key = "k1:" + "MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTE="
 
     report = await run_once(sessions, meta_graph, TokenCipher(SecretStr(other_key)), settings[0])
-    summary = await client.get(
-        f"{API}/social-sets/{set_id}/ad-spend",
-        headers=auth("admin-a", world.a.tenant_id),
-        params={"from_date": "2026-12-01", "to_date": "2026-12-01"},
-    )
+    summary = await _summary(client, auth, world.a.tenant_id, set_id)
 
     assert report.outcomes[SyncOutcome.FAILED] == 1
     assert meta_graph.report_calls == []
-    assert summary.json()["freshness"]["last_error_code"] == "TOKEN_UNREADABLE"
+    assert summary["freshness"]["last_error_code"] == "TOKEN_UNREADABLE"
 
 
 # ---- Units: pacing, budgets and the account's day
 
 
 def _day(hours: float) -> LocalDay:
-    return LocalDay(date(2026, 12, 4), hours * 3600, 86400)
+    return LocalDay(date(2026, 12, 4), round(hours * 3600), 86400)
 
 
 NOW = datetime(2026, 12, 4, 17, tzinfo=UTC)
@@ -842,6 +1145,15 @@ def test_pacing_compares_spend_with_the_prorated_budget(
             NOW,
             PacingState.NO_BUDGET,
         ),
+        # From its stop on a campaign is not running, whatever its budget.
+        ("ACTIVE", FLIGHT, FLIGHT.stop_time, PacingState.NOT_RUNNING),
+        ("ACTIVE", FLIGHT, datetime(2027, 1, 5, tzinfo=UTC), PacingState.NOT_RUNNING),
+        (
+            "ACTIVE",
+            Budget(BudgetType.DAILY, BudgetLevel.CAMPAIGN, Decimal(50), None, NOW),
+            NOW + timedelta(hours=1),
+            PacingState.NOT_RUNNING,
+        ),
     ],
 )
 def test_pacing_needs_a_running_campaign_and_a_budget(
@@ -896,6 +1208,97 @@ def test_budgets_come_from_the_campaign_or_its_active_ad_sets() -> None:
     assert campaign_budget(LEADS, mixed, "USD").type is BudgetType.NONE
     # Meta's currencies with offset 1 have no minor unit.
     assert (to_major(5000, "JPY"), to_major(5000, "USD")) == (Decimal(5000), Decimal(50))
+
+
+def _ad_set(
+    daily: int | None,
+    lifetime: int | None,
+    status: str,
+    *,
+    start: datetime | None = None,
+    end: datetime | None = None,
+) -> MetaAdSet:
+    return MetaAdSet(
+        adset_id=uuid4().hex,
+        campaign_id=LEADS.campaign_id,
+        effective_status=status,
+        daily_budget=daily,
+        lifetime_budget=lifetime,
+        start_time=start,
+        end_time=end,
+    )
+
+
+def _pace(budget: Budget, *, today: str = "0", lifetime: str = "0", now: datetime = NOW) -> Pacing:
+    return evaluate_pacing(
+        effective_status="ACTIVE",
+        budget=budget,
+        today_spend=Decimal(today),
+        lifetime_spend=Decimal(lifetime),
+        now=now,
+        local_day=_day(18),
+        tolerance_pct=20,
+    )
+
+
+def test_a_finished_ad_set_still_counts_towards_a_lifetime_budget() -> None:
+    # A: $500 lifetime, finished after spending $500. B: $500 lifetime, running, $100 spent.
+    # Spend since the start ($600) includes A, so A's budget counts too: $1,000 over the flight.
+    flight = (datetime(2026, 11, 20, 17, tzinfo=UTC), datetime(2026, 12, 20, 17, tzinfo=UTC))
+    finished = _ad_set(None, 50_000, "CAMPAIGN_PAUSED", start=flight[0], end=NOW)
+    running = _ad_set(None, 50_000, "ACTIVE", start=flight[0], end=flight[1])
+    deleted = _ad_set(None, 90_000, "DELETED", start=flight[0], end=flight[1])
+
+    budget = campaign_budget(LEADS, [finished, running, deleted], "USD")
+    pacing = _pace(budget, lifetime="600")
+
+    assert (budget.type, budget.level, budget.amount) == (
+        BudgetType.LIFETIME,
+        BudgetLevel.AD_SET,
+        Decimal(1000),
+    )
+    assert (budget.start_time, budget.stop_time) == flight
+    # 14 of 30 days gone: $466.67 expected, $600 spent, 1.29: ahead, but not over budget.
+    assert (pacing.state, pacing.ratio) == (PacingState.AHEAD, Decimal("1.2857"))
+
+
+def test_an_ad_set_paused_after_spending_today_counts_towards_a_daily_budget() -> None:
+    # A: $50 a day, paused this afternoon after spending $40. B: $50 a day, running, $20 spent.
+    paused = _ad_set(5000, None, "PAUSED")
+    running = _ad_set(5000, None, "ACTIVE")
+
+    counted = campaign_budget(LEADS, [paused, running], "USD", frozenset({paused.adset_id}))
+    active_only = campaign_budget(LEADS, [paused, running], "USD")
+
+    assert counted.amount == Decimal(100)
+    # 18 of 24 hours gone: $75 expected, $60 spent.
+    assert (_pace(counted, today="60").state, _pace(counted, today="60").ratio) == (
+        PacingState.ON_TRACK,
+        Decimal("0.8000"),
+    )
+    # Without A's budget, A's spend would look like an overspend.
+    assert active_only.amount == Decimal(50)
+    assert _pace(active_only, today="60").state is PacingState.OVER_BUDGET
+
+
+def test_coverage_restarts_after_a_gap_longer_than_the_backfill() -> None:
+    first, last = date(2026, 6, 1), date(2026, 6, 30)
+
+    assert coverage(None, None, (date(2026, 9, 1), date(2026, 9, 30))) == (
+        date(2026, 9, 1),
+        date(2026, 9, 30),
+    )
+    # Continuing (the day after the last one) or overlapping: the coverage grows.
+    assert coverage(first, last, (date(2026, 7, 1), date(2026, 7, 5))) == (first, date(2026, 7, 5))
+    assert coverage(first, last, (date(2026, 6, 20), date(2026, 7, 5))) == (
+        first,
+        date(2026, 7, 5),
+    )
+    # A gap: the days in between were never read, so they are not covered.
+    assert coverage(first, last, (date(2026, 7, 3), date(2026, 7, 5))) == (
+        date(2026, 7, 3),
+        date(2026, 7, 5),
+    )
 
 
 async def test_the_account_day_follows_its_time_zone_and_dst(connection: AsyncConnection) -> None:

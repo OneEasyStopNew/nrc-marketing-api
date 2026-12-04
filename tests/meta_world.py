@@ -5,7 +5,7 @@ figures are synthetic placeholders.
 """
 
 import base64
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -286,8 +286,13 @@ class FakeAdsGraph(FakeGraph):
             LEADS.campaign_id: Decimal("80.00"),
         }
     )
-    # Raised by ads_report instead of answering (a Meta failure or throttling).
-    report_error: MetaGraphError | None = None
+    # Raised by ads_report instead of answering (a Meta failure or throttling, or any other
+    # exception to stand for a bug).
+    report_error: Exception | None = None
+    # Awaited while the report is being read, before it answers (e.g. another sync takes over).
+    during_report: Callable[[], Awaitable[None]] | None = None
+    # Every listing and day twice, as when Meta repeats a row across pages.
+    repeat_rows: bool = False
     peak_usage_pct: int = 12
     report_calls: list[tuple[str, date, date]] = field(default_factory=list)
 
@@ -320,6 +325,9 @@ class FakeAdsGraph(FakeGraph):
         assert token.get_secret_value() == USER_TOKEN
         assert since <= until
         self.report_calls.append((account_id, since, until))
+        if self.during_report is not None:
+            hook, self.during_report = self.during_report, None
+            await hook()
         if self.report_error is not None:
             raise self.report_error
         days = [since + timedelta(days=n) for n in range((until - since).days + 1)]
@@ -345,12 +353,13 @@ class FakeAdsGraph(FakeGraph):
                 for day in days
             )
 
+        copies = 2 if self.repeat_rows else 1
         return AdsReport(
-            campaigns=tuple(self.campaigns),
+            campaigns=tuple(self.campaigns) * copies,
             ad_sets=tuple(self.ad_sets),
-            ads=tuple(self.ads),
-            campaign_days=rows(self.campaign_days, {}),
-            ad_days=rows(self.ad_days, ad_campaign),
+            ads=tuple(self.ads) * copies,
+            campaign_days=rows(self.campaign_days, {}) * copies,
+            ad_days=rows(self.ad_days, ad_campaign) * copies,
             lifetime_spend=dict(self.lifetime_spend),
             peak_usage_pct=self.peak_usage_pct,
         )
