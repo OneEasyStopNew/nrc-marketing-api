@@ -122,6 +122,11 @@ class Job(Base):
     reuse_key: Mapped[str | None] = mapped_column(String(64))
     # Provider's price estimate taken before the first submit, in micro-USD (integer money).
     provider_cost_estimate_usd_micros: Mapped[int | None] = mapped_column(BigInteger)
+    # The style template (app.services.providers.prompt_templates) the request was priced with,
+    # set together with the estimate. NULL: the brief was sent as typed (every job from before
+    # this column, and any model without a template). A same-key resend reads it, so changing
+    # GENERATION_PROMPT_TEMPLATES_ENABLED never changes the body of a request already priced.
+    prompt_template_version: Mapped[str | None] = mapped_column(String(32))
     # The provider's reported cost, when its status response states one (micro-USD).
     provider_cost_actual_usd_micros: Mapped[int | None] = mapped_column(BigInteger)
     # Set with the reservation in provider_spend and changed only by app.services.spend.

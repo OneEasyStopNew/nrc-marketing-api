@@ -73,6 +73,7 @@ from app.services.providers.higgsfield import (
     with_higgsfield_key,
 )
 from app.services.providers.pinned_models import PINNED_MODELS
+from app.services.providers.prompt_templates import PromptTemplateError, build_prompt
 from app.services.providers.simulator import SIMULATOR_NAME, SimulatedImageProvider
 from app.services.providers.text_judge import (
     TextJudge,
@@ -107,6 +108,7 @@ BUDGET_EXHAUSTED: Final = "BUDGET_EXHAUSTED"
 MODEL_CHANGED: Final = "MODEL_CHANGED"
 # The job's creative version could not be read, so its request can't be built.
 JOB_CONTENT_MISSING: Final = "JOB_CONTENT_MISSING"
+PROMPT_TEMPLATE_UNAVAILABLE: Final = "PROMPT_TEMPLATE_UNAVAILABLE"
 ATTEMPTS_EXHAUSTED: Final = "ATTEMPTS_EXHAUSTED"
 NO_HANDLER: Final = "NO_HANDLER"
 # The provider billed a completed generation that could not be stored.
@@ -285,11 +287,16 @@ class ImageGenerationHandler:
                 billed=False,
             )
             return None
+        version = _template_version(job, step.settings)
         try:
-            request = await _image_request(db, job)
+            request = await _image_request(db, job, version)
         except JobContentMissingError as error:
             # Before any provider call, so nothing was billed.
             await _fail_with(db, job.id, JOB_CONTENT_MISSING, str(error), billed=False)
+            return None
+        except PromptTemplateError as error:
+            # Nothing is sent without its template, and asking again builds the same prompt.
+            await _fail_with(db, job.id, PROMPT_TEMPLATE_UNAVAILABLE, str(error), billed=False)
             return None
         values: dict[str, object] = {}
         # Priced once, before the first submit; retries and reconcile reuse the estimate.
@@ -312,6 +319,10 @@ class ImageGenerationHandler:
                 return None
             values["provider_cost_estimate_usd_micros"] = micros
             set_committed_value(job, "provider_cost_estimate_usd_micros", micros)
+            if version is not None:
+                # Saved with the estimate, so every resend carries the body that was priced.
+                values["prompt_template_version"] = version
+                set_committed_value(job, "prompt_template_version", version)
         await step.heartbeat(db)
         if not await submit_slot_free(db, str(job.provider), step.settings):
             # The provider is at its concurrency cap: wait without counting a failure. A fresh
@@ -377,11 +388,17 @@ class ImageGenerationHandler:
             _log_review_stop(job, MODEL_CHANGED)
             return None
         try:
-            request = await _image_request(db, job)
-        except JobContentMissingError:
+            # Never re-estimated, so the version is the one the job was priced with.
+            request = await _image_request(db, job, job.prompt_template_version)
+        except (JobContentMissingError, PromptTemplateError) as error:
             # Without the identical request no same-key resend is possible; credits stay held.
-            await _park_unknown(db, job.id, JOB_CONTENT_MISSING)
-            _log_review_stop(job, JOB_CONTENT_MISSING)
+            code = (
+                JOB_CONTENT_MISSING
+                if isinstance(error, JobContentMissingError)
+                else PROMPT_TEMPLATE_UNAVAILABLE
+            )
+            await _park_unknown(db, job.id, code)
+            _log_review_stop(job, code)
             return None
         await step.heartbeat(db)
         if job.state is ExecutionState.UNKNOWN:
@@ -939,11 +956,26 @@ async def _finish_event(
         raise LeaseLostError
 
 
-async def _image_request(db: AsyncSession, job: Job) -> ImageRequest:
+def _template_version(job: Job, settings: Settings) -> str | None:
+    # A job that is already priced keeps the version it was priced with (NULL: the brief as
+    # typed), so a resend never changes the request. Only a job still to be priced reads the switch.
+    if job.provider_cost_estimate_usd_micros is not None:
+        return job.prompt_template_version
+    pinned = PINNED_MODELS.get(job.model or "")
+    if not settings.generation_prompt_templates_enabled or pinned is None:
+        return None
+    return pinned.prompt_template
+
+
+async def _image_request(db: AsyncSession, job: Job, template_version: str | None) -> ImageRequest:
     content = await job_content(db, job)
     spec = content.spec
+    prompt = content.prompt
+    if template_version is not None:
+        # Drafts carry no image text yet, so a text-in-image template has nothing to quote.
+        prompt = build_prompt(template_version, prompt, spec.aspect_ratio)
     return ImageRequest(
-        prompt=content.prompt,
+        prompt=prompt,
         width_px=spec.width_px,
         height_px=spec.height_px,
         aspect_ratio=spec.aspect_ratio,
