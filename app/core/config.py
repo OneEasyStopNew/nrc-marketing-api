@@ -222,7 +222,7 @@ class Settings(RetrievalSettings):
     # granted. META_APP_MODE=development still makes every ad account TEST_ONLY.
     meta_ads_access: MetaAdsAccess = "standard"
     # Ad spend sync (NRC-54). Off unless set: the scheduled job (python -m app.workers.ad_spend)
-    # then exits without calling Meta, and the manual sync answers 501.
+    # then exits without calling Meta, and asking for a sync (POST .../ad-spend/sync) answers 501.
     ad_spend_sync_enabled: bool = False
     # A set's ad account is synced again this long after its last successful sync.
     ad_spend_sync_interval_seconds: int = Field(default=3600, ge=300, le=86_400)
@@ -239,7 +239,7 @@ class Settings(RetrievalSettings):
     ad_spend_retry_max_seconds: int = Field(default=21_600, ge=60, le=86_400)
     # Figures older than this are flagged stale in the API.
     ad_spend_stale_after_seconds: int = Field(default=10_800, ge=600, le=604_800)
-    # The least time between two manual syncs of one set (each costs Meta rate limit).
+    # The least time between two syncs an admin asks for, per set (each costs Meta rate limit).
     ad_spend_manual_min_interval_seconds: int = Field(default=300, ge=0, le=86_400)
     # Pacing alert: spend at least this many percent above the prorated budget.
     ad_pacing_tolerance_pct: int = Field(default=20, ge=0, le=500)

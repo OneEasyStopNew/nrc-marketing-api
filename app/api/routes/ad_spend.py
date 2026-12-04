@@ -3,28 +3,25 @@
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Path, Query, status
 
 from app.api.deps import DbSession, SettingsDep
 from app.api.routes.ad_accounts import AdsAdmin
-from app.api.routes.channel_accounts import MetaConfigDep, get_meta_graph
+from app.api.routes.channel_accounts import get_meta_config
 from app.schemas.ad_spend import (
     META_ID_PATTERN,
     AdCampaignPage,
     AdPage,
     AdSpendSummaryRead,
-    AdSpendSyncRead,
+    AdSpendSyncRequestRead,
     SpendPageQuery,
     SpendWindowQuery,
 )
 from app.schemas.common import ErrorBody
 from app.services import ad_spend
-from app.services.meta_graph import MetaAdsReportGraph
 
 router = APIRouter(tags=["ad-spend"])
 
-# The same client (and test override) as the ad account routes.
-MetaAdsReportGraphDep = Annotated[MetaAdsReportGraph, Depends(get_meta_graph)]
 CampaignId = Annotated[str, Path(pattern=META_ID_PATTERN, description="Meta's campaign id.")]
 _404: dict[int | str, dict[str, Any]] = {
     404: {"model": ErrorBody, "description": "Unknown set or campaign, or no ad account."}
@@ -83,26 +80,27 @@ async def list_social_set_campaign_ads(
 
 @router.post(
     "/social-sets/{set_id}/ad-spend/sync",
-    summary="Sync the set's ad spend from Meta now",
-    description="The same read-only sync the schedule runs. At most once per "
-    "AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS per set. When Meta fails or throttles, the failure "
-    "is recorded, the last synced figures stay, and the answer is 503.",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Ask for a sync of the set's ad spend from Meta now",
+    description="Marks the set due now; the scheduled sync job reads Meta on its next run (it "
+    "takes sets asked for first). Nothing calls Meta in this request. At most once per "
+    "AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS per set. Poll GET .../ad-spend: freshness shows the "
+    "outcome (last_synced_at, or last_error_code after a failure); the last synced figures stay "
+    "until a sync succeeds.",
+    # Meta must be set up here, as for the ad account routes (501 otherwise).
+    dependencies=[Depends(get_meta_config)],
     responses={
         **_404,
         409: {"model": ErrorBody, "description": "Ad account not readable, or a sync is running."},
-        429: {"model": ErrorBody, "description": "Synced moments ago; see retry_after_at."},
+        429: {
+            "model": ErrorBody,
+            "description": "Asked for or synced moments ago, or Meta's "
+            "rate limit is cooling down; see retry_after_at.",
+        },
         501: {"model": ErrorBody, "description": "Meta or the ad spend sync is not set up here."},
-        503: {"model": ErrorBody, "description": "Meta failed or throttled; figures kept."},
     },
 )
-async def sync_social_set_ad_spend(
-    set_id: UUID,
-    ctx: AdsAdmin,
-    db: DbSession,
-    settings: SettingsDep,
-    config: MetaConfigDep,
-    graph: MetaAdsReportGraphDep,
-) -> AdSpendSyncRead:
-    return await ad_spend.manual_sync(
-        db, ctx.tenant_id, set_id, graph=graph, cipher=config.cipher, settings=settings
-    )
+async def request_social_set_ad_spend_sync(
+    set_id: UUID, ctx: AdsAdmin, db: DbSession, settings: SettingsDep
+) -> AdSpendSyncRequestRead:
+    return await ad_spend.request_sync(db, ctx.tenant_id, set_id, settings=settings)

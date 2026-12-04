@@ -13,11 +13,20 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
-from app.models.ad_spend import BudgetLevel, BudgetType, PacingState, SyncOutcome, SyncTrigger
+from app.models.ad_spend import (
+    BudgetLevel,
+    BudgetType,
+    PacingState,
+    SyncErrorCode,
+    SyncOutcome,
+    SyncTrigger,
+)
 from app.schemas.common import ApiModel, RequestModel
 
 # The longest date range one request may cover.
 MAX_WINDOW_DAYS: Final = 93
+# The summary lists at most this many campaigns in alert; pacing_alert_count has them all.
+MAX_PACING_ALERTS: Final = 50
 # Meta's ids are numeric strings.
 META_ID_PATTERN: Final = r"^[0-9]{1,64}$"
 
@@ -57,7 +66,7 @@ class SpendPageQuery(SpendWindowQuery):
 class FreshnessStatus(StrEnum):
     # Synced within AD_SPEND_STALE_AFTER_SECONDS.
     FRESH = "FRESH"
-    # Synced before, but longer ago than that (or the last syncs failed).
+    # The last successful sync is older than that (whatever happened since: see last_outcome).
     STALE = "STALE"
     NEVER_SYNCED = "NEVER_SYNCED"
 
@@ -74,9 +83,9 @@ class AdSpendFreshness(ApiModel):
     last_attempt_at: datetime | None
     last_outcome: SyncOutcome | None
     last_trigger: SyncTrigger | None
-    last_error_code: str | None = Field(
-        description="Why the last attempt failed: META_ERROR, THROTTLED, TOKEN_INVALID, "
-        "REPORT_TOO_LARGE or TOKEN_UNREADABLE. The figures shown are the last good ones."
+    last_error_code: SyncErrorCode | None = Field(
+        description="Why the last attempt failed; null after a success. The figures shown are "
+        "the last good ones."
     )
     last_error_message: str | None
     next_sync_after: datetime | None = Field(
@@ -130,7 +139,8 @@ class PendingFigure(ApiModel):
 class BudgetRead(ApiModel):
     type: BudgetType
     level: BudgetLevel = Field(
-        description="CAMPAIGN (campaign budget) or AD_SET (sum of the active ad sets' budgets)."
+        description="CAMPAIGN (campaign budget) or AD_SET (sum of the ad sets' budgets: every "
+        "ad set for lifetime budgets, the ones running or spending today for daily budgets)."
     )
     amount: Money | None
     start_time: datetime | None
@@ -205,15 +215,23 @@ class AdSpendSummaryRead(ApiModel):
     freshness: AdSpendFreshness
     totals: SpendMetrics
     daily: list[SpendDay] = Field(description="Every day of the window, oldest first.")
-    campaigns: int = Field(description="Campaigns Meta lists for the ad account.")
-    pacing_alerts: list[PacingAlertRead] = Field(description="Campaigns AHEAD or OVER_BUDGET.")
+    campaigns: int = Field(
+        description="Campaigns Meta listed for the ad account at the last successful sync."
+    )
+    pacing_alert_count: int = Field(description="Campaigns AHEAD or OVER_BUDGET now.")
+    pacing_alerts: list[PacingAlertRead] = Field(
+        max_length=MAX_PACING_ALERTS,
+        description=f"Campaigns AHEAD or OVER_BUDGET, by Meta campaign id, at most "
+        f"{MAX_PACING_ALERTS}; pacing_alert_count has the total.",
+    )
     pending: list[PendingFigure] = Field(description="Figures that come after 15 Dec.")
 
 
-class AdSpendSyncRead(ApiModel):
-    outcome: SyncOutcome
-    freshness: AdSpendFreshness
-    campaigns: int
-    ads: int
-    days: int = Field(description="Days read from Meta in this sync.")
-    pacing_alerts: int
+class AdSpendSyncRequestRead(ApiModel):
+    """A sync asked for: the scheduled job reads Meta on its next run (202 Accepted)."""
+
+    requested_at: datetime
+    freshness: AdSpendFreshness = Field(
+        description="The figures as they are now; poll GET .../ad-spend until last_synced_at "
+        "(or last_attempt_at, after a failure) is later than requested_at."
+    )

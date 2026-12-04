@@ -5,11 +5,13 @@ Run once per schedule (a cron job, e.g. every 15 minutes) with
 AD_SPEND_SYNC_ENABLED=true: it then logs that it is off and exits 0 without calling Meta.
 
 One run takes up to AD_SPEND_SYNC_BATCH_SIZE social sets whose ad account is readable and due
-(ad_spend_sync_due(): never synced, or AD_SPEND_SYNC_INTERVAL_SECONDS after the last success,
-or after the backoff of a failure, and not leased by another sync), one after another. Each set
-is synced with app.services.ad_spend.sync_social_set under its own tenant. A failure or Meta
-throttling is recorded on that set (with a backoff, or Meta's own estimate) and the run moves
-on; the last good figures stay. Logs carry ids and error codes, never tokens.
+(ad_spend_sync_due(): never synced, asked for by an admin, AD_SPEND_SYNC_INTERVAL_SECONDS after
+the last success, or after the backoff of a failure, and not leased by another sync), one after
+another. Each set is synced with app.services.ad_spend.sync_social_set under its own tenant. A
+failure or Meta throttling is recorded on that set (with a backoff, or Meta's own estimate) and
+the run moves on; the last good figures stay. Any other failure is recorded as INTERNAL_ERROR on
+the set (lease freed, backoff) and logged with its traceback. Logs carry ids and error codes,
+never tokens.
 """
 
 import asyncio
@@ -30,7 +32,7 @@ from app.core.crypto import TokenCipher
 from app.core.errors import AdAccountNotReadableError, AdSpendSyncRunningError, NotFoundError
 from app.core.logging import configure_logging
 from app.db.session import bind_tenant, create_engine, create_sessionmaker
-from app.models.ad_spend import SyncOutcome, SyncTrigger
+from app.models.ad_spend import SyncOutcome
 from app.services.ad_spend import sync_social_set
 from app.services.meta_graph import HttpMetaGraph, MetaAdsReportGraph
 from app.workers.common import WorkerConfigError, stop_on_signals, worker_database_url
@@ -109,17 +111,17 @@ async def _sync_one(
                 graph=graph,
                 cipher=cipher,
                 settings=settings,
-                trigger=SyncTrigger.SCHEDULED,
                 now=now or datetime.now(UTC),
             )
         except (AdSpendSyncRunningError, AdAccountNotReadableError, NotFoundError) as skip:
-            # Changed between listing and syncing (a manual sync, a disconnect); not an error.
+            # Changed between listing and syncing (another sync took it, a disconnect), or this
+            # sync outlived its lease and wrote nothing (AdSpendSyncLeaseLostError); not an error.
             logger.info("ad spend sync skipped tenant=%s set=%s: %s", tenant_id, set_id, skip.code)
             report.skipped += 1
             return
         except Exception:
-            # Boundary of one set: its failure must not stop the others. The lease expires,
-            # so the set is tried again on a later run.
+            # Boundary of one set: its failure must not stop the others. sync_social_set has
+            # recorded it as INTERNAL_ERROR (backoff, lease freed) before re-raising.
             logger.exception("ad spend sync crashed tenant=%s set=%s", tenant_id, set_id)
             report.errors += 1
             return
