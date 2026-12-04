@@ -1,0 +1,343 @@
+# Approval contract (NRC-12): the manifest a reviewer approves, decisions and their freshness.
+
+from datetime import datetime
+from enum import StrEnum
+from typing import Final, Literal, Self
+from uuid import UUID
+
+from pydantic import Field, model_validator
+
+from app.models.enums import (
+    ApprovalDecision,
+    Channel,
+    IdentifiablePerson,
+    InvalidationSource,
+    Language,
+    Outcome,
+    PostFormat,
+    StaleReason,
+    ValidationInputKind,
+)
+from app.models.policy_graph import RULE_ID_PATTERN
+from app.schemas.common import ApiModel, RequestModel, ReviewText
+from app.schemas.validations import RuleResultValue
+
+MANIFEST_SCHEMA: Final = "approval-manifest-v1"
+PERMISSION_POLICY: Final = "approval-permissions-v1"
+# An adjudication must say why the reviewer accepts the item, not just "ok".
+MIN_ADJUDICATION_REASON_CHARS: Final = 20
+# A rejection or change request tells the creator what to fix.
+MIN_DECISION_REASON_CHARS: Final = 10
+MAX_ADJUDICATIONS: Final = 100
+SHA256_PATTERN: Final = r"^[0-9a-f]{64}$"
+
+
+# ---- The manifest: everything an approval is bound to. Hashed as canonical JSON.
+
+
+class ManifestCreative(ApiModel):
+    creative_id: UUID
+    version: int
+    authors: list[str] = Field(
+        description="Everyone who wrote a version up to this one or generated its image."
+    )
+
+
+class ManifestContent(ApiModel):
+    prompt: str
+    caption: str | None
+    language: Language
+    script: str | None = Field(description="No scripts yet (video formats); always null in v1.")
+
+
+class ManifestPlacement(ApiModel):
+    """Where the post appears and who sees it. An approval covers this placement only."""
+
+    channel: Channel
+    post_format: PostFormat
+    channel_account_id: UUID | None = Field(
+        description="The account the post goes to, as chosen by the reviewer. Required to "
+        "approve; null in a manifest asked for without one."
+    )
+    audience: str | None = Field(description="From the version once NRC-2 (#32) lands; null now.")
+    site: str | None = Field(description="From the version once NRC-2 (#32) lands; null now.")
+    destination_url: str | None = Field(
+        description="From the version once NRC-2 (#32) lands; null now."
+    )
+
+
+class ManifestAsset(ApiModel):
+    asset_id: UUID
+    checksum_sha256: str
+    s3_version_id: str | None
+    mime_type: str
+    size_bytes: int
+    width_px: int
+    height_px: int
+
+
+class ManifestStudy(ApiModel):
+    study_id: UUID
+    snapshot_id: UUID
+    snapshot_version: int
+
+
+class ManifestPolicy(ApiModel):
+    policy_bundle_id: UUID
+    version: int
+
+
+class ManifestValidationRun(ApiModel):
+    input_kind: ValidationInputKind
+    validation_run_id: UUID
+    outcome: Outcome | None
+    input_hash: str
+    policy_bundle_version: int
+
+
+class ManifestMediaAuthorization(ApiModel):
+    upload_id: UUID
+    identifiable_person: IdentifiablePerson
+    usage_authorization_ref: str | None
+    permitted_channels: list[str]
+    authorization_expires_at: datetime | None
+
+
+class ApprovalManifest(ApiModel):
+    """What a reviewer approves. Its SHA-256 over canonical JSON is the approval's binding."""
+
+    manifest_schema: Literal["approval-manifest-v1"] = MANIFEST_SCHEMA
+    creative: ManifestCreative
+    content: ManifestContent
+    placement: ManifestPlacement
+    asset: ManifestAsset | None = Field(description="The version's image; null when none yet.")
+    study: ManifestStudy
+    policy: ManifestPolicy | None = Field(description="The active policy; null when none.")
+    validation_runs: list[ManifestValidationRun] = Field(
+        description="Latest stored run per required input kind (brief, caption text, image)."
+    )
+    media_authorizations: list[ManifestMediaAuthorization] = Field(
+        description="Usage authorizations of uploaded media in the version. Empty in v1: an "
+        "uploaded image cannot be attached to a creative version yet."
+    )
+
+
+# ---- What blocks an approval, and what a reviewer must adjudicate.
+
+
+class BlockerCode(StrEnum):
+    NOT_CURRENT_VERSION = "NOT_CURRENT_VERSION"
+    STUDY_CLOSED = "STUDY_CLOSED"
+    STUDY_CHANGED = "STUDY_CHANGED"
+    NO_ACTIVE_POLICY = "NO_ACTIVE_POLICY"
+    VALIDATION_MISSING = "VALIDATION_MISSING"
+    # Checked against another policy version or a different text.
+    VALIDATION_STALE = "VALIDATION_STALE"
+    VALIDATION_FAILED = "VALIDATION_FAILED"
+    # A mandatory rule could not be assessed. Not adjudicable: the evidence is missing.
+    RULE_UNABLE_TO_ASSESS = "RULE_UNABLE_TO_ASSESS"
+    # The run needs review but names nothing a reviewer may resolve.
+    VALIDATION_UNRESOLVED = "VALIDATION_UNRESOLVED"
+    # The run has a coverage gap no rule result covers (no policy context, no rules selected, a
+    # simulated model check). Not adjudicable: the evidence is missing.
+    VALIDATION_INCOMPLETE = "VALIDATION_INCOMPLETE"
+    IMAGE_MISSING = "IMAGE_MISSING"
+    # No stored image validation for this exact image under the active policy.
+    IMAGE_NOT_VALIDATED = "IMAGE_NOT_VALIDATED"
+    MEDIA_AUTHORIZATION_MISSING = "MEDIA_AUTHORIZATION_MISSING"
+    MEDIA_AUTHORIZATION_EXPIRED = "MEDIA_AUTHORIZATION_EXPIRED"
+    MEDIA_CHANNEL_NOT_PERMITTED = "MEDIA_CHANNEL_NOT_PERMITTED"
+    # No channel account chosen: an approval must say where the post goes.
+    PLACEMENT_MISSING = "PLACEMENT_MISSING"
+
+
+class ApprovalBlocker(ApiModel):
+    code: BlockerCode
+    message: str
+    input_kind: ValidationInputKind | None = None
+    validation_run_id: UUID | None = None
+    rule_id: str | None = None
+
+
+class RequiredAdjudication(ApiModel):
+    """A rule result a reviewer must explicitly accept, with a reason, to approve."""
+
+    validation_run_id: UUID
+    input_kind: ValidationInputKind
+    rule_id: str
+    rule_version: int
+    mandatory: bool
+    result: RuleResultValue
+
+
+class ApprovalManifestRead(ApiModel):
+    creative_id: UUID
+    creative_version: int
+    manifest: ApprovalManifest
+    manifest_sha256: str = Field(description="Send this back in POST /approvals.")
+    approvable: bool = Field(
+        description="No blockers. Every adjudications_required item must still be answered."
+    )
+    blockers: list[ApprovalBlocker]
+    adjudications_required: list[RequiredAdjudication]
+    latest_sequence: int = Field(
+        description="Sequence of the latest decision on the creative (0: none). Send it as "
+        "expected_sequence."
+    )
+
+
+# ---- Decisions.
+
+
+class AdjudicationCreate(RequestModel):
+    validation_run_id: UUID
+    rule_id: str = Field(pattern=RULE_ID_PATTERN)
+    reason: ReviewText = Field(
+        description=f"Why the reviewer accepts it; at least {MIN_ADJUDICATION_REASON_CHARS} "
+        "characters."
+    )
+    evidence: ReviewText | None = Field(
+        default=None, description="Reference to what the reviewer checked (document, page)."
+    )
+
+    @model_validator(mode="after")
+    def _reason_says_something(self) -> Self:
+        if len(self.reason.strip()) < MIN_ADJUDICATION_REASON_CHARS:
+            raise ValueError(
+                f"reason must have at least {MIN_ADJUDICATION_REASON_CHARS} characters"
+            )
+        return self
+
+
+class ApprovalCreate(RequestModel):
+    creative_id: UUID
+    creative_version: int = Field(ge=1)
+    manifest_sha256: str = Field(pattern=SHA256_PATTERN)
+    channel_account_id: UUID | None = Field(
+        default=None,
+        description="The channel account the reviewer approves the post for: the same one the "
+        "manifest was loaded with. Required for APPROVE.",
+    )
+    decision: ApprovalDecision
+    reason: ReviewText | None = Field(
+        default=None,
+        description=f"Required for REJECT and REQUEST_CHANGES (at least "
+        f"{MIN_DECISION_REASON_CHARS} characters).",
+    )
+    adjudications: list[AdjudicationCreate] = Field(
+        default_factory=list,
+        max_length=MAX_ADJUDICATIONS,
+        description="APPROVE only: one per adjudications_required item.",
+    )
+    expected_sequence: int = Field(
+        ge=0, description="latest_sequence from the manifest the reviewer looked at."
+    )
+
+    @model_validator(mode="after")
+    def _fields_match_decision(self) -> Self:
+        if self.decision is ApprovalDecision.APPROVE:
+            pairs = [(item.validation_run_id, item.rule_id) for item in self.adjudications]
+            if len(pairs) != len(set(pairs)):
+                raise ValueError("each rule of a run may be adjudicated once")
+            return self
+        if self.adjudications:
+            raise ValueError("adjudications are only allowed with APPROVE")
+        if self.reason is None or len(self.reason.strip()) < MIN_DECISION_REASON_CHARS:
+            raise ValueError(
+                f"reason of at least {MIN_DECISION_REASON_CHARS} characters is required for "
+                f"{self.decision.value}"
+            )
+        return self
+
+
+class Adjudication(ApiModel):
+    validation_run_id: UUID
+    input_kind: ValidationInputKind
+    rule_id: str
+    rule_version: int
+    result: RuleResultValue
+    reason: str
+    evidence: str | None
+
+
+class PermissionPolicy(ApiModel):
+    """The permission rules applied to a decision, stored with it."""
+
+    policy: Literal["approval-permissions-v1"] = PERMISSION_POLICY
+    capability: str
+    approver_roles: list[str]
+    separation_required: bool = Field(description="Authors of the content may not approve it.")
+    validity_days: int
+
+
+class ApprovalInvalidationRead(ApiModel):
+    reason: StaleReason
+    source: InvalidationSource
+    details: dict[str, object]
+    detected_at: datetime
+
+
+class ApprovalRead(ApiModel):
+    approval_id: UUID
+    creative_id: UUID
+    creative_version: int
+    sequence: int
+    decision: ApprovalDecision
+    manifest_sha256: str
+    manifest: ApprovalManifest
+    approver_sub: str
+    approver_name: str | None = Field(description="Display name in this tenant, when set.")
+    approver_roles: list[str]
+    reason: str | None
+    adjudications: list[Adjudication]
+    permission_policy: PermissionPolicy
+    expires_at: datetime | None = Field(description="APPROVE only.")
+    created_at: datetime
+    fresh: bool | None = Field(
+        description="APPROVE only: true while it still covers the creative as it is now."
+    )
+    stale_reasons: list[StaleReason] = Field(
+        description="Recorded invalidations plus what is stale right now."
+    )
+    invalidations: list[ApprovalInvalidationRead] = Field(
+        description="Recorded evidence of why it went stale, oldest first."
+    )
+
+
+# ---- Effective state of a creative.
+
+
+class ApprovalState(StrEnum):
+    NOT_REVIEWED = "NOT_REVIEWED"
+    APPROVED = "APPROVED"
+    STALE = "STALE"
+    REJECTED = "REJECTED"
+    CHANGES_REQUESTED = "CHANGES_REQUESTED"
+
+
+class NextAction(StrEnum):
+    # Approved and fresh: scheduling may go ahead (it re-checks at dispatch).
+    DISPATCH = "DISPATCH"
+    # Nothing blocks the current version: a reviewer may decide.
+    REVIEW = "REVIEW"
+    # The current version has blockers (validate, generate the image, ...).
+    RESOLVE_BLOCKERS = "RESOLVE_BLOCKERS"
+    # The current version was rejected or sent back: the creator edits it.
+    REVISE = "REVISE"
+
+
+class EffectiveApproval(ApiModel):
+    state: ApprovalState
+    approval_id: UUID | None = Field(description="The latest decision; null when none.")
+    decision_version: int | None = Field(description="Creative version of the latest decision.")
+    current_version: int
+    fresh: bool = Field(description="True only for a fresh approval of the current version.")
+    stale_reasons: list[StaleReason]
+    next_action: NextAction
+    blockers: list[ApprovalBlocker] = Field(description="What blocks the current version.")
+
+
+class ApprovalHistory(ApiModel):
+    items: list[ApprovalRead] = Field(description="Newest first.")
+    next_cursor: int | None = Field(description="Pass as cursor for the next (older) page.")
+    effective: EffectiveApproval

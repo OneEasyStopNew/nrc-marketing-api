@@ -12,6 +12,7 @@ from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 
 from app.api.errors import COMMON_ERROR_RESPONSES, register_exception_handlers
 from app.api.routes import (
+    approvals,
     assets,
     channel_accounts,
     creatives,
@@ -22,6 +23,7 @@ from app.api.routes import (
     policies,
     policy_admin,
     policy_uploads,
+    studies,
     workflows,
 )
 from app.auth.tokens import JwksClient, LocalJwks, SigningKeyProvider
@@ -105,12 +107,14 @@ def create_app() -> FastAPI:
     register_exception_handlers(app)
     for router in (
         me.router,
+        studies.router,
         creatives.router,
         policies.router,
         workflows.router,
         jobs.router,
         assets.router,
         channel_accounts.router,
+        approvals.router,
         policy_uploads.router,
         policy_admin.router,
     ):

@@ -19,6 +19,18 @@ class AppError(Exception):
         super().__init__(self.message)
 
 
+class FieldValidationError(AppError):
+    # A field check that needs the database. Same body as request validation, so clients map
+    # details.fields[].loc to their form fields the same way.
+    code = "VALIDATION_FAILED"
+    default_message = "The request has invalid fields."
+
+    def __init__(self, field: str, msg: str, error_type: str) -> None:
+        super().__init__(
+            details={"fields": [{"loc": ["body", field], "msg": msg, "type": error_type}]}
+        )
+
+
 class TenantNotBoundError(AppError):
     # A programming error: tenant-scoped code ran on a session without bind_tenant. A 500 with the
     # generic message; never served to a client as anything more specific.
@@ -39,6 +51,13 @@ class AuthenticationError(AppError):
 class PermissionDeniedError(AppError):
     code = "FORBIDDEN"
     default_message = "You do not have permission for this action."
+
+
+class SelfApprovalError(PermissionDeniedError):
+    # Creator/approver separation (APPROVAL_REQUIRE_SEPARATION): an author approving their own
+    # content.
+    code = "SELF_APPROVAL_NOT_ALLOWED"
+    default_message = "You wrote or generated part of this content, so you cannot approve it."
 
 
 class NotFoundError(AppError):
@@ -102,6 +121,48 @@ class PolicyIndexError(ConflictError):
     # build only; the API never builds an index.
     code = "POLICY_INDEX_ERROR"
     default_message = "The policy index could not be built."
+
+
+class ApprovalManifestMismatchError(ConflictError):
+    # The reviewer's manifest hash is not what the server builds now: the content, image,
+    # validations, policy or study changed since it was displayed. details: manifest_sha256 and
+    # current_version, to reload.
+    code = "APPROVAL_MANIFEST_MISMATCH"
+    default_message = "The creative changed since you loaded it. Reload and review it again."
+
+
+class ApprovalNotAllowedError(ConflictError):
+    # details: blockers, missing_adjudications and invalid_adjudications (lists).
+    code = "APPROVAL_NOT_ALLOWED"
+    default_message = "This creative version cannot be approved yet."
+
+
+class DecisionConflictError(ConflictError):
+    # Another decision was recorded since the reviewer loaded the history.
+    # details: current_sequence.
+    code = "DECISION_CONFLICT"
+    default_message = "Someone else decided on this creative first. Reload the history."
+
+
+class ApprovalNotFreshError(ConflictError):
+    # Raised by the dispatch guard. details: approval_id, decision and stale_reasons.
+    code = "APPROVAL_NOT_FRESH"
+    default_message = "This approval no longer covers the creative as it is now."
+
+
+class ApprovalPlacementMissingError(ConflictError):
+    # Raised by the dispatch guard: the approval or the dispatch does not name a placement field
+    # every post needs (the channel account). details: approval_id, missing_from (approval or
+    # dispatch) and fields.
+    code = "APPROVAL_PLACEMENT_MISSING"
+    default_message = "The approval or the dispatch does not say where the post goes."
+
+
+class ApprovalPlacementMismatchError(ConflictError):
+    # Raised by the dispatch guard: the dispatch goes somewhere the approval does not cover
+    # (another channel, account, audience, site or link). details: approval_id and fields.
+    code = "APPROVAL_PLACEMENT_MISMATCH"
+    default_message = "This approval covers a different account or destination."
 
 
 class ExportNotReadyError(ConflictError):
