@@ -405,6 +405,23 @@ class ObjectStorage:
             content_type=response.get("ContentType"),
         )
 
+    async def version_tags(self, key: str, *, version_id: str) -> Mapping[str, str]:
+        """The tags of exactly one object version (needs s3:GetObjectVersionTagging).
+
+        The version id is required: without it S3 reads the newest version, which is not the
+        file that was inspected.
+        """
+        return await asyncio.to_thread(self._version_tags, key, version_id)
+
+    def _version_tags(self, key: str, version_id: str) -> Mapping[str, str]:
+        try:
+            response = self._client.get_object_tagging(
+                Bucket=self._bucket, Key=key, VersionId=version_id
+            )
+        except ClientError, BotoCoreError:
+            raise StorageError from None
+        return {tag["Key"]: tag["Value"] for tag in response.get("TagSet", [])}
+
     async def versioning_enabled(self) -> bool:
         return await asyncio.to_thread(self._versioning_enabled)
 

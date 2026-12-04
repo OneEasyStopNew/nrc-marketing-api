@@ -592,3 +592,41 @@ def test_new_upload_key_carries_the_policy_source_extension(
     assert re.fullmatch(
         rf"uploads/\d{{4}}/\d{{2}}/[0-9a-f-]{{36}}\.{extension}", new_upload_key(content_type)
     )
+
+
+# ---- Tags of one object version (the GuardDuty scan verdict)
+
+
+@needs_seaweedfs
+async def test_version_tags_reads_the_tags_of_exactly_that_version(
+    storage: ObjectStorage,
+) -> None:
+    key = f"uploads/tags-test/{uuid4()}.png"
+    raw = _raw_client()
+    first = raw.put_object(
+        Bucket=BUCKET, Key=key, Body=b"one", Tagging="GuardDutyMalwareScanStatus=NO_THREATS_FOUND"
+    )["VersionId"]
+    second = raw.put_object(
+        Bucket=BUCKET, Key=key, Body=b"two", Tagging="GuardDutyMalwareScanStatus=THREATS_FOUND"
+    )["VersionId"]
+    untagged = raw.put_object(Bucket=BUCKET, Key=key, Body=b"three")["VersionId"]
+
+    assert await storage.version_tags(key, version_id=first) == {
+        "GuardDutyMalwareScanStatus": "NO_THREATS_FOUND"
+    }
+    assert await storage.version_tags(key, version_id=second) == {
+        "GuardDutyMalwareScanStatus": "THREATS_FOUND"
+    }
+    # The newest version has no tag: an older version's tag is not read in its place.
+    assert await storage.version_tags(key, version_id=untagged) == {}
+
+
+@needs_seaweedfs
+async def test_version_tags_of_a_missing_version_is_a_storage_error(
+    storage: ObjectStorage,
+) -> None:
+    key = f"uploads/tags-test/{uuid4()}.png"
+    _raw_client().put_object(Bucket=BUCKET, Key=key, Body=b"one")
+
+    with pytest.raises(StorageError, match="Object storage request failed"):
+        await storage.version_tags(key, version_id="no-such-version")
