@@ -47,6 +47,77 @@ reactivates the membership. Admin is not a super-role; it only manages membershi
 Add `--display-name "<sub>=Priya Shah"` (once per member) to show a name instead of the sub in
 version history and the media library. Re-running without it keeps the name already set.
 
+## Importing approved study facts
+
+Until Study Management exists, approved study facts come in as one reviewed JSON file per
+snapshot. Marketing stores exactly what the file says. It never fills in a fact, and the file holds
+no patient data (unknown fields are refused).
+
+```powershell
+uv run python -m scripts.import_study_snapshot --tenant-id <tenant-uuid> --file snapshot.json
+```
+
+```json
+{
+  "external_ref": "SM-2026-0142",
+  "source_ref": "study-management:SM-2026-0142:v7",
+  "title": "[SYNTHETIC] Blood pressure study",
+  "recruitment_status": "recruiting",
+  "recruitment_starts_at": "2026-11-24T00:00:00+00:00",
+  "language": "en",
+  "facts": {
+    "condition": "high blood pressure",
+    "eligibility_summary": "Adults aged 18 to 75 who have been told they have high blood pressure.",
+    "min_age": 18,
+    "max_age": 75,
+    "sites": ["Synthetic Site North"],
+    "approved_claims": [
+      {"key": "treatment", "text": "The study is testing an investigational treatment."}
+    ],
+    "required_disclosures": [
+      {"key": "voluntary", "text": "This is a research study. Taking part is voluntary."}
+    ],
+    "compensation_statement": null,
+    "contact_url": "https://example.org/synthetic-bp-study"
+  },
+  "approved_by": "reviewer.synthetic@example.org",
+  "approved_at": "2026-11-20T09:30:00+00:00",
+  "is_synthetic": true
+}
+```
+
+- `external_ref` is the study's id at the source, one study per id in a tenant. `source_ref` is
+  the source version of these facts.
+- A new `source_ref` adds the next snapshot version. A new version with `"recruitment_status":
+  "closed"` closes the study: no new drafts, and existing ones stay readable.
+- Each claim and disclosure has a `key` that stays the same in every source version. The import
+  stores an approval record per wording (text, language, version, SHA-256 of the text, approved
+  by and when). Unchanged text in the same language keeps its record; changed text or a new
+  language gets the next version and this file's approval. The API returns the records as
+  `approved_claim_records` and
+  `required_disclosure_records` next to the plain text lists.
+- Each snapshot keeps the `title` it was approved with. A new version with another title renames
+  the study, but older versions in the history (and drafts pinned to them) keep their own title.
+  Imported snapshots show `study_title_source: "source"`. Snapshots stored before titles were
+  kept per snapshot got the study's title at migration time and show `"inferred"`: that title
+  may not be the one approved with that version, so the UI should label it.
+- `recruitment_starts_at` and `recruitment_ends_at` are the approved recruitment dates from the
+  source, as timestamps with a time zone. Both are optional: a date left out stays unknown (null
+  in the API), and no end means an open-ended study. An end that is not after the start is
+  refused. The window is half-open: recruiting from the start instant, ended at the end instant.
+- Study `availability` reads the latest snapshot now: `closed` when the source closed it
+  (whatever the dates say), `not_yet_recruiting` before the start, `recruitment_ended` from the
+  end, otherwise `recruiting`. New drafts and image generation stop for `closed` and
+  `recruitment_ended` (`409 STUDY_CLOSED`, `details.recruitment` = `closed` or `past`); a study
+  that has not started yet can still be prepared. History and existing drafts stay readable.
+- Importing the same file again changes nothing. A `source_ref` that was already imported with
+  different content, an older `source_ref`, or mixing synthetic and real snapshots is refused
+  (exit code 2) and nothing is written.
+- Synthetic studies need `"is_synthetic": true` and a title starting with `[SYNTHETIC]`. Real
+  studies have neither.
+- Drafts, validation runs and jobs keep the snapshot they were created with.
+- A new study is visible to nobody until `scripts.grant_access` runs again for its members.
+
 ### Local object storage (SeaweedFS)
 
 `docker compose up -d --wait` also starts SeaweedFS, an S3-compatible server on
@@ -260,8 +331,9 @@ machine that ran `init`.
 
 Uploads go straight from the browser to the bucket through a short-lived presigned PUT; the API
 never proxies file bytes. `POST /assets/{id}/complete` puts an upload in quarantine, and the media
-worker inspects it (size and SHA-256, the decoded image type and pixel cap, then a malware scan)
-before it becomes `READY` and an asset. In a third terminal:
+worker inspects it (size and SHA-256, the decoded image type and pixel cap or, for a video, its
+container, codecs, duration, resolution and frame rate, then a malware scan) before it becomes
+`READY` and an asset. In a third terminal:
 
 ```powershell
 uv run python -m app.workers.media
@@ -271,6 +343,58 @@ Locally set `MALWARE_SCAN_MODE=simulator` (as in the example environment file): 
 then labelled SIMULATED, in the API (`scan.simulated: true`) and in the logs. The default, `live`,
 refuses to start because no real scanner is chosen yet, and `simulator` is refused outside local
 and demo. The flow for the frontend and the examples are in `contracts/examples/uploads.md`.
+
+Videos (MP4) are read by `ffprobe`, which the media worker runs as a child process that is killed
+at `VIDEO_INSPECT_TIMEOUT_SECONDS`; install ffmpeg locally (`winget install --id Gyan.FFmpeg -e`
+on Windows) or set `VIDEO_PROBE_BINARY`. The worker refuses to start without the tool, and
+records its version with every video. The file is streamed to a private temp directory (never held
+in memory) and removed afterwards, so the pod needs ephemeral storage of at least twice
+`UPLOAD_VIDEO_MAX_BYTES`. Limits are `UPLOAD_VIDEO_*`; the defaults are proposals until the product
+owner confirms them: today they are pilot limits agreed on 2 Dec 2026 for the first NRC-9 demo
+and staging candidate (MP4, H.264, optional AAC or MP3, 100 MiB, 90 s, 60 fps, long edge 1920 and
+short edge 1080 as displayed), configurable and pending NRC's confirmation for production.
+A clip inside every limit is then decoded once, to nowhere, by `ffmpeg` (another killed-at-timeout
+child, `VIDEO_DECODE_TIMEOUT_SECONDS`, default 120), so damaged picture or sound data is refused as
+`VIDEO_CORRUPT` and does not reach the frame-extraction step. Both children get an address-space
+limit on a Linux worker (`VIDEO_TOOL_MEMORY_BYTES`, default 2 GiB; not applied on Windows), and
+the download of each object must finish within `MEDIA_DOWNLOAD_TIMEOUT_SECONDS` (default 300), else
+the upload waits and is retried like any storage outage. The worker image is the `worker` target
+of the Dockerfile (`docker build --target worker`), the one with ffmpeg; the default target is the
+API image.
+
+### Upload cleanup job (NRC-3)
+
+One run per schedule (a cron job), as `marketing_worker`:
+
+```powershell
+uv run python -m app.workers.cleanup --dry-run
+```
+
+It expires uploads whose file never arrived (24 hours after their last upload URL expired), deletes
+the bytes of rejected uploads (malware at once, others after 7 days) and deletes objects under
+`uploads/` and `generated-images/` that no upload or asset uses (after 7 days). Rows, reasons and
+timestamps stay. READY files, files in inspection, archived library files and anything outside
+those two folders are never deleted; an operator can keep a rejected upload's bytes by setting
+`retention_hold` on its row. The defaults are the development and staging retention agreed on
+25 Nov 2026 (`UPLOAD_*_RETENTION_SECONDS`, `STRAY_OBJECT_MIN_AGE_SECONDS`).
+
+- `--dry-run`, or `UPLOAD_CLEANUP_MODE=dry_run` (the default), deletes nothing: each version it
+  would delete is logged as `would delete object version ...`, then one
+  `upload cleanup finished ...` summary with counts and bytes per reason.
+- `UPLOAD_CLEANUP_MODE=delete` deletes every version and delete marker by version id. Each one is
+  first committed to `storage_cleanup_intents`, then deleted, then settled together with its row
+  in `storage_cleanup_audit` (read both as the table owner). A run that dies in between leaves the
+  intent open (`settled_at` NULL); the next run checks storage and settles it (`reconciled=` in
+  the summary). Production refuses `delete` until NRC confirms the retention policy.
+- It refuses an unversioned bucket, runs one at a time (a second run logs that it skipped) and
+  retries storage failures on the next run (`upload cleanup keeps failing` at
+  `UPLOAD_CLEANUP_MAX_ATTEMPTS`). Each run reads at most `UPLOAD_CLEANUP_MAX_PAGES` pages per
+  folder and saves where it stopped (`storage_cleanup_cursors`, dry runs apart), so the next run
+  continues there and starts over after a full pass. A version storage refuses is logged
+  (`object version not deleted`, with key and version id) and counted in `failed=`; it never holds
+  the scan, which moves on to later pages. The version is still in storage, so the next full pass
+  tries it again (once per pass when a page limit applies). `stray_scan_truncated=True` in the summary
+  means this run paused a folder; raise the limit or run more often to finish passes sooner.
 
 ### Policy source extraction (NRC-4)
 
@@ -357,8 +481,15 @@ Sign-off before activating a real (non-synthetic) bundle:
   `s3:PutObjectTagging` and `s3:GetObject` (for the completion check) on `uploads/`, plus
   `s3:ListBucket` limited to that prefix (without it S3 answers a not-yet-uploaded file with 403,
   and complete returns 503 instead of the retryable 409); the media
-  worker's role needs `s3:GetObject` and `s3:GetObjectVersion` there; a real malware scanner (until then the media worker refuses
+  worker's role needs `s3:GetObject` and `s3:GetObjectVersion` there; for videos the worker pod
+  also needs the image with ffprobe and ephemeral storage of at least twice
+  `UPLOAD_VIDEO_MAX_BYTES`; a real malware scanner (until then the media worker refuses
   to start there, so uploads stay `QUARANTINED`).
+- Upload cleanup (NRC-3): a versioned bucket; a schedule for `python -m app.workers.cleanup` with
+  `WORKER_DATABASE_URL`; its role needs `s3:GetBucketVersioning`, `s3:ListBucketVersions` limited
+  to `uploads/` and `generated-images/`, and `s3:DeleteObjectVersion` on those two folders only.
+  Without the delete permission a `delete` run logs failures and retries; `dry_run` needs only the
+  first two.
 
 ## Not done yet
 

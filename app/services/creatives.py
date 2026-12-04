@@ -1,6 +1,9 @@
 # Creative drafts: explicit creation, immutable versions and optimistic concurrency.
 
-from typing import Final
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from types import MappingProxyType
+from typing import Any, Final
 from uuid import UUID, uuid4
 
 from sqlalchemy import ColumnElement, ScalarSelect, and_, func, select, update
@@ -8,13 +11,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import TenantContext
 from app.core.errors import (
+    FieldValidationError,
     NotFoundError,
     StudyClosedError,
     StudySnapshotMissingError,
     VersionConflictError,
 )
 from app.models import Asset, Creative, CreativeVersion, Membership, StudySnapshot
-from app.models.enums import RecruitmentStatus
+from app.models.enums import BriefField, RecruitmentPhase
+from app.models.studies import RECRUITMENT_OVER
 from app.schemas.creatives import (
     CreativeCreate,
     CreativeRead,
@@ -22,9 +27,18 @@ from app.schemas.creatives import (
     CreativeVersionPage,
     CreativeVersionRead,
 )
-from app.services import idempotency
+from app.services import approval_invalidations, briefs, idempotency
 
 CREATE_ROUTE: Final = "POST /creatives"
+# Columns of creative_versions that hold the brief fields, named like the API fields.
+BRIEF_COLUMNS: Final = (
+    CreativeVersion.headline,
+    CreativeVersion.call_to_action,
+    CreativeVersion.destination_url,
+    CreativeVersion.site,
+    CreativeVersion.audience,
+    CreativeVersion.visual_instructions,
+)
 
 
 async def create_creative(
@@ -45,6 +59,8 @@ async def create_creative(
         return await get_creative(db, ctx, existing_id), True
 
     snapshot = await _latest_open_snapshot(db, ctx, data.study_id)
+    brief = _brief_values(data.model_dump(mode="json", include=set(_BRIEF_NAMES)))
+    briefs.check_site(brief["site"], snapshot.facts)
     creative_id = uuid4()
     db.add(
         Creative(
@@ -66,6 +82,8 @@ async def create_creative(
             version=1,
             prompt=data.prompt,
             caption=data.caption,
+            image_text=data.image_text,
+            **brief,
             study_snapshot_id=snapshot.id,
             language=data.language,
             channel=data.channel,
@@ -87,12 +105,14 @@ async def get_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) 
             Creative.original_prompt,
             CreativeVersion.prompt.label("current_prompt"),
             CreativeVersion.caption,
+            CreativeVersion.image_text,
+            *BRIEF_COLUMNS,
             CreativeVersion.language,
             CreativeVersion.channel,
             CreativeVersion.post_format,
             CreativeVersion.study_snapshot_id,
             StudySnapshot.version.label("study_snapshot_version"),
-            _current_asset_id().label("asset_id"),
+            current_asset_id().label("asset_id"),
             Creative.created_by,
             Creative.created_at,
             Creative.updated_at,
@@ -110,7 +130,10 @@ async def get_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) 
     row = (await db.execute(current_view)).one_or_none()
     if row is None:
         raise NotFoundError("Creative not found.")
-    return CreativeRead.model_validate(row)
+    creative = CreativeRead.model_validate(row)
+    values = {field: getattr(creative, field.value) for field in BriefField}
+    creative.brief_issues = briefs.brief_issues(creative.post_format, values)
+    return creative
 
 
 async def update_creative(
@@ -121,6 +144,8 @@ async def update_creative(
     changes: CreativeUpdate,
 ) -> CreativeRead:
     """Save the changes as a new immutable version on top of expected_version.
+
+    Approvals of older versions are invalidated (CONTENT_CHANGED) in the same transaction.
 
     Raises:
         NotFoundError: no such creative visible to the caller.
@@ -153,7 +178,20 @@ async def update_creative(
             )
         )
     ).scalar_one()
-    fields = changes.model_dump(exclude_unset=True)
+    fields = changes.model_dump(mode="json", exclude_unset=True)
+    brief = _brief_values({name: getattr(base, name) for name in _BRIEF_NAMES} | fields)
+    if "site" in fields:
+        # Against the snapshot this draft is pinned to, not the study's latest one.
+        pinned = (
+            await db.execute(
+                select(StudySnapshot.facts).where(StudySnapshot.id == base.study_snapshot_id)
+            )
+        ).scalar_one()
+        try:
+            briefs.check_site(brief["site"], pinned)
+        except FieldValidationError:
+            await db.rollback()  # undo the version bump above
+            raise
     db.add(
         CreativeVersion(
             id=uuid4(),
@@ -162,6 +200,8 @@ async def update_creative(
             version=new_version,
             prompt=fields.get("current_prompt", base.prompt),
             caption=fields.get("caption", base.caption),
+            image_text=fields.get("image_text", base.image_text),
+            **brief,
             study_snapshot_id=base.study_snapshot_id,
             language=base.language,
             channel=base.channel,
@@ -169,6 +209,8 @@ async def update_creative(
             created_by=ctx.principal.sub,
         )
     )
+    # Approvals of older versions no longer cover the content (NRC-12); recorded in this commit.
+    await approval_invalidations.record_content_change(db, ctx.tenant_id, creative_id, new_version)
     await db.commit()
     return await get_creative(db, ctx, creative_id)
 
@@ -188,6 +230,8 @@ async def list_versions(
             CreativeVersion.version,
             CreativeVersion.prompt.label("current_prompt"),
             CreativeVersion.caption,
+            CreativeVersion.image_text,
+            *BRIEF_COLUMNS,
             CreativeVersion.study_snapshot_id,
             CreativeVersion.language,
             CreativeVersion.channel,
@@ -216,7 +260,7 @@ async def list_versions(
     return CreativeVersionPage(items=items, next_cursor=next_cursor)
 
 
-def _current_asset_id() -> ScalarSelect[UUID]:
+def current_asset_id() -> ScalarSelect[UUID]:
     # Newest image generated for the creative's current version; an edit makes it NULL again.
     # Correlated per creative row, so a list built on the same select stays one query.
     return (
@@ -251,6 +295,27 @@ async def _latest_open_snapshot(
     )
     if snapshot is None:
         raise StudySnapshotMissingError()
-    if snapshot.recruitment_status is RecruitmentStatus.CLOSED:
-        raise StudyClosedError()
+    phase = snapshot.recruitment_phase(datetime.now(UTC))
+    if phase in RECRUITMENT_OVER:
+        # details.recruitment tells an explicit close from an approved end date that passed.
+        raise StudyClosedError(
+            _RECRUITMENT_OVER_MESSAGES[phase], details={"recruitment": phase.value}
+        )
     return snapshot
+
+
+_RECRUITMENT_OVER_MESSAGES: Final = MappingProxyType(
+    {
+        RecruitmentPhase.CLOSED: StudyClosedError.default_message,
+        RecruitmentPhase.PAST: "Recruitment for this study has ended, so new creatives cannot "
+        "be started.",
+    }
+)
+
+
+_BRIEF_NAMES: Final = frozenset(field.value for field in BriefField)
+
+
+def _brief_values(values: Mapping[str, Any]) -> dict[str, Any]:
+    # The brief fields of a new version, keyed by column name; missing ones are None.
+    return {name: values.get(name) for name in sorted(_BRIEF_NAMES)}

@@ -81,15 +81,18 @@
       "name": null,
       "authorization": null,
       "mime_type": "image/png",
+      "kind": "image",
       "width_px": 1080,
       "height_px": 1080,
+      "video": null,
       "size_bytes": 48213,
       "checksum_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "provider": "simulator",
       "model": "simulated-image-v1",
       "created_at": "2026-11-09T10:00:07Z",
       "download_url": "https://storage.example/generated-images/2026/11/sample.png?X-Amz-Signature=placeholder",
-      "download_url_expires_at": "2026-11-09T10:15:07Z"
+      "download_url_expires_at": "2026-11-09T10:15:07Z",
+      "archived": null
     }
   }
 }

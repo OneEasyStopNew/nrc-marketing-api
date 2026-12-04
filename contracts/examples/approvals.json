@@ -1,0 +1,678 @@
+{
+  "_note": "NRC-12 sample responses for the approval screens. All data is synthetic. Validated against the API schemas by tests/test_contract.py. Flow: GET approval-manifest?channel_account_id=<the Page the post goes to>, show the manifest and blockers, POST /approvals with the same channel_account_id, its manifest_sha256 and expected_sequence = latest_sequence, then GET approvals for the history and the effective state.",
+  "manifest_ready": {
+    "request": "GET /v1/marketing/creatives/4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02/approval-manifest?channel_account_id=6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+      "creative_version": 1,
+      "manifest": {
+        "manifest_schema": "approval-manifest-v1",
+        "creative": {
+          "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+          "version": 1,
+          "authors": [
+            "creator-priya"
+          ]
+        },
+        "content": {
+          "prompt": "Invite adults with high blood pressure to learn about our research study.",
+          "caption": "This is a research study. Taking part is voluntary. Learn about a study near you.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "facebook",
+          "post_format": "feed_image",
+          "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "5f8a2c4e-6b1d-4e93-a7c0-9d2e4f6a8b35",
+          "checksum_sha256": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+          "s3_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY",
+          "mime_type": "image/png",
+          "size_bytes": 1482113,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "1a3c5e7f-2b4d-4f68-9a0c-6e8f0a2c4e46",
+            "outcome": "PASS",
+            "input_hash": "0f6f084dd0936c24ce776cee8c16078c1d4955cfc51a077729e042eba59476ff",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "text",
+            "validation_run_id": "2b4d6f8a-3c5e-4a79-8b1d-7f9a1b3d5f57",
+            "outcome": "PASS",
+            "input_hash": "540d7c3014d8e68555e73433abebb36386c92018ec16f5f63fc801e8d7205655",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "image",
+            "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+            "outcome": "PASS",
+            "input_hash": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+            "policy_bundle_version": 1
+          }
+        ],
+        "media_authorizations": []
+      },
+      "manifest_sha256": "0c0d293e7112a878c8fb2d236d857e462ef0f2a558b1ca2ba5b8f42d9c6d710b",
+      "approvable": true,
+      "blockers": [],
+      "adjudications_required": [],
+      "latest_sequence": 0
+    }
+  },
+  "manifest_no_account": {
+    "request": "GET /v1/marketing/creatives/4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02/approval-manifest (no channel account chosen yet)",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+      "creative_version": 1,
+      "manifest": {
+        "manifest_schema": "approval-manifest-v1",
+        "creative": {
+          "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+          "version": 1,
+          "authors": [
+            "creator-priya"
+          ]
+        },
+        "content": {
+          "prompt": "Invite adults with high blood pressure to learn about our research study.",
+          "caption": "This is a research study. Taking part is voluntary. Learn about a study near you.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "facebook",
+          "post_format": "feed_image",
+          "channel_account_id": null,
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "5f8a2c4e-6b1d-4e93-a7c0-9d2e4f6a8b35",
+          "checksum_sha256": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+          "s3_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY",
+          "mime_type": "image/png",
+          "size_bytes": 1482113,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "1a3c5e7f-2b4d-4f68-9a0c-6e8f0a2c4e46",
+            "outcome": "PASS",
+            "input_hash": "0f6f084dd0936c24ce776cee8c16078c1d4955cfc51a077729e042eba59476ff",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "text",
+            "validation_run_id": "2b4d6f8a-3c5e-4a79-8b1d-7f9a1b3d5f57",
+            "outcome": "PASS",
+            "input_hash": "540d7c3014d8e68555e73433abebb36386c92018ec16f5f63fc801e8d7205655",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "image",
+            "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+            "outcome": "PASS",
+            "input_hash": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+            "policy_bundle_version": 1
+          }
+        ],
+        "media_authorizations": []
+      },
+      "manifest_sha256": "dae37f21468cb4f93fc721166c173edef9977a053f6477fc0e1ab9de4e879019",
+      "approvable": false,
+      "blockers": [
+        {
+          "code": "PLACEMENT_MISSING",
+          "message": "Choose the channel account the post goes to. An approval covers that account only.",
+          "input_kind": null,
+          "validation_run_id": null,
+          "rule_id": null
+        }
+      ],
+      "adjudications_required": [],
+      "latest_sequence": 0
+    }
+  },
+  "manifest_needs_adjudication": {
+    "request": "GET /v1/marketing/creatives/4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02/approval-manifest?channel_account_id=6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7 (the image run failed optional rule REC-06: approving needs an adjudication of it)",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+      "creative_version": 1,
+      "manifest": {
+        "manifest_schema": "approval-manifest-v1",
+        "creative": {
+          "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+          "version": 1,
+          "authors": [
+            "creator-priya"
+          ]
+        },
+        "content": {
+          "prompt": "Invite adults with high blood pressure to learn about our research study.",
+          "caption": "This is a research study. Taking part is voluntary. Learn about a study near you.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "facebook",
+          "post_format": "feed_image",
+          "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "5f8a2c4e-6b1d-4e93-a7c0-9d2e4f6a8b35",
+          "checksum_sha256": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+          "s3_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY",
+          "mime_type": "image/png",
+          "size_bytes": 1482113,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "1a3c5e7f-2b4d-4f68-9a0c-6e8f0a2c4e46",
+            "outcome": "PASS",
+            "input_hash": "0f6f084dd0936c24ce776cee8c16078c1d4955cfc51a077729e042eba59476ff",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "text",
+            "validation_run_id": "2b4d6f8a-3c5e-4a79-8b1d-7f9a1b3d5f57",
+            "outcome": "PASS",
+            "input_hash": "540d7c3014d8e68555e73433abebb36386c92018ec16f5f63fc801e8d7205655",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "image",
+            "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+            "outcome": "NEEDS_REVIEW",
+            "input_hash": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+            "policy_bundle_version": 1
+          }
+        ],
+        "media_authorizations": []
+      },
+      "manifest_sha256": "acc3420af1dd8ef9fa8a64380088c723dbd82c3e32d25b052c2393e9fde89ac0",
+      "approvable": true,
+      "blockers": [],
+      "adjudications_required": [
+        {
+          "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+          "input_kind": "image",
+          "rule_id": "REC-06",
+          "rule_version": 1,
+          "mandatory": false,
+          "result": "FAIL"
+        }
+      ],
+      "latest_sequence": 0
+    }
+  },
+  "manifest_blocked": {
+    "request": "GET /v1/marketing/creatives/4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02/approval-manifest?channel_account_id=6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7 (image generated, not validated yet)",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+      "creative_version": 1,
+      "manifest": {
+        "manifest_schema": "approval-manifest-v1",
+        "creative": {
+          "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+          "version": 1,
+          "authors": [
+            "creator-priya"
+          ]
+        },
+        "content": {
+          "prompt": "Invite adults with high blood pressure to learn about our research study.",
+          "caption": "This is a research study. Taking part is voluntary. Learn about a study near you.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "facebook",
+          "post_format": "feed_image",
+          "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "5f8a2c4e-6b1d-4e93-a7c0-9d2e4f6a8b35",
+          "checksum_sha256": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+          "s3_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY",
+          "mime_type": "image/png",
+          "size_bytes": 1482113,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "1a3c5e7f-2b4d-4f68-9a0c-6e8f0a2c4e46",
+            "outcome": "PASS",
+            "input_hash": "0f6f084dd0936c24ce776cee8c16078c1d4955cfc51a077729e042eba59476ff",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "text",
+            "validation_run_id": "2b4d6f8a-3c5e-4a79-8b1d-7f9a1b3d5f57",
+            "outcome": "PASS",
+            "input_hash": "540d7c3014d8e68555e73433abebb36386c92018ec16f5f63fc801e8d7205655",
+            "policy_bundle_version": 1
+          }
+        ],
+        "media_authorizations": []
+      },
+      "manifest_sha256": "42245d28f5937c2b64db4673c55f062ae4c5a61d81695b0d9ca90bd1c82fbc33",
+      "approvable": false,
+      "blockers": [
+        {
+          "code": "IMAGE_NOT_VALIDATED",
+          "message": "This image has no stored validation under the active policy.",
+          "input_kind": "image",
+          "validation_run_id": null,
+          "rule_id": null
+        }
+      ],
+      "adjudications_required": [],
+      "latest_sequence": 0
+    }
+  },
+  "approved": {
+    "request": "POST /v1/marketing/approvals {creative_id, creative_version: 1, channel_account_id, manifest_sha256, decision: APPROVE, reason, adjudications: [{validation_run_id, rule_id: REC-06, reason, evidence}], expected_sequence: 0}",
+    "status": 201,
+    "schema": "ApprovalRead",
+    "body": {
+      "approval_id": "6e9b3d5f-7a2c-4f04-b8d1-0e3f5a7c9e79",
+      "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+      "creative_version": 1,
+      "sequence": 1,
+      "decision": "APPROVE",
+      "manifest_sha256": "acc3420af1dd8ef9fa8a64380088c723dbd82c3e32d25b052c2393e9fde89ac0",
+      "manifest": {
+        "manifest_schema": "approval-manifest-v1",
+        "creative": {
+          "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+          "version": 1,
+          "authors": [
+            "creator-priya"
+          ]
+        },
+        "content": {
+          "prompt": "Invite adults with high blood pressure to learn about our research study.",
+          "caption": "This is a research study. Taking part is voluntary. Learn about a study near you.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "facebook",
+          "post_format": "feed_image",
+          "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "5f8a2c4e-6b1d-4e93-a7c0-9d2e4f6a8b35",
+          "checksum_sha256": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+          "s3_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY",
+          "mime_type": "image/png",
+          "size_bytes": 1482113,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "1a3c5e7f-2b4d-4f68-9a0c-6e8f0a2c4e46",
+            "outcome": "PASS",
+            "input_hash": "0f6f084dd0936c24ce776cee8c16078c1d4955cfc51a077729e042eba59476ff",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "text",
+            "validation_run_id": "2b4d6f8a-3c5e-4a79-8b1d-7f9a1b3d5f57",
+            "outcome": "PASS",
+            "input_hash": "540d7c3014d8e68555e73433abebb36386c92018ec16f5f63fc801e8d7205655",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "image",
+            "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+            "outcome": "NEEDS_REVIEW",
+            "input_hash": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+            "policy_bundle_version": 1
+          }
+        ],
+        "media_authorizations": []
+      },
+      "approver_sub": "reviewer-anand",
+      "approver_name": "Anand Rao",
+      "approver_roles": [
+        "reviewer"
+      ],
+      "reason": "Matches the approved study materials.",
+      "adjudications": [
+        {
+          "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+          "input_kind": "image",
+          "rule_id": "REC-06",
+          "rule_version": 1,
+          "result": "FAIL",
+          "reason": "The stipend is in small type in the footer, not the headline, so payment is not emphasised.",
+          "evidence": "IRB-approved ad copy, section 4"
+        }
+      ],
+      "permission_policy": {
+        "policy": "approval-permissions-v1",
+        "capability": "approval:decide",
+        "approver_roles": [
+          "reviewer"
+        ],
+        "separation_required": true,
+        "validity_days": 30
+      },
+      "expires_at": "2026-12-31T09:30:00Z",
+      "created_at": "2026-12-01T09:30:00Z",
+      "fresh": true,
+      "stale_reasons": [],
+      "invalidations": []
+    }
+  },
+  "history_after_edit": {
+    "request": "GET /v1/marketing/creatives/4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02/approvals after the creator saved version 2",
+    "status": 200,
+    "schema": "ApprovalHistory",
+    "body": {
+      "items": [
+        {
+          "approval_id": "6e9b3d5f-7a2c-4f04-b8d1-0e3f5a7c9e79",
+          "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+          "creative_version": 1,
+          "sequence": 1,
+          "decision": "APPROVE",
+          "manifest_sha256": "acc3420af1dd8ef9fa8a64380088c723dbd82c3e32d25b052c2393e9fde89ac0",
+          "manifest": {
+            "manifest_schema": "approval-manifest-v1",
+            "creative": {
+              "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+              "version": 1,
+              "authors": [
+                "creator-priya"
+              ]
+            },
+            "content": {
+              "prompt": "Invite adults with high blood pressure to learn about our research study.",
+              "caption": "This is a research study. Taking part is voluntary. Learn about a study near you.",
+              "language": "en",
+              "script": null
+            },
+            "placement": {
+              "channel": "facebook",
+              "post_format": "feed_image",
+              "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+              "audience": null,
+              "site": null,
+              "destination_url": null
+            },
+            "asset": {
+              "asset_id": "5f8a2c4e-6b1d-4e93-a7c0-9d2e4f6a8b35",
+              "checksum_sha256": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+              "s3_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY",
+              "mime_type": "image/png",
+              "size_bytes": 1482113,
+              "width_px": 1080,
+              "height_px": 1080
+            },
+            "study": {
+              "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+              "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+              "snapshot_version": 1
+            },
+            "policy": {
+              "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+              "version": 1
+            },
+            "validation_runs": [
+              {
+                "input_kind": "brief",
+                "validation_run_id": "1a3c5e7f-2b4d-4f68-9a0c-6e8f0a2c4e46",
+                "outcome": "PASS",
+                "input_hash": "0f6f084dd0936c24ce776cee8c16078c1d4955cfc51a077729e042eba59476ff",
+                "policy_bundle_version": 1
+              },
+              {
+                "input_kind": "text",
+                "validation_run_id": "2b4d6f8a-3c5e-4a79-8b1d-7f9a1b3d5f57",
+                "outcome": "PASS",
+                "input_hash": "540d7c3014d8e68555e73433abebb36386c92018ec16f5f63fc801e8d7205655",
+                "policy_bundle_version": 1
+              },
+              {
+                "input_kind": "image",
+                "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+                "outcome": "NEEDS_REVIEW",
+                "input_hash": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+                "policy_bundle_version": 1
+              }
+            ],
+            "media_authorizations": []
+          },
+          "approver_sub": "reviewer-anand",
+          "approver_name": "Anand Rao",
+          "approver_roles": [
+            "reviewer"
+          ],
+          "reason": "Matches the approved study materials.",
+          "adjudications": [
+            {
+              "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+              "input_kind": "image",
+              "rule_id": "REC-06",
+              "rule_version": 1,
+              "result": "FAIL",
+              "reason": "The stipend is in small type in the footer, not the headline, so payment is not emphasised.",
+              "evidence": "IRB-approved ad copy, section 4"
+            }
+          ],
+          "permission_policy": {
+            "policy": "approval-permissions-v1",
+            "capability": "approval:decide",
+            "approver_roles": [
+              "reviewer"
+            ],
+            "separation_required": true,
+            "validity_days": 30
+          },
+          "expires_at": "2026-12-31T09:30:00Z",
+          "created_at": "2026-12-01T09:30:00Z",
+          "fresh": false,
+          "stale_reasons": [
+            "CONTENT_CHANGED"
+          ],
+          "invalidations": [
+            {
+              "reason": "CONTENT_CHANGED",
+              "source": "edit",
+              "details": {
+                "approved_version": 1,
+                "current_version": 2
+              },
+              "detected_at": "2026-12-01T11:30:00Z"
+            }
+          ]
+        }
+      ],
+      "next_cursor": null,
+      "effective": {
+        "state": "STALE",
+        "approval_id": "6e9b3d5f-7a2c-4f04-b8d1-0e3f5a7c9e79",
+        "decision_version": 1,
+        "current_version": 2,
+        "fresh": false,
+        "stale_reasons": [
+          "CONTENT_CHANGED"
+        ],
+        "next_action": "RESOLVE_BLOCKERS",
+        "blockers": [
+          {
+            "code": "VALIDATION_MISSING",
+            "message": "Validate this input for this version.",
+            "input_kind": "brief",
+            "validation_run_id": null,
+            "rule_id": null
+          },
+          {
+            "code": "VALIDATION_MISSING",
+            "message": "Validate this input for this version.",
+            "input_kind": "text",
+            "validation_run_id": null,
+            "rule_id": null
+          },
+          {
+            "code": "IMAGE_MISSING",
+            "message": "Generate an image for this version.",
+            "input_kind": null,
+            "validation_run_id": null,
+            "rule_id": null
+          }
+        ]
+      }
+    }
+  },
+  "not_allowed": {
+    "request": "POST /v1/marketing/approvals (APPROVE without the required adjudication)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "APPROVAL_NOT_ALLOWED",
+      "message": "This creative version cannot be approved yet.",
+      "request_id": "0f3a5c7e-9b1d-4f6a-8c2e-4a6c8e0a2c91",
+      "details": {
+        "blockers": [],
+        "missing_adjudications": [
+          {
+            "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+            "input_kind": "image",
+            "rule_id": "REC-06",
+            "rule_version": 1,
+            "mandatory": false,
+            "result": "FAIL"
+          }
+        ],
+        "invalid_adjudications": []
+      },
+      "retryable": false
+    }
+  },
+  "manifest_mismatch": {
+    "request": "POST /v1/marketing/approvals (the caption was edited after the reviewer loaded the manifest)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "APPROVAL_MANIFEST_MISMATCH",
+      "message": "The creative changed since you loaded it. Reload and review it again.",
+      "request_id": "0f3a5c7e-9b1d-4f6a-8c2e-4a6c8e0a2c91",
+      "details": {
+        "manifest_sha256": "0c0d293e7112a878c8fb2d236d857e462ef0f2a558b1ca2ba5b8f42d9c6d710b",
+        "current_version": 2
+      },
+      "retryable": false
+    }
+  },
+  "decision_conflict": {
+    "request": "POST /v1/marketing/approvals (another reviewer decided first)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "DECISION_CONFLICT",
+      "message": "Someone else decided on this creative first. Reload the history.",
+      "request_id": "0f3a5c7e-9b1d-4f6a-8c2e-4a6c8e0a2c91",
+      "details": {
+        "current_sequence": 1
+      },
+      "retryable": false
+    }
+  },
+  "self_approval": {
+    "request": "POST /v1/marketing/approvals (the reviewer also wrote a version)",
+    "status": 403,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "SELF_APPROVAL_NOT_ALLOWED",
+      "message": "You wrote or generated part of this content, so you cannot approve it.",
+      "request_id": "0f3a5c7e-9b1d-4f6a-8c2e-4a6c8e0a2c91",
+      "details": null,
+      "retryable": false
+    }
+  }
+}

@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -15,6 +16,8 @@ from sqlalchemy.pool import NullPool
 from tests.conftest import ROOT, IntegrationEnv
 
 WORKER_ROLE = "marketing_worker"
+# The revision before the approvals migration (20261201_e3b9c41d7a52).
+APPROVALS_DOWN_REVISION = "9b3e5d71c2a4"
 # NRC-7's revisions, newest first, and the revision under the oldest of them (policy ingestion's
 # last one). Each downgrade of one step must land on the next entry.
 NRC_7_CHAIN = ("9b2e6d4f1a57", "7d3f1b9c2e40", "c4e81d27a9b3", "c4e7a2b9d150")
@@ -158,12 +161,20 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
     worker_url = test_env.test_worker_database_url.get_secret_value()
     monkeypatch.setenv("MIGRATION_DATABASE_URL", owner_url)
     config = Config(str(ROOT / "alembic.ini"))
+    head = ScriptDirectory.from_config(config).get_current_head()
+    assert head is not None
+    assert await _version(owner_url) == head
     at_head = await _worker_grants(owner_url)
     policy_columns = await _policy_column_grants(owner_url)
     assert policy_columns
-    assert await _version(owner_url) == NRC_7_CHAIN[0]
     removed: set[tuple[str, str]] = set()
     try:
+        # Later revisions (other tickets', and main's media archive and cleanup) sit on NRC-7's
+        # newest one: step down to it first, and count NRC-7's grants from there.
+        await asyncio.to_thread(command.downgrade, config, NRC_7_CHAIN[0])
+        assert await _version(owner_url) == NRC_7_CHAIN[0]
+        at_nrc_7 = await _worker_grants(owner_url)
+        assert await _policy_column_grants(owner_url) == policy_columns
         for step, revision in enumerate(NRC_7_CHAIN[:-1]):
             # Alembic's env runs its own event loop, so it goes to a thread.
             await asyncio.to_thread(command.downgrade, config, "-1")
@@ -172,18 +183,24 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
             # Exactly this revision's own grants are gone: revoking too much loses a policy
             # grant, too little leaves one of NRC-7's behind.
             removed |= NRC_7_GRANTS[revision]
-            assert await _worker_grants(owner_url) == at_head - removed, revision
+            assert await _worker_grants(owner_url) == at_nrc_7 - removed, revision
             assert await _policy_column_grants(owner_url) == policy_columns, revision
             await _assert_policy_grants_held(worker_url)
             await _assert_forced_row_level_security(owner_url, NOT_OWNED_TABLES)
             await _assert_forced_row_level_security(owner_url, KEPT_NRC_5_TABLES)
+
+        # Rolling forward again restores the same grants: the round trip is idempotent.
+        await asyncio.to_thread(command.upgrade, config, NRC_7_CHAIN[0])
+        assert await _version(owner_url) == NRC_7_CHAIN[0]
+        assert await _worker_grants(owner_url) == at_nrc_7
+        await _assert_policy_grants_held(worker_url)
     finally:
         # Always back to head: the rest of the suite needs the full schema. A killed run is
         # repaired by the next session's fixture, which migrates from base again.
         await asyncio.to_thread(command.upgrade, config, "head")
 
-    # Rolling forward again restores the same grants: the round trip is idempotent.
-    assert await _version(owner_url) == NRC_7_CHAIN[0]
+    # Back at the real head, every grant is as it was before the test.
+    assert await _version(owner_url) == head
     assert await _worker_grants(owner_url) == at_head
     await _assert_policy_grants_held(worker_url)
 
@@ -216,3 +233,37 @@ async def test_due_index_leads_with_the_event_type(connection: AsyncConnection) 
 
     assert "(event_type, available_at)" in str(definition)
     assert "WHERE (processed_at IS NULL)" in str(definition)
+
+
+async def test_approval_tables_downgrade_and_upgrade_cleanly(test_env: IntegrationEnv) -> None:
+    # Runs on its own connections (no shared test transaction holds these tables).
+    config = Config(str(ROOT / "alembic.ini"))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(
+            "MIGRATION_DATABASE_URL", test_env.test_migration_database_url.get_secret_value()
+        )
+        # Alembic's env.py starts its own event loop, so it runs in a worker thread.
+        await asyncio.to_thread(command.downgrade, config, APPROVALS_DOWN_REVISION)
+        after_downgrade = await _approval_tables(test_env)
+        await asyncio.to_thread(command.upgrade, config, "head")
+    after_upgrade = await _approval_tables(test_env)
+
+    assert after_downgrade == set()
+    assert after_upgrade == {"approvals", "approval_invalidations"}
+
+
+async def _approval_tables(test_env: IntegrationEnv) -> set[str]:
+    engine = create_async_engine(
+        test_env.test_migration_database_url.get_secret_value(), poolclass=NullPool
+    )
+    try:
+        async with engine.connect() as conn:
+            rows = await conn.execute(
+                text(
+                    "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
+                    " AND tablename IN ('approvals', 'approval_invalidations')"
+                )
+            )
+            return {row.tablename for row in rows}
+    finally:
+        await engine.dispose()

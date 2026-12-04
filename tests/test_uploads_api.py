@@ -189,7 +189,7 @@ async def _upload_row(connection: AsyncConnection, world: World, asset_id: str) 
         connection,
         world.a.tenant_id,
         "SELECT state, bucket, s3_key, s3_version_id, available_at, completed_at, completed_by,"
-        " upload_url_expires_at, reason_code FROM media_uploads WHERE id = :id",
+        " upload_url_expires_at, reason_code, rejected_at FROM media_uploads WHERE id = :id",
         {"id": UUID(asset_id)},
     )
     assert len(rows) == 1
@@ -230,6 +230,8 @@ def custom_limits(app_overrides: dict[Callable[..., object], Callable[..., objec
         update={
             "upload_image_types": ("image/png",),
             "upload_image_max_bytes": 2048,
+            "upload_video_max_bytes": 4096,
+            "upload_video_max_seconds": 30,
             "upload_url_ttl_seconds": 120,
         }
     )
@@ -246,6 +248,12 @@ async def test_limits_come_from_settings(
     assert response.json() == {
         "image_types": ["image/png"],
         "image_max_bytes": 2048,
+        "video_types": ["video/mp4"],
+        "video_max_bytes": 4096,
+        "video_max_seconds": 30,
+        "video_max_long_edge_px": 1920,
+        "video_max_short_edge_px": 1080,
+        "video_max_fps": 60,
         "upload_url_ttl_seconds": 120,
     }
 
@@ -261,6 +269,12 @@ async def test_limits_default_values_and_reviewers_can_read(
     assert response.json() == {
         "image_types": list(configured.upload_image_types),
         "image_max_bytes": configured.upload_image_max_bytes,
+        "video_types": list(configured.upload_video_types),
+        "video_max_bytes": configured.upload_video_max_bytes,
+        "video_max_seconds": configured.upload_video_max_seconds,
+        "video_max_long_edge_px": configured.upload_video_max_long_edge,
+        "video_max_short_edge_px": configured.upload_video_max_short_edge,
+        "video_max_fps": configured.upload_video_max_fps,
         "upload_url_ttl_seconds": configured.upload_url_ttl_seconds,
     }
 
@@ -277,7 +291,7 @@ async def test_limits_apply_to_new_uploads(
     jpeg = await _create(client, auth, world, mime_type="image/jpeg")
     assert jpeg.status_code == 422
     assert jpeg.json()["details"]["field"] == "mime_type"
-    assert jpeg.json()["details"]["accepted"] == ["image/png"]
+    assert jpeg.json()["details"]["accepted"] == ["image/png", "video/mp4"]
 
     assert (await _create(client, auth, world, size_bytes=2048)).status_code == 201
 
@@ -431,6 +445,8 @@ async def test_complete_rejects_a_stored_file_that_differs_from_the_declaration(
     row = await _upload_row(connection, world, upload["asset_id"])
     assert row.state == "REJECTED"
     assert row.available_at is None
+    # The cleanup job counts the rejected-file retention from here.
+    assert row.rejected_at is not None
 
 
 async def test_complete_on_an_unversioned_bucket_warns(

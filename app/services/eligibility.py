@@ -12,6 +12,7 @@ version no longer counts, so a new policy makes every brief validate again.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Final
 from uuid import UUID
@@ -22,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.access import TenantContext
 from app.core.errors import NotFoundError, ValidationNotPassedError
 from app.models import Creative, StudySnapshot
-from app.models.enums import RecruitmentStatus
+from app.models.studies import RECRUITMENT_OVER
 from app.schemas.policies import EligibilityReason, GenerationEligibility
 from app.schemas.validations import Outcome
 from app.services import policies, validations
@@ -127,13 +128,14 @@ async def _blocking_reason(
 ) -> EligibilityReason | None:
     if version != current_version:
         return EligibilityReason.STALE_VERSION
-    status = await db.scalar(
-        select(StudySnapshot.recruitment_status)
+    latest = await db.scalar(
+        select(StudySnapshot)
         .where(StudySnapshot.tenant_id == ctx.tenant_id, StudySnapshot.study_id == study_id)
         .order_by(StudySnapshot.version.desc())
         .limit(1)
     )
-    if status is not RecruitmentStatus.RECRUITING:
+    # Closed explicitly, or the approved end date has passed.
+    if latest is None or latest.recruitment_phase(datetime.now(UTC)) in RECRUITMENT_OVER:
         return EligibilityReason.STUDY_CLOSED
     return None
 

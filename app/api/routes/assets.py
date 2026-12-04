@@ -13,16 +13,17 @@ from app.api.deps import (
     DbSession,
     DemoStubsDep,
     IdempotencyKey,
+    MediaArchiver,
     OptionalStorageDep,
     SettingsDep,
     StorageDep,
     require_storage,
 )
-from app.models.enums import UploadState
-from app.schemas.assets import AssetRead, MediaPage
+from app.models.enums import MediaKind, UploadState
+from app.schemas.assets import ArchiveRequest, ArchiveState, AssetRead, MediaPage
 from app.schemas.common import ErrorBody
 from app.schemas.uploads import UploadCreate, UploadLimits, UploadPage, UploadRead
-from app.services import assets, uploads
+from app.services import archive, assets, uploads
 
 router = APIRouter(tags=["assets"])
 
@@ -169,6 +170,44 @@ async def complete_upload(
     return await uploads.complete_upload(db, ctx, asset_id, storage, settings)
 
 
+_ARCHIVE_NOT_FOUND = {"model": ErrorBody, "description": "Asset not found or not permitted."}
+_ARCHIVE_FORBIDDEN = {
+    "model": ErrorBody,
+    "description": "Role without media:archive, or a creator acting on someone else's file.",
+}
+
+
+@router.post(
+    "/assets/{asset_id}/archive",
+    summary="Remove a file from the media library (soft delete)",
+    description="Hides the file from GET /media; image validation and attachments will refuse "
+    "it (409 ASSET_ARCHIVED) once they use library files. Nothing is deleted: records that "
+    "point at it keep working, and "
+    "POST /assets/{asset_id}/restore brings it back. Safe to repeat. Creators may remove files "
+    "they added; admins any file in the studies they can access. 409 ASSET_IN_USE "
+    "(details.creatives) while a draft shows it as its current image.",
+    responses={
+        403: _ARCHIVE_FORBIDDEN,
+        404: _ARCHIVE_NOT_FOUND,
+        409: {"model": ErrorBody, "description": "ASSET_IN_USE: a draft still uses this file."},
+    },
+)
+async def archive_asset(
+    asset_id: UUID, ctx: MediaArchiver, db: DbSession, body: ArchiveRequest | None = None
+) -> ArchiveState:
+    return await archive.archive_asset(db, ctx, asset_id, body.reason if body else None)
+
+
+@router.post(
+    "/assets/{asset_id}/restore",
+    summary="Put a removed file back in the media library",
+    description="Safe to repeat; restoring a file that is in the library changes nothing.",
+    responses={403: _ARCHIVE_FORBIDDEN, 404: _ARCHIVE_NOT_FOUND},
+)
+async def restore_asset(asset_id: UUID, ctx: MediaArchiver, db: DbSession) -> ArchiveState:
+    return await archive.restore_asset(db, ctx, asset_id)
+
+
 @router.get(
     "/assets/{asset_id}",
     summary="Asset metadata and a short-lived download URL (D3)",
@@ -198,10 +237,12 @@ async def get_asset(
     "/media",
     summary="Generated images and checked uploads in this tenant, newest first (read-only)",
     description="Only finished images and READY uploads from studies the caller can use; "
-    "uploads still in progress are in GET /assets/uploads. download_url is short-lived: list "
-    "again, or GET /assets/{asset_id}, for a fresh one. A page includes all images tied at its "
-    "last timestamp, so it may exceed limit.",
+    "uploads still in progress are in GET /assets/uploads. Files removed from the library are "
+    "left out unless include_archived=true (needs media:archive). download_url is "
+    "short-lived: list again, or GET /assets/{asset_id}, for a fresh one. A page includes all "
+    "images tied at its last timestamp, so it may exceed limit.",
     responses={
+        403: {"model": ErrorBody, "description": "include_archived without media:archive."},
         503: {
             "model": ErrorBody,
             "description": "Object storage is not configured or temporarily unavailable.",
@@ -218,9 +259,28 @@ async def list_media(
         AwareDatetime | None, Query(description="next_cursor from the last page.")
     ] = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
+    include_archived: Annotated[
+        bool, Query(description="Also list files removed from the library (needs media:archive).")
+    ] = False,
+    kind: Annotated[
+        MediaKind,
+        Query(description="image (default) or video. Videos are listed only when asked for."),
+    ] = MediaKind.IMAGE,
 ) -> MediaPage:
+    # Checked before the demo stubs too, so the permission is the same in every mode.
+    assets.check_include_archived(ctx, include_archived)
     if stubs is not None:
+        if kind is MediaKind.VIDEO:
+            # The demo stubs have no videos.
+            return MediaPage(items=[], next_cursor=None)
         return await stubs.list_media(db, ctx, before=cursor, limit=limit)
     return await assets.list_media(
-        db, ctx, require_storage(storage), settings, before=cursor, limit=limit
+        db,
+        ctx,
+        require_storage(storage),
+        settings,
+        before=cursor,
+        limit=limit,
+        include_archived=include_archived,
+        kind=kind,
     )

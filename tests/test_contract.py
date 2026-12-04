@@ -7,7 +7,15 @@ import pytest
 from pydantic import BaseModel
 
 from app.models.enums import JobStage
-from app.schemas.assets import AssetRead, MediaPage
+from app.schemas.approvals import ApprovalHistory, ApprovalManifestRead, ApprovalRead
+from app.schemas.assets import ArchiveState, AssetRead, MediaPage
+from app.schemas.channel_accounts import (
+    ChannelAccountList,
+    ChannelAccountPage,
+    ChannelAccountRead,
+    MetaConnectionRead,
+    MetaConnectStarted,
+)
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import CreativeRead, CreativeVersionPage
 from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
@@ -21,6 +29,13 @@ from app.schemas.policy_admin import (
     PolicySourceRead,
 )
 from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
+from app.schemas.studies import (
+    PlatformCapabilities,
+    StudyAvailability,
+    StudyPage,
+    StudyRead,
+    StudySnapshotPage,
+)
 from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
 from app.schemas.validations import (
@@ -37,7 +52,14 @@ EXAMPLE_FILES = sorted(
 SCHEMAS: dict[str, type[BaseModel]] = {
     model.__name__: model
     for model in (
+        ApprovalHistory,
+        ApprovalManifestRead,
+        ApprovalRead,
+        ArchiveState,
         AssetRead,
+        ChannelAccountList,
+        ChannelAccountPage,
+        ChannelAccountRead,
         ContextRead,
         CreativeRead,
         CreativeVersionPage,
@@ -48,6 +70,9 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         JobRead,
         MediaPage,
         MeRead,
+        MetaConnectStarted,
+        MetaConnectionRead,
+        PlatformCapabilities,
         PolicyAuditPage,
         PolicyBundleChecks,
         PolicyBundleDetail,
@@ -57,6 +82,9 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PolicyRuleList,
         PolicySourceRead,
         PolicyUploadRead,
+        StudyPage,
+        StudyRead,
+        StudySnapshotPage,
         TextSetAccepted,
         TextSetRead,
         UploadLimits,
@@ -92,6 +120,30 @@ def test_job_stage_is_a_published_enum() -> None:
         "output_ready",
         "fetching_output",
         "stored",
+    ]
+
+
+def test_study_snapshots_publish_their_approved_title_and_recruitment_dates() -> None:
+    # The effective-date decision is part of the contract: per-snapshot title, nullable source
+    # dates (null = unknown, never filled in) and the availability values the UI switches on.
+    schemas = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))["components"]["schemas"]
+    snapshot = schemas["StudySnapshotRead"]
+
+    for name in ("recruitment_starts_at", "recruitment_ends_at"):
+        assert name in snapshot["required"]
+        assert snapshot["properties"][name]["anyOf"] == [
+            {"type": "string", "format": "date-time"},
+            {"type": "null"},
+        ]
+        assert "Null when the source gave" in snapshot["properties"][name]["description"]
+    assert "later rename does not change it" in snapshot["properties"]["study_title"]["description"]
+    assert schemas["StudyAvailability"]["enum"] == [value.value for value in StudyAvailability]
+    assert [value.value for value in StudyAvailability] == [
+        "recruiting",
+        "not_yet_recruiting",
+        "recruitment_ended",
+        "closed",
+        "no_approved_snapshot",
     ]
 
 

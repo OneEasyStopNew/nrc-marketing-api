@@ -5,10 +5,14 @@ import base64
 import binascii
 import hashlib
 import logging
-from collections.abc import Mapping
+import threading
+import time
+from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final
 from uuid import uuid4
 
 import boto3
@@ -37,6 +41,13 @@ UPLOAD_DOC_TYPE = "upload"
 UPLOAD_RETENTION = "operational"
 # HEAD responses have no body, so botocore reports the HTTP status as the error code.
 _MISSING_OBJECT_CODES = frozenset({"404", "NoSuchKey", "NoSuchVersion", "NotFound"})
+# The only folders the upload cleanup job (app.workers.cleanup) may list or delete in. Anything
+# else in the bucket (policy sources, evidence) is never touched.
+CLEANUP_PREFIXES: Final = (f"{UPLOAD_FOLDER}/", f"{GENERATED_IMAGE_FOLDER}/")
+# S3 DeleteObjects takes at most this many keys per call.
+DELETE_BATCH_MAX: Final = 1000
+# download_to reads and writes in chunks of this size.
+DOWNLOAD_CHUNK_BYTES: Final = 1_048_576
 
 
 class StorageNotConfiguredError(RuntimeError):
@@ -47,6 +58,33 @@ class StorageError(RuntimeError):
     # Fixed message on purpose: boto3 errors can carry the bucket, key or a URL.
     def __init__(self) -> None:
         super().__init__("Object storage request failed")
+
+
+class StorageTimeoutError(StorageError):
+    # download_to ran past its deadline; transient like any other storage failure.
+    pass
+
+
+def _interrupt(body: Any) -> None:
+    # Called by the download's watchdog thread: shut the socket under a blocked read. The raw
+    # stream is urllib3's response (botocore's StreamingBody keeps it as _raw_stream); the socket
+    # may already be closed when the download finished a moment earlier.
+    raw = getattr(body, "_raw_stream", None)
+    shutdown = getattr(raw, "shutdown", None)
+    if callable(shutdown):
+        with suppress(OSError):
+            shutdown()
+
+
+class ObjectTooLargeError(Exception):
+    # download_to stopped at its byte cap; the object is not read further.
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class DownloadedObject:
+    size_bytes: int
+    sha256_hex: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +114,37 @@ class ObjectHead:
     # Lower-case hex, or None when the store reports no checksum.
     checksum_sha256: str | None
     content_type: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectVersion:
+    # One version of an object, or a delete marker (which has no bytes).
+    key: str
+    version_id: str
+    is_delete_marker: bool
+    last_modified: datetime
+    size_bytes: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class VersionPage:
+    versions: tuple[ObjectVersion, ...]
+    # Both None on the last page; pass both back for the next one.
+    next_key_marker: str | None
+    next_version_marker: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class DeletedVersions:
+    deleted: tuple[ObjectVersion, ...]
+    failed: tuple[ObjectVersion, ...]
+
+
+def _check_cleanup_scope(key_or_prefix: str) -> None:
+    # A guard against a programming error, not a runtime condition: callers only pass keys and
+    # prefixes they took from these folders.
+    if not key_or_prefix.startswith(CLEANUP_PREFIXES):
+        raise ValueError("Key or prefix is outside the cleanup folders")
 
 
 def _full_object_sha256(checksum: str | None) -> str | None:
@@ -205,6 +274,74 @@ class ObjectStorage:
         except BotoCoreError, ClientError:
             raise StorageError from None
 
+    async def download_to(
+        self,
+        path: Path,
+        key: str,
+        *,
+        version_id: str | None,
+        max_bytes: int,
+        timeout_seconds: float,
+    ) -> DownloadedObject:
+        """Stream one object version into path, never holding it in memory.
+
+        The size is checked from the response header and again while streaming, so an object
+        larger than max_bytes (or one that grew) stops at the cap and leaves a partial file for
+        the caller to remove. The deadline is enforced inside the thread (a thread cannot be
+        cancelled): a watchdog timer shuts the socket when it passes, which ends even a read
+        that is blocked on a trickling connection.
+
+        Raises:
+            ObjectTooLargeError: the object is larger than max_bytes.
+            StorageTimeoutError: the download took longer than timeout_seconds.
+            StorageError: storage could not be reached or the object is gone.
+        """
+        deadline = time.monotonic() + timeout_seconds
+        return await asyncio.to_thread(
+            self._download_to, path, key, version_id, max_bytes, deadline
+        )
+
+    def _download_to(
+        self, path: Path, key: str, version_id: str | None, max_bytes: int, deadline: float
+    ) -> DownloadedObject:
+        params: dict[str, Any] = {"Bucket": self._bucket, "Key": key}
+        if version_id:
+            params["VersionId"] = version_id
+        try:
+            response = self._client.get_object(**params)
+            body = response["Body"]
+            # A read of one chunk blocks until the chunk is full, and each socket read has its own
+            # timeout, so a connection that trickles bytes would never reach a check between
+            # chunks. This timer shuts the socket at the deadline instead; the blocked read then
+            # fails and the deadline check below names it.
+            watchdog = threading.Timer(
+                max(0.0, deadline - time.monotonic()), _interrupt, args=(body,)
+            )
+            watchdog.start()
+            try:
+                if response["ContentLength"] > max_bytes:
+                    raise ObjectTooLargeError
+                digest = hashlib.sha256()
+                size = 0
+                with path.open("wb") as out:
+                    for chunk in body.iter_chunks(DOWNLOAD_CHUNK_BYTES):
+                        size += len(chunk)
+                        if size > max_bytes:
+                            raise ObjectTooLargeError
+                        digest.update(chunk)
+                        out.write(chunk)
+                if size != response["ContentLength"]:
+                    # The read was cut short without an error (the socket was shut at the deadline).
+                    raise StorageTimeoutError if time.monotonic() >= deadline else StorageError
+            finally:
+                watchdog.cancel()
+                body.close()
+        except BotoCoreError, ClientError:
+            if time.monotonic() >= deadline:
+                raise StorageTimeoutError from None
+            raise StorageError from None
+        return DownloadedObject(size_bytes=size, sha256_hex=digest.hexdigest())
+
     async def presigned_put(
         self,
         key: str,
@@ -267,3 +404,121 @@ class ObjectStorage:
             checksum_sha256=_full_object_sha256(response.get("ChecksumSHA256")),
             content_type=response.get("ContentType"),
         )
+
+    async def versioning_enabled(self) -> bool:
+        return await asyncio.to_thread(self._versioning_enabled)
+
+    def _versioning_enabled(self) -> bool:
+        try:
+            response = self._client.get_bucket_versioning(Bucket=self._bucket)
+        except BotoCoreError, ClientError:
+            raise StorageError from None
+        return response.get("Status") == "Enabled"
+
+    async def list_versions(
+        self,
+        prefix: str,
+        *,
+        key_marker: str | None = None,
+        version_marker: str | None = None,
+        max_keys: int = DELETE_BATCH_MAX,
+    ) -> VersionPage:
+        """One page of every version and delete marker under prefix (a cleanup folder only).
+
+        Raises:
+            ValueError: prefix is outside CLEANUP_PREFIXES.
+            StorageError: storage could not be reached.
+        """
+        _check_cleanup_scope(prefix)
+        return await asyncio.to_thread(
+            self._list_versions, prefix, key_marker, version_marker, max_keys
+        )
+
+    def _list_versions(
+        self,
+        prefix: str,
+        key_marker: str | None,
+        version_marker: str | None,
+        max_keys: int,
+    ) -> VersionPage:
+        params: dict[str, Any] = {
+            "Bucket": self._bucket,
+            "Prefix": prefix,
+            "MaxKeys": max(1, min(max_keys, DELETE_BATCH_MAX)),
+        }
+        if key_marker is not None:
+            params["KeyMarker"] = key_marker
+            if version_marker is not None:
+                params["VersionIdMarker"] = version_marker
+        try:
+            response = self._client.list_object_versions(**params)
+        except BotoCoreError, ClientError:
+            raise StorageError from None
+        versions = [
+            ObjectVersion(
+                key=item["Key"],
+                version_id=item["VersionId"],
+                is_delete_marker=False,
+                last_modified=item["LastModified"],
+                size_bytes=item.get("Size"),
+            )
+            for item in response.get("Versions", [])
+        ] + [
+            ObjectVersion(
+                key=item["Key"],
+                version_id=item["VersionId"],
+                is_delete_marker=True,
+                last_modified=item["LastModified"],
+                size_bytes=None,
+            )
+            for item in response.get("DeleteMarkers", [])
+        ]
+        truncated = response.get("IsTruncated", False)
+        return VersionPage(
+            versions=tuple(versions),
+            next_key_marker=response.get("NextKeyMarker") if truncated else None,
+            next_version_marker=response.get("NextVersionIdMarker") if truncated else None,
+        )
+
+    async def delete_versions(self, versions: Sequence[ObjectVersion]) -> DeletedVersions:
+        """Permanently delete exactly these versions and delete markers, by version id.
+
+        Never a plain delete by key: on a versioned bucket that only adds a delete marker and
+        keeps the bytes. A version that is already gone counts as deleted.
+
+        Raises:
+            ValueError: more than DELETE_BATCH_MAX, or a key outside CLEANUP_PREFIXES.
+            StorageError: storage could not be reached.
+        """
+        if len(versions) > DELETE_BATCH_MAX:
+            raise ValueError(f"delete_versions takes at most {DELETE_BATCH_MAX} versions")
+        for version in versions:
+            _check_cleanup_scope(version.key)
+        if not versions:
+            return DeletedVersions(deleted=(), failed=())
+        return await asyncio.to_thread(self._delete_versions, versions)
+
+    def _delete_versions(self, versions: Sequence[ObjectVersion]) -> DeletedVersions:
+        try:
+            response = self._client.delete_objects(
+                Bucket=self._bucket,
+                Delete={
+                    "Objects": [{"Key": v.key, "VersionId": v.version_id} for v in versions],
+                    "Quiet": False,
+                },
+            )
+        except BotoCoreError, ClientError:
+            raise StorageError from None
+        # For a removed delete marker, some S3-compatible stores (SeaweedFS) report its id only
+        # as DeleteMarkerVersionId; S3 reports VersionId too.
+        done = {
+            (item.get("Key"), item.get("VersionId") or item.get("DeleteMarkerVersionId"))
+            for item in response.get("Deleted", [])
+        }
+        deleted = tuple(v for v in versions if (v.key, v.version_id) in done)
+        failed = tuple(v for v in versions if (v.key, v.version_id) not in done)
+        if failed:
+            # Codes only: S3 error messages can carry the bucket or key.
+            codes = sorted({str(item.get("Code")) for item in response.get("Errors", [])})
+            logger.warning("object versions not deleted count=%s codes=%s", len(failed), codes)
+        return DeletedVersions(deleted=deleted, failed=failed)

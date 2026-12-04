@@ -8,10 +8,31 @@ from typing import Final
 
 from sqlalchemy import Enum
 
+from app.core.media_types import VIDEO_EXTENSIONS
+
 
 class RecruitmentStatus(StrEnum):
+    # The source's explicit decision. Closed wins over any dates.
     RECRUITING = "recruiting"
     CLOSED = "closed"
+
+
+class RecruitmentPhase(StrEnum):
+    """Where recruitment stands at a moment: the snapshot's status read against its dates."""
+
+    FUTURE = "future"  # recruiting, but the approved start is still ahead
+    ACTIVE = "active"  # recruiting and inside the approved dates (an unknown bound does not limit)
+    PAST = "past"  # recruiting, but the approved end has passed
+    CLOSED = "closed"  # the source closed recruitment explicitly
+
+
+class TitleSource(StrEnum):
+    """Where a study snapshot's title comes from."""
+
+    SOURCE = "source"  # approved with the snapshot: imported from its source
+    # Filled in by migration 5711036cd794 for snapshots stored before titles were kept per
+    # snapshot: copied from the study's title at that time, not from the snapshot's source.
+    INFERRED = "inferred"
 
 
 class Language(StrEnum):
@@ -31,6 +52,26 @@ class Channel(StrEnum):
 
 class PostFormat(StrEnum):
     FEED_IMAGE = "feed_image"
+    # Drafts and generation only; publishing Stories comes with NRC-32.
+    STORY_IMAGE = "story_image"
+
+
+class CallToAction(StrEnum):
+    # The link button of a post. Fixed values, so they map straight to Meta's CTA types later.
+    LEARN_MORE = "learn_more"
+    SIGN_UP = "sign_up"
+    APPLY_NOW = "apply_now"
+    CONTACT_US = "contact_us"
+
+
+class BriefField(StrEnum):
+    # Brief fields beyond the prompt, caption and image text; named in brief_issues and formats.
+    HEADLINE = "headline"
+    CALL_TO_ACTION = "call_to_action"
+    DESTINATION_URL = "destination_url"
+    SITE = "site"
+    AUDIENCE = "audience"
+    VISUAL_INSTRUCTIONS = "visual_instructions"
 
 
 class ExecutionState(StrEnum):
@@ -361,11 +402,113 @@ class UploadPurpose(StrEnum):
     POLICY_SOURCE = "policy_source"
 
 
+class UploadReasonCode(StrEnum):
+    """Why an upload was rejected, or what it waits on. Sent to clients as reason.code."""
+
+    MEDIA_EMPTY = "MEDIA_EMPTY"
+    MEDIA_UNSUPPORTED_TYPE = "MEDIA_UNSUPPORTED_TYPE"
+    MEDIA_TOO_LARGE = "MEDIA_TOO_LARGE"
+    MEDIA_CORRUPT = "MEDIA_CORRUPT"
+    TYPE_MISMATCH = "TYPE_MISMATCH"
+    SIZE_MISMATCH = "SIZE_MISMATCH"
+    CHECKSUM_MISMATCH = "CHECKSUM_MISMATCH"
+    MALWARE_DETECTED = "MALWARE_DETECTED"
+    INSPECTION_FAILED = "INSPECTION_FAILED"
+    SCAN_UNAVAILABLE = "SCAN_UNAVAILABLE"
+    STORAGE_UNAVAILABLE = "STORAGE_UNAVAILABLE"
+    # Set by the cleanup job on an upload whose file never arrived.
+    UPLOAD_EXPIRED = "UPLOAD_EXPIRED"
+    # Video checks (app.services.video_probe).
+    VIDEO_TOO_LONG = "VIDEO_TOO_LONG"
+    VIDEO_UNSUPPORTED_CODEC = "VIDEO_UNSUPPORTED_CODEC"
+    VIDEO_UNSUPPORTED_CONTAINER = "VIDEO_UNSUPPORTED_CONTAINER"
+    VIDEO_TOO_MANY_FRAMES = "VIDEO_TOO_MANY_FRAMES"
+    VIDEO_CORRUPT = "VIDEO_CORRUPT"
+    # The probe tool failed or timed out; retried like a scanner outage.
+    VIDEO_INSPECTOR_UNAVAILABLE = "VIDEO_INSPECTOR_UNAVAILABLE"
+
+
+class MediaKind(StrEnum):
+    # What a stored file is; derived from its MIME type, never stored on its own.
+    IMAGE = "image"
+    VIDEO = "video"
+
+
+def media_kind(mime_type: str) -> MediaKind:
+    # Unknown types count as images: every stored type before video was one.
+    return MediaKind.VIDEO if mime_type in VIDEO_EXTENSIONS else MediaKind.IMAGE
+
+
+class CleanupReason(StrEnum):
+    # Why the upload cleanup job deleted an object version (storage_cleanup_audit.reason).
+    UPLOAD_EXPIRED = "UPLOAD_EXPIRED"
+    MALWARE_REJECTED = "MALWARE_REJECTED"
+    REJECTED_RETENTION = "REJECTED_RETENTION"
+    # No upload or asset uses the key.
+    STRAY_OBJECT = "STRAY_OBJECT"
+    # The key is used, but not this version (a later or earlier copy of a pinned object).
+    STRAY_VERSION = "STRAY_VERSION"
+
+
+class CleanupOutcome(StrEnum):
+    # How a deletion intent (storage_cleanup_intents) was settled; NULL while still open.
+    DELETED = "DELETED"
+    # Storage still held the version: the delete never ran or failed. A later run retries it.
+    NOT_DELETED = "NOT_DELETED"
+
+
+class ArchiveAction(StrEnum):
+    # One row of asset_archive_events. Archiving hides a file from the library and blocks new
+    # uses; it never deletes the bytes or the asset row.
+    ARCHIVED = "archived"
+    RESTORED = "restored"
+
+
 class IdentifiablePerson(StrEnum):
     # The uploader's declaration. It is not proof of consent; the authorization reference is.
     YES = "yes"
     NO = "no"
     UNKNOWN = "unknown"
+
+
+# Human approval (NRC-12): stored on approvals and approval_invalidations, shown by the API.
+
+
+class ApprovalDecision(StrEnum):
+    APPROVE = "APPROVE"
+    REJECT = "REJECT"
+    REQUEST_CHANGES = "REQUEST_CHANGES"
+
+
+class StaleReason(StrEnum):
+    """Why an approval no longer covers what would be published. Once one of these is recorded
+    for an approval, the approval stays stale."""
+
+    # A newer creative version exists (an edit of the text, channel, format or language).
+    CONTENT_CHANGED = "CONTENT_CHANGED"
+    # The version's image is a different stored object than the one approved.
+    ASSET_CHANGED = "ASSET_CHANGED"
+    # A validation run newer than the approved one exists for the version.
+    VALIDATION_CHANGED = "VALIDATION_CHANGED"
+    # Another policy version is active, or none is (activation or retraction).
+    POLICY_CHANGED = "POLICY_CHANGED"
+    # The study has a newer snapshot than the one the version was written against.
+    STUDY_CHANGED = "STUDY_CHANGED"
+    STUDY_CLOSED = "STUDY_CLOSED"
+    MEDIA_AUTHORIZATION_EXPIRED = "MEDIA_AUTHORIZATION_EXPIRED"
+    # The approval's validity period ended.
+    EXPIRED = "EXPIRED"
+    # A later decision on the creative replaced it.
+    SUPERSEDED = "SUPERSEDED"
+
+
+class InvalidationSource(StrEnum):
+    # What recorded an invalidation: the edit itself, the next decision on the creative, the
+    # periodic reconcile, or the dispatch guard.
+    EDIT = "edit"
+    DECISION = "decision"
+    RECONCILE = "reconcile"
+    DISPATCH = "dispatch"
 
 
 @dataclass(frozen=True, slots=True)
@@ -374,10 +517,30 @@ class FormatSpec:
     aspect_ratio: str
     width_px: int
     height_px: int
+    # A post with a link fills all of these, or none. Checked for readiness, never on save,
+    # because drafts autosave while the user is still filling them in.
+    link_fields: frozenset[BriefField]
 
 
 FORMAT_SPECS: Final[Mapping[PostFormat, FormatSpec]] = MappingProxyType(
-    {PostFormat.FEED_IMAGE: FormatSpec(Channel.FACEBOOK, "1:1", 1080, 1080)}
+    {
+        # The feed shows the headline as the link headline under the image.
+        PostFormat.FEED_IMAGE: FormatSpec(
+            Channel.FACEBOOK,
+            "1:1",
+            1080,
+            1080,
+            frozenset({BriefField.DESTINATION_URL, BriefField.CALL_TO_ACTION, BriefField.HEADLINE}),
+        ),
+        # A Story link has a button but no headline.
+        PostFormat.STORY_IMAGE: FormatSpec(
+            Channel.FACEBOOK,
+            "9:16",
+            1080,
+            1920,
+            frozenset({BriefField.DESTINATION_URL, BriefField.CALL_TO_ACTION}),
+        ),
+    }
 )
 
 

@@ -11,6 +11,7 @@ import io
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -31,7 +32,7 @@ from app.services.scanning import (
     ScanVerdict,
     SimulatedScanner,
 )
-from app.services.storage import ObjectStorage, StorageError
+from app.services.storage import DownloadedObject, ObjectStorage, StorageError
 from app.workers import media as media_worker
 from app.workers.common import WorkerConfigError, backoff_seconds
 from app.workers.media import build_dependencies, run_once
@@ -124,7 +125,7 @@ class FakeScanner:
         return self._inner.simulated
 
     async def scan(
-        self, content: bytes, *, bucket: str, key: str, version_id: str | None
+        self, path: Path, *, bucket: str, key: str, version_id: str | None
     ) -> ScanVerdict:
         self.calls += 1
         if self._behaviour is not None:
@@ -132,7 +133,7 @@ class FakeScanner:
             if override is not None:
                 # Deliberately not always a real ScanVerdict: the worker must not trust it.
                 return cast(ScanVerdict, override)
-        return await self._inner.scan(content, bucket=bucket, key=key, version_id=version_id)
+        return await self._inner.scan(path, bucket=bucket, key=key, version_id=version_id)
 
 
 # ---- Helpers (no test module imports another)
@@ -241,7 +242,8 @@ async def _row(connection: AsyncConnection, tenant: SeededTenant, asset_id: str)
         "SELECT state, mime_type, width_px, height_px, scan_engine, scan_simulated, scanned_at,"
         " reason_code, available_at, leased_until, lease_owner, attempts, failed_attempts,"
         " s3_version_id, completed_at, declared_size_bytes, declared_checksum_sha256, name,"
-        " study_id, created_by, coalesce(available_at > clock_timestamp(), false) AS deferred"
+        " study_id, created_by, rejected_at,"
+        " coalesce(available_at > clock_timestamp(), false) AS deferred"
         " FROM media_uploads WHERE id = :id",
         {"id": UUID(asset_id)},
     )
@@ -651,6 +653,7 @@ async def test_scanner_outage_defers_the_upload_then_rejects_it_after_the_window
 
     final = await _row(connection, world.a, asset_id)
     assert (final.state, final.reason_code) == ("REJECTED", "INSPECTION_FAILED")
+    assert final.rejected_at is not None
     assert final.available_at is None
     assert final.lease_owner is None
     body = await _status(client, auth, world.a, asset_id)
@@ -673,13 +676,21 @@ async def test_storage_read_failure_defers_the_upload_and_recovers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     scanner = FakeScanner(simulator)
-    real_read = ObjectStorage.read
+    real_download = ObjectStorage.download_to
 
-    async def unavailable(self: ObjectStorage, key: str, *, version_id: str | None = None) -> bytes:
+    async def unavailable(
+        self: ObjectStorage,
+        path: Path,
+        key: str,
+        *,
+        version_id: str | None,
+        max_bytes: int,
+        timeout_seconds: float,
+    ) -> DownloadedObject:
         raise StorageError
 
     asset_id = await _quarantined(client, auth, world.a)
-    monkeypatch.setattr(ObjectStorage, "read", unavailable)
+    monkeypatch.setattr(ObjectStorage, "download_to", unavailable)
 
     assert await _run(sessions, storage, scanner, settings) == 1
 
@@ -694,7 +705,7 @@ async def test_storage_read_failure_defers_the_upload_and_recovers(
     assert body["reason"]["retryable"] is True
 
     # Storage is back and the backoff has passed: the same upload completes normally.
-    monkeypatch.setattr(ObjectStorage, "read", real_read)
+    monkeypatch.setattr(ObjectStorage, "download_to", real_download)
     await _make_due(connection, world.a, asset_id)
     assert await _run(sessions, storage, scanner, settings) == 1
 
@@ -1017,6 +1028,8 @@ async def test_a_type_no_longer_accepted_is_rejected_at_inspection(
 
     row = await _row(connection, world.a, asset_id)
     assert (row.state, row.reason_code) == ("REJECTED", "MEDIA_UNSUPPORTED_TYPE")
+    # The cleanup job counts the rejected-file retention from here.
+    assert row.rejected_at is not None
     assert await _assets(connection, world.a) == []
 
 
@@ -1053,6 +1066,7 @@ async def test_a_cancel_while_renewal_stops_still_cancels_the_worker(
         settings=cast(Any, None),
         owner="w1",
         lease_seconds=LEASE_MIN_SECONDS,
+        inspector_version=None,
     )
 
     async def inspect() -> str:

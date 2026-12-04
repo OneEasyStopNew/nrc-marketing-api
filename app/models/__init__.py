@@ -1,6 +1,8 @@
 # Database models. Importing this package registers every table on Base.metadata.
 
-from app.models.assets import Asset
+from app.models.approvals import Approval, ApprovalInvalidation
+from app.models.assets import Asset, AssetArchiveEvent
+from app.models.channel_accounts import ChannelAccount, MetaConnectSession
 from app.models.context_manifests import ContextManifestRecord
 from app.models.creatives import Creative, CreativeVersion
 from app.models.idempotency import IdempotencyRecord
@@ -19,11 +21,20 @@ from app.models.policy_graph import (
 )
 from app.models.studies import Study, StudySnapshot
 from app.models.tenancy import Membership, MembershipStudy, Tenant
-from app.models.uploads import MediaUpload
+from app.models.uploads import (
+    MediaUpload,
+    StorageCleanupAudit,
+    StorageCleanupCursor,
+    StorageCleanupIntent,
+)
 from app.models.validations import TextSuggestion, TextValidationSet, ValidationRun
 
 __all__ = [
+    "Approval",
+    "ApprovalInvalidation",
     "Asset",
+    "AssetArchiveEvent",
+    "ChannelAccount",
     "ContextManifestRecord",
     "Creative",
     "CreativeVersion",
@@ -34,6 +45,7 @@ __all__ = [
     "MediaUpload",
     "Membership",
     "MembershipStudy",
+    "MetaConnectSession",
     "OutboxEvent",
     "PolicyAuditEvent",
     "PolicyBundle",
@@ -46,6 +58,9 @@ __all__ = [
     "PolicySource",
     "PolicySourceClause",
     "ProviderSpend",
+    "StorageCleanupAudit",
+    "StorageCleanupCursor",
+    "StorageCleanupIntent",
     "Study",
     "StudySnapshot",
     "Tenant",

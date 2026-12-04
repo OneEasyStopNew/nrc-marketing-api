@@ -1,6 +1,7 @@
 # Stored image bytes (metadata only; the bytes live in object storage).
 
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -8,13 +9,20 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKeyConstraint,
+    Index,
+    Numeric,
     String,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.models.enums import ArchiveAction, enum_column
+
+# asset_archive_events.reason column size; the request schema checks it after normalising.
+ARCHIVE_REASON_MAX_CHARS = 500
 
 
 class Asset(Base):
@@ -49,6 +57,15 @@ class Asset(Base):
             " AND job_id IS NULL)",
             name="lineage_matches_origin",
         ),
+        CheckConstraint(
+            "(mime_type LIKE 'video/%' AND duration_ms IS NOT NULL AND frame_rate IS NOT NULL"
+            " AND container IS NOT NULL AND video_codec IS NOT NULL AND has_audio IS NOT NULL"
+            " AND inspector IS NOT NULL AND inspector_version IS NOT NULL)"
+            " OR (mime_type NOT LIKE 'video/%' AND duration_ms IS NULL AND frame_rate IS NULL"
+            " AND container IS NULL AND video_codec IS NULL AND audio_codec IS NULL"
+            " AND has_audio IS NULL AND inspector IS NULL AND inspector_version IS NULL)",
+            name="video_fields_match_type",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -71,6 +88,16 @@ class Asset(Base):
     mime_type: Mapped[str] = mapped_column(String(64))
     width_px: Mapped[int]
     height_px: Mapped[int]
+    # Video only, copied from the upload when it becomes READY; all NULL for images (CHECK
+    # video_fields_match_type). No audio: has_audio false and audio_codec NULL.
+    duration_ms: Mapped[int | None]
+    frame_rate: Mapped[Decimal | None] = mapped_column(Numeric(8, 3))
+    container: Mapped[str | None] = mapped_column(String(32))
+    video_codec: Mapped[str | None] = mapped_column(String(32))
+    audio_codec: Mapped[str | None] = mapped_column(String(32))
+    has_audio: Mapped[bool | None]
+    inspector: Mapped[str | None] = mapped_column(String(32))
+    inspector_version: Mapped[str | None] = mapped_column(String(64))
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     checksum_sha256: Mapped[str] = mapped_column(String(64))
     provider: Mapped[str | None] = mapped_column(String(32))
@@ -78,3 +105,39 @@ class Asset(Base):
     provider_request_id: Mapped[str | None] = mapped_column(String(200))
     created_by: Mapped[str] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AssetArchiveEvent(Base):
+    """History of removing a file from the media library and restoring it. Insert-only.
+
+    Archiving is a soft delete: the asset row and its bytes stay, so records that point at the
+    file (validations, finished jobs, published posts) keep working. The asset's current state is
+    its latest event. Kept apart from assets, which never change.
+    """
+
+    __tablename__ = "asset_archive_events"
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "asset_id"], ["assets.tenant_id", "assets.id"]),
+        CheckConstraint("action IN ('archived', 'restored')", name="known_action"),
+        # Latest event per asset, and the library's "not archived" filter.
+        Index(
+            "ix_asset_archive_events_tenant_id_asset_id_created_at",
+            "tenant_id",
+            "asset_id",
+            text("created_at DESC"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID]
+    asset_id: Mapped[UUID]
+    action: Mapped[ArchiveAction] = mapped_column(enum_column(ArchiveAction))
+    # The token subject of who archived or restored it.
+    actor: Mapped[str] = mapped_column(String(128))
+    # Optional, typed by the user: shown with the asset to anyone who can read it; never logged.
+    reason: Mapped[str | None] = mapped_column(String(ARCHIVE_REASON_MAX_CHARS))
+    # clock_timestamp(), not now(): a request that waited for the per-asset lock began its
+    # transaction before the event it follows, and the latest event must sort last.
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )

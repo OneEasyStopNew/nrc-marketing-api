@@ -24,8 +24,15 @@ from app.core.errors import (
     UploadNotPendingError,
     UploadNotReceivedError,
 )
-from app.models import Creative, MediaUpload, Study
-from app.models.enums import Channel, IdentifiablePerson, UploadPurpose, UploadState
+from app.models import Asset, Creative, MediaUpload, Study
+from app.models.enums import (
+    Channel,
+    IdentifiablePerson,
+    UploadPurpose,
+    UploadReasonCode,
+    UploadState,
+    media_kind,
+)
 from app.models.uploads import UPLOAD_REASON_MAX_CHARS
 from app.schemas.uploads import (
     AuthorizationStatus,
@@ -39,6 +46,7 @@ from app.schemas.uploads import (
     UploadReason,
     UploadScan,
     UploadTarget,
+    VideoInfo,
 )
 from app.services import idempotency
 from app.services.paging import newest_first_page
@@ -59,28 +67,61 @@ class ReasonText:
 
 # Every reason an upload can carry, with the text shown to the uploader. Retryable reasons keep
 # the upload QUARANTINED while the worker tries again; the others end it as REJECTED.
-REASONS: Final[Mapping[str, ReasonText]] = MappingProxyType(
+REASONS: Final[Mapping[UploadReasonCode, ReasonText]] = MappingProxyType(
     {
-        "MEDIA_EMPTY": ReasonText("The file is empty.", False),
-        "MEDIA_UNSUPPORTED_TYPE": ReasonText(
+        UploadReasonCode.MEDIA_EMPTY: ReasonText("The file is empty.", False),
+        UploadReasonCode.MEDIA_UNSUPPORTED_TYPE: ReasonText(
             "This file type is not accepted. See the accepted types in the upload limits.", False
         ),
-        "MEDIA_TOO_LARGE": ReasonText("The image has too many pixels.", False),
-        "MEDIA_CORRUPT": ReasonText("The file is not a valid, complete image.", False),
-        "TYPE_MISMATCH": ReasonText(
+        UploadReasonCode.MEDIA_TOO_LARGE: ReasonText(
+            "The file is above the size or picture-size limit. See the upload limits.", False
+        ),
+        UploadReasonCode.MEDIA_CORRUPT: ReasonText(
+            "The file is not a valid, complete image.", False
+        ),
+        UploadReasonCode.TYPE_MISMATCH: ReasonText(
             "The file's real type does not match the type declared for it.", False
         ),
-        "SIZE_MISMATCH": ReasonText("The file size does not match the size declared.", False),
-        "CHECKSUM_MISMATCH": ReasonText(
+        UploadReasonCode.SIZE_MISMATCH: ReasonText(
+            "The file size does not match the size declared.", False
+        ),
+        UploadReasonCode.CHECKSUM_MISMATCH: ReasonText(
             "The file does not match the checksum declared for it.", False
         ),
-        "MALWARE_DETECTED": ReasonText("The malware scan flagged this file.", False),
-        "INSPECTION_FAILED": ReasonText("The file could not be checked. Upload it again.", False),
-        "SCAN_UNAVAILABLE": ReasonText(
+        UploadReasonCode.MALWARE_DETECTED: ReasonText("The malware scan flagged this file.", False),
+        UploadReasonCode.INSPECTION_FAILED: ReasonText(
+            "The file could not be checked. Upload it again.", False
+        ),
+        UploadReasonCode.SCAN_UNAVAILABLE: ReasonText(
             "The malware scan is temporarily unavailable. The check will be retried.", True
         ),
-        "STORAGE_UNAVAILABLE": ReasonText(
+        UploadReasonCode.STORAGE_UNAVAILABLE: ReasonText(
             "Storage is temporarily unavailable. The check will be retried.", True
+        ),
+        UploadReasonCode.UPLOAD_EXPIRED: ReasonText(
+            "The file was not uploaded in time. Start a new upload.", False
+        ),
+        UploadReasonCode.VIDEO_TOO_LONG: ReasonText(
+            "The video is longer than the limit. See the upload limits.", False
+        ),
+        UploadReasonCode.VIDEO_UNSUPPORTED_CODEC: ReasonText(
+            "The video or audio codec is not supported. Export it as an MP4 with H.264 video "
+            "(AAC or MP3 audio) and upload that file.",
+            False,
+        ),
+        UploadReasonCode.VIDEO_UNSUPPORTED_CONTAINER: ReasonText(
+            "This video format is not supported (for example an iPhone MOV). Export it as an MP4 "
+            "with H.264 video and one video track, and upload that file.",
+            False,
+        ),
+        UploadReasonCode.VIDEO_TOO_MANY_FRAMES: ReasonText(
+            "The video has too many frames or a frame rate above the limit.", False
+        ),
+        UploadReasonCode.VIDEO_CORRUPT: ReasonText(
+            "The file is not a valid, complete video.", False
+        ),
+        UploadReasonCode.VIDEO_INSPECTOR_UNAVAILABLE: ReasonText(
+            "The video check is temporarily unavailable. It will be retried.", True
         ),
     }
 )
@@ -90,6 +131,12 @@ def upload_limits(settings: Settings) -> UploadLimits:
     return UploadLimits(
         image_types=list(settings.upload_image_types),
         image_max_bytes=settings.upload_image_max_bytes,
+        video_types=list(settings.upload_video_types),
+        video_max_bytes=settings.upload_video_max_bytes,
+        video_max_seconds=settings.upload_video_max_seconds,
+        video_max_long_edge_px=settings.upload_video_max_long_edge,
+        video_max_short_edge_px=settings.upload_video_max_short_edge,
+        video_max_fps=settings.upload_video_max_fps,
         upload_url_ttl_seconds=settings.upload_url_ttl_seconds,
     )
 
@@ -140,9 +187,43 @@ def media_authorization(upload: MediaUpload, now: datetime) -> MediaAuthorizatio
     )
 
 
-def reason_columns(code: str) -> dict[str, object]:
-    # Column values for a reason from REASONS; an unknown code is a programming error.
-    return {"reason_code": code, "reason_message": REASONS[code].message[:UPLOAD_REASON_MAX_CHARS]}
+def video_info(row: MediaUpload | Asset) -> VideoInfo | None:
+    # The inspection result of a video (an upload once READY, or its asset); None for images and
+    # for a video still being inspected.
+    if (
+        row.duration_ms is None
+        or row.frame_rate is None
+        or row.container is None
+        or row.video_codec is None
+        or row.has_audio is None
+        or row.inspector is None
+        or row.inspector_version is None
+    ):
+        return None
+    return VideoInfo(
+        duration_ms=row.duration_ms,
+        frame_rate=float(row.frame_rate),
+        container=row.container,
+        video_codec=row.video_codec,
+        audio_codec=row.audio_codec,
+        has_audio=row.has_audio,
+        inspector=row.inspector,
+        inspector_version=row.inspector_version,
+    )
+
+
+def reason_columns(code: UploadReasonCode) -> dict[str, object]:
+    # Column values for a reason from REASONS.
+    return {
+        "reason_code": code.value,
+        "reason_message": REASONS[code].message[:UPLOAD_REASON_MAX_CHARS],
+    }
+
+
+def rejection(code: UploadReasonCode) -> dict[str, object]:
+    # Column values that end an upload as REJECTED. rejected_at starts the cleanup job's
+    # retention for the file's bytes.
+    return {"state": UploadState.REJECTED, "rejected_at": func.now(), **reason_columns(code)}
 
 
 def _visible(
@@ -159,7 +240,8 @@ def _visible(
 def _reason(upload: MediaUpload) -> UploadReason | None:
     if upload.reason_code is None:
         return None
-    known = REASONS.get(upload.reason_code)
+    code = upload.reason_code
+    known = REASONS.get(UploadReasonCode(code)) if code in UploadReasonCode else None
     return UploadReason(
         code=upload.reason_code,
         message=upload.reason_message or "",
@@ -221,8 +303,10 @@ def _to_read(
         mime_type=upload.declared_mime_type,
         size_bytes=upload.declared_size_bytes,
         checksum_sha256=upload.declared_checksum_sha256,
+        kind=media_kind(upload.declared_mime_type),
         width_px=upload.width_px,
         height_px=upload.height_px,
+        video=video_info(upload),
         scan=_scan(upload),
         authorization=media_authorization(upload, now),
         created_by=upload.created_by,
@@ -258,11 +342,18 @@ def _check_limits(
     spec = UPLOAD_PURPOSES[purpose]
     accepted = spec.allowed_types(settings)
     if body.mime_type not in accepted:
+        # A video in another format (an iPhone MOV, WebM) gets the way out, not just a refusal.
+        message = (
+            "This video format is not accepted. Export it as an MP4 with H.264 video and upload "
+            "that file."
+            if purpose is UploadPurpose.CREATIVE_MEDIA and body.mime_type.startswith("video/")
+            else "This file type is not accepted."
+        )
         raise UploadNotAcceptedError(
-            "This file type is not accepted.",
+            message,
             details={"field": "mime_type", "accepted": list(accepted)},
         )
-    max_bytes = spec.max_bytes(settings)
+    max_bytes = spec.max_bytes(settings, body.mime_type)
     if body.size_bytes > max_bytes:
         raise UploadNotAcceptedError(
             "This file is larger than the upload limit.",
@@ -509,9 +600,9 @@ async def _complete(
     # Storage refuses a PUT that breaks the signed size or checksum; these are a second check.
     values: dict[str, object]
     if head.size_bytes != upload.declared_size_bytes:
-        values = {"state": UploadState.REJECTED, **reason_columns("SIZE_MISMATCH")}
+        values = rejection(UploadReasonCode.SIZE_MISMATCH)
     elif head.checksum_sha256 not in (None, upload.declared_checksum_sha256):
-        values = {"state": UploadState.REJECTED, **reason_columns("CHECKSUM_MISMATCH")}
+        values = rejection(UploadReasonCode.CHECKSUM_MISMATCH)
     else:
         values = {"state": UploadState.QUARANTINED, "available_at": func.now()}
         if not await _admit(db, ctx.tenant_id, settings, reviving=upload.id):

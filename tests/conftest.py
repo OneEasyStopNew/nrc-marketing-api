@@ -45,7 +45,7 @@ from sqlalchemy.orm import Session, SessionTransaction
 from sqlalchemy.pool import NullPool
 
 from app.api.deps import get_db, get_signing_keys
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.errors import AuthenticationError
 from app.db.base import Base
 from app.db.session import TenantSession, bind_tenant, create_engine, create_sessionmaker
@@ -81,6 +81,7 @@ from app.services.providers.base import (
     SubmitResult,
 )
 from app.services.providers.simulator import SimulatedImageProvider
+from app.services.storage import ObjectStorage
 from app.services.validations import VALIDATION_RUN_EVENT
 from app.workers.connector import EVENT_HANDLERS, run_once
 from scripts.import_policy_graph import PolicyGraphImport, import_policy_graph, load_synthetic_graph
@@ -238,9 +239,9 @@ async def seed_tenant(
         ]
     )
     await db.flush()
-    for study, status, snap_id in (
-        (study_id, RecruitmentStatus.RECRUITING, snapshot_id),
-        (closed_study_id, RecruitmentStatus.CLOSED, uuid4()),
+    for study, title, status, snap_id in (
+        (study_id, "[SYNTHETIC] Open study", RecruitmentStatus.RECRUITING, snapshot_id),
+        (closed_study_id, "[SYNTHETIC] Closed study", RecruitmentStatus.CLOSED, uuid4()),
     ):
         db.add(
             StudySnapshot(
@@ -248,6 +249,7 @@ async def seed_tenant(
                 tenant_id=tenant_id,
                 study_id=study,
                 version=1,
+                title=title,
                 recruitment_status=status,
                 language=Language.EN,
                 facts=SYNTHETIC_FACTS,
@@ -526,8 +528,7 @@ async def add_policy_upload(
     return upload_id
 
 
-@pytest.fixture
-def sessions(connection: AsyncConnection) -> Sessions:
+def worker_sessions(connection: AsyncConnection) -> Sessions:
     # The worker's sessions: marketing_worker on the test's connection.
     return async_sessionmaker(
         bind=connection,
@@ -536,6 +537,11 @@ def sessions(connection: AsyncConnection) -> Sessions:
         sync_session_class=RoleSession,
         info={"role": WORKER_ROLE},
     )
+
+
+@pytest.fixture
+def sessions(connection: AsyncConnection) -> Sessions:
+    return worker_sessions(connection)
 
 
 @pytest.fixture
@@ -688,8 +694,8 @@ async def committed_tenant(
                 {"t": seeded.tenant_id},
             )
             for table in reversed(Base.metadata.sorted_tables):
-                if table.name == "provider_spend":
-                    # Not tenant data (one counter per provider).
+                if table.name != "tenants" and "tenant_id" not in table.c:
+                    # Not tenant data (provider_spend, storage_cleanup_cursors).
                     continue
                 column = table.c.id if table.name == "tenants" else table.c.tenant_id
                 await db.execute(table.delete().where(column == seeded.tenant_id))
@@ -905,6 +911,79 @@ needs_seaweedfs = pytest.mark.skipif(
     "CI" not in os.environ and not _seaweedfs_reachable(),
     reason=f"SeaweedFS is not reachable at {ENDPOINT}",
 )
+
+
+# ---- A versioned bucket of its own per test (upload cleanup job)
+# The cleanup job lists and deletes whole folders, so its tests never use the shared test
+# bucket, where other tests and other checkouts keep objects they still need.
+
+
+def s3_test_client() -> Any:
+    # A plain client on the local SeaweedFS, to set up objects the way the bucket would have them.
+    return boto3.client(
+        "s3",
+        endpoint_url=ENDPOINT,
+        region_name="us-east-1",
+        config=BotoConfig(s3={"addressing_style": "path"}),
+    )
+
+
+def put_version(bucket: str, key: str, body: bytes = b"synthetic") -> str:
+    version: str = s3_test_client().put_object(Bucket=bucket, Key=key, Body=body)["VersionId"]
+    return version
+
+
+def object_versions(bucket: str, key: str) -> list[str]:
+    # Version ids of every version and delete marker of exactly this key.
+    listed = s3_test_client().list_object_versions(Bucket=bucket, Prefix=key)
+    return sorted(
+        item["VersionId"]
+        for item in listed.get("Versions", []) + listed.get("DeleteMarkers", [])
+        if item["Key"] == key
+    )
+
+
+def drop_test_bucket(bucket: str) -> None:
+    client = s3_test_client()
+    listed = client.list_object_versions(Bucket=bucket)
+    objects = [
+        {"Key": item["Key"], "VersionId": item["VersionId"]}
+        for item in listed.get("Versions", []) + listed.get("DeleteMarkers", [])
+    ]
+    if objects:
+        client.delete_objects(Bucket=bucket, Delete={"Objects": objects})
+    client.delete_bucket(Bucket=bucket)
+
+
+@pytest.fixture
+def cleanup_bucket(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    # Local-only values that open the SeaweedFS container, not AWS.
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "localdev")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "localdev-password")
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    name = f"nrc-test-cleanup-{uuid4().hex[:12]}"
+    client = s3_test_client()
+    client.create_bucket(Bucket=name)
+    client.put_bucket_versioning(Bucket=name, VersioningConfiguration={"Status": "Enabled"})
+    yield name
+    drop_test_bucket(name)
+
+
+@pytest.fixture
+def cleanup_settings(cleanup_bucket: str) -> Settings:
+    return get_settings().model_copy(
+        update={
+            "aws_s3_bucket": cleanup_bucket,
+            "aws_endpoint_url_s3": ENDPOINT,
+            "s3_force_path_style": True,
+            "aws_profile": None,
+        }
+    )
+
+
+@pytest.fixture
+def cleanup_storage(cleanup_settings: Settings) -> ObjectStorage:
+    return ObjectStorage(cleanup_settings)
 
 
 @pytest.fixture(scope="session")

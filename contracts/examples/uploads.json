@@ -5,9 +5,20 @@
     "status": 200,
     "schema": "UploadLimits",
     "body": {
-      "image_types": ["image/png", "image/jpeg"],
+      "image_types": [
+        "image/png",
+        "image/jpeg"
+      ],
       "image_max_bytes": 20971520,
-      "upload_url_ttl_seconds": 600
+      "upload_url_ttl_seconds": 600,
+      "video_types": [
+        "video/mp4"
+      ],
+      "video_max_bytes": 104857600,
+      "video_max_seconds": 90,
+      "video_max_long_edge_px": 1920,
+      "video_max_short_edge_px": 1080,
+      "video_max_fps": 60
     }
   },
   "upload_created": {
@@ -25,13 +36,17 @@
       "mime_type": "image/png",
       "size_bytes": 1843200,
       "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "kind": "image",
       "width_px": null,
       "height_px": null,
+      "video": null,
       "scan": null,
       "authorization": {
         "identifiable_person": "yes",
         "usage_authorization_ref": "RELEASE-2026-0142",
-        "permitted_channels": ["facebook"],
+        "permitted_channels": [
+          "facebook"
+        ],
         "expires_at": "2027-11-19T00:00:00Z",
         "status": "RECORDED"
       },
@@ -65,13 +80,17 @@
       "mime_type": "image/png",
       "size_bytes": 1843200,
       "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "kind": "image",
       "width_px": null,
       "height_px": null,
+      "video": null,
       "scan": null,
       "authorization": {
         "identifiable_person": "yes",
         "usage_authorization_ref": "RELEASE-2026-0142",
-        "permitted_channels": ["facebook"],
+        "permitted_channels": [
+          "facebook"
+        ],
         "expires_at": "2027-11-19T00:00:00Z",
         "status": "RECORDED"
       },
@@ -96,13 +115,17 @@
       "mime_type": "image/png",
       "size_bytes": 1843200,
       "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "kind": "image",
       "width_px": null,
       "height_px": null,
+      "video": null,
       "scan": null,
       "authorization": {
         "identifiable_person": "yes",
         "usage_authorization_ref": "RELEASE-2026-0142",
-        "permitted_channels": ["facebook"],
+        "permitted_channels": [
+          "facebook"
+        ],
         "expires_at": "2027-11-19T00:00:00Z",
         "status": "RECORDED"
       },
@@ -127,8 +150,10 @@
       "mime_type": "image/png",
       "size_bytes": 1843200,
       "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "kind": "image",
       "width_px": 1080,
       "height_px": 1080,
+      "video": null,
       "scan": {
         "engine": "SIMULATED",
         "simulated": true,
@@ -137,7 +162,9 @@
       "authorization": {
         "identifiable_person": "yes",
         "usage_authorization_ref": "RELEASE-2026-0142",
-        "permitted_channels": ["facebook"],
+        "permitted_channels": [
+          "facebook"
+        ],
         "expires_at": "2027-11-19T00:00:00Z",
         "status": "RECORDED"
       },
@@ -166,8 +193,10 @@
       "mime_type": "image/png",
       "size_bytes": 1843200,
       "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "kind": "image",
       "width_px": null,
       "height_px": null,
+      "video": null,
       "scan": {
         "engine": "SIMULATED",
         "simulated": true,
@@ -205,8 +234,10 @@
       "mime_type": "image/png",
       "size_bytes": 1843200,
       "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "kind": "image",
       "width_px": null,
       "height_px": null,
+      "video": null,
       "scan": null,
       "authorization": {
         "identifiable_person": "no",
@@ -218,6 +249,43 @@
       "created_by": "creator.demo",
       "created_at": "2026-11-19T10:03:00Z",
       "completed_at": "2026-11-19T10:03:05Z",
+      "upload": null
+    }
+  },
+  "upload_expired": {
+    "request": "GET /v1/marketing/assets/uploads/2b8e4c6a-9d17-4f53-8a20-1c5e7b3d9f46",
+    "status": 200,
+    "schema": "UploadRead",
+    "body": {
+      "asset_id": "2b8e4c6a-9d17-4f53-8a20-1c5e7b3d9f46",
+      "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+      "creative_id": null,
+      "purpose": "creative_media",
+      "status": "EXPIRED",
+      "reason": {
+        "code": "UPLOAD_EXPIRED",
+        "message": "The file was not uploaded in time. Start a new upload.",
+        "retryable": false
+      },
+      "name": "team-photo.jpg",
+      "mime_type": "image/jpeg",
+      "size_bytes": 2097152,
+      "checksum_sha256": "3a7bd3e2360a3d29eea436fcfb7e44c735d117c42d1c1835420b6b9942dd4f1b",
+      "kind": "image",
+      "width_px": null,
+      "height_px": null,
+      "video": null,
+      "scan": null,
+      "authorization": {
+        "identifiable_person": "no",
+        "usage_authorization_ref": null,
+        "permitted_channels": [],
+        "expires_at": null,
+        "status": "NO_PERSON_DECLARED"
+      },
+      "created_by": "creator.demo",
+      "created_at": "2026-11-18T09:00:00Z",
+      "completed_at": null,
       "upload": null
     }
   },
@@ -240,8 +308,10 @@
       "mime_type": "image/jpeg",
       "size_bytes": 1843200,
       "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "kind": "image",
       "width_px": null,
       "height_px": null,
+      "video": null,
       "scan": null,
       "authorization": {
         "identifiable_person": "no",
@@ -271,8 +341,10 @@
       "mime_type": "image/png",
       "size_bytes": 1843200,
       "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "kind": "image",
       "width_px": null,
       "height_px": null,
+      "video": null,
       "scan": null,
       "authorization": {
         "identifiable_person": "unknown",
@@ -302,8 +374,10 @@
       "mime_type": "image/png",
       "size_bytes": 1843200,
       "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "kind": "image",
       "width_px": 1080,
       "height_px": 1080,
+      "video": null,
       "scan": {
         "engine": "SIMULATED",
         "simulated": true,
@@ -312,7 +386,9 @@
       "authorization": {
         "identifiable_person": "yes",
         "usage_authorization_ref": "RELEASE-2026-0097",
-        "permitted_channels": ["facebook"],
+        "permitted_channels": [
+          "facebook"
+        ],
         "expires_at": "2026-06-30T00:00:00Z",
         "status": "EXPIRED"
       },
@@ -339,13 +415,17 @@
           "mime_type": "image/png",
           "size_bytes": 1843200,
           "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "kind": "image",
           "width_px": null,
           "height_px": null,
+          "video": null,
           "scan": null,
           "authorization": {
             "identifiable_person": "yes",
             "usage_authorization_ref": "RELEASE-2026-0142",
-            "permitted_channels": ["facebook"],
+            "permitted_channels": [
+              "facebook"
+            ],
             "expires_at": "2027-11-19T00:00:00Z",
             "status": "RECORDED"
           },
@@ -369,8 +449,10 @@
           "mime_type": "image/png",
           "size_bytes": 1843200,
           "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "kind": "image",
           "width_px": null,
           "height_px": null,
+          "video": null,
           "scan": {
             "engine": "SIMULATED",
             "simulated": true,
@@ -405,20 +487,25 @@
       "authorization": {
         "identifiable_person": "yes",
         "usage_authorization_ref": "RELEASE-2026-0142",
-        "permitted_channels": ["facebook"],
+        "permitted_channels": [
+          "facebook"
+        ],
         "expires_at": "2027-11-19T00:00:00Z",
         "status": "RECORDED"
       },
       "mime_type": "image/png",
+      "kind": "image",
       "width_px": 1080,
       "height_px": 1080,
+      "video": null,
       "size_bytes": 1843200,
       "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "provider": null,
       "model": null,
       "created_at": "2026-11-19T10:00:09Z",
       "download_url": "https://storage.example/downloads/2026/11/e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84.png?X-Amz-Signature=placeholder",
-      "download_url_expires_at": "2026-11-19T10:15:00Z"
+      "download_url_expires_at": "2026-11-19T10:15:00Z",
+      "archived": null
     }
   },
   "media_page_with_upload": {
@@ -436,14 +523,17 @@
           "name": null,
           "authorization": null,
           "mime_type": "image/png",
+          "kind": "image",
           "width_px": 1080,
           "height_px": 1080,
+          "video": null,
           "size_bytes": 1843200,
           "created_at": "2026-11-09T10:00:07Z",
           "created_by": "creator.demo",
           "created_by_name": null,
           "download_url": "https://storage.example/downloads/2026/11/9e3b5d7f-2a4c-4b61-8d93-1f6a8c0e2b44.png?X-Amz-Signature=placeholder",
-          "download_url_expires_at": "2026-11-09T10:15:00Z"
+          "download_url_expires_at": "2026-11-09T10:15:00Z",
+          "archived": null
         },
         {
           "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
@@ -455,19 +545,24 @@
           "authorization": {
             "identifiable_person": "yes",
             "usage_authorization_ref": "RELEASE-2026-0142",
-            "permitted_channels": ["facebook"],
+            "permitted_channels": [
+              "facebook"
+            ],
             "expires_at": "2027-11-19T00:00:00Z",
             "status": "RECORDED"
           },
           "mime_type": "image/png",
+          "kind": "image",
           "width_px": 1080,
           "height_px": 1080,
+          "video": null,
           "size_bytes": 1843200,
           "created_at": "2026-11-19T10:00:09Z",
           "created_by": "creator.demo",
           "created_by_name": "Creator Demo",
           "download_url": "https://storage.example/downloads/2026/11/e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84.png?X-Amz-Signature=placeholder",
-          "download_url_expires_at": "2026-11-19T10:15:00Z"
+          "download_url_expires_at": "2026-11-19T10:15:00Z",
+          "archived": null
         }
       ],
       "next_cursor": null
@@ -483,7 +578,10 @@
       "request_id": "req-example-0001",
       "details": {
         "field": "mime_type",
-        "accepted": ["image/png", "image/jpeg"]
+        "accepted": [
+          "image/png",
+          "image/jpeg"
+        ]
       },
       "retryable": false
     }
@@ -536,6 +634,341 @@
       "request_id": "req-example-0005",
       "details": null,
       "retryable": true
+    }
+  },
+  "upload_video_ready": {
+    "request": "GET /v1/marketing/assets/uploads/b6d2f8a4-5c13-4e97-a0d8-3f1c7e9b2a65",
+    "status": 200,
+    "schema": "UploadRead",
+    "body": {
+      "asset_id": "b6d2f8a4-5c13-4e97-a0d8-3f1c7e9b2a65",
+      "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+      "creative_id": null,
+      "purpose": "creative_media",
+      "status": "READY",
+      "reason": null,
+      "name": "launch-teaser.mp4",
+      "mime_type": "video/mp4",
+      "size_bytes": 18874368,
+      "checksum_sha256": "3c9909afec25354d551dae21590bb26e38d53f2173b8d3dc3eee4c047e7ab1c1",
+      "kind": "video",
+      "width_px": 1080,
+      "height_px": 1920,
+      "video": {
+        "duration_ms": 12500,
+        "frame_rate": 29.97,
+        "container": "mp4",
+        "video_codec": "h264",
+        "audio_codec": "aac",
+        "has_audio": true,
+        "inspector": "ffprobe",
+        "inspector_version": "7.1"
+      },
+      "scan": {
+        "engine": "SIMULATED",
+        "simulated": true,
+        "scanned_at": "2026-11-19T10:00:09Z"
+      },
+      "authorization": {
+        "identifiable_person": "yes",
+        "usage_authorization_ref": "RELEASE-2026-0142",
+        "permitted_channels": [
+          "facebook"
+        ],
+        "expires_at": "2027-11-19T00:00:00Z",
+        "status": "RECORDED"
+      },
+      "created_by": "creator.demo",
+      "created_at": "2026-11-19T10:00:00Z",
+      "completed_at": "2026-11-19T10:00:05Z",
+      "upload": null
+    }
+  },
+  "upload_video_ready_without_audio": {
+    "request": "GET /v1/marketing/assets/uploads/c7e3a9b5-6d24-4fa8-b1e9-4a2d8f0c3b76",
+    "status": 200,
+    "schema": "UploadRead",
+    "body": {
+      "asset_id": "c7e3a9b5-6d24-4fa8-b1e9-4a2d8f0c3b76",
+      "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+      "creative_id": null,
+      "purpose": "creative_media",
+      "status": "READY",
+      "reason": null,
+      "name": "product-loop.mp4",
+      "mime_type": "video/mp4",
+      "size_bytes": 18874368,
+      "checksum_sha256": "3c9909afec25354d551dae21590bb26e38d53f2173b8d3dc3eee4c047e7ab1c1",
+      "kind": "video",
+      "width_px": 1080,
+      "height_px": 1920,
+      "video": {
+        "duration_ms": 12500,
+        "frame_rate": 29.97,
+        "container": "mp4",
+        "video_codec": "h264",
+        "audio_codec": null,
+        "has_audio": false,
+        "inspector": "ffprobe",
+        "inspector_version": "7.1"
+      },
+      "scan": {
+        "engine": "SIMULATED",
+        "simulated": true,
+        "scanned_at": "2026-11-19T10:00:09Z"
+      },
+      "authorization": {
+        "identifiable_person": "yes",
+        "usage_authorization_ref": "RELEASE-2026-0142",
+        "permitted_channels": [
+          "facebook"
+        ],
+        "expires_at": "2027-11-19T00:00:00Z",
+        "status": "RECORDED"
+      },
+      "created_by": "creator.demo",
+      "created_at": "2026-11-19T10:00:00Z",
+      "completed_at": "2026-11-19T10:00:05Z",
+      "upload": null
+    }
+  },
+  "upload_video_rejected_too_long": {
+    "request": "GET /v1/marketing/assets/uploads/d8f4b0c6-7e35-4a09-82fa-5b3e9a1d4c87",
+    "status": 200,
+    "schema": "UploadRead",
+    "body": {
+      "asset_id": "d8f4b0c6-7e35-4a09-82fa-5b3e9a1d4c87",
+      "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+      "creative_id": null,
+      "purpose": "creative_media",
+      "status": "REJECTED",
+      "reason": {
+        "code": "VIDEO_TOO_LONG",
+        "message": "The video is longer than the limit. See the upload limits.",
+        "retryable": false
+      },
+      "name": "clip.mp4",
+      "mime_type": "video/mp4",
+      "size_bytes": 1843200,
+      "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "kind": "video",
+      "width_px": null,
+      "height_px": null,
+      "video": null,
+      "scan": null,
+      "authorization": {
+        "identifiable_person": "no",
+        "usage_authorization_ref": null,
+        "permitted_channels": [],
+        "expires_at": null,
+        "status": "NO_PERSON_DECLARED"
+      },
+      "created_by": "creator.demo",
+      "created_at": "2026-11-19T10:03:00Z",
+      "completed_at": "2026-11-19T10:03:05Z",
+      "upload": null
+    }
+  },
+  "upload_video_rejected_codec": {
+    "request": "GET /v1/marketing/assets/uploads/e9a5c1d7-8f46-4b1a-93ab-6c4fa0b2e598",
+    "status": 200,
+    "schema": "UploadRead",
+    "body": {
+      "asset_id": "e9a5c1d7-8f46-4b1a-93ab-6c4fa0b2e598",
+      "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+      "creative_id": null,
+      "purpose": "creative_media",
+      "status": "REJECTED",
+      "reason": {
+        "code": "VIDEO_UNSUPPORTED_CODEC",
+        "message": "The video or audio codec is not supported. Export it as an MP4 with H.264 video (AAC or MP3 audio) and upload that file.",
+        "retryable": false
+      },
+      "name": "clip.mp4",
+      "mime_type": "video/mp4",
+      "size_bytes": 1843200,
+      "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "kind": "video",
+      "width_px": null,
+      "height_px": null,
+      "video": null,
+      "scan": null,
+      "authorization": {
+        "identifiable_person": "no",
+        "usage_authorization_ref": null,
+        "permitted_channels": [],
+        "expires_at": null,
+        "status": "NO_PERSON_DECLARED"
+      },
+      "created_by": "creator.demo",
+      "created_at": "2026-11-19T10:03:00Z",
+      "completed_at": "2026-11-19T10:03:05Z",
+      "upload": null
+    }
+  },
+  "upload_video_rejected_container": {
+    "request": "GET /v1/marketing/assets/uploads/fab6d2e8-9057-4c2b-a4bc-7d50b1c3f6a9",
+    "status": 200,
+    "schema": "UploadRead",
+    "body": {
+      "asset_id": "fab6d2e8-9057-4c2b-a4bc-7d50b1c3f6a9",
+      "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+      "creative_id": null,
+      "purpose": "creative_media",
+      "status": "REJECTED",
+      "reason": {
+        "code": "VIDEO_UNSUPPORTED_CONTAINER",
+        "message": "This video format is not supported (for example an iPhone MOV). Export it as an MP4 with H.264 video and one video track, and upload that file.",
+        "retryable": false
+      },
+      "name": "clip.mp4",
+      "mime_type": "video/mp4",
+      "size_bytes": 1843200,
+      "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "kind": "video",
+      "width_px": null,
+      "height_px": null,
+      "video": null,
+      "scan": null,
+      "authorization": {
+        "identifiable_person": "no",
+        "usage_authorization_ref": null,
+        "permitted_channels": [],
+        "expires_at": null,
+        "status": "NO_PERSON_DECLARED"
+      },
+      "created_by": "creator.demo",
+      "created_at": "2026-11-19T10:03:00Z",
+      "completed_at": "2026-11-19T10:03:05Z",
+      "upload": null
+    }
+  },
+  "upload_video_waiting_for_inspector": {
+    "request": "GET /v1/marketing/assets/uploads/0bc7e3f9-a168-4d3c-b5cd-8e61c2d4a7ba",
+    "status": 200,
+    "schema": "UploadRead",
+    "body": {
+      "asset_id": "0bc7e3f9-a168-4d3c-b5cd-8e61c2d4a7ba",
+      "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+      "creative_id": null,
+      "purpose": "creative_media",
+      "status": "QUARANTINED",
+      "reason": {
+        "code": "VIDEO_INSPECTOR_UNAVAILABLE",
+        "message": "The video check is temporarily unavailable. It will be retried.",
+        "retryable": true
+      },
+      "name": "clip.mp4",
+      "mime_type": "video/mp4",
+      "size_bytes": 1843200,
+      "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "kind": "video",
+      "width_px": null,
+      "height_px": null,
+      "video": null,
+      "scan": null,
+      "authorization": {
+        "identifiable_person": "no",
+        "usage_authorization_ref": null,
+        "permitted_channels": [],
+        "expires_at": null,
+        "status": "NO_PERSON_DECLARED"
+      },
+      "created_by": "creator.demo",
+      "created_at": "2026-11-19T10:04:00Z",
+      "completed_at": "2026-11-19T10:04:05Z",
+      "upload": null
+    }
+  },
+  "ready_video_as_asset": {
+    "request": "GET /v1/marketing/assets/b6d2f8a4-5c13-4e97-a0d8-3f1c7e9b2a65",
+    "status": 200,
+    "schema": "AssetRead",
+    "body": {
+      "asset_id": "b6d2f8a4-5c13-4e97-a0d8-3f1c7e9b2a65",
+      "creative_id": null,
+      "origin": "uploaded",
+      "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+      "name": "launch-teaser.mp4",
+      "authorization": {
+        "identifiable_person": "yes",
+        "usage_authorization_ref": "RELEASE-2026-0142",
+        "permitted_channels": [
+          "facebook"
+        ],
+        "expires_at": "2027-11-19T00:00:00Z",
+        "status": "RECORDED"
+      },
+      "mime_type": "video/mp4",
+      "kind": "video",
+      "width_px": 1080,
+      "height_px": 1920,
+      "video": {
+        "duration_ms": 12500,
+        "frame_rate": 29.97,
+        "container": "mp4",
+        "video_codec": "h264",
+        "audio_codec": "aac",
+        "has_audio": true,
+        "inspector": "ffprobe",
+        "inspector_version": "7.1"
+      },
+      "size_bytes": 18874368,
+      "checksum_sha256": "3c9909afec25354d551dae21590bb26e38d53f2173b8d3dc3eee4c047e7ab1c1",
+      "provider": null,
+      "model": null,
+      "created_at": "2026-11-19T10:00:09Z",
+      "download_url": "https://storage.example/downloads/2026/11/e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84.png?X-Amz-Signature=placeholder",
+      "download_url_expires_at": "2026-11-19T10:15:00Z",
+      "archived": null
+    }
+  },
+  "media_page_with_video": {
+    "request": "GET /v1/marketing/media?kind=video",
+    "status": 200,
+    "schema": "MediaPage",
+    "body": {
+      "items": [
+        {
+          "asset_id": "b6d2f8a4-5c13-4e97-a0d8-3f1c7e9b2a65",
+          "creative_id": null,
+          "creative_version": null,
+          "origin": "uploaded",
+          "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+          "name": "launch-teaser.mp4",
+          "authorization": {
+            "identifiable_person": "yes",
+            "usage_authorization_ref": "RELEASE-2026-0142",
+            "permitted_channels": [
+              "facebook"
+            ],
+            "expires_at": "2027-11-19T00:00:00Z",
+            "status": "RECORDED"
+          },
+          "mime_type": "video/mp4",
+          "kind": "video",
+          "width_px": 1080,
+          "height_px": 1920,
+          "video": {
+            "duration_ms": 12500,
+            "frame_rate": 29.97,
+            "container": "mp4",
+            "video_codec": "h264",
+            "audio_codec": "aac",
+            "has_audio": true,
+            "inspector": "ffprobe",
+            "inspector_version": "7.1"
+          },
+          "size_bytes": 18874368,
+          "created_at": "2026-11-19T10:00:09Z",
+          "created_by": "creator.demo",
+          "created_by_name": "Creator Demo",
+          "download_url": "https://storage.example/downloads/2026/11/e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84.png?X-Amz-Signature=placeholder",
+          "download_url_expires_at": "2026-11-19T10:15:00Z",
+          "archived": null
+        }
+      ],
+      "next_cursor": null
     }
   }
 }
