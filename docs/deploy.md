@@ -1,12 +1,13 @@
 # Deploying the backend (NRC-26)
 
-Two images, four workloads, one Helm chart: `deploy/helm/nrc-marketing-api`.
+Two images, five workloads, one Helm chart: `deploy/helm/nrc-marketing-api`.
 
 | Workload (staging name) | Image | Runs | Notes |
 |---|---|---|---|
 | `marketing-api` | API | uvicorn (the image's CMD) on :8000 | 2 replicas spread over zones, PDB, probes on `/livez` and `/readyz` |
 | `connector-worker` | API | `python -m app.workers.connector` | leases outbox events from the DB; no HTTP port |
 | `media-worker` | worker | `python -m app.workers.media` | inspects uploads (NRC-3, NRC-4); **0 replicas in staging** until the live malware scanner exists (below) |
+| `policy-worker` | API | `python -m app.workers.policy` | extracts policy sources and builds bundles (NRC-4); 1 replica, no HTTP port (below) |
 | `nrc-marketing-api-migrations` | API | `scripts.ensure_db_roles --set-passwords`, then `alembic upgrade head` | Helm pre-install/pre-upgrade hook, before any new pod |
 
 The API image is a plain `docker build .` (the Dockerfile's last stage). The worker image is
@@ -15,8 +16,9 @@ needs and the API doesn't. In staging both live in `nrc-stg/marketing-api`, tagg
 and `<commit>-worker`. The chart refuses to render the media worker without
 `mediaWorker.image.tag`, or with the API image.
 
-Names default to `<release>-api` / `<release>-worker` / `<release>-media-worker`; staging fixes
-them in `values-staging.yaml` (`api.name`, `worker.name`, `mediaWorker.name`). Pods run as uid
+Names default to `<release>-api` / `<release>-worker` / `<release>-media-worker` /
+`<release>-policy-worker`; staging fixes them in `values-staging.yaml` (`api.name`, `worker.name`,
+`mediaWorker.name`, `policyWorker.name`). Pods run as uid
 10001, read-only root filesystem, no Linux capabilities, no Kubernetes API token.
 
 ## How a deploy runs
@@ -61,6 +63,11 @@ Without the tick, the run stops and lists the old objects. If an object of anoth
 the way, or a binding with another name already uses the target group, the Plan step stops before
 anything changes. A different binding name goes into `api.targetGroupBinding.name`.
 
+On every deploy, not just the first, the Plan step also checks that each ServiceAccount a
+Deployment (with replicas above 0) or CronJob runs under either exists in the namespace or is
+made by the chart. Otherwise the pods would never be created and `--wait` would time out after
+the migration has already run. It names the missing accounts; infra makes the Pod Identity ones.
+
 **Rollback while the cutover is unfinished** (steps 2 to 4 failed, so the old pods are still
 serving): either fix the problem and run the workflow again with the tick, or put the old
 objects back exactly as they were:
@@ -82,7 +89,7 @@ annotations from the backup, and deletes the backup.
 **Rehearsal.** `deploy/rehearsal/rehearse-first-cutover.sh` runs the same script on a throwaway
 kind cluster. It uses stand-ins for the old manifests (`old-manifests.yaml`), for the image (a
 busybox that answers the probes and fails its migration on demand) and for the binding CRD, with
-no load balancer controller. Seven scenarios: no tick, a second binding, a failed migration, new
+no load balancer controller. Eight scenarios: no tick, a second binding, a missing ServiceAccount, a failed migration, new
 pods that never get ready followed by restore, a good cutover, then a failed and a good later
 upgrade. Another app runs in the same namespace (`other-app.yaml`): its pods match the old API's
 selector and its ReplicaSet is marked to retire by another release. The rehearsal checks that
@@ -134,7 +141,13 @@ Pod Identity, on existing ServiceAccounts (the chart doesn't create them):
   secret (`nrc/stg/higgsfield`, read at startup), queues, Bedrock.
 - `media-worker` (role `nrc-stg-pod-media-worker`): S3 on `nrc-stg-media-694702802041`, the
   evidence bucket and `nrc-stg-policy-694702802041` (Get, GetVersion, tagging), `kms:Decrypt`.
+- `policy-worker` (role `nrc-stg-pod-policy-worker`): S3 on the three buckets, Bedrock, Textract.
 - `nrc-marketing-migrations`: created by the chart, no AWS access.
+
+Since 4 Dec every app role has the same broad staging access (any Bedrock model the account has,
+Textract, Rekognition, Transcribe, Comprehend, Translate, read/write on the three buckets, any
+`nrc/stg/*` secret; deletes only under `uploads/`, `generated-images/` and evidence). The deploy
+role reads `nrc/stg/*`, so `nrc/stg/meta` is covered.
 
 Networking: the internal ALB's target group `nrc-stg-api` is bound to Service `marketing-api`
 port 8000 (target type `ip`, health check `/readyz`) by the chart's TargetGroupBinding.
@@ -144,14 +157,16 @@ place. If the release is removed for good, delete them by hand.
 
 The webhooks target group `nrc-stg-webhooks` gets a second binding on the same Service
 (`marketing-api-webhooks`, label `nrc-marketing/target-group: webhooks`, also kept by Helm). It
-is off in staging until Prabhu gives its ARN; the render fails if it is turned on without one, or
-with the API's own target group. The first cutover hands over only the API's binding; a binding
-someone else already made on the webhooks target group stops the Plan step.
-`api.forwardedAllowIps` is empty for now, so uvicorn ignores forwarded headers; set it to the ALB
-subnet CIDRs when the real client IP is needed.
+is on in staging (ARN from Prabhu, 4 Dec); the render fails if it is on without an ARN, or with
+the API's own target group. The first cutover hands over only the API's binding, and Helm
+creates the webhooks one; a binding someone else already made on that target group stops the
+Plan step.
 
-Lines in `values-staging.yaml` marked "to confirm" are still open. The run refuses to deploy
-while the file still has a `replace-with` placeholder.
+`api.forwardedAllowIps` is the internal ALB's three subnets (`10.40.64.0/19`, `10.40.96.0/19`,
+`10.40.128.0/19`), so uvicorn takes the client IP and scheme from `X-Forwarded-*` only when the
+request comes from the ALB.
+
+The run refuses to deploy while `values-staging.yaml` still has a `replace-with` placeholder.
 
 Test users (one per role, NRC Demo tenant) sign in only through the hosted login (code + PKCE);
 `USER_PASSWORD_AUTH` is off for the web client. Passwords are shared directly, never in the repo.
@@ -202,23 +217,40 @@ Sizing (`values.yaml`, `mediaWorker`), from how the worker runs:
 
 Policy source files go to their own bucket, `POLICY_SOURCE_BUCKET=nrc-stg-policy-694702802041`.
 The media worker reads it; the API signs the upload URLs and reads the object's head when an
-upload completes. The policy worker that extracts the clauses (`python -m app.workers.policy`,
-NRC-4) isn't in the chart yet.
+upload completes.
 
-## Still to confirm (infra, Prabhu)
+## Policy worker
 
-- The `nrc-stg-webhooks` target group ARN, for `api.webhookTargetGroupBinding` (values-staging).
-  Until then the Meta OAuth callback has no route to the pods, so connecting a Meta account
-  can't finish.
-- The deploy role can read `nrc/stg/meta` (Secrets Manager), or the Secrets step fails.
-- `nrc-stg-pod-marketing-api` can put and read objects in `nrc-stg-policy-694702802041` (the API
-  signs the policy upload URLs and checks the upload).
-- No `media-worker` Deployment already exists in `nrc-marketing` outside Helm (the Plan step
-  stops if one does).
-- `nrc-stg-pod-connector-worker` has `bedrock:InvokeModel` on
-  `mistral.mistral-large-3-675b-instruct` (text and image judge, model access enabled in
-  us-east-1) and `textract:DetectDocumentText` (image OCR). Without them every validation run
-  fails and nothing can be approved. Model choice from Firoz, pending Vishnu's confirmation.
+`policy-worker` runs `python -m app.workers.policy` (NRC-4) from the API image (pure Python, no
+ffmpeg) as `marketing_worker` (`marketing-db-worker`), under the existing `policy-worker`
+ServiceAccount. It leases policy sources and bundle builds from the database: it extracts the
+clauses of a source, then builds the bundle's index. No port and no probes, like the other
+workers; a crash restarts the container and the expired lease goes to the next lease.
+`policyWorker.enabled: false` leaves it out of an environment.
+
+It only extracts sources whose upload the media worker has made `READY`. In staging the media
+worker is at 0 replicas, so the policy worker starts and waits; the first policy file is
+extracted once the live scanner ships. It refuses to start without `POLICY_SOURCE_BUCKET`.
+
+Sizing (`values.yaml`, `policyWorker`):
+
+| | Value | Why |
+|---|---|---|
+| memory | request 512Mi, limit 1536Mi | One source at a time (at most 50 MiB, `POLICY_SOURCE_MAX_BYTES`), parsed with pypdf in a child process (500 pages, 5M characters at most). Parent about 300 MB, child about 800 MB at the worst case. Past the limit the kernel kills the child and that source ends `UNREADABLE`, not a lost lease. |
+| CPU | request 250m, no limit | Parsing is CPU-bound and must finish within `POLICY_EXTRACTION_TIMEOUT_SECONDS` (30 s). |
+| `/tmp` emptyDir | 256Mi | The worker writes no files (the source is held in memory); `/tmp` is there for libraries that expect one. |
+| ephemeral storage | request 128Mi, limit 512Mi | The emptyDir plus logs (read-only root filesystem). |
+| grace period | 90 s | On SIGTERM it takes no new lease; the current extraction ends within its 30 s timeout and an index build writes in one transaction. A pod killed mid-item costs it one of `POLICY_WORKER_MAX_ATTEMPTS`. |
+
+## Infra answers (Prabhu, 4 Dec)
+
+All staging values are in `values-staging.yaml`; nothing is waiting on infra for the deploy:
+the webhooks target group ARN, the ALB subnets, the Postgres (RDS Proxy) subnets, the
+`policy-worker` ServiceAccount, Mistral Large 3 and Textract for the connector worker, and the
+deploy role on `nrc/stg/*`. Outside Helm, `nrc-marketing` has only the old `marketing-api` and
+`connector-worker` (image `0e0bdb3`), which the first cutover takes over. GuardDuty Malware
+Protection scans the buckets and writes its result as an object tag, which the live scanner
+will read.
 
 Waiting on code: the live malware scanner (Firoz, NRC-3) before `mediaWorker.replicas` goes to 1,
 the NRC-13 branch for the Meta settings, NRC-8 (#36) for the image validation settings, NRC-12
@@ -235,10 +267,10 @@ and the node's Pod Identity agent (169.254.170.23:80); the migration job reaches
 only. The two CIDR lists are required when it is on, so a half-configured policy can't render.
 
 Staging keeps it off: the VPC CNI network policy agent is off in nrc-stg (Prabhu, 3 Dec), and
-without it the objects are accepted and silently ignored. It needs the agent and the two CIDR
-lists. Then set them in
-`values-staging.yaml`, deploy, and check the API through the ALB, a job end to end, and that a
-pod in another namespace can't reach `marketing-api:8000`.
+without it the objects are accepted and silently ignored. The two CIDR lists are already in
+`values-staging.yaml` (the ALB's three /19 subnets, and the three /22 database subnets). Once
+infra turns the agent on, set `networkPolicy.enabled: true`, deploy, and check the API through
+the ALB, a job end to end, and that a pod in another namespace can't reach `marketing-api:8000`.
 
 ## Worker scaling with KEDA (off in staging)
 
@@ -285,8 +317,7 @@ gets the worker's egress (DNS, Postgres, HTTPS, Pod Identity agent) and no ingre
 
 ## Not covered yet (rest of NRC-26)
 
-Needs AWS access or infra work: the network policy CIDRs and agent, KEDA in the cluster, the
-upload cleanup job's versioned bucket and AWS role, a trace collector, log shipping and the alarms themselves, the backup/restore drill, the rollback
-rehearsal and a load test run on staging, API Gateway/WAF, and the items in "Still to confirm"
-above. Also open: image signing and scanning gates, Argo CD promotion, and the policy worker
-Deployment.
+Needs AWS access or infra work: the network policy agent, KEDA in the cluster, the upload
+cleanup job's versioned bucket and AWS role, a trace collector, log shipping and the alarms
+themselves, the backup/restore drill, the rollback rehearsal and a load test run on staging, and
+API Gateway/WAF. Also open: image signing and scanning gates, and Argo CD promotion.

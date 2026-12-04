@@ -12,6 +12,13 @@ kind: ServiceAccount
 metadata:
   name: connector-worker
 ---
+# Made by infra with its Pod Identity association; nothing ran under it before Helm. The chart's
+# policy worker uses it (create: false), and the Plan step checks that it exists.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: policy-worker
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:

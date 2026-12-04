@@ -18,6 +18,7 @@ app.kubernetes.io/component: {{ .component }}
 {{- define "nrc.workerName" -}}{{ .Values.worker.name | default (printf "%s-worker" .Release.Name) }}{{- end -}}
 {{- define "nrc.uploadCleanupName" -}}{{ .Values.uploadCleanup.name | default (printf "%s-upload-cleanup" .Release.Name) }}{{- end -}}
 {{- define "nrc.mediaWorkerName" -}}{{ .Values.mediaWorker.name | default (printf "%s-media-worker" .Release.Name) }}{{- end -}}
+{{- define "nrc.policyWorkerName" -}}{{ .Values.policyWorker.name | default (printf "%s-policy-worker" .Release.Name) }}{{- end -}}
 
 {{- define "nrc.image" -}}
 {{ required "image.repository is required" .Values.image.repository }}:{{ required "image.tag is required (the git commit)" .Values.image.tag }}

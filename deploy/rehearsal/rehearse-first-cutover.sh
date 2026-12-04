@@ -8,6 +8,7 @@
 # Scenarios, in order, on the same cluster:
 #   1. no cutover allowed               -> refused, nothing changed
 #   2. a second binding on the group    -> refused, nothing changed
+#      2b. a ServiceAccount a workload runs under is missing -> refused, nothing changed
 #   3. first cutover, migration fails   -> refused after the migration, old API and worker untouched
 #   4. first cutover, new pods never ready -> release rolled back, old pods still serving through
 #      the same Service and binding; then restore puts the old Deployments back on the same pods
@@ -235,6 +236,16 @@ t="$(now)"
 run_deploy fail good CUTOVER=allow
 grep -q "is already bound by: marketing-api-extra" "$LOG" || fail "refused for another reason"
 k delete targetgroupbinding.elbv2.k8s.aws marketing-api-extra
+expect_old_untouched
+expect_no_failed_requests "$t"
+
+echo "== 2b. The policy worker's ServiceAccount does not exist yet"
+k delete serviceaccount policy-worker
+t="$(now)"
+run_deploy fail good CUTOVER=allow
+grep -q "the chart doesn't create them: policy-worker" "$LOG" || fail "refused for another reason"
+yq 'select(.kind == "ServiceAccount" and .metadata.name == "policy-worker")' \
+  "$HERE/old-manifests.yaml" | k apply -f -
 expect_old_untouched
 expect_no_failed_requests "$t"
 

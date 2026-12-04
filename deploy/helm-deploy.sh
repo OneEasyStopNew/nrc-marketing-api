@@ -179,6 +179,21 @@ plan() {
     die "these exist and are not managed by release $RELEASE, and the cutover does not hand them over: ${in_the_way[*]}"
   fi
 
+  # A pod can't start under a ServiceAccount that doesn't exist, and helm --wait would only time
+  # out. Each account a running workload uses (a Deployment with replicas above 0 or left to KEDA,
+  # a CronJob) is rendered by the chart or must exist already (infra makes the Pod Identity ones).
+  local account missing=()
+  while read -r account; do
+    [ -n "$account" ] || continue
+    if [ -z "$(yq ea "[select(.kind == \"ServiceAccount\" and .metadata.name == \"$account\")] | length | select(. > 0)" "$RENDERED")" ] \
+      && [ -z "$(get_json "serviceaccount/$account")" ]; then
+      missing+=("$account")
+    fi
+  done < <(yq ea '[select(.kind == "Deployment" and (.spec.replicas == null or .spec.replicas > 0)) | .spec.template.spec.serviceAccountName] + [select(.kind == "CronJob") | .spec.jobTemplate.spec.template.spec.serviceAccountName] | unique | .[]' "$RENDERED")
+  if [ "${#missing[@]}" -gt 0 ]; then
+    die "these ServiceAccounts don't exist in $NAMESPACE and the chart doesn't create them: ${missing[*]} - infra makes the Pod Identity ones (ask for them), or set that workload's serviceAccount.create"
+  fi
+
   # Only one binding may serve a target group: deleting a binding deregisters every target. Checked
   # for each binding the chart renders (the API's and, when enabled, the webhooks one).
   local group arn others

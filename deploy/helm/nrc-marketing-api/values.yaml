@@ -24,6 +24,7 @@ secrets:
   # The connector worker and the upload cleanup job.
   worker: []
   mediaWorker: []
+  policyWorker: []
   migrations: []
 
 podSecurityContext:
@@ -176,6 +177,38 @@ mediaWorker:
   # (120 s at most). A pod killed mid-inspection costs that upload one of its
   # MEDIA_INSPECTION_MAX_ATTEMPTS; its lease expires and another pod picks it up.
   terminationGracePeriodSeconds: 180
+  nodeSelector: {}
+  tolerations: []
+
+# Policy worker (NRC-4, templates/policy-worker.yaml): `python -m app.workers.policy` extracts the
+# clauses of registered policy sources and builds approved bundles' indexes, as marketing_worker,
+# one item at a time per pod. It runs the API image and refuses to start without
+# POLICY_SOURCE_BUCKET. Without it sources stay PENDING and bundles never become READY.
+policyWorker:
+  enabled: true
+  # Deployment name; empty means <release>-policy-worker.
+  name: ""
+  # Leases make more replicas safe; one is enough for a handful of policy files.
+  replicas: 1
+  serviceAccount:
+    create: true
+    name: nrc-marketing-policy-worker
+    annotations: {}
+  resources:
+    # Memory: the worker reads one source (at most POLICY_SOURCE_MAX_BYTES, 50 MiB) and hands it
+    # to a spawned child process that parses it with pypdf (POLICY_SOURCE_MAX_PAGES 500,
+    # POLICY_EXTRACTION_MAX_CHARS 5M). The parent is about 300 MB, the child a fresh interpreter
+    # plus the file, pypdf's objects and the text: about 800 MB at the worst case. Past the limit
+    # the kernel kills the biggest process, the child, and that source ends as UNREADABLE
+    # (app.services.policy_extraction). Most files need far less.
+    # CPU: parsing is CPU-bound and must finish within POLICY_EXTRACTION_TIMEOUT_SECONDS (30 s);
+    # no CPU limit, so it can use idle node CPU.
+    requests: {cpu: 250m, memory: 512Mi, ephemeral-storage: 128Mi}
+    limits: {memory: 1536Mi, ephemeral-storage: 512Mi}
+  # On SIGTERM the worker takes no new lease; the current extraction ends within its 30 s timeout
+  # and an index build writes in one transaction. A pod killed mid-item costs it one of its
+  # POLICY_WORKER_MAX_ATTEMPTS; its lease expires and another pod picks it up.
+  terminationGracePeriodSeconds: 90
   nodeSelector: {}
   tolerations: []
 
