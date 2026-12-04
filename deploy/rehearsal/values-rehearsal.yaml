@@ -23,6 +23,7 @@ worker:
 # chart refuses the API image for it.
 mediaWorker:
   image:
+    repository: nrc-standin
     tag: media-worker
 
 # The policy worker runs the API image, so it plays each release like the connector worker.

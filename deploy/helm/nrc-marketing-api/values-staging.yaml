@@ -43,25 +43,26 @@ env:
   # Validation (NRC-7 text, NRC-8 image) runs live in the connector worker: simulated runs can't
   # be approved, and the simulator modes are refused outside local/demo. Model ids from Firoz
   # (4 Dec), pending Vishnu's confirmation. Mistral Large 3 is enabled on the account and the
-  # connector worker may call it and Textract (Prabhu, 4 Dec). The image settings arrive with
-  # NRC-8 (#36); until then the app ignores them.
+  # connector worker may call it and Textract (Prabhu, 4 Dec). tests/test_chart_values.py checks
+  # the app reads these as live with this model.
   VALIDATION_MODEL_MODE: live
   BEDROCK_VALIDATION_MODEL_ID: mistral.mistral-large-3-675b-instruct
   IMAGE_VALIDATION_MODE: live
   BEDROCK_IMAGE_MODEL_ID: mistral.mistral-large-3-675b-instruct
   # Approvals (NRC-12) last one day on staging, so an approval given over the weekend shows as
-  # expired (blocked before anything is sent) in Monday's demo. The setting arrives with NRC-12.
+  # expired (blocked before anything is sent) in Monday's demo.
   APPROVAL_VALIDITY_DAYS: "1"
-  # PUBLISHING_MODE stays off (the default) until #52 is in main: the worker refuses live
-  # publishing without the approval guard, which would fail the deploy.
+  # Off until someone switches it on on purpose (a values change and a deploy): nothing reaches
+  # Facebook from staging before then. "live" needs the approval guard (in main since #52) and the
+  # Meta Secret.
+  PUBLISHING_MODE: "off"
   # Meta (NRC-13): the staging app is owned by OctavoLab and in development mode, so only people
   # with a role on the app can connect. App id, secret and token key come from Secret
   # marketing-meta (below). The callback is served at /webhooks/meta/oauth/callback (outside /v1)
   # and reaches the API through API Gateway and the webhooks target group
   # (api.webhookTargetGroupBinding). API Gateway drops the stage name (/stg), so the pods see
   # /webhooks/meta/oauth/callback; this is the URI registered in the Meta app. The Graph API
-  # version stays the one pinned in the code (META_GRAPH_VERSION). The settings arrive with the
-  # NRC-13 branch; until then the app ignores them and connect answers 501.
+  # version stays the one pinned in the code (META_GRAPH_VERSION).
   META_OAUTH_REDIRECT_URI: https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/meta/oauth/callback
   META_APP_MODE: development
 
@@ -113,6 +114,11 @@ worker:
 
 mediaWorker:
   name: media-worker
+  image:
+    # Its own ECR repository (Prabhu's handoff: nrc-stg/media-worker), tagged with the
+    # commit. The deploy workflow pushes, looks up and deploys this same repository and
+    # stops if it differs from WORKER_REPOSITORY there.
+    repository: 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/media-worker
   # 0 until the live malware scanner lands (Firoz, NRC-3). MALWARE_SCAN_MODE is live (the
   # default; the simulator is refused outside local and demo) and the live scanner isn't built
   # yet, so a pod would exit at start and crash-loop, and `helm upgrade --wait` would fail the

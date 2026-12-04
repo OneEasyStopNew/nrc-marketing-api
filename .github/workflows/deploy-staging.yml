@@ -58,8 +58,10 @@ jobs:
       RELEASE: nrc-marketing-api
       CHART: deploy/helm/nrc-marketing-api
       IMAGE_TAG: ${{ github.sha }}
-      # The media worker's image: same repository, its own immutable tag.
-      WORKER_IMAGE_TAG: ${{ github.sha }}-worker
+      # The media worker's image (docker build --target worker, with ffmpeg): its own
+      # repository, tagged with the commit like the API image.
+      WORKER_REPOSITORY: ${{ vars.ECR_REGISTRY }}/nrc-stg/media-worker
+      WORKER_IMAGE_TAG: ${{ github.sha }}
     steps:
       - name: Only main deploys
         if: github.ref != 'refs/heads/main'
@@ -77,6 +79,12 @@ jobs:
             echo "values-staging.yaml still has placeholder values" >&2
             exit 1
           fi
+          # The worker image is pushed, looked up and deployed from one repository.
+          pinned="$(yq '.mediaWorker.image.repository' "$CHART/values-staging.yaml")"
+          if [ "$pinned" != "$WORKER_REPOSITORY" ]; then
+            echo "values-staging.yaml pins the worker image to $pinned, the workflow pushes $WORKER_REPOSITORY" >&2
+            exit 1
+          fi
 
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
@@ -90,10 +98,10 @@ jobs:
       - name: Build and push the images (tags = commit; ECR tags are immutable)
         run: |
           set -euo pipefail
-          build_push() {  # <tag> [docker build args]: build and push, unless the tag exists
-            local tag="$1" image="$REPOSITORY:$1"
-            shift
-            if aws ecr describe-images --repository-name "${REPOSITORY#*/}" \
+          build_push() {  # <repository> <tag> [docker build args]: unless the tag exists
+            local repository="$1" tag="$2" image="$1:$2"
+            shift 2
+            if aws ecr describe-images --repository-name "${repository#*/}" \
                 --image-ids imageTag="$tag" >/dev/null 2>&1; then
               echo "$image already exists; deploying it as is"
             else
@@ -103,9 +111,23 @@ jobs:
           }
           # The API image (also the connector worker, migration and cleanup jobs): the
           # Dockerfile's last stage, exactly what a plain `docker build .` produces.
-          build_push "$IMAGE_TAG"
+          build_push "$REPOSITORY" "$IMAGE_TAG"
           # The media worker's image: the same layers (cached from the build above) plus ffmpeg.
-          build_push "$WORKER_IMAGE_TAG" --target worker
+          build_push "$WORKER_REPOSITORY" "$WORKER_IMAGE_TAG" --target worker
+
+      - name: Record the commit and image digests
+        run: |
+          set -euo pipefail
+          digest() {  # <repository> <tag>
+            aws ecr describe-images --repository-name "${1#*/}" --image-ids imageTag="$2" \
+              --query 'imageDetails[0].imageDigest' --output text
+          }
+          {
+            echo "### Deployed build"
+            echo "- commit: \`$GITHUB_SHA\`"
+            echo "- API image (API, connector worker, policy worker, jobs): \`$REPOSITORY@$(digest "$REPOSITORY" "$IMAGE_TAG")\`"
+            echo "- media worker image: \`$WORKER_REPOSITORY@$(digest "$WORKER_REPOSITORY" "$WORKER_IMAGE_TAG")\`"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
@@ -201,7 +223,7 @@ jobs:
         run: |
           deploy/helm-deploy.sh plan -f "$CHART/values-staging.yaml" \
             --set image.repository="$REPOSITORY" --set image.tag="$IMAGE_TAG" \
-            --set mediaWorker.image.repository="$REPOSITORY" \
+            --set mediaWorker.image.repository="$WORKER_REPOSITORY" \
             --set mediaWorker.image.tag="$WORKER_IMAGE_TAG"
 
       # deploy/helm-deploy.sh explains the first cutover; the rehearsal runs this same script.
@@ -211,11 +233,14 @@ jobs:
         run: |
           deploy/helm-deploy.sh deploy -f "$CHART/values-staging.yaml" \
             --set image.repository="$REPOSITORY" --set image.tag="$IMAGE_TAG" \
-            --set mediaWorker.image.repository="$REPOSITORY" \
+            --set mediaWorker.image.repository="$WORKER_REPOSITORY" \
             --set mediaWorker.image.tag="$WORKER_IMAGE_TAG"
 
       - name: Show what is running
         if: always()
         run: |
           kubectl -n "$NAMESPACE" get deploy,pods,jobs -l app.kubernetes.io/instance="$RELEASE" || true
+          # The digest each running container actually pulled, to match the recorded ones.
+          kubectl -n "$NAMESPACE" get pods -l app.kubernetes.io/instance="$RELEASE" \
+            -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{range .status.containerStatuses[*]}{.imageID}{" "}{end}{"\n"}{end}' || true
           helm -n "$NAMESPACE" history "$RELEASE" --max 5 || true

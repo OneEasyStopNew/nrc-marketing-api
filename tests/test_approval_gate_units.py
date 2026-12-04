@@ -23,6 +23,7 @@ from app.models.enums import (
 )
 from app.schemas.approvals import (
     ApprovalManifest,
+    BlockerCode,
     ManifestContent,
     ManifestCreative,
     ManifestMediaAuthorization,
@@ -123,8 +124,65 @@ def _state(media: list[ManifestMediaAuthorization]) -> VersionState:
         current_version=1,
         manifest=manifest,
         runs={},
-        latest_snapshot=LatestSnapshot(snapshot_id, 1, RecruitmentStatus.RECRUITING),
+        latest_snapshot=LatestSnapshot(snapshot_id, 1, RecruitmentStatus.RECRUITING, None, None),
     )
+
+
+def _in_window(
+    starts_at: datetime | None,
+    ends_at: datetime | None,
+    status: RecruitmentStatus = RecruitmentStatus.RECRUITING,
+) -> VersionState:
+    state = _state([])
+    snapshot_id = state.manifest.study.snapshot_id
+    return replace(
+        state, latest_snapshot=LatestSnapshot(snapshot_id, 1, status, starts_at, ends_at)
+    )
+
+
+DAY = timedelta(days=1)
+
+
+@pytest.mark.parametrize(
+    ("starts_at", "ends_at", "status", "recruitment"),
+    [
+        pytest.param(None, None, RecruitmentStatus.RECRUITING, None, id="no-dates"),
+        pytest.param(NOW - 30 * DAY, None, RecruitmentStatus.RECRUITING, None, id="open-ended"),
+        pytest.param(NOW, NOW + DAY, RecruitmentStatus.RECRUITING, None, id="starts-exactly-now"),
+        pytest.param(NOW - DAY, NOW + DAY, RecruitmentStatus.RECRUITING, None, id="inside"),
+        pytest.param(NOW - 30 * DAY, NOW, RecruitmentStatus.RECRUITING, "past", id="ends-now"),
+        pytest.param(NOW - 30 * DAY, NOW - DAY, RecruitmentStatus.RECRUITING, "past", id="ended"),
+        pytest.param(None, NOW - DAY, RecruitmentStatus.RECRUITING, "past", id="ended-no-start"),
+        pytest.param(NOW + DAY, None, RecruitmentStatus.RECRUITING, "future", id="not-started"),
+        pytest.param(None, None, RecruitmentStatus.CLOSED, "closed", id="closed-by-source"),
+    ],
+)
+def test_the_gate_reads_the_recruitment_window_at_the_time_of_the_check(
+    starts_at: datetime | None,
+    ends_at: datetime | None,
+    status: RecruitmentStatus,
+    recruitment: str | None,
+) -> None:
+    # The stored status says recruiting in every case but the last: the dates decide (NRC-2).
+    state = _in_window(starts_at, ends_at, status)
+
+    blockers = [b for b in evaluate(state, NOW).blockers if b.code is BlockerCode.STUDY_CLOSED]
+    findings = stale_findings(state.manifest, NOW + 30 * DAY, state, NOW)
+
+    assert len(blockers) == (0 if recruitment is None else 1)
+    assert [(f.reason, f.details.get("recruitment")) for f in findings] == (
+        [] if recruitment is None else [(StaleReason.STUDY_CLOSED, recruitment)]
+    )
+
+
+def test_an_ended_window_says_recruitment_ended_rather_than_closed() -> None:
+    [blocker] = [
+        b
+        for b in evaluate(_in_window(None, NOW - DAY), NOW).blockers
+        if b.code is BlockerCode.STUDY_CLOSED
+    ]
+
+    assert "has ended" in blocker.message
 
 
 def test_an_approval_goes_stale_when_its_media_authorization_expires() -> None:

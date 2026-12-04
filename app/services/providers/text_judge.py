@@ -5,6 +5,7 @@ Bedrock adapter, which the factory imports only for live mode. This step holds t
 building the prompt and verifying the answer come in later steps.
 """
 
+import logging
 import re
 from dataclasses import dataclass
 from enum import StrEnum
@@ -30,6 +31,8 @@ NOVA_LITE_MODEL_ID: Final = "amazon.nova-lite-v1:0"
 NOVA_PRO_MODEL_ID: Final = "amazon.nova-pro-v1:0"
 CLAUDE_HAIKU_5_5_MODEL_ID: Final = "us.anthropic.claude-haiku-5-5"
 CLAUDE_SONNET_5_5_MODEL_ID: Final = "us.anthropic.claude-sonnet-5-5"
+# Callable now (US inference profile); the candidate fallback for Mistral (NRC-8 evaluation).
+CLAUDE_SONNET_4_6_MODEL_ID: Final = "us.anthropic.claude-sonnet-4-6"
 MISTRAL_LARGE_3_MODEL_ID: Final = "mistral.mistral-large-3-675b-instruct"
 GPT_OSS_120B_MODEL_ID: Final = "openai.gpt-oss-120b-1:0"
 SUPPORTED_BEDROCK_JUDGE_MODEL_IDS: Final = frozenset(
@@ -38,12 +41,22 @@ SUPPORTED_BEDROCK_JUDGE_MODEL_IDS: Final = frozenset(
         NOVA_PRO_MODEL_ID,
         CLAUDE_HAIKU_5_5_MODEL_ID,
         CLAUDE_SONNET_5_5_MODEL_ID,
+        CLAUDE_SONNET_4_6_MODEL_ID,
         MISTRAL_LARGE_3_MODEL_ID,
         GPT_OSS_120B_MODEL_ID,
     }
 )
 
+# Vision models the image judge may use: the shortlist of the NRC-8 evaluation (30 Nov 2026,
+# _context/NRC-8-image-eval-2026-11-30.md). Extend after evaluating another one.
+SUPPORTED_BEDROCK_IMAGE_MODEL_IDS: Final = frozenset(
+    {MISTRAL_LARGE_3_MODEL_ID, CLAUDE_SONNET_4_6_MODEL_ID}
+)
+
+logger = logging.getLogger(__name__)
+
 SIMULATED_JUDGE_MODEL_ID: Final = "simulator:judge-v1"
+SIMULATED_IMAGE_JUDGE_MODEL_ID: Final = "simulator:image-judge-v1"
 FAKE_RULE_ID: Final = "FAKE-01"
 UNKNOWN_EVIDENCE_KEY: Final = "NOT-IN-CONTEXT"
 _SIMULATED_PREFIX: Final = "SIMULATED: "
@@ -92,6 +105,37 @@ class JudgeAnswer(_AnswerModel):
     results: list[JudgeRuleAnswer] = Field(min_length=1, max_length=MAX_RULES_PER_CALL)
 
 
+class ImageFinding(_AnswerModel):
+    """One offending part of an image. excerpt is visible text copied exactly (None for a picture
+    or a layout problem); box is the model's estimate, [x0, y0, x1, y1] as fractions of the image,
+    never trusted as exact (text boxes come from OCR)."""
+
+    excerpt: str | None = Field(default=None, min_length=1, max_length=_MAX_EXCERPT_CHARS)
+    box: list[float] | None = Field(default=None, max_length=4)
+    suggested_correction: str | None = Field(default=None, max_length=500)
+
+
+class ImageRuleAnswer(_AnswerModel):
+    rule_id: str = Field(min_length=1, max_length=40)
+    result: Literal[
+        RuleResultValue.PASS,
+        RuleResultValue.FAIL,
+        RuleResultValue.NOT_APPLICABLE,
+        RuleResultValue.UNABLE_TO_ASSESS,
+    ]
+    explanation: str = Field(min_length=1, max_length=1000)
+    exception_node_key: str | None = None
+    evidence_node_keys: list[str] = Field(default_factory=list, max_length=20)
+    findings: list[ImageFinding] = Field(default_factory=list, max_length=20)
+
+
+class ImageAnswer(_AnswerModel):
+    """The JSON an image judge call must answer with (NRC-8); untrusted until
+    app.services.image_judging verifies it."""
+
+    results: list[ImageRuleAnswer] = Field(min_length=1, max_length=MAX_RULES_PER_CALL)
+
+
 class SuggestAnswerItem(_AnswerModel):
     input_kind: ValidationInputKind
     # The whole new field text; its length is checked per field by the verifier.
@@ -118,6 +162,18 @@ class SuggestField:
 
 
 @dataclass(frozen=True, slots=True)
+class ImageInput:
+    # The image a vision call looks at, as stored (never re-encoded). format is a Converse image
+    # format name.
+    content: bytes
+    format: Literal["png", "jpeg", "webp", "gif"]
+
+    def __repr__(self) -> str:
+        # Never the bytes: a request is logged and shown in test failures.
+        return f"ImageInput(format={self.format!r}, bytes={len(self.content)})"
+
+
+@dataclass(frozen=True, slots=True)
 class JudgeRequest:
     system: str
     user: str
@@ -127,8 +183,10 @@ class JudgeRequest:
     text: str
     max_output_tokens: int
     # A rewrite-suggestion call instead of a rule check; the simulator reads `suggest_fields`.
-    purpose: Literal["judge", "suggest"] = "judge"
+    # "image" is a vision rule check (NRC-8): `image` is set and the answer is an ImageAnswer.
+    purpose: Literal["judge", "suggest", "image"] = "judge"
     suggest_fields: tuple[SuggestField, ...] = ()
+    image: ImageInput | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,12 +204,56 @@ class JudgeReply:
 class TextJudge(Protocol):
     """One judge model. Implementations hold no per-call state."""
 
-    model_id: str
-    is_simulated: bool
+    @property
+    def model_id(self) -> str: ...
+
+    @property
+    def is_simulated(self) -> bool: ...
 
     async def judge(self, request: JudgeRequest) -> JudgeReply:
         """The model's reply to one request. Raises a ProviderError subclass on failure."""
         ...
+
+
+class FallbackTextJudge:
+    """A judge with a second model for when the first can't be used.
+
+    Falls back only on failures another try of the same model won't fix: a retired model, denied
+    access or a refused request (ProviderConfigError, ProviderRejectedError). Throttling and
+    timeouts stay the job's retries on the first model. The fallback's own errors propagate, so
+    with both unusable the job ends as before (a run that needs review, never PASS). A reply
+    carries the model that answered, and that is what gets stored. run_judge also asks the
+    fallback once when the first model keeps giving answers that fail verification.
+    """
+
+    is_simulated = False
+
+    def __init__(self, primary: TextJudge, fallback: TextJudge) -> None:
+        if primary.model_id == fallback.model_id:
+            raise ProviderConfigError("The fallback judge model must differ from the first")
+        self.primary = primary
+        self.fallback = fallback
+
+    @property
+    def model_id(self) -> str:
+        # The configured first choice; each reply names the model that really answered.
+        return self.primary.model_id
+
+    def __repr__(self) -> str:
+        return f"FallbackTextJudge({self.primary.model_id!r} -> {self.fallback.model_id!r})"
+
+    async def judge(self, request: JudgeRequest) -> JudgeReply:
+        try:
+            return await self.primary.judge(request)
+        except (ProviderConfigError, ProviderRejectedError) as error:
+            # Codes and model ids only: never the prompt, the text or the provider's message.
+            logger.warning(
+                "judge model %s unusable (%s), using fallback %s",
+                self.primary.model_id,
+                error.code,
+                self.fallback.model_id,
+            )
+            return await self.fallback.judge(request)
 
 
 class SimulatedJudgeScenario(StrEnum):
@@ -170,17 +272,21 @@ class SimulatedTextJudge:
     handling, never judging quality. Every explanation starts with "SIMULATED: ".
     """
 
-    model_id = SIMULATED_JUDGE_MODEL_ID
     is_simulated = True
 
-    def __init__(self, scenario: SimulatedJudgeScenario = SimulatedJudgeScenario.PASS_ALL) -> None:
+    def __init__(
+        self,
+        scenario: SimulatedJudgeScenario = SimulatedJudgeScenario.PASS_ALL,
+        model_id: str = SIMULATED_JUDGE_MODEL_ID,
+    ) -> None:
         self.scenario = scenario
+        self.model_id = model_id
 
     def __repr__(self) -> str:
         return f"SimulatedTextJudge(scenario={self.scenario.value!r})"
 
     async def judge(self, request: JudgeRequest) -> JudgeReply:
-        if not request.rule_ids and request.purpose == "judge":
+        if not request.rule_ids and request.purpose != "suggest":
             raise ProviderRejectedError("SIMULATED judge: the request names no rules")
         if request.purpose == "suggest" and self.scenario not in (
             SimulatedJudgeScenario.TIMEOUT,
@@ -188,6 +294,12 @@ class SimulatedTextJudge:
             SimulatedJudgeScenario.MALFORMED,
         ):
             return self._reply(_suggest(request, self.scenario).model_dump_json(), "end_turn")
+        if request.purpose == "image" and self.scenario in (
+            SimulatedJudgeScenario.PASS_ALL,
+            SimulatedJudgeScenario.FAIL_FIRST,
+            SimulatedJudgeScenario.FAKE_CITATION,
+        ):
+            return self._reply(_image_answer(request, self.scenario).model_dump_json(), "end_turn")
         match self.scenario:
             case SimulatedJudgeScenario.TIMEOUT:
                 raise ProviderUnavailableError("SIMULATED judge: the model could not be reached")
@@ -248,6 +360,37 @@ def _fake_citation(request: JudgeRequest) -> JudgeAnswer:
     return JudgeAnswer(results=[*results, _pass(FAKE_RULE_ID)])
 
 
+def _image_answer(request: JudgeRequest, scenario: SimulatedJudgeScenario) -> ImageAnswer:
+    # Labelled like every simulated answer: it looks at nothing.
+    results = [
+        ImageRuleAnswer(
+            rule_id=rule_id,
+            result=RuleResultValue.PASS,
+            explanation=f"{_SIMULATED_PREFIX}no problem found",
+            evidence_node_keys=[UNKNOWN_EVIDENCE_KEY]
+            if scenario is SimulatedJudgeScenario.FAKE_CITATION
+            else [],
+        )
+        for rule_id in request.rule_ids
+    ]
+    if scenario is SimulatedJudgeScenario.FAIL_FIRST:
+        results[0] = ImageRuleAnswer(
+            rule_id=request.rule_ids[0],
+            result=RuleResultValue.FAIL,
+            explanation=f"{_SIMULATED_PREFIX}the image breaks this rule",
+            findings=[ImageFinding(box=[0.1, 0.1, 0.5, 0.3])],
+        )
+    if scenario is SimulatedJudgeScenario.FAKE_CITATION:
+        results.append(
+            ImageRuleAnswer(
+                rule_id=FAKE_RULE_ID,
+                result=RuleResultValue.PASS,
+                explanation=f"{_SIMULATED_PREFIX}no problem found",
+            )
+        )
+    return ImageAnswer(results=results)
+
+
 def _suggest(request: JudgeRequest, scenario: SimulatedJudgeScenario) -> SuggestAnswer:
     # Removes each flagged excerpt; a field failed for something missing gets a labelled note
     # instead (it still fails the code checks, so the verifier drops it).
@@ -284,18 +427,76 @@ def judge_model_id(settings: Settings) -> str | None:
     return settings.bedrock_validation_model_id
 
 
+def image_judge_model_id(settings: Settings) -> str | None:
+    # The vision model IMAGE_VALIDATION_MODE will use; None when it is off.
+    if settings.image_validation_mode == "off":
+        return None
+    if settings.image_validation_mode == "simulator":
+        return SIMULATED_IMAGE_JUDGE_MODEL_ID
+    return settings.bedrock_image_model_id
+
+
+def _model_problems(
+    model_id: str | None,
+    fallback_id: str | None,
+    model_name: str,
+    fallback_name: str,
+    supported: frozenset[str],
+) -> list[str]:
+    problems: list[str] = []
+    if not model_id:
+        return [f"missing {model_name}"]
+    listed = ", ".join(sorted(supported))
+    if model_id not in supported:
+        problems.append(f"{model_name} is not a supported model (use one of: {listed})")
+    if fallback_id is not None:
+        if fallback_id not in supported:
+            problems.append(f"{fallback_name} is not a supported model (use one of: {listed})")
+        if fallback_id == model_id:
+            problems.append(f"{fallback_name} must differ from {model_name}")
+    return problems
+
+
 def missing_live_judge_settings(settings: Settings) -> list[str]:
-    # What live mode lacks for the judge; messages name settings, never values. Empty for the
-    # other modes.
+    # What live mode lacks for the judge and the suggestion step; messages name settings, never
+    # values. Empty for the other modes.
     if settings.validation_model_mode != "live":
         return []
-    model_id = settings.bedrock_validation_model_id
-    if not model_id:
-        return ["missing BEDROCK_VALIDATION_MODEL_ID"]
-    if model_id not in SUPPORTED_BEDROCK_JUDGE_MODEL_IDS:
-        supported = ", ".join(sorted(SUPPORTED_BEDROCK_JUDGE_MODEL_IDS))
-        return [f"BEDROCK_VALIDATION_MODEL_ID is not a supported model (use one of: {supported})"]
-    return []
+    problems = _model_problems(
+        settings.bedrock_validation_model_id,
+        settings.bedrock_validation_fallback_model_id,
+        "BEDROCK_VALIDATION_MODEL_ID",
+        "BEDROCK_VALIDATION_FALLBACK_MODEL_ID",
+        SUPPORTED_BEDROCK_JUDGE_MODEL_IDS,
+    )
+    if settings.bedrock_suggestion_model_id is not None:
+        problems += _model_problems(
+            settings.bedrock_suggestion_model_id,
+            settings.bedrock_suggestion_fallback_model_id,
+            "BEDROCK_SUGGESTION_MODEL_ID",
+            "BEDROCK_SUGGESTION_FALLBACK_MODEL_ID",
+            SUPPORTED_BEDROCK_JUDGE_MODEL_IDS,
+        )
+    elif settings.bedrock_suggestion_fallback_model_id is not None:
+        problems.append("BEDROCK_SUGGESTION_FALLBACK_MODEL_ID needs BEDROCK_SUGGESTION_MODEL_ID")
+    return problems
+
+
+def missing_live_image_settings(settings: Settings) -> list[str]:
+    # What IMAGE_VALIDATION_MODE=live lacks: a vision model from the evaluated shortlist, and the
+    # live text judge (the image's text goes through the text rules). Empty for other modes.
+    if settings.image_validation_mode != "live":
+        return []
+    problems = _model_problems(
+        settings.bedrock_image_model_id,
+        settings.bedrock_image_fallback_model_id,
+        "BEDROCK_IMAGE_MODEL_ID",
+        "BEDROCK_IMAGE_FALLBACK_MODEL_ID",
+        SUPPORTED_BEDROCK_IMAGE_MODEL_IDS,
+    )
+    if settings.validation_model_mode != "live":
+        problems.append("IMAGE_VALIDATION_MODE=live needs VALIDATION_MODEL_MODE=live")
+    return problems
 
 
 def judge_call_budget_seconds(settings: Settings) -> float:
@@ -318,7 +519,55 @@ def text_judge_from_settings(settings: Settings) -> TextJudge | None:
     problems = missing_live_judge_settings(settings)
     if problems:
         raise ProviderConfigError(f"The live text judge is not configured: {'; '.join(problems)}")
+    return _live_judge(
+        settings,
+        settings.bedrock_validation_model_id,
+        settings.bedrock_validation_fallback_model_id,
+    )
+
+
+def image_judge_from_settings(settings: Settings) -> TextJudge | None:
+    """The vision judge for IMAGE_VALIDATION_MODE; None when it is off.
+
+    Raises:
+        ProviderConfigError: live mode lacks a setting. It never falls back to the simulator.
+    """
+    if settings.image_validation_mode == "off":
+        return None
+    if settings.image_validation_mode == "simulator":
+        return SimulatedTextJudge(model_id=SIMULATED_IMAGE_JUDGE_MODEL_ID)
+    problems = missing_live_image_settings(settings)
+    if problems:
+        raise ProviderConfigError(f"The live image judge is not configured: {'; '.join(problems)}")
+    return _live_judge(
+        settings, settings.bedrock_image_model_id, settings.bedrock_image_fallback_model_id
+    )
+
+
+def suggestion_judge_from_settings(settings: Settings) -> TextJudge | None:
+    """The judge for the rewrite-suggestion step: its own model when BEDROCK_SUGGESTION_MODEL_ID
+    is set, else the text judge's (fallback included), so the two can move apart later without
+    a code change.
+
+    Raises:
+        ProviderConfigError: live mode lacks a setting. It never falls back to the simulator.
+    """
+    own = settings.bedrock_suggestion_model_id
+    if settings.validation_model_mode != "live" or own is None:
+        return text_judge_from_settings(settings)
+    problems = missing_live_judge_settings(settings)
+    if problems:
+        raise ProviderConfigError(f"The live text judge is not configured: {'; '.join(problems)}")
+    return _live_judge(settings, own, settings.bedrock_suggestion_fallback_model_id)
+
+
+def _live_judge(settings: Settings, model_id: str | None, fallback_id: str | None) -> TextJudge:
     # Imported here so the API process never loads boto3 or the adapter.
     from app.services.providers.bedrock_judge import BedrockTextJudge
 
-    return BedrockTextJudge.from_settings(settings)
+    if not model_id:
+        raise ProviderConfigError("The Bedrock judge is not configured; missing model id")
+    primary = BedrockTextJudge.for_model(settings, model_id)
+    if fallback_id is None:
+        return primary
+    return FallbackTextJudge(primary, BedrockTextJudge.for_model(settings, fallback_id))

@@ -30,8 +30,9 @@ from app.core.errors import (
     NotFoundError,
     SelfApprovalError,
 )
-from app.models import Approval, ApprovalInvalidation, Creative
-from app.models.enums import ApprovalDecision, InvalidationSource, StaleReason
+from app.models import Approval, ApprovalInvalidation, ChannelAccount, Creative
+from app.models.channel_accounts import AccountChannel
+from app.models.enums import ApprovalDecision, Channel, InvalidationSource, StaleReason
 from app.schemas.approvals import (
     MANIFEST_SCHEMA,
     Adjudication,
@@ -51,6 +52,7 @@ from app.schemas.approvals import (
     RequiredAdjudication,
 )
 from app.services import idempotency, tenancy
+from app.services.account_access import visible_accounts
 from app.services.approval_gate import (
     Evaluation,
     StateLoader,
@@ -63,6 +65,7 @@ from app.services.approval_gate import (
 )
 from app.services.approval_invalidations import StaleFinding, record, record_many
 from app.services.approval_placement import DispatchPlacement, placement_refusal
+from app.services.channel_accounts import PUBLISHABLE
 from app.services.creatives import visible_to
 from app.services.study_locks import share_study_lock
 
@@ -138,7 +141,8 @@ async def get_manifest(
     approving it (PLACEMENT_MISSING without an account).
 
     Raises:
-        NotFoundError: no such creative or version visible to the caller.
+        NotFoundError: no such creative or version visible to the caller, or a channel account
+            the caller can't use (see _check_channel_account).
     """
     creative = await _visible_creative(db, ctx, creative_id)
     state = await _version_state(
@@ -146,6 +150,7 @@ async def get_manifest(
         creative_id,
         creative.current_version if version is None else version,
     )
+    await _check_channel_account(db, ctx, channel_account_id, state.manifest.placement.channel)
     state = with_channel_account(state, channel_account_id)
     evaluation = _decision_gate(state, now)
     latest = await _latest_decision(db, ctx.tenant_id, creative_id)
@@ -173,7 +178,8 @@ async def decide(
     already recorded (same Idempotency-Key, or the same decision by the same approver).
 
     Raises:
-        NotFoundError: no such creative or version visible to the caller.
+        NotFoundError: no such creative or version visible to the caller, or a channel account
+            the caller can't use (see _check_channel_account).
         SelfApprovalError: the approver wrote or generated the content (separation is on).
         ApprovalManifestMismatchError: the manifest changed since the reviewer loaded it.
         DecisionConflictError: another decision was recorded since (expected_sequence).
@@ -189,12 +195,13 @@ async def decide(
 
     creative = await _lock_creative(db, ctx, body.creative_id)
     await share_study_lock(db, creative.study_id)
-    state = with_channel_account(
-        await _version_state(
-            StateLoader(db, ctx.tenant_id), body.creative_id, body.creative_version
-        ),
-        body.channel_account_id,
+    version_state = await _version_state(
+        StateLoader(db, ctx.tenant_id), body.creative_id, body.creative_version
     )
+    await _check_channel_account(
+        db, ctx, body.channel_account_id, version_state.manifest.placement.channel
+    )
+    state = with_channel_account(version_state, body.channel_account_id)
     approving = body.decision is ApprovalDecision.APPROVE
     if (
         approving
@@ -701,6 +708,32 @@ async def _version_state(loader: StateLoader, creative_id: UUID, version: int) -
     if state is None:
         raise NotFoundError("Creative version not found.")
     return state
+
+
+async def _check_channel_account(
+    db: AsyncSession, ctx: TenantContext, account_id: UUID | None, channel: Channel
+) -> None:
+    """The channel account a reviewer approves for must be one they could publish to: in the
+    tenant, visible to them through NRC-31's groups, connected (CONNECTED, or TEST_ONLY while
+    the Meta app is in development mode) and on the version's channel. No account is checked
+    later (PLACEMENT_MISSING).
+
+    Raises:
+        NotFoundError: anything else, so another tenant's or another group's ids look unknown.
+    """
+    if account_id is None:
+        return
+    found = await db.scalar(
+        select(ChannelAccount.id).where(
+            ChannelAccount.tenant_id == ctx.tenant_id,
+            ChannelAccount.id == account_id,
+            ChannelAccount.channel == AccountChannel(channel.value),
+            ChannelAccount.state.in_(PUBLISHABLE),
+            visible_accounts(ctx),
+        )
+    )
+    if found is None:
+        raise NotFoundError("Channel account not found.")
 
 
 async def _visible_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) -> _Creative:

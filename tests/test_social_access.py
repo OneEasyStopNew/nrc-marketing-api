@@ -389,7 +389,8 @@ async def test_account_capabilities_name_each_state(
         availability,
         can_publish,
     )
-    assert body["publishable_content_types"] == (["image"] if can_publish else [])
+    built = ["text", "image", "short_video"]
+    assert body["publishable_content_types"] == (built if can_publish else [])
     assert body["capability_stale"] is False
     assert body["record"]["network"] == "facebook"
 

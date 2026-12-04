@@ -24,6 +24,7 @@ from app.api.routes import (
     policies,
     policy_admin,
     policy_uploads,
+    publications,
     social_access,
     studies,
     workflows,
@@ -43,6 +44,7 @@ from app.services.channel_accounts import meta_config
 from app.services.demo_stubs import DemoStubs
 from app.services.media import configure_pillow
 from app.services.meta_graph import HttpMetaGraph
+from app.services.publication_approval import build_approval_guard
 from app.services.storage import ObjectStorage
 
 API_PREFIX = "/v1/marketing"
@@ -81,6 +83,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 else None
             )
             # Without every Meta setting, connecting accounts answers 501; listing still works.
+            # NRC-12's dispatch guard (None only in a build without it: publications fail closed).
+            app.state.approval_guard = build_approval_guard()
             app.state.meta_config = meta_config(settings)
             app.state.meta_graph = (
                 HttpMetaGraph(
@@ -133,6 +137,7 @@ def create_app() -> FastAPI:
         channel_accounts.router,
         social_access.router,
         approvals.router,
+        publications.router,
         policy_uploads.router,
         policy_admin.router,
     ):

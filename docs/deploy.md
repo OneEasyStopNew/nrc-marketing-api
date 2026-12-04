@@ -12,9 +12,10 @@ Two images, five workloads, one Helm chart: `deploy/helm/nrc-marketing-api`.
 
 The API image is a plain `docker build .` (the Dockerfile's last stage). The worker image is
 `docker build --target worker`: the same layers plus ffmpeg/ffprobe, which the media worker
-needs and the API doesn't. In staging both live in `nrc-stg/marketing-api`, tagged `<commit>`
-and `<commit>-worker`. The chart refuses to render the media worker without
-`mediaWorker.image.tag`, or with the API image.
+needs and the API doesn't. In staging each has its own ECR repository, both tagged with the
+commit: `nrc-stg/marketing-api` and `nrc-stg/media-worker` (pinned in `values-staging.yaml`; the
+deploy stops if the workflow's `WORKER_REPOSITORY` differs). The chart refuses to render the media
+worker without `mediaWorker.image.tag`, or with the API image.
 
 Names default to `<release>-api` / `<release>-worker` / `<release>-media-worker` /
 `<release>-policy-worker`; staging fixes them in `values-staging.yaml` (`api.name`, `worker.name`,
@@ -28,7 +29,9 @@ GitHub Actions > **Deploy staging** > Run workflow (from `main`):
 1. the full CI (lint, types, migrations, tests, chart render) runs first;
 2. OIDC into AWS (role `nrc-stg-gha-api-deploy`, trusted only from this repository's `staging`
    environment), build both images and push `nrc-stg/marketing-api:<commit sha>` and
-   `:<commit sha>-worker`. ECR tags are immutable, so a rerun of the same commit reuses them;
+   `nrc-stg/media-worker:<commit sha>`. ECR tags are immutable, so a rerun of the same commit
+   reuses them. The run summary records the commit and both image digests ("Deployed build"), and
+   "Show what is running" lists the digest each pod pulled;
 3. the three database Secrets and the Meta Secret are rebuilt from Secrets Manager (below). RDS
    rotates the nrc_admin password, so it is read on every deploy;
 4. `deploy/helm-deploy.sh deploy`, which runs `helm upgrade --install --rollback-on-failure
@@ -75,7 +78,7 @@ objects back exactly as they were:
 ```bash
 RELEASE=nrc-marketing-api NAMESPACE=nrc-marketing CHART=deploy/helm/nrc-marketing-api \
   deploy/helm-deploy.sh restore -f deploy/helm/nrc-marketing-api/values-staging.yaml \
-  --set image.repository=<repo> --set image.tag=<sha> --set mediaWorker.image.tag=<sha>-worker
+  --set image.tag=<sha> --set mediaWorker.image.tag=<sha>
 ```
 
 `restore` uninstalls the release, which keeps the Service and binding. It recreates the old
@@ -126,8 +129,7 @@ Meta (NRC-13): the staging Meta app belongs to OctavoLab and is in development m
 redirect URI is `https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/meta/oauth/callback`
 (`META_OAUTH_REDIRECT_URI`). The API serves it at `/webhooks/meta/oauth/callback`, outside `/v1`,
 and API Gateway sends it to a second target group, `nrc-stg-webhooks`, bound to the same Service
-(`api.webhookTargetGroupBinding`). The Graph API version is the one pinned in the code. The Meta
-settings arrive with the NRC-13 branch; until it is merged the app ignores them.
+(`api.webhookTargetGroupBinding`). The Graph API version is the one pinned in the code.
 
 The migration job sets the two passwords on `marketing_app` and `marketing_worker` (as SCRAM
 verifiers, so the clear password never reaches the database logs), because RDS Proxy logs in
@@ -252,10 +254,13 @@ deploy role on `nrc/stg/*`. Outside Helm, `nrc-marketing` has only the old `mark
 Protection scans the buckets and writes its result as an object tag, which the live scanner
 will read.
 
-Waiting on code: the live malware scanner (Firoz, NRC-3) before `mediaWorker.replicas` goes to 1,
-the NRC-13 branch for the Meta settings, NRC-8 (#36) for the image validation settings, NRC-12
-(#43) for `APPROVAL_VALIDITY_DAYS`, and #52 in main before `PUBLISHING_MODE` goes to `live` (the
-worker refuses live publishing without the approval guard).
+`tests/test_chart_values.py` loads the staging env into the app's own settings and checks what
+the app does with it: live text and image validation on the chosen model (Textract for OCR),
+approvals that expire after one day with a separate reviewer, the Meta callback on the path the
+API serves, and publishing off. It runs in CI on every commit, so it covers the deploy commit.
+`PUBLISHING_MODE` goes to `live` only with a values change made on purpose.
+
+Waiting on code: the live malware scanner (Firoz, #58) before `mediaWorker.replicas` goes to 1.
 
 ## Network policies (off in staging)
 

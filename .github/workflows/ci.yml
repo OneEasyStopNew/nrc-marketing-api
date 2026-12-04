@@ -197,7 +197,8 @@ jobs:
           refuses "image.tag is required" -f "$chart/values-staging.yaml"
           refuses "mediaWorker.image.tag is required" -f "$chart/values-staging.yaml" --set image.tag=ci
           refuses "mediaWorker.image is the API image" -f "$chart/values-staging.yaml" \
-            --set image.tag=ci --set mediaWorker.image.tag=ci
+            --set image.tag=ci --set mediaWorker.image.tag=ci \
+            --set mediaWorker.image.repository=
           # The first cutover (deploy/helm-deploy.sh) relies on these: Helm never deletes the
           # Service or the binding, and the Service reaches the old pods' unnamed port too.
           expect "Service and bindings are never deleted by Helm" \
@@ -219,9 +220,10 @@ jobs:
             '[select(.kind == "CronJob") | .metadata.name] | join(",")' ""
           # The media worker (NRC-3): its own image and existing service account, the workers'
           # security context, a bounded /tmp, and no pods until the live malware scanner exists.
+          # The full image, so infra can match the digest the deploy records to the pod spec.
           expect "media worker runs the worker image under media-worker" \
             '[select(.kind == "Deployment" and .metadata.name == "media-worker") | .spec.template.spec | .serviceAccountName + " " + .containers[0].image + " " + (.containers[0].command | join(" "))] | join(",")' \
-            "media-worker 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/marketing-api:ci-worker python -m app.workers.media"
+            "media-worker 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/media-worker:ci-worker python -m app.workers.media"
           expect "media worker stays at 0 replicas until the live scanner lands" \
             '[select(.kind == "Deployment" and .metadata.name == "media-worker") | .spec.replicas] | join(",")' 0
           expect "media worker: read-only root, non-root, 512Mi /tmp, memory above the tool limit" \

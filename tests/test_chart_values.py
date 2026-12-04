@@ -2,32 +2,36 @@
 # ones the app accepts, and the media worker's /tmp and memory fit what the worker does. Offline:
 # the files are read as text (the CI chart job renders the chart itself).
 
+import base64
 import importlib.util
 import re
 from typing import Final
+from urllib.parse import urlsplit
 
+import httpx
 import pytest
+from pydantic import SecretStr
 
+from app.api.deps import get_approval_rules
 from app.core.config import Settings
+from app.main import create_app
+from app.services.channel_accounts import CALLBACK_PATH, meta_config
+from app.services.providers.ocr import TEXTRACT_ENGINE_VERSION, engine_version_for
+from app.services.providers.text_judge import image_judge_model_id
+from app.workers.publications import build_publishing, check_publishing_settings
 from tests.conftest import ROOT
 
 CHART: Final = ROOT / "deploy" / "helm" / "nrc-marketing-api"
 MEBIBYTE: Final = 1024 * 1024
-# Staging env keys the app doesn't read on this branch yet; until they arrive pydantic-settings
-# ignores them. The Meta settings and WEB_APP_URL come with NRC-13 (#33), the image validation
-# settings with NRC-8 (#36) and APPROVAL_VALIDITY_DAYS with NRC-12 (#43).
-# PYTHONDONTWRITEBYTECODE is for Python itself.
-NOT_SETTINGS: Final = frozenset(
-    {
-        "PYTHONDONTWRITEBYTECODE",
-        "META_OAUTH_REDIRECT_URI",
-        "META_APP_MODE",
-        "WEB_APP_URL",
-        "IMAGE_VALIDATION_MODE",
-        "BEDROCK_IMAGE_MODEL_ID",
-        "APPROVAL_VALIDITY_DAYS",
-    }
+# PYTHONDONTWRITEBYTECODE is for Python itself; every other staging key must be a setting.
+NOT_SETTINGS: Final = frozenset({"PYTHONDONTWRITEBYTECODE"})
+STAGING_MODEL: Final = "mistral.mistral-large-3-675b-instruct"
+STAGING_CALLBACK: Final = (
+    "https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/meta/oauth/callback"
 )
+# API Gateway's stage, dropped before the request reaches the pods.
+STAGE_PREFIX: Final = "/stg"
+CALLBACK_ROUTE: Final = "meta_oauth_callback"
 
 
 def _section(path_name: str, key: str) -> str:
@@ -71,6 +75,75 @@ def test_staging_env_is_accepted_by_the_settings(monkeypatch: pytest.MonkeyPatch
     assert settings.policy_source_bucket != settings.aws_s3_bucket
     # Never the simulator in staging: the media worker waits for the live scanner instead.
     assert settings.malware_scan_mode == "live"
+
+
+def _staging_settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
+    # The ConfigMap values plus stand-ins for what the pods get from Secrets. The stand-ins are
+    # fake (the real ones live in Secrets Manager) and only let the app build its Meta config.
+    monkeypatch.delenv("MALWARE_SCAN_MODE", raising=False)
+    monkeypatch.delenv("PUBLISHING_MODE", raising=False)
+    for key, value in _staging_env().items():
+        monkeypatch.setenv(key, value)
+    fake_key = "k1:" + base64.urlsafe_b64encode(bytes(32)).decode()
+    return Settings(
+        _env_file=None,
+        meta_app_id="000000000000000",
+        meta_app_secret=SecretStr("fake-app-secret"),
+        token_encryption_key=SecretStr(fake_key),
+    )
+
+
+def test_staging_validates_text_and_images_live_on_the_chosen_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # What the connector worker uses: never the simulator, which can't be approved.
+    settings = _staging_settings(monkeypatch)
+
+    assert settings.validation_model_mode == "live"
+    assert settings.bedrock_validation_model_id == STAGING_MODEL
+    assert settings.image_validation_mode == "live"
+    assert image_judge_model_id(settings) == STAGING_MODEL
+    assert engine_version_for(settings) == TEXTRACT_ENGINE_VERSION
+
+
+async def test_staging_approvals_expire_after_one_day_with_a_separate_reviewer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The rules the approval routes get, so a weekend approval is expired on Monday.
+    rules = await get_approval_rules(_staging_settings(monkeypatch))
+
+    assert rules.validity_days == 1
+    assert rules.require_separation is True
+
+
+def test_staging_meta_callback_is_the_registered_uri_on_a_path_the_api_serves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = meta_config(_staging_settings(monkeypatch))
+
+    assert config is not None
+    assert config.redirect_uri == STAGING_CALLBACK
+    assert config.mode == "development"
+    path = urlsplit(config.redirect_uri).path
+    assert path == STAGE_PREFIX + CALLBACK_PATH
+    # The app mounts the callback outside /v1, where API Gateway sends it.
+    assert create_app().url_path_for(CALLBACK_ROUTE) == CALLBACK_PATH
+
+
+async def test_staging_publishing_is_off_until_switched_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Set explicitly in values-staging.yaml, so nothing reaches Facebook before someone changes
+    # it on purpose.
+    settings = _staging_settings(monkeypatch)
+    assert _staging_env()["PUBLISHING_MODE"] == "off"
+    assert settings.publishing_mode == "off"
+
+    check_publishing_settings(settings)
+    async with httpx.AsyncClient() as http:
+        publishing = build_publishing(settings, http)
+
+    assert publishing.publisher is None
 
 
 def test_media_worker_tmp_holds_an_upload_and_a_leftover() -> None:

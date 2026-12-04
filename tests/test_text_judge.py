@@ -236,5 +236,6 @@ def test_judge_limits_are_bounded(field: str, bad: float) -> None:
         _settings(**{field: bad})
 
 
-def test_candidate_set_has_the_six_models_to_evaluate() -> None:
-    assert len(SUPPORTED_BEDROCK_JUDGE_MODEL_IDS) == 6
+def test_candidate_set_has_the_seven_models_to_evaluate() -> None:
+    # The six of the NRC-7 evaluation, and Claude Sonnet 4.6 (the fallback candidate, NRC-8).
+    assert len(SUPPORTED_BEDROCK_JUDGE_MODEL_IDS) == 7

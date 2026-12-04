@@ -59,10 +59,12 @@ class ManifestPlacement(ApiModel):
         description="The account the post goes to, as chosen by the reviewer. Required to "
         "approve; null in a manifest asked for without one."
     )
-    audience: str | None = Field(description="From the version once NRC-2 (#32) lands; null now.")
-    site: str | None = Field(description="From the version once NRC-2 (#32) lands; null now.")
+    audience: str | None = Field(description="The version's audience (NRC-2 brief).")
+    site: str | None = Field(description="The version's study site (NRC-2 brief).")
     destination_url: str | None = Field(
-        description="From the version once NRC-2 (#32) lands; null now."
+        description="The version's link (NRC-2 brief). A dispatch must post exactly this link; "
+        "Facebook publishing (NRC-14) posts no link yet, so a version with one cannot be "
+        "published (APPROVAL_PLACEMENT_MISMATCH)."
     )
 
 

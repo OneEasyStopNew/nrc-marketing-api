@@ -1012,3 +1012,69 @@ def policy_bucket() -> str:
             Bucket=POLICY_BUCKET, VersioningConfiguration={"Status": "Enabled"}
         )
     return POLICY_BUCKET
+
+
+async def seed_uploaded_asset(
+    connection: AsyncConnection,
+    tenant: SeededTenant,
+    *,
+    study_id: UUID | None = None,
+    checksum: str = "ab" * 32,
+    size_bytes: int = 1024,
+    key: str | None = None,
+    person: str = "no",
+    auth_ref: str | None = None,
+    auth_expires_at: datetime | None = None,
+    channels: tuple[str, ...] = (),
+    version: str | None = "v1",
+    mime: str = "image/png",
+) -> str:
+    # An upload that passed inspection and its asset row, as the media worker leaves them (in the
+    # bucket "synthetic-bucket", under uploads/<id>.png unless a key is given).
+    asset_id = uuid4()
+    study = study_id or tenant.study_id
+    async with as_tenant_owner(connection, tenant.tenant_id):
+        await connection.execute(
+            text(
+                "INSERT INTO media_uploads (id, tenant_id, study_id, purpose, state, name,"
+                " declared_mime_type, declared_size_bytes, declared_checksum_sha256, bucket,"
+                " s3_key, upload_url_expires_at, identifiable_person, usage_authorization_ref,"
+                " authorization_expires_at, permitted_channels, created_by)"
+                " VALUES (:id, :tenant, :study, 'creative_media', 'READY', 'synthetic.png',"
+                " :mime, 1024, :checksum, 'synthetic-bucket', :key,"
+                " now() + interval '10 minutes', :person, :ref, :expires,"
+                " CAST(:channels AS varchar[]), 'creator-a')"
+            ),
+            {
+                "id": asset_id,
+                "tenant": tenant.tenant_id,
+                "study": study,
+                "mime": mime,
+                "checksum": checksum,
+                "key": key or f"uploads/{asset_id}.png",
+                "person": person,
+                "ref": auth_ref,
+                "expires": auth_expires_at,
+                "channels": list(channels),
+            },
+        )
+        await connection.execute(
+            text(
+                "INSERT INTO assets (id, tenant_id, origin, upload_id, study_id, name, bucket,"
+                " s3_key, s3_version_id, mime_type, width_px, height_px, size_bytes,"
+                " checksum_sha256, created_by) VALUES (:id, :tenant, 'uploaded', :id, :study,"
+                " 'synthetic.png', 'synthetic-bucket', :key, :version, :mime, 10, 10, :size,"
+                " :checksum, 'creator-a')"
+            ),
+            {
+                "id": asset_id,
+                "tenant": tenant.tenant_id,
+                "study": study,
+                "key": key or f"uploads/{asset_id}.png",
+                "version": version,
+                "mime": mime,
+                "checksum": checksum,
+                "size": size_bytes,
+            },
+        )
+    return str(asset_id)
