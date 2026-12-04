@@ -4,6 +4,7 @@
 import hashlib
 import json
 from collections.abc import Iterator
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,8 @@ from pydantic import SecretStr, ValidationError
 
 from app.core.config import Settings, get_settings
 from app.core.errors import GenerationRequestError
+from app.models.enums import FORMAT_SPECS, PostFormat
+from app.services import jobs as jobs_service
 from app.services.jobs import _choose_model
 from app.services.providers import higgsfield
 from app.services.providers.base import (
@@ -555,6 +558,49 @@ async def test_the_text_model_keeps_the_room_for_its_template_and_text(
     assert response.status_code == status, response.text
     if status == 422:
         assert response.json()["details"] == {"reason": "BRIEF_TOO_LONG", "max_brief_chars": limit}
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_the_real_prompt_length_decides_not_the_assumed_template_room(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    # NFC turns each U+0958 into two characters: 300 pass the draft's length check, then grow to
+    # 600, which with a brief at its limit is more than the provider takes.
+    creative_id = await _creative(
+        client,
+        auth,
+        world.a,
+        sessions,
+        prompt="b" * max_brief_chars(IDEOGRAM),
+        image_text="क़" * 300,
+    )
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 422
+    assert response.json()["details"]["reason"] == "BRIEF_TOO_LONG"
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_a_format_the_template_has_no_layout_for_is_refused_at_admission(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # TA words 1:1 and 9:16 only; a format with another ratio (4:5) must not become a queued job
+    # that fails later.
+    spec = FORMAT_SPECS[PostFormat.FEED_IMAGE]
+    monkeypatch.setattr(
+        jobs_service, "FORMAT_SPECS", {PostFormat.FEED_IMAGE: replace(spec, aspect_ratio="4:5")}
+    )
+    creative_id = await _creative(client, auth, world.a, sessions, image_text=IMAGE_TEXT)
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 422
+    assert response.json()["details"]["reason"] == "IMAGE_TEXT_NOT_SUPPORTED"
 
 
 @pytest.mark.usefixtures("three_models")

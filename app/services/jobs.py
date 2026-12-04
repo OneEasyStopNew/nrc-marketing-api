@@ -41,7 +41,11 @@ from app.schemas.jobs import (
 from app.services import generation_checks, idempotency
 from app.services.providers.base import HIGGSFIELD_NAME
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
-from app.services.providers.prompt_templates import PromptTemplateError, check_image_text
+from app.services.providers.prompt_templates import (
+    PromptTemplateError,
+    build_prompt,
+    check_image_text,
+)
 from app.services.providers.simulator import SIMULATOR_MODEL, SIMULATOR_NAME
 
 logger = logging.getLogger(__name__)
@@ -498,14 +502,19 @@ async def _check_request_fits(
     # a text model without image text has nothing to render.
     row = (
         await db.execute(
-            select(func.char_length(CreativeVersion.prompt), CreativeVersion.image_text).where(
+            select(
+                CreativeVersion.prompt, CreativeVersion.post_format, CreativeVersion.image_text
+            ).where(
                 CreativeVersion.tenant_id == tenant_id,
                 CreativeVersion.creative_id == data.creative_id,
                 CreativeVersion.version == data.creative_version,
             )
         )
     ).one_or_none()
-    brief, image_text = (None, None) if row is None else (row[0], row[1])
+    prompt = None if row is None else row.prompt
+    post_format = None if row is None else row.post_format
+    image_text = None if row is None else row.image_text
+    brief = None if prompt is None else len(prompt)
     pinned = PINNED_MODELS[model]
     if image_text is None:
         if pinned.text_in_image:
@@ -514,7 +523,11 @@ async def _check_request_fits(
                 details={"reason": GenerationRequestReason.IMAGE_TEXT_REQUIRED},
             )
     else:
-        if not pinned.text_in_image or not settings.generation_prompt_templates_enabled:
+        if (
+            not pinned.text_in_image
+            or pinned.prompt_template is None
+            or not settings.generation_prompt_templates_enabled
+        ):
             raise GenerationRequestError(
                 "This model cannot put the image text in the image; choose a model that can.",
                 details={"reason": GenerationRequestReason.IMAGE_TEXT_NOT_SUPPORTED},
@@ -526,6 +539,29 @@ async def _check_request_fits(
                 "The image text has a line this model cannot show exactly; edit it first.",
                 details={"reason": GenerationRequestReason.IMAGE_TEXT_INVALID},
             ) from error
+        if prompt is not None and post_format is not None:
+            # The real prompt, not an assumed template room: it also needs wording for the
+            # draft's aspect ratio, and the text may have grown when it was normalised.
+            try:
+                built = build_prompt(
+                    pinned.prompt_template,
+                    prompt,
+                    FORMAT_SPECS[post_format].aspect_ratio,
+                    image_text.split("\n"),
+                )
+            except PromptTemplateError as error:
+                raise GenerationRequestError(
+                    "This model's style template has no layout for this post format.",
+                    details={"reason": GenerationRequestReason.IMAGE_TEXT_NOT_SUPPORTED},
+                ) from error
+            if len(built) > pinned.max_prompt_chars:
+                raise GenerationRequestError(
+                    "The brief and image text together are longer than this model allows.",
+                    details={
+                        "reason": GenerationRequestReason.BRIEF_TOO_LONG,
+                        "max_brief_chars": max_brief_chars(model),
+                    },
+                )
     limit = max_brief_chars(model)
     if brief is not None and brief > limit:
         raise GenerationRequestError(
