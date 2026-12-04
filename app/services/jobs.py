@@ -19,6 +19,7 @@ from app.core.errors import (
     GenerationRequestError,
     JobNotCancellableError,
     NotFoundError,
+    ValidationNotPassedError,
 )
 from app.db.session import bind_tenant
 from app.models import Creative, CreativeVersion, CreditReservation, Job, OutboxEvent, Tenant
@@ -111,9 +112,15 @@ async def accept_creative_job(
 
     chosen = _choose_model(settings, data.model)
     provider, model = _provider_for(settings, chosen)
-    eligible = await generation_checks.assert_generation_eligible(
-        db, ctx, data.creative_id, data.creative_version
-    )
+    try:
+        eligible = await generation_checks.assert_generation_eligible(
+            db, ctx, data.creative_id, data.creative_version
+        )
+    except ValidationNotPassedError as error:
+        # Validating the image text can't help a model that cannot render it: say that first.
+        if chosen is not None and (error.details or {}).get("input_kind") == "image_text":
+            await _check_request_fits(db, ctx.tenant_id, data, chosen, settings)
+        raise
     if chosen is not None:
         await _check_request_fits(db, ctx.tenant_id, data, chosen, settings)
     # Serialise admission per tenant, so two requests cannot both take the last slot.

@@ -33,7 +33,7 @@ from app.services.creatives import visible_to
 
 REASON_MESSAGES: Final[Mapping[EligibilityReason, str]] = MappingProxyType(
     {
-        EligibilityReason.ELIGIBLE: "The brief passed validation against the active policy.",
+        EligibilityReason.ELIGIBLE: "The brief and image text passed validation (active policy).",
         EligibilityReason.STALE_VERSION: "A newer version of this creative exists. Reload it.",
         EligibilityReason.STUDY_CLOSED: "The study is closed to recruitment.",
         EligibilityReason.NO_ACTIVE_POLICY: "This tenant has no active policy to validate against.",
@@ -106,7 +106,8 @@ async def check_generation_eligibility(
         reason=reason,
         message=REASON_MESSAGES[reason] if blocking else _message(status),
         policy_bundle_version=status.policy_bundle_version,
-        # Reported only when it is what makes the version eligible.
+        # Reported only when it is what makes the version eligible: the brief's run; the image
+        # text's own run is not reported (the response has no field for it).
         validation_run_id=status.latest_run_id if eligible else None,
     )
 
@@ -203,5 +204,6 @@ async def _kind_status(
 
 def _message(status: _ValidationStatus) -> str:
     if status.input_kind is ValidationInputKind.IMAGE_TEXT:
-        return IMAGE_TEXT_MESSAGES[status.reason]
+        # A reason the image text table does not cover (never returned today) reads as the brief's.
+        return IMAGE_TEXT_MESSAGES.get(status.reason) or REASON_MESSAGES[status.reason]
     return REASON_MESSAGES[status.reason]

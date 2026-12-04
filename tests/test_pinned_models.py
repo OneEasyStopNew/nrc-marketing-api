@@ -8,10 +8,12 @@ from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from pydantic import SecretStr, ValidationError
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.config import Settings, get_settings
 from app.core.errors import GenerationRequestError
@@ -33,7 +35,15 @@ from app.services.providers.higgsfield import (
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
 from app.workers.common import WorkerConfigError
 from app.workers.connector import build_providers, close_providers, provider_key
-from tests.conftest import JOBS, AuthHeaders, Sessions, World, _creative
+from tests.conftest import (
+    JOBS,
+    AuthHeaders,
+    Sessions,
+    World,
+    _creative,
+    owner_sql,
+    store_validations,
+)
 
 SOUL = "higgsfield-ai/soul/v2/standard"
 STUDIO = "marketing-studio/image"
@@ -592,6 +602,80 @@ async def test_image_text_that_failed_validation_blocks_generation(
     assert response.status_code == 409
     assert response.json()["details"]["status"] == "VALIDATION_FAILED"
     assert response.json()["details"]["input_kind"] == "image_text"
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_image_text_validated_under_an_older_policy_blocks_generation(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions, image_text=IMAGE_TEXT)
+    # A new policy version replaces v1; the brief is validated again under it, the image text not.
+    await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "UPDATE policy_bundles SET version = version + 1 WHERE tenant_id = :t"
+        " AND lifecycle_state = 'ACTIVE'",
+        {"t": world.a.tenant_id},
+    )
+    again = await client.post(
+        "/v1/marketing/validations",
+        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={"creative_id": creative_id, "creative_version": 1, "input_kind": "brief"},
+    )
+    assert again.status_code == 202, again.text
+    await store_validations(sessions)
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert (details["status"], details["input_kind"]) == ("NOT_VALIDATED", "image_text")
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_image_text_that_needs_review_blocks_generation(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions, image_text=IMAGE_TEXT)
+    # Setup as the owner: the app's role can't change a stored run.
+    await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "UPDATE validation_runs SET outcome = 'NEEDS_REVIEW' WHERE tenant_id = :t"
+        " AND creative_id = :c AND input_kind = 'image_text'",
+        {"t": world.a.tenant_id, "c": UUID(creative_id)},
+    )
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert (details["status"], details["input_kind"]) == ("NEEDS_REVIEW", "image_text")
+    assert "human decision" in response.json()["message"]
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+@pytest.mark.parametrize("model", [SOUL, STUDIO])
+async def test_a_model_that_cannot_render_text_is_named_before_the_validation_block(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions, model: str
+) -> None:
+    # Validating the image text can't help: the creator learns first that the model is wrong.
+    creative_id = await _creative(
+        client, auth, world.a, sessions, image_text=IMAGE_TEXT, validate_image_text=False
+    )
+
+    response = await _start(client, auth, world, creative_id, model)
+
+    assert response.status_code == 422
+    assert response.json()["details"]["reason"] == "IMAGE_TEXT_NOT_SUPPORTED"
 
 
 @pytest.mark.usefixtures("three_models_with_templates")
