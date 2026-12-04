@@ -1,5 +1,6 @@
 # Database models. Importing this package registers every table on Base.metadata.
 
+from app.models.approvals import Approval, ApprovalInvalidation
 from app.models.assets import Asset, AssetArchiveEvent
 from app.models.channel_accounts import ChannelAccount, MetaConnectSession
 from app.models.context_manifests import ContextManifestRecord
@@ -41,6 +42,8 @@ __all__ = [
     "AccessGroup",
     "AccessGroupGrant",
     "AccessGroupMember",
+    "Approval",
+    "ApprovalInvalidation",
     "Asset",
     "AssetArchiveEvent",
     "ChannelAccount",
