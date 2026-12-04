@@ -22,6 +22,7 @@ AD_PACING_ALERT event in social_access_events and a warning log line when a camp
 AHEAD or OVER_BUDGET, and AD_PACING_CLEARED when it leaves them.
 """
 
+import asyncio
 import logging
 import secrets
 from collections.abc import Iterable, Mapping, Sequence
@@ -37,10 +38,14 @@ from pydantic import SecretStr
 from sqlalchemy import (
     BigInteger,
     ColumnElement,
+    DateTime,
     Label,
+    and_,
     cast,
     delete,
+    false,
     func,
+    literal,
     or_,
     select,
     text,
@@ -54,6 +59,7 @@ from app.core.crypto import TokenCipher, TokenDecryptError
 from app.core.errors import (
     AdAccountNotReadableError,
     AdSpendSyncLeaseLostError,
+    AdSpendSyncNotDueError,
     AdSpendSyncRunningError,
     AdSpendSyncTooSoonError,
     FeatureNotAvailableError,
@@ -129,6 +135,8 @@ _DELETED: Final = "DELETED"
 # The shortest lease, and the margin over the slowest report the settings allow.
 _MIN_LEASE_SECONDS: Final = 900
 _LEASE_MARGIN_SECONDS: Final = 300
+# Days per Marketing API report: a longer window is read in slices of this many days.
+REPORT_SLICE_DAYS: Final = 30
 # Rows per upsert statement: asyncpg takes at most 32,767 bind parameters per statement, and a
 # campaign row has 23 columns, an ad row 13.
 _UPSERT_CHUNK: Final = 1000
@@ -174,10 +182,11 @@ def _money(value: Decimal) -> Decimal:
 
 
 def sync_lease(settings: Settings) -> timedelta:
-    """How long a sync holds its set: longer than the slowest report the settings allow.
+    """How long a sync holds its set per report slice: longer than the slowest slice allowed.
 
-    Every listing of the report may read REPORT_MAX_PAGES pages, each within the HTTP timeout.
-    A sync that still outlives it writes nothing (the lease check in _fence).
+    Every listing of a slice's report may read REPORT_MAX_PAGES pages, each within the HTTP
+    timeout; the lease is extended by this much before each further slice. A sync that still
+    outlives it writes nothing (the lease check in _fence).
     """
     slowest = REPORT_LISTINGS * REPORT_MAX_PAGES * settings.http_timeout_seconds
     return timedelta(seconds=max(_MIN_LEASE_SECONDS, int(slowest) + _LEASE_MARGIN_SECONDS))
@@ -200,6 +209,8 @@ class Budget:
     amount: Decimal | None
     start_time: datetime | None
     stop_time: datetime | None
+    # For ad set budgets: the ad sets summed. Pacing compares with their spend only.
+    adset_ids: frozenset[str] = frozenset()
 
 
 NO_BUDGET: Final = Budget(BudgetType.NONE, BudgetLevel.NONE, None, None, None)
@@ -213,13 +224,15 @@ def campaign_budget(
 ) -> Budget:
     """The campaign's budget, or the sum of its ad sets' budgets when it has none.
 
-    The ad sets summed are the ones whose spend the pacing compares with:
+    Deleted ad sets are left out (Meta's listing usually leaves them out anyway). The ad sets
+    summed are kept in Budget.adset_ids, and pacing compares with their spend only (budget_spend),
+    so spend of a deleted or unlisted ad set never counts against the others' budgets:
     - daily budgets: the ad sets running now or that spent today (delivered_today, ad set ids),
       because today's spend includes an ad set paused after spending this morning;
-    - lifetime budgets: every ad set not deleted, because spend since the start includes ad sets
-      that finished or were paused. The flight runs from the earliest start to the latest end.
-    While none of them qualifies (all paused, nothing spent), all ad sets show the budget the
-    campaign would run with. A mix of daily and lifetime budgets has no single figure to pace
+    - lifetime budgets: every listed ad set, because spend since the start includes ad sets that
+      finished or were paused. The flight runs from the earliest start to the latest end.
+    While none of them qualifies (all paused, nothing spent), all listed ad sets show the budget
+    the campaign would run with. A mix of daily and lifetime budgets has no single figure to pace
     against and gives NO_BUDGET.
     """
     if campaign.daily_budget is not None:
@@ -236,8 +249,11 @@ def campaign_budget(
             campaign.start_time,
             campaign.stop_time,
         )
-    own = [s for s in ad_sets if s.campaign_id == campaign.campaign_id]
-    kept = [s for s in own if s.effective_status != _DELETED] or own
+    kept = [
+        s
+        for s in ad_sets
+        if s.campaign_id == campaign.campaign_id and s.effective_status != _DELETED
+    ]
     if kept and all(s.lifetime_budget is not None for s in kept):
         starts = [s.start_time for s in kept if s.start_time is not None]
         ends = [s.end_time for s in kept if s.end_time is not None]
@@ -249,6 +265,7 @@ def campaign_budget(
             min(starts) if starts else campaign.start_time,
             # Without an end on every ad set there is no flight to prorate over.
             max(ends) if len(ends) == len(kept) else None,
+            frozenset(s.adset_id for s in kept),
         )
     running = [
         s for s in kept if s.effective_status == _ACTIVE or s.adset_id in delivered_today
@@ -261,8 +278,25 @@ def campaign_budget(
             to_major(total, currency),
             campaign.start_time,
             campaign.stop_time,
+            frozenset(s.adset_id for s in running),
         )
     return NO_BUDGET
+
+
+def budget_spend(
+    budget: Budget,
+    *,
+    campaign_today: Decimal,
+    campaign_lifetime: Decimal,
+    adset_today: Mapping[str, Decimal],
+    adset_lifetime: Mapping[str, Decimal],
+) -> tuple[Decimal, Decimal]:
+    """Today's and lifetime spend of what the budget covers: the campaign, or its summed ad sets."""
+    if budget.level is not BudgetLevel.AD_SET:
+        return campaign_today, campaign_lifetime
+    today = sum((adset_today.get(i, Decimal(0)) for i in budget.adset_ids), Decimal(0))
+    lifetime = sum((adset_lifetime.get(i, Decimal(0)) for i in budget.adset_ids), Decimal(0))
+    return today, lifetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -344,12 +378,23 @@ def evaluate_pacing(
 # ---- Loading the set's ad account
 
 
-async def _ad_account(db: AsyncSession, tenant_id: UUID, set_id: UUID) -> SocialSetAdAccount:
+async def _ad_account(
+    db: AsyncSession, tenant_id: UUID, set_id: UUID, *, explain_missing: bool = True
+) -> SocialSetAdAccount:
+    """The set's ad account.
+
+    Raises:
+        NotFoundError: no such set, or it has no ad account. explain_missing=False (the worker,
+            which may not read social_sets) says "No ad account." without looking the set up.
+    """
     found = await db.scalar(
         select(SocialSetAdAccount).where(
             SocialSetAdAccount.tenant_id == tenant_id, SocialSetAdAccount.social_set_id == set_id
         )
     )
+    if found is None and not explain_missing:
+        await db.rollback()
+        raise NotFoundError("No ad account.")
     if found is None:
         exists = await db.scalar(
             select(SocialSet.id).where(SocialSet.tenant_id == tenant_id, SocialSet.id == set_id)
@@ -412,9 +457,28 @@ def _lease_is_free(now: datetime) -> ColumnElement[bool]:
     return or_(AdSpendSync.lease_until.is_(None), AdSpendSync.lease_until <= now)
 
 
+@dataclass(slots=True)
+class _Lease:
+    """The lease a sync holds: until when, as written on its sync row (extended per slice)."""
+
+    until: datetime
+
+
+def _due(now: datetime, excluded_account: ColumnElement[str]) -> ColumnElement[bool]:
+    # The same test as ad_spend_sync_due(): a run that listed the set a while ago must not sync it
+    # again if another run synced it or put it in backoff since. next_attempt_at may come from
+    # the database's clock (an admin's request), so the later of both clocks counts.
+    return or_(
+        AdSpendSync.next_attempt_at.is_(None),
+        AdSpendSync.next_attempt_at
+        <= func.greatest(literal(now, DateTime(timezone=True)), func.clock_timestamp()),
+        AdSpendSync.ad_account_id != excluded_account,
+    )
+
+
 async def _claim(
     db: AsyncSession, account: SocialSetAdAccount, now: datetime, settings: Settings
-) -> tuple[AdSpendSync, datetime]:
+) -> tuple[AdSpendSync, _Lease]:
     """Take the set's sync lease, creating its sync row on first use.
 
     Returns the sync row and the lease taken: the sync writes only while the row still holds
@@ -422,6 +486,8 @@ async def _claim(
 
     Raises:
         AdSpendSyncRunningError: another sync holds the lease.
+        AdSpendSyncNotDueError: the set is not due any more (synced, or backing off, since it was
+            listed).
     """
     lease = now + sync_lease(settings)
     statement = pg_insert(AdSpendSync).values(
@@ -436,12 +502,14 @@ async def _claim(
         statement.on_conflict_do_update(
             index_elements=["tenant_id", "social_set_id"],
             set_={"lease_until": statement.excluded.lease_until},
-            where=_lease_is_free(now),
+            where=and_(_lease_is_free(now), _due(now, statement.excluded.ad_account_id)),
         ).returning(AdSpendSync.id)
     )
     if claimed is None:
+        held = await _sync_row(db, account.tenant_id, account.social_set_id)
+        running = held is not None and _leased(held, now)
         await db.rollback()
-        raise AdSpendSyncRunningError
+        raise AdSpendSyncRunningError if running else AdSpendSyncNotDueError
     sync = await _sync_row(db, account.tenant_id, account.social_set_id)
     if sync is None:  # pragma: no cover - the row was just written in this transaction
         raise AdSpendSyncRunningError
@@ -453,10 +521,10 @@ async def _claim(
         sync.synced_to_date = None
         sync.consecutive_failures = 0
     await db.commit()
-    return sync, lease
+    return sync, _Lease(lease)
 
 
-async def _fence(db: AsyncSession, tenant_id: UUID, set_id: UUID, lease: datetime) -> AdSpendSync:
+async def _fence(db: AsyncSession, tenant_id: UUID, set_id: UUID, lease: _Lease) -> AdSpendSync:
     """Lock the set's sync row for this transaction, if this sync still holds its lease.
 
     Another sync can claim the set once the lease ran out; from then on this one must not write,
@@ -472,7 +540,7 @@ async def _fence(db: AsyncSession, tenant_id: UUID, set_id: UUID, lease: datetim
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if sync is None or sync.lease_until != lease:
+    if sync is None or sync.lease_until != lease.until:
         await db.rollback()
         logger.warning(
             "ad spend sync lost its lease tenant=%s social_set=%s; nothing written",
@@ -481,6 +549,16 @@ async def _fence(db: AsyncSession, tenant_id: UUID, set_id: UUID, lease: datetim
         )
         raise AdSpendSyncLeaseLostError
     return sync
+
+
+async def _extend(
+    db: AsyncSession, tenant_id: UUID, set_id: UUID, lease: _Lease, settings: Settings
+) -> None:
+    """Hold the set for one more slice of the report, if this sync still holds it."""
+    sync = await _fence(db, tenant_id, set_id, lease)
+    lease.until = lease.until + sync_lease(settings)
+    sync.lease_until = lease.until
+    await db.commit()
 
 
 def _trigger(sync: AdSpendSync) -> SyncTrigger:
@@ -499,11 +577,38 @@ def _window(sync: AdSpendSync, today: date, settings: Settings) -> tuple[date, d
     return max(since, oldest), today
 
 
+def slices(window: tuple[date, date]) -> list[tuple[date, date]]:
+    """The window in REPORT_SLICE_DAYS slices, oldest first: one report per slice keeps each
+    within REPORT_MAX_PAGES pages (a 90-day first sync is three 30-day reports)."""
+    since, until = window
+    parts: list[tuple[date, date]] = []
+    while since <= until:
+        end = min(since + timedelta(days=REPORT_SLICE_DAYS - 1), until)
+        parts.append((since, end))
+        since = end + timedelta(days=1)
+    return parts
+
+
+def _merged(reports: Sequence[AdsReport]) -> AdsReport:
+    # Listings and lifetime spend are the newest slice's; the days are every slice's.
+    last = reports[-1]
+    return AdsReport(
+        campaigns=last.campaigns,
+        ad_sets=last.ad_sets,
+        ads=last.ads,
+        campaign_days=tuple(day for r in reports for day in r.campaign_days),
+        ad_days=tuple(day for r in reports for day in r.ad_days),
+        lifetime_spend=last.lifetime_spend,
+        adset_lifetime_spend=last.adset_lifetime_spend,
+        peak_usage_pct=max(r.peak_usage_pct for r in reports),
+    )
+
+
 async def _record_failure(
     db: AsyncSession,
     tenant_id: UUID,
     set_id: UUID,
-    lease: datetime,
+    lease: _Lease,
     *,
     code: SyncErrorCode,
     message: str,
@@ -514,7 +619,11 @@ async def _record_failure(
     """Record a failed attempt, back off and free the lease; the figures stay as they are."""
     sync = await _fence(db, tenant_id, set_id, lease)
     failures = sync.consecutive_failures + 1
-    delay = max(retry_delay(failures, settings), float(regain_seconds or 0))
+    if code is SyncErrorCode.REPORT_TOO_LARGE:
+        # Reading the same slice again soon fails the same way: wait the longest backoff.
+        delay = float(settings.ad_spend_retry_max_seconds)
+    else:
+        delay = max(retry_delay(failures, settings), float(regain_seconds or 0))
     sync.last_attempt_at = now
     sync.last_outcome = (
         SyncOutcome.THROTTLED if code is SyncErrorCode.THROTTLED else SyncOutcome.FAILED
@@ -556,16 +665,19 @@ async def sync_social_set(
     as outcome FAILED or THROTTLED; the stored figures are not touched.
 
     Raises:
-        NotFoundError: no such set, or it has no ad account.
+        NotFoundError: the set has no ad account (any more).
         AdAccountNotReadableError: the ad account is not usable or lacks ads_read.
         AdSpendSyncRunningError: another sync of this set is running.
+        AdSpendSyncNotDueError: the set is not due any more (another run synced it, or it is
+            backing off).
         AdSpendSyncLeaseLostError: this sync outlived its lease and another took over; nothing
             was written.
+        asyncio.CancelledError: re-raised once the lease is freed (recorded as CANCELLED).
         Exception: anything else after the lease was taken, re-raised once recorded as
             INTERNAL_ERROR (with backoff, lease freed).
     """
     now = now or _now()
-    account = await _ad_account(db, tenant_id, set_id)
+    account = await _ad_account(db, tenant_id, set_id, explain_missing=False)
     reason = unreadable_reason(account)
     if reason is not None:
         state = account.state.value
@@ -578,30 +690,48 @@ async def sync_social_set(
         )
     except AdSpendSyncLeaseLostError:
         raise
+    except asyncio.CancelledError:
+        # Stopped (SIGTERM after the grace, or a cancel): free the set now rather than leave it
+        # held until the lease runs out. Shielded, so a second cancel can't cut the record short.
+        await asyncio.shield(
+            _release(db, tenant_id, set_id, lease, now, settings, SyncErrorCode.CANCELLED)
+        )
+        raise
     except Exception:
         # Not Meta's answer but our own failure: record it so the set backs off and its lease is
         # freed now (not when it runs out), then let the caller log it with its traceback.
-        await db.rollback()
-        await _record_internal_error(db, tenant_id, set_id, lease, now, settings)
+        await _release(db, tenant_id, set_id, lease, now, settings, SyncErrorCode.INTERNAL_ERROR)
         raise
 
 
-async def _record_internal_error(
+_RELEASE_MESSAGES: Final[Mapping[SyncErrorCode, str]] = MappingProxyType(
+    {
+        SyncErrorCode.CANCELLED: "The sync was stopped (the job shut down); it runs again soon.",
+        SyncErrorCode.INTERNAL_ERROR: "The sync failed unexpectedly; the worker's log has the "
+        "details.",
+    }
+)
+
+
+async def _release(
     db: AsyncSession,
     tenant_id: UUID,
     set_id: UUID,
-    lease: datetime,
+    lease: _Lease,
     now: datetime,
     settings: Settings,
+    code: SyncErrorCode,
 ) -> None:
+    # Records why the sync ended and frees its lease, in a fresh transaction.
     try:
+        await db.rollback()
         await _record_failure(
             db,
             tenant_id,
             set_id,
             lease,
-            code=SyncErrorCode.INTERNAL_ERROR,
-            message="The sync failed unexpectedly; the worker's log has the details.",
+            code=code,
+            message=_RELEASE_MESSAGES[code],
             regain_seconds=None,
             now=now,
             settings=settings,
@@ -610,9 +740,9 @@ async def _record_internal_error(
         return
     except Exception:
         # The caller re-raises the original failure; only this record is lost (the lease then
-        # runs out as after a crash).
+        # runs out as after a killed process).
         logger.exception(
-            "ad spend sync could not record its failure tenant=%s social_set=%s", tenant_id, set_id
+            "ad spend sync could not record its end tenant=%s social_set=%s", tenant_id, set_id
         )
         await db.rollback()
 
@@ -621,7 +751,7 @@ async def _run(
     db: AsyncSession,
     account: SocialSetAdAccount,
     sync: AdSpendSync,
-    lease: datetime,
+    lease: _Lease,
     *,
     graph: MetaAdsReportGraph,
     cipher: TokenCipher,
@@ -649,35 +779,48 @@ async def _run(
         )
         return SyncResult(SyncOutcome.FAILED, failed)
     today = await local_day(db, now, account.timezone_name)
-    since, until = _window(sync, today.day, settings)
+    window = _window(sync, today.day, settings)
     await db.commit()
+    reports: list[AdsReport] = []
     try:
-        report = await graph.ads_report(
-            token,
-            account.ad_account_id,
-            since=since,
-            until=until,
-            usage_ceiling_pct=settings.ad_spend_usage_ceiling_pct,
-        )
+        for number, (since, until) in enumerate(slices(window)):
+            if number:
+                await _extend(db, tenant_id, set_id, lease, settings)
+            reports.append(
+                await graph.ads_report(
+                    token,
+                    account.ad_account_id,
+                    since=since,
+                    until=until,
+                    usage_ceiling_pct=settings.ad_spend_usage_ceiling_pct,
+                )
+            )
     except MetaGraphError as exc:
         code = _ERROR_CODES.get(type(exc)) or (
             SyncErrorCode.TOKEN_INVALID if exc.token_invalid else SyncErrorCode.META_ERROR
         )
         regain = exc.regain_seconds if isinstance(exc, MetaThrottledError) else None
+        message = str(exc)
+        if code is SyncErrorCode.REPORT_TOO_LARGE:
+            message = (
+                f"Meta's report for {since} to {until} is larger than the sync reads "
+                f"({REPORT_MAX_PAGES} pages a listing); tried again in "
+                f"{settings.ad_spend_retry_max_seconds // 3600} h. {message}"
+            )
         failed = await _record_failure(
             db,
             tenant_id,
             set_id,
             lease,
             code=code,
-            message=str(exc),
+            message=message,
             regain_seconds=regain,
             now=now,
             settings=settings,
         )
         return SyncResult(failed.last_outcome or SyncOutcome.FAILED, failed)
     return await _store(
-        db, account, lease, report, window=(since, until), today=today, now=now, settings=settings
+        db, account, lease, _merged(reports), window=window, today=today, now=now, settings=settings
     )
 
 
@@ -744,8 +887,10 @@ class _Report:
     ads: tuple[MetaAd, ...]
     campaign_days: tuple[MetaInsightDay, ...]
     ad_days: tuple[MetaInsightDay, ...]
-    # Ad sets that spent on the account's current day (daily budgets of paused ones count then).
+    # Ad sets that spent on the account's current day (daily budgets of paused ones count then),
+    # and what each spent then.
     delivered_today: frozenset[str]
+    adset_today: Mapping[str, Decimal]
 
 
 def _unique_days(days: Iterable[MetaInsightDay]) -> tuple[MetaInsightDay, ...]:
@@ -756,17 +901,19 @@ def _deduplicated(report: AdsReport, today: date) -> _Report:
     ads = tuple({ad.ad_id: ad for ad in report.ads}.values())
     ad_days = _unique_days(report.ad_days)
     adset_of = {ad.ad_id: ad.adset_id for ad in ads}
-    delivered = frozenset(
-        adset
-        for day in ad_days
-        if day.day == today and day.spend > 0 and (adset := adset_of.get(day.object_id))
-    )
+    adset_today: dict[str, Decimal] = {}
+    for day in ad_days:
+        # Insights names the ad set even for ads the listing leaves out (deleted ones).
+        adset = day.adset_id or adset_of.get(day.object_id)
+        if day.day == today and adset is not None:
+            adset_today[adset] = adset_today.get(adset, Decimal(0)) + day.spend
     return _Report(
         campaigns=tuple({c.campaign_id: c for c in report.campaigns}.values()),
         ads=ads,
         campaign_days=_unique_days(report.campaign_days),
         ad_days=ad_days,
-        delivered_today=delivered,
+        delivered_today=frozenset(a for a, spend in adset_today.items() if spend > 0),
+        adset_today=MappingProxyType(adset_today),
     )
 
 
@@ -880,11 +1027,18 @@ async def _upsert_campaigns(
     for campaign in report.campaigns:
         budget = campaign_budget(campaign, source.ad_sets, account.currency, report.delivered_today)
         lifetime = source.lifetime_spend.get(campaign.campaign_id, Decimal(0))
+        paced_today, paced_lifetime = budget_spend(
+            budget,
+            campaign_today=today_spend.get(campaign.campaign_id, Decimal(0)),
+            campaign_lifetime=lifetime,
+            adset_today=report.adset_today,
+            adset_lifetime=source.adset_lifetime_spend,
+        )
         pacing = evaluate_pacing(
             effective_status=campaign.effective_status,
             budget=budget,
-            today_spend=today_spend.get(campaign.campaign_id, Decimal(0)),
-            lifetime_spend=lifetime,
+            today_spend=paced_today,
+            lifetime_spend=paced_lifetime,
             now=now,
             local_day=today,
             tolerance_pct=settings.ad_pacing_tolerance_pct,
@@ -982,7 +1136,7 @@ def coverage(first: date | None, last: date | None, window: tuple[date, date]) -
 async def _store(
     db: AsyncSession,
     account: SocialSetAdAccount,
-    lease: datetime,
+    lease: _Lease,
     report: AdsReport,
     *,
     window: tuple[date, date],
@@ -1171,14 +1325,28 @@ def _metrics(
 
 
 def _window_filter(
-    account: SocialSetAdAccount, level: MetricLevel, window: SpendWindowQuery
+    account: SocialSetAdAccount,
+    sync: AdSpendSync | None,
+    level: MetricLevel,
+    window: SpendWindowQuery,
 ) -> list[ColumnElement[bool]]:
+    # Only days the current coverage holds count: rows of days outside it (left from before a gap
+    # or an earlier binding of this ad account) are never added in.
+    current = sync if sync is not None and sync.ad_account_id == account.ad_account_id else None
+    first = current.synced_from_date if current else None
+    last = current.synced_to_date if current else None
+    covered: ColumnElement[bool] = (
+        AdDailyMetric.metric_date.between(first, last)
+        if first is not None and last is not None
+        else false()
+    )
     return [
         AdDailyMetric.tenant_id == account.tenant_id,
         AdDailyMetric.social_set_id == account.social_set_id,
         AdDailyMetric.ad_account_id == account.ad_account_id,
         AdDailyMetric.level == level,
         AdDailyMetric.metric_date.between(window.from_date, window.to_date),
+        covered,
     ]
 
 
@@ -1215,7 +1383,7 @@ async def spend_summary(
     account = await _ad_account(db, tenant_id, set_id)
     sync = await _sync_row(db, tenant_id, set_id)
     fresh = freshness(sync, account, now, settings, (window.from_date, window.to_date))
-    where = _window_filter(account, MetricLevel.CAMPAIGN, window)
+    where = _window_filter(account, sync, MetricLevel.CAMPAIGN, window)
     totals = (await db.execute(select(*_sums()).where(*where))).one()
     per_day = {
         row.metric_date: row
@@ -1230,25 +1398,24 @@ async def spend_summary(
         AdCampaign.social_set_id == set_id,
         AdCampaign.ad_account_id == account.ad_account_id,
     )
-    # Campaigns Meta listed at the last successful sync (each sync stamps them with its time).
+    # Campaigns Meta listed at the last successful sync of this binding (each sync stamps them
+    # with its time). Nothing counts before that sync: rows left from an earlier binding of the
+    # same ad account are not shown, nor are their alerts.
     synced_at = fresh.last_synced_at
-    listed = (
-        await db.scalar(
-            select(func.count())
-            .select_from(AdCampaign)
-            .where(*of_account, AdCampaign.last_seen_at >= synced_at)
-        )
-        if synced_at is not None
-        else 0
+    listed: ColumnElement[bool] = (
+        AdCampaign.last_seen_at >= synced_at if synced_at is not None else false()
     )
     in_alert = AdCampaign.pacing_state.in_(ALERT_STATES)
+    campaign_count = await db.scalar(
+        select(func.count()).select_from(AdCampaign).where(*of_account, listed)
+    )
     alert_count = await db.scalar(
-        select(func.count()).select_from(AdCampaign).where(*of_account, in_alert)
+        select(func.count()).select_from(AdCampaign).where(*of_account, listed, in_alert)
     )
     alerts = (
         await db.scalars(
             select(AdCampaign)
-            .where(*of_account, in_alert)
+            .where(*of_account, listed, in_alert)
             .order_by(AdCampaign.meta_campaign_id)
             .limit(MAX_PACING_ALERTS)
         )
@@ -1284,7 +1451,7 @@ async def spend_summary(
         freshness=fresh,
         totals=_metrics(totals.spend, totals.impressions, totals.clicks, totals.results),
         daily=days,
-        campaigns=listed or 0,
+        campaigns=campaign_count or 0,
         pacing_alert_count=alert_count or 0,
         pacing_alerts=[
             PacingAlertRead(
@@ -1304,7 +1471,7 @@ async def list_campaigns(
     sync = await _sync_row(db, tenant_id, set_id)
     totals = (
         select(AdDailyMetric.meta_object_id.label("object_id"), *_sums())
-        .where(*_window_filter(account, MetricLevel.CAMPAIGN, query))
+        .where(*_window_filter(account, sync, MetricLevel.CAMPAIGN, query))
         .group_by(AdDailyMetric.meta_object_id)
         .subquery()
     )
@@ -1378,7 +1545,7 @@ async def list_ads(
     totals = (
         select(AdDailyMetric.meta_object_id.label("object_id"), *_sums())
         .where(
-            *_window_filter(account, MetricLevel.AD, query),
+            *_window_filter(account, sync, MetricLevel.AD, query),
             AdDailyMetric.meta_campaign_id == campaign_id,
         )
         .group_by(AdDailyMetric.meta_object_id)

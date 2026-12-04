@@ -6,11 +6,11 @@ lifetime spend and pacing), ad_campaign_ads (status) and ad_daily_metrics (spend
 clicks and results per day, per campaign and per ad). Campaigns and ads are keyed by Meta's ids,
 so NRC-52's campaigns can link to them later by meta_campaign_id.
 
-Grants: marketing_app (reads, and asking for a sync) and marketing_worker (the sync) may read,
-add and update the sync, campaign and ad rows. ad_daily_metrics rows are never updated: a sync
-deletes the days it read and inserts them again, so that table gets SELECT, INSERT and DELETE.
-The worker may now read social_set_ad_accounts (the stored token, which it decrypts with
-TOKEN_ENCRYPTION_KEY).
+Grants: marketing_app reads the four tables and may add and update ad_spend_syncs rows (asking
+for a sync); it writes no figures. marketing_worker (the sync) may read, add and update the sync,
+campaign and ad rows; ad_daily_metrics rows are never updated (a sync deletes the days it read
+and inserts them again), so it gets SELECT, INSERT and DELETE there. The worker may now read
+social_set_ad_accounts (the stored token, which it decrypts with TOKEN_ENCRYPTION_KEY).
 
 ad_spend_sync_due(batch) is a SECURITY DEFINER function, like upload_cleanup_candidates(): the
 worker sees one tenant at a time, so the function lists the sets due for a sync across tenants,
@@ -40,7 +40,15 @@ CAMPAIGNS = "ad_campaigns"
 ADS = "ad_campaign_ads"
 METRICS = "ad_daily_metrics"
 AD_ACCOUNTS = "social_set_ad_accounts"
-GRANTS = {
+# What each role does: the API reads the figures and asks for syncs (an upsert of the sync row);
+# the worker syncs.
+APP_GRANTS = {
+    SYNCS: "SELECT, INSERT, UPDATE",
+    CAMPAIGNS: "SELECT",
+    ADS: "SELECT",
+    METRICS: "SELECT",
+}
+WORKER_GRANTS = {
     SYNCS: "SELECT, INSERT, UPDATE",
     CAMPAIGNS: "SELECT, INSERT, UPDATE",
     ADS: "SELECT, INSERT, UPDATE",
@@ -82,6 +90,7 @@ ERROR_CODES = (
     "REPORT_TOO_LARGE",
     "TOKEN_UNREADABLE",
     "INTERNAL_ERROR",
+    "CANCELLED",
 )
 BUDGET_TYPES = ("DAILY", "LIFETIME", "NONE")
 BUDGET_LEVELS = ("CAMPAIGN", "AD_SET", "NONE")
@@ -226,15 +235,15 @@ def upgrade() -> None:
         ["tenant_id", "social_set_id", "ad_account_id", "level", "metric_date"],
     )
     # Table names, roles and privileges are the constants above, never user input.
-    for table, privileges in GRANTS.items():
+    for table in WORKER_GRANTS:
         op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
         op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
         op.execute(
             f"CREATE POLICY tenant_isolation ON {table} "
             f"USING (tenant_id = {CURRENT_TENANT}) WITH CHECK (tenant_id = {CURRENT_TENANT})"
         )
-        op.execute(f"GRANT {privileges} ON {table} TO {APP_ROLE}")
-        op.execute(f"GRANT {privileges} ON {table} TO {WORKER_ROLE}")
+        op.execute(f"GRANT {APP_GRANTS[table]} ON {table} TO {APP_ROLE}")
+        op.execute(f"GRANT {WORKER_GRANTS[table]} ON {table} TO {WORKER_ROLE}")
     op.execute(f"GRANT SELECT ON {AD_ACCOUNTS} TO {WORKER_ROLE}")
     # FORCE RLS applies to the owner too; these let the function owner list due sets.
     for table in (AD_ACCOUNTS, SYNCS):

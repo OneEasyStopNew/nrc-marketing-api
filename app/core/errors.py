@@ -135,6 +135,13 @@ class AdSpendSyncRunningError(ConflictError):
     retryable = True
 
 
+class AdSpendSyncNotDueError(ConflictError):
+    # NRC-54, worker only: the set was listed as due, but another run synced it or put it in
+    # backoff since; this run leaves it alone.
+    code = "AD_SPEND_SYNC_NOT_DUE"
+    default_message = "This ad account is not due for a sync any more."
+
+
 class AdSpendSyncLeaseLostError(AdSpendSyncRunningError):
     # NRC-54, worker only: a sync outlived its lease and another sync took the set over; the late
     # one writes nothing, so it never puts older figures over newer ones.

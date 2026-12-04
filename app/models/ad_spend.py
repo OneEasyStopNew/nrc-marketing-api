@@ -65,6 +65,8 @@ class SyncErrorCode(StrEnum):
     TOKEN_UNREADABLE = "TOKEN_UNREADABLE"  # noqa: S105 - an error code, not a secret
     # Anything else (database error, a bug); logged with its traceback.
     INTERNAL_ERROR = "INTERNAL_ERROR"
+    # Stopped before it finished (the job shut down); the set is free and tried again soon.
+    CANCELLED = "CANCELLED"
 
 
 class MetricLevel(StrEnum):
