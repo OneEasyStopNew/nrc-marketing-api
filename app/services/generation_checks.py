@@ -22,15 +22,6 @@ from app.services.eligibility import assert_generation_allowed
 # start once its own settings are complete.
 VALIDATION_GATE_IS_STUB: Final = False
 
-# Image text (F64) is rendered into the picture, so it needs its own validation PASS before any job.
-# NRC-7 (Dinesh) adds that run kind (ValidationInputKind.IMAGE_TEXT, branch
-# feature/NRC-7-suggestion-variants); until `assert_generation_allowed` requires it, admission
-# refuses every draft that has image text. Firoz removes this when NRC-7's gate is merged: delete
-# the constant and the check in jobs._check_request_fits, and drop the image_text_gate_built
-# fixture in tests/test_pinned_models.py; keep the "refused while the gate is a stub" test as a
-# skip naming this flag.
-IMAGE_TEXT_GATE_IS_STUB: Final = True
-
 
 @dataclass(frozen=True, slots=True)
 class EligibleCreative:

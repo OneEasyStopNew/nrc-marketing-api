@@ -532,11 +532,6 @@ async def _check_request_fits(
                 "This model cannot put the image text in the image; choose a model that can.",
                 details={"reason": GenerationRequestReason.IMAGE_TEXT_NOT_SUPPORTED},
             )
-        if generation_checks.IMAGE_TEXT_GATE_IS_STUB:
-            raise GenerationRequestError(
-                "Image text cannot be used for generation yet: it is not validated.",
-                details={"reason": GenerationRequestReason.IMAGE_TEXT_NOT_VALIDATED},
-            )
         try:
             check_image_text(image_text.split("\n"))
         except PromptTemplateError as error:

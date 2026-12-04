@@ -16,7 +16,6 @@ from pydantic import SecretStr, ValidationError
 from app.core.config import Settings, get_settings
 from app.core.errors import GenerationRequestError
 from app.models.enums import FORMAT_SPECS, PostFormat
-from app.services import generation_checks
 from app.services import jobs as jobs_service
 from app.services.jobs import _choose_model
 from app.services.providers import higgsfield
@@ -478,30 +477,7 @@ def three_models_with_templates() -> Iterator[None]:
 IMAGE_TEXT = "Healthy Hearts Research Study\nAdults aged 45-70\nLearn more at nrcstudies.example"
 
 
-@pytest.fixture
-def image_text_gate_built(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Stands in for NRC-7's image-text validation until it is merged: generation_checks
-    # IMAGE_TEXT_GATE_IS_STUB is True in the app, so these tests turn it off to reach the checks
-    # that come after it. Remove with the flag (see its comment).
-    monkeypatch.setattr(generation_checks, "IMAGE_TEXT_GATE_IS_STUB", False)
-
-
 @pytest.mark.usefixtures("three_models_with_templates")
-async def test_image_text_is_refused_while_its_validation_is_not_built(
-    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
-) -> None:
-    # Image text is rendered into the picture: with no validation PASS for it, no job is queued,
-    # whatever the brief's own validation says (the draft's brief run passed here).
-    creative_id = await _creative(client, auth, world.a, sessions, image_text=IMAGE_TEXT)
-
-    response = await _start(client, auth, world, creative_id, IDEOGRAM)
-
-    assert response.status_code == 422
-    assert response.json()["details"]["reason"] == "IMAGE_TEXT_NOT_VALIDATED"
-    assert generation_checks.IMAGE_TEXT_GATE_IS_STUB is True
-
-
-@pytest.mark.usefixtures("three_models_with_templates", "image_text_gate_built")
 @pytest.mark.parametrize("line_count", [1, 6])
 async def test_a_draft_with_image_text_goes_to_the_text_model(
     client: httpx.AsyncClient,
@@ -549,7 +525,7 @@ async def test_image_text_is_refused_while_the_style_templates_are_off(
     assert response.json()["details"]["reason"] == "IMAGE_TEXT_NOT_SUPPORTED"
 
 
-@pytest.mark.usefixtures("three_models_with_templates", "image_text_gate_built")
+@pytest.mark.usefixtures("three_models_with_templates")
 async def test_a_quote_mark_in_the_image_text_is_refused_before_the_job(
     client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
 ) -> None:
@@ -562,7 +538,7 @@ async def test_a_quote_mark_in_the_image_text_is_refused_before_the_job(
     assert response.json()["details"]["reason"] == "IMAGE_TEXT_INVALID"
 
 
-@pytest.mark.usefixtures("three_models_with_templates", "image_text_gate_built")
+@pytest.mark.usefixtures("three_models_with_templates")
 @pytest.mark.parametrize(("extra", "status"), [(0, 202), (1, 422)], ids=["at-limit", "one-over"])
 async def test_the_text_model_keeps_the_room_for_its_template_and_text(
     client: httpx.AsyncClient,
@@ -584,7 +560,7 @@ async def test_the_text_model_keeps_the_room_for_its_template_and_text(
         assert response.json()["details"] == {"reason": "BRIEF_TOO_LONG", "max_brief_chars": limit}
 
 
-@pytest.mark.usefixtures("three_models_with_templates", "image_text_gate_built")
+@pytest.mark.usefixtures("three_models_with_templates")
 async def test_the_real_prompt_length_decides_not_the_assumed_template_room(
     client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
 ) -> None:
@@ -605,7 +581,7 @@ async def test_the_real_prompt_length_decides_not_the_assumed_template_room(
     assert response.json()["details"]["reason"] == "BRIEF_TOO_LONG"
 
 
-@pytest.mark.usefixtures("three_models_with_templates", "image_text_gate_built")
+@pytest.mark.usefixtures("three_models_with_templates")
 async def test_a_format_the_template_has_no_layout_for_is_refused_at_admission(
     client: httpx.AsyncClient,
     world: World,

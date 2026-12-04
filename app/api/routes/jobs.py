@@ -41,9 +41,7 @@ router = APIRouter(tags=["jobs"])
             "description": "Invalid fields, or GENERATION_REQUEST_INVALID: details.reason is "
             "MODEL_NOT_ENABLED, IMAGE_TEXT_REQUIRED (the model is for images with text and the "
             "draft has none), IMAGE_TEXT_NOT_SUPPORTED (the draft has image text and the model "
-            "cannot render it), IMAGE_TEXT_NOT_VALIDATED (the image text has no validation PASS; "
-            "refused for every draft with image text until validation of image text exists), "
-            "IMAGE_TEXT_INVALID (a line the model cannot show exactly, such as "
+            "cannot render it), IMAGE_TEXT_INVALID (a line the model cannot show exactly, such as "
             "one with a quote mark) or BRIEF_TOO_LONG (with max_brief_chars).",
         },
         429: {
