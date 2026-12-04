@@ -474,7 +474,8 @@ def three_models_with_templates() -> Iterator[None]:
     get_settings.cache_clear()
 
 
-IMAGE_TEXT = "Healthy Hearts Research Study\nAdults aged 45-70\nLearn more at nrcstudies.example"
+# Passes the sample bundle's image text rules: no age range that differs from the study's, no claim.
+IMAGE_TEXT = "Research study for adults\nwith high blood pressure\nLearn more at nrcstudies.example"
 
 
 @pytest.mark.usefixtures("three_models_with_templates")
@@ -558,6 +559,58 @@ async def test_the_text_model_keeps_the_room_for_its_template_and_text(
     assert response.status_code == status, response.text
     if status == 422:
         assert response.json()["details"] == {"reason": "BRIEF_TOO_LONG", "max_brief_chars": limit}
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_image_text_without_its_own_validation_blocks_generation(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    # The brief passed; the text rendered into the picture was never validated.
+    creative_id = await _creative(
+        client, auth, world.a, sessions, image_text=IMAGE_TEXT, validate_image_text=False
+    )
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert (details["status"], details["input_kind"]) == ("NOT_VALIDATED", "image_text")
+    assert "image text" in response.json()["message"]
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_image_text_that_failed_validation_blocks_generation(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    # A promise of a result in the picture's text (REC-04 and REC-06 in the sample bundle).
+    creative_id = await _creative(
+        client, auth, world.a, sessions, image_text="Guaranteed cure, paid $500 to join"
+    )
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 409
+    assert response.json()["details"]["status"] == "VALIDATION_FAILED"
+    assert response.json()["details"]["input_kind"] == "image_text"
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_the_eligibility_answer_names_the_image_text_when_it_blocks(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    creative_id = await _creative(
+        client, auth, world.a, sessions, image_text=IMAGE_TEXT, validate_image_text=False
+    )
+
+    response = await client.get(
+        f"/v1/marketing/creatives/{creative_id}/generation-eligibility",
+        headers=auth("creator-a", world.a.tenant_id),
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["eligible"], body["reason"]) == (False, "NOT_VALIDATED")
+    assert "image text" in body["message"]
 
 
 @pytest.mark.usefixtures("three_models_with_templates")

@@ -298,7 +298,18 @@ async def get_validation(
 async def latest_brief_outcome(
     db: AsyncSession, tenant_id: UUID, creative_id: UUID, version: int
 ) -> BriefOutcome | None:
-    # The caller has already checked that the creative is visible.
+    return await latest_outcome(db, tenant_id, creative_id, version, ValidationInputKind.BRIEF)
+
+
+async def latest_outcome(
+    db: AsyncSession,
+    tenant_id: UUID,
+    creative_id: UUID,
+    version: int,
+    input_kind: ValidationInputKind,
+) -> BriefOutcome | None:
+    # The latest finished run of one input kind, for the generation gate. The caller has already
+    # checked that the creative is visible.
     row = (
         await db.execute(
             select(ValidationRun.id, ValidationRun.outcome, ValidationRun.policy_bundle_version)
@@ -306,7 +317,7 @@ async def latest_brief_outcome(
                 ValidationRun.tenant_id == tenant_id,
                 ValidationRun.creative_id == creative_id,
                 ValidationRun.creative_version == version,
-                ValidationRun.input_kind == ValidationInputKind.BRIEF,
+                ValidationRun.input_kind == input_kind,
                 ValidationRun.state == ExecutionState.SUCCEEDED,
             )
             .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())

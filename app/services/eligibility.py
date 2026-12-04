@@ -6,8 +6,9 @@ Two entry points share one validation rule:
 - assert_generation_allowed is the gate job admission runs (app.services.generation_checks); it
   raises ValidationNotPassedError instead of answering.
 
-The latest stored brief validation of the version decides. A run checked against an older policy
-version no longer counts, so a new policy makes every brief validate again.
+The latest stored brief validation of the version decides, and so does the latest stored image text
+validation when the version has image text. A run checked against an older policy version no
+longer counts, so a new policy makes every brief and image text validate again.
 """
 
 from collections.abc import Mapping
@@ -22,9 +23,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import TenantContext
 from app.core.errors import NotFoundError, ValidationNotPassedError
-from app.models import Creative, StudySnapshot
+from app.models import Creative, CreativeVersion, StudySnapshot
+from app.models.enums import ValidationInputKind
 from app.models.studies import RECRUITMENT_OVER
-from app.schemas.policies import EligibilityReason, GenerationEligibility
+from app.schemas.policies import EligibilityReason, GenerationEligibility, PolicySummary
 from app.schemas.validations import Outcome
 from app.services import policies, validations
 from app.services.creatives import visible_to
@@ -38,6 +40,14 @@ REASON_MESSAGES: Final[Mapping[EligibilityReason, str]] = MappingProxyType(
         EligibilityReason.NOT_VALIDATED: "Validate the brief for this version before generating.",
         EligibilityReason.VALIDATION_FAILED: "The brief failed validation. Fix and revalidate.",
         EligibilityReason.NEEDS_REVIEW: "The brief needs a human decision before generating.",
+    }
+)
+# The same reasons when it is the image text that blocks (the brief itself passed).
+IMAGE_TEXT_MESSAGES: Final[Mapping[EligibilityReason, str]] = MappingProxyType(
+    {
+        EligibilityReason.NOT_VALIDATED: "Validate the image text before generating.",
+        EligibilityReason.VALIDATION_FAILED: "Image text failed validation. Fix and revalidate.",
+        EligibilityReason.NEEDS_REVIEW: "The image text needs a human decision before generating.",
     }
 )
 _REASON_BY_OUTCOME: Final[Mapping[Outcome, EligibilityReason]] = MappingProxyType(
@@ -54,8 +64,10 @@ class _ValidationStatus:
     # reason is ELIGIBLE only for a PASS against the active policy version.
     reason: EligibilityReason
     policy_bundle_version: int | None
-    # The latest finished brief run of the version, whatever its outcome; None when there is none.
+    # The latest finished run of input_kind for the version, whatever its outcome; None when none.
     latest_run_id: UUID | None
+    # Which input decided: the brief, or the image text when the brief passed and the text didn't.
+    input_kind: ValidationInputKind
 
 
 async def check_generation_eligibility(
@@ -83,9 +95,8 @@ async def check_generation_eligibility(
     if version > creative.current_version:
         raise NotFoundError("Creative version not found.")
     status = await _validation_status(db, ctx.tenant_id, creative_id, version)
-    reason = await _blocking_reason(db, ctx, creative.study_id, version, creative.current_version)
-    if reason is None:
-        reason = status.reason
+    blocking = await _blocking_reason(db, ctx, creative.study_id, version, creative.current_version)
+    reason = status.reason if blocking is None else blocking
     eligible = reason is EligibilityReason.ELIGIBLE
 
     return GenerationEligibility(
@@ -93,7 +104,7 @@ async def check_generation_eligibility(
         creative_version=version,
         eligible=eligible,
         reason=reason,
-        message=REASON_MESSAGES[reason],
+        message=REASON_MESSAGES[reason] if blocking else _message(status),
         policy_bundle_version=status.policy_bundle_version,
         # Reported only when it is what makes the version eligible.
         validation_run_id=status.latest_run_id if eligible else None,
@@ -109,18 +120,20 @@ async def assert_generation_allowed(
     current and in a recruiting study.
 
     Raises:
-        ValidationNotPassedError: details.validation_run_id is the latest brief run of the version
-            (None when there is none) and details.status the EligibilityReason: NOT_VALIDATED,
-            VALIDATION_FAILED, NEEDS_REVIEW or NO_ACTIVE_POLICY.
+        ValidationNotPassedError: details.validation_run_id is the latest run of the input that
+            blocks (the brief; or the image text when the brief passed, then details.input_kind is
+            "image_text") for the version (None when there is none) and details.status the
+            EligibilityReason: NOT_VALIDATED, VALIDATION_FAILED, NEEDS_REVIEW or NO_ACTIVE_POLICY.
     """
     status = await _validation_status(session, tenant_id, creative_id, creative_version)
     if status.reason is EligibilityReason.ELIGIBLE:
         return
     run_id = None if status.latest_run_id is None else str(status.latest_run_id)
-    raise ValidationNotPassedError(
-        REASON_MESSAGES[status.reason],
-        details={"validation_run_id": run_id, "status": status.reason.value},
-    )
+    details = {"validation_run_id": run_id, "status": status.reason.value}
+    if status.input_kind is ValidationInputKind.IMAGE_TEXT:
+        # Added only when the image text blocks, so a brief block keeps its published details.
+        details["input_kind"] = status.input_kind.value
+    raise ValidationNotPassedError(_message(status), details=details)
 
 
 async def _blocking_reason(
@@ -144,10 +157,51 @@ async def _validation_status(
     db: AsyncSession, tenant_id: UUID, creative_id: UUID, version: int
 ) -> _ValidationStatus:
     policy = await policies.get_active_policy_summary(db, tenant_id)
-    latest = await validations.latest_brief_outcome(db, tenant_id, creative_id, version)
+    brief = await _kind_status(
+        db, tenant_id, creative_id, version, policy, ValidationInputKind.BRIEF
+    )
+    if brief.reason is not EligibilityReason.ELIGIBLE:
+        return brief
+    # Image text is rendered into the picture, so a version that has any needs its own PASS too.
+    has_image_text = await db.scalar(
+        select(CreativeVersion.image_text.is_not(None)).where(
+            CreativeVersion.tenant_id == tenant_id,
+            CreativeVersion.creative_id == creative_id,
+            CreativeVersion.version == version,
+        )
+    )
+    if not has_image_text:
+        return brief
+    image_text = await _kind_status(
+        db, tenant_id, creative_id, version, policy, ValidationInputKind.IMAGE_TEXT
+    )
+    return brief if image_text.reason is EligibilityReason.ELIGIBLE else image_text
+
+
+async def _kind_status(
+    db: AsyncSession,
+    tenant_id: UUID,
+    creative_id: UUID,
+    version: int,
+    policy: PolicySummary | None,
+    input_kind: ValidationInputKind,
+) -> _ValidationStatus:
+    latest = await validations.latest_outcome(db, tenant_id, creative_id, version, input_kind)
     latest_run_id = None if latest is None else latest.validation_run_id
     if policy is None:
-        return _ValidationStatus(EligibilityReason.NO_ACTIVE_POLICY, None, latest_run_id)
+        return _ValidationStatus(
+            EligibilityReason.NO_ACTIVE_POLICY, None, latest_run_id, input_kind
+        )
     if latest is None or latest.policy_bundle_version != policy.version:
-        return _ValidationStatus(EligibilityReason.NOT_VALIDATED, policy.version, latest_run_id)
-    return _ValidationStatus(_REASON_BY_OUTCOME[latest.outcome], policy.version, latest_run_id)
+        return _ValidationStatus(
+            EligibilityReason.NOT_VALIDATED, policy.version, latest_run_id, input_kind
+        )
+    return _ValidationStatus(
+        _REASON_BY_OUTCOME[latest.outcome], policy.version, latest_run_id, input_kind
+    )
+
+
+def _message(status: _ValidationStatus) -> str:
+    if status.input_kind is ValidationInputKind.IMAGE_TEXT:
+        return IMAGE_TEXT_MESSAGES[status.reason]
+    return REASON_MESSAGES[status.reason]
