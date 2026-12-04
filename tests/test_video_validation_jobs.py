@@ -62,7 +62,7 @@ from app.services.providers.video_aws import caller_account_id
 from app.services.storage import DownloadedObject, StorageError
 from app.services.validations import VALIDATION_RUN_EVENT, VIDEO_JOB_KIND
 from app.services.video_frames import SampledFrame, Sampling
-from app.services.video_probe import VideoDecodeTimeoutError
+from app.services.video_probe import VideoDecodeTimeoutError, VideoProbeUnavailableError
 from app.workers import connector
 from app.workers.common import WorkerConfigError
 from app.workers.connector import JobRunHandler, LeaseLostError, VideoValidationHandler, run_once
@@ -1161,6 +1161,35 @@ async def test_sound_that_does_not_decode_is_not_transcribed_and_cannot_pass(
     assert VideoStage.TRANSCRIPT not in await _checkpoints(sessions, world.a)
 
 
+async def test_a_second_job_on_the_same_file_reads_the_stored_audio_result(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # A run that needs review is not reused, so the next request is a new job: it finds the OCR
+    # stage done and reads from it that the sound did not decode. It decodes nothing again, and
+    # the damaged sound still never reaches Transcribe.
+    rig.audio.error = MediaRejectedError("VIDEO_CORRUPT", "damaged")
+    first = await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig)
+    creative = await _creative(client, auth, world.a)
+
+    response = await _post(client, auth, world, creative, first.asset)
+    await _work(sessions, rig)
+    second = await _read(client, auth, world, response.json()["validation_run_id"])
+    original = await _read(client, auth, world, first.run_id)
+
+    assert response.json()["validation_run_id"] != first.run_id
+    assert rig.audio.calls == 1
+    assert rig.transcriber.calls == 0
+    for run in (original, second):
+        assert (run["state"], run["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+        assert run["video_coverage"]["audio"]["status"] == "AUDIO_UNDECODABLE"
+
+
 async def test_sound_that_decodes_is_checked_once_and_a_silent_clip_is_not_checked(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
@@ -1184,6 +1213,11 @@ async def test_sound_that_decodes_is_checked_once_and_a_silent_clip_is_not_check
     assert rig.audio.calls == 1
 
 
+@pytest.mark.parametrize(
+    "error",
+    [VideoDecodeTimeoutError("the decoder timed out"), VideoProbeUnavailableError("no decoder")],
+    ids=["timeout", "decoder unavailable"],
+)
 async def test_an_audio_check_that_cannot_run_is_retried_and_stores_nothing_yet(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
@@ -1191,8 +1225,9 @@ async def test_an_audio_check_that_cannot_run_is_retried_and_stores_nothing_yet(
     sessions: Sessions,
     connection: AsyncConnection,
     rig: Rig,
+    error: Exception,
 ) -> None:
-    rig.audio.error = VideoDecodeTimeoutError("the decoder timed out")
+    rig.audio.error = error
     queued = await _queued(client, auth, world, connection, rig)
 
     await _work(sessions, rig)
@@ -1390,13 +1425,28 @@ async def test_text_read_with_low_confidence_cannot_pass(
     ("junk", "blocks"),
     [
         ("옷 옷 옷", False),  # stray characters read from a picture
+        ("옷옷옷", False),  # an unbroken run of three non-Latin letters
         ("/ ~ |", False),
-        ("ok no", False),  # words, but no run of 3 letters
+        ("ok", False),  # fewer than 3 letters
         ("Buy", True),  # exactly 3 letters is a word
+        ("cu re", True),  # a word split by the engine still counts, spaces ignored
+        ("c ure", True),
         ("Learn more today", True),
+        ("Café", True),  # Latin letters with an accent
         ("c8re", False),  # a garbled word with a digit has no run of 3 letters (known limit)
     ],
-    ids=["hangul", "marks", "short words", "three letters", "words", "digit inside"],
+    ids=[
+        "hangul",
+        "hangul unbroken",
+        "marks",
+        "two letters",
+        "three letters",
+        "split word",
+        "split word 2",
+        "words",
+        "accent",
+        "digit inside",
+    ],
 )
 async def test_only_a_low_confidence_line_with_a_real_word_blocks_a_pass(
     client: httpx.AsyncClient,

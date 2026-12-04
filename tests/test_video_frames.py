@@ -194,15 +194,17 @@ async def test_a_missing_frame_at_the_very_end_is_not_an_error(
     ("duration_ms", "produced", "covered"),
     [
         (3046, 3, 3046),  # audio padding: the container is 46 ms longer than the picture
-        (3999, 3, 3999),  # the tail is just under one interval
-        (4000, 3, 3000),  # a whole interval is missing: still not covered
-        (4500, 3, 3000),
+        (3249, 3, 3249),  # the largest tolerated padding
+        (3250, 3, 3000),  # a picture that stops 250 ms early is not padding
+        (3999, 3, 3000),  # nearly an interval of missing picture
+        (4000, 3, 3000),  # a whole interval is missing
     ],
     ids=[
         "46 ms of padding",
+        "largest padding",
+        "250 ms short",
         "just under one interval",
-        "one interval short",
-        "1.5 intervals short",
+        "one interval",
     ],
 )
 async def test_a_container_a_little_longer_than_its_picture_is_still_fully_covered(
@@ -210,7 +212,8 @@ async def test_a_container_a_little_longer_than_its_picture_is_still_fully_cover
 ) -> None:
     # Real MP4s often have audio a few tens of ms longer than the picture (AAC padding), so the
     # last frame the tool can give ends before the container does. That tail is not an unexamined
-    # stretch, but a missing interval or more still is (live run, 84 s clip: 84.046 s vs 84.000 s).
+    # stretch, but a picture that stops 250 ms or more early still is (live run, 84 s clip:
+    # 84.046 s vs 84.000 s).
     monkeypatch.setattr(video_frames, "run_limited", FakeRunner(produce=produced))
 
     sampling = await sample_frames(CLIP, duration_ms=duration_ms, settings=_settings())

@@ -32,6 +32,10 @@ from app.services.video_probe import (
 # synchronous Textract call 10 MB, so 3.5 MB keeps a margin under the smaller. A fixed limit of
 # theirs, not a setting.
 MAX_FRAME_BYTES: Final = 3_500_000
+# How much longer than its picture a container may be before the difference counts as unexamined:
+# audio padding is a few tens of ms. shortcut: a fixed bound, not the video stream's own duration
+# (the upload records only the container's); record that at upload and compare when it matters.
+MAX_CONTAINER_PADDING_MS: Final = 250
 # ffmpeg's -q:v for JPEG (2 best, 31 worst): about quality 90, sharp enough for small print.
 JPEG_QSCALE: Final = 4
 _FRAME_PATTERN: Final = "frame_%04d.jpg"
@@ -160,9 +164,10 @@ async def sample_frames(path: Path, *, duration_ms: int, settings: Settings) -> 
         raise VideoFrameError("No frames could be taken from the video.")
     covered = min(duration_ms, len(frames) * interval)
     skipped = inside - count
-    if skipped == 0 and duration_ms - covered < interval:
+    if skipped == 0 and duration_ms - covered < min(interval, MAX_CONTAINER_PADDING_MS):
         # The container is a little longer than its picture (AAC padding makes the audio a few tens
-        # of ms longer in most MP4s), so the tool had no frame for the last instant: less than one
-        # interval is left and nothing was cut by the frame cap, so nothing is unexamined.
+        # of ms longer in most MP4s), so the tool had no frame for the last instant. Only that
+        # small a difference is tolerated: a larger one may be a picture that stops early or fails
+        # to decode, and stays unexamined.
         covered = duration_ms
     return Sampling(frames=tuple(frames), covered_ms=covered, skipped_count=skipped)

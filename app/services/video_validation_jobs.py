@@ -124,6 +124,7 @@ from app.services.video_coverage import (
 from app.services.video_frames import SampledFrame, Sampling, sample_frames
 from app.services.video_judging import VideoFindingResult, VideoJudgement
 from app.services.video_probe import (
+    VideoDecodeTimeoutError,
     VideoProbeUnavailableError,
     check_audio_decodes,
     stored_video_refusal,
@@ -144,12 +145,20 @@ _RENEWALS_PER_LEASE: Final = 3
 _MIN_RENEWAL_SECONDS: Final = 1.0
 # Characters of the judge's input hash kept in its tool version (the column holds 64).
 _JUDGE_HASH_CHARS: Final = 40
-# Only a line with a real word (a run of at least this many letters) makes a low OCR confidence
-# count: Textract also "reads" stray marks and characters from pictures, and a violation is words.
-# Decided by Firoz, 4 Dec 2026, after the live runs. A garbled word with digits inside ("c8re") has
-# no such run and is not counted.
+# Only a line with a real word makes a low OCR confidence count: Textract also "reads" stray marks
+# and characters from pictures, and a violation is words. A line has one when its Latin letters,
+# spaces ignored, make a run of at least this many (so a word split by the engine, "cu re", still
+# counts; non-Latin characters never do, English being the first language). Decided by Firoz,
+# 4 Dec 2026, after the live runs. A garbled word with a digit inside ("c8re") has no such run and
+# is not counted.
 _MIN_WORD_LETTERS: Final = 3
-_WORD: Final = re.compile(rf"[^\W\d_]{{{_MIN_WORD_LETTERS},}}")
+_LATIN_RUN: Final = re.compile(rf"[A-Za-zÀ-ÖØ-öø-ÿ]{{{_MIN_WORD_LETTERS},}}")
+
+
+def _has_word(text: str) -> bool:
+    return _LATIN_RUN.search("".join(text.split())) is not None
+
+
 # Frames of the OCR stage stored together, and the hash characters kept in a batch's tool version.
 # A retry re-reads at most one batch of frames (each frame is a paid Textract page).
 _OCR_BATCH_FRAMES: Final = 10
@@ -580,9 +589,11 @@ async def _audio_decodes(db: AsyncSession, ctx: _JobContext, tools: _Tools, path
         await _while_renewing(db, tools, ctx.settings, check_audio_decodes(path, ctx.settings))
     except MediaRejectedError:
         return False
+    except VideoDecodeTimeoutError:
+        raise ProviderUnavailableError("The audio check ran past its timeout.") from None
     except VideoProbeUnavailableError:
-        # The decoder could not start or ran past its timeout: transient, so the job retries.
-        raise ProviderUnavailableError("The audio could not be checked in time.") from None
+        # The decoder could not start (a missing tool, no memory): transient, so the job retries.
+        raise ProviderUnavailableError("The audio decoder is not available.") from None
     return True
 
 
@@ -1038,7 +1049,7 @@ def _with_reading_gaps(
         for line in frame.lines
         if line.min_confidence is not None
         and line.min_confidence < minimum_confidence
-        and _WORD.search(line.text)
+        and _has_word(line.text)
     )
     if low:
         gaps.append(CoverageGap(reason=LOW_CONFIDENCE_GAP.format(count=low)))
