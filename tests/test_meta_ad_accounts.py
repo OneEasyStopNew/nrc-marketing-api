@@ -31,7 +31,7 @@ from app.services.meta_graph import (
     TokenInfo,
 )
 from tests.conftest import AuthHeaders, World, _session
-from tests.test_channel_accounts import (
+from tests.meta_world import (
     CALLBACK,
     KEY,
     PAGE_TOKEN,
