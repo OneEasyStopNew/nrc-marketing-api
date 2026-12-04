@@ -193,6 +193,8 @@ class MetaInsightDay:
     clicks: int
     results: int | None
     result_indicator: str | None
+    # The ad set of an ad's day (level ad); None for campaign days.
+    adset_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,6 +208,9 @@ class AdsReport:
     ad_days: tuple[MetaInsightDay, ...]
     # Spend since each campaign began (date_preset=maximum), by campaign id, in major units.
     lifetime_spend: Mapping[str, Decimal]
+    # Spend since each ad set began, by ad set id: Insights includes deleted ad sets, which the
+    # ad set listing leaves out, so pacing compares budgets with the spend of the same ad sets.
+    adset_lifetime_spend: Mapping[str, Decimal]
     # Highest rate-limit use Meta's headers reported during the report, in percent.
     peak_usage_pct: int
 
@@ -400,6 +405,7 @@ class _Result(_Meta):
 
 class _InsightBody(_Meta):
     campaign_id: str = Field(pattern=_ID)
+    adset_id: str | None = Field(default=None, pattern=_ID)
     ad_id: str | None = Field(default=None, pattern=_ID)
     date_start: date
     spend: str = Field(default="0", pattern=_AMOUNT)
@@ -453,6 +459,7 @@ def _day(body: _InsightBody, object_id: str) -> MetaInsightDay:
     return MetaInsightDay(
         object_id=object_id,
         campaign_id=body.campaign_id,
+        adset_id=body.adset_id,
         day=body.date_start,
         spend=Decimal(body.spend),
         impressions=int(body.impressions),
@@ -596,8 +603,8 @@ _LIST_PAGE_SIZE: Final = 200
 _INSIGHTS_PAGE_SIZE: Final = 500
 REPORT_MAX_PAGES: Final = 100
 # ads_report reads this many listings (campaigns, ad sets, ads, daily insights per campaign and
-# per ad, lifetime spend), each up to REPORT_MAX_PAGES pages.
-REPORT_LISTINGS: Final = 6
+# per ad, lifetime spend per campaign and per ad set), each up to REPORT_MAX_PAGES pages.
+REPORT_LISTINGS: Final = 7
 CAMPAIGN_FIELDS: Final = (
     "id,name,objective,status,effective_status,daily_budget,lifetime_budget,start_time,stop_time"
 )
@@ -865,7 +872,7 @@ class HttpMetaGraph:
         )
         ad_days = await pages(
             f"{act}/insights",
-            {**daily, "level": "ad", "fields": f"ad_id,campaign_id,{INSIGHT_METRICS}"},
+            {**daily, "level": "ad", "fields": f"ad_id,adset_id,campaign_id,{INSIGHT_METRICS}"},
             _InsightsBody,
         )
         lifetime_pages = await pages(
@@ -878,11 +885,27 @@ class HttpMetaGraph:
             },
             _InsightsBody,
         )
+        adset_pages = await pages(
+            f"{act}/insights",
+            {
+                "level": "adset",
+                "date_preset": "maximum",
+                "fields": "adset_id,campaign_id,spend",
+                "limit": str(_INSIGHTS_PAGE_SIZE),
+            },
+            _InsightsBody,
+        )
         lifetime: dict[str, Decimal] = {}
         for item in (row for page in lifetime_pages for row in page.data):
             lifetime[item.campaign_id] = lifetime.get(item.campaign_id, Decimal(0)) + Decimal(
                 item.spend
             )
+        adset_lifetime: dict[str, Decimal] = {}
+        for item in (row for page in adset_pages for row in page.data):
+            if item.adset_id is not None:
+                adset_lifetime[item.adset_id] = adset_lifetime.get(
+                    item.adset_id, Decimal(0)
+                ) + Decimal(item.spend)
         return AdsReport(
             campaigns=tuple(
                 MetaCampaign(
@@ -934,5 +957,6 @@ class HttpMetaGraph:
                 if row.ad_id is not None
             ),
             lifetime_spend=lifetime,
+            adset_lifetime_spend=adset_lifetime,
             peak_usage_pct=max((u.peak_pct for u in usage), default=0),
         )
