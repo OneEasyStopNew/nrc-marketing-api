@@ -467,8 +467,10 @@ def test_a_complete_live_image_setup_has_nothing_missing() -> None:
     [
         ("image_validation_max_active_jobs_per_tenant", 0),
         ("image_validation_max_active_jobs_per_tenant", 51),
+        ("image_read_timeout_seconds", 0),
+        ("image_read_timeout_seconds", 121),
     ],
 )
 def test_the_image_limit_is_bounded(field: str, bad: int) -> None:
-    with pytest.raises(ValueError, match="image_validation_max_active_jobs_per_tenant"):
+    with pytest.raises(ValueError, match=field):
         _settings(**{field: bad})

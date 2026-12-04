@@ -7,11 +7,14 @@ throttling. Errors carry the error code only, never botocore's text, which can e
 
 import asyncio
 from collections.abc import Mapping
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import boto3
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
+
+if TYPE_CHECKING:
+    from mypy_boto3_textract import TextractClient
 
 from app.core.config import Settings
 from app.services.providers.aws_errors import (
@@ -55,7 +58,7 @@ class TextractOcr:
     is_simulated = False
     engine_version = TEXTRACT_ENGINE_VERSION
 
-    def __init__(self, *, client: Any, call_budget_seconds: float) -> None:
+    def __init__(self, *, client: TextractClient, call_budget_seconds: float) -> None:
         self._client = client
         self._call_budget_seconds = call_budget_seconds
 

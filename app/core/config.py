@@ -247,6 +247,10 @@ class Settings(RetrievalSettings):
     # can't pass. A diagnostic, not a compliance claim.
     ocr_timeout_seconds: float = Field(default=30, gt=0, le=120)
     ocr_min_word_confidence: float = Field(default=80, ge=0, le=100)
+    # Overall time the worker waits for the stored image to download (an image is up to 20 MB, and
+    # the storage client's own read timeout applies per socket read, not to the whole download). A
+    # slower read is retried by the job; in live mode it must be below WORKER_LEASE_SECONDS.
+    image_read_timeout_seconds: float = Field(default=20, gt=0, le=120)
     # Image validations queued or running at once per tenant (separate from the text limit: each
     # one costs an OCR page and two model calls).
     image_validation_max_active_jobs_per_tenant: int = Field(default=5, ge=1, le=50)

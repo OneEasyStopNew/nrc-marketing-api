@@ -776,6 +776,67 @@ async def test_ocr_throttling_waits_then_gives_up_as_needs_review(
     assert len(rig.ocr.images) == 2
 
 
+class SlowStorage(FakeStorage):
+    # A read that never returns inside the budget (a slow 20 MB download).
+    async def read(self, key: str, *, version_id: str | None = None) -> bytes:
+        self.reads.append((key, version_id))
+        await asyncio.sleep(5)
+        return self.objects[key]
+
+
+async def test_a_slow_storage_read_waits_then_gives_up_as_needs_review(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig(storage=SlowStorage())
+    queued = await _queued(client, auth, world, connection, rig)
+    async with sessions() as db:
+        await db.execute(
+            text("UPDATE jobs SET max_attempts = 2 WHERE id = :id"), {"id": queued.run_id}
+        )
+        await db.commit()
+
+    await _work(sessions, rig, image_read_timeout_seconds=0.05)
+    waiting = await _read(client, auth, world, queued.run_id)
+    async with sessions() as db:
+        await db.execute(
+            text(
+                "UPDATE outbox_events SET available_at = now() - interval '1 second'"
+                " WHERE job_id = :id"
+            ),
+            {"id": queued.run_id},
+        )
+        await db.commit()
+    await _work(sessions, rig, image_read_timeout_seconds=0.05)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (waiting["state"], waiting["outcome"]) == ("RUNNING", None)
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert any("could not be read" in gap["reason"] for gap in done["coverage_gaps"])
+    assert len(rig.storage.reads) == 2
+    assert rig.ocr.images == []
+
+
+async def test_a_missing_object_fails_the_job_for_good(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    # A definite answer (the object is gone) is not retried; a slow read (above) is.
+    rig = _rig(storage=FakeStorage())
+    queued = await _queued(client, auth, world, connection, rig)
+    rig.storage.objects.clear()
+
+    await _work(sessions, rig)
+
+    assert (await _job(sessions, queued.run_id)).state is ExecutionState.FAILED
+
+
 async def test_vision_throttling_waits_and_nothing_is_stored_yet(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
@@ -991,6 +1052,25 @@ def test_the_worker_refuses_an_ocr_call_that_could_outlast_its_lease() -> None:
     )
 
     with pytest.raises(WorkerConfigError, match="OCR_TIMEOUT_SECONDS must be below"):
+        connector.check_worker_settings(settings)
+
+
+@pytest.mark.parametrize("mode", ["simulator", "live"])
+def test_the_worker_refuses_an_image_read_that_could_outlast_its_lease(mode: str) -> None:
+    # The default read budget is below the lease; one at the lease is refused in every mode.
+    settings = _worker_settings(
+        image_validation_mode=mode,
+        aws_s3_bucket=BUCKET,
+        image_read_timeout_seconds=60,
+        worker_lease_seconds=60,
+        validation_model_mode="simulator" if mode == "simulator" else "live",
+        bedrock_validation_model_id="mistral.mistral-large-3-675b-instruct",
+        bedrock_image_model_id="mistral.mistral-large-3-675b-instruct",
+        ocr_timeout_seconds=10,
+        validation_model_timeout_seconds=10,
+    )
+
+    with pytest.raises(WorkerConfigError, match="IMAGE_READ_TIMEOUT_SECONDS must be below"):
         connector.check_worker_settings(settings)
 
 

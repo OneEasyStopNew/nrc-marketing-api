@@ -1266,6 +1266,10 @@ def check_worker_settings(settings: Settings) -> None:
     ):
         # A job renews its lease before each OCR and model call, so a call must end inside it.
         problems.append("OCR_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS")
+    if settings.image_validation_mode != "off" and (
+        settings.image_read_timeout_seconds >= lease_seconds(settings)
+    ):
+        problems.append("IMAGE_READ_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS")
     if problems:
         # Refused at start, never per job; live never falls back to the simulator.
         raise WorkerConfigError(f"Live model settings refused: {'; '.join(problems)}")
