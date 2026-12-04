@@ -26,6 +26,7 @@ from app.services.providers.base import (
 from app.services.providers.video import (
     MAX_JOB_TOKEN_CHARS,
     TRANSCRIBE_ENGINE_VERSION,
+    BeforeCall,
     TimedWord,
     Transcript,
     VideoLocation,
@@ -224,7 +225,9 @@ class AwsTranscriber:
     def __repr__(self) -> str:
         return "AwsTranscriber()"
 
-    async def transcribe(self, media: VideoLocation, job_token: str) -> Transcript:
+    async def transcribe(
+        self, media: VideoLocation, job_token: str, *, on_wait: BeforeCall | None = None
+    ) -> Transcript:
         name = job_name_for(job_token)
         started = time.monotonic()
         try:
@@ -233,7 +236,7 @@ class AwsTranscriber:
             async with asyncio.timeout(self._timeout_seconds):
                 await asyncio.to_thread(confirm_pinned_version, self._s3, media)
                 await self._ensure_started(media, name)
-                await self._wait_until_done(name)
+                await self._wait_until_done(name, on_wait)
                 data = await asyncio.to_thread(self._read_result, self._output_key(name))
         except TimeoutError:
             raise ProviderUnavailableError(
@@ -290,8 +293,11 @@ class AwsTranscriber:
             LanguageOptions=LANGUAGE_OPTIONS,
         )
 
-    async def _wait_until_done(self, name: str) -> None:
+    async def _wait_until_done(self, name: str, on_wait: BeforeCall | None) -> None:
         while True:
+            if on_wait is not None:
+                # The job renews its lease here: this wait is far longer than a lease.
+                await on_wait()
             status = await asyncio.to_thread(self._current_status, name)
             if status == "COMPLETED":
                 return

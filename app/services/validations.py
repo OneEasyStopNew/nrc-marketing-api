@@ -18,7 +18,8 @@ Runs are insert-only: a run is written once, finished. Image validation (NRC-8) 
 POST pins the exact asset version and queues a job of its own kind with its own per-tenant limit
 (IMAGE_VALIDATION_MODE off answers 501); the worker pipeline that runs it is
 app.services.image_validation_jobs. Video validation (NRC-9) is admitted the same way
-(VIDEO_VALIDATION_MODE off answers 501, its own kind and limits); no worker runs its job yet.
+(VIDEO_VALIDATION_MODE off answers 501, its own kind and limits); the worker pipeline is
+app.services.video_validation_jobs.
 """
 
 import hashlib
@@ -95,9 +96,11 @@ from app.services.policy_context import (
     StoredManifest,
 )
 from app.services.policy_context.manifest import MAX_STATEMENT_CHARS, ContextManifest, Statement
-from app.services.providers.ocr import engine_version_for
+from app.services.providers.ocr import engine_version_for, video_engine_version_for
 from app.services.providers.text_judge import image_judge_model_id, judge_model_id
+from app.services.providers.video import transcribe_engine_version_for, video_judge_model_id
 from app.services.uploads import REASONS, authorization_status
+from app.services.video_judging import VIDEO_PROMPT_TEMPLATE_VERSION
 from app.services.video_probe import stored_video_refusal
 
 VALIDATE_ROUTE: Final = "POST /validations"
@@ -128,9 +131,11 @@ MEDIA_JOB_KIND_BY_INPUT: Final = MappingProxyType(
 MEDIA_INPUT_BY_JOB_KIND: Final = MappingProxyType(
     {v: k for k, v in MEDIA_JOB_KIND_BY_INPUT.items()}
 )
-# Part of a video's reuse key. Each later step that changes what a video result depends on (a
-# model, an engine, a threshold, a prompt) adds it to the key's "video" part and bumps this.
-VIDEO_PIPELINE_VERSION: Final = "video-pipeline-v0"
+# Part of a video's reuse key. A change to the pipeline itself (a stage, how the stages' results
+# are combined) that no setting or version in the key's "video" part shows bumps this, so a stored
+# result is never reused across it. v1: the worker pipeline of NRC-9 (frames and OCR, transcript,
+# one video model call, the code checks, the coverage rules).
+VIDEO_PIPELINE_VERSION: Final = "video-pipeline-v1"
 # The job of a text set that proposes rewrites once its fields are checked (app.services.
 # text_suggestions); its id is the set's id. It runs on the same event and counts toward the
 # same per-tenant limit.
@@ -694,9 +699,25 @@ def reuse_key(
             "authorization": asset.authorization,
         }
     if kind is ValidationInputKind.VIDEO:
-        # Later steps add the models, engines and thresholds a video result depends on here and
-        # bump VIDEO_PIPELINE_VERSION, so a stored PASS is never reused under looser settings.
-        parts["video"] = {"pipeline": VIDEO_PIPELINE_VERSION}
+        # Everything that can change a video's stored result: the model, its prompt and answer
+        # size, the engines, how often frames are read, the confidence below which a run can't
+        # pass, and the disclosure values (with where they come from). A mode's own engine and
+        # model names keep a SIMULATED run from ever being reused as a live one.
+        parts["video"] = {
+            "pipeline": VIDEO_PIPELINE_VERSION,
+            "model": video_judge_model_id(settings),
+            "max_output_tokens": settings.video_model_max_output_tokens,
+            "prompt": VIDEO_PROMPT_TEMPLATE_VERSION,
+            "transcript_engine": transcribe_engine_version_for(settings),
+            "keyframe_interval_ms": settings.video_keyframe_interval_ms,
+            "keyframe_max_count": settings.video_keyframe_max_count,
+            "ocr_engine": video_engine_version_for(settings),
+            "ocr_min_word_confidence": settings.ocr_min_word_confidence,
+            "disclosure_min_visible_ms": settings.video_disclosure_min_visible_ms,
+            "disclosure_min_contrast": settings.video_disclosure_min_contrast,
+            "disclosure_min_height_fraction": settings.video_disclosure_min_height_fraction,
+            "value_source": settings.video_rule_value_source,
+        }
     elif asset is not None:
         # The engine, and the confidence below which a run can't pass: a PASS stored under a
         # looser threshold is never reused under a stricter one.

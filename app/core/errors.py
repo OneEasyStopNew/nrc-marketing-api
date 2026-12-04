@@ -45,6 +45,13 @@ class VideoFrameError(ValidationJobError):
     code = "VIDEO_FRAME_INVALID"
 
 
+class VideoProviderConfigError(ValidationJobError):
+    # Worker-only: OCR, transcription or the video model refused the worker's access or setup (a
+    # missing permission, a model that is not enabled). Retrying gives the same answer and no
+    # run would be evidence, so the job fails at once for an operator to fix.
+    code = "VIDEO_PROVIDER_CONFIG"
+
+
 class AuthenticationError(AppError):
     code = "UNAUTHENTICATED"
     default_message = "Authentication is required."

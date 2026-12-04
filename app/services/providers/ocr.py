@@ -191,25 +191,37 @@ class SimulatedOcr:
         return OcrResult(lines=(words,), engine_version=self.engine_version, is_simulated=True)
 
 
-def engine_version_for(settings: Settings) -> str | None:
-    """The engine version an image job pins for IMAGE_VALIDATION_MODE: a simulator run is never
-    recorded (or reused) as a Textract run."""
-    if settings.image_validation_mode == "live":
+def _engine_version(mode: str) -> str | None:
+    if mode == "live":
         return TEXTRACT_ENGINE_VERSION
-    if settings.image_validation_mode == "simulator":
+    if mode == "simulator":
         return SIMULATED_ENGINE_VERSION
     return None
 
 
-def ocr_from_settings(settings: Settings) -> OcrProvider | None:
-    """The OCR engine for IMAGE_VALIDATION_MODE; None when it is off.
+def engine_version_for(settings: Settings) -> str | None:
+    """The engine version an image job pins for IMAGE_VALIDATION_MODE: a simulator run is never
+    recorded (or reused) as a Textract run."""
+    return _engine_version(settings.image_validation_mode)
+
+
+def video_engine_version_for(settings: Settings) -> str | None:
+    # The same for a video job: its frames are read by the engine VIDEO_VALIDATION_MODE names, even
+    # when IMAGE_VALIDATION_MODE is another mode or off.
+    return _engine_version(settings.video_validation_mode)
+
+
+def ocr_from_settings(settings: Settings, *, mode: str | None = None) -> OcrProvider | None:
+    """The OCR engine for a validation mode (IMAGE_VALIDATION_MODE unless `mode` names the video
+    one); None when it is off.
 
     Raises:
         ProviderConfigError: never falls back to the simulator in live mode.
     """
-    if settings.image_validation_mode == "off":
+    mode = settings.image_validation_mode if mode is None else mode
+    if mode == "off":
         return None
-    if settings.image_validation_mode == "simulator":
+    if mode == "simulator":
         return SimulatedOcr()
     # Imported here so the API process never loads boto3 or the adapter.
     from app.services.providers.textract_ocr import TextractOcr

@@ -13,6 +13,7 @@ from typing import Final
 from app.services.providers.video import (
     SIMULATED_TRANSCRIBE_ENGINE_VERSION,
     SIMULATED_VIDEO_JUDGE_MODEL_ID,
+    BeforeCall,
     CostKind,
     JudgePrompt,
     TimedWord,
@@ -72,7 +73,12 @@ class SimulatedTranscriber:
     def __repr__(self) -> str:
         return "SimulatedTranscriber()"
 
-    async def transcribe(self, media: VideoLocation, job_token: str) -> Transcript:
+    async def transcribe(
+        self, media: VideoLocation, job_token: str, *, on_wait: BeforeCall | None = None
+    ) -> Transcript:
+        if on_wait is not None:
+            # One "poll", so a local run exercises the lease renewal a real wait needs.
+            await on_wait()
         words = tuple(
             TimedWord(part, index * _WORD_STEP_MS, index * _WORD_STEP_MS + _WORD_SHOWN_MS)
             for index, part in enumerate(SIMULATED_TRANSCRIPT_TEXT.split())

@@ -375,12 +375,13 @@ def _spoken(transcript: Transcript | None, start: int, end: int) -> str | None:
     return " ".join(words)[:MAX_TRANSCRIPT_EXCERPT_CHARS] or None
 
 
-def _evidence(
+def evidence_for(
     item: VideoFindingResult,
     frame_ms: Sequence[int],
     transcript: Transcript | None,
     sightings: Sequence[TextSighting],
 ) -> VideoEvidence:
+    # Public: the job also places the findings the code checks made (a phrase in the timeline).
     start, end = item.span
     quote = None if item.excerpt is None else padded_words(item.excerpt).strip()
     seen = [
@@ -445,6 +446,6 @@ def video_findings(
         ):
             findings.append(finding)
             continue
-        evidence = _evidence(verdict.findings[index], frame_ms, transcript, sightings)
+        evidence = evidence_for(verdict.findings[index], frame_ms, transcript, sightings)
         findings.append(finding.model_copy(update={"video": evidence}))
     return replace(evaluation, findings=findings)

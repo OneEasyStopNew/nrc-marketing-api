@@ -279,6 +279,37 @@ async def test_a_finished_job_is_reused_and_its_result_read_again() -> None:
     assert len(s3.gets) == 2
 
 
+async def test_the_caller_is_told_at_every_poll_so_it_can_renew_its_lease() -> None:
+    # Three polls before the job is done: the wait is far longer than a worker lease, so the job
+    # renews it each time (on_wait) instead of losing the step.
+    transcribe = FakeTranscribe(polls_until_done=3)
+    waits = 0
+
+    async def on_wait() -> None:
+        nonlocal waits
+        waits += 1
+
+    result = await _transcriber(transcribe).transcribe(MEDIA, TOKEN, on_wait=on_wait)
+
+    assert result.text == "Hello, world"
+    # One call before each status request: the three that found it running, and the one that
+    # found it done.
+    assert waits == 4
+    assert waits == transcribe.get_calls - 1  # the first get is the job lookup before starting
+
+
+async def test_a_lease_that_cannot_be_renewed_ends_the_wait_with_that_error() -> None:
+    transcribe = FakeTranscribe(polls_until_done=10_000)
+
+    async def on_wait() -> None:
+        raise RuntimeError("lease lost")
+
+    with pytest.raises(RuntimeError, match="lease lost"):
+        await _transcriber(transcribe).transcribe(MEDIA, TOKEN, on_wait=on_wait)
+
+    assert len(transcribe.start_calls) == 1
+
+
 async def test_another_token_starts_another_job() -> None:
     transcribe = FakeTranscribe(polls_until_done=0)
     transcriber = _transcriber(transcribe)

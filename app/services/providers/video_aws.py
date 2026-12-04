@@ -219,6 +219,30 @@ def confirm_pinned_version(s3: Any, video: VideoLocation) -> None:
         raise VideoVersionChangedError("The stored video is not the version that was inspected")
 
 
+class _Identity(BaseModel):
+    model_config = ConfigDict(extra="ignore", frozen=True)
+    # Anchored: pydantic's pattern is a search, not a full match.
+    Account: str = Field(pattern=r"^[0-9]{12}$")
+
+
+def caller_account_id(settings: Settings) -> str:
+    """The AWS account the worker's credentials belong to: the owner Bedrock expects to be named
+    with the S3 location of the video (the bucket is in this account). Called once at start. One
+    sts:GetCallerIdentity call, which needs no permission; the id is returned, never logged.
+
+    Raises:
+        ProviderError: the identity service could not be reached or answered something else.
+    """
+    client = build_client(
+        "sts",
+        settings,
+        connect_timeout=settings.http_timeout_seconds,
+        read_timeout=settings.http_timeout_seconds,
+    )
+    response = call_aws(client.get_caller_identity, "The identity service")
+    return validated(_Identity, response, "identity reply").Account
+
+
 class _StrictJsonError(Exception):
     # Raised inside json.loads' hooks and caught by load_strict_json only.
     pass

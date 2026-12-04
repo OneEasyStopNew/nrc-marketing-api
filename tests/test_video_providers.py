@@ -74,7 +74,7 @@ def test_the_defaults_pass_the_live_checks_once_the_required_items_are_set() -> 
     settings = _live()
 
     assert settings.video_transcribe_timeout_seconds == 600
-    assert settings.video_model_timeout_seconds == 120
+    assert settings.video_model_timeout_seconds == 45
     assert missing_live_video_settings(settings) == []
 
 
@@ -187,6 +187,18 @@ def test_incomplete_live_mode_refuses_both_factories_and_never_uses_the_simulato
 
 
 # ---- the simulators
+
+
+async def test_the_simulated_transcriber_polls_once_so_a_local_run_renews_its_lease() -> None:
+    waits = 0
+
+    async def on_wait() -> None:
+        nonlocal waits
+        waits += 1
+
+    await SimulatedTranscriber().transcribe(VIDEO, "token", on_wait=on_wait)
+
+    assert waits == 1
 
 
 async def test_the_simulated_transcriber_is_labelled_and_deterministic() -> None:

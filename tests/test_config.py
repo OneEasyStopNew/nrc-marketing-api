@@ -390,7 +390,7 @@ def test_video_provider_defaults() -> None:
     assert settings.bedrock_video_model_id is None
     assert settings.video_transcript_s3_prefix == "video-transcripts/"
     assert settings.video_transcribe_timeout_seconds == 600
-    assert settings.video_model_timeout_seconds == 120
+    assert settings.video_model_timeout_seconds == 45
     assert settings.video_model_max_output_tokens == 4000
 
 

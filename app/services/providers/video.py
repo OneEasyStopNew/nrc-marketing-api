@@ -43,6 +43,14 @@ MAX_VERSION_ID_CHARS: Final = 1024
 MAX_JOB_TOKEN_CHARS: Final = 512
 
 
+# Renews the job's lease before a paid call or during a long wait; the same shape the other judges
+# take.
+BeforeCall = Callable[[], Awaitable[None]]
+# What a simulated run names as the bucket's owner: the simulators call no AWS service, so there
+# is no account to ask (an account id has twelve digits; this one never exists).
+SIMULATED_BUCKET_OWNER: Final = "000000000000"
+
+
 class VideoVersionChangedError(ProviderError):
     # The stored video is no longer the version the job pinned (replaced, or deleted). Another try
     # reads the same thing, so it fails at once and nothing was paid for.
@@ -173,16 +181,15 @@ class Transcriber(Protocol):
     @property
     def is_simulated(self) -> bool: ...
 
-    async def transcribe(self, media: VideoLocation, job_token: str) -> Transcript:
+    async def transcribe(
+        self, media: VideoLocation, job_token: str, *, on_wait: BeforeCall | None = None
+    ) -> Transcript:
         """The words of one video. The same job_token always means the same transcription: a
         second call with it resumes or reuses the first and never starts (or bills) another, so
-        the token must change when the file or the engine's settings change. Raises a
-        ProviderError subclass."""
+        the token must change when the file or the engine's settings change. on_wait is awaited at
+        every poll while the engine works, so the caller renews its lease through a long wait.
+        Raises a ProviderError subclass."""
         ...
-
-
-# Renews the job's lease before a paid call; the same shape the other judges take.
-BeforeCall = Callable[[], Awaitable[None]]
 
 
 def video_judge_model_id(settings: Settings) -> str | None:

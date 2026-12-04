@@ -151,7 +151,8 @@ PHRASE_CHECKS: Final[tuple[_PhraseCheck, ...]] = (
     ),
 )
 PAYMENT_CHECK: Final = PHRASE_CHECKS[5]
-_DISCLOSURE_RULE: Final = "REC-07"
+# Also the rule a video's disclosure timing and readability check is merged into.
+DISCLOSURE_RULE_ID: Final = "REC-07"
 _DISCLOSURE_PATTERNS: Final = (
     re.compile(r"\bresearch study\b", _FLAGS),
     re.compile(r"\bvoluntary\b", _FLAGS),
@@ -287,7 +288,7 @@ def _age_hit(match: re.Match[str], facts: StudyFacts) -> Hit:
 # shortcut: study-fact checks are keyed by rule id; move to a fact-check field on
 # policy_rules when NRC-4's schema lands.
 FACT_CHECKS: Final[Mapping[str, _Check]] = {
-    _DISCLOSURE_RULE: _disclosure,
+    DISCLOSURE_RULE_ID: _disclosure,
     _FACTS_RULE: _study_facts,
 }
 # Legacy path only: the graph path reads its phrases from the rules themselves.

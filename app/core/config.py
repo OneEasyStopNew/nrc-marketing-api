@@ -248,8 +248,9 @@ class Settings(RetrievalSettings):
     # fails retryably, and the retry finds the same Transcribe job by its name.
     video_transcribe_timeout_seconds: int = Field(default=600, ge=30, le=1800)
     # Connect and read timeout per video model call (one attempt: the job retries), and the cap on
-    # the answer's tokens.
-    video_model_timeout_seconds: float = Field(default=120, gt=0, le=300)
+    # the answer's tokens. The job renews its lease before the call, so in live mode the timeout
+    # must be below WORKER_LEASE_SECONDS (default 60) or the worker refuses to start; 45 fits.
+    video_model_timeout_seconds: float = Field(default=45, gt=0, le=300)
     video_model_max_output_tokens: int = Field(default=4000, ge=256, le=8000)
     # Video validations queued or running at once per tenant (separate from the image limit: a
     # video runs ffmpeg, transcription and several model calls, so it is far heavier).
@@ -322,8 +323,8 @@ class Settings(RetrievalSettings):
     # WCAG AA level for normal text. Below them a result is NEEDS_REVIEW, never FAIL, until the
     # approved policy bundle carries the value and VIDEO_RULE_VALUE_SOURCE is set to "approved".
     # Temporary (owner Firoz): drop the demo defaults once the approved bundle carries the values.
-    # Every one of these decides a PASS, so each belongs in the video job's reuse key (the job
-    # runner step wires that), with VIDEO_RULE_VALUE_SOURCE.
+    # Every one of these decides a PASS, so each is in the video job's reuse key
+    # (validations.reuse_key), with VIDEO_RULE_VALUE_SOURCE.
     video_disclosure_min_visible_ms: int = Field(default=3000, ge=250, le=60_000)
     video_disclosure_min_contrast: float = Field(default=4.5, ge=1.0, le=21.0)
     # Smallest text height as a fraction of the frame height; unset (blank) means not checked.
