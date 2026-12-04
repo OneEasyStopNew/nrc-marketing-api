@@ -7,7 +7,7 @@ and may change the status and report time of a row; it may not delete. marketing
 nothing.
 
 Revision ID: b3d90e1f4a72
-Revises: a7c41e5b9d30
+Revises: 9b3e5d71c2a4
 Create Date: 2026-12-04 09:00:00.000000
 """
 
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "b3d90e1f4a72"
-down_revision: str | None = "a7c41e5b9d30"
+down_revision: str | None = "9b3e5d71c2a4"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
