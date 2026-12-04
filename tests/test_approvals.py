@@ -885,6 +885,7 @@ async def _new_snapshot(
                 tenant_id=world.a.tenant_id,
                 study_id=world.a.study_id,
                 version=2,
+                title="[SYNTHETIC] Open study",
                 recruitment_status=status,
                 language=Language.EN,
                 facts=SYNTHETIC_FACTS,

@@ -17,7 +17,7 @@ from tests.conftest import ROOT, IntegrationEnv
 
 WORKER_ROLE = "marketing_worker"
 # The revision before the approvals migration (20261201_e3b9c41d7a52).
-APPROVALS_DOWN_REVISION = "fcb0f851d9f2"
+APPROVALS_DOWN_REVISION = "9b3e5d71c2a4"
 # NRC-7's revisions, newest first, and the revision under the oldest of them (policy ingestion's
 # last one). Each downgrade of one step must land on the next entry.
 NRC_7_CHAIN = ("9b2e6d4f1a57", "7d3f1b9c2e40", "c4e81d27a9b3", "c4e7a2b9d150")

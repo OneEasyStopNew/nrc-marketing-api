@@ -226,6 +226,7 @@ def _closed_snapshot(tenant: SeededTenant) -> StudySnapshot:
         tenant_id=tenant.tenant_id,
         study_id=tenant.study_id,
         version=2,
+        title="[SYNTHETIC] Open study",
         recruitment_status=RecruitmentStatus.CLOSED,
         language=Language.EN,
         facts=SYNTHETIC_FACTS,
