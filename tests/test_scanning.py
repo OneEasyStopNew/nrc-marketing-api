@@ -295,6 +295,27 @@ async def test_no_result_yet_waits(tmp_path: Path) -> None:
     assert tags.asked == [(LOCATION["key"], "v1")]
 
 
+@pytest.mark.parametrize(
+    ("tags", "outcome"),
+    [
+        pytest.param(FakeTags({(LOCATION["key"], "v1"): {}}), "no tag", id="no-tag"),
+        pytest.param(FakeTags(), "tag unreadable", id="unreadable"),
+        pytest.param(_tagged("NOPE"), "unknown tag value", id="unknown-value"),
+        pytest.param(_tagged("FAILED"), "FAILED", id="failed"),
+        pytest.param(_tagged("ACCESS_DENIED"), "ACCESS_DENIED", id="access-denied"),
+    ],
+)
+async def test_a_scan_that_cannot_decide_says_what_it_found(
+    tags: FakeTags, outcome: str, tmp_path: Path
+) -> None:
+    scanner, _ = _guardduty(tags)
+
+    with pytest.raises(ScanUnavailableError, match="temporarily unavailable") as caught:
+        await scanner.scan(_file(tmp_path, PNG_ISH), **LOCATION)
+
+    assert caught.value.outcome == outcome
+
+
 async def test_a_policy_source_reads_its_own_buckets_tag(tmp_path: Path) -> None:
     # GuardDuty protects the policy bucket too; the tag read is the one of the upload's bucket,
     # not the media bucket's tag for the same key and version.

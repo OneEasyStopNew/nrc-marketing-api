@@ -46,6 +46,8 @@ from app.models.enums import UploadPurpose, UploadReasonCode, UploadState
 from app.schemas.assets import AssetOrigin
 from app.services.media import MediaRejectedError, configure_pillow
 from app.services.scanning import (
+    OUTCOME_NO_TAG,
+    OUTCOME_TIMEOUT,
     MalwareScanner,
     ScannerNotConfiguredError,
     ScanNotPossibleError,
@@ -244,6 +246,8 @@ class _Found:
     # What examining the object found. Exactly one of reject, retry or (info and verdict) is set.
     reject: UploadReasonCode | None = None
     retry: UploadReasonCode | None = None
+    # What the scan found when it could not decide (the tag value, or why there was none).
+    scan_outcome: str | None = None
     info: InspectedFile | None = None
     verdict: ScanVerdict | None = None
 
@@ -332,14 +336,16 @@ async def _scan(run: _Run, upload: MediaUpload, path: Path) -> _Found:
     except ScanNotPossibleError:
         # The scanner can never check this file; waiting would not change that.
         return _Found(reject=UploadReasonCode.INSPECTION_FAILED)
-    except ScanUnavailableError, TimeoutError:
-        return _Found(retry=UploadReasonCode.SCAN_UNAVAILABLE)
+    except ScanUnavailableError as error:
+        return _Found(retry=UploadReasonCode.SCAN_UNAVAILABLE, scan_outcome=error.outcome)
+    except TimeoutError:
+        return _Found(retry=UploadReasonCode.SCAN_UNAVAILABLE, scan_outcome=OUTCOME_TIMEOUT)
     return _Found(verdict=verdict)
 
 
 async def _record(db: AsyncSession, run: _Run, upload: MediaUpload, found: _Found) -> None:
     if found.retry is not None:
-        await _retry_later(db, run, upload, found.retry)
+        await _retry_later(db, run, upload, found.retry, found.scan_outcome)
         return
     if found.reject is not None or found.verdict is None:
         await _reject(db, run, upload, found.reject or UploadReasonCode.INSPECTION_FAILED)
@@ -473,22 +479,36 @@ async def _reject(
 
 
 async def _retry_later(
-    db: AsyncSession, run: _Run, upload: MediaUpload, code: UploadReasonCode
+    db: AsyncSession,
+    run: _Run,
+    upload: MediaUpload,
+    code: UploadReasonCode,
+    scan_outcome: str | None = None,
 ) -> None:
     # A temporary outage: wait in QUARANTINED with a retryable reason, within the retry window.
     completed_at = upload.completed_at or upload.created_at
     window = timedelta(seconds=run.settings.media_inspection_retry_window_seconds)
     if datetime.now(UTC) >= completed_at + window:
+        if code is UploadReasonCode.SCAN_UNAVAILABLE:
+            # The only record of why: the reason code stays INSPECTION_FAILED (no new code).
+            logger.warning(
+                "upload ended without a clean scan verdict upload=%s tenant=%s outcome=%s",
+                upload.id,
+                upload.tenant_id,
+                scan_outcome or OUTCOME_NO_TAG,
+            )
         await _reject(db, run, upload, UploadReasonCode.INSPECTION_FAILED)
         return
     if code is UploadReasonCode.SCAN_UNAVAILABLE and datetime.now(UTC) >= completed_at + timedelta(
         seconds=run.settings.malware_scan_stale_after_seconds
     ):
         logger.warning(
-            "upload still has no usable scan verdict upload=%s tenant=%s waiting_since=%s",
+            "upload still has no usable scan verdict upload=%s tenant=%s waiting_since=%s "
+            "outcome=%s",
             upload.id,
             upload.tenant_id,
             completed_at.isoformat(),
+            scan_outcome,
         )
     delay = backoff_seconds(upload.attempts, run.settings)
     await _change(

@@ -999,6 +999,53 @@ async def test_a_failed_scan_ends_as_inspection_failed_when_the_window_closes(
 
 
 @needs_seaweedfs
+@pytest.mark.parametrize(
+    ("tag", "outcome"),
+    [
+        pytest.param(None, "no tag", id="no-tag"),
+        pytest.param("FAILED", "FAILED", id="failed"),
+        pytest.param("SOMETHING_NEW", "unknown tag value", id="unknown-value"),
+    ],
+)
+async def test_an_upload_with_no_clean_tag_is_rejected_past_the_window_and_the_log_says_why(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    storage: ObjectStorage,
+    sessions: Sessions,
+    settings: Settings,
+    caplog: pytest.LogCaptureFixture,
+    tag: str | None,
+    outcome: str,
+) -> None:
+    # The window closes with the tag absent (or never clean): fail closed with the existing
+    # INSPECTION_FAILED, and the log line with ids only is the record of the scan outcome.
+    scanner = _guardduty(storage)
+    asset_id = await _quarantined(client, auth, world.a)
+    if tag is not None:
+        _tag(await _where(connection, world.a, asset_id), tag)
+    await _owner_sql(
+        connection,
+        world.a,
+        "UPDATE media_uploads SET completed_at = now() - interval '2 days' WHERE id = :id",
+        {"id": UUID(asset_id)},
+    )
+
+    with caplog.at_level(logging.INFO, logger=WORKER_LOGGER):
+        assert await _run(sessions, storage, scanner, settings) == 1
+
+    final = await _row(connection, world.a, asset_id)
+    assert (final.state, final.reason_code) == ("REJECTED", "INSPECTION_FAILED")
+    assert final.scan_engine is None
+    assert await _assets(connection, world.a) == []
+    ended = [m for m in _messages(caplog, logging.WARNING) if "ended without a clean scan" in m]
+    assert len(ended) == 1
+    assert f"upload={asset_id}" in ended[0]
+    assert f"outcome={outcome}" in ended[0]
+
+
+@needs_seaweedfs
 async def test_a_clean_verdict_for_an_older_copy_of_the_key_does_not_pass_the_upload(
     client: httpx.AsyncClient,
     auth: AuthHeaders,

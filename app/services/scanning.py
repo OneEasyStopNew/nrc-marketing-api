@@ -52,11 +52,25 @@ class ScanVerdict:
     simulated: bool
 
 
+# What the scanner found when it could not decide, for the worker's log line (ids only, never
+# a client-visible code): the tag value GuardDuty wrote, or why there was none.
+OUTCOME_NO_TAG: Final = "no tag"
+OUTCOME_TAG_UNREADABLE: Final = "tag unreadable"
+OUTCOME_UNKNOWN_VALUE: Final = "unknown tag value"
+OUTCOME_NO_VERSION: Final = "no pinned version"
+OUTCOME_NO_SOURCE: Final = "no scan source for the bucket"
+OUTCOME_TIMEOUT: Final = "scan call timed out"
+
+
 class ScanUnavailableError(AppError):
     # The media worker keeps the upload quarantined and retries; never treat this as clean.
     code = "SCAN_UNAVAILABLE"
     default_message = "The malware scan is temporarily unavailable."
     retryable = True
+
+    def __init__(self, outcome: str | None = None) -> None:
+        super().__init__()
+        self.outcome = outcome
 
 
 class ScanNotPossibleError(AppError):
@@ -157,33 +171,32 @@ class GuardDutyScanner:
         # path is unused: GuardDuty scans the object in S3, not this copy.
         if not version_id:
             logger.error("scan needs the pinned object version, the upload has none key=%s", key)
-            raise ScanUnavailableError
+            raise ScanUnavailableError(OUTCOME_NO_VERSION)
         status = await self._tag_status(bucket, key, version_id)
-        if status is None:
-            # No verdict yet: GuardDuty may still be scanning, or its setup is missing.
-            raise ScanUnavailableError
         return self._verdict(status, key, version_id)
 
-    async def _tag_status(self, bucket: str, key: str, version_id: str) -> ScanResultStatus | None:
+    async def _tag_status(self, bucket: str, key: str, version_id: str) -> ScanResultStatus:
         reader = self._tags.get(bucket)
         if reader is None:
             # A bucket GuardDuty does not cover: reading another bucket's tag for the same key
             # would answer for a different object.
             logger.error("no scan tag source for the upload's bucket key=%s", key)
-            return None
+            raise ScanUnavailableError(OUTCOME_NO_SOURCE)
         try:
             tags = await reader.version_tags(key, version_id=version_id)
         except StorageError:
             logger.warning("scan tag unreadable key=%s version=%s", key, version_id)
-            return None
+            raise ScanUnavailableError(OUTCOME_TAG_UNREADABLE) from None
         value = tags.get(GUARDDUTY_TAG)
         if value is None:
-            return None
+            # Not scanned yet (GuardDuty may still be working, or its setup is missing): never
+            # clean.
+            raise ScanUnavailableError(OUTCOME_NO_TAG)
         try:
             return ScanResultStatus(value)
         except ValueError:
             logger.error("unknown scan status in the tag key=%s version=%s", key, version_id)
-            return None
+            raise ScanUnavailableError(OUTCOME_UNKNOWN_VALUE) from None
 
     def _verdict(self, status: ScanResultStatus, key: str, version_id: str) -> ScanVerdict:
         match status:
@@ -200,7 +213,7 @@ class GuardDutyScanner:
                 logger.error(
                     "scan failed status=%s key=%s version=%s", status.value, key, version_id
                 )
-                raise ScanUnavailableError
+                raise ScanUnavailableError(status.value)
             case _:
                 assert_never(status)
         return ScanVerdict(outcome=outcome, engine=self.engine, simulated=self.simulated)

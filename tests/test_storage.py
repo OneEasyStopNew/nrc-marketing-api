@@ -621,6 +621,19 @@ async def test_version_tags_reads_the_tags_of_exactly_that_version(
     assert await storage.version_tags(key, version_id=untagged) == {}
 
 
+def test_the_tag_read_has_its_own_client_with_botocore_retries_off(settings: Settings) -> None:
+    # The worker's backoff owns the retries of the scan tag read; the shared client keeps its
+    # retries for uploads and downloads.
+    storage = ObjectStorage(settings.model_copy(update={"s3_max_retries": 3}))
+
+    tag_retries: dict[str, Any] = storage._tag_client.meta.config.retries  # type: ignore[attr-defined]
+    shared_retries: dict[str, Any] = storage._client.meta.config.retries  # type: ignore[attr-defined]
+    assert storage._tag_client is not storage._client
+    assert tag_retries["total_max_attempts"] == 1
+    # botocore counts the first attempt: 3 retries are 4 attempts.
+    assert shared_retries["total_max_attempts"] == 4
+
+
 @needs_seaweedfs
 async def test_version_tags_of_a_missing_version_is_a_storage_error(
     storage: ObjectStorage,
