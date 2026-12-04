@@ -32,6 +32,7 @@ from app.services.meta_graph import (
     MetaInsightDay,
     MetaInstagram,
     MetaPage,
+    MetaReportTooLargeError,
     RejectedAd,
     TokenInfo,
     UserToken,
@@ -291,8 +292,13 @@ class FakeAdsGraph(FakeGraph):
     report_error: Exception | None = None
     # Awaited while the report is being read, before it answers (e.g. another sync takes over).
     during_report: Callable[[], Awaitable[None]] | None = None
+    # Spend since each ad set began (Insights at level adset).
+    adset_lifetime_spend: dict[str, Decimal] = field(default_factory=dict)
     # Every listing and day twice, as when Meta repeats a row across pages.
     repeat_rows: bool = False
+    # A report for more days than this is too large (MetaReportTooLargeError), as when Meta's
+    # rows for a long window take more than REPORT_MAX_PAGES pages.
+    max_report_days: int | None = None
     peak_usage_pct: int = 12
     report_calls: list[tuple[str, date, date]] = field(default_factory=list)
 
@@ -330,8 +336,11 @@ class FakeAdsGraph(FakeGraph):
             await hook()
         if self.report_error is not None:
             raise self.report_error
+        if self.max_report_days is not None and (until - since).days + 1 > self.max_report_days:
+            raise MetaReportTooLargeError("More than 100 pages of insights")
         days = [since + timedelta(days=n) for n in range((until - since).days + 1)]
         ad_campaign = {ad.ad_id: ad.campaign_id for ad in self.ads}
+        ad_adset = {ad.ad_id: ad.adset_id for ad in self.ads}
 
         def rows(
             figures: dict[str, DayFigures], campaign_of: dict[str, str]
@@ -348,6 +357,7 @@ class FakeAdsGraph(FakeGraph):
                     result_indicator="actions:onsite_conversion.lead_grouped"
                     if f.results is not None
                     else None,
+                    adset_id=ad_adset.get(object_id),
                 )
                 for object_id, f in figures.items()
                 for day in days
@@ -361,5 +371,6 @@ class FakeAdsGraph(FakeGraph):
             campaign_days=rows(self.campaign_days, {}) * copies,
             ad_days=rows(self.ad_days, ad_campaign) * copies,
             lifetime_spend=dict(self.lifetime_spend),
+            adset_lifetime_spend=dict(self.adset_lifetime_spend),
             peak_usage_pct=self.peak_usage_pct,
         )
