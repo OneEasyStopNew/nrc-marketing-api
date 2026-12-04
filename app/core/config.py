@@ -263,20 +263,13 @@ class Settings(RetrievalSettings):
     upload_max_pending_per_tenant: int = Field(default=20, ge=1, le=1000)
     # Defaults to the strict value: a deployment that forgets it gets no simulator. The simulator
     # marks its verdicts as simulated; live reads GuardDuty Malware Protection for S3 verdicts
-    # (app.services.scanning.GuardDutyScanner), and the media worker refuses to start in live mode
-    # without storage and the result table. "simulator" stays for local and demo use.
+    # from the object version tags (app.services.scanning.GuardDutyScanner). "simulator" stays for
+    # local and demo use.
     malware_scan_mode: Literal["simulator", "live"] = "live"
     # Longest one malware scan may take before the upload waits and is retried
     # (SCAN_UNAVAILABLE). Bounds a scanner that never answers.
     malware_scan_timeout_seconds: int = Field(default=300, ge=10, le=3600)
-    # The media queue the scan results arrive on (GuardDuty Malware Protection for S3 sends them
-    # through EventBridge). Unset: the worker relies on the object tag alone, which it logs.
-    media_events_queue_url: str | None = None
-    # Local test endpoint only; never set on servers, where the IAM role gives access.
-    aws_endpoint_url_sqs: str | None = None
-    # Long-poll wait of one receive call (SQS allows at most 20).
-    media_events_wait_seconds: int = Field(default=20, ge=0, le=20)
-    # An upload still without a scan result after this long is logged at WARNING, so a missing
+    # An upload still without a scan tag after this long is logged at WARNING, so a missing
     # GuardDuty setup is not a silent retry loop. It keeps waiting until the retry window ends.
     malware_scan_stale_after_seconds: int = Field(default=900, ge=60, le=86_400)
     # Failed inspection attempts (a crash, an expired lease) before an upload is rejected as
@@ -417,18 +410,11 @@ class Settings(RetrievalSettings):
             return None
         return value
 
-    @field_validator(
-        "dev_jwks_file",
-        "higgsfield_model",
-        "media_events_queue_url",
-        "aws_endpoint_url_sqs",
-        mode="before",
-    )
+    @field_validator("dev_jwks_file", "higgsfield_model", mode="before")
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
         # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
-        # `HIGGSFIELD_MODEL=` means no default model, not a model named "";
-        # `MEDIA_EVENTS_QUEUE_URL=` means no queue, not a queue named "".
+        # `HIGGSFIELD_MODEL=` means no default model, not a model named "".
         if isinstance(value, str) and not value.strip():
             return None
         return value

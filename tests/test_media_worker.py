@@ -27,8 +27,6 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.api.deps import get_optional_storage, get_storage
 from app.core.config import LEASE_MIN_SECONDS, Settings, get_settings
-from app.models.enums import ScanResultStatus
-from app.services.scan_events import GuardDutyScanEvent, ScanResultStore, SqsScanQueue
 from app.services.scanning import (
     GUARDDUTY_TAG,
     GuardDutyScanner,
@@ -828,17 +826,17 @@ async def test_only_due_uploads_waiting_for_inspection_are_leased(
     assert await _run(sessions, storage, scanner, settings) == 0
 
 
-# ---- GuardDuty verdicts: the real scanner, the stored queue results, and the tag
+# ---- GuardDuty verdicts: the real scanner reading the tag of the pinned version
 
 
-def _guardduty(sessions: Sessions, storage: ObjectStorage) -> GuardDutyScanner:
-    return GuardDutyScanner(ScanResultStore(sessions), storage)
+def _guardduty(storage: ObjectStorage) -> GuardDutyScanner:
+    return GuardDutyScanner([storage])
 
 
 async def _where(
     connection: AsyncConnection, tenant: SeededTenant, asset_id: str
 ) -> tuple[str, str, str]:
-    # bucket, key and the pinned version of an upload: what a scan result is matched on.
+    # bucket, key and the pinned version of an upload: where its scan tag is read.
     rows = await _owner_sql(
         connection,
         tenant,
@@ -848,37 +846,26 @@ async def _where(
     return rows[0].bucket, rows[0].s3_key, rows[0].s3_version_id
 
 
-async def _report(
-    sessions: Sessions, where: tuple[str, str, str], status: ScanResultStatus, *, version: str = ""
-) -> None:
-    # What the media queue consumer stores when GuardDuty reports a result.
+def _tag(where: tuple[str, str, str], value: str, *, version: str = "") -> None:
+    # What GuardDuty does when it has scanned a version: tags it with the result.
     bucket, key, pinned = where
-    event = GuardDutyScanEvent.model_validate(
-        {
-            "source": "aws.guardduty",
-            "detail-type": "GuardDuty Malware Protection Object Scan Result",
-            "time": "2026-12-04T10:00:00Z",
-            "detail": {
-                "s3ObjectDetails": {
-                    "bucketName": bucket,
-                    "objectKey": key,
-                    "versionId": version or pinned,
-                },
-                "scanResultDetails": {"scanResultStatus": status.value},
-            },
-        }
+    _raw_client().put_object_tagging(
+        Bucket=bucket,
+        Key=key,
+        VersionId=version or pinned,
+        Tagging={"TagSet": [{"Key": GUARDDUTY_TAG, "Value": value}]},
     )
-    await ScanResultStore(sessions).record(event)
 
 
 @needs_seaweedfs
 @pytest.mark.parametrize(
     ("status", "state", "reason", "deferred"),
     [
-        pytest.param(ScanResultStatus.THREATS_FOUND, "REJECTED", "MALWARE_DETECTED", False),
-        pytest.param(ScanResultStatus.UNSUPPORTED, "REJECTED", "INSPECTION_FAILED", False),
-        pytest.param(ScanResultStatus.ACCESS_DENIED, "QUARANTINED", "SCAN_UNAVAILABLE", True),
-        pytest.param(ScanResultStatus.FAILED, "QUARANTINED", "SCAN_UNAVAILABLE", True),
+        pytest.param("THREATS_FOUND", "REJECTED", "MALWARE_DETECTED", False),
+        pytest.param("UNSUPPORTED", "REJECTED", "INSPECTION_FAILED", False),
+        pytest.param("ACCESS_DENIED", "QUARANTINED", "SCAN_UNAVAILABLE", True),
+        pytest.param("FAILED", "QUARANTINED", "SCAN_UNAVAILABLE", True),
+        pytest.param("SOMETHING_NEW", "QUARANTINED", "SCAN_UNAVAILABLE", True),
     ],
 )
 async def test_a_result_other_than_no_threats_found_never_makes_an_upload_ready(
@@ -889,22 +876,22 @@ async def test_a_result_other_than_no_threats_found_never_makes_an_upload_ready(
     sessions: Sessions,
     storage: ObjectStorage,
     settings: Settings,
-    status: ScanResultStatus,
+    status: str,
     state: str,
     reason: str,
     deferred: bool,
 ) -> None:
     asset_id = await _quarantined(client, auth, world.a)
-    await _report(sessions, await _where(connection, world.a, asset_id), status)
+    _tag(await _where(connection, world.a, asset_id), status)
 
-    assert await _run(sessions, storage, _guardduty(sessions, storage), settings) == 1
+    assert await _run(sessions, storage, _guardduty(storage), settings) == 1
 
     row = await _row(connection, world.a, asset_id)
     assert (row.state, row.reason_code, row.deferred) == (state, reason, deferred)
     assert await _assets(connection, world.a) == []
     read = await client.get(f"{ASSETS}/{asset_id}", headers=auth("creator-a", world.a.tenant_id))
     assert read.status_code == 404
-    if status is ScanResultStatus.THREATS_FOUND:
+    if status == "THREATS_FOUND":
         # A real verdict is recorded as scan evidence, never as simulated.
         assert (row.scan_engine, row.scan_simulated) == ("GUARDDUTY_S3", False)
         assert row.scanned_at is not None
@@ -923,11 +910,9 @@ async def test_no_threats_found_makes_the_upload_ready_with_guardduty_as_the_eng
     settings: Settings,
 ) -> None:
     asset_id = await _quarantined(client, auth, world.a)
-    await _report(
-        sessions, await _where(connection, world.a, asset_id), ScanResultStatus.NO_THREATS_FOUND
-    )
+    _tag(await _where(connection, world.a, asset_id), "NO_THREATS_FOUND")
 
-    assert await _run(sessions, storage, _guardduty(sessions, storage), settings) == 1
+    assert await _run(sessions, storage, _guardduty(storage), settings) == 1
 
     row = await _row(connection, world.a, asset_id)
     assert (row.state, row.scan_engine, row.scan_simulated) == ("READY", "GUARDDUTY_S3", False)
@@ -939,7 +924,7 @@ async def test_no_threats_found_makes_the_upload_ready_with_guardduty_as_the_eng
 
 
 @needs_seaweedfs
-async def test_an_upload_without_a_result_waits_then_passes_when_it_arrives(
+async def test_an_upload_without_a_tag_waits_then_passes_when_it_appears(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
     world: World,
@@ -950,7 +935,7 @@ async def test_an_upload_without_a_result_waits_then_passes_when_it_arrives(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     stale = settings.model_copy(update={"malware_scan_stale_after_seconds": 60})
-    scanner = _guardduty(sessions, storage)
+    scanner = _guardduty(storage)
     asset_id = await _quarantined(client, auth, world.a)
 
     with caplog.at_level(logging.INFO):
@@ -976,10 +961,8 @@ async def test_an_upload_without_a_result_waits_then_passes_when_it_arrives(
     assert len(warnings) == 1
     assert asset_id in warnings[0]
 
-    # The result arrives: the next attempt passes.
-    await _report(
-        sessions, await _where(connection, world.a, asset_id), ScanResultStatus.NO_THREATS_FOUND
-    )
+    # GuardDuty tags the version: the next attempt passes.
+    _tag(await _where(connection, world.a, asset_id), "NO_THREATS_FOUND")
     await _make_due(connection, world.a, asset_id)
     assert await _run(sessions, storage, scanner, stale) == 1
     assert (await _row(connection, world.a, asset_id)).state == "READY"
@@ -995,11 +978,9 @@ async def test_a_failed_scan_ends_as_inspection_failed_when_the_window_closes(
     storage: ObjectStorage,
     settings: Settings,
 ) -> None:
-    scanner = _guardduty(sessions, storage)
+    scanner = _guardduty(storage)
     asset_id = await _quarantined(client, auth, world.a)
-    await _report(
-        sessions, await _where(connection, world.a, asset_id), ScanResultStatus.ACCESS_DENIED
-    )
+    _tag(await _where(connection, world.a, asset_id), "ACCESS_DENIED")
     assert await _run(sessions, storage, scanner, settings) == 1
     assert (await _row(connection, world.a, asset_id)).reason_code == "SCAN_UNAVAILABLE"
 
@@ -1018,44 +999,6 @@ async def test_a_failed_scan_ends_as_inspection_failed_when_the_window_closes(
 
 
 @needs_seaweedfs
-@pytest.mark.parametrize(
-    ("tag", "state", "reason"),
-    [
-        pytest.param("NO_THREATS_FOUND", "READY", None, id="clean"),
-        pytest.param("THREATS_FOUND", "REJECTED", "MALWARE_DETECTED", id="infected"),
-        pytest.param("UNSUPPORTED", "REJECTED", "INSPECTION_FAILED", id="unsupported"),
-        pytest.param("FAILED", "QUARANTINED", "SCAN_UNAVAILABLE", id="failed"),
-        pytest.param("SOMETHING_NEW", "QUARANTINED", "SCAN_UNAVAILABLE", id="unknown"),
-    ],
-)
-async def test_the_tag_decides_when_no_result_has_arrived_on_the_queue(
-    client: httpx.AsyncClient,
-    auth: AuthHeaders,
-    world: World,
-    connection: AsyncConnection,
-    sessions: Sessions,
-    storage: ObjectStorage,
-    settings: Settings,
-    tag: str,
-    state: str,
-    reason: str | None,
-) -> None:
-    asset_id = await _quarantined(client, auth, world.a)
-    bucket, key, version = await _where(connection, world.a, asset_id)
-    _raw_client().put_object_tagging(
-        Bucket=bucket,
-        Key=key,
-        VersionId=version,
-        Tagging={"TagSet": [{"Key": GUARDDUTY_TAG, "Value": tag}]},
-    )
-
-    assert await _run(sessions, storage, _guardduty(sessions, storage), settings) == 1
-
-    row = await _row(connection, world.a, asset_id)
-    assert (row.state, row.reason_code) == (state, reason)
-
-
-@needs_seaweedfs
 async def test_a_clean_verdict_for_an_older_copy_of_the_key_does_not_pass_the_upload(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
@@ -1066,7 +1009,7 @@ async def test_a_clean_verdict_for_an_older_copy_of_the_key_does_not_pass_the_up
     settings: Settings,
 ) -> None:
     # The same key is uploaded twice before it is completed. The first copy was scanned clean
-    # (queue result and tag); the upload is pinned to the second, which has no result yet.
+    # (tagged clean); the upload is pinned to the second, which has no tag yet.
     content = _png()
     headers = auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": _key()})
     created = await client.post(UPLOADS, headers=headers, json=_body(world.a, content), timeout=30)
@@ -1088,16 +1031,8 @@ async def test_a_clean_verdict_for_an_older_copy_of_the_key_does_not_pass_the_up
         if v["VersionId"] != pinned
     ]
     assert len(older) == 1
-    _raw_client().put_object_tagging(
-        Bucket=bucket,
-        Key=key,
-        VersionId=older[0],
-        Tagging={"TagSet": [{"Key": GUARDDUTY_TAG, "Value": "NO_THREATS_FOUND"}]},
-    )
-    await _report(
-        sessions, (bucket, key, pinned), ScanResultStatus.NO_THREATS_FOUND, version=older[0]
-    )
-    scanner = _guardduty(sessions, storage)
+    _tag((bucket, key, pinned), "NO_THREATS_FOUND", version=older[0])
+    scanner = _guardduty(storage)
 
     assert await _run(sessions, storage, scanner, settings) == 1
 
@@ -1105,8 +1040,8 @@ async def test_a_clean_verdict_for_an_older_copy_of_the_key_does_not_pass_the_up
     assert (row.state, row.reason_code) == ("QUARANTINED", "SCAN_UNAVAILABLE")
     assert await _assets(connection, world.a) == []
 
-    # Only a result for the pinned version passes it.
-    await _report(sessions, (bucket, key, pinned), ScanResultStatus.NO_THREATS_FOUND)
+    # Only a tag on the pinned version passes it.
+    _tag((bucket, key, pinned), "NO_THREATS_FOUND")
     await _make_due(connection, world.a, asset_id)
     assert await _run(sessions, storage, scanner, settings) == 1
     assert (await _row(connection, world.a, asset_id)).state == "READY"
@@ -1116,12 +1051,12 @@ async def test_a_clean_verdict_for_an_older_copy_of_the_key_does_not_pass_the_up
 @pytest.mark.parametrize(
     ("status", "parsed"),
     [
-        pytest.param(None, False, id="no-result-yet"),
-        pytest.param(ScanResultStatus.THREATS_FOUND, False, id="threats-found"),
-        pytest.param(ScanResultStatus.UNSUPPORTED, False, id="unsupported"),
-        pytest.param(ScanResultStatus.ACCESS_DENIED, False, id="access-denied"),
-        pytest.param(ScanResultStatus.FAILED, False, id="failed"),
-        pytest.param(ScanResultStatus.NO_THREATS_FOUND, True, id="no-threats-found"),
+        pytest.param(None, False, id="no-tag-yet"),
+        pytest.param("THREATS_FOUND", False, id="threats-found"),
+        pytest.param("UNSUPPORTED", False, id="unsupported"),
+        pytest.param("ACCESS_DENIED", False, id="access-denied"),
+        pytest.param("FAILED", False, id="failed"),
+        pytest.param("NO_THREATS_FOUND", True, id="no-threats-found"),
     ],
 )
 async def test_no_parser_reads_the_file_before_a_clean_verdict(
@@ -1133,7 +1068,7 @@ async def test_no_parser_reads_the_file_before_a_clean_verdict(
     storage: ObjectStorage,
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
-    status: ScanResultStatus | None,
+    status: str | None,
     parsed: bool,
 ) -> None:
     inspected: list[Path] = []
@@ -1146,9 +1081,9 @@ async def test_no_parser_reads_the_file_before_a_clean_verdict(
     monkeypatch.setattr(media_worker, "_inspect_file", spy)
     asset_id = await _quarantined(client, auth, world.a)
     if status is not None:
-        await _report(sessions, await _where(connection, world.a, asset_id), status)
+        _tag(await _where(connection, world.a, asset_id), status)
 
-    assert await _run(sessions, storage, _guardduty(sessions, storage), settings) == 1
+    assert await _run(sessions, storage, _guardduty(storage), settings) == 1
 
     # ffprobe, ffmpeg and the image decoder all start from _inspect_file.
     assert bool(inspected) is parsed
@@ -1164,13 +1099,6 @@ def test_worker_refuses_to_start_without_a_bucket(settings: Settings) -> None:
         build_dependencies(unconfigured)
 
 
-def test_worker_refuses_to_start_in_live_mode_without_a_scanner(settings: Settings) -> None:
-    live = settings.model_copy(update={"malware_scan_mode": "live"})
-
-    with pytest.raises(WorkerConfigError, match="MALWARE_SCAN_MODE=live"):
-        build_dependencies(live)
-
-
 @pytest.mark.parametrize("app_env", ["staging", "production"])
 def test_worker_refuses_the_simulator_outside_development(settings: Settings, app_env: str) -> None:
     # Even when the settings validator was bypassed: no silent fallback to a fake scanner.
@@ -1181,7 +1109,7 @@ def test_worker_refuses_the_simulator_outside_development(settings: Settings, ap
 
 
 def test_worker_starts_with_storage_and_the_labelled_simulator(settings: Settings) -> None:
-    built_storage, scanner = build_dependencies(settings)
+    built_storage, _, scanner = build_dependencies(settings)
 
     assert built_storage.bucket == BUCKET
     assert isinstance(scanner, SimulatedScanner)
@@ -1189,70 +1117,32 @@ def test_worker_starts_with_storage_and_the_labelled_simulator(settings: Setting
 
 
 def test_worker_starts_with_the_guardduty_scanner_in_live_mode(
-    settings: Settings, sessions: Sessions
+    settings: Settings,
 ) -> None:
     live = settings.model_copy(update={"app_env": "staging", "malware_scan_mode": "live"})
 
-    built_storage, scanner = build_dependencies(live, ScanResultStore(sessions))
+    built_storage, _, scanner = build_dependencies(live)
 
     assert built_storage.bucket == BUCKET
     assert isinstance(scanner, GuardDutyScanner)
     assert (scanner.engine, scanner.simulated) == ("GUARDDUTY_S3", False)
 
 
-async def test_a_live_worker_takes_scan_results_off_the_queue_when_one_is_set(
-    settings: Settings, sessions: Sessions, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    started: list[object] = []
-    entered = asyncio.Event()
-
-    async def consume(queue: object, store: object, stop: asyncio.Event, _: Settings) -> None:
-        started.append(queue)
-        entered.set()
-        await stop.wait()
-
-    monkeypatch.setattr(media_worker, "consume_scan_events", consume)
+def test_the_live_scanner_reads_the_tags_of_both_buckets(settings: Settings) -> None:
+    # GuardDuty protects the media bucket and the policy source bucket.
     live = settings.model_copy(
         update={
+            "app_env": "staging",
             "malware_scan_mode": "live",
-            "media_events_queue_url": "https://sqs.test.invalid/000000000000/media-queue",
+            "policy_source_bucket": "nrc-test-policy",
         }
     )
-    stop = asyncio.Event()
 
-    task = media_worker._start_scan_events(live, ScanResultStore(sessions), stop)
+    _, policy_storage, scanner = build_dependencies(live)
 
-    assert task is not None
-    async with asyncio.timeout(10):
-        await entered.wait()
-    # The consumer got the real SQS queue client, built at start-up.
-    assert [type(queue) for queue in started] == [SqsScanQueue]
-    await media_worker._stop_scan_events(task)
-    assert task.done()
-
-
-async def test_a_live_worker_without_a_queue_says_so_and_relies_on_the_tag(
-    settings: Settings, sessions: Sessions, caplog: pytest.LogCaptureFixture
-) -> None:
-    live = settings.model_copy(update={"malware_scan_mode": "live", "media_events_queue_url": None})
-
-    with caplog.at_level(logging.WARNING, logger=WORKER_LOGGER):
-        task = media_worker._start_scan_events(live, ScanResultStore(sessions), asyncio.Event())
-
-    assert task is None
-    assert any("MEDIA_EVENTS_QUEUE_URL is not set" in m for m in _messages(caplog, logging.WARNING))
-
-
-async def test_the_simulator_worker_never_reads_a_queue(
-    settings: Settings, sessions: Sessions
-) -> None:
-    with_queue = settings.model_copy(
-        update={"media_events_queue_url": "https://sqs.test.invalid/000000000000/media-queue"}
-    )
-
-    task = media_worker._start_scan_events(with_queue, ScanResultStore(sessions), asyncio.Event())
-
-    assert task is None
+    assert policy_storage is not None
+    assert isinstance(scanner, GuardDutyScanner)
+    assert set(scanner._tags) == {BUCKET, "nrc-test-policy"}
 
 
 # ---- Tenants

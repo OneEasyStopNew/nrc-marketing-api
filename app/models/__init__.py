@@ -20,7 +20,6 @@ from app.models.policy_graph import (
 from app.models.studies import Study, StudySnapshot
 from app.models.tenancy import Membership, MembershipStudy, Tenant
 from app.models.uploads import (
-    MediaScanResult,
     MediaUpload,
     StorageCleanupAudit,
     StorageCleanupCursor,
@@ -38,7 +37,6 @@ __all__ = [
     "IdempotencyRecord",
     "Job",
     "JobOperatorAction",
-    "MediaScanResult",
     "MediaUpload",
     "Membership",
     "MembershipStudy",

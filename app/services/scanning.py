@@ -2,15 +2,14 @@
 
 Live mode uses GuardDuty Malware Protection for S3, which scans every new object version under
 uploads/ on its own. The scanner here only reads its verdict for the exact version that was
-inspected, from the result the worker stored off the media queue (media_scan_results) or, when
-that has not arrived, from the GuardDutyMalwareScanStatus tag on that version. Nothing passes as
+inspected, from the GuardDutyMalwareScanStatus tag GuardDuty puts on that version. Nothing passes as
 clean silently: only NO_THREATS_FOUND is clean, and an implementation that cannot decide raises
 ScanUnavailableError instead of returning CLEAN. The labelled simulator is for local and demo only.
 """
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -130,11 +129,6 @@ def _contains_signature(path: Path) -> bool:
     return False
 
 
-class ScanResults(Protocol):
-    # Where the scan results taken off the media queue are kept.
-    async def status(self, bucket: str, key: str, version_id: str) -> ScanResultStatus | None: ...
-
-
 class VersionTags(Protocol):
     # The tags of one bucket: a tag is only read for an upload stored in that bucket.
     @property
@@ -146,17 +140,16 @@ class VersionTags(Protocol):
 class GuardDutyScanner:
     """Reads the GuardDuty Malware Protection for S3 verdict for one object version.
 
-    Both sources are the same GuardDuty verdict, so the first one that has it decides: the stored
-    queue result, else the tag. A verdict is always looked up by the version id the upload was
-    pinned to, so a result for an earlier or later upload to the same key is never used.
+    The verdict is always looked up by the version id the upload was pinned to, so a result for
+    an earlier or later upload to the same key is never used. Each bucket GuardDuty protects has
+    its own tag reader; an upload in any other bucket has no scan source and waits.
     """
 
     engine = GUARDDUTY_ENGINE
     simulated = False
 
-    def __init__(self, results: ScanResults, tags: VersionTags) -> None:
-        self._results = results
-        self._tags = tags
+    def __init__(self, tags: Sequence[VersionTags]) -> None:
+        self._tags = {reader.bucket: reader for reader in tags}
 
     async def scan(
         self, path: Path, *, bucket: str, key: str, version_id: str | None
@@ -165,22 +158,21 @@ class GuardDutyScanner:
         if not version_id:
             logger.error("scan needs the pinned object version, the upload has none key=%s", key)
             raise ScanUnavailableError
-        status = await self._results.status(bucket, key, version_id)
-        if status is None:
-            status = await self._tag_status(bucket, key, version_id)
+        status = await self._tag_status(bucket, key, version_id)
         if status is None:
             # No verdict yet: GuardDuty may still be scanning, or its setup is missing.
             raise ScanUnavailableError
         return self._verdict(status, key, version_id)
 
     async def _tag_status(self, bucket: str, key: str, version_id: str) -> ScanResultStatus | None:
-        if bucket != self._tags.bucket:
-            # Another bucket (policy sources): its objects are not scanned by this setup, and
-            # reading this bucket's tag for the same key would answer for a different object.
+        reader = self._tags.get(bucket)
+        if reader is None:
+            # A bucket GuardDuty does not cover: reading another bucket's tag for the same key
+            # would answer for a different object.
             logger.error("no scan tag source for the upload's bucket key=%s", key)
             return None
         try:
-            tags = await self._tags.version_tags(key, version_id=version_id)
+            tags = await reader.version_tags(key, version_id=version_id)
         except StorageError:
             logger.warning("scan tag unreadable key=%s version=%s", key, version_id)
             return None
@@ -214,17 +206,11 @@ class GuardDutyScanner:
         return ScanVerdict(outcome=outcome, engine=self.engine, simulated=self.simulated)
 
 
-def build_scanner(
-    settings: Settings,
-    *,
-    results: ScanResults | None = None,
-    tags: VersionTags | None = None,
-) -> MalwareScanner:
+def build_scanner(settings: Settings, *, tags: Sequence[VersionTags] = ()) -> MalwareScanner:
     if settings.malware_scan_mode == "simulator":
         return SimulatedScanner(settings)
-    if results is None or tags is None:
+    if not tags:
         raise ScannerNotConfiguredError(
-            "MALWARE_SCAN_MODE=live needs object storage and the scan result store. "
-            "Refusing to start."
+            "MALWARE_SCAN_MODE=live needs object storage to read the scan tags. Refusing to start."
         )
-    return GuardDutyScanner(results, tags)
+    return GuardDutyScanner(tags)

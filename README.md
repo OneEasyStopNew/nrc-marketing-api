@@ -345,12 +345,10 @@ then labelled SIMULATED, in the API (`scan.simulated: true`) and in the logs. Th
 uses GuardDuty Malware Protection for S3, and `simulator` is refused outside local and demo. The
 flow for the frontend and the examples are in `contracts/examples/uploads.md`.
 
-In live mode GuardDuty scans every new object version under `uploads/` on its own. The media
-worker reads its verdict for the exact version the upload was pinned to, from two sources: the
-scan-result events GuardDuty sends through EventBridge to the media queue
-(`MEDIA_EVENTS_QUEUE_URL`; the worker stores each in `media_scan_results`), and, when no result
-has arrived, the `GuardDutyMalwareScanStatus` tag on that version. Only `NO_THREATS_FOUND` makes an
-upload `READY`.
+In live mode GuardDuty scans every new object version under `uploads/` (media bucket and policy
+source bucket) on its own. The media worker reads its verdict from the `GuardDutyMalwareScanStatus`
+tag of the exact version the upload was pinned to, in the upload's own bucket. Only
+`NO_THREATS_FOUND` makes an upload `READY`.
 
 | GuardDuty result | Upload |
 |---|---|
@@ -358,9 +356,7 @@ upload `READY`.
 | `THREATS_FOUND` | `REJECTED` `MALWARE_DETECTED` (the cleanup job deletes the bytes) |
 | `UNSUPPORTED` | `REJECTED` `INSPECTION_FAILED` at once (logged at ERROR) |
 | `ACCESS_DENIED`, `FAILED` | waits as `QUARANTINED` `SCAN_UNAVAILABLE` (logged at ERROR); `INSPECTION_FAILED` when `MEDIA_INSPECTION_RETRY_WINDOW_SECONDS` ends |
-| no result yet, an unknown value, a result for another version | waits like the line above; WARNING after `MALWARE_SCAN_STALE_AFTER_SECONDS` |
-
-Without `MEDIA_EVENTS_QUEUE_URL` the worker logs a warning at start and relies on the tag.
+| no tag yet, an unknown value, a tag on another version | waits like the line above; WARNING after `MALWARE_SCAN_STALE_AFTER_SECONDS` |
 
 Videos (MP4) are read by `ffprobe`, which the media worker runs as a child process that is killed
 at `VIDEO_INSPECT_TIMEOUT_SECONDS`; install ffmpeg locally (`winget install --id Gyan.FFmpeg -e`
@@ -502,16 +498,12 @@ Sign-off before activating a real (non-synthetic) bundle:
   worker's role needs `s3:GetObject` and `s3:GetObjectVersion` there; for videos the worker pod
   also needs the image with ffprobe and ephemeral storage of at least twice
   `UPLOAD_VIDEO_MAX_BYTES`.
-- Malware scan (NRC-3): GuardDuty Malware Protection for S3 on `uploads/` with object tagging
-  on, and its scan-result events sent to the media queue. The media worker's role needs
-  `s3:GetObjectVersionTagging` on `uploads/*` (the tag of the pinned version), and
-  `sqs:ReceiveMessage` and `sqs:DeleteMessage` on the media queue,
-  whose URL is `MEDIA_EVENTS_QUEUE_URL` (and a queue policy that lets only EventBridge send to it).
-  The API role can write tags on `uploads/`, so a bucket policy should deny
+- Malware scan (NRC-3): GuardDuty Malware Protection for S3 on `uploads/` in the media bucket and
+  the policy source bucket, with object tagging on. The media worker's role needs
+  `s3:GetObjectVersionTagging` on `uploads/*` in both buckets (the tag of the pinned version).
+  The API role can write tags on `uploads/`, so a bucket policy on each bucket should deny
   `s3:PutObjectTagging` and `s3:PutObjectVersionTagging` of the `GuardDutyMalwareScanStatus` tag
   to everyone but GuardDuty's service role; otherwise an upload could set its own clean verdict.
-  The worker refuses to start in live mode without storage and the result table; the migration
-  `media_scan_results` goes first.
 - Upload cleanup (NRC-3): a versioned bucket; a schedule for `python -m app.workers.cleanup` with
   `WORKER_DATABASE_URL`; its role needs `s3:GetBucketVersioning`, `s3:ListBucketVersions` limited
   to `uploads/` and `generated-images/`, and `s3:DeleteObjectVersion` on those two folders only.

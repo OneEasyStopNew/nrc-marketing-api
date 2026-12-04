@@ -45,7 +45,6 @@ from app.models import Asset, MediaUpload
 from app.models.enums import UploadPurpose, UploadReasonCode, UploadState
 from app.schemas.assets import AssetOrigin
 from app.services.media import MediaRejectedError, configure_pillow
-from app.services.scan_events import ScanResultStore, SqsScanQueue, consume_scan_events
 from app.services.scanning import (
     MalwareScanner,
     ScannerNotConfiguredError,
@@ -262,8 +261,7 @@ async def _workdir() -> AsyncIterator[Path]:
 
 async def _examine(run: _Run, upload: MediaUpload) -> _Found:
     # No access to the upload's own session here: this part may take long and runs while the lease
-    # is renewed. The only database access is the scanner's short read of media_scan_results on
-    # its own session.
+    # is renewed. The scanner reads the object's scan tag from storage, never the database.
     spec = UPLOAD_PURPOSES[upload.purpose]
     storage = run.policy_storage if upload.purpose is UploadPurpose.POLICY_SOURCE else run.storage
     # Only the bucket recorded on the row is read: if it is not the configured one, the upload
@@ -515,45 +513,30 @@ async def _retry_later(
 
 
 def build_dependencies(
-    settings: Settings, results: ScanResultStore | None = None
-) -> tuple[ObjectStorage, MalwareScanner]:
+    settings: Settings,
+) -> tuple[ObjectStorage, ObjectStorage | None, MalwareScanner]:
     # Refuses to start without storage or a scanner; never falls back to passing files.
     if not settings.aws_s3_bucket:
         raise WorkerConfigError("AWS_S3_BUCKET is missing (uploads live in object storage).")
     storage = ObjectStorage(settings)
+    policy_storage = (
+        ObjectStorage(
+            settings,
+            bucket=settings.policy_source_bucket,
+            max_read_bytes=settings.policy_source_max_bytes,
+        )
+        if settings.policy_source_bucket
+        else None
+    )
+    if policy_storage is None:
+        logger.warning("POLICY_SOURCE_BUCKET is not set: policy source uploads will wait")
+    # GuardDuty protects both buckets, so each one's scan tag is a verdict source.
+    tags = [storage] if policy_storage is None else [storage, policy_storage]
     try:
-        scanner = build_scanner(settings, results=results, tags=storage)
+        scanner = build_scanner(settings, tags=tags)
     except ScannerNotConfiguredError as error:
         raise WorkerConfigError(str(error)) from None
-    return storage, scanner
-
-
-def _start_scan_events(
-    settings: Settings, results: ScanResultStore, stop: asyncio.Event
-) -> asyncio.Task[None] | None:
-    # Live mode takes GuardDuty's scan results off the media queue. Without a queue the worker
-    # still works from the object tag, so say so at start rather than at the first slow upload.
-    if settings.malware_scan_mode != "live":
-        return None
-    if not settings.media_events_queue_url:
-        logger.warning(
-            "MEDIA_EVENTS_QUEUE_URL is not set: scan results are read from the object tag only"
-        )
-        return None
-    queue = SqsScanQueue(settings, settings.media_events_queue_url)
-    return asyncio.create_task(consume_scan_events(queue, results, stop, settings))
-
-
-async def _stop_scan_events(task: asyncio.Task[None] | None) -> None:
-    if task is None:
-        return
-    task.cancel()
-    try:
-        await task
-    except asyncio.CancelledError:
-        # The consumer's own cancel is expected; one aimed at this task must go on.
-        if (current := asyncio.current_task()) is not None and current.cancelling():
-            raise
+    return storage, policy_storage, scanner
 
 
 async def run_forever(settings: Settings) -> None:
@@ -561,8 +544,7 @@ async def run_forever(settings: Settings) -> None:
     # The engine connects lazily, so building it first costs nothing if a check below refuses.
     engine = create_engine(settings, database_url)
     sessions = create_sessionmaker(engine)
-    results = ScanResultStore(sessions)
-    storage, scanner = build_dependencies(settings, results)
+    storage, policy_storage, scanner = build_dependencies(settings)
     try:
         # Read once and recorded with every video result; a missing probe stops the start rather
         # than failing the first video.
@@ -588,20 +570,8 @@ async def run_forever(settings: Settings) -> None:
             "The video decoder is not available: install ffmpeg in the worker image or set "
             "VIDEO_DECODE_BINARY to its path."
         ) from None
-    policy_storage = (
-        ObjectStorage(
-            settings,
-            bucket=settings.policy_source_bucket,
-            max_read_bytes=settings.policy_source_max_bytes,
-        )
-        if settings.policy_source_bucket
-        else None
-    )
-    if policy_storage is None:
-        logger.warning("POLICY_SOURCE_BUCKET is not set: policy source uploads will wait")
     stop = asyncio.Event()
     stop_on_signals(stop)
-    scan_events = _start_scan_events(settings, results, stop)
     logger.info(
         "media worker started scan_engine=%s simulated=%s", scanner.engine, scanner.simulated
     )
@@ -623,7 +593,6 @@ async def run_forever(settings: Settings) -> None:
                 with suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), settings.worker_poll_interval_seconds)
     finally:
-        await _stop_scan_events(scan_events)
         await engine.dispose()
     logger.info("media worker stopped")
 
