@@ -1,6 +1,7 @@
 # The suggestion step's answer verifier and reuse key (one-click text validation, NRC-7).
 
 import json
+from collections.abc import Mapping
 from uuid import uuid4
 
 import pytest
@@ -92,11 +93,90 @@ def test_a_replacement_at_the_field_limit_is_accepted() -> None:
     assert len(answer.suggestions[0].replacement) == MAX_CAPTION_CHARS
 
 
-def test_two_suggestions_for_one_field_are_rejected() -> None:
-    item = json.loads(_answer())["suggestions"][0]
+def _variants(*overrides: Mapping[str, object]) -> str:
+    # One answer with a variant per override, all for the caption (decided 3 Dec: up to three).
+    base: dict[str, object] = {
+        "input_kind": "text",
+        "replacement": "Join our study.",
+        "scope": "FLAGGED_PART",
+        "rule_ids": ["REC-04"],
+        "rationale": "Removed the promise.",
+    }
+    return json.dumps({"suggestions": [{**base, **item} for item in overrides]})
 
-    with pytest.raises(InvalidSuggestionError, match="wrong fields"):
-        verify(json.dumps({"suggestions": [item, item]}), False, [_field()])
+
+def test_up_to_three_variants_for_one_field_are_accepted() -> None:
+    answer = verify(
+        _variants(
+            {"replacement": "First variant."},
+            {"replacement": "Whole new text.", "scope": "WHOLE_FIELD"},
+            {"replacement": "Third variant."},
+        ),
+        False,
+        [_field()],
+    )
+
+    assert len(answer.suggestions) == 3
+
+
+def test_a_fourth_variant_for_one_field_is_rejected() -> None:
+    with pytest.raises(InvalidSuggestionError, match="too many"):
+        verify(_variants(*[{"replacement": f"Variant {n}."} for n in range(4)]), False, [_field()])
+
+
+def test_variants_for_one_field_must_differ_from_each_other() -> None:
+    with pytest.raises(InvalidSuggestionError, match="duplicate"):
+        verify(
+            _variants({"replacement": "Same text."}, {"replacement": "Same text."}),
+            False,
+            [_field()],
+        )
+
+
+def test_each_variant_is_checked_on_its_own() -> None:
+    # The first variant is fine; the second names a rule that did not fail, so the answer is out.
+    with pytest.raises(InvalidSuggestionError, match="rule not failed"):
+        verify(_variants({}, {"replacement": "Other.", "rule_ids": ["REC-08"]}), False, [_field()])
+
+
+def test_a_variant_must_name_at_least_one_failed_rule() -> None:
+    # The answer schema requires at least one rule per variant, so an empty list is malformed.
+    with pytest.raises(InvalidSuggestionError, match="malformed"):
+        verify(_variants({"rule_ids": []}), False, [_field()])
+
+
+def test_variants_fixing_more_flagged_rules_come_first() -> None:
+    # Ideally a variant fixes every flagged rule; the ones that fix more come first, and the model's
+    # order is kept among equals.
+    answer = verify(
+        _variants(
+            {"replacement": "Fixes one.", "rule_ids": ["REC-04"]},
+            {"replacement": "Fixes both.", "rule_ids": ["REC-04", "REC-05"]},
+            {"replacement": "Fixes the other.", "rule_ids": ["REC-05"]},
+        ),
+        False,
+        [_field(failed=("REC-04", "REC-05"))],
+    )
+
+    assert [item.replacement for item in answer.suggestions] == [
+        "Fixes both.",
+        "Fixes one.",
+        "Fixes the other.",
+    ]
+
+
+def test_the_prompt_asks_for_up_to_three_variants() -> None:
+    prompt = text_suggestions.SYSTEM_PROMPT.lower()
+
+    assert "up to three" in prompt
+    assert "at most one suggestion per field" not in prompt
+
+
+def test_the_prompt_version_changes_with_the_variants() -> None:
+    # A stored one-variant answer must not be reused for the new prompt.
+    one_variant_prompt: str = "suggest-prompt-v1"
+
+    assert one_variant_prompt != text_suggestions.PROMPT_VERSION
 
 
 def test_the_reuse_key_changes_with_every_input() -> None:
@@ -115,7 +195,7 @@ def test_the_reuse_key_changes_with_the_prompt_version(monkeypatch: pytest.Monke
     fields = [_field()]
     base = reuse_key(fields, "model-a")
 
-    monkeypatch.setattr(text_suggestions, "PROMPT_VERSION", "suggest-prompt-v2")
+    monkeypatch.setattr(text_suggestions, "PROMPT_VERSION", "suggest-prompt-other")
 
     assert reuse_key(fields, "model-a") != base
 

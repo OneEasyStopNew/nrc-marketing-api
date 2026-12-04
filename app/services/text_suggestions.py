@@ -19,6 +19,7 @@ validly, the suggestions are UNAVAILABLE and the validation stands.
 import hashlib
 import json
 import logging
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -55,6 +56,7 @@ from app.services.jobs import transition
 from app.services.policy_context.manifest import ContextManifest
 from app.services.providers.base import ProviderError
 from app.services.providers.text_judge import (
+    MAX_VARIANTS_PER_FIELD,
     JudgeRequest,
     SuggestAnswer,
     SuggestAnswerItem,
@@ -65,7 +67,7 @@ from app.services.text_sets import FieldRuns, StoredSuggestions
 from app.services.validations import Judged
 
 # Recorded on each stored suggestion; change it whenever SYSTEM_PROMPT or the payload changes.
-PROMPT_VERSION: Final = "suggest-prompt-v1"
+PROMPT_VERSION: Final = "suggest-prompt-v2"
 # How long the job waits before looking at its fields again.
 WAIT_SECONDS: Final = 2.0
 MAX_CHARS: Final[Mapping[ValidationInputKind, int]] = {
@@ -89,8 +91,9 @@ Each field has "input_kind", "role" and "text". A field that failed checks also 
 "failed_rules" (rule_id and requirement) and "findings" (rule_id, explanation and the excerpt \
 that broke the rule; no excerpt means something is missing).
 
-For every field with "failed_rules", propose one replacement text that satisfies those rules \
-and keeps the field's role:
+For every field with "failed_rules", propose up to three replacement options that satisfy those \
+rules and keep the field's role. Make the options genuinely different. Each option names the \
+failed rules it fixes in "rule_ids"; prefer options that fix all of the field's failed rules:
 - brief: stays a visual scene for the image generator. Study details, disclosures and claims \
 belong in the caption, not here.
 - text (caption): the post itself; it carries the study facts and required disclosures.
@@ -104,7 +107,8 @@ Answer with only this JSON, no other text:
 "scope": "FLAGGED_PART|WHOLE_FIELD", "rule_ids": ["..."], "rationale": "one sentence"}]}
 
 Rules for the answer:
-- At most one suggestion per field, only for fields with "failed_rules".
+- Up to three suggestions per field, only for fields with "failed_rules". Each option has a
+  different replacement.
 - rule_ids: only rule_id values from that field's "failed_rules".
 - If you can't fix a field, leave it out."""
 
@@ -460,11 +464,26 @@ def verify(raw: str, cut_off: bool, flagged: Sequence[_Field]) -> SuggestAnswer:
         raise InvalidSuggestionError("malformed") from None
     by_kind = {field.kind: field for field in flagged}
     kinds = [item.input_kind for item in answer.suggestions]
-    if len(kinds) != len(set(kinds)) or not set(kinds) <= by_kind.keys():
+    if not set(kinds) <= by_kind.keys():
         raise InvalidSuggestionError("wrong fields")
+    if any(count > MAX_VARIANTS_PER_FIELD for count in Counter(kinds).values()):
+        raise InvalidSuggestionError("too many")
     for item in answer.suggestions:
         _check_item(item, by_kind[item.input_kind])
-    return answer
+    seen = {(item.input_kind, " ".join(item.replacement.split())) for item in answer.suggestions}
+    if len(seen) != len(answer.suggestions):
+        raise InvalidSuggestionError("duplicate")
+    # The options that fix more of the field's failed rules come first; the model's order is kept
+    # among equals, and fields keep the order they came in.
+    field_order = {kind: index for index, kind in enumerate(dict.fromkeys(kinds))}
+
+    def fixed(item: SuggestAnswerItem) -> int:
+        return len(set(item.rule_ids) & set(by_kind[item.input_kind].failed_rule_ids))
+
+    ranked = sorted(
+        answer.suggestions, key=lambda item: (field_order[item.input_kind], -fixed(item))
+    )
+    return answer.model_copy(update={"suggestions": ranked})
 
 
 def _check_item(item: SuggestAnswerItem, field: _Field) -> None:

@@ -52,6 +52,8 @@ _MAX_EXCERPT_CHARS: Final = 500
 # Rules one judge call may cover: the answer schema allows no more, so a larger request could
 # never verify. Callers check it before calling (no batching until a real corpus needs it).
 MAX_RULES_PER_CALL: Final = 50
+# Replacement options per flagged field (decided 3 Dec): the user picks one of them.
+MAX_VARIANTS_PER_FIELD: Final = 3
 
 
 class _AnswerModel(BaseModel):
@@ -105,7 +107,9 @@ class SuggestAnswer(_AnswerModel):
     """The JSON a suggestion call must answer with (one-click text validation, NRC-7); untrusted
     until app.services.text_suggestions verifies it."""
 
-    suggestions: list[SuggestAnswerItem] = Field(max_length=len(ValidationInputKind))
+    suggestions: list[SuggestAnswerItem] = Field(
+        max_length=MAX_VARIANTS_PER_FIELD * len(ValidationInputKind)
+    )
 
 
 @dataclass(frozen=True, slots=True)
