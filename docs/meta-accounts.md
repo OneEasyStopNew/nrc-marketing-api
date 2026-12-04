@@ -40,7 +40,8 @@ removed.
   management use case for Pages and Instagram.
 - Valid OAuth Redirect URI: `https://<api host>/webhooks/meta/oauth/callback` for each
   environment (staging and production are separate entries).
-- Permissions, and nothing broader (no inbox, ads or insights):
+- Permissions, and nothing broader (no inbox, ads or insights; the ads permissions are a
+  separate opt-in login, see `docs/meta-ads-accounts.md`):
   `business_management`, `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`,
   `instagram_basic`, `instagram_content_publish`.
   Meta's docs also show `instagram_content_publishing` for the last one; use the exact name the

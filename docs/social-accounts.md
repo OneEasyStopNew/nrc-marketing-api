@@ -17,6 +17,8 @@ provider: no real provider access is needed, and tests use fakes only.
 
 Admins are members with `membership:manage` (role `admin`); all writes above need it.
 
+Each set can also have one Meta ad account (NRC-51, `docs/meta-ads-accounts.md`).
+
 ## Who can do what
 
 | Caller | Sees accounts | Can publish |
