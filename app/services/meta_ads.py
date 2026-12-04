@@ -97,6 +97,8 @@ DISABLE_REASON: Final[Mapping[int, str]] = MappingProxyType(
     }
 )
 ACTIVE: Final = 1
+# Graph error 100: the object does not exist or this token can no longer load it.
+OBJECT_NOT_REACHABLE: Final = 100
 READ_SCOPE: Final = "ads_read"
 MANAGE_SCOPE: Final = "ads_management"
 
@@ -263,7 +265,7 @@ async def _claim(
     db: AsyncSession, ctx: TenantContext, set_id: UUID, account: MetaAdAccount
 ) -> SocialSetAdAccount:
     # Insert-if-absent, then lock: two admins binding the same set at once end up on one row.
-    # The placeholder values are overwritten by _apply() before commit.
+    # The placeholder values are overwritten by _apply_facts()/_apply_access() before commit.
     await db.execute(
         pg_insert(SocialSetAdAccount)
         .values(
@@ -357,7 +359,7 @@ async def bind_ad_account(
         account = await graph.ad_account(token, body.ad_account_id)
     except MetaGraphError as exc:
         logger.warning("meta ad account bind failed: code=%s subcode=%s", exc.code, exc.subcode)
-        if exc.code in (100, 200, 272):
+        if exc.code == OBJECT_NOT_REACHABLE:
             # Unknown object or no permission on it any more: access was removed in between.
             raise AccountNotOfferedError(details={"ad_account_id": body.ad_account_id}) from None
         raise DependencyUnavailableError("Meta did not answer; try again.") from None

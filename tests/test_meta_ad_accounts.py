@@ -16,6 +16,7 @@ from sqlalchemy import Row, func, select, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.api.routes.channel_accounts import get_meta_config, get_meta_graph
+from app.core.config import MetaAdsAccess
 from app.core.crypto import TokenCipher
 from app.models import Membership, MetaConnectSession, SocialAccessEvent, SocialSetAdAccount
 from app.models.social_access import AccessEventAction
@@ -463,7 +464,7 @@ async def test_the_state_follows_the_app_mode_and_ads_access(
     auth: AuthHeaders,
     config: list[MetaConfig | None],
     mode: str,
-    ads_access: str,
+    ads_access: MetaAdsAccess,
     state: str,
 ) -> None:
     base = _config(mode)

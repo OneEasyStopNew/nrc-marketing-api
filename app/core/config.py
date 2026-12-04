@@ -12,6 +12,8 @@ from app.core.media_types import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from app.models.enums import PolicyLanguage
 
 AppEnv = Literal["local", "demo", "staging", "production"]
+# NRC-51: how far Meta has granted the ads permissions (see Settings.meta_ads_access).
+MetaAdsAccess = Literal["standard", "in_review", "advanced"]
 # Environments where simulated data and locally signed tokens are allowed.
 NON_PRODUCTION_ENVS: Final[frozenset[str]] = frozenset({"local", "demo"})
 # lease_outbox_events() clamps its lease to the same range in SQL; keep the two in sync.
@@ -218,7 +220,7 @@ class Settings(RetrievalSettings):
     # ad accounts, which is all NRC's own ad account needs. in_review: Advanced Access for
     # ads_read/ads_management is submitted (ad accounts show PENDING_APP_REVIEW). advanced:
     # granted. META_APP_MODE=development still makes every ad account TEST_ONLY.
-    meta_ads_access: Literal["standard", "in_review", "advanced"] = "standard"
+    meta_ads_access: MetaAdsAccess = "standard"
     # The web app's address; after the callback the browser lands on its accounts page.
     web_app_url: HttpUrl | None = None
     # 32-byte AES key, base64, prefixed with a key id: "<key-id>:<base64>". Encrypts provider

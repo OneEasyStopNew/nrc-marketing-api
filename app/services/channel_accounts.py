@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import TenantContext
-from app.core.config import Settings
+from app.core.config import MetaAdsAccess, Settings
 from app.core.crypto import TokenCipher, TokenDecryptError
 from app.core.errors import (
     AccountNotOfferedError,
@@ -125,7 +125,7 @@ class MetaConfig:
     cipher: TokenCipher
     # NRC-51: "standard" (app roles; enough for NRC's own ad account), "in_review" (Advanced
     # Access for ads permissions requested) or "advanced".
-    ads_access: str = "standard"
+    ads_access: MetaAdsAccess = "standard"
 
 
 def meta_config(settings: Settings) -> MetaConfig | None:
