@@ -14,10 +14,10 @@ from collections.abc import Callable, Mapping, Sequence
 from types import MappingProxyType
 from typing import Final
 
+from app.schemas.common import MAX_IMAGE_TEXT_LINES
+
 NT_A_V1: Final = "nt-a-v1"
 TA_V1: Final = "ta-v1"
-
-MAX_IMAGE_TEXT_LINES: Final = 3
 
 
 class PromptTemplateError(Exception):
@@ -76,7 +76,11 @@ def _nt_a(brief: str, aspect_ratio: str, image_text: Sequence[str]) -> str:
     )
 
 
-def _checked_lines(image_text: Sequence[str]) -> list[str]:
+def check_image_text(image_text: Sequence[str]) -> list[str]:
+    """The lines TA can quote: 1 to the draft's line limit, none blank, quoted or broken.
+
+    Also used when a job is accepted, so text TA would refuse is refused there, not by the worker.
+    """
     if not 1 <= len(image_text) <= MAX_IMAGE_TEXT_LINES:
         raise PromptTemplateError(f"Image text needs 1 to {MAX_IMAGE_TEXT_LINES} lines")
     for line in image_text:
@@ -86,7 +90,7 @@ def _checked_lines(image_text: Sequence[str]) -> list[str]:
 
 
 def _ta(brief: str, aspect_ratio: str, image_text: Sequence[str]) -> str:
-    lines = _checked_lines(image_text)
+    lines = check_image_text(image_text)
     return "\n".join(
         [
             f"Creator brief (follow exactly): {brief}",

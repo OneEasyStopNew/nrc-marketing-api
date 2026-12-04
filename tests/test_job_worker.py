@@ -43,7 +43,7 @@ from app.services.providers.base import (
 )
 from app.services.providers.higgsfield import HiggsfieldProvider, higgsfield_credentials
 from app.services.providers.pinned_models import PINNED_MODELS
-from app.services.providers.prompt_templates import NT_A_V1, build_prompt
+from app.services.providers.prompt_templates import NT_A_V1, TA_V1, build_prompt
 from app.services.providers.simulator import SimulatedImageProvider, SimulatorScenario
 from app.workers import connector
 from app.workers.common import DEFAULT_OWNER, WorkerConfigError, backoff_seconds, process_owner
@@ -73,6 +73,7 @@ from tests.conftest import (
     app_session,
     as_role,
     live_provider_keys,
+    owner_sql,
 )
 
 
@@ -825,7 +826,7 @@ async def test_a_job_priced_without_a_template_is_not_given_one_later(
 async def test_a_template_that_cannot_be_built_fails_the_job_before_any_provider_call(
     sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
 ) -> None:
-    # Ideogram's template quotes image text, and drafts carry none yet, so it has nothing to send.
+    # Ideogram's template quotes image text, and this draft has none, so it has nothing to send.
     await _use_model(connection, world, job_id, IDEOGRAM)
     provider = _PromptRecorder(IDEOGRAM)
 
@@ -836,6 +837,74 @@ async def test_a_template_that_cannot_be_built_fails_the_job_before_any_provider
     assert (provider.estimate_prompts, provider.submit_prompts) == ([], [])
     assert reservation is ReservationState.RELEASED
     assert job.prompt_template_version is None
+
+
+IMAGE_TEXT_LINES = ("Healthy Hearts Research Study", "Adults aged 45-70", "Learn more")
+
+
+async def _give_the_draft_image_text(
+    connection: AsyncConnection, world: World, job_id: UUID, lines: tuple[str, ...]
+) -> None:
+    # What the creator typed in the draft's image-text field, on the version the job is for. Setup
+    # as the owner: the app's role can't change a stored version (an edit makes a new one).
+    await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "UPDATE creative_versions SET image_text = :image_text WHERE (tenant_id, creative_id,"
+        " version) IN (SELECT tenant_id, creative_id, creative_version FROM jobs WHERE id = :id)",
+        {"image_text": "\n".join(lines), "id": job_id},
+    )
+
+
+async def test_an_ideogram_job_quotes_the_drafts_image_text_when_the_switch_is_on(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    await _use_model(connection, world, job_id, IDEOGRAM)
+    await _give_the_draft_image_text(connection, world, job_id, IMAGE_TEXT_LINES)
+    provider = _PromptRecorder(IDEOGRAM)
+
+    await _run_model(sessions, provider, _templates(True))
+
+    job, _ = await _load(sessions, world, job_id)
+    expected = build_prompt(TA_V1, BRIEF, "1:1", IMAGE_TEXT_LINES)
+    assert job.state is ExecutionState.SUCCEEDED
+    assert provider.estimate_prompts == [expected]
+    assert provider.submit_prompts == [expected]
+    assert job.prompt_template_version == TA_V1
+
+
+async def test_image_text_never_goes_out_without_its_template(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    # The switch was turned off after the job was accepted: sending the brief alone would make an
+    # image without the text the creator asked for, so the job ends unbilled instead.
+    await _use_model(connection, world, job_id, IDEOGRAM)
+    await _give_the_draft_image_text(connection, world, job_id, IMAGE_TEXT_LINES)
+    provider = _PromptRecorder(IDEOGRAM)
+
+    await _run_model(sessions, provider, _templates(False))
+
+    job, reservation = await _load(sessions, world, job_id)
+    assert (job.state, job.failure_code) == (ExecutionState.FAILED, "PROMPT_TEMPLATE_UNAVAILABLE")
+    assert (provider.estimate_prompts, provider.submit_prompts) == ([], [])
+    assert reservation is ReservationState.RELEASED
+
+
+@pytest.mark.parametrize("model", [SOUL_MODEL, MARKETING_STUDIO])
+async def test_a_model_that_cannot_render_text_never_gets_a_draft_with_image_text(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection, model: str
+) -> None:
+    # Admission refuses this; the worker is the second line, whatever the switch says.
+    await _use_model(connection, world, job_id, model)
+    await _give_the_draft_image_text(connection, world, job_id, IMAGE_TEXT_LINES)
+    provider = _PromptRecorder(model)
+
+    await _run_model(sessions, provider, _templates(True))
+
+    job, reservation = await _load(sessions, world, job_id)
+    assert (job.state, job.failure_code) == (ExecutionState.FAILED, "PROMPT_TEMPLATE_UNAVAILABLE")
+    assert (provider.estimate_prompts, provider.submit_prompts) == ([], [])
+    assert reservation is ReservationState.RELEASED
 
 
 async def test_a_job_whose_model_has_no_provider_is_not_configured(

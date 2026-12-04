@@ -712,19 +712,23 @@ async def _creative(
     worker: Sessions,
     *,
     prompt: str = "Invite adults with high blood pressure to learn about the study.",
+    image_text: str | None = None,
 ) -> str:
     # Creates a draft and validates its brief, running the validation job on the worker's
     # sessions: generation needs a stored run (NRC-7 gate).
+    body = {
+        "study_id": str(tenant.study_id),
+        "prompt": prompt,
+        "language": "en",
+        "channel": "facebook",
+        "post_format": "feed_image",
+    }
+    if image_text is not None:
+        body["image_text"] = image_text
     response = await client.post(
         "/v1/marketing/creatives",
         headers=auth("creator-a", tenant.tenant_id, **{"Idempotency-Key": uuid4().hex}),
-        json={
-            "study_id": str(tenant.study_id),
-            "prompt": prompt,
-            "language": "en",
-            "channel": "facebook",
-            "post_format": "feed_image",
-        },
+        json=body,
     )
     assert response.status_code == 201, response.text
     creative_id: str = response.json()["id"]

@@ -83,7 +83,9 @@ PINNED_MODELS: Final[Mapping[str, PinnedModel]] = MappingProxyType(
             aspect_ratios=frozenset({"1:1", "9:16", "16:9", "4:5", "3:4"}),
             params=MappingProxyType({"rendering_speed": "DEFAULT"}),
             max_prompt_chars=2048,
-            template_reserve_chars=600,
+            # TA's wording plus the longest image text (MAX_IMAGE_TEXT_CHARS over the line limit)
+            # measured 882 for both ratios; test_ta_worst_case_fits_the_room_kept keeps it true.
+            template_reserve_chars=900,
             text_in_image=True,
             label="Ideogram 4.0",
             estimated_usd_per_image=Decimal("0.060"),

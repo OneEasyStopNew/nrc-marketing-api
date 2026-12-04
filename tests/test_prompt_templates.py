@@ -1,6 +1,7 @@
 import pytest
 
-from app.services.providers.pinned_models import PINNED_MODELS
+from app.schemas.common import MAX_IMAGE_TEXT_CHARS, MAX_IMAGE_TEXT_LINES
+from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
 from app.services.providers.prompt_templates import (
     NT_A_V1,
     TA_V1,
@@ -93,11 +94,23 @@ def test_ta_keeps_the_en_dash_and_the_capitals_of_every_line() -> None:
 def test_the_templates_fit_the_room_kept_for_them(ratio: str) -> None:
     # PINNED_MODELS keeps template_reserve_chars of each model's prompt limit for the template.
     nt_a = len(build_prompt(NT_A_V1, "", ratio))
-    # One character stands in for each line (blank lines are refused), then is taken off again.
-    ta = len(build_prompt(TA_V1, "", ratio, ("x", "x", "x"))) - 3
 
     assert nt_a <= PINNED_MODELS[MARKETING_STUDIO].template_reserve_chars
-    assert ta <= PINNED_MODELS[IDEOGRAM].template_reserve_chars
+
+
+@pytest.mark.parametrize("ratio", ["1:1", "9:16"])
+@pytest.mark.parametrize("line_count", range(1, MAX_IMAGE_TEXT_LINES + 1))
+def test_ta_worst_case_fits_the_room_kept(ratio: str, line_count: int) -> None:
+    # The longest image text the drafts allow, split over every line count, plus the longest
+    # brief the model's limit leaves room for, must stay inside the provider's prompt limit.
+    per_line, rest = divmod(MAX_IMAGE_TEXT_CHARS - (line_count - 1), line_count)
+    lines = ["y" * per_line] * line_count
+    lines[0] += "y" * rest
+    brief = "x" * max_brief_chars(IDEOGRAM)
+
+    prompt = build_prompt(TA_V1, brief, ratio, lines)
+
+    assert len(prompt) <= PINNED_MODELS[IDEOGRAM].max_prompt_chars
 
 
 def test_a_brief_goes_in_as_typed_even_if_it_looks_like_a_placeholder() -> None:
@@ -124,11 +137,16 @@ def test_an_aspect_ratio_the_template_has_no_wording_for_is_refused(ratio: str) 
         build_prompt(TA_V1, TEXT_BRIEF, ratio, TEXT_LINES)
 
 
-def test_ta_needs_one_to_three_lines() -> None:
-    with pytest.raises(PromptTemplateError, match="1 to 3"):
+def test_ta_takes_as_many_lines_as_the_drafts_allow() -> None:
+    # The limit is the drafts' own (GET /studies image_text_max_lines), not a copy of it.
+    limit_text = tuple(f"line {number}" for number in range(1, MAX_IMAGE_TEXT_LINES + 1))
+    prompt = build_prompt(TA_V1, TEXT_BRIEF, "1:1", limit_text)
+
+    assert f'Line {MAX_IMAGE_TEXT_LINES}: "line {MAX_IMAGE_TEXT_LINES}"' in prompt
+    with pytest.raises(PromptTemplateError, match=f"1 to {MAX_IMAGE_TEXT_LINES} lines"):
+        build_prompt(TA_V1, TEXT_BRIEF, "1:1", (*limit_text, "one over"))
+    with pytest.raises(PromptTemplateError, match=f"1 to {MAX_IMAGE_TEXT_LINES} lines"):
         build_prompt(TA_V1, TEXT_BRIEF, "1:1")
-    with pytest.raises(PromptTemplateError, match="1 to 3"):
-        build_prompt(TA_V1, TEXT_BRIEF, "1:1", ("a", "b", "c", "d"))
     assert "Line 1:" in build_prompt(TA_V1, TEXT_BRIEF, "1:1", ("Only one line",))
 
 

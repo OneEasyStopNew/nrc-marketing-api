@@ -971,9 +971,17 @@ async def _image_request(db: AsyncSession, job: Job, template_version: str | Non
     content = await job_content(db, job)
     spec = content.spec
     prompt = content.prompt
+    pinned = PINNED_MODELS.get(job.model or "")
+    if (
+        content.image_text
+        and pinned is not None
+        and not (pinned.text_in_image and template_version)
+    ):
+        # Admission refuses this; if a job still gets here, sending it without the text would
+        # make an image that silently lacks what the creator asked for.
+        raise PromptTemplateError("The model or template cannot render the draft's image text")
     if template_version is not None:
-        # Drafts carry no image text yet, so a text-in-image template has nothing to quote.
-        prompt = build_prompt(template_version, prompt, spec.aspect_ratio)
+        prompt = build_prompt(template_version, prompt, spec.aspect_ratio, content.image_text)
     return ImageRequest(
         prompt=prompt,
         width_px=spec.width_px,
