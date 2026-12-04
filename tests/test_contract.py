@@ -12,6 +12,7 @@ from app.schemas.ad_accounts import (
     MetaAdsConnectionRead,
     SocialSetAdAccountRead,
 )
+from app.schemas.ad_spend import AdCampaignPage, AdPage, AdSpendSummaryRead, AdSpendSyncRead
 from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.channel_accounts import (
     ChannelAccountList,
@@ -69,6 +70,10 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AccessGroupRead,
         AccountCapabilityRead,
         AdAccountHealthRead,
+        AdCampaignPage,
+        AdPage,
+        AdSpendSummaryRead,
+        AdSpendSyncRead,
         ArchiveState,
         AssetRead,
         CapabilityRegistryRead,
