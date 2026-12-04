@@ -182,6 +182,19 @@ class ConnectSessionClosedError(ConflictError):
     default_message = "This Meta login can no longer bind accounts; start a new one."
 
 
+class SocialLimitReachedError(ConflictError):
+    # A configured social limit (NRC-31) refuses this addition. Nothing existing is removed.
+    # details: limit, configured, used, requested, remedy (and social_set_id for per-set limits).
+    code = "SOCIAL_LIMIT_REACHED"
+    default_message = "This would go over the tenant's configured limit."
+
+
+class NameTakenError(ConflictError):
+    # details.name: the name another social set or access group already uses (case-insensitive).
+    code = "NAME_TAKEN"
+    default_message = "That name is already used in this tenant."
+
+
 class JobNotCancellableError(ConflictError):
     # details.state: the job's final state (SUCCEEDED or FAILED).
     code = "JOB_NOT_CANCELLABLE"

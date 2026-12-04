@@ -16,6 +16,7 @@ from app.schemas.channel_accounts import (
     MetaConnectionRead,
     MetaConnectStarted,
 )
+from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRegistryRead
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import CreativeRead, CreativeVersionPage
 from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
@@ -29,6 +30,19 @@ from app.schemas.policy_admin import (
     PolicySourceRead,
 )
 from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
+from app.schemas.social_access import (
+    AccessEventPage,
+    AccessGroupDetail,
+    AccessGroupPage,
+    AccessGroupRead,
+    GroupGrantRead,
+    GroupMemberRead,
+    PublishCheckRead,
+    SetAccountBinding,
+    SocialLimitsRead,
+    SocialSetPage,
+    SocialSetRead,
+)
 from app.schemas.studies import (
     PlatformCapabilities,
     StudyAvailability,
@@ -52,11 +66,17 @@ EXAMPLE_FILES = sorted(
 SCHEMAS: dict[str, type[BaseModel]] = {
     model.__name__: model
     for model in (
+        AccessEventPage,
+        AccessGroupDetail,
+        AccessGroupPage,
+        AccessGroupRead,
+        AccountCapabilityRead,
         ApprovalHistory,
         ApprovalManifestRead,
         ApprovalRead,
         ArchiveState,
         AssetRead,
+        CapabilityRegistryRead,
         ChannelAccountList,
         ChannelAccountPage,
         ChannelAccountRead,
@@ -66,6 +86,8 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         ErrorBody,
         GenerationEligibility,
         GenerationModelList,
+        GroupGrantRead,
+        GroupMemberRead,
         JobAccepted,
         JobRead,
         MediaPage,
@@ -82,6 +104,11 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PolicyRuleList,
         PolicySourceRead,
         PolicyUploadRead,
+        PublishCheckRead,
+        SetAccountBinding,
+        SocialLimitsRead,
+        SocialSetPage,
+        SocialSetRead,
         StudyPage,
         StudyRead,
         StudySnapshotPage,
