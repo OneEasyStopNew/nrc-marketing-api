@@ -15,13 +15,23 @@ Simulator only, so no paid call. A simulated run cannot PASS (the simulated OCR 
 coverage gap), so the stored outcome is FAIL or NEEDS_REVIEW. The gate decision is whether a run is
 found for this exact pin, not which outcome it has. Prints JSON and exits 1 if any case differs.
 
-Usage (APP_ENV local or dev; MIGRATION_DATABASE_URL owns the database; AWS_S3_BUCKET versioned):
+The third case is a pin made by changing asset A's version id to the overwritten object's; no
+asset or run exists at that version, so it shows the lookup refuses a different version string.
+
+It writes a tenant, rows and three bucket objects and leaves them (no cleanup, no test of its own).
+So it only runs against a database named `marketing_evidence_*`, or one named with
+`--allow-database <name>` (it must equal the database MIGRATION_DATABASE_URL points at).
+
+Usage (APP_ENV local or dev; MIGRATION_DATABASE_URL owns the database; the versioned bucket comes
+from AWS_S3_BUCKET, plus AWS_PROFILE, AWS_REGION, AWS_ENDPOINT_URL_S3 and S3_FORCE_PATH_STYLE
+locally):
     IMAGE_VALIDATION_MODE=simulator VALIDATION_MODEL_MODE=simulator \
-        uv run python -m scripts.image_outcome_evidence
+        uv run python -m scripts.image_outcome_evidence [--allow-database <name>]
 
 Membership-based access is loaded for a synthetic member; no token is minted or accepted.
 """
 
+import argparse
 import asyncio
 import hashlib
 import json
@@ -58,6 +68,8 @@ MEMBER: Final = "synthetic-evidence-creator"
 MIME: Final = "image/png"
 # Worker passes to wait for the run; one is normally enough.
 MAX_WORKER_PASSES: Final = 5
+PASS_PAUSE_SECONDS: Final = 1.0
+EVIDENCE_DATABASE_PREFIX: Final = "marketing_evidence_"
 
 
 def _image() -> bytes:
@@ -122,12 +134,23 @@ async def _add_asset(
     return asset_id
 
 
-async def evidence(settings: Settings) -> dict[str, object]:
-    if settings.image_validation_mode != "simulator" or settings.validation_model_mode not in {
-        "simulator",
-        "off",
-    }:
-        raise SystemExit("Runs only with IMAGE_VALIDATION_MODE=simulator (no paid calls).")
+async def evidence(settings: Settings, allowed_database: str | None) -> dict[str, object]:
+    if (
+        settings.image_validation_mode != "simulator"
+        or (settings.validation_model_mode) != "simulator"
+    ):
+        raise SystemExit(
+            "Runs only with IMAGE_VALIDATION_MODE and VALIDATION_MODEL_MODE set to simulator."
+        )
+    target = make_url(OwnerDatabaseSettings().migration_database_url.get_secret_value())
+    print(f"Writing to database {target.database} on {target.host}", file=sys.stderr)
+    if not (target.database or "").startswith(EVIDENCE_DATABASE_PREFIX) and (
+        target.database != allowed_database
+    ):
+        raise SystemExit(
+            f"Refusing to write to {target.database}: use a database named "
+            f"{EVIDENCE_DATABASE_PREFIX}* or pass --allow-database {target.database}."
+        )
     storage = ObjectStorage(settings)
     if not await storage.versioning_enabled():
         raise SystemExit(f"Bucket {storage.bucket} is not versioned.")
@@ -195,15 +218,21 @@ async def evidence(settings: Settings) -> dict[str, object]:
         }
         worker_sessions = create_sessionmaker(worker_engine)
         run: ValidationRunRead | None = None
+        events = 0
         for _ in range(MAX_WORKER_PASSES):
-            await run_once(worker_sessions, {}, None, settings, event_handlers=handlers)
+            events += await run_once(worker_sessions, {}, None, settings, event_handlers=handlers)
             async with app_sessions() as db:
                 ctx = await load_tenant_context(db, principal, tenant)
                 run = await validations.get_validation(db, ctx, accepted.validation_run_id)
             if run.state is ExecutionState.SUCCEEDED:
                 break
+            await asyncio.sleep(PASS_PAUSE_SECONDS)
         if run is None or run.state is not ExecutionState.SUCCEEDED:
-            raise SystemExit(f"Run {accepted.validation_run_id} did not finish.")
+            raise SystemExit(
+                f"Run {accepted.validation_run_id} did not finish: state "
+                f"{None if run is None else run.state.value}, {events} events ran in "
+                f"{MAX_WORKER_PASSES} passes."
+            )
 
         async with app_sessions() as db:
             ctx = await load_tenant_context(db, principal, tenant)
@@ -255,6 +284,8 @@ async def evidence(settings: Settings) -> dict[str, object]:
             "asset_id": str(asset_a),
             "simulated": True,
         },
+        "note": "The last case changes asset A's version id in the pin; no asset or run exists "
+        "at that version.",
         "cases": cases,
         "as_expected": [case["gate_sees_run"] for case in cases] == expected,
     }
@@ -268,7 +299,9 @@ async def _pin(db: AsyncSession, ctx: TenantContext, creative_id: UUID, asset_id
 
 
 def main() -> None:
-    result = asyncio.run(evidence(get_settings()))
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
+    parser.add_argument("--allow-database", default=None)
+    result = asyncio.run(evidence(get_settings(), parser.parse_args().allow_database))
     print(json.dumps(result, indent=2))
     sys.exit(0 if result["as_expected"] else 1)
 
