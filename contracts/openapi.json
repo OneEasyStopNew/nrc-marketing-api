@@ -1385,7 +1385,7 @@
           "validations"
         ],
         "summary": "Validate a brief, caption or image",
-        "description": "Briefs and captions are queued as a job (state QUEUED) and checked against the active policy and the study facts by the worker: poll GET /validations/{validation_run_id} until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, configuration and versions is reused (state SUCCEEDED), and so is a NEEDS_REVIEW with no rule UNABLE_TO_ASSESS and no coverage gap (e.g. only an optional rule failed). job_id equals validation_run_id. An equal request for the same creative version made while its run is still queued or running gets that run back (its id, state QUEUED or RUNNING) instead of a second job; two clicks can therefore return the same validation_run_id. Images need DEMO_STUBS (501 otherwise); poll those until SUCCEEDED. A retry with the same Idempotency-Key and body returns the original run. Each brief or caption run also stores the policy context it was checked against (see GET /validations/{validation_run_id}/context). What that context can't settle is part of the stored run: a mandatory rule with a missing source, unresolved applicability or an incomplete walk is UNABLE_TO_ASSESS, one in a conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context can't be gathered at all (each of its database queries has a time limit), every mandatory rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
+        "description": "Briefs and captions are queued as a job (state QUEUED) and checked against the active policy and the study facts by the worker: poll GET /validations/{validation_run_id} until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, configuration and versions is reused (state SUCCEEDED), and so is a NEEDS_REVIEW with no rule UNABLE_TO_ASSESS and no coverage gap (e.g. only an optional rule failed). job_id equals validation_run_id. An equal request for the same creative version made while its run is still queued or running gets that run back (its id, state QUEUED or RUNNING) instead of a second job; two clicks can therefore return the same validation_run_id. Images (input_kind image with an asset_id) are queued the same way when IMAGE_VALIDATION_MODE is on (or answered by DEMO_STUBS), and 501 otherwise: the asset must be an image of the creative's study, or one generated for the creative, and its exact stored version and hash are pinned, so an edited or overlaid image (a new asset) is a new check. Image runs have their own limit of queued or running validations and a daily limit per tenant, both 429 VALIDATION_LIMIT_REACHED (retry later). Poll until SUCCEEDED. A retry with the same Idempotency-Key and body returns the original run. Each brief or caption run also stores the policy context it was checked against (see GET /validations/{validation_run_id}/context). What that context can't settle is part of the stored run: a mandatory rule with a missing source, unresolved applicability or an incomplete walk is UNABLE_TO_ASSESS, one in a conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context can't be gathered at all (each of its database queries has a time limit), every mandatory rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
         "operationId": "create_validation",
         "security": [
           {
@@ -6343,14 +6343,14 @@
             }
           },
           "404": {
+            "description": "Creative or version not found, or a channel account the caller can't use (not in their groups, not connected, another channel or tenant).",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
               }
-            },
-            "description": "Not Found"
+            }
           }
         }
       }
@@ -6448,7 +6448,7 @@
             }
           },
           "404": {
-            "description": "Creative or version not found.",
+            "description": "Creative or version not found, or a channel account the caller can't use.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6588,6 +6588,1121 @@
               }
             },
             "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/publications": {
+      "post": {
+        "tags": [
+          "publications"
+        ],
+        "summary": "Publish an approved creative version now or at a local time",
+        "description": "Records the publication and its first attempt, then answers; the worker sends it when due. scheduled_local_time is a wall-clock time in timezone (IANA); a time that does not exist or happens twice at a DST change is refused (422 SCHEDULE_TIME_INVALID). NRC-12's approval guard re-checks the approval for this exact account first; the worker runs it again right before sending. A retry with the same Idempotency-Key and body returns the original with Idempotent-Replayed: true.",
+        "operationId": "create_publication",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicationCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Creative or account not found or not visible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH with details.stale_reasons, or APPROVAL_PLACEMENT_MISMATCH with details.fields when the approval is for another account or link), PUBLICATION_EXISTS (details.publication_id), or Idempotency-Key reused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "publications"
+        ],
+        "summary": "Publications, newest first",
+        "description": "Only publications of creatives in your studies and accounts you can see.",
+        "operationId": "list_publications",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PublicationState"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "name": "creative_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "channel_account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Channel Account Id"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_before from the last page.",
+              "title": "Before"
+            },
+            "description": "next_before from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/publications/{publication_id}": {
+      "get": {
+        "tags": [
+          "publications"
+        ],
+        "summary": "One publication with its attempts; reading never calls Meta",
+        "operationId": "get_publication",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "publication_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Publication Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Publication not found or not visible to you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/publications/{publication_id}/reschedule": {
+      "post": {
+        "tags": [
+          "publications"
+        ],
+        "summary": "Move a waiting publication to another time, or to now",
+        "description": "Requires If-Match: \"<version>\". Only QUEUED or SCHEDULED publications.",
+        "operationId": "reschedule_publication",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "publication_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Publication Id"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Quoted version you edited, e.g. \"3\".",
+              "title": "If-Match"
+            },
+            "description": "Quoted version you edited, e.g. \"3\"."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicationReschedule"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Publication not found or not visible to you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "VERSION_CONFLICT: reload; details.current_version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match missing or malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PUBLICATION_STATE_CONFLICT (details.state, and details.residual_risk when the post may already be live).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/publications/{publication_id}/cancel": {
+      "post": {
+        "tags": [
+          "publications"
+        ],
+        "summary": "Withdraw a publication that has not been sent",
+        "description": "Requires If-Match: \"<version>\". Refused once it may be live (SUBMITTING, PROCESSING, UNKNOWN, PUBLISHED): removing a live post is not available here yet. Repeating it on a cancelled publication is harmless.",
+        "operationId": "cancel_publication",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "publication_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Publication Id"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Quoted version you edited, e.g. \"3\".",
+              "title": "If-Match"
+            },
+            "description": "Quoted version you edited, e.g. \"3\"."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Publication not found or not visible to you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "VERSION_CONFLICT: reload; details.current_version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match missing or malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PUBLICATION_STATE_CONFLICT (details.state, and details.residual_risk when the post may already be live).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/publications/{publication_id}/retry": {
+      "post": {
+        "tags": [
+          "publications"
+        ],
+        "summary": "Start a new attempt for a FAILED or BLOCKED publication",
+        "description": "Requires If-Match: \"<version>\". Re-runs the approval guard and the publish gate. Not for UNKNOWN: reconcile it, so a post that may be live is never sent twice.",
+        "operationId": "retry_publication",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "publication_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Publication Id"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Quoted version you edited, e.g. \"3\".",
+              "title": "If-Match"
+            },
+            "description": "Quoted version you edited, e.g. \"3\"."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Publication not found or not visible to you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "VERSION_CONFLICT: reload; details.current_version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match missing or malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PUBLICATION_STATE_CONFLICT, or PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH or APPROVAL_PLACEMENT_MISMATCH).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/publications/{publication_id}/reconcile": {
+      "post": {
+        "tags": [
+          "publications"
+        ],
+        "summary": "Settle an UNKNOWN publication without sending it again",
+        "description": "lookup: check the recorded Meta ids again. confirmed_published: a person found the post; give its id, which is verified with Meta before it counts. confirmed_not_published: a person checked the Page and it is not there; the attempt ends FAILED and can be retried. The person and note are kept on the attempt.",
+        "operationId": "reconcile_publication",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "publication_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Publication Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicationReconcile"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Publication not found or not visible to you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PUBLICATION_STATE_CONFLICT, or RECONCILE_NEEDS_REVIEW (no Meta id recorded: check the Page and confirm by hand).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/publishing-controls": {
+      "get": {
+        "tags": [
+          "publications"
+        ],
+        "summary": "Whether publishing is paused, for all tenants or for this one",
+        "operationId": "get_publishing_controls",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishingControlsRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/publishing-controls/pause": {
+      "post": {
+        "tags": [
+          "publications"
+        ],
+        "summary": "Emergency pause: stop all new dispatch for this tenant",
+        "description": "Takes effect on the next dispatch step; nothing is cancelled. Posts already sent to Meta are not affected.",
+        "operationId": "pause_publishing",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishingPauseCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishingControlsRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/publishing-controls/resume": {
+      "post": {
+        "tags": [
+          "publications"
+        ],
+        "summary": "Lift this tenant's emergency pause",
+        "description": "Due posts are sent again; ones that waited longer than the missed window are BLOCKED (SCHEDULE_MISSED) for a person to retry.",
+        "operationId": "resume_publishing",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishingControlsRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -11619,7 +12734,7 @@
           "video": {
             "type": "boolean",
             "title": "Video",
-            "description": "Video publishing is not supported yet on any channel."
+            "description": "Short video (a Page Reel) can be published here now."
           },
           "formats": {
             "items": {
@@ -13233,6 +14348,17 @@
               }
             ]
           },
+          "region_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RegionSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set with image_region: ocr, or a vision model's estimate."
+          },
           "offending_excerpt": {
             "anyOf": [
               {
@@ -14076,7 +15202,7 @@
               }
             ],
             "title": "Audience",
-            "description": "From the version once NRC-2 (#32) lands; null now."
+            "description": "The version's audience (NRC-2 brief)."
           },
           "site": {
             "anyOf": [
@@ -14088,7 +15214,7 @@
               }
             ],
             "title": "Site",
-            "description": "From the version once NRC-2 (#32) lands; null now."
+            "description": "The version's study site (NRC-2 brief)."
           },
           "destination_url": {
             "anyOf": [
@@ -14100,7 +15226,7 @@
               }
             ],
             "title": "Destination Url",
-            "description": "From the version once NRC-2 (#32) lands; null now."
+            "description": "The version's link (NRC-2 brief). A dispatch must post exactly this link; Facebook publishing (NRC-14) posts no link yet, so a version with one cannot be published (APPROVAL_PLACEMENT_MISMATCH)."
           }
         },
         "type": "object",
@@ -16828,6 +17954,914 @@
         "title": "ProposalOrigin",
         "description": "Who produced a graph row. LLM_SIMULATED is a labelled stand-in, never a real model."
       },
+      "PublicationAttemptRead": {
+        "properties": {
+          "attempt_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Attempt Id"
+          },
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PublicationState"
+          },
+          "trigger": {
+            "type": "string",
+            "title": "Trigger",
+            "description": "create or retry."
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Due At"
+          },
+          "validating_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validating At"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "due_to_submit_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due To Submit Ms",
+            "description": "Delay from due time to the provider call."
+          },
+          "provider_post_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Post Id"
+          },
+          "provider_media_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Media Id"
+          },
+          "provider_trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Trace Id",
+            "description": "Meta's x-fb-trace-id, for support."
+          },
+          "simulated": {
+            "type": "boolean",
+            "title": "Simulated",
+            "description": "Sent to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback), not to Facebook."
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Code"
+          },
+          "failure_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Message"
+          },
+          "outcome_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Source",
+            "description": "submit, lookup or operator."
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "attempt_id",
+          "number",
+          "state",
+          "trigger",
+          "due_at",
+          "validating_at",
+          "submitted_at",
+          "finished_at",
+          "due_to_submit_ms",
+          "provider_post_id",
+          "provider_media_id",
+          "provider_trace_id",
+          "simulated",
+          "failure_code",
+          "failure_message",
+          "outcome_source",
+          "resolved_by",
+          "resolution_note",
+          "created_at"
+        ],
+        "title": "PublicationAttemptRead"
+      },
+      "PublicationContentType": {
+        "type": "string",
+        "enum": [
+          "text",
+          "image",
+          "short_video"
+        ],
+        "title": "PublicationContentType",
+        "description": "What this app can publish to a Facebook Page now (values of NRC-31's ContentType)."
+      },
+      "PublicationCreate": {
+        "properties": {
+          "publish_now": {
+            "type": "boolean",
+            "title": "Publish Now"
+          },
+          "scheduled_local_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled Local Time",
+            "description": "Wall-clock time without offset, e.g. 2026-12-10T09:30:00.",
+            "examples": [
+              "2026-12-10T09:30:00"
+            ]
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[A-Za-z][A-Za-z0-9_+-]{0,30}(/[A-Za-z0-9_+-]{1,30}){0,2}$",
+                "description": "IANA time zone, e.g. America/New_York.",
+                "examples": [
+                  "America/New_York"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Creative Version"
+          },
+          "approval_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Approval Id",
+            "description": "The NRC-12 approval of this exact version."
+          },
+          "approval_manifest_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Approval Manifest Hash",
+            "description": "manifest_sha256 of that approval; dispatch refuses any other.",
+            "examples": [
+              "4c1f000000000000000000000000000000000000000000000000000000000000"
+            ]
+          },
+          "channel_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Channel Account Id"
+          },
+          "content_type": {
+            "$ref": "#/components/schemas/PublicationContentType"
+          },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id",
+            "description": "The approved image or video; required unless content is text."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "publish_now",
+          "creative_id",
+          "creative_version",
+          "approval_id",
+          "approval_manifest_hash",
+          "channel_account_id",
+          "content_type"
+        ],
+        "title": "PublicationCreate"
+      },
+      "PublicationPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicationSummary"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before",
+            "description": "Pass as before for the next (older) page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_before"
+        ],
+        "title": "PublicationPage"
+      },
+      "PublicationRead": {
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Publication Id"
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "approval_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Approval Id"
+          },
+          "approval_manifest_hash": {
+            "type": "string",
+            "title": "Approval Manifest Hash"
+          },
+          "channel_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Channel Account Id"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/AccountChannel"
+          },
+          "content_type": {
+            "$ref": "#/components/schemas/ContentType"
+          },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PublicationState"
+          },
+          "state_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Code",
+            "description": "Why it is BLOCKED, FAILED, UNKNOWN or waiting."
+          },
+          "state_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Message"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "Send it as If-Match to reschedule, cancel or retry."
+          },
+          "publish_now": {
+            "type": "boolean",
+            "title": "Publish Now"
+          },
+          "scheduled_local_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled Local Time",
+            "description": "As chosen, without offset."
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "dispatch_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Dispatch At",
+            "description": "When it is due, UTC."
+          },
+          "provider_post_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Post Id"
+          },
+          "permalink_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permalink Url",
+            "description": "Set only once Meta confirmed the post."
+          },
+          "simulated": {
+            "type": "boolean",
+            "title": "Simulated",
+            "description": "The last send went to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback): nothing was posted to Facebook, and the post id and permalink are not real. A simulated PUBLISHED publication also has state_code SIMULATED."
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "unknown_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unknown Since"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
+          },
+          "residual_risk": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Residual Risk",
+            "description": "When the post may already be live and cannot be withdrawn from here."
+          },
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/PublicationAttemptRead"
+            },
+            "type": "array",
+            "title": "Attempts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "publication_id",
+          "creative_id",
+          "creative_version",
+          "approval_id",
+          "approval_manifest_hash",
+          "channel_account_id",
+          "channel",
+          "content_type",
+          "asset_id",
+          "state",
+          "state_code",
+          "state_message",
+          "version",
+          "publish_now",
+          "scheduled_local_time",
+          "timezone",
+          "dispatch_at",
+          "provider_post_id",
+          "permalink_url",
+          "simulated",
+          "published_at",
+          "unknown_since",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "cancelled_at",
+          "residual_risk",
+          "attempts"
+        ],
+        "title": "PublicationRead"
+      },
+      "PublicationReconcile": {
+        "properties": {
+          "resolution": {
+            "$ref": "#/components/schemas/ReconcileResolution"
+          },
+          "provider_post_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "pattern": "^[0-9]{1,64}(_[0-9]{1,64})?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Post Id",
+            "description": "Only with confirmed_published: the post id found on the Page."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note",
+            "description": "Required when a person confirms an outcome: what they checked."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "resolution"
+        ],
+        "title": "PublicationReconcile"
+      },
+      "PublicationReschedule": {
+        "properties": {
+          "publish_now": {
+            "type": "boolean",
+            "title": "Publish Now"
+          },
+          "scheduled_local_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled Local Time",
+            "description": "Wall-clock time without offset, e.g. 2026-12-10T09:30:00.",
+            "examples": [
+              "2026-12-10T09:30:00"
+            ]
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[A-Za-z][A-Za-z0-9_+-]{0,30}(/[A-Za-z0-9_+-]{1,30}){0,2}$",
+                "description": "IANA time zone, e.g. America/New_York.",
+                "examples": [
+                  "America/New_York"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "publish_now"
+        ],
+        "title": "PublicationReschedule"
+      },
+      "PublicationState": {
+        "type": "string",
+        "enum": [
+          "QUEUED",
+          "SCHEDULED",
+          "VALIDATING",
+          "SUBMITTING",
+          "PROCESSING",
+          "PUBLISHED",
+          "FAILED",
+          "CANCELLED",
+          "BLOCKED",
+          "UNKNOWN"
+        ],
+        "title": "PublicationState",
+        "description": "Where a publication is. Shown to the UI, so the values are part of the API.\n\nQUEUED/SCHEDULED wait for dispatch; VALIDATING re-checks everything from the source tables;\nSUBMITTING means the provider call may be in flight; PROCESSING means the provider accepted it\nand has not confirmed it yet. PUBLISHED is set only on the provider's confirmation. BLOCKED\nmeans a check refused dispatch (nothing was sent). UNKNOWN means the provider may have the\npost: it is reconciled by recorded ids or by an operator, never sent again blindly."
+      },
+      "PublicationSummary": {
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Publication Id"
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "approval_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Approval Id"
+          },
+          "approval_manifest_hash": {
+            "type": "string",
+            "title": "Approval Manifest Hash"
+          },
+          "channel_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Channel Account Id"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/AccountChannel"
+          },
+          "content_type": {
+            "$ref": "#/components/schemas/ContentType"
+          },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PublicationState"
+          },
+          "state_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Code",
+            "description": "Why it is BLOCKED, FAILED, UNKNOWN or waiting."
+          },
+          "state_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Message"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "Send it as If-Match to reschedule, cancel or retry."
+          },
+          "publish_now": {
+            "type": "boolean",
+            "title": "Publish Now"
+          },
+          "scheduled_local_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled Local Time",
+            "description": "As chosen, without offset."
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "dispatch_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Dispatch At",
+            "description": "When it is due, UTC."
+          },
+          "provider_post_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Post Id"
+          },
+          "permalink_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permalink Url",
+            "description": "Set only once Meta confirmed the post."
+          },
+          "simulated": {
+            "type": "boolean",
+            "title": "Simulated",
+            "description": "The last send went to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback): nothing was posted to Facebook, and the post id and permalink are not real. A simulated PUBLISHED publication also has state_code SIMULATED."
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "unknown_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unknown Since"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "publication_id",
+          "creative_id",
+          "creative_version",
+          "approval_id",
+          "approval_manifest_hash",
+          "channel_account_id",
+          "channel",
+          "content_type",
+          "asset_id",
+          "state",
+          "state_code",
+          "state_message",
+          "version",
+          "publish_now",
+          "scheduled_local_time",
+          "timezone",
+          "dispatch_at",
+          "provider_post_id",
+          "permalink_url",
+          "simulated",
+          "published_at",
+          "unknown_since",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "cancelled_at"
+        ],
+        "title": "PublicationSummary"
+      },
       "PublishCheckRead": {
         "properties": {
           "allowed": {
@@ -16900,6 +18934,98 @@
         ],
         "title": "PublishCheckRequest"
       },
+      "PublishingControlsRead": {
+        "properties": {
+          "publishing_mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "simulator",
+              "live"
+            ],
+            "title": "Publishing Mode",
+            "description": "Operator setting PUBLISHING_MODE. off: nothing is sent. simulator: the demo fallback, posts are SIMULATED and never reach Facebook (show it on screen). live: the Graph API."
+          },
+          "global_paused": {
+            "type": "boolean",
+            "title": "Global Paused",
+            "description": "Operator setting PUBLISHING_PAUSED (all tenants)."
+          },
+          "tenant_paused": {
+            "type": "boolean",
+            "title": "Tenant Paused"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "changed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed By"
+          },
+          "changed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "publishing_mode",
+          "global_paused",
+          "tenant_paused",
+          "reason",
+          "changed_by",
+          "changed_at"
+        ],
+        "title": "PublishingControlsRead"
+      },
+      "PublishingPauseCreate": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 3,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "PublishingPauseCreate"
+      },
+      "ReconcileResolution": {
+        "type": "string",
+        "enum": [
+          "lookup",
+          "confirmed_published",
+          "confirmed_not_published"
+        ],
+        "title": "ReconcileResolution"
+      },
       "RecruitmentStatus": {
         "type": "string",
         "enum": [
@@ -16907,6 +19033,15 @@
           "closed"
         ],
         "title": "RecruitmentStatus"
+      },
+      "RegionSource": {
+        "type": "string",
+        "enum": [
+          "ocr",
+          "model_estimate"
+        ],
+        "title": "RegionSource",
+        "description": "Where a finding's image_region came from. The frontend branches on it."
       },
       "RequiredAdjudication": {
         "properties": {

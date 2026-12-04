@@ -21,12 +21,14 @@ from app.db.session import bind_tenant
 from app.models import (
     Approval,
     ApprovalInvalidation,
+    ChannelAccount,
     Membership,
     MembershipStudy,
     PolicyBundle,
     StudySnapshot,
     ValidationRun,
 )
+from app.models.channel_accounts import AccountChannel, AccountState
 from app.models.enums import (
     BundleLifecycleState,
     Channel,
@@ -36,10 +38,13 @@ from app.models.enums import (
     RecruitmentStatus,
     ValidationInputKind,
 )
+from app.models.social_access import SocialSet, SocialSetAccount
 from app.schemas.validations import RuleResultValue
-from app.services import approvals
+from app.services import approvals, image_run_pins
 from app.services.approval_placement import DispatchPlacement
 from app.services.approvals import ApprovalRules
+from app.services.channel_accounts import CAPABILITY_VERSION
+from app.services.image_run_pins import ImageRunPin
 from app.services.validations import input_hash
 from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.approval_flow import (
@@ -56,7 +61,9 @@ from tests.approval_flow import (
     edit,
     get_manifest,
     history,
+    image_pin,
     image_run,
+    review_accounts,
     validate,
 )
 from tests.conftest import (
@@ -71,6 +78,7 @@ from tests.conftest import (
     owner_session,
     worker_sessions,
 )
+from tests.social_world import FAKE_TOKEN
 
 # Extra members of tenant A, on top of the world's creator-a and reviewer-a.
 EXTRA_MEMBERS = {
@@ -107,6 +115,7 @@ def app_overrides(knobs: Knobs) -> dict[Callable[..., object], Callable[..., obj
 @pytest.fixture(autouse=True)
 async def extra_members(connection: AsyncConnection, world: World) -> None:
     async with owner_session(connection, world.a.tenant_id) as db:
+        db.add_all(review_accounts(world.a.tenant_id))
         db.add_all(
             Membership(tenant_id=world.a.tenant_id, user_sub=sub, roles=roles)
             for sub, roles in EXTRA_MEMBERS.items()
@@ -153,13 +162,14 @@ async def _prepare(
     await as_role(connection, APP_ROLE)
     if image:
         async with _app_db(connection, world.a.tenant_id) as db:
-            _, checksum = await add_image(db, world.a, creative["id"], 1, generated_by=sub)
+            asset_id, checksum = await add_image(db, world.a, creative["id"], 1, generated_by=sub)
             db.add(
                 image_run(
                     world.a,
                     creative["id"],
                     1,
                     checksum,
+                    pin=await image_pin(db, asset_id),
                     results=image_results,
                     outcome=image_outcome,
                 )
@@ -421,10 +431,10 @@ async def test_the_image_generator_counts_as_an_author(
 ) -> None:
     creative = await _prepare(client, auth, connection, world, image=False)
     async with _app_db(connection, world.a.tenant_id) as db:
-        _, checksum = await add_image(
+        asset_id, checksum = await add_image(
             db, world.a, creative["id"], 1, generated_by="author-reviewer-a"
         )
-        db.add(image_run(world.a, creative["id"], 1, checksum))
+        db.add(image_run(world.a, creative["id"], 1, checksum, pin=await image_pin(db, asset_id)))
     view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
 
     response = await decide(client, auth, world.a.tenant_id, view, sub="author-reviewer-a")
@@ -631,13 +641,77 @@ async def test_an_image_validation_of_other_bytes_does_not_count(
 ) -> None:
     creative = await _prepare(client, auth, connection, world, image=False)
     async with _app_db(connection, world.a.tenant_id) as db:
-        await add_image(db, world.a, creative["id"], 1)
-        db.add(image_run(world.a, creative["id"], 1, "f" * 64))
+        asset_id, _ = await add_image(db, world.a, creative["id"], 1)
+        db.add(image_run(world.a, creative["id"], 1, "f" * 64, pin=await image_pin(db, asset_id)))
 
     view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
 
     assert _codes(view) == ["IMAGE_NOT_VALIDATED"]
     assert view["blockers"][0]["validation_run_id"] is not None
+
+
+async def test_an_image_run_of_another_asset_with_identical_bytes_does_not_clear_the_image(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    creative = await _prepare(client, auth, connection, world, image=False)
+    async with _app_db(connection, world.a.tenant_id) as db:
+        first, checksum = await add_image(db, world.a, creative["id"], 1, content=b"same bytes")
+        # The version's image now: another asset with exactly the same bytes.
+        second, same = await add_image(db, world.a, creative["id"], 1, content=b"same bytes")
+        assert same == checksum
+        db.add(image_run(world.a, creative["id"], 1, checksum, pin=await image_pin(db, first)))
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    refused = await decide(client, auth, world.a.tenant_id, view)
+
+    assert view["manifest"]["asset"]["asset_id"] == str(second)
+    assert _codes(view) == ["IMAGE_NOT_VALIDATED"]
+    assert refused.status_code == 409, refused.text
+    assert _codes(refused.json()["details"]) == ["IMAGE_NOT_VALIDATED"]
+
+    # A run of the version's own image clears it.
+    async with _app_db(connection, world.a.tenant_id) as db:
+        db.add(image_run(world.a, creative["id"], 1, checksum, pin=await image_pin(db, second)))
+    cleared = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    assert cleared["blockers"] == []
+
+
+async def test_an_image_run_of_another_stored_version_of_the_asset_does_not_clear_it(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    creative = await _prepare(client, auth, connection, world, image=False)
+    async with _app_db(connection, world.a.tenant_id) as db:
+        asset_id, checksum = await add_image(db, world.a, creative["id"], 1)
+        other_version = ImageRunPin(
+            asset_id=asset_id, s3_version_id="3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY"
+        )
+        db.add(image_run(world.a, creative["id"], 1, checksum, pin=other_version))
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+
+    assert view["manifest"]["asset"]["s3_version_id"] != other_version.s3_version_id
+    assert _codes(view) == ["IMAGE_NOT_VALIDATED"]
+    assert view["blockers"][0]["validation_run_id"] is not None
+
+
+async def test_without_nrc_8_pins_no_image_run_clears_an_image(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # This build's own reader: validation_runs has no asset columns, so the stored run of the
+    # exact image (bytes, asset and version) still clears nothing. Fail closed.
+    monkeypatch.setattr(image_run_pins, "IMAGE_RUN_PINS", image_run_pins.UNPINNED)
+    creative = await _prepare(client, auth, connection, world)
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    refused = await decide(client, auth, world.a.tenant_id, view)
+
+    assert _codes(view) == ["IMAGE_NOT_VALIDATED"]
+    assert refused.status_code == 409, refused.text
+    assert await _count(connection, world.a.tenant_id, Approval) == 0
 
 
 async def test_a_validation_against_an_older_policy_is_stale(
@@ -704,6 +778,83 @@ async def test_a_closed_study_blocks_approval(
     view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
 
     assert _codes(view) == ["STUDY_CLOSED", "STUDY_CHANGED"]
+
+
+async def _recruitment_window(
+    connection: AsyncConnection,
+    world: World,
+    *,
+    starts_at: datetime | None = None,
+    ends_at: datetime | None = None,
+) -> None:
+    # The approved window on the version's own snapshot (no new snapshot, so no STUDY_CHANGED);
+    # its stored status stays RECRUITING.
+    async with owner_session(connection, world.a.tenant_id) as db:
+        await db.execute(
+            update(StudySnapshot)
+            .where(StudySnapshot.id == world.a.snapshot_id)
+            .values(recruitment_starts_at=starts_at, recruitment_ends_at=ends_at)
+        )
+
+
+async def test_an_approval_is_refused_once_the_recruitment_end_date_has_passed(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    knobs: Knobs,
+) -> None:
+    creative = await _prepare(client, auth, connection, world)
+    ends_at = datetime.now(UTC) + timedelta(days=1)
+    await _recruitment_window(connection, world, ends_at=ends_at)
+    shown_while_open = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    assert shown_while_open["approvable"], shown_while_open["blockers"]
+
+    # The end instant itself is already past (NRC-2's half-open window).
+    knobs.now = ends_at
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    response = await decide(client, auth, world.a.tenant_id, shown_while_open)
+
+    assert _codes(view) == ["STUDY_CLOSED"]
+    assert "has ended" in view["blockers"][0]["message"]
+    assert response.status_code == 409, response.text
+    assert response.json()["code"] == "APPROVAL_NOT_ALLOWED"
+    assert _codes(response.json()["details"]) == ["STUDY_CLOSED"]
+    assert await _count(connection, world.a.tenant_id, Approval) == 0
+
+
+async def test_an_approval_is_refused_before_the_recruitment_start_date(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    creative = await _prepare(client, auth, connection, world)
+    await _recruitment_window(connection, world, starts_at=datetime.now(UTC) + timedelta(days=7))
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    response = await decide(client, auth, world.a.tenant_id, view)
+
+    assert _codes(view) == ["STUDY_CLOSED"]
+    assert "has not started" in view["blockers"][0]["message"]
+    assert response.status_code == 409, response.text
+    assert _codes(response.json()["details"]) == ["STUDY_CLOSED"]
+
+
+async def test_an_open_ended_recruitment_window_still_approves(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    knobs: Knobs,
+) -> None:
+    creative = await _prepare(client, auth, connection, world)
+    started = datetime.now(UTC) - timedelta(days=30)
+    await _recruitment_window(connection, world, starts_at=started)
+    knobs.now = datetime.now(UTC) + timedelta(days=20)
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    response = await decide(client, auth, world.a.tenant_id, view)
+
+    assert view["blockers"] == []
+    assert response.status_code == 201, response.text
 
 
 # ---- Duplicates and conflicts.
@@ -924,6 +1075,13 @@ async def _study_closed(scene: Scene) -> None:
     await _new_snapshot(scene.connection, scene.world, RecruitmentStatus.CLOSED)
 
 
+async def _recruitment_ended(scene: Scene) -> None:
+    # The study still says RECRUITING; the dispatch runs after its approved end date.
+    ends_at = datetime.now(UTC) + timedelta(days=1)
+    await _recruitment_window(scene.connection, scene.world, ends_at=ends_at)
+    scene.knobs.now = ends_at + timedelta(minutes=1)
+
+
 async def _expired(scene: Scene) -> None:
     scene.knobs.now = datetime.now(UTC) + timedelta(days=31)
 
@@ -936,9 +1094,14 @@ async def _revalidated(scene: Scene) -> None:
         scene.client, scene.auth, scene.world.a.tenant_id, scene.creative["id"]
     )
     async with _app_db(scene.connection, scene.world.a.tenant_id) as db:
+        asset = view["manifest"]["asset"]
         db.add(
             image_run(
-                scene.world.a, scene.creative["id"], 1, view["manifest"]["asset"]["checksum_sha256"]
+                scene.world.a,
+                scene.creative["id"],
+                1,
+                asset["checksum_sha256"],
+                pin=ImageRunPin(UUID(asset["asset_id"]), asset["s3_version_id"]),
             )
         )
 
@@ -954,6 +1117,7 @@ CHANGES: list[Any] = [
     pytest.param(_policy_retracted, ["POLICY_CHANGED"], "dispatch", id="policy-retracted"),
     pytest.param(_study_changed, ["STUDY_CHANGED"], "dispatch", id="study-changed"),
     pytest.param(_study_closed, ["STUDY_CHANGED", "STUDY_CLOSED"], "dispatch", id="study-closed"),
+    pytest.param(_recruitment_ended, ["STUDY_CLOSED"], "dispatch", id="recruitment-ended"),
     pytest.param(_expired, ["EXPIRED"], "dispatch", id="approval-expired"),
     pytest.param(_revalidated, ["VALIDATION_CHANGED"], "dispatch", id="new-validation-run"),
     pytest.param(_new_image, ["ASSET_CHANGED"], "dispatch", id="new-image"),
@@ -1053,6 +1217,105 @@ async def test_a_manifest_shown_for_one_account_cannot_approve_another(
     assert response.json()["code"] == "APPROVAL_MANIFEST_MISMATCH"
     assert response.json()["details"]["manifest_sha256"] == other["manifest_sha256"]
     assert await _count(connection, world.a.tenant_id, Approval) == 0
+
+
+async def _account(
+    connection: AsyncConnection,
+    tenant_id: UUID,
+    *,
+    channel: AccountChannel = AccountChannel.FACEBOOK,
+    state: AccountState = AccountState.CONNECTED,
+    in_ungranted_set: bool = False,
+) -> UUID:
+    # A channel account like NRC-13 stores it; optionally in a social set no group is granted.
+    account_id = uuid4()
+    async with owner_session(connection, tenant_id) as db:
+        db.add(
+            ChannelAccount(
+                id=account_id,
+                tenant_id=tenant_id,
+                channel=channel,
+                provider_account_id=str(account_id.int)[:15],
+                page_id=str(account_id.int)[:15],
+                name="Synthetic Clinic East",
+                state=state,
+                token_encrypted=None if state is AccountState.DISCONNECTED else FAKE_TOKEN,
+                capability_version=CAPABILITY_VERSION,
+                connected_by="admin-a",
+                connected_at=datetime(2026, 11, 30, tzinfo=UTC),
+            )
+        )
+        if in_ungranted_set:
+            social_set = SocialSet(
+                tenant_id=tenant_id, name="Brand East", name_key="brand east", created_by="admin-a"
+            )
+            db.add(social_set)
+            await db.flush()
+            db.add(
+                SocialSetAccount(
+                    tenant_id=tenant_id,
+                    account_id=account_id,
+                    social_set_id=social_set.id,
+                    added_by="admin-a",
+                )
+            )
+    return account_id
+
+
+async def _unusable_account(connection: AsyncConnection, world: World, case: str) -> UUID:
+    match case:
+        case "unknown":
+            return uuid4()
+        case "other-tenant":
+            return await _account(connection, world.b.tenant_id)
+        case "disconnected":
+            return await _account(connection, world.a.tenant_id, state=AccountState.DISCONNECTED)
+        case "instagram":
+            return await _account(connection, world.a.tenant_id, channel=AccountChannel.INSTAGRAM)
+        case "not-granted":
+            return await _account(connection, world.a.tenant_id, in_ungranted_set=True)
+        case _:
+            raise ValueError(case)
+
+
+@pytest.mark.parametrize(
+    "case", ["unknown", "other-tenant", "disconnected", "instagram", "not-granted"]
+)
+async def test_an_account_the_reviewer_cannot_publish_to_is_not_found(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    case: str,
+) -> None:
+    creative = await _prepare(client, auth, connection, world)
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    account = await _unusable_account(connection, world, case)
+
+    manifest = await client.get(
+        f"{API}/creatives/{creative['id']}/approval-manifest",
+        headers=auth("reviewer-a", world.a.tenant_id),
+        params={"channel_account_id": str(account)},
+    )
+    response = await decide(client, auth, world.a.tenant_id, view, account=account)
+
+    assert manifest.status_code == 404, manifest.text
+    assert response.status_code == 404, response.text
+    assert response.json()["code"] == "NOT_FOUND"
+    assert await _count(connection, world.a.tenant_id, Approval) == 0
+
+
+async def test_a_page_of_a_meta_app_in_development_mode_can_be_approved_for(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    creative = await _prepare(client, auth, connection, world)
+    account = await _account(connection, world.a.tenant_id, state=AccountState.TEST_ONLY)
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"], account=account)
+    response = await decide(client, auth, world.a.tenant_id, view)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["manifest"]["placement"]["channel_account_id"] == str(account)
 
 
 ELSEWHERE: list[Any] = [

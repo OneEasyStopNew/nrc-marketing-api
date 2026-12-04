@@ -8,13 +8,12 @@ functions; nothing here reads the database.
 Where each field comes from:
 - channel: the creative version.
 - channel_account_id: the reviewer's choice, sent with the manifest request and the decision and
-  bound by the manifest hash. It is not checked against connected accounts yet: those arrive
-  with NRC-13 (#33), and then get_manifest and decide must resolve it first (exists in the
-  tenant, visible to the reviewer, same channel as the version) -- see docs/approvals.md. Until
-  then an id that is no real account can only clear a dispatch to that same id, which NRC-14's
-  publications can't reference (foreign key to channel_accounts).
-- audience, site, destination_url: null until NRC-2 (#32) adds them to creative versions; then
-  they are read from the version row like the content.
+  bound by the manifest hash. get_manifest and decide accept only an account in the tenant,
+  visible to the reviewer through NRC-31's groups, connected and on the version's channel (404
+  otherwise; NRC-49).
+- audience, site, destination_url: the version's brief (NRC-2, #32), read from the version row
+  like the content. NRC-14 dispatches with the version's audience and site and the link it
+  posts (none yet).
 """
 
 from collections.abc import Mapping

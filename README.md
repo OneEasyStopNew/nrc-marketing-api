@@ -180,6 +180,12 @@ read-only), and `uv run python -m scripts.job_operations` replays or settles one
 Job states, cancel, replay, settle and the provider limits:
 [docs/runbooks/durable-jobs.md](docs/runbooks/durable-jobs.md).
 
+The same worker sends scheduled Facebook posts (NRC-14). `PUBLISHING_MODE` defaults to `off`;
+`simulator` publishes to an in-memory, clearly simulated Page. Until NRC-12 approvals are wired
+every publication is BLOCKED (`APPROVAL_GUARD_UNAVAILABLE`). Flow, states and settings:
+[docs/publications.md](docs/publications.md); UNKNOWN outcomes:
+[docs/runbooks/publication-unknown.md](docs/runbooks/publication-unknown.md).
+
 ### Higgsfield (live)
 
 Live mode (`GENERATION_MODE=live`) stays off: the worker refuses to start until the validation-PASS
@@ -231,8 +237,9 @@ uv run pytest            # uses the marketing_test database; each test is rolled
 
 - `contracts/openapi.json` is the spec. Regenerate it with `uv run python -m scripts.export_openapi`.
   A test fails if it is stale. Operation IDs are the handler names (for example `create_creative`).
-- `contracts/examples/` (`d1.json`, `d3.json`) holds sample responses for mocks. They are validated against the
-  schemas.
+- `contracts/examples/` (`d1.json`, `d3.json`, `nrc8.json` and others) holds sample responses for mocks. They are
+  validated against the schemas. Image validation (boxes, `region_source`, outcomes) is explained in
+  `contracts/examples/nrc8.md`.
 - Generate the TypeScript types with `npx openapi-typescript@7.4.4 contracts/openapi.json -o schema.d.ts`.
   CI checks that they compile.
 

@@ -15,9 +15,10 @@ from sqlalchemy.pool import NullPool
 
 from tests.conftest import ROOT, IntegrationEnv
 
-WORKER_ROLE = "marketing_worker"
-# The revision before the approvals migration (20261201_e3b9c41d7a52).
+# The revision under the approvals migration (20261201_e3b9c41d7a52) in this combined chain:
+# #35's study wording approvals.
 APPROVALS_DOWN_REVISION = "9b3e5d71c2a4"
+WORKER_ROLE = "marketing_worker"
 # NRC-7's revisions, newest first, and the revision under the oldest of them (policy ingestion's
 # last one). Each downgrade of one step must land on the next entry.
 NRC_7_CHAIN = ("9b2e6d4f1a57", "7d3f1b9c2e40", "c4e81d27a9b3", "c4e7a2b9d150")
@@ -189,7 +190,7 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
             await _assert_forced_row_level_security(owner_url, NOT_OWNED_TABLES)
             await _assert_forced_row_level_security(owner_url, KEPT_NRC_5_TABLES)
 
-        # Rolling forward again restores the same grants: the round trip is idempotent.
+        # Rolling NRC-7 forward again restores the same grants: the round trip is idempotent.
         await asyncio.to_thread(command.upgrade, config, NRC_7_CHAIN[0])
         assert await _version(owner_url) == NRC_7_CHAIN[0]
         assert await _worker_grants(owner_url) == at_nrc_7
@@ -224,6 +225,22 @@ def test_validation_jobs_grants_nothing_on_policy_tables() -> None:
 
     assert granted == {"creatives", "study_snapshots", "context_manifests", "validation_runs"}
     assert not granted & set(POLICY_WORKER_GRANTS)
+
+
+def test_publications_revision_grants_only_on_its_own_tables() -> None:
+    # The worker's reads on creatives, study_snapshots and validation_runs belong to NRC-7
+    # (c4e81d27a9b3): granting them here too would revoke them on this revision's downgrade.
+    path = ROOT / "migrations" / "versions" / "20261201_2f8f82d7391c_publications.py"
+    spec = importlib.util.spec_from_file_location("publications_revision", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    own = set(module.NEW_TABLES)
+
+    assert set(module.APP_GRANTS) <= own
+    assert set(module.WORKER_GRANTS) <= own
 
 
 async def test_due_index_leads_with_the_event_type(connection: AsyncConnection) -> None:

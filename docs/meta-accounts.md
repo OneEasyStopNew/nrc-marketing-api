@@ -83,3 +83,9 @@ merging both gives two heads. The tables don't overlap. Every branch stacked on 
 Checked on a test DB: one head, and upgrade/downgrade run cleanly from empty. A database that
 already ran `c4e81a7d93f2` on the old parent would report head after the re-point but never get
 #35's migrations, so check `alembic current` on the dev DB before applying it there.
+
+### In the combined NRC-49 branch
+
+The NRC-49 branch merges #32, #35, #43, #33, #31 and #44 and orders every migration in one chain
+by re-pointing (no alembic merge revisions). The order and what to re-point when the PRs land in
+main one by one: `docs/merge-order.md`.
