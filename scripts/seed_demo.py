@@ -13,6 +13,7 @@ import asyncio
 import json
 import re
 from datetime import UTC, datetime
+from typing import Final
 from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
@@ -24,20 +25,44 @@ from app.db.session import TenantSession, bind_tenant
 from app.models import Membership, MembershipStudy, PolicyBundle, Study, StudySnapshot, Tenant
 from app.models.enums import BundleLifecycleState, Language, RecruitmentStatus
 from app.schemas.policies import PolicyRule
+from app.schemas.tenancy import ApprovedWording
 from app.services.policy_index import build_policy_index
 from app.services.providers.embeddings import EmbeddingProvider
 from scripts.embedding_setup import load_embedder
 from scripts.import_policy_graph import import_policy_graph, load_synthetic_graph
 
 _SUB = re.compile(r"[A-Za-z0-9-]{1,128}")
+_CLAIM = "The study is testing an investigational treatment for blood pressure."
+_DISCLOSURE = "This is a research study. Taking part is voluntary."
+# Who approved the fixture wording, and when (fixed, so the stored facts never change).
+_FIXTURE_APPROVER = "synthetic-fixture"
+_FIXTURE_APPROVED_AT = datetime(2026, 11, 1, tzinfo=UTC)
 SYNTHETIC_FACTS = {
     "condition": "high blood pressure",
     "eligibility_summary": "Adults aged 18 to 75 who have been told they have high blood pressure.",
     "min_age": 18,
     "max_age": 75,
     "sites": ["Synthetic Staging Site"],
-    "approved_claims": ["The study is testing an investigational treatment for blood pressure."],
-    "required_disclosures": ["This is a research study. Taking part is voluntary."],
+    "approved_claims": [_CLAIM],
+    "required_disclosures": [_DISCLOSURE],
+    "approved_claim_records": [
+        ApprovedWording.approve(
+            "claim-1",
+            _CLAIM,
+            Language.EN,
+            approved_by=_FIXTURE_APPROVER,
+            approved_at=_FIXTURE_APPROVED_AT,
+        ).model_dump(mode="json")
+    ],
+    "required_disclosure_records": [
+        ApprovedWording.approve(
+            "disclosure-1",
+            _DISCLOSURE,
+            Language.EN,
+            approved_by=_FIXTURE_APPROVER,
+            approved_at=_FIXTURE_APPROVED_AT,
+        ).model_dump(mode="json")
+    ],
     "compensation_statement": None,
     "contact_url": "https://example.org/synthetic-staging-study",
 }
@@ -46,6 +71,7 @@ SYNTHETIC_FACTS = {
 # Demo rules paraphrased from public FDA guidance on recruitment advertising ("Recruiting Study
 # Subjects", FDA information sheet). They are not the client's approved policy.
 _FDA_SOURCE = "fda:information-sheet:recruiting-study-subjects"
+STUDY_TITLE: Final = "[SYNTHETIC] Staging study"
 DEMO_POLICY_NAME = "[SYNTHETIC] Staging recruitment advertising rules"
 DEMO_POLICY_SOURCE_REF = "synthetic:staging-policy-v1 (paraphrased public FDA guidance)"
 DEMO_POLICY_RULES: tuple[dict[str, object], ...] = (
@@ -193,7 +219,7 @@ async def seed(
             db.add(Tenant(id=tenant_id, name=tenant_name))
             await db.flush()
             db.add_all(Membership(tenant_id=tenant_id, user_sub=s, roles=r) for s, r in members)
-            db.add(Study(id=study_id, tenant_id=tenant_id, title="[SYNTHETIC] Staging study"))
+            db.add(Study(id=study_id, tenant_id=tenant_id, title=STUDY_TITLE))
             db.add(
                 PolicyBundle(
                     id=policy_id,
@@ -224,6 +250,7 @@ async def seed(
                     tenant_id=tenant_id,
                     study_id=study_id,
                     version=1,
+                    title=STUDY_TITLE,
                     recruitment_status=RecruitmentStatus.RECRUITING,
                     language=Language.EN,
                     facts=SYNTHETIC_FACTS,

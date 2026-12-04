@@ -1,0 +1,860 @@
+"""The approval gate (NRC-12): the manifest of one creative version, what blocks approving it,
+and whether a stored approval still matches the creative as it is now.
+
+Everything here comes from authoritative database reads; nothing a client sends counts as
+evidence of a pass. StateLoader reads; evaluate() and stale_findings() are pure.
+
+Gate rules for a version:
+- it is the creative's current version, its study is recruiting and has no newer snapshot than
+  the one the version was written against, and the tenant has an active policy;
+- the brief, the caption (when there is one) and the image each have a stored, succeeded
+  validation run of this exact version, checked against the active policy version, whose
+  input_hash matches the content now (for the image: the asset's checksum, as NRC-8 stores it);
+- no run failed, and no mandatory rule was UNABLE_TO_ASSESS (missing evidence is never
+  adjudicable); every NEEDS_REVIEW rule and every failed optional rule is adjudicated by the
+  approver with a reason;
+- a run's outcome is explained by its rule results, and it has no coverage gap that no rule
+  result covers (a whole-run gap such as missing policy context or a simulated model check).
+  Anything else the gate can't read as a settled rule fails closed.
+
+Brief and caption runs are stored by the validation worker (NRC-7), so a run queued under an
+older policy can be stored after a current one. The gate therefore reads, per kind, the newest
+succeeded run that is current (active policy bundle and version, input_hash of the content now),
+and only without one the newest succeeded run, which it reports as stale.
+"""
+
+import hashlib
+import json
+from collections import defaultdict
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime
+from types import MappingProxyType
+from typing import Final
+from uuid import UUID
+
+from sqlalchemy import and_, case, false, func, select, tuple_
+from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import (
+    Asset,
+    Creative,
+    CreativeVersion,
+    MediaUpload,
+    StudySnapshot,
+    ValidationRun,
+)
+from app.models.enums import (
+    Channel,
+    ExecutionState,
+    IdentifiablePerson,
+    Language,
+    Outcome,
+    PostFormat,
+    RecruitmentStatus,
+    StaleReason,
+    ValidationInputKind,
+)
+from app.schemas.approvals import (
+    ApprovalBlocker,
+    ApprovalManifest,
+    BlockerCode,
+    ManifestAsset,
+    ManifestContent,
+    ManifestCreative,
+    ManifestMediaAuthorization,
+    ManifestPlacement,
+    ManifestPolicy,
+    ManifestStudy,
+    ManifestValidationRun,
+    RequiredAdjudication,
+)
+from app.schemas.common import ApiModel
+from app.schemas.policies import PolicySummary
+from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
+from app.services import policies
+from app.services.approval_invalidations import StaleFinding
+from app.services.approval_placement import DispatchPlacement, missing_fields
+from app.services.validations import input_hash
+
+# Formats published as an image: the version needs a validated image to be approved.
+IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE})
+_KIND_ORDER: Final = tuple(ValidationInputKind)
+# Outcomes from least to most strict, and the rule results a person must still settle (as in
+# app.services.rules).
+_STRICTNESS: Final[Mapping[Outcome, int]] = MappingProxyType(
+    {Outcome.PASS: 0, Outcome.NEEDS_REVIEW: 1, Outcome.FAIL: 2}
+)
+_UNSETTLED: Final = frozenset({RuleResultValue.UNABLE_TO_ASSESS, RuleResultValue.NEEDS_REVIEW})
+BLOCKER_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
+    {
+        BlockerCode.NOT_CURRENT_VERSION: "A newer version of this creative exists. Review that.",
+        BlockerCode.STUDY_CLOSED: "The study is closed to recruitment.",
+        BlockerCode.STUDY_CHANGED: "The study's approved facts changed after this version was "
+        "written. Edit the creative to use the new snapshot.",
+        BlockerCode.NO_ACTIVE_POLICY: "This tenant has no active policy to validate against.",
+        BlockerCode.VALIDATION_MISSING: "Validate this input for this version.",
+        BlockerCode.VALIDATION_STALE: "The validation was checked against another policy "
+        "version or another text. Validate again.",
+        BlockerCode.VALIDATION_FAILED: "The validation failed. Fix the content and validate again.",
+        BlockerCode.RULE_UNABLE_TO_ASSESS: "A mandatory rule could not be assessed. It cannot "
+        "be adjudicated: the evidence must exist first.",
+        BlockerCode.VALIDATION_UNRESOLVED: "The validation needs review but names no rule a "
+        "reviewer may resolve.",
+        BlockerCode.VALIDATION_INCOMPLETE: "The validation is missing evidence that no rule "
+        "result covers (for example no policy context, or a simulated model check). It cannot be "
+        "adjudicated: validate again once the evidence can be gathered.",
+        BlockerCode.IMAGE_MISSING: "Generate an image for this version.",
+        BlockerCode.IMAGE_NOT_VALIDATED: "This image has no stored validation under the active "
+        "policy.",
+        BlockerCode.MEDIA_AUTHORIZATION_MISSING: "Uploaded media shows a person without a usage "
+        "authorization reference.",
+        BlockerCode.MEDIA_AUTHORIZATION_EXPIRED: "A media usage authorization has expired.",
+        BlockerCode.MEDIA_CHANNEL_NOT_PERMITTED: "A media usage authorization does not cover "
+        "this channel.",
+        BlockerCode.PLACEMENT_MISSING: "Choose the channel account the post goes to. An "
+        "approval covers that account only.",
+    }
+)
+
+
+class _StoredResult(ApiModel):
+    # The part of a run's JSONB result the gate reads; other keys are ignored.
+    rule_results: list[RuleResult]
+    coverage_gaps: list[CoverageGap]
+
+
+@dataclass(frozen=True, slots=True)
+class StoredRun:
+    id: UUID
+    input_kind: ValidationInputKind
+    outcome: Outcome | None
+    input_hash: str
+    policy_bundle_id: UUID
+    policy_bundle_version: int
+    rule_results: tuple[RuleResult, ...]
+    coverage_gaps: tuple[CoverageGap, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class LatestSnapshot:
+    snapshot_id: UUID
+    version: int
+    recruitment_status: RecruitmentStatus
+
+
+@dataclass(frozen=True, slots=True)
+class VersionState:
+    # One creative version as it is now, with the creative's current version and its study.
+    current_version: int
+    manifest: ApprovalManifest
+    runs: Mapping[ValidationInputKind, StoredRun]
+    latest_snapshot: LatestSnapshot | None
+
+
+@dataclass(frozen=True, slots=True)
+class Evaluation:
+    blockers: list[ApprovalBlocker]
+    adjudications_required: list[RequiredAdjudication]
+
+
+# (creative_id, version): one creative version.
+VersionKey = tuple[UUID, int]
+# (creative_id, version, input kind, input_hash): what a current run of that kind has checked.
+_ExpectedRun = tuple[UUID, int, ValidationInputKind, str]
+
+
+@dataclass(frozen=True, slots=True)
+class _VersionRow:
+    current_version: int
+    study_id: UUID
+    prompt: str
+    caption: str | None
+    language: Language
+    channel: Channel
+    post_format: PostFormat
+    snapshot_id: UUID
+    snapshot_version: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Image:
+    asset: ManifestAsset
+    media: list[ManifestMediaAuthorization]
+    generated_by: str
+
+
+class StateLoader:
+    """Reads one tenant's gate inputs for a set of creative versions.
+
+    Each input (version rows, authors, images, validation runs, study snapshots) is one query
+    for the whole set, so reconciling a batch takes the same few statements whatever its size.
+    A single version (the API paths) goes through the same code. The active policy and each
+    study's latest snapshot are read once per loader.
+    """
+
+    def __init__(self, db: AsyncSession, tenant_id: UUID) -> None:
+        self._db = db
+        self._tenant_id = tenant_id
+        self._policy: PolicySummary | None = None
+        self._policy_loaded = False
+        self._snapshots: dict[UUID, LatestSnapshot | None] = {}
+
+    async def policy(self) -> PolicySummary | None:
+        if not self._policy_loaded:
+            self._policy = await policies.get_active_policy_summary(self._db, self._tenant_id)
+            self._policy_loaded = True
+        return self._policy
+
+    async def version_state(self, creative_id: UUID, version: int) -> VersionState | None:
+        """The version's manifest and gate inputs, or None when there is no such version.
+
+        The caller has already checked that the creative is visible.
+        """
+        key = (creative_id, version)
+        return (await self.version_states([key])).get(key)
+
+    async def version_states(self, keys: Collection[VersionKey]) -> dict[VersionKey, VersionState]:
+        """Manifest and gate inputs of each version; versions that don't exist are left out.
+
+        The caller has already checked that the creatives are visible.
+        """
+        rows = await self._version_rows(sorted(set(keys)))
+        if not rows:
+            return {}
+        found = sorted(rows)
+        authors = await self._authors(found)
+        images = await self._images(found)
+        policy = await self.policy()
+        runs = await self._latest_runs(found, _expected_runs(rows, images), policy)
+        snapshots = await self._latest_snapshots({row.study_id for row in rows.values()})
+        return {
+            key: _version_state(
+                key,
+                row,
+                authors.get(key, set()),
+                images.get(key),
+                runs.get(key, {}),
+                policy,
+                snapshots[row.study_id],
+            )
+            for key, row in rows.items()
+        }
+
+    async def _version_rows(self, keys: Sequence[VersionKey]) -> dict[VersionKey, _VersionRow]:
+        if not keys:
+            return {}
+        result = await self._db.execute(
+            select(
+                CreativeVersion.creative_id,
+                CreativeVersion.version,
+                Creative.current_version,
+                Creative.study_id,
+                CreativeVersion.prompt,
+                CreativeVersion.caption,
+                CreativeVersion.language,
+                CreativeVersion.channel,
+                CreativeVersion.post_format,
+                StudySnapshot.id.label("snapshot_id"),
+                StudySnapshot.version.label("snapshot_version"),
+            )
+            .join(
+                CreativeVersion,
+                and_(
+                    CreativeVersion.tenant_id == Creative.tenant_id,
+                    CreativeVersion.creative_id == Creative.id,
+                ),
+            )
+            .join(
+                StudySnapshot,
+                and_(
+                    StudySnapshot.tenant_id == CreativeVersion.tenant_id,
+                    StudySnapshot.id == CreativeVersion.study_snapshot_id,
+                ),
+            )
+            .where(
+                Creative.tenant_id == self._tenant_id,
+                tuple_(CreativeVersion.creative_id, CreativeVersion.version).in_(keys),
+            )
+        )
+        return {
+            (row.creative_id, row.version): _VersionRow(
+                current_version=row.current_version,
+                study_id=row.study_id,
+                prompt=row.prompt,
+                caption=row.caption,
+                language=row.language,
+                channel=row.channel,
+                post_format=row.post_format,
+                snapshot_id=row.snapshot_id,
+                snapshot_version=row.snapshot_version,
+            )
+            for row in result
+        }
+
+    async def _authors(self, keys: Sequence[VersionKey]) -> dict[VersionKey, set[str]]:
+        # Everyone who wrote a version up to the requested one: each author's first version per
+        # creative, then filtered per key.
+        result = await self._db.execute(
+            select(
+                CreativeVersion.creative_id,
+                CreativeVersion.created_by,
+                func.min(CreativeVersion.version).label("first_version"),
+            )
+            .where(
+                CreativeVersion.tenant_id == self._tenant_id,
+                CreativeVersion.creative_id.in_({creative_id for creative_id, _ in keys}),
+            )
+            .group_by(CreativeVersion.creative_id, CreativeVersion.created_by)
+        )
+        firsts: defaultdict[UUID, list[tuple[int, str]]] = defaultdict(list)
+        for creative_id, author, first_version in result:
+            firsts[creative_id].append((first_version, author))
+        return {
+            (creative_id, version): {
+                author for first, author in firsts[creative_id] if first <= version
+            }
+            for creative_id, version in keys
+        }
+
+    async def _images(self, keys: Sequence[VersionKey]) -> dict[VersionKey, _Image]:
+        # The newest image stored for each version (as GET /creatives shows it), the usage
+        # authorization of its upload if it is one, and who generated it. In main only generated
+        # images belong to a version (assets CHECK lineage_matches_origin), so the authorization
+        # list stays empty until uploads can be attached.
+        result = await self._db.execute(
+            select(Asset, MediaUpload)
+            .outerjoin(
+                MediaUpload,
+                and_(MediaUpload.tenant_id == Asset.tenant_id, MediaUpload.id == Asset.upload_id),
+            )
+            .where(
+                Asset.tenant_id == self._tenant_id,
+                tuple_(Asset.creative_id, Asset.creative_version).in_(keys),
+            )
+            .ext(distinct_on(Asset.creative_id, Asset.creative_version))
+            .order_by(
+                Asset.creative_id,
+                Asset.creative_version,
+                Asset.created_at.desc(),
+                Asset.id.desc(),
+            )
+        )
+        images: dict[VersionKey, _Image] = {}
+        for asset, upload in result:
+            if asset.creative_id is None or asset.creative_version is None:
+                continue
+            images[(asset.creative_id, asset.creative_version)] = _Image(
+                asset=ManifestAsset(
+                    asset_id=asset.id,
+                    checksum_sha256=asset.checksum_sha256,
+                    s3_version_id=asset.s3_version_id,
+                    mime_type=asset.mime_type,
+                    size_bytes=asset.size_bytes,
+                    width_px=asset.width_px,
+                    height_px=asset.height_px,
+                ),
+                media=[] if upload is None else [_authorization(upload)],
+                generated_by=asset.created_by,
+            )
+        return images
+
+    async def _latest_runs(
+        self,
+        keys: Sequence[VersionKey],
+        expected: Sequence[_ExpectedRun],
+        policy: PolicySummary | None,
+    ) -> dict[VersionKey, dict[ValidationInputKind, StoredRun]]:
+        # Per version and input kind, the newest succeeded run that is current (the active
+        # policy's bundle and version, the content's input_hash now); without one, the newest
+        # succeeded run, which the gate reports as stale.
+        is_current = (
+            false()
+            if policy is None or not expected
+            else and_(
+                ValidationRun.policy_bundle_id == policy.policy_bundle_id,
+                ValidationRun.policy_bundle_version == policy.version,
+                tuple_(
+                    ValidationRun.creative_id,
+                    ValidationRun.creative_version,
+                    ValidationRun.input_kind,
+                    ValidationRun.input_hash,
+                ).in_(expected),
+            )
+        )
+        result = await self._db.scalars(
+            select(ValidationRun)
+            .where(
+                ValidationRun.tenant_id == self._tenant_id,
+                tuple_(ValidationRun.creative_id, ValidationRun.creative_version).in_(keys),
+                ValidationRun.state == ExecutionState.SUCCEEDED,
+            )
+            .ext(
+                distinct_on(
+                    ValidationRun.creative_id,
+                    ValidationRun.creative_version,
+                    ValidationRun.input_kind,
+                )
+            )
+            .order_by(
+                ValidationRun.creative_id,
+                ValidationRun.creative_version,
+                ValidationRun.input_kind,
+                case((is_current, 0), else_=1),
+                ValidationRun.created_at.desc(),
+                ValidationRun.id.desc(),
+            )
+        )
+        runs: defaultdict[VersionKey, dict[ValidationInputKind, StoredRun]] = defaultdict(dict)
+        for run in result:
+            stored = _StoredResult.model_validate(run.result)
+            runs[(run.creative_id, run.creative_version)][run.input_kind] = StoredRun(
+                id=run.id,
+                input_kind=run.input_kind,
+                outcome=run.outcome,
+                input_hash=run.input_hash,
+                policy_bundle_id=run.policy_bundle_id,
+                policy_bundle_version=run.policy_bundle_version,
+                rule_results=tuple(stored.rule_results),
+                coverage_gaps=tuple(stored.coverage_gaps),
+            )
+        return runs
+
+    async def _latest_snapshots(self, study_ids: set[UUID]) -> dict[UUID, LatestSnapshot | None]:
+        missing = study_ids - self._snapshots.keys()
+        if missing:
+            result = await self._db.execute(
+                select(
+                    StudySnapshot.study_id,
+                    StudySnapshot.id,
+                    StudySnapshot.version,
+                    StudySnapshot.recruitment_status,
+                )
+                .where(
+                    StudySnapshot.tenant_id == self._tenant_id,
+                    StudySnapshot.study_id.in_(missing),
+                )
+                .ext(distinct_on(StudySnapshot.study_id))
+                .order_by(StudySnapshot.study_id, StudySnapshot.version.desc())
+            )
+            found = {
+                study_id: LatestSnapshot(snapshot_id, version, status)
+                for study_id, snapshot_id, version, status in result
+            }
+            for study_id in missing:
+                self._snapshots[study_id] = found.get(study_id)
+        return {study_id: self._snapshots[study_id] for study_id in study_ids}
+
+
+def _expected_runs(
+    rows: Mapping[VersionKey, _VersionRow], images: Mapping[VersionKey, _Image]
+) -> list[_ExpectedRun]:
+    # Every kind each version could need, with the hash a current run of it must carry.
+    expected: list[_ExpectedRun] = []
+    for (creative_id, version), row in rows.items():
+        image = images.get((creative_id, version))
+        checksum = None if image is None else image.asset.checksum_sha256
+        for kind in ValidationInputKind:
+            digest = _content_hash(kind, prompt=row.prompt, caption=row.caption, checksum=checksum)
+            if digest is not None:
+                expected.append((creative_id, version, kind, digest))
+    return expected
+
+
+def _version_state(
+    key: VersionKey,
+    row: _VersionRow,
+    authors: set[str],
+    image: _Image | None,
+    runs: Mapping[ValidationInputKind, StoredRun],
+    policy: PolicySummary | None,
+    latest_snapshot: LatestSnapshot | None,
+) -> VersionState:
+    # The one place a version's rows become its manifest, for single and batch loads alike.
+    creative_id, version = key
+    kinds = required_kinds(caption=row.caption, post_format=row.post_format)
+    required_runs = {kind: run for kind, run in runs.items() if kind in kinds}
+    manifest = ApprovalManifest(
+        creative=ManifestCreative(
+            creative_id=creative_id,
+            version=version,
+            authors=sorted(authors if image is None else authors | {image.generated_by}),
+        ),
+        content=ManifestContent(
+            prompt=row.prompt, caption=row.caption, language=row.language, script=None
+        ),
+        placement=ManifestPlacement(
+            channel=row.channel,
+            post_format=row.post_format,
+            # The reviewer's choice, set by with_channel_account. audience, site and
+            # destination_url come from the row once NRC-2 (#32) adds them to versions.
+            channel_account_id=None,
+            audience=None,
+            site=None,
+            destination_url=None,
+        ),
+        asset=None if image is None else image.asset,
+        study=ManifestStudy(
+            study_id=row.study_id,
+            snapshot_id=row.snapshot_id,
+            snapshot_version=row.snapshot_version,
+        ),
+        policy=None
+        if policy is None
+        else ManifestPolicy(policy_bundle_id=policy.policy_bundle_id, version=policy.version),
+        validation_runs=[
+            ManifestValidationRun(
+                input_kind=run.input_kind,
+                validation_run_id=run.id,
+                outcome=run.outcome,
+                input_hash=run.input_hash,
+                policy_bundle_version=run.policy_bundle_version,
+            )
+            for run in sorted(
+                required_runs.values(), key=lambda run: _KIND_ORDER.index(run.input_kind)
+            )
+        ],
+        media_authorizations=[] if image is None else image.media,
+    )
+    return VersionState(
+        current_version=row.current_version,
+        manifest=manifest,
+        runs=required_runs,
+        latest_snapshot=latest_snapshot,
+    )
+
+
+def with_channel_account(state: VersionState, channel_account_id: UUID | None) -> VersionState:
+    """The state with the manifest placed on the channel account the reviewer chose."""
+    manifest = state.manifest
+    placement = ManifestPlacement.model_validate(
+        manifest.placement.model_dump() | {"channel_account_id": channel_account_id}
+    )
+    return replace(
+        state,
+        manifest=ApprovalManifest.model_validate(manifest.model_dump() | {"placement": placement}),
+    )
+
+
+def placement_blockers(placement: ManifestPlacement) -> list[ApprovalBlocker]:
+    """An approval must name every required placement field (the channel account)."""
+    if missing_fields(DispatchPlacement.approved(placement)):
+        return [_blocker(BlockerCode.PLACEMENT_MISSING)]
+    return []
+
+
+def required_kinds(
+    *, caption: str | None, post_format: PostFormat
+) -> frozenset[ValidationInputKind]:
+    kinds = {ValidationInputKind.BRIEF}
+    if caption is not None:
+        kinds.add(ValidationInputKind.TEXT)
+    if post_format in IMAGE_POST_FORMATS:
+        kinds.add(ValidationInputKind.IMAGE)
+    return frozenset(kinds)
+
+
+def manifest_sha256(manifest: ApprovalManifest) -> str:
+    # Canonical JSON: sorted keys, no whitespace, UTF-8, and no NaN (PY-125).
+    canonical = json.dumps(
+        manifest.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def evaluate(state: VersionState, now: datetime) -> Evaluation:
+    """What blocks approving this version, and which rule results need an adjudication."""
+    manifest = state.manifest
+    blockers: list[ApprovalBlocker] = []
+    if manifest.creative.version != state.current_version:
+        blockers.append(_blocker(BlockerCode.NOT_CURRENT_VERSION))
+    blockers.extend(_study_blockers(manifest.study, state.latest_snapshot))
+    if manifest.policy is None:
+        blockers.append(_blocker(BlockerCode.NO_ACTIVE_POLICY))
+    kinds = required_kinds(
+        caption=manifest.content.caption, post_format=manifest.placement.post_format
+    )
+    if ValidationInputKind.IMAGE in kinds and manifest.asset is None:
+        blockers.append(_blocker(BlockerCode.IMAGE_MISSING))
+    adjudications: list[RequiredAdjudication] = []
+    for kind in sorted(kinds, key=_KIND_ORDER.index):
+        expected = _expected_hash(kind, manifest)
+        if expected is None:
+            continue
+        run_blockers, run_items = _run_gate(kind, state.runs.get(kind), expected, manifest.policy)
+        blockers.extend(run_blockers)
+        adjudications.extend(run_items)
+    blockers.extend(media_blockers(manifest.media_authorizations, manifest.placement.channel, now))
+    return Evaluation(blockers, adjudications)
+
+
+def media_blockers(
+    entries: Iterable[ManifestMediaAuthorization], channel: Channel, now: datetime
+) -> list[ApprovalBlocker]:
+    """Uploaded media showing a person (or not known not to) needs a current authorization
+    reference that covers the channel."""
+    blockers: list[ApprovalBlocker] = []
+    for entry in entries:
+        if entry.authorization_expires_at is not None and entry.authorization_expires_at <= now:
+            blockers.append(_blocker(BlockerCode.MEDIA_AUTHORIZATION_EXPIRED))
+        if entry.identifiable_person is IdentifiablePerson.NO:
+            continue
+        if entry.usage_authorization_ref is None:
+            blockers.append(_blocker(BlockerCode.MEDIA_AUTHORIZATION_MISSING))
+        elif channel.value not in entry.permitted_channels:
+            blockers.append(_blocker(BlockerCode.MEDIA_CHANNEL_NOT_PERMITTED))
+    return blockers
+
+
+def stale_findings(
+    approved: ApprovalManifest,
+    expires_at: datetime | None,
+    current: VersionState,
+    now: datetime,
+) -> list[StaleFinding]:
+    """Why an approval with this manifest no longer covers the creative.
+
+    current is the state of the creative's current version. Within the same version, the image
+    and validation runs must still be the approved ones; media authorizations must not have
+    expired.
+    """
+    findings: list[StaleFinding] = []
+    now_manifest = current.manifest
+    approved_version = approved.creative.version
+    if approved_version != current.current_version:
+        findings.append(
+            StaleFinding(
+                StaleReason.CONTENT_CHANGED,
+                {"approved_version": approved_version, "current_version": current.current_version},
+            )
+        )
+    else:
+        if approved.asset != now_manifest.asset:
+            findings.append(
+                StaleFinding(
+                    StaleReason.ASSET_CHANGED,
+                    {
+                        "approved_asset_id": _asset_id(approved.asset),
+                        "current_asset_id": _asset_id(now_manifest.asset),
+                    },
+                )
+            )
+        if approved.validation_runs != now_manifest.validation_runs:
+            findings.append(
+                StaleFinding(
+                    StaleReason.VALIDATION_CHANGED,
+                    {
+                        "approved_runs": _run_ids(approved.validation_runs),
+                        "current_runs": _run_ids(now_manifest.validation_runs),
+                    },
+                )
+            )
+    if approved.policy != now_manifest.policy:
+        findings.append(
+            StaleFinding(
+                StaleReason.POLICY_CHANGED,
+                {
+                    "approved_policy_version": _policy_version(approved.policy),
+                    "current_policy_version": _policy_version(now_manifest.policy),
+                },
+            )
+        )
+    findings.extend(_study_findings(approved.study, current.latest_snapshot))
+    expired_media = [
+        str(entry.upload_id)
+        for entry in approved.media_authorizations
+        if entry.authorization_expires_at is not None and entry.authorization_expires_at <= now
+    ]
+    if expired_media:
+        findings.append(
+            StaleFinding(StaleReason.MEDIA_AUTHORIZATION_EXPIRED, {"upload_ids": expired_media})
+        )
+    if expires_at is not None and expires_at <= now:
+        findings.append(StaleFinding(StaleReason.EXPIRED, {"expires_at": expires_at.isoformat()}))
+    return findings
+
+
+def _blocker(
+    code: BlockerCode,
+    *,
+    kind: ValidationInputKind | None = None,
+    run_id: UUID | None = None,
+    rule_id: str | None = None,
+) -> ApprovalBlocker:
+    return ApprovalBlocker(
+        code=code,
+        message=BLOCKER_MESSAGES[code],
+        input_kind=kind,
+        validation_run_id=run_id,
+        rule_id=rule_id,
+    )
+
+
+def _study_blockers(pinned: ManifestStudy, latest: LatestSnapshot | None) -> list[ApprovalBlocker]:
+    blockers = []
+    if latest is None or latest.recruitment_status is not RecruitmentStatus.RECRUITING:
+        blockers.append(_blocker(BlockerCode.STUDY_CLOSED))
+    if latest is not None and latest.snapshot_id != pinned.snapshot_id:
+        blockers.append(_blocker(BlockerCode.STUDY_CHANGED))
+    return blockers
+
+
+def _study_findings(pinned: ManifestStudy, latest: LatestSnapshot | None) -> list[StaleFinding]:
+    findings = []
+    latest_version = None if latest is None else latest.version
+    if latest is None or latest.recruitment_status is not RecruitmentStatus.RECRUITING:
+        findings.append(
+            StaleFinding(StaleReason.STUDY_CLOSED, {"snapshot_version": latest_version})
+        )
+    if latest is not None and latest.snapshot_id != pinned.snapshot_id:
+        findings.append(
+            StaleFinding(
+                StaleReason.STUDY_CHANGED,
+                {
+                    "approved_snapshot_version": pinned.snapshot_version,
+                    "current_snapshot_version": latest_version,
+                },
+            )
+        )
+    return findings
+
+
+def _expected_hash(kind: ValidationInputKind, manifest: ApprovalManifest) -> str | None:
+    return _content_hash(
+        kind,
+        prompt=manifest.content.prompt,
+        caption=manifest.content.caption,
+        checksum=None if manifest.asset is None else manifest.asset.checksum_sha256,
+    )
+
+
+def _content_hash(
+    kind: ValidationInputKind, *, prompt: str, caption: str | None, checksum: str | None
+) -> str | None:
+    # What a current run of this kind must have checked. None: nothing to check (no caption or
+    # no image yet). Brief and caption hashes are the ones the validation worker stores.
+    if kind is ValidationInputKind.IMAGE:
+        return checksum
+    if kind is ValidationInputKind.TEXT:
+        return None if caption is None else input_hash(kind, caption)
+    return input_hash(kind, prompt)
+
+
+def _run_gate(
+    kind: ValidationInputKind,
+    run: StoredRun | None,
+    expected_hash: str,
+    policy: ManifestPolicy | None,
+) -> tuple[list[ApprovalBlocker], list[RequiredAdjudication]]:
+    is_image = kind is ValidationInputKind.IMAGE
+    if run is None:
+        code = BlockerCode.IMAGE_NOT_VALIDATED if is_image else BlockerCode.VALIDATION_MISSING
+        return [_blocker(code, kind=kind)], []
+    if policy is None:
+        # NO_ACTIVE_POLICY already blocks; nothing can be current without a policy.
+        return [], []
+    if (
+        run.policy_bundle_id != policy.policy_bundle_id
+        or run.policy_bundle_version != policy.version
+        or run.input_hash != expected_hash
+    ):
+        code = BlockerCode.IMAGE_NOT_VALIDATED if is_image else BlockerCode.VALIDATION_STALE
+        return [_blocker(code, kind=kind, run_id=run.id)], []
+    return _result_gate(run)
+
+
+def _result_gate(run: StoredRun) -> tuple[list[ApprovalBlocker], list[RequiredAdjudication]]:
+    # The run is current; what its outcome and rule results allow.
+    blockers: list[ApprovalBlocker] = []
+    items: list[RequiredAdjudication] = []
+    failed = run.outcome is Outcome.FAIL
+    for result in run.rule_results:
+        value = result.result
+        if value is RuleResultValue.FAIL and result.mandatory:
+            failed = True
+        elif value is RuleResultValue.UNABLE_TO_ASSESS and result.mandatory:
+            blockers.append(
+                _blocker(
+                    BlockerCode.RULE_UNABLE_TO_ASSESS,
+                    kind=run.input_kind,
+                    run_id=run.id,
+                    rule_id=result.rule_id,
+                )
+            )
+        elif value is RuleResultValue.NEEDS_REVIEW or value is RuleResultValue.FAIL:
+            items.append(
+                RequiredAdjudication(
+                    validation_run_id=run.id,
+                    input_kind=run.input_kind,
+                    rule_id=result.rule_id,
+                    rule_version=result.rule_version,
+                    mandatory=result.mandatory,
+                    result=value,
+                )
+            )
+    if failed:
+        # A FAIL can't be adjudicated away, so nothing else about the run matters.
+        return [_blocker(BlockerCode.VALIDATION_FAILED, kind=run.input_kind, run_id=run.id)], []
+    if uncovered_gaps(run):
+        blockers.append(
+            _blocker(BlockerCode.VALIDATION_INCOMPLETE, kind=run.input_kind, run_id=run.id)
+        )
+    if run.outcome is None or _STRICTNESS[run.outcome] > _STRICTNESS[explained_outcome(run)]:
+        # Stricter than the rule results make it (NEEDS_REVIEW with every rule passed, or no
+        # outcome): something outside the rules decided it, so a reviewer can't settle it.
+        blockers.append(
+            _blocker(BlockerCode.VALIDATION_UNRESOLVED, kind=run.input_kind, run_id=run.id)
+        )
+    return blockers, items
+
+
+def explained_outcome(run: StoredRun) -> Outcome:
+    """The outcome the run's rule results alone give, decided as app.services.rules.outcome_of
+    decides a stored run's outcome."""
+    outcome = Outcome.PASS
+    for result in run.rule_results:
+        if result.result is RuleResultValue.FAIL and result.mandatory:
+            return Outcome.FAIL
+        if result.result is RuleResultValue.FAIL or (
+            result.result in _UNSETTLED and result.mandatory
+        ):
+            outcome = Outcome.NEEDS_REVIEW
+    return outcome
+
+
+def uncovered_gaps(run: StoredRun) -> list[CoverageGap]:
+    """Coverage gaps that name no rule (no policy context, no rules selected, a code-only or
+    simulated check) or a rule the run has no result for.
+
+    A gap on a rule with a result belongs to that rule: a mandatory one already blocks as
+    UNABLE_TO_ASSESS, an optional one is a warning.
+    """
+    with_result = {result.rule_id for result in run.rule_results}
+    return [gap for gap in run.coverage_gaps if gap.rule_id not in with_result]
+
+
+def _authorization(upload: MediaUpload) -> ManifestMediaAuthorization:
+    return ManifestMediaAuthorization(
+        upload_id=upload.id,
+        identifiable_person=upload.identifiable_person,
+        usage_authorization_ref=upload.usage_authorization_ref,
+        permitted_channels=sorted(upload.permitted_channels),
+        authorization_expires_at=upload.authorization_expires_at,
+    )
+
+
+def _asset_id(asset: ManifestAsset | None) -> str | None:
+    return None if asset is None else str(asset.asset_id)
+
+
+def _policy_version(policy: ManifestPolicy | None) -> int | None:
+    return None if policy is None else policy.version
+
+
+def _run_ids(runs: Sequence[ManifestValidationRun]) -> list[str]:
+    return [str(run.validation_run_id) for run in runs]

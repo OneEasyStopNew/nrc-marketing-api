@@ -854,6 +854,7 @@ def pinned_policy_version(job: Job) -> int | None:
 
 
 def input_hash(kind: ValidationInputKind, text: str) -> str:
+    # What a brief or caption run pins; the approval gate (NRC-12) compares it with the text now.
     return hashlib.sha256(f"{kind.value}:{text}".encode()).hexdigest()
 
 
