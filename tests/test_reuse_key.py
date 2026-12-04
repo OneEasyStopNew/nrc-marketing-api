@@ -16,7 +16,12 @@ from app.models.enums import Channel, Language, PostFormat, ValidationInputKind
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
 from app.services import judging, rules, validations
-from app.services.providers.text_judge import NOVA_LITE_MODEL_ID
+from app.services.providers import ocr as ocr_module
+from app.services.providers.text_judge import (
+    CLAUDE_SONNET_4_6_MODEL_ID,
+    MISTRAL_LARGE_3_MODEL_ID,
+    NOVA_LITE_MODEL_ID,
+)
 from scripts.seed_demo import DEMO_POLICY_NAME, SYNTHETIC_FACTS
 
 BUNDLE_ID = UUID("00000000-0000-4000-8000-000000000001")
@@ -65,14 +70,16 @@ def _key(
     policy: PolicyBundleRead | None = None,
     settings: Settings | None = None,
     day: date = DAY,
+    asset: validations.AssetPin | None = None,
 ) -> str:
     return validations.reuse_key(
         kind,
-        target.text(kind),
+        "" if asset is not None else target.text(kind),
         target,
         policy or _policy(),
         settings or _settings(),
         day,
+        asset,
     )
 
 
@@ -94,6 +101,9 @@ CHANGES: dict[str, Callable[[], str]] = {
     "study_snapshot version": lambda: _key(target=replace(BASE_TARGET, snapshot_version=2)),
     "judge model": lambda: _key(
         settings=_settings(bedrock_validation_model_id="mistral.mistral-large-3-675b-instruct")
+    ),
+    "judge_fallback model": lambda: _key(
+        settings=_settings(bedrock_validation_fallback_model_id=CLAUDE_SONNET_4_6_MODEL_ID)
     ),
     "judge off": lambda: _key(settings=_settings(validation_model_mode="off")),
     "day": lambda: _key(day=DAY + timedelta(days=1)),
@@ -152,6 +162,8 @@ def test_every_part_of_the_key_has_a_test_above(monkeypatch: pytest.MonkeyPatch)
         "embedding",
     }
     assert set(parts) <= tested
+    # An image's parts are checked in the image section below; a text key has none of them.
+    assert not {"asset", "ocr", "image_judge"} & set(parts)
     assert set(parts["retrieval"]) == {
         name.split()[1] for name in CHANGES if name.startswith("retrieval ")
     }
@@ -166,3 +178,127 @@ def test_settings_that_cannot_change_the_result_leave_the_key_alone(
 ) -> None:
     # Timeouts and client retries change whether a call succeeds, never what a stored result is.
     assert _key(settings=_settings(**unrelated)) == _key()
+
+
+# ---- image validation (NRC-8): the key of an image run adds the exact asset and how it is read
+
+ASSET = validations.AssetPin(
+    asset_id=UUID("00000000-0000-4000-8000-0000000000a1"),
+    checksum_sha256="a" * 64,
+    s3_version_id="v1",
+    authorization="RECORDED/permitted",
+)
+
+
+def _image_key(**update: Any) -> str:
+    asset = update.pop("asset", ASSET)
+    settings = _settings(
+        **{
+            "image_validation_mode": "live",
+            "bedrock_image_model_id": MISTRAL_LARGE_3_MODEL_ID,
+            **update,
+        }
+    )
+    return _key(kind=ValidationInputKind.IMAGE, settings=settings, asset=asset)
+
+
+IMAGE_CHANGES: dict[str, Callable[[], str]] = {
+    "asset sha256": lambda: _image_key(asset=replace(ASSET, checksum_sha256="b" * 64)),
+    "asset s3_version_id": lambda: _image_key(asset=replace(ASSET, s3_version_id="v2")),
+    "asset no version": lambda: _image_key(asset=replace(ASSET, s3_version_id=None)),
+    "asset authorization": lambda: _image_key(
+        asset=replace(ASSET, authorization="EXPIRED/permitted")
+    ),
+    "asset generated": lambda: _image_key(asset=replace(ASSET, authorization=None)),
+    # A PASS stored under a looser confidence threshold is never reused under a stricter one.
+    "ocr min word confidence": lambda: _image_key(ocr_min_word_confidence=95.0),
+    "image_judge model": lambda: _image_key(bedrock_image_model_id=CLAUDE_SONNET_4_6_MODEL_ID),
+    "image_judge fallback": lambda: _image_key(
+        bedrock_image_fallback_model_id=CLAUDE_SONNET_4_6_MODEL_ID
+    ),
+    "image_judge off": lambda: _key(
+        kind=ValidationInputKind.IMAGE, settings=_settings(), asset=ASSET
+    ),
+    # The image's text goes through the text judge, so its model counts too.
+    "judge model": lambda: _image_key(bedrock_validation_model_id=MISTRAL_LARGE_3_MODEL_ID),
+    "judge_fallback model": lambda: _image_key(
+        bedrock_validation_fallback_model_id=CLAUDE_SONNET_4_6_MODEL_ID
+    ),
+    "day": lambda: _key(
+        kind=ValidationInputKind.IMAGE,
+        settings=_settings(
+            image_validation_mode="live", bedrock_image_model_id=MISTRAL_LARGE_3_MODEL_ID
+        ),
+        asset=ASSET,
+        day=DAY + timedelta(days=1),
+    ),
+    "channel": lambda: _key(
+        kind=ValidationInputKind.IMAGE,
+        target=replace(BASE_TARGET, channel="INSTAGRAM"),  # type: ignore[arg-type]  # no second member yet
+        settings=_settings(
+            image_validation_mode="live", bedrock_image_model_id=MISTRAL_LARGE_3_MODEL_ID
+        ),
+        asset=ASSET,
+    ),
+}
+
+
+@pytest.mark.parametrize("change", list(IMAGE_CHANGES))
+def test_each_input_that_can_change_an_image_result_changes_its_key(change: str) -> None:
+    assert IMAGE_CHANGES[change]() != _image_key()
+
+
+def test_an_edited_or_overlaid_image_never_reuses_the_old_result() -> None:
+    # A new asset row for changed pixels carries a new hash.
+    edited = replace(
+        ASSET,
+        asset_id=UUID("00000000-0000-4000-8000-0000000000a2"),
+        checksum_sha256="c" * 64,
+    )
+
+    assert _image_key(asset=edited) != _image_key()
+
+
+def test_the_same_bytes_in_another_asset_row_give_the_same_key() -> None:
+    copy = replace(ASSET, asset_id=UUID("00000000-0000-4000-8000-0000000000a3"))
+
+    assert _image_key(asset=copy) == _image_key()
+
+
+def test_an_image_key_differs_from_a_text_key_of_the_same_creative() -> None:
+    assert _image_key() not in {_key(kind=kind) for kind in ValidationInputKind}
+
+
+def test_a_new_ocr_or_image_prompt_version_changes_the_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = _image_key()
+    monkeypatch.setattr(ocr_module, "TEXTRACT_ENGINE_VERSION", "textract-next")
+    ocr = _image_key()
+    monkeypatch.setattr(
+        judging,
+        "IMAGE_PROMPT_TEMPLATE_VERSION",
+        f"{judging.IMAGE_PROMPT_TEMPLATE_VERSION}-next",
+    )
+
+    assert len({base, ocr, _image_key()}) == 3
+
+
+def test_every_part_of_an_image_key_has_a_test_above(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict[str, Any]] = []
+    real_dumps = json.dumps
+
+    def capture(parts: dict[str, Any], **kwargs: Any) -> str:
+        seen.append(parts)
+        return real_dumps(parts, **kwargs)
+
+    monkeypatch.setattr(json, "dumps", capture)
+    _image_key()
+
+    [parts] = seen
+    assert {"asset", "ocr", "image_judge"} <= set(parts)
+    assert set(parts["asset"]) == {"sha256", "s3_version_id", "authorization"}
+    assert set(parts["ocr"]) == {"engine", "min_word_confidence"}
+    assert set(parts["image_judge"]) == {"model", "fallback", "prompt"}
+    # The asset id is deliberately absent: equal bytes give an equal result.
+    assert "asset_id" not in json.dumps(parts)
