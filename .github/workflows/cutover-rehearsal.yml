@@ -1,0 +1,52 @@
+name: Helm cutover rehearsal
+
+# Runs deploy/helm-deploy.sh against a throwaway kind cluster: the first Helm cutover with a
+# failing migration, with new pods that never get ready (then restore), a good cutover and two
+# later upgrades, checking that the old API and worker keep serving throughout
+# (deploy/rehearsal/rehearse-first-cutover.sh). No AWS access. The staging deploy calls it before
+# a first cutover.
+on:
+  pull_request:
+    paths:
+      - deploy/**
+      - .github/workflows/deploy-staging.yml
+      - .github/workflows/cutover-rehearsal.yml
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cutover-rehearsal-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearse:
+    name: First Helm cutover rehearsal (kind)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+
+      # kind and kubectl only; the script creates and deletes its own cluster.
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          version: v0.33.0
+          install_only: true
+
+      - name: Shell scripts pass shellcheck
+        run: |
+          shellcheck deploy/helm-deploy.sh deploy/rehearsal/rehearse-first-cutover.sh \
+            deploy/rehearsal/standin/serve deploy/rehearsal/standin/python \
+            deploy/rehearsal/standin/alembic
+
+      # yq (mikefarah v4) and jq are preinstalled on GitHub's Ubuntu runners.
+      - name: Rehearse the first cutover
+        run: deploy/rehearsal/rehearse-first-cutover.sh
