@@ -72,6 +72,8 @@ OPTION_NAMES: Final = (
     "C2-nova-pro",
     "C3-nova-lite",
     "C4-haiku-frames",
+    "C5-terra-5-6-frames",
+    "C6-terra-6-1-frames",
 )
 # The first full pass. The later arms (C1b, C4) are asked for by name: a default run must not pay
 # for them (C4 alone is estimated above the $5 cap's remaining room).
@@ -98,12 +100,22 @@ TRANSCRIPT_READERS: Final = frozenset(
         "C2-nova-pro",
         "C3-nova-lite",
         "C4-haiku-frames",
+        "C5-terra-5-6-frames",
+        "C6-terra-6-1-frames",
     }
 )
 JUDGE_MODEL: Final = "mistral-large-3"
 # Vishnu's 3 Dec test: Claude Haiku 4.5 (5.5 is not enabled) as judge of the same sampled frames
 # and OCR timeline as option A, against Pegasus. Its model id is checked by the first live call.
 HAIKU_KEY: Final = "haiku-4-5"
+# 4 Dec: GPT-5.6 Terra and GPT-6.1 Terra are enabled on the NRC account. They judge option A's
+# frames the same way (their model ids and whether Converse takes their images are unchecked).
+# The arms that swap only the judge of option A's frames, and the price-file key of each judge.
+FRAME_JUDGE_KEYS: Final = {
+    "C4-haiku-frames": HAIKU_KEY,
+    "C5-terra-5-6-frames": "terra-5-6",
+    "C6-terra-6-1-frames": "terra-6-1",
+}
 # Pegasus 1.2 is Legacy in Bedrock (2K context, Prabhu 2 Dec); 1.5 has 256K. Its request body is
 # the one confirmed working in a live call (3 Dec).
 PEGASUS_KEY: Final = "pegasus-1-5"
@@ -660,6 +672,15 @@ def run_haiku_frames(ctx: Context, clip: ClipLabel) -> OptionRun:
     return _run_frames(replace(ctx, judge_key=HAIKU_KEY), clip, "C4-haiku-frames")
 
 
+def run_terra_frames(option: str) -> Callable[[Context, ClipLabel], OptionRun]:
+    """Option A with a Terra model as judge: the same frames, OCR, transcript and prompts."""
+
+    def run(ctx: Context, clip: ClipLabel) -> OptionRun:
+        return _run_frames(replace(ctx, judge_key=FRAME_JUDGE_KEYS[option]), clip, option)
+
+    return run
+
+
 def _run_frames(ctx: Context, clip: ClipLabel, option: str) -> OptionRun:
     index = ctx.prep.index(clip.id)
     ocr: list[tuple[int, list[str]]] = []
@@ -830,6 +851,8 @@ OptionRunner = Callable[[Context, ClipLabel], OptionRun]
 OPTION_RUNNERS: Final[dict[str, OptionRunner]] = {
     "A-baseline": run_a,
     "C4-haiku-frames": run_haiku_frames,
+    "C5-terra-5-6-frames": run_terra_frames("C5-terra-5-6-frames"),
+    "C6-terra-6-1-frames": run_terra_frames("C6-terra-6-1-frames"),
     "B-rekognition": run_b,
     "C1-pegasus": run_pegasus,
     "C1b-pegasus-transcript": run_pegasus_hybrid,
@@ -985,7 +1008,7 @@ def expected_usd(
     name: str, clips: Sequence[ClipLabel], prices: PriceFile, prep: Prep | None
 ) -> Decimal:
     """What one option should cost on expected token counts (the cap is enforced per call)."""
-    judge_price = prices.models[HAIKU_KEY if name == "C4-haiku-frames" else JUDGE_MODEL].price()
+    judge_price = prices.models[FRAME_JUDGE_KEYS.get(name, JUDGE_MODEL)].price()
     total = Decimal(0)
     for clip in clips:
         frames = len(prep.index(clip.id).selection_a_ms) if prep else MAX_FRAMES_PER_CLIP
@@ -999,7 +1022,7 @@ def expected_usd(
             )
         )
         rates = prices.rekognition_usd_per_minute
-        if name in {"A-baseline", "C4-haiku-frames"}:
+        if name == "A-baseline" or name in FRAME_JUDGE_KEYS:
             total += prices.textract_usd_per_page * frames + two_judges
         elif name == "B-rekognition":
             total += minutes(clip) * (rates.segment + rates.text + rates.labels) + two_judges
@@ -1132,6 +1155,8 @@ def main() -> None:
         print(f"expected {name}: ${usd:.4f}")
     total = sum(estimate.values(), Decimal(0))
     print(f"expected total: ${total:.4f} against a ${args.budget_usd} cap")
+    spent = Spend(args.budget_usd, args.spend_file).total_usd
+    print(f"this ledger so far: ${spent:.4f}; after this run: ${spent + total:.4f}")
     if args.dry_run:
         return
     if prep is None:

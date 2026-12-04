@@ -11,6 +11,8 @@
     "nova-2-lite": {"model_id": "us.amazon.nova-2-lite-v1:0", "input": "0.33", "output": "2.75", "video_usd_per_second": "0"},
     "pegasus-1-5": {"model_id": "us.twelvelabs.pegasus-1-5-v1:0", "input": "0", "output": "7.50", "video_usd_per_second": "0.00049"},
     "haiku-4-5": {"model_id": "us.anthropic.claude-haiku-4-5-20251001-v1:0", "input": "1.10", "output": "5.50", "video_usd_per_second": "0"},
+    "terra-5-6": {"model_id": "UNVERIFIED:gpt-5.6-terra", "input": "2.20", "output": "13.20", "video_usd_per_second": "0"},
+    "terra-6-1": {"model_id": "UNVERIFIED:gpt-6.1-terra", "input": "1.10", "output": "5.50", "video_usd_per_second": "0"},
     "voxtral-small": {"model_id": "mistral.voxtral-small-24b-2507", "input": "0.10", "output": "0.30", "video_usd_per_second": "0"},
     "voxtral-mini": {"model_id": "mistral.voxtral-mini-3b-2507", "input": "0.04", "output": "0.04", "video_usd_per_second": "0"}
   }

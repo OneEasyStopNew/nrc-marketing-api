@@ -815,3 +815,18 @@ def test_the_haiku_arm_runs_option_a_with_haiku_as_the_judge(tmp_path: Path) -> 
     assert {call["modelId"] for call in bedrock.calls} == {haiku.model_id}
     # The shared context still judges option A with its own model.
     assert ctx.judge_key == ev.JUDGE_MODEL
+
+
+@pytest.mark.parametrize("option", sorted(ev.FRAME_JUDGE_KEYS))
+def test_each_frame_judge_arm_calls_its_own_priced_model(tmp_path: Path, option: str) -> None:
+    clip = BY_ID["audio-only-claim"]
+    bedrock = FakeBedrock([answer({"REC-01": "PASS", "REC-02": "PASS"})])
+    ctx = context(tmp_path, clip, bedrock)
+    with_transcript(ctx, clip)
+    run = ev.OPTION_RUNNERS[option](ctx, clip)
+    entry = PRICES.models[ev.FRAME_JUDGE_KEYS[option]]
+    assert run.option == option
+    assert {call["modelId"] for call in bedrock.calls} == {entry.model_id}
+    # A priced model whose id is not checked yet says so in the id, so a run fails loudly.
+    assert entry.model_id.startswith("UNVERIFIED:") or "." in entry.model_id
+    assert ev.expected_usd(option, [clip], PRICES, None) > 0
