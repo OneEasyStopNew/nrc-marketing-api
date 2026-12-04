@@ -459,6 +459,65 @@ async def test_real_ffmpeg_samples_the_frame_on_screen_at_each_instant(
     assert (blue[2] > 200, blue[0] < 80) == (True, True)
 
 
+@pytest.fixture(scope="module")
+def variable_rate_clip(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    # 4 s with irregular frame times: red at 20 fps (0 to 0.5 s), then green as one frame per
+    # second (frames at 0.5, 1.5 and 2.5 s, each held for a second), then blue at 20 fps (3.5 s on).
+    target = tmp_path_factory.mktemp("clip") / "variable-rate.mp4"
+    subprocess.run(  # noqa: S603
+        [  # noqa: S607
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=320x240:r=20:d=0.5",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=green:s=320x240:r=1:d=2.5",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=320x240:r=20:d=0.5",
+            "-filter_complex",
+            "[0:v][1:v][2:v]concat=n=3:v=1:a=0",
+            "-fps_mode",
+            "vfr",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-bf",
+            "0",
+            str(target),
+        ],
+        check=True,
+        timeout=60,
+    )
+    return target
+
+
+@needs_ffmpeg
+async def test_real_ffmpeg_samples_a_variable_frame_rate_clip_at_the_original_instants(
+    variable_rate_clip: Path,
+) -> None:
+    sampling = await sample_frames(variable_rate_clip, duration_ms=4000, settings=_settings())
+
+    # One frame per second from 0 in the clip's own timebase, though the frames themselves come at
+    # 20 fps, then 1 fps, then 20 fps (and ffmpeg may have no frame at exactly 4000 ms).
+    assert [frame.ms for frame in sampling.frames][:4] == [0, 1000, 2000, 3000]
+    assert not sampling.truncated
+    assert sampling.covered_ms == 4000
+    red, held_1, held_2 = (_color_at(sampling, ms) for ms in (0, 1000, 2000))
+    assert (red[0] > 200, red[1] < 80, red[2] < 80) == (True, True, True)
+    # A frame held for a second is the sample of each instant it stays on screen.
+    for green in (held_1, held_2, _color_at(sampling, 3000)):
+        assert (green[1] > 100, green[0] < 80, green[2] < 80) == (True, True, True)
+
+
 @needs_ffmpeg
 async def test_real_ffmpeg_stops_at_the_count_cap(two_color_clip: Path) -> None:
     settings = _settings(video_keyframe_interval_ms=500, video_keyframe_max_count=3)
