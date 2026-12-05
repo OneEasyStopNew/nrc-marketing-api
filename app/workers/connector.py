@@ -44,6 +44,7 @@ from app.services import (
     spend,
     text_suggestions,
     validation_jobs,
+    video_validation_jobs,
 )
 from app.services.assets import StoredImageSink, emit_asset_generated
 from app.services.jobs import (
@@ -92,6 +93,15 @@ from app.services.providers.text_judge import (
     suggestion_judge_from_settings,
     text_judge_from_settings,
 )
+from app.services.providers.video import (
+    SIMULATED_BUCKET_OWNER,
+    Transcriber,
+    VideoJudge,
+    missing_live_video_settings,
+    transcriber_from_settings,
+    video_judge_from_settings,
+)
+from app.services.providers.video_aws import caller_account_id
 from app.services.publications import PUBLICATION_EVENT
 from app.services.spend import usd_micros as _usd_micros
 from app.services.storage import ObjectStorage
@@ -100,6 +110,7 @@ from app.services.validations import (
     TEXT_SUGGESTION_JOB_KIND,
     VALIDATION_JOB_KINDS,
     VALIDATION_RUN_EVENT,
+    VIDEO_JOB_KIND,
 )
 from app.workers.cancellation import finish_cancel, give_up_cancel
 from app.workers.common import (
@@ -770,6 +781,112 @@ class ImageValidationDependencies:
     context_provider: PolicyContextProvider
 
 
+class VideoValidationHandler:
+    """Runs a video validation job (app.services.video_validation_jobs): frames and OCR, the
+    transcript, the one video model call, the code checks and the stored run.
+
+    The OCR engine, transcriber, video judge and storage come from the settings unless a test
+    passes its own; VIDEO_VALIDATION_MODE picks them (simulator: the labelled simulators; live:
+    Textract, Transcribe and the Bedrock video model, never a fallback to a simulator). The worker
+    builds them at start (prepare, in a thread: creating a boto3 client and asking STS for the
+    bucket's owning account block), so a config error stops start-up instead of the first job.
+    """
+
+    def __init__(
+        self,
+        ocr: OcrProvider | None = None,
+        transcriber: Transcriber | None = None,
+        video_judge: VideoJudge | None = None,
+        storage: video_validation_jobs.VideoReader | None = None,
+        context_provider: PolicyContextProvider | None = None,
+        bucket_owner: str | None = None,
+    ) -> None:
+        self._injected = (ocr, transcriber, video_judge, storage, context_provider, bucket_owner)
+        self._built: tuple[Settings, VideoValidationDependencies | None] | None = None
+
+    async def handle(self, db: AsyncSession, job: Job, step: Step) -> float | None:
+        deps = self._dependencies(step.settings)
+        try:
+            if deps is None:
+                # Switched off after the job was admitted: nothing may call a provider for it.
+                raise ValidationJobError("Video validation is switched off.")
+            return await video_validation_jobs.run(
+                db,
+                job,
+                ocr=deps.ocr,
+                transcriber=deps.transcriber,
+                video_judge=deps.video_judge,
+                storage=deps.storage,
+                context_provider=deps.context_provider,
+                settings=step.settings,
+                bucket_owner=deps.bucket_owner,
+                now=step.now,
+                heartbeat=step.heartbeat,
+                retry_delay=lambda attempt: backoff_seconds(attempt, step.settings),
+            )
+        except ValidationJobError as error:
+            await _fail_with(db, job.id, error.code, error.message, billed=False)
+            return None
+
+    def prepare(self, settings: Settings) -> None:
+        self._dependencies(settings)
+
+    def _dependencies(self, settings: Settings) -> VideoValidationDependencies | None:
+        if self._built is None or self._built[0] is not settings:
+            self._built = (settings, self._build(settings))
+        return self._built[1]
+
+    def _build(self, settings: Settings) -> VideoValidationDependencies | None:
+        ocr, transcriber, judge, storage, provider, owner = self._injected
+        mode = settings.video_validation_mode
+        if mode == "off" and None in (ocr, transcriber, judge):
+            return None
+        if storage is None:
+            if not settings.aws_s3_bucket:
+                raise ProviderConfigError("Video validation needs AWS_S3_BUCKET to read videos")
+            storage = ObjectStorage(settings)
+        ocr = ocr if ocr is not None else ocr_from_settings(settings, mode=mode)
+        transcriber = (
+            transcriber if transcriber is not None else transcriber_from_settings(settings)
+        )
+        judge = judge if judge is not None else video_judge_from_settings(settings)
+        if ocr is None or transcriber is None or judge is None:
+            return None
+        return VideoValidationDependencies(
+            ocr=ocr,
+            transcriber=transcriber,
+            video_judge=judge,
+            storage=storage,
+            context_provider=provider
+            or AuroraPolicyContextProvider(settings, embedding_provider_from_settings(settings)),
+            bucket_owner=owner if owner is not None else _bucket_owner(settings),
+        )
+
+
+def _bucket_owner(settings: Settings) -> str:
+    # The account that owns the media bucket, asked once at start (STS GetCallerIdentity). A
+    # simulator run calls no AWS service, so it has no account.
+    if settings.video_validation_mode == "simulator":
+        return SIMULATED_BUCKET_OWNER
+    try:
+        return caller_account_id(settings)
+    except ProviderError:
+        # The service only: the account id and AWS's own message stay out of the log.
+        raise ProviderConfigError(
+            "The AWS identity service did not give the account of the media bucket"
+        ) from None
+
+
+@dataclass(frozen=True, slots=True)
+class VideoValidationDependencies:
+    ocr: OcrProvider
+    transcriber: Transcriber
+    video_judge: VideoJudge
+    storage: video_validation_jobs.VideoReader
+    context_provider: PolicyContextProvider
+    bucket_owner: str
+
+
 # Keyed by jobs.kind. Each event type has its own map, so a "job.run" event can't run a
 # validation and a "validation.run" event can't run (or pay for) a generation.
 JOB_HANDLERS: Final[Mapping[str, JobHandler]] = MappingProxyType(
@@ -777,10 +894,12 @@ JOB_HANDLERS: Final[Mapping[str, JobHandler]] = MappingProxyType(
 )
 VALIDATION_JOB_HANDLER: Final = ValidationJobHandler()
 IMAGE_VALIDATION_HANDLER: Final = ImageValidationHandler()
+VIDEO_VALIDATION_HANDLER: Final = VideoValidationHandler()
 VALIDATION_JOB_HANDLERS: Final[Mapping[str, JobHandler]] = MappingProxyType(
     {
         **dict.fromkeys(VALIDATION_JOB_KINDS, VALIDATION_JOB_HANDLER),
         IMAGE_JOB_KIND: IMAGE_VALIDATION_HANDLER,
+        VIDEO_JOB_KIND: VIDEO_VALIDATION_HANDLER,
     }
 )
 
@@ -1267,14 +1386,27 @@ def check_worker_settings(settings: Settings) -> None:
         raise WorkerConfigError(
             "VALIDATION_MODEL_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS."
         )
-    problems = [*missing_live_judge_settings(settings), *missing_live_image_settings(settings)]
+    problems = [
+        *missing_live_judge_settings(settings),
+        *missing_live_image_settings(settings),
+        *missing_live_video_settings(settings),
+    ]
     if settings.image_validation_mode != "off" and not settings.aws_s3_bucket:
         problems.append("IMAGE_VALIDATION_MODE needs AWS_S3_BUCKET (the worker reads the images)")
-    if settings.image_validation_mode == "live" and settings.ocr_timeout_seconds >= lease_seconds(
-        settings
-    ):
+    if settings.video_validation_mode == "simulator" and not settings.aws_s3_bucket:
+        # Live without a bucket is already named by missing_live_video_settings.
+        problems.append("VIDEO_VALIDATION_MODE needs AWS_S3_BUCKET (the worker reads the videos)")
+    live_ocr = "live" in (settings.image_validation_mode, settings.video_validation_mode)
+    if live_ocr and settings.ocr_timeout_seconds >= lease_seconds(settings):
         # A job renews its lease before each OCR and model call, so a call must end inside it.
         problems.append("OCR_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS")
+    if (
+        settings.video_validation_mode == "live"
+        and settings.video_model_timeout_seconds >= lease_seconds(settings)
+    ):
+        # The one video model call has no renewals inside it. (Transcribe's long wait renews the
+        # lease at every poll, and a download or ffmpeg run renews it while it works.)
+        problems.append("VIDEO_MODEL_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS")
     if settings.image_validation_mode != "off" and (
         settings.image_read_timeout_seconds >= lease_seconds(settings)
     ):
@@ -1335,6 +1467,8 @@ def prepare_validation(settings: Settings) -> None:
         VALIDATION_JOB_HANDLER.prepare(settings)
         if settings.image_validation_mode != "off":
             IMAGE_VALIDATION_HANDLER.prepare(settings)
+        if settings.video_validation_mode != "off":
+            VIDEO_VALIDATION_HANDLER.prepare(settings)
     except ProviderConfigError as error:
         raise WorkerConfigError(str(error)) from None
 

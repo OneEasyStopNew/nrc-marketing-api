@@ -2,19 +2,24 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Self
+from typing import Annotated, Final, Self
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 # Gate, Outcome, Severity and ValidationInputKind live with the models because validation runs
 # and policy rules store them; they are re-exported here for the API schemas.
 from app.models.enums import (
+    AudioStatus,
+    CheckOutcome,
     ExecutionState,
+    FrameStrategy,
     RegionSource,
     SuggestionFailure,
     SuggestionScope,
     SuggestionState,
+    ValueSource,
+    VideoFindingSource,
 )
 from app.models.enums import Gate as Gate
 from app.models.enums import Outcome as Outcome
@@ -37,12 +42,18 @@ class ValidationCreate(RequestModel):
     creative_id: UUID
     creative_version: int = Field(ge=1)
     input_kind: ValidationInputKind
-    asset_id: UUID | None = Field(default=None, description="Required when input_kind is image.")
+    asset_id: UUID | None = Field(
+        default=None,
+        description="Required when input_kind is image or video; not allowed otherwise.",
+    )
 
     @model_validator(mode="after")
     def _asset_matches_kind(self) -> Self:
-        if (self.input_kind is ValidationInputKind.IMAGE) != (self.asset_id is not None):
-            raise ValueError("asset_id is required for image input and not allowed otherwise")
+        needs_asset = self.input_kind in {ValidationInputKind.IMAGE, ValidationInputKind.VIDEO}
+        if needs_asset != (self.asset_id is not None):
+            raise ValueError(
+                "asset_id is required for image and video input and not allowed otherwise"
+            )
         return self
 
 
@@ -80,6 +91,65 @@ class SourceReference(ApiModel):
     excerpt: str | None = None
 
 
+# The most frames sampled from one clip (VIDEO_KEYFRAME_MAX_COUNT's upper bound), which bounds
+# every list in the coverage manifest.
+MAX_VIDEO_FRAMES: Final = 600
+# A finding names at most this many frames: enough to show a cut or an overlay, never the clip.
+MAX_EVIDENCE_FRAMES: Final = 20
+MAX_TRANSCRIPT_EXCERPT_CHARS: Final = 500
+
+Milliseconds = Annotated[int, Field(ge=0)]
+
+
+class VideoModel(ApiModel):
+    # Video evidence and the coverage manifest: unknown fields are an error, not dropped.
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+
+class TimeSpan(VideoModel):
+    """A stretch of the video, in milliseconds from the start of the original file."""
+
+    start_ms: Milliseconds
+    end_ms: Milliseconds
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if self.end_ms < self.start_ms:
+            raise ValueError("end_ms must not be before start_ms")
+        return self
+
+
+class VideoEvidence(VideoModel):
+    """Where in a video a finding is. All times are milliseconds from the start of the ORIGINAL
+    video file (its own timebase; transcoding or trimming never shifts them), so a player seeks
+    to them directly."""
+
+    start_ms: Milliseconds = Field(description="When the finding starts, from the container start.")
+    end_ms: Milliseconds = Field(description="When it ends; at least start_ms.")
+    source: VideoFindingSource = Field(description="overlay (on-screen text), audio or visual.")
+    frame_ms: list[Milliseconds] = Field(
+        max_length=MAX_EVIDENCE_FRAMES,
+        description="Instants of the sampled frames nearest the finding, in the same timebase.",
+    )
+    transcript_text: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_TRANSCRIPT_EXCERPT_CHARS,
+        description="The words spoken during an audio finding.",
+    )
+    region: ImageRegion | None = Field(
+        default=None,
+        description="Where on the frame an on-screen text was read (OCR box, fractions of the "
+        "frame); null when no box is known.",
+    )
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if self.end_ms < self.start_ms:
+            raise ValueError("end_ms must not be before start_ms")
+        return self
+
+
 class Finding(ApiModel):
     rule_id: str
     rule_version: int
@@ -94,6 +164,13 @@ class Finding(ApiModel):
     offending_excerpt: str | None = None
     suggested_correction: str | None = None
     needs_human_decision: bool
+    # Omitted (not null) for image and text findings, so their documents don't change. On a video
+    # run a finding without it has no known time: it is shown as unlocalised.
+    video: VideoEvidence | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Video findings only: where in the video it is.",
+    )
 
 
 class RuleResult(ApiModel):
@@ -112,6 +189,94 @@ class GateResult(ApiModel):
 class CoverageGap(ApiModel):
     rule_id: str | None = None
     reason: str
+
+
+class AudioCoverage(VideoModel):
+    status: AudioStatus
+    processed_ms: Milliseconds = Field(
+        description="How much of the sound went through transcription; 0 without audio."
+    )
+    languages: list[Annotated[str, Field(min_length=1, max_length=16)]] = Field(
+        max_length=10, description="Primary language subtags heard, lower case ('en', 'es')."
+    )
+    engine_version: str | None = Field(default=None, max_length=100)
+
+
+class FrameCoverage(VideoModel):
+    strategy: FrameStrategy
+    interval_ms: int = Field(ge=1, description="Time between sampled frames.")
+    sampled: Milliseconds = Field(description="Frames taken.")
+    skipped: Milliseconds = Field(description="Instants inside the clip left out by the frame cap.")
+    covered_ms: Milliseconds = Field(
+        description="How much of the clip the sampled frames stand for: each one covers one "
+        "interval from its instant."
+    )
+    ocr_read: Milliseconds = Field(description="Frames whose on-screen text was read.")
+    ocr_failed: Milliseconds = Field(description="Frames whose on-screen text could not be read.")
+
+    @model_validator(mode="after")
+    def _reads_add_up(self) -> Self:
+        if self.ocr_read + self.ocr_failed != self.sampled:
+            raise ValueError("ocr_read plus ocr_failed must equal sampled")
+        return self
+
+
+class DisclosureAppearance(VideoModel):
+    # One stretch where the required text was seen, with the bounds on how long it was shown.
+    first_ms: Milliseconds
+    last_ms: Milliseconds
+    lower_ms: Milliseconds = Field(description="At least this long on screen.")
+    upper_ms: Milliseconds = Field(description="At most this long on screen.")
+    height_fraction: float = Field(ge=0, le=1, description="Smallest text height seen.")
+    lowest_contrast: float | None = Field(default=None, ge=1, le=21)
+    contrast_unmeasured: bool
+    duration: CheckOutcome
+    height: CheckOutcome
+    contrast: CheckOutcome
+    overall: CheckOutcome
+
+
+class DisclosureCoverage(VideoModel):
+    """The disclosure check's evidence: what was measured and against which values."""
+
+    value_source: ValueSource = Field(
+        description="DEMO values are placeholders for the pilot, not approved policy: a "
+        "shortfall against them needs a person's review and is never a FAIL."
+    )
+    min_visible_ms: Milliseconds
+    min_contrast_ratio: float | None = Field(default=None, ge=1, le=21)
+    min_text_height_fraction: float | None = Field(default=None, gt=0, le=1)
+    sample_interval_ms: int = Field(ge=1)
+    complete_coverage: bool
+    duration: CheckOutcome
+    height: CheckOutcome
+    contrast: CheckOutcome
+    overall: CheckOutcome
+    appearances: list[DisclosureAppearance] = Field(max_length=MAX_VIDEO_FRAMES)
+
+
+class VideoCoverage(VideoModel):
+    """What the validation of a video did and did not examine. Frames are sampled: this is never
+    all-frame verification (see sampling_note)."""
+
+    duration_ms: Milliseconds
+    audio: AudioCoverage
+    frames: FrameCoverage
+    unreadable_spans: list[TimeSpan] = Field(
+        max_length=MAX_VIDEO_FRAMES,
+        description="Stretches whose on-screen text could not be read (OCR failed, or no frame).",
+    )
+    unexamined_spans: list[TimeSpan] = Field(
+        max_length=MAX_VIDEO_FRAMES,
+        description="Stretches of the picture no successfully read frame stands for: the tail "
+        "after the last frame's interval (including frames skipped by the frame cap) and the "
+        "frames whose text could not be read. Time between samples is not listed: sampling is "
+        "the declared strategy. The sound has its own status in audio.",
+    )
+    disclosure: DisclosureCoverage | None = Field(
+        default=None, description="Null when the study requires no disclosure wording."
+    )
+    sampling_note: str = Field(max_length=300)
 
 
 class ValidationRunSummary(ApiModel):
@@ -134,6 +299,12 @@ class ValidationRunRead(ValidationRunSummary):
     rule_results: list[RuleResult]
     findings: list[Finding]
     coverage_gaps: list[CoverageGap]
+    # Omitted for image and text runs (their documents don't change).
+    video_coverage: VideoCoverage | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Video runs only: what was and was not examined.",
+    )
 
 
 class TextSetCreate(RequestModel):

@@ -43,6 +43,27 @@ class ValidationJobError(AppError):
     code = "VALIDATION_JOB_INVALID"
 
 
+class VideoStageError(ValidationJobError):
+    # Worker-only: a video stage checkpoint is unusable (a malformed key, a summary that is not
+    # JSON or is over the size cap, an output key that is a URL). A fault in the stage's code, so
+    # never retried: the job fails at once with this code.
+    code = "VIDEO_STAGE_INVALID"
+
+
+class VideoFrameError(ValidationJobError):
+    # Worker-only: no usable frames can be taken from a stored video (the tool refused a clip that
+    # passed the upload checks, it made none, or a frame is over the providers' size limit).
+    # Retrying gives the same result, so the job fails at once with this code.
+    code = "VIDEO_FRAME_INVALID"
+
+
+class VideoProviderConfigError(ValidationJobError):
+    # Worker-only: OCR, transcription or the video model refused the worker's access or setup (a
+    # missing permission, a model that is not enabled). Retrying gives the same answer and no
+    # run would be evidence, so the job fails at once for an operator to fix.
+    code = "VIDEO_PROVIDER_CONFIG"
+
+
 class AuthenticationError(AppError):
     code = "UNAUTHENTICATED"
     default_message = "Authentication is required."
@@ -296,6 +317,13 @@ class UploadNotAcceptedError(AppError):
     default_message = "This file cannot be uploaded."
 
 
+class UnsupportedMediaError(AppError):
+    # A stored file that no longer passes today's limits (e.g. the clip limit was lowered after it
+    # was uploaded). details.reason is an UploadReasonCode (app/models/enums.py).
+    code = "UNSUPPORTED_MEDIA"
+    default_message = "This file can no longer be used for this check."
+
+
 class PolicyLimitError(ConflictError):
     # POLICY_MAX_OPEN_BUNDLES_PER_TENANT or POLICY_MAX_ITEMS_PER_BUNDLE reached; details.limit.
     # Not retryable: a place frees only when a bundle in review is approved or rejected, or an
@@ -347,6 +375,14 @@ class DependencyUnavailableError(AppError):
     code = "DEPENDENCY_UNAVAILABLE"
     default_message = "A required service is temporarily unavailable."
     retryable = True
+
+
+class VideoToolUnavailableError(DependencyUnavailableError):
+    # The video tool (ffmpeg) could not start or ran past its timeout and was killed. The clip is
+    # inside every upload limit, so a slow or busy pod is the likelier cause: retryable, within
+    # the job's attempts and deadline.
+    code = "VIDEO_TOOL_UNAVAILABLE"
+    default_message = "The video tool is not available right now."
 
 
 class PolicySourceStorageUnavailableError(DependencyUnavailableError):

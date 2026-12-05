@@ -293,9 +293,10 @@ async def evidence(settings: Settings, allowed_database: str | None) -> dict[str
 
 async def _pin(db: AsyncSession, ctx: TenantContext, creative_id: UUID, asset_id: UUID) -> AssetPin:
     # The pin the gate builds for a creative's image, by the same loader admission uses.
-    return await validations.load_asset_pin(
-        db, ctx, creative_id, asset_id, Channel.FACEBOOK, datetime.now(UTC)
+    request = validations.AssetRequest(
+        ValidationInputKind.IMAGE, creative_id, asset_id, Channel.FACEBOOK, datetime.now(UTC)
     )
+    return await validations.load_asset_pin(db, ctx, request, get_settings())
 
 
 def main() -> None:

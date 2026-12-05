@@ -1384,8 +1384,8 @@
         "tags": [
           "validations"
         ],
-        "summary": "Validate a brief, caption or image",
-        "description": "Briefs and captions are queued as a job (state QUEUED) and checked against the active policy and the study facts by the worker: poll GET /validations/{validation_run_id} until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, configuration and versions is reused (state SUCCEEDED), and so is a NEEDS_REVIEW with no rule UNABLE_TO_ASSESS and no coverage gap (e.g. only an optional rule failed). job_id equals validation_run_id. An equal request for the same creative version made while its run is still queued or running gets that run back (its id, state QUEUED or RUNNING) instead of a second job; two clicks can therefore return the same validation_run_id. Images (input_kind image with an asset_id) are queued the same way when IMAGE_VALIDATION_MODE is on (or answered by DEMO_STUBS), and 501 otherwise: the asset must be an image of the creative's study, or one generated for the creative, and its exact stored version and hash are pinned, so an edited or overlaid image (a new asset) is a new check. Image runs have their own limit of queued or running validations and a daily limit per tenant, both 429 VALIDATION_LIMIT_REACHED (retry later). Poll until SUCCEEDED. A retry with the same Idempotency-Key and body returns the original run. Each brief or caption run also stores the policy context it was checked against (see GET /validations/{validation_run_id}/context). What that context can't settle is part of the stored run: a mandatory rule with a missing source, unresolved applicability or an incomplete walk is UNABLE_TO_ASSESS, one in a conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context can't be gathered at all (each of its database queries has a time limit), every mandatory rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
+        "summary": "Validate a brief, caption, image or video",
+        "description": "Briefs and captions are queued as a job (state QUEUED) and checked against the active policy and the study facts by the worker: poll GET /validations/{validation_run_id} until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, configuration and versions is reused (state SUCCEEDED), and so is a NEEDS_REVIEW with no rule UNABLE_TO_ASSESS and no coverage gap (e.g. only an optional rule failed). job_id equals validation_run_id. An equal request for the same creative version made while its run is still queued or running gets that run back (its id, state QUEUED or RUNNING) instead of a second job; two clicks can therefore return the same validation_run_id. Images (input_kind image with an asset_id) are queued the same way when IMAGE_VALIDATION_MODE is on (or answered by DEMO_STUBS), and 501 otherwise: the asset must be an image of the creative's study, or one generated for the creative, and its exact stored version and hash are pinned, so an edited or overlaid image (a new asset) is a new check. Image runs have their own limit of queued or running validations and a daily limit per tenant, both 429 VALIDATION_LIMIT_REACHED (retry later). Poll until SUCCEEDED. Videos (input_kind video with an asset_id) are admitted the same way when VIDEO_VALIDATION_MODE is on, and 501 otherwise: the asset must be a video of the creative's study, its exact stored version and hash are pinned, and it must still meet the current upload limits (422 UNSUPPORTED_MEDIA otherwise). Videos have their own limit of queued or running validations and their own daily limit (429 VALIDATION_LIMIT_REACHED), counted apart from images. A retry with the same Idempotency-Key and body returns the original run. Each brief or caption run also stores the policy context it was checked against (see GET /validations/{validation_run_id}/context). What that context can't settle is part of the stored run: a mandatory rule with a missing source, unresolved applicability or an incomplete walk is UNABLE_TO_ASSESS, one in a conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context can't be gathered at all (each of its database queries has a time limit), every mandatory rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
         "operationId": "create_validation",
         "security": [
           {
@@ -1462,7 +1462,7 @@
             }
           },
           "422": {
-            "description": "Invalid fields; see details.fields.",
+            "description": "Invalid fields (see details.fields), or UNSUPPORTED_MEDIA: the video no longer meets the current limits (details.reason is the upload reason code, e.g. VIDEO_TOO_LONG or VIDEO_UNSUPPORTED_CODEC).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1482,7 +1482,7 @@
             }
           },
           "501": {
-            "description": "Not implemented yet (DEMO_STUBS is off).",
+            "description": "Not implemented yet: DEMO_STUBS is off, or image or video validation is switched off for the environment.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12098,6 +12098,62 @@
         "title": "AssetRead",
         "description": "Immutable stored bytes: any change produces a new asset_id and needs new validation.\n\nUploads appear here only once they passed inspection (READY)."
       },
+      "AudioCoverage": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/AudioStatus"
+          },
+          "processed_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Processed Ms",
+            "description": "How much of the sound went through transcription; 0 without audio."
+          },
+          "languages": {
+            "items": {
+              "type": "string",
+              "maxLength": 16,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Languages",
+            "description": "Primary language subtags heard, lower case ('en', 'es')."
+          },
+          "engine_version": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "processed_ms",
+          "languages"
+        ],
+        "title": "AudioCoverage"
+      },
+      "AudioStatus": {
+        "type": "string",
+        "enum": [
+          "PROCESSED",
+          "NO_AUDIO",
+          "LANGUAGE_NOT_SUPPORTED",
+          "TRANSCRIPT_FAILED",
+          "AUDIO_UNDECODABLE"
+        ],
+        "title": "AudioStatus",
+        "description": "What became of a video's sound (coverage manifest). The frontend branches on it."
+      },
       "AuthorizationStatus": {
         "type": "string",
         "enum": [
@@ -12844,6 +12900,18 @@
           "INDEX_STALE"
         ],
         "title": "CheckCode"
+      },
+      "CheckOutcome": {
+        "type": "string",
+        "enum": [
+          "MET",
+          "BELOW_VALUE",
+          "UNDETERMINED",
+          "MISSING",
+          "NOT_CHECKED"
+        ],
+        "title": "CheckOutcome",
+        "description": "One deterministic video check's result, before it maps to a rule result."
       },
       "CheckType": {
         "type": "string",
@@ -13946,6 +14014,166 @@
         ],
         "title": "CreativeVersionRead"
       },
+      "DisclosureAppearance": {
+        "properties": {
+          "first_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "First Ms"
+          },
+          "last_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Last Ms"
+          },
+          "lower_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Lower Ms",
+            "description": "At least this long on screen."
+          },
+          "upper_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Upper Ms",
+            "description": "At most this long on screen."
+          },
+          "height_fraction": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Height Fraction",
+            "description": "Smallest text height seen."
+          },
+          "lowest_contrast": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 21.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lowest Contrast"
+          },
+          "contrast_unmeasured": {
+            "type": "boolean",
+            "title": "Contrast Unmeasured"
+          },
+          "duration": {
+            "$ref": "#/components/schemas/CheckOutcome"
+          },
+          "height": {
+            "$ref": "#/components/schemas/CheckOutcome"
+          },
+          "contrast": {
+            "$ref": "#/components/schemas/CheckOutcome"
+          },
+          "overall": {
+            "$ref": "#/components/schemas/CheckOutcome"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "first_ms",
+          "last_ms",
+          "lower_ms",
+          "upper_ms",
+          "height_fraction",
+          "contrast_unmeasured",
+          "duration",
+          "height",
+          "contrast",
+          "overall"
+        ],
+        "title": "DisclosureAppearance"
+      },
+      "DisclosureCoverage": {
+        "properties": {
+          "value_source": {
+            "$ref": "#/components/schemas/ValueSource",
+            "description": "DEMO values are placeholders for the pilot, not approved policy: a shortfall against them needs a person's review and is never a FAIL."
+          },
+          "min_visible_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Min Visible Ms"
+          },
+          "min_contrast_ratio": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 21.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Contrast Ratio"
+          },
+          "min_text_height_fraction": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Text Height Fraction"
+          },
+          "sample_interval_ms": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Sample Interval Ms"
+          },
+          "complete_coverage": {
+            "type": "boolean",
+            "title": "Complete Coverage"
+          },
+          "duration": {
+            "$ref": "#/components/schemas/CheckOutcome"
+          },
+          "height": {
+            "$ref": "#/components/schemas/CheckOutcome"
+          },
+          "contrast": {
+            "$ref": "#/components/schemas/CheckOutcome"
+          },
+          "overall": {
+            "$ref": "#/components/schemas/CheckOutcome"
+          },
+          "appearances": {
+            "items": {
+              "$ref": "#/components/schemas/DisclosureAppearance"
+            },
+            "type": "array",
+            "maxItems": 600,
+            "title": "Appearances"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value_source",
+          "min_visible_ms",
+          "sample_interval_ms",
+          "complete_coverage",
+          "duration",
+          "height",
+          "contrast",
+          "overall",
+          "appearances"
+        ],
+        "title": "DisclosureCoverage",
+        "description": "The disclosure check's evidence: what was measured and against which values."
+      },
       "DispatchAuthorization": {
         "properties": {
           "tenant_id": {
@@ -14384,6 +14612,17 @@
           "needs_human_decision": {
             "type": "boolean",
             "title": "Needs Human Decision"
+          },
+          "video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Video findings only: where in the video it is."
           }
         },
         "type": "object",
@@ -14518,6 +14757,69 @@
           "enabled"
         ],
         "title": "FormatRule"
+      },
+      "FrameCoverage": {
+        "properties": {
+          "strategy": {
+            "$ref": "#/components/schemas/FrameStrategy"
+          },
+          "interval_ms": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Interval Ms",
+            "description": "Time between sampled frames."
+          },
+          "sampled": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Sampled",
+            "description": "Frames taken."
+          },
+          "skipped": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Skipped",
+            "description": "Instants inside the clip left out by the frame cap."
+          },
+          "covered_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Covered Ms",
+            "description": "How much of the clip the sampled frames stand for: each one covers one interval from its instant."
+          },
+          "ocr_read": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Ocr Read",
+            "description": "Frames whose on-screen text was read."
+          },
+          "ocr_failed": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Ocr Failed",
+            "description": "Frames whose on-screen text could not be read."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "strategy",
+          "interval_ms",
+          "sampled",
+          "skipped",
+          "covered_ms",
+          "ocr_read",
+          "ocr_failed"
+        ],
+        "title": "FrameCoverage"
+      },
+      "FrameStrategy": {
+        "type": "string",
+        "enum": [
+          "FIXED_INTERVAL"
+        ],
+        "title": "FrameStrategy",
+        "description": "How frames were chosen (coverage manifest)."
       },
       "Gate": {
         "type": "string",
@@ -15857,7 +16159,7 @@
               "$ref": "#/components/schemas/ValidationInputKind"
             },
             "type": "array",
-            "maxItems": 3,
+            "maxItems": 4,
             "title": "Input Kinds"
           },
           "channels": {
@@ -16039,7 +16341,7 @@
                   "$ref": "#/components/schemas/ValidationInputKind"
                 },
                 "type": "array",
-                "maxItems": 3
+                "maxItems": 4
               },
               {
                 "type": "null"
@@ -17305,7 +17607,7 @@
               "$ref": "#/components/schemas/ValidationInputKind"
             },
             "type": "array",
-            "maxItems": 3,
+            "maxItems": 4,
             "minItems": 1,
             "title": "Applies To"
           },
@@ -19259,7 +19561,7 @@
               "$ref": "#/components/schemas/ValidationInputKind"
             },
             "type": "array",
-            "maxItems": 3,
+            "maxItems": 4,
             "title": "Input Kinds"
           },
           "channels": {
@@ -20796,6 +21098,28 @@
         ],
         "title": "TextSuggestions"
       },
+      "TimeSpan": {
+        "properties": {
+          "start_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Start Ms"
+          },
+          "end_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "End Ms"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start_ms",
+          "end_ms"
+        ],
+        "title": "TimeSpan",
+        "description": "A stretch of the video, in milliseconds from the start of the original file."
+      },
       "TitleSource": {
         "type": "string",
         "enum": [
@@ -21557,7 +21881,7 @@
               }
             ],
             "title": "Asset Id",
-            "description": "Required when input_kind is image."
+            "description": "Required when input_kind is image or video; not allowed otherwise."
           }
         },
         "additionalProperties": false,
@@ -21574,7 +21898,8 @@
         "enum": [
           "brief",
           "text",
-          "image"
+          "image",
+          "video"
         ],
         "title": "ValidationInputKind"
       },
@@ -21686,6 +22011,17 @@
             },
             "type": "array",
             "title": "Coverage Gaps"
+          },
+          "video_coverage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoCoverage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Video runs only: what was and was not examined."
           }
         },
         "type": "object",
@@ -21766,6 +22102,151 @@
           "evaluated_at"
         ],
         "title": "ValidationRunSummary"
+      },
+      "ValueSource": {
+        "type": "string",
+        "enum": [
+          "DEMO",
+          "APPROVED"
+        ],
+        "title": "ValueSource",
+        "description": "Where a video rule's value (visible time, contrast, text height) comes from."
+      },
+      "VideoCoverage": {
+        "properties": {
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Duration Ms"
+          },
+          "audio": {
+            "$ref": "#/components/schemas/AudioCoverage"
+          },
+          "frames": {
+            "$ref": "#/components/schemas/FrameCoverage"
+          },
+          "unreadable_spans": {
+            "items": {
+              "$ref": "#/components/schemas/TimeSpan"
+            },
+            "type": "array",
+            "maxItems": 600,
+            "title": "Unreadable Spans",
+            "description": "Stretches whose on-screen text could not be read (OCR failed, or no frame)."
+          },
+          "unexamined_spans": {
+            "items": {
+              "$ref": "#/components/schemas/TimeSpan"
+            },
+            "type": "array",
+            "maxItems": 600,
+            "title": "Unexamined Spans",
+            "description": "Stretches of the picture no successfully read frame stands for: the tail after the last frame's interval (including frames skipped by the frame cap) and the frames whose text could not be read. Time between samples is not listed: sampling is the declared strategy. The sound has its own status in audio."
+          },
+          "disclosure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DisclosureCoverage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the study requires no disclosure wording."
+          },
+          "sampling_note": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Sampling Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "duration_ms",
+          "audio",
+          "frames",
+          "unreadable_spans",
+          "unexamined_spans",
+          "sampling_note"
+        ],
+        "title": "VideoCoverage",
+        "description": "What the validation of a video did and did not examine. Frames are sampled: this is never\nall-frame verification (see sampling_note)."
+      },
+      "VideoEvidence": {
+        "properties": {
+          "start_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Start Ms",
+            "description": "When the finding starts, from the container start."
+          },
+          "end_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "End Ms",
+            "description": "When it ends; at least start_ms."
+          },
+          "source": {
+            "$ref": "#/components/schemas/VideoFindingSource",
+            "description": "overlay (on-screen text), audio or visual."
+          },
+          "frame_ms": {
+            "items": {
+              "type": "integer",
+              "minimum": 0.0
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Frame Ms",
+            "description": "Instants of the sampled frames nearest the finding, in the same timebase."
+          },
+          "transcript_text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transcript Text",
+            "description": "The words spoken during an audio finding."
+          },
+          "region": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageRegion"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where on the frame an on-screen text was read (OCR box, fractions of the frame); null when no box is known."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "start_ms",
+          "end_ms",
+          "source",
+          "frame_ms"
+        ],
+        "title": "VideoEvidence",
+        "description": "Where in a video a finding is. All times are milliseconds from the start of the ORIGINAL\nvideo file (its own timebase; transcoding or trimming never shifts them), so a player seeks\nto them directly."
+      },
+      "VideoFindingSource": {
+        "type": "string",
+        "enum": [
+          "overlay",
+          "audio",
+          "visual"
+        ],
+        "title": "VideoFindingSource",
+        "description": "Where a video finding is: on-screen text, speech, or a picture (the prompt's wording)."
       },
       "VideoInfo": {
         "properties": {

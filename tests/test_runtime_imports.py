@@ -59,7 +59,13 @@ def test_no_test_module_imports_another() -> None:
 
 @pytest.mark.parametrize(
     "module",
-    ["app.services.providers.higgsfield", "app.services.providers.bedrock_embeddings"],
+    [
+        "app.services.providers.higgsfield",
+        "app.services.providers.bedrock_embeddings",
+        "app.services.providers.pegasus",
+        "app.services.providers.transcribe",
+        "app.services.providers.video_aws",
+    ],
 )
 def test_api_process_does_not_load_the_provider_adapter(module: str) -> None:
     # Provider calls run only in the worker; the API never needs an adapter or its client.

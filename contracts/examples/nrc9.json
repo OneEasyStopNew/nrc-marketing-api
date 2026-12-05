@@ -1,0 +1,407 @@
+{
+  "_note": "NRC-9 video validation sample responses for frontend mocks. All data is synthetic. POST /validations with input_kind video and an asset_id answers 202 like any validation; poll GET /validations/{id} until state is SUCCEEDED (or FAILED). Every time is milliseconds from the start of the ORIGINAL video file: seek a player straight to video.start_ms. video.source says what the finding is about: overlay (on-screen text), audio (speech, with transcript_text) or visual (a scene). video.region is a fraction (0..1) of the frame, top-left origin, and only an overlay finding read by OCR has one. A finding with no video object has no known time: show it as unlocalised. video and video_coverage are omitted (not null) for image and text runs. video_coverage says what was and was not examined: frames are sampled, never all-frame verification, so show sampling_note. A video coverage gap's reason reads \"The video's coverage is incomplete (CODE: detail).\" with CODE one of TRANSCRIPT_FAILED, LANGUAGE_NOT_SUPPORTED, AUDIO_UNDECODABLE, NO_FRAMES, OCR_FAILED, UNEXAMINED_SPANS: read it between \"(\" and \":\" to branch on it. The disclosure values are DEMO placeholders until NRC approves them: a shortfall against them is NEEDS_REVIEW with no finding (the evidence is in video_coverage.disclosure), never FAIL. Validated against the API schemas by tests/test_contract.py.",
+  "video_validation_accepted_queued": {
+    "schema": "ValidationAccepted",
+    "body": {
+      "job_id": "7c41d9e2-3a58-4f06-8b1d-e2a5f7093c64",
+      "validation_run_id": "7c41d9e2-3a58-4f06-8b1d-e2a5f7093c64",
+      "state": "QUEUED"
+    }
+  },
+  "video_validation_run_fail_spoken_claim": {
+    "schema": "ValidationRunRead",
+    "body": {
+      "validation_run_id": "7c41d9e2-3a58-4f06-8b1d-e2a5f7093c64",
+      "job_id": "7c41d9e2-3a58-4f06-8b1d-e2a5f7093c64",
+      "input_kind": "video",
+      "creative_version": 1,
+      "state": "SUCCEEDED",
+      "outcome": "FAIL",
+      "is_current": true,
+      "evaluated_at": "2026-12-04T10:20:41Z",
+      "input_hash": "9f3a1c5e7b2d48a6c0e4f81b3d5a7c92e6b0d4f8a1c3e5b7d9f2a4c6e8b0d1f3",
+      "asset_id": "e18b4f72-5d0a-4c39-9a6e-3b7d1f58c204",
+      "study_snapshot_version": 1,
+      "policy_bundle_version": 1,
+      "gates": [
+        {
+          "gate": "completeness",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "media",
+          "outcome": "PASS"
+        }
+      ],
+      "rule_results": [
+        {
+          "rule_id": "REC-01",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "FAIL",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-07",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        }
+      ],
+      "findings": [
+        {
+          "rule_id": "REC-01",
+          "rule_version": 1,
+          "severity": "critical",
+          "explanation": "The narrator says the product is safe and effective, which is a prohibited claim.",
+          "source": {
+            "source_id": "[SYNTHETIC] FDA guidance",
+            "clause": "FDA-1",
+            "excerpt": null
+          },
+          "text_span": null,
+          "image_region": null,
+          "region_source": null,
+          "offending_excerpt": "safe and effective",
+          "suggested_correction": null,
+          "needs_human_decision": false,
+          "video": {
+            "start_ms": 4200,
+            "end_ms": 6100,
+            "source": "audio",
+            "frame_ms": [
+              4000,
+              5000,
+              6000
+            ],
+            "transcript_text": "This new treatment is safe and effective for everyone.",
+            "region": null
+          }
+        }
+      ],
+      "coverage_gaps": [],
+      "video_coverage": {
+        "duration_ms": 18000,
+        "audio": {
+          "status": "PROCESSED",
+          "processed_ms": 18000,
+          "languages": [
+            "en"
+          ],
+          "engine_version": "transcribe-sample-1"
+        },
+        "frames": {
+          "strategy": "FIXED_INTERVAL",
+          "interval_ms": 1000,
+          "sampled": 18,
+          "skipped": 0,
+          "covered_ms": 18000,
+          "ocr_read": 18,
+          "ocr_failed": 0
+        },
+        "unreadable_spans": [],
+        "unexamined_spans": [],
+        "disclosure": null,
+        "sampling_note": "Frames are sampled at a fixed interval. This is not all-frame verification: text shown between two sampled frames can be missed."
+      }
+    }
+  },
+  "video_validation_run_needs_review_disclosure_short": {
+    "schema": "ValidationRunRead",
+    "body": {
+      "validation_run_id": "b2d7e5a9-1c63-4e80-a4f2-6d9b0c3e7185",
+      "job_id": "b2d7e5a9-1c63-4e80-a4f2-6d9b0c3e7185",
+      "input_kind": "video",
+      "creative_version": 1,
+      "state": "SUCCEEDED",
+      "outcome": "NEEDS_REVIEW",
+      "is_current": true,
+      "evaluated_at": "2026-12-04T10:31:07Z",
+      "input_hash": "4d8b2f6a0c3e7195b1d5f9a3c7e0b4d8f2a6c0e3b7d1f5a9c3e7b0d4f8a2c6e0",
+      "asset_id": "5a90c3d7-8e14-4b62-b0f9-2c6e4a8d1b73",
+      "study_snapshot_version": 1,
+      "policy_bundle_version": 1,
+      "gates": [
+        {
+          "gate": "completeness",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "media",
+          "outcome": "PASS"
+        }
+      ],
+      "rule_results": [
+        {
+          "rule_id": "REC-07",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "NEEDS_REVIEW",
+          "reason": "The required wording was on screen for a shorter time, or smaller or fainter, than the demo values ask."
+        }
+      ],
+      "findings": [],
+      "coverage_gaps": [],
+      "video_coverage": {
+        "duration_ms": 20000,
+        "audio": {
+          "status": "NO_AUDIO",
+          "processed_ms": 0,
+          "languages": [],
+          "engine_version": null
+        },
+        "frames": {
+          "strategy": "FIXED_INTERVAL",
+          "interval_ms": 1000,
+          "sampled": 20,
+          "skipped": 0,
+          "covered_ms": 20000,
+          "ocr_read": 20,
+          "ocr_failed": 0
+        },
+        "unreadable_spans": [],
+        "unexamined_spans": [],
+        "disclosure": {
+          "value_source": "DEMO",
+          "min_visible_ms": 3000,
+          "min_contrast_ratio": 4.5,
+          "min_text_height_fraction": null,
+          "sample_interval_ms": 1000,
+          "complete_coverage": true,
+          "duration": "BELOW_VALUE",
+          "height": "NOT_CHECKED",
+          "contrast": "MET",
+          "overall": "BELOW_VALUE",
+          "appearances": [
+            {
+              "first_ms": 12000,
+              "last_ms": 13000,
+              "lower_ms": 1000,
+              "upper_ms": 2000,
+              "height_fraction": 0.04,
+              "lowest_contrast": 7.2,
+              "contrast_unmeasured": false,
+              "duration": "BELOW_VALUE",
+              "height": "NOT_CHECKED",
+              "contrast": "MET",
+              "overall": "BELOW_VALUE"
+            }
+          ]
+        },
+        "sampling_note": "Frames are sampled at a fixed interval. This is not all-frame verification: text shown between two sampled frames can be missed."
+      }
+    }
+  },
+  "video_validation_run_needs_review_transcript_failed": {
+    "schema": "ValidationRunRead",
+    "body": {
+      "validation_run_id": "c9f1a3b5-7d20-4e68-8c4a-0b2d6f8e1a37",
+      "job_id": "c9f1a3b5-7d20-4e68-8c4a-0b2d6f8e1a37",
+      "input_kind": "video",
+      "creative_version": 1,
+      "state": "SUCCEEDED",
+      "outcome": "NEEDS_REVIEW",
+      "is_current": true,
+      "evaluated_at": "2026-12-04T10:44:52Z",
+      "input_hash": "0a4e8c2b6f1d5937e3b7a1c5f9d3e7b1a5c9f3d7e1b5a9c3f7d1e5b9a3c7f1d5",
+      "asset_id": "d4a6f8b0-2c51-4e93-a7d8-9e1b3f5c7a20",
+      "study_snapshot_version": 1,
+      "policy_bundle_version": 1,
+      "gates": [
+        {
+          "gate": "completeness",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "media",
+          "outcome": "PASS"
+        }
+      ],
+      "rule_results": [
+        {
+          "rule_id": "REC-01",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "UNABLE_TO_ASSESS",
+          "reason": "The video's coverage is incomplete (TRANSCRIPT_FAILED: the speech could not be transcribed)."
+        }
+      ],
+      "findings": [],
+      "coverage_gaps": [
+        {
+          "rule_id": "REC-01",
+          "reason": "The video's coverage is incomplete (TRANSCRIPT_FAILED: the speech could not be transcribed)."
+        }
+      ],
+      "video_coverage": {
+        "duration_ms": 15000,
+        "audio": {
+          "status": "TRANSCRIPT_FAILED",
+          "processed_ms": 0,
+          "languages": [],
+          "engine_version": null
+        },
+        "frames": {
+          "strategy": "FIXED_INTERVAL",
+          "interval_ms": 1000,
+          "sampled": 15,
+          "skipped": 0,
+          "covered_ms": 15000,
+          "ocr_read": 15,
+          "ocr_failed": 0
+        },
+        "unreadable_spans": [],
+        "unexamined_spans": [],
+        "disclosure": null,
+        "sampling_note": "Frames are sampled at a fixed interval. This is not all-frame verification: text shown between two sampled frames can be missed."
+      }
+    }
+  },
+  "video_validation_run_pass_silent": {
+    "schema": "ValidationRunRead",
+    "body": {
+      "validation_run_id": "f3b8d0e2-9a47-4c15-b6e3-1d5a7c9f2b84",
+      "job_id": "f3b8d0e2-9a47-4c15-b6e3-1d5a7c9f2b84",
+      "input_kind": "video",
+      "creative_version": 1,
+      "state": "SUCCEEDED",
+      "outcome": "PASS",
+      "is_current": true,
+      "evaluated_at": "2026-12-04T10:52:19Z",
+      "input_hash": "7e1b5f9a3d7c1e5b9f3a7d1c5e9b3f7a1d5c9e3b7f1a5d9c3e7b1f5a9d3c7e1b",
+      "asset_id": "86c2e4a0-b7d3-4f19-8a5c-3e9b1d7f0a46",
+      "study_snapshot_version": 1,
+      "policy_bundle_version": 1,
+      "gates": [
+        {
+          "gate": "completeness",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "media",
+          "outcome": "PASS"
+        }
+      ],
+      "rule_results": [
+        {
+          "rule_id": "REC-01",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-07",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        }
+      ],
+      "findings": [],
+      "coverage_gaps": [],
+      "video_coverage": {
+        "duration_ms": 10000,
+        "audio": {
+          "status": "NO_AUDIO",
+          "processed_ms": 0,
+          "languages": [],
+          "engine_version": null
+        },
+        "frames": {
+          "strategy": "FIXED_INTERVAL",
+          "interval_ms": 1000,
+          "sampled": 10,
+          "skipped": 0,
+          "covered_ms": 10000,
+          "ocr_read": 10,
+          "ocr_failed": 0
+        },
+        "unreadable_spans": [],
+        "unexamined_spans": [],
+        "disclosure": {
+          "value_source": "DEMO",
+          "min_visible_ms": 3000,
+          "min_contrast_ratio": 4.5,
+          "min_text_height_fraction": null,
+          "sample_interval_ms": 1000,
+          "complete_coverage": true,
+          "duration": "MET",
+          "height": "NOT_CHECKED",
+          "contrast": "MET",
+          "overall": "MET",
+          "appearances": [
+            {
+              "first_ms": 6000,
+              "last_ms": 9000,
+              "lower_ms": 3000,
+              "upper_ms": 5000,
+              "height_fraction": 0.05,
+              "lowest_contrast": 9.1,
+              "contrast_unmeasured": false,
+              "duration": "MET",
+              "height": "NOT_CHECKED",
+              "contrast": "MET",
+              "overall": "MET"
+            }
+          ]
+        },
+        "sampling_note": "Frames are sampled at a fixed interval. This is not all-frame verification: text shown between two sampled frames can be missed."
+      }
+    }
+  },
+  "video_validation_run_failed": {
+    "schema": "ValidationRunRead",
+    "body": {
+      "validation_run_id": "1a5c7e9b-3d02-4f48-9b6a-8c0e2d4f6a71",
+      "job_id": "1a5c7e9b-3d02-4f48-9b6a-8c0e2d4f6a71",
+      "input_kind": "video",
+      "creative_version": 1,
+      "state": "FAILED",
+      "outcome": null,
+      "is_current": true,
+      "evaluated_at": null,
+      "input_hash": "2c6e0a4d8b3f7195d1b5e9a3c7f1d5b9e3a7c1f5d9b3e7a1c5f9d3b7e1a5c9f3",
+      "asset_id": "9d3f5b7a-1e84-4c20-a6d9-4b8e0c2a6f15",
+      "study_snapshot_version": 1,
+      "policy_bundle_version": 1,
+      "gates": [],
+      "rule_results": [],
+      "findings": [],
+      "coverage_gaps": []
+    }
+  }
+}

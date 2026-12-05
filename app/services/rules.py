@@ -151,7 +151,8 @@ PHRASE_CHECKS: Final[tuple[_PhraseCheck, ...]] = (
     ),
 )
 PAYMENT_CHECK: Final = PHRASE_CHECKS[5]
-_DISCLOSURE_RULE: Final = "REC-07"
+# Also the rule a video's disclosure timing and readability check is merged into.
+DISCLOSURE_RULE_ID: Final = "REC-07"
 _DISCLOSURE_PATTERNS: Final = (
     re.compile(r"\bresearch study\b", _FLAGS),
     re.compile(r"\bvoluntary\b", _FLAGS),
@@ -287,7 +288,7 @@ def _age_hit(match: re.Match[str], facts: StudyFacts) -> Hit:
 # shortcut: study-fact checks are keyed by rule id; move to a fact-check field on
 # policy_rules when NRC-4's schema lands.
 FACT_CHECKS: Final[Mapping[str, _Check]] = {
-    _DISCLOSURE_RULE: _disclosure,
+    DISCLOSURE_RULE_ID: _disclosure,
     _FACTS_RULE: _study_facts,
 }
 # Legacy path only: the graph path reads its phrases from the rules themselves.
@@ -356,6 +357,28 @@ def without_pass(evaluation: Evaluation) -> Evaluation:
             gate.model_copy(update={"outcome": _settled_at_most(gate.outcome)})
             for gate in evaluation.gates
         ],
+    )
+
+
+def with_media_hold(evaluation: Evaluation, hold: str | None) -> Evaluation:
+    """The media gate and the run NEEDS_REVIEW at most (FAIL stands), with a coverage gap that
+    says why: a technical restriction on the media (authorization, limits) that no policy PASS
+    can bypass. A gate the rules didn't produce is added, so readiness always sees it."""
+    if hold is None:
+        return evaluation
+    gates = [
+        gate.model_copy(update={"outcome": strictest([gate.outcome, Outcome.NEEDS_REVIEW])})
+        if gate.gate is Gate.MEDIA
+        else gate
+        for gate in evaluation.gates
+    ]
+    if not any(gate.gate is Gate.MEDIA for gate in gates):
+        gates.append(GateResult(gate=Gate.MEDIA, outcome=Outcome.NEEDS_REVIEW))
+    return replace(
+        evaluation,
+        outcome=strictest([evaluation.outcome, Outcome.NEEDS_REVIEW]),
+        gates=gates,
+        coverage_gaps=[*evaluation.coverage_gaps, CoverageGap(reason=hold)],
     )
 
 

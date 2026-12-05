@@ -92,6 +92,7 @@ class ValidationInputKind(StrEnum):
     BRIEF = "brief"
     TEXT = "text"
     IMAGE = "image"
+    VIDEO = "video"
 
 
 class RegionSource(StrEnum):
@@ -320,6 +321,72 @@ class JudgeFailure(StrEnum):
     # More rules than one answer may cover (text_judge.MAX_RULES_PER_CALL); the model is not
     # called, since its answer could never verify.
     TOO_MANY_RULES = "TOO_MANY_RULES"
+
+
+class VideoGapKind(StrEnum):
+    """What the video judge reports it could not assess (app.services.video_judging). The values
+    are the words its prompt asks for; the frontend branches on them."""
+
+    NO_AUDIO = "no_audio"
+    LANGUAGE_NOT_SUPPORTED = "language_not_supported"
+    AUDIO_UNDECODABLE = "audio_undecodable"
+
+
+class VideoFindingSource(StrEnum):
+    """Where a video finding is: on-screen text, speech, or a picture (the prompt's wording)."""
+
+    OVERLAY = "overlay"
+    AUDIO = "audio"
+    VISUAL = "visual"
+
+
+class AudioStatus(StrEnum):
+    """What became of a video's sound (coverage manifest). The frontend branches on it."""
+
+    PROCESSED = "PROCESSED"
+    # No audio track: nothing unknown hides behind it, so it is reported but does not block PASS.
+    NO_AUDIO = "NO_AUDIO"
+    LANGUAGE_NOT_SUPPORTED = "LANGUAGE_NOT_SUPPORTED"
+    TRANSCRIPT_FAILED = "TRANSCRIPT_FAILED"
+    # The audio track exists but does not decode (corrupt or truncated stream).
+    AUDIO_UNDECODABLE = "AUDIO_UNDECODABLE"
+
+
+class FrameStrategy(StrEnum):
+    """How frames were chosen (coverage manifest)."""
+
+    # One frame every `interval_ms` from 0. Sampling, never all-frame verification.
+    FIXED_INTERVAL = "FIXED_INTERVAL"
+
+
+class VideoCoverageReason(StrEnum):
+    """Why a video's coverage can't support a PASS; sent in a coverage gap's reason, in
+    parentheses ("... incomplete (CODE: detail)."). The frontend branches on these values."""
+
+    TRANSCRIPT_FAILED = "TRANSCRIPT_FAILED"
+    LANGUAGE_NOT_SUPPORTED = "LANGUAGE_NOT_SUPPORTED"
+    AUDIO_UNDECODABLE = "AUDIO_UNDECODABLE"
+    NO_FRAMES = "NO_FRAMES"
+    OCR_FAILED = "OCR_FAILED"
+    UNEXAMINED_SPANS = "UNEXAMINED_SPANS"
+
+
+class ValueSource(StrEnum):
+    """Where a video rule's value (visible time, contrast, text height) comes from."""
+
+    # Placeholders for a demo: a shortfall is never an automatic FAIL.
+    DEMO = "DEMO"
+    APPROVED = "APPROVED"
+
+
+class CheckOutcome(StrEnum):
+    """One deterministic video check's result, before it maps to a rule result."""
+
+    MET = "MET"
+    BELOW_VALUE = "BELOW_VALUE"
+    UNDETERMINED = "UNDETERMINED"
+    MISSING = "MISSING"
+    NOT_CHECKED = "NOT_CHECKED"
 
 
 class ModelCheckFailure(StrEnum):
@@ -551,6 +618,15 @@ FORMAT_SPECS: Final[Mapping[PostFormat, FormatSpec]] = MappingProxyType(
         ),
     }
 )
+
+
+class VideoStage(StrEnum):
+    # One media stage of a video validation (NRC-9); the stage column of video_stage_results.
+    TRANSCRIPT = "TRANSCRIPT"
+    OCR = "OCR"
+    # A few frames of the OCR stage, stored as they are read so a retry skips them.
+    OCR_BATCH = "OCR_BATCH"
+    JUDGE = "JUDGE"
 
 
 def enum_column[E: StrEnum](enum_cls: type[E]) -> Enum:

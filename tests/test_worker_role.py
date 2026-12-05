@@ -248,6 +248,9 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # columns, a column grant not listed here), and saves where each folder's scan stopped.
         "storage_cleanup_intents": {"SELECT", "INSERT"},
         "storage_cleanup_cursors": {"SELECT", "INSERT", "UPDATE"},
+        # The video validation job (NRC-9) reuses a finished media stage for the same bytes; rows
+        # are never changed.
+        "video_stage_results": {"SELECT", "INSERT"},
     }
     rows = (
         await connection.execute(

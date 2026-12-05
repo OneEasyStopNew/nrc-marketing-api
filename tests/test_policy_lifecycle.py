@@ -684,7 +684,8 @@ async def test_the_whole_way_to_approval(env: Env) -> None:
             "gate": "completeness",
             "severity": "critical",
             "mandatory": True,
-            "applies_to": ["brief", "text", "image"],
+            # A rule with no input kinds listed applies to every kind, video included (NRC-9).
+            "applies_to": ["brief", "text", "image", "video"],
             "source": {"source_id": SOURCE_REF, "clause": "DISC-1", "excerpt": None},
             "study_wording_sources": [],
         }

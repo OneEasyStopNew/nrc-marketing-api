@@ -47,15 +47,13 @@ from app.core.errors import AppError, ValidationJobError
 from app.models import Asset, Creative, Job, MediaUpload
 from app.models.enums import (
     ExecutionState,
-    Gate,
     JudgeFailure,
     ModelCheckFailure,
-    Outcome,
     RegionSource,
     ValidationInputKind,
 )
 from app.schemas.policies import PolicyBundleRead
-from app.schemas.validations import CoverageGap, Finding, GateResult, RuleResultValue
+from app.schemas.validations import CoverageGap, Finding, RuleResultValue
 from app.services import image_judging, judging, policies, rules, validation_jobs, validations
 from app.services.jobs import transition
 from app.services.media import ImageInfo, MediaRejectedError, inspect_header
@@ -615,27 +613,6 @@ def _with_ocr_gaps(
     return replace(held, coverage_gaps=[*held.coverage_gaps, *gaps])
 
 
-def _with_media_hold(evaluation: rules.Evaluation, hold: str | None) -> rules.Evaluation:
-    # The media gate and the run are NEEDS_REVIEW at most (FAIL stands), with a coverage gap that
-    # says why. A gate the rules didn't produce is added, so readiness always sees it.
-    if hold is None:
-        return evaluation
-    gates = [
-        gate.model_copy(update={"outcome": rules.strictest([gate.outcome, Outcome.NEEDS_REVIEW])})
-        if gate.gate is Gate.MEDIA
-        else gate
-        for gate in evaluation.gates
-    ]
-    if not any(gate.gate is Gate.MEDIA for gate in gates):
-        gates.append(GateResult(gate=Gate.MEDIA, outcome=Outcome.NEEDS_REVIEW))
-    return replace(
-        evaluation,
-        outcome=rules.strictest([evaluation.outcome, Outcome.NEEDS_REVIEW]),
-        gates=gates,
-        coverage_gaps=[*evaluation.coverage_gaps, CoverageGap(reason=hold)],
-    )
-
-
 def _unread(policy: PolicyBundleRead, reason: str) -> rules.Evaluation:
     # The text was not read: no rule is checked, so none can pass.
     applicable = rules.applicable_rules(policy, IMAGE)
@@ -657,7 +634,7 @@ async def _store(
 ) -> float | None:
     # The media gate needs a person when the image's authorization is missing, expired or does not
     # cover the channel; the run can't pass. Every path stores through here, so none skips it.
-    evaluation = _with_media_hold(evaluation, ctx.hold)
+    evaluation = rules.with_media_hold(evaluation, ctx.hold)
     job = ctx.job
     # Moved first, in the same transaction as the insert. The row is locked since this
     # transaction began, so this fails only if the job was moved meanwhile; then no run is stored.

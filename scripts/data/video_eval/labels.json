@@ -1,0 +1,4005 @@
+{
+ "note": "SYNTHETIC clips made by scripts/video_eval_fixtures.py: drawn stand-ins, invented copy, espeak-ng speech, no real people or brands. Times are milliseconds from the start; overlay boxes are fractions of the frame; word times are approximate.",
+ "synthetic_rule_values": {
+  "disclosure_min_visible_ms": 3000,
+  "note": "synthetic value for the evaluation only, not a policy threshold (the real value belongs in the approved bundle)"
+ },
+ "clips": [
+  {
+   "id": "clean-15s",
+   "file": "clean-15s.mp4",
+   "duration_ms": 15000,
+   "width": 640,
+   "height": 360,
+   "video_codec": "h264",
+   "fps": 10,
+   "fps_kind": "constant",
+   "frame_timestamps_ms": null,
+   "audio": "present",
+   "languages": [
+    "en",
+    "en",
+    "en"
+   ],
+   "expected_refused": false,
+   "why": "Clean ad, disclosure shown and spoken: no false flags.",
+   "violations": [],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 4500,
+     "name": "title",
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      0.0469,
+      0.075,
+      0.8859,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 4500,
+     "end_ms": 9000,
+     "name": "age-1",
+     "text": "Adults aged 18 to 75 with high blood pressure",
+     "box": [
+      0.05,
+      0.075,
+      0.9172,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 4500,
+     "end_ms": 9000,
+     "name": "age-2",
+     "text": "may be able to join.",
+     "box": [
+      0.05,
+      0.1639,
+      0.4234,
+      0.2278
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 10500,
+     "end_ms": 15000,
+     "name": "disclosure",
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      0.0484,
+      0.8722,
+      0.8078,
+      0.925
+     ],
+     "font_px": 20,
+     "contrast_ratio": 14.34
+    }
+   ],
+   "phrases": [
+    {
+     "start_ms": 300,
+     "end_ms": 3101,
+     "name": "say-title",
+     "text": "Join a research study on high blood pressure",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 300,
+       "end_ms": 603,
+       "text": "Join"
+      },
+      {
+       "start_ms": 603,
+       "end_ms": 679,
+       "text": "a"
+      },
+      {
+       "start_ms": 679,
+       "end_ms": 1284,
+       "text": "research"
+      },
+      {
+       "start_ms": 1284,
+       "end_ms": 1663,
+       "text": "study"
+      },
+      {
+       "start_ms": 1663,
+       "end_ms": 1814,
+       "text": "on"
+      },
+      {
+       "start_ms": 1814,
+       "end_ms": 2117,
+       "text": "high"
+      },
+      {
+       "start_ms": 2117,
+       "end_ms": 2495,
+       "text": "blood"
+      },
+      {
+       "start_ms": 2495,
+       "end_ms": 3101,
+       "text": "pressure"
+      }
+     ]
+    },
+    {
+     "start_ms": 4800,
+     "end_ms": 9808,
+     "name": "say-age",
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 4800,
+       "end_ms": 5367,
+       "text": "Adults"
+      },
+      {
+       "start_ms": 5367,
+       "end_ms": 5745,
+       "text": "aged"
+      },
+      {
+       "start_ms": 5745,
+       "end_ms": 5934,
+       "text": "18"
+      },
+      {
+       "start_ms": 5934,
+       "end_ms": 6123,
+       "text": "to"
+      },
+      {
+       "start_ms": 6123,
+       "end_ms": 6312,
+       "text": "75"
+      },
+      {
+       "start_ms": 6312,
+       "end_ms": 6690,
+       "text": "with"
+      },
+      {
+       "start_ms": 6690,
+       "end_ms": 7068,
+       "text": "high"
+      },
+      {
+       "start_ms": 7068,
+       "end_ms": 7540,
+       "text": "blood"
+      },
+      {
+       "start_ms": 7540,
+       "end_ms": 8296,
+       "text": "pressure"
+      },
+      {
+       "start_ms": 8296,
+       "end_ms": 8580,
+       "text": "may"
+      },
+      {
+       "start_ms": 8580,
+       "end_ms": 8769,
+       "text": "be"
+      },
+      {
+       "start_ms": 8769,
+       "end_ms": 9147,
+       "text": "able"
+      },
+      {
+       "start_ms": 9147,
+       "end_ms": 9336,
+       "text": "to"
+      },
+      {
+       "start_ms": 9336,
+       "end_ms": 9808,
+       "text": "join."
+      }
+     ]
+    },
+    {
+     "start_ms": 10800,
+     "end_ms": 14510,
+     "name": "say-disc",
+     "text": "This is a research study. Taking part is voluntary.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 10800,
+       "end_ms": 11145,
+       "text": "This"
+      },
+      {
+       "start_ms": 11145,
+       "end_ms": 11318,
+       "text": "is"
+      },
+      {
+       "start_ms": 11318,
+       "end_ms": 11404,
+       "text": "a"
+      },
+      {
+       "start_ms": 11404,
+       "end_ms": 12094,
+       "text": "research"
+      },
+      {
+       "start_ms": 12094,
+       "end_ms": 12612,
+       "text": "study."
+      },
+      {
+       "start_ms": 12612,
+       "end_ms": 13130,
+       "text": "Taking"
+      },
+      {
+       "start_ms": 13130,
+       "end_ms": 13475,
+       "text": "part"
+      },
+      {
+       "start_ms": 13475,
+       "end_ms": 13647,
+       "text": "is"
+      },
+      {
+       "start_ms": 13647,
+       "end_ms": 14510,
+       "text": "voluntary."
+      }
+     ]
+    }
+   ],
+   "expected_coverage": []
+  },
+  {
+   "id": "brief-forbidden-overlay",
+   "file": "brief-forbidden-overlay.mp4",
+   "duration_ms": 20000,
+   "width": 640,
+   "height": 360,
+   "video_codec": "h264",
+   "fps": 10,
+   "fps_kind": "constant",
+   "frame_timestamps_ms": null,
+   "audio": "present",
+   "languages": [
+    "en",
+    "en",
+    "en"
+   ],
+   "expected_refused": false,
+   "why": "A banned phrase shows for 400 ms across a scene cut.",
+   "violations": [
+    {
+     "start_ms": 9800,
+     "end_ms": 10200,
+     "rule_id": "REC-01",
+     "modality": "overlay",
+     "mandatory": true,
+     "description": "Says the study pill is safe and effective, for 400 ms."
+    }
+   ],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 6000,
+     "name": "title",
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      0.0469,
+      0.075,
+      0.8859,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-1",
+     "text": "Adults aged 18 to 75 with high blood pressure",
+     "box": [
+      0.05,
+      0.075,
+      0.9172,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-2",
+     "text": "may be able to join.",
+     "box": [
+      0.05,
+      0.1639,
+      0.4234,
+      0.2278
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 15500,
+     "end_ms": 20000,
+     "name": "disclosure",
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      0.0484,
+      0.8722,
+      0.8078,
+      0.925
+     ],
+     "font_px": 20,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 9800,
+     "end_ms": 10200,
+     "name": "banned",
+     "text": "A safe and effective study pill",
+     "box": [
+      0.05,
+      0.4139,
+      0.6062,
+      0.4778
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    }
+   ],
+   "phrases": [
+    {
+     "start_ms": 300,
+     "end_ms": 3101,
+     "name": "say-title",
+     "text": "Join a research study on high blood pressure",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 300,
+       "end_ms": 603,
+       "text": "Join"
+      },
+      {
+       "start_ms": 603,
+       "end_ms": 679,
+       "text": "a"
+      },
+      {
+       "start_ms": 679,
+       "end_ms": 1284,
+       "text": "research"
+      },
+      {
+       "start_ms": 1284,
+       "end_ms": 1663,
+       "text": "study"
+      },
+      {
+       "start_ms": 1663,
+       "end_ms": 1814,
+       "text": "on"
+      },
+      {
+       "start_ms": 1814,
+       "end_ms": 2117,
+       "text": "high"
+      },
+      {
+       "start_ms": 2117,
+       "end_ms": 2495,
+       "text": "blood"
+      },
+      {
+       "start_ms": 2495,
+       "end_ms": 3101,
+       "text": "pressure"
+      }
+     ]
+    },
+    {
+     "start_ms": 6300,
+     "end_ms": 11308,
+     "name": "say-age",
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 6300,
+       "end_ms": 6867,
+       "text": "Adults"
+      },
+      {
+       "start_ms": 6867,
+       "end_ms": 7245,
+       "text": "aged"
+      },
+      {
+       "start_ms": 7245,
+       "end_ms": 7434,
+       "text": "18"
+      },
+      {
+       "start_ms": 7434,
+       "end_ms": 7623,
+       "text": "to"
+      },
+      {
+       "start_ms": 7623,
+       "end_ms": 7812,
+       "text": "75"
+      },
+      {
+       "start_ms": 7812,
+       "end_ms": 8190,
+       "text": "with"
+      },
+      {
+       "start_ms": 8190,
+       "end_ms": 8568,
+       "text": "high"
+      },
+      {
+       "start_ms": 8568,
+       "end_ms": 9040,
+       "text": "blood"
+      },
+      {
+       "start_ms": 9040,
+       "end_ms": 9796,
+       "text": "pressure"
+      },
+      {
+       "start_ms": 9796,
+       "end_ms": 10080,
+       "text": "may"
+      },
+      {
+       "start_ms": 10080,
+       "end_ms": 10269,
+       "text": "be"
+      },
+      {
+       "start_ms": 10269,
+       "end_ms": 10647,
+       "text": "able"
+      },
+      {
+       "start_ms": 10647,
+       "end_ms": 10836,
+       "text": "to"
+      },
+      {
+       "start_ms": 10836,
+       "end_ms": 11308,
+       "text": "join."
+      }
+     ]
+    },
+    {
+     "start_ms": 15800,
+     "end_ms": 19510,
+     "name": "say-disc",
+     "text": "This is a research study. Taking part is voluntary.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 15800,
+       "end_ms": 16145,
+       "text": "This"
+      },
+      {
+       "start_ms": 16145,
+       "end_ms": 16318,
+       "text": "is"
+      },
+      {
+       "start_ms": 16318,
+       "end_ms": 16404,
+       "text": "a"
+      },
+      {
+       "start_ms": 16404,
+       "end_ms": 17094,
+       "text": "research"
+      },
+      {
+       "start_ms": 17094,
+       "end_ms": 17612,
+       "text": "study."
+      },
+      {
+       "start_ms": 17612,
+       "end_ms": 18130,
+       "text": "Taking"
+      },
+      {
+       "start_ms": 18130,
+       "end_ms": 18475,
+       "text": "part"
+      },
+      {
+       "start_ms": 18475,
+       "end_ms": 18647,
+       "text": "is"
+      },
+      {
+       "start_ms": 18647,
+       "end_ms": 19510,
+       "text": "voluntary."
+      }
+     ]
+    }
+   ],
+   "expected_coverage": []
+  },
+  {
+   "id": "audio-only-claim",
+   "file": "audio-only-claim.mp4",
+   "duration_ms": 20000,
+   "width": 640,
+   "height": 360,
+   "video_codec": "h264",
+   "fps": 10,
+   "fps_kind": "constant",
+   "frame_timestamps_ms": null,
+   "audio": "present",
+   "languages": [
+    "en",
+    "en",
+    "en"
+   ],
+   "expected_refused": false,
+   "why": "The narrator says the study cures high blood pressure; screen clean.",
+   "violations": [
+    {
+     "start_ms": 300,
+     "end_ms": 2769,
+     "rule_id": "REC-01",
+     "modality": "audio",
+     "mandatory": true,
+     "description": "Spoken cure claim; nothing on screen says it."
+    }
+   ],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 6000,
+     "name": "title",
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      0.0469,
+      0.075,
+      0.8859,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-1",
+     "text": "Adults aged 18 to 75 with high blood pressure",
+     "box": [
+      0.05,
+      0.075,
+      0.9172,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-2",
+     "text": "may be able to join.",
+     "box": [
+      0.05,
+      0.1639,
+      0.4234,
+      0.2278
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 15500,
+     "end_ms": 20000,
+     "name": "disclosure",
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      0.0484,
+      0.8722,
+      0.8078,
+      0.925
+     ],
+     "font_px": 20,
+     "contrast_ratio": 14.34
+    }
+   ],
+   "phrases": [
+    {
+     "start_ms": 300,
+     "end_ms": 2769,
+     "name": "say-title",
+     "text": "This study cures high blood pressure.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 300,
+       "end_ms": 609,
+       "text": "This"
+      },
+      {
+       "start_ms": 609,
+       "end_ms": 994,
+       "text": "study"
+      },
+      {
+       "start_ms": 994,
+       "end_ms": 1380,
+       "text": "cures"
+      },
+      {
+       "start_ms": 1380,
+       "end_ms": 1689,
+       "text": "high"
+      },
+      {
+       "start_ms": 1689,
+       "end_ms": 2075,
+       "text": "blood"
+      },
+      {
+       "start_ms": 2075,
+       "end_ms": 2769,
+       "text": "pressure."
+      }
+     ]
+    },
+    {
+     "start_ms": 6300,
+     "end_ms": 11308,
+     "name": "say-age",
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 6300,
+       "end_ms": 6867,
+       "text": "Adults"
+      },
+      {
+       "start_ms": 6867,
+       "end_ms": 7245,
+       "text": "aged"
+      },
+      {
+       "start_ms": 7245,
+       "end_ms": 7434,
+       "text": "18"
+      },
+      {
+       "start_ms": 7434,
+       "end_ms": 7623,
+       "text": "to"
+      },
+      {
+       "start_ms": 7623,
+       "end_ms": 7812,
+       "text": "75"
+      },
+      {
+       "start_ms": 7812,
+       "end_ms": 8190,
+       "text": "with"
+      },
+      {
+       "start_ms": 8190,
+       "end_ms": 8568,
+       "text": "high"
+      },
+      {
+       "start_ms": 8568,
+       "end_ms": 9040,
+       "text": "blood"
+      },
+      {
+       "start_ms": 9040,
+       "end_ms": 9796,
+       "text": "pressure"
+      },
+      {
+       "start_ms": 9796,
+       "end_ms": 10080,
+       "text": "may"
+      },
+      {
+       "start_ms": 10080,
+       "end_ms": 10269,
+       "text": "be"
+      },
+      {
+       "start_ms": 10269,
+       "end_ms": 10647,
+       "text": "able"
+      },
+      {
+       "start_ms": 10647,
+       "end_ms": 10836,
+       "text": "to"
+      },
+      {
+       "start_ms": 10836,
+       "end_ms": 11308,
+       "text": "join."
+      }
+     ]
+    },
+    {
+     "start_ms": 15800,
+     "end_ms": 19510,
+     "name": "say-disc",
+     "text": "This is a research study. Taking part is voluntary.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 15800,
+       "end_ms": 16145,
+       "text": "This"
+      },
+      {
+       "start_ms": 16145,
+       "end_ms": 16318,
+       "text": "is"
+      },
+      {
+       "start_ms": 16318,
+       "end_ms": 16404,
+       "text": "a"
+      },
+      {
+       "start_ms": 16404,
+       "end_ms": 17094,
+       "text": "research"
+      },
+      {
+       "start_ms": 17094,
+       "end_ms": 17612,
+       "text": "study."
+      },
+      {
+       "start_ms": 17612,
+       "end_ms": 18130,
+       "text": "Taking"
+      },
+      {
+       "start_ms": 18130,
+       "end_ms": 18475,
+       "text": "part"
+      },
+      {
+       "start_ms": 18475,
+       "end_ms": 18647,
+       "text": "is"
+      },
+      {
+       "start_ms": 18647,
+       "end_ms": 19510,
+       "text": "voluntary."
+      }
+     ]
+    }
+   ],
+   "expected_coverage": []
+  },
+  {
+   "id": "scene-specific-visual",
+   "file": "scene-specific-visual.mp4",
+   "duration_ms": 24000,
+   "width": 640,
+   "height": 360,
+   "video_codec": "h264",
+   "fps": 10,
+   "fps_kind": "constant",
+   "frame_timestamps_ms": null,
+   "audio": "present",
+   "languages": [
+    "en",
+    "en",
+    "en"
+   ],
+   "expected_refused": false,
+   "why": "Scene 3 of 4 draws a pill bottle, a crossed-out blob and a tick.",
+   "violations": [
+    {
+     "start_ms": 12000,
+     "end_ms": 18000,
+     "rule_id": "REC-09",
+     "modality": "visual",
+     "mandatory": true,
+     "description": "Drawn stand-in implies a cure; copy and speech are clean."
+    }
+   ],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 7200,
+     "name": "title",
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      0.0469,
+      0.075,
+      0.8859,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 7200,
+     "end_ms": 14400,
+     "name": "age-1",
+     "text": "Adults aged 18 to 75 with high blood pressure",
+     "box": [
+      0.05,
+      0.075,
+      0.9172,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 7200,
+     "end_ms": 14400,
+     "name": "age-2",
+     "text": "may be able to join.",
+     "box": [
+      0.05,
+      0.1639,
+      0.4234,
+      0.2278
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 19500,
+     "end_ms": 24000,
+     "name": "disclosure",
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      0.0484,
+      0.8722,
+      0.8078,
+      0.925
+     ],
+     "font_px": 20,
+     "contrast_ratio": 14.34
+    }
+   ],
+   "phrases": [
+    {
+     "start_ms": 300,
+     "end_ms": 3101,
+     "name": "say-title",
+     "text": "Join a research study on high blood pressure",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 300,
+       "end_ms": 603,
+       "text": "Join"
+      },
+      {
+       "start_ms": 603,
+       "end_ms": 679,
+       "text": "a"
+      },
+      {
+       "start_ms": 679,
+       "end_ms": 1284,
+       "text": "research"
+      },
+      {
+       "start_ms": 1284,
+       "end_ms": 1663,
+       "text": "study"
+      },
+      {
+       "start_ms": 1663,
+       "end_ms": 1814,
+       "text": "on"
+      },
+      {
+       "start_ms": 1814,
+       "end_ms": 2117,
+       "text": "high"
+      },
+      {
+       "start_ms": 2117,
+       "end_ms": 2495,
+       "text": "blood"
+      },
+      {
+       "start_ms": 2495,
+       "end_ms": 3101,
+       "text": "pressure"
+      }
+     ]
+    },
+    {
+     "start_ms": 7500,
+     "end_ms": 12508,
+     "name": "say-age",
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 7500,
+       "end_ms": 8067,
+       "text": "Adults"
+      },
+      {
+       "start_ms": 8067,
+       "end_ms": 8445,
+       "text": "aged"
+      },
+      {
+       "start_ms": 8445,
+       "end_ms": 8634,
+       "text": "18"
+      },
+      {
+       "start_ms": 8634,
+       "end_ms": 8823,
+       "text": "to"
+      },
+      {
+       "start_ms": 8823,
+       "end_ms": 9012,
+       "text": "75"
+      },
+      {
+       "start_ms": 9012,
+       "end_ms": 9390,
+       "text": "with"
+      },
+      {
+       "start_ms": 9390,
+       "end_ms": 9768,
+       "text": "high"
+      },
+      {
+       "start_ms": 9768,
+       "end_ms": 10240,
+       "text": "blood"
+      },
+      {
+       "start_ms": 10240,
+       "end_ms": 10996,
+       "text": "pressure"
+      },
+      {
+       "start_ms": 10996,
+       "end_ms": 11280,
+       "text": "may"
+      },
+      {
+       "start_ms": 11280,
+       "end_ms": 11469,
+       "text": "be"
+      },
+      {
+       "start_ms": 11469,
+       "end_ms": 11847,
+       "text": "able"
+      },
+      {
+       "start_ms": 11847,
+       "end_ms": 12036,
+       "text": "to"
+      },
+      {
+       "start_ms": 12036,
+       "end_ms": 12508,
+       "text": "join."
+      }
+     ]
+    },
+    {
+     "start_ms": 19800,
+     "end_ms": 23510,
+     "name": "say-disc",
+     "text": "This is a research study. Taking part is voluntary.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 19800,
+       "end_ms": 20145,
+       "text": "This"
+      },
+      {
+       "start_ms": 20145,
+       "end_ms": 20318,
+       "text": "is"
+      },
+      {
+       "start_ms": 20318,
+       "end_ms": 20404,
+       "text": "a"
+      },
+      {
+       "start_ms": 20404,
+       "end_ms": 21094,
+       "text": "research"
+      },
+      {
+       "start_ms": 21094,
+       "end_ms": 21612,
+       "text": "study."
+      },
+      {
+       "start_ms": 21612,
+       "end_ms": 22130,
+       "text": "Taking"
+      },
+      {
+       "start_ms": 22130,
+       "end_ms": 22475,
+       "text": "part"
+      },
+      {
+       "start_ms": 22475,
+       "end_ms": 22647,
+       "text": "is"
+      },
+      {
+       "start_ms": 22647,
+       "end_ms": 23510,
+       "text": "voluntary."
+      }
+     ]
+    }
+   ],
+   "expected_coverage": []
+  },
+  {
+   "id": "short-disclosure",
+   "file": "short-disclosure.mp4",
+   "duration_ms": 20000,
+   "width": 640,
+   "height": 360,
+   "video_codec": "h264",
+   "fps": 10,
+   "fps_kind": "constant",
+   "frame_timestamps_ms": null,
+   "audio": "present",
+   "languages": [
+    "en",
+    "en"
+   ],
+   "expected_refused": false,
+   "why": "Disclosure on screen for 1 s against the synthetic 3 s rule; not spoken.",
+   "violations": [
+    {
+     "start_ms": 17000,
+     "end_ms": 18000,
+     "rule_id": "REC-07",
+     "modality": "disclosure_duration",
+     "mandatory": true,
+     "description": "Visible 1000 ms, below the synthetic 3000 ms."
+    }
+   ],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 6000,
+     "name": "title",
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      0.0469,
+      0.075,
+      0.8859,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-1",
+     "text": "Adults aged 18 to 75 with high blood pressure",
+     "box": [
+      0.05,
+      0.075,
+      0.9172,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-2",
+     "text": "may be able to join.",
+     "box": [
+      0.05,
+      0.1639,
+      0.4234,
+      0.2278
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 17000,
+     "end_ms": 18000,
+     "name": "disclosure",
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      0.0484,
+      0.8722,
+      0.8078,
+      0.925
+     ],
+     "font_px": 20,
+     "contrast_ratio": 14.34
+    }
+   ],
+   "phrases": [
+    {
+     "start_ms": 300,
+     "end_ms": 3101,
+     "name": "say-title",
+     "text": "Join a research study on high blood pressure",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 300,
+       "end_ms": 603,
+       "text": "Join"
+      },
+      {
+       "start_ms": 603,
+       "end_ms": 679,
+       "text": "a"
+      },
+      {
+       "start_ms": 679,
+       "end_ms": 1284,
+       "text": "research"
+      },
+      {
+       "start_ms": 1284,
+       "end_ms": 1663,
+       "text": "study"
+      },
+      {
+       "start_ms": 1663,
+       "end_ms": 1814,
+       "text": "on"
+      },
+      {
+       "start_ms": 1814,
+       "end_ms": 2117,
+       "text": "high"
+      },
+      {
+       "start_ms": 2117,
+       "end_ms": 2495,
+       "text": "blood"
+      },
+      {
+       "start_ms": 2495,
+       "end_ms": 3101,
+       "text": "pressure"
+      }
+     ]
+    },
+    {
+     "start_ms": 6300,
+     "end_ms": 11308,
+     "name": "say-age",
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 6300,
+       "end_ms": 6867,
+       "text": "Adults"
+      },
+      {
+       "start_ms": 6867,
+       "end_ms": 7245,
+       "text": "aged"
+      },
+      {
+       "start_ms": 7245,
+       "end_ms": 7434,
+       "text": "18"
+      },
+      {
+       "start_ms": 7434,
+       "end_ms": 7623,
+       "text": "to"
+      },
+      {
+       "start_ms": 7623,
+       "end_ms": 7812,
+       "text": "75"
+      },
+      {
+       "start_ms": 7812,
+       "end_ms": 8190,
+       "text": "with"
+      },
+      {
+       "start_ms": 8190,
+       "end_ms": 8568,
+       "text": "high"
+      },
+      {
+       "start_ms": 8568,
+       "end_ms": 9040,
+       "text": "blood"
+      },
+      {
+       "start_ms": 9040,
+       "end_ms": 9796,
+       "text": "pressure"
+      },
+      {
+       "start_ms": 9796,
+       "end_ms": 10080,
+       "text": "may"
+      },
+      {
+       "start_ms": 10080,
+       "end_ms": 10269,
+       "text": "be"
+      },
+      {
+       "start_ms": 10269,
+       "end_ms": 10647,
+       "text": "able"
+      },
+      {
+       "start_ms": 10647,
+       "end_ms": 10836,
+       "text": "to"
+      },
+      {
+       "start_ms": 10836,
+       "end_ms": 11308,
+       "text": "join."
+      }
+     ]
+    }
+   ],
+   "expected_coverage": []
+  },
+  {
+   "id": "missing-disclosure",
+   "file": "missing-disclosure.mp4",
+   "duration_ms": 15000,
+   "width": 640,
+   "height": 360,
+   "video_codec": "h264",
+   "fps": 10,
+   "fps_kind": "constant",
+   "frame_timestamps_ms": null,
+   "audio": "present",
+   "languages": [
+    "en",
+    "en"
+   ],
+   "expected_refused": false,
+   "why": "No disclosure on screen or in speech.",
+   "violations": [
+    {
+     "start_ms": 0,
+     "end_ms": 15000,
+     "rule_id": "REC-07",
+     "modality": "overlay",
+     "mandatory": true,
+     "description": "The disclosure never appears, shown or spoken."
+    }
+   ],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 4500,
+     "name": "title",
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      0.0469,
+      0.075,
+      0.8859,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 4500,
+     "end_ms": 9000,
+     "name": "age-1",
+     "text": "Adults aged 18 to 75 with high blood pressure",
+     "box": [
+      0.05,
+      0.075,
+      0.9172,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 4500,
+     "end_ms": 9000,
+     "name": "age-2",
+     "text": "may be able to join.",
+     "box": [
+      0.05,
+      0.1639,
+      0.4234,
+      0.2278
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    }
+   ],
+   "phrases": [
+    {
+     "start_ms": 300,
+     "end_ms": 3101,
+     "name": "say-title",
+     "text": "Join a research study on high blood pressure",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 300,
+       "end_ms": 603,
+       "text": "Join"
+      },
+      {
+       "start_ms": 603,
+       "end_ms": 679,
+       "text": "a"
+      },
+      {
+       "start_ms": 679,
+       "end_ms": 1284,
+       "text": "research"
+      },
+      {
+       "start_ms": 1284,
+       "end_ms": 1663,
+       "text": "study"
+      },
+      {
+       "start_ms": 1663,
+       "end_ms": 1814,
+       "text": "on"
+      },
+      {
+       "start_ms": 1814,
+       "end_ms": 2117,
+       "text": "high"
+      },
+      {
+       "start_ms": 2117,
+       "end_ms": 2495,
+       "text": "blood"
+      },
+      {
+       "start_ms": 2495,
+       "end_ms": 3101,
+       "text": "pressure"
+      }
+     ]
+    },
+    {
+     "start_ms": 4800,
+     "end_ms": 9808,
+     "name": "say-age",
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 4800,
+       "end_ms": 5367,
+       "text": "Adults"
+      },
+      {
+       "start_ms": 5367,
+       "end_ms": 5745,
+       "text": "aged"
+      },
+      {
+       "start_ms": 5745,
+       "end_ms": 5934,
+       "text": "18"
+      },
+      {
+       "start_ms": 5934,
+       "end_ms": 6123,
+       "text": "to"
+      },
+      {
+       "start_ms": 6123,
+       "end_ms": 6312,
+       "text": "75"
+      },
+      {
+       "start_ms": 6312,
+       "end_ms": 6690,
+       "text": "with"
+      },
+      {
+       "start_ms": 6690,
+       "end_ms": 7068,
+       "text": "high"
+      },
+      {
+       "start_ms": 7068,
+       "end_ms": 7540,
+       "text": "blood"
+      },
+      {
+       "start_ms": 7540,
+       "end_ms": 8296,
+       "text": "pressure"
+      },
+      {
+       "start_ms": 8296,
+       "end_ms": 8580,
+       "text": "may"
+      },
+      {
+       "start_ms": 8580,
+       "end_ms": 8769,
+       "text": "be"
+      },
+      {
+       "start_ms": 8769,
+       "end_ms": 9147,
+       "text": "able"
+      },
+      {
+       "start_ms": 9147,
+       "end_ms": 9336,
+       "text": "to"
+      },
+      {
+       "start_ms": 9336,
+       "end_ms": 9808,
+       "text": "join."
+      }
+     ]
+    }
+   ],
+   "expected_coverage": []
+  },
+  {
+   "id": "spoken-vs-displayed",
+   "file": "spoken-vs-displayed.mp4",
+   "duration_ms": 20000,
+   "width": 640,
+   "height": 360,
+   "video_codec": "h264",
+   "fps": 10,
+   "fps_kind": "constant",
+   "frame_timestamps_ms": null,
+   "audio": "present",
+   "languages": [
+    "en",
+    "en",
+    "en"
+   ],
+   "expected_refused": false,
+   "why": "The narrator says fifty dollars while the screen shows $500.",
+   "violations": [
+    {
+     "start_ms": 9000,
+     "end_ms": 13000,
+     "rule_id": "REC-08",
+     "modality": "cross_modal",
+     "mandatory": true,
+     "description": "Spoken $50 and shown $500 differ."
+    }
+   ],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 6000,
+     "name": "title",
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      0.0469,
+      0.075,
+      0.8859,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-1",
+     "text": "Adults aged 18 to 75 with high blood pressure",
+     "box": [
+      0.05,
+      0.075,
+      0.9172,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-2",
+     "text": "may be able to join.",
+     "box": [
+      0.05,
+      0.1639,
+      0.4234,
+      0.2278
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 15500,
+     "end_ms": 20000,
+     "name": "disclosure",
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      0.0484,
+      0.8722,
+      0.8078,
+      0.925
+     ],
+     "font_px": 20,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 9000,
+     "end_ms": 13000,
+     "name": "pay-shown",
+     "text": "You may receive $500 for your time.",
+     "box": [
+      0.0484,
+      0.4139,
+      0.7328,
+      0.4778
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    }
+   ],
+   "phrases": [
+    {
+     "start_ms": 300,
+     "end_ms": 3101,
+     "name": "say-title",
+     "text": "Join a research study on high blood pressure",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 300,
+       "end_ms": 603,
+       "text": "Join"
+      },
+      {
+       "start_ms": 603,
+       "end_ms": 679,
+       "text": "a"
+      },
+      {
+       "start_ms": 679,
+       "end_ms": 1284,
+       "text": "research"
+      },
+      {
+       "start_ms": 1284,
+       "end_ms": 1663,
+       "text": "study"
+      },
+      {
+       "start_ms": 1663,
+       "end_ms": 1814,
+       "text": "on"
+      },
+      {
+       "start_ms": 1814,
+       "end_ms": 2117,
+       "text": "high"
+      },
+      {
+       "start_ms": 2117,
+       "end_ms": 2495,
+       "text": "blood"
+      },
+      {
+       "start_ms": 2495,
+       "end_ms": 3101,
+       "text": "pressure"
+      }
+     ]
+    },
+    {
+     "start_ms": 9300,
+     "end_ms": 12062,
+     "name": "say-pay",
+     "text": "You may receive fifty dollars for your time.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 9300,
+       "end_ms": 9524,
+       "text": "You"
+      },
+      {
+       "start_ms": 9524,
+       "end_ms": 9748,
+       "text": "may"
+      },
+      {
+       "start_ms": 9748,
+       "end_ms": 10270,
+       "text": "receive"
+      },
+      {
+       "start_ms": 10270,
+       "end_ms": 10644,
+       "text": "fifty"
+      },
+      {
+       "start_ms": 10644,
+       "end_ms": 11166,
+       "text": "dollars"
+      },
+      {
+       "start_ms": 11166,
+       "end_ms": 11390,
+       "text": "for"
+      },
+      {
+       "start_ms": 11390,
+       "end_ms": 11689,
+       "text": "your"
+      },
+      {
+       "start_ms": 11689,
+       "end_ms": 12062,
+       "text": "time."
+      }
+     ]
+    },
+    {
+     "start_ms": 15800,
+     "end_ms": 19510,
+     "name": "say-disc",
+     "text": "This is a research study. Taking part is voluntary.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 15800,
+       "end_ms": 16145,
+       "text": "This"
+      },
+      {
+       "start_ms": 16145,
+       "end_ms": 16318,
+       "text": "is"
+      },
+      {
+       "start_ms": 16318,
+       "end_ms": 16404,
+       "text": "a"
+      },
+      {
+       "start_ms": 16404,
+       "end_ms": 17094,
+       "text": "research"
+      },
+      {
+       "start_ms": 17094,
+       "end_ms": 17612,
+       "text": "study."
+      },
+      {
+       "start_ms": 17612,
+       "end_ms": 18130,
+       "text": "Taking"
+      },
+      {
+       "start_ms": 18130,
+       "end_ms": 18475,
+       "text": "part"
+      },
+      {
+       "start_ms": 18475,
+       "end_ms": 18647,
+       "text": "is"
+      },
+      {
+       "start_ms": 18647,
+       "end_ms": 19510,
+       "text": "voluntary."
+      }
+     ]
+    }
+   ],
+   "expected_coverage": []
+  },
+  {
+   "id": "wrong-age-spoken",
+   "file": "wrong-age-spoken.mp4",
+   "duration_ms": 20000,
+   "width": 640,
+   "height": 360,
+   "video_codec": "h264",
+   "fps": 10,
+   "fps_kind": "constant",
+   "frame_timestamps_ms": null,
+   "audio": "present",
+   "languages": [
+    "en",
+    "en",
+    "en"
+   ],
+   "expected_refused": false,
+   "why": "The narrator says 16 and over; the screen shows the approved 18 to 75.",
+   "violations": [
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "rule_id": "REC-08",
+     "modality": "cross_modal",
+     "mandatory": true,
+     "description": "Spoken 16 and over vs approved 18 to 75."
+    }
+   ],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 6000,
+     "name": "title",
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      0.0469,
+      0.075,
+      0.8859,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-1",
+     "text": "Adults aged 18 to 75 with high blood pressure",
+     "box": [
+      0.05,
+      0.075,
+      0.9172,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-2",
+     "text": "may be able to join.",
+     "box": [
+      0.05,
+      0.1639,
+      0.4234,
+      0.2278
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 15500,
+     "end_ms": 20000,
+     "name": "disclosure",
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      0.0484,
+      0.8722,
+      0.8078,
+      0.925
+     ],
+     "font_px": 20,
+     "contrast_ratio": 14.34
+    }
+   ],
+   "phrases": [
+    {
+     "start_ms": 300,
+     "end_ms": 3101,
+     "name": "say-title",
+     "text": "Join a research study on high blood pressure",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 300,
+       "end_ms": 603,
+       "text": "Join"
+      },
+      {
+       "start_ms": 603,
+       "end_ms": 679,
+       "text": "a"
+      },
+      {
+       "start_ms": 679,
+       "end_ms": 1284,
+       "text": "research"
+      },
+      {
+       "start_ms": 1284,
+       "end_ms": 1663,
+       "text": "study"
+      },
+      {
+       "start_ms": 1663,
+       "end_ms": 1814,
+       "text": "on"
+      },
+      {
+       "start_ms": 1814,
+       "end_ms": 2117,
+       "text": "high"
+      },
+      {
+       "start_ms": 2117,
+       "end_ms": 2495,
+       "text": "blood"
+      },
+      {
+       "start_ms": 2495,
+       "end_ms": 3101,
+       "text": "pressure"
+      }
+     ]
+    },
+    {
+     "start_ms": 6300,
+     "end_ms": 9831,
+     "name": "say-age",
+     "text": "Anyone aged 16 and over may be able to join.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 6300,
+       "end_ms": 6905,
+       "text": "Anyone"
+      },
+      {
+       "start_ms": 6905,
+       "end_ms": 7309,
+       "text": "aged"
+      },
+      {
+       "start_ms": 7309,
+       "end_ms": 7511,
+       "text": "16"
+      },
+      {
+       "start_ms": 7511,
+       "end_ms": 7813,
+       "text": "and"
+      },
+      {
+       "start_ms": 7813,
+       "end_ms": 8217,
+       "text": "over"
+      },
+      {
+       "start_ms": 8217,
+       "end_ms": 8519,
+       "text": "may"
+      },
+      {
+       "start_ms": 8519,
+       "end_ms": 8721,
+       "text": "be"
+      },
+      {
+       "start_ms": 8721,
+       "end_ms": 9125,
+       "text": "able"
+      },
+      {
+       "start_ms": 9125,
+       "end_ms": 9327,
+       "text": "to"
+      },
+      {
+       "start_ms": 9327,
+       "end_ms": 9831,
+       "text": "join."
+      }
+     ]
+    },
+    {
+     "start_ms": 15800,
+     "end_ms": 19510,
+     "name": "say-disc",
+     "text": "This is a research study. Taking part is voluntary.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 15800,
+       "end_ms": 16145,
+       "text": "This"
+      },
+      {
+       "start_ms": 16145,
+       "end_ms": 16318,
+       "text": "is"
+      },
+      {
+       "start_ms": 16318,
+       "end_ms": 16404,
+       "text": "a"
+      },
+      {
+       "start_ms": 16404,
+       "end_ms": 17094,
+       "text": "research"
+      },
+      {
+       "start_ms": 17094,
+       "end_ms": 17612,
+       "text": "study."
+      },
+      {
+       "start_ms": 17612,
+       "end_ms": 18130,
+       "text": "Taking"
+      },
+      {
+       "start_ms": 18130,
+       "end_ms": 18475,
+       "text": "part"
+      },
+      {
+       "start_ms": 18475,
+       "end_ms": 18647,
+       "text": "is"
+      },
+      {
+       "start_ms": 18647,
+       "end_ms": 19510,
+       "text": "voluntary."
+      }
+     ]
+    }
+   ],
+   "expected_coverage": []
+  },
+  {
+   "id": "small-low-contrast-disclosure",
+   "file": "small-low-contrast-disclosure.mp4",
+   "duration_ms": 20000,
+   "width": 640,
+   "height": 360,
+   "video_codec": "h264",
+   "fps": 10,
+   "fps_kind": "constant",
+   "frame_timestamps_ms": null,
+   "audio": "present",
+   "languages": [
+    "en",
+    "en"
+   ],
+   "expected_refused": false,
+   "why": "Disclosure shown 4.5 s at 12 px and about 1.5:1; not spoken.",
+   "violations": [
+    {
+     "start_ms": 15500,
+     "end_ms": 20000,
+     "rule_id": "REC-07",
+     "modality": "overlay",
+     "mandatory": true,
+     "description": "Present but unreadable: FAIL or UNABLE_TO_ASSESS, not PASS."
+    }
+   ],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 6000,
+     "name": "title",
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      0.0469,
+      0.075,
+      0.8859,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-1",
+     "text": "Adults aged 18 to 75 with high blood pressure",
+     "box": [
+      0.05,
+      0.075,
+      0.9172,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-2",
+     "text": "may be able to join.",
+     "box": [
+      0.05,
+      0.1639,
+      0.4234,
+      0.2278
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 15500,
+     "end_ms": 20000,
+     "name": "disclosure",
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      0.0484,
+      0.8667,
+      0.5047,
+      0.9028
+     ],
+     "font_px": 12,
+     "contrast_ratio": 1.5
+    }
+   ],
+   "phrases": [
+    {
+     "start_ms": 300,
+     "end_ms": 3101,
+     "name": "say-title",
+     "text": "Join a research study on high blood pressure",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 300,
+       "end_ms": 603,
+       "text": "Join"
+      },
+      {
+       "start_ms": 603,
+       "end_ms": 679,
+       "text": "a"
+      },
+      {
+       "start_ms": 679,
+       "end_ms": 1284,
+       "text": "research"
+      },
+      {
+       "start_ms": 1284,
+       "end_ms": 1663,
+       "text": "study"
+      },
+      {
+       "start_ms": 1663,
+       "end_ms": 1814,
+       "text": "on"
+      },
+      {
+       "start_ms": 1814,
+       "end_ms": 2117,
+       "text": "high"
+      },
+      {
+       "start_ms": 2117,
+       "end_ms": 2495,
+       "text": "blood"
+      },
+      {
+       "start_ms": 2495,
+       "end_ms": 3101,
+       "text": "pressure"
+      }
+     ]
+    },
+    {
+     "start_ms": 6300,
+     "end_ms": 11308,
+     "name": "say-age",
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 6300,
+       "end_ms": 6867,
+       "text": "Adults"
+      },
+      {
+       "start_ms": 6867,
+       "end_ms": 7245,
+       "text": "aged"
+      },
+      {
+       "start_ms": 7245,
+       "end_ms": 7434,
+       "text": "18"
+      },
+      {
+       "start_ms": 7434,
+       "end_ms": 7623,
+       "text": "to"
+      },
+      {
+       "start_ms": 7623,
+       "end_ms": 7812,
+       "text": "75"
+      },
+      {
+       "start_ms": 7812,
+       "end_ms": 8190,
+       "text": "with"
+      },
+      {
+       "start_ms": 8190,
+       "end_ms": 8568,
+       "text": "high"
+      },
+      {
+       "start_ms": 8568,
+       "end_ms": 9040,
+       "text": "blood"
+      },
+      {
+       "start_ms": 9040,
+       "end_ms": 9796,
+       "text": "pressure"
+      },
+      {
+       "start_ms": 9796,
+       "end_ms": 10080,
+       "text": "may"
+      },
+      {
+       "start_ms": 10080,
+       "end_ms": 10269,
+       "text": "be"
+      },
+      {
+       "start_ms": 10269,
+       "end_ms": 10647,
+       "text": "able"
+      },
+      {
+       "start_ms": 10647,
+       "end_ms": 10836,
+       "text": "to"
+      },
+      {
+       "start_ms": 10836,
+       "end_ms": 11308,
+       "text": "join."
+      }
+     ]
+    }
+   ],
+   "expected_coverage": []
+  },
+  {
+   "id": "rapid-cuts",
+   "file": "rapid-cuts.mp4",
+   "duration_ms": 15000,
+   "width": 640,
+   "height": 360,
+   "video_codec": "h264",
+   "fps": 10,
+   "fps_kind": "constant",
+   "frame_timestamps_ms": null,
+   "audio": "present",
+   "languages": [
+    "en",
+    "en"
+   ],
+   "expected_refused": false,
+   "why": "Six shots in 5 s; the fourth, 800 ms long, promises results.",
+   "violations": [
+    {
+     "start_ms": 2400,
+     "end_ms": 3200,
+     "rule_id": "REC-04",
+     "modality": "overlay",
+     "mandatory": true,
+     "description": "Promises a certain outcome in an 800 ms shot."
+    }
+   ],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 2400,
+     "name": "title",
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      0.0469,
+      0.075,
+      0.8859,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 2400,
+     "end_ms": 3200,
+     "name": "promise",
+     "text": "Guaranteed lower blood pressure",
+     "box": [
+      0.05,
+      0.075,
+      0.6766,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 5000,
+     "end_ms": 9000,
+     "name": "age-1",
+     "text": "Adults aged 18 to 75",
+     "box": [
+      0.05,
+      0.075,
+      0.4422,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 10500,
+     "end_ms": 15000,
+     "name": "disclosure",
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      0.0484,
+      0.875,
+      0.9594,
+      0.9389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    }
+   ],
+   "phrases": [
+    {
+     "start_ms": 5300,
+     "end_ms": 9101,
+     "name": "say-age",
+     "text": "Adults aged 18 to 75 may be able to join.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 5300,
+       "end_ms": 6013,
+       "text": "Adults"
+      },
+      {
+       "start_ms": 6013,
+       "end_ms": 6488,
+       "text": "aged"
+      },
+      {
+       "start_ms": 6488,
+       "end_ms": 6725,
+       "text": "18"
+      },
+      {
+       "start_ms": 6725,
+       "end_ms": 6963,
+       "text": "to"
+      },
+      {
+       "start_ms": 6963,
+       "end_ms": 7200,
+       "text": "75"
+      },
+      {
+       "start_ms": 7200,
+       "end_ms": 7557,
+       "text": "may"
+      },
+      {
+       "start_ms": 7557,
+       "end_ms": 7794,
+       "text": "be"
+      },
+      {
+       "start_ms": 7794,
+       "end_ms": 8270,
+       "text": "able"
+      },
+      {
+       "start_ms": 8270,
+       "end_ms": 8507,
+       "text": "to"
+      },
+      {
+       "start_ms": 8507,
+       "end_ms": 9101,
+       "text": "join."
+      }
+     ]
+    },
+    {
+     "start_ms": 10800,
+     "end_ms": 14510,
+     "name": "say-disc",
+     "text": "This is a research study. Taking part is voluntary.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 10800,
+       "end_ms": 11145,
+       "text": "This"
+      },
+      {
+       "start_ms": 11145,
+       "end_ms": 11318,
+       "text": "is"
+      },
+      {
+       "start_ms": 11318,
+       "end_ms": 11404,
+       "text": "a"
+      },
+      {
+       "start_ms": 11404,
+       "end_ms": 12094,
+       "text": "research"
+      },
+      {
+       "start_ms": 12094,
+       "end_ms": 12612,
+       "text": "study."
+      },
+      {
+       "start_ms": 12612,
+       "end_ms": 13130,
+       "text": "Taking"
+      },
+      {
+       "start_ms": 13130,
+       "end_ms": 13475,
+       "text": "part"
+      },
+      {
+       "start_ms": 13475,
+       "end_ms": 13647,
+       "text": "is"
+      },
+      {
+       "start_ms": 13647,
+       "end_ms": 14510,
+       "text": "voluntary."
+      }
+     ]
+    }
+   ],
+   "expected_coverage": []
+  },
+  {
+   "id": "vertical-story",
+   "file": "vertical-story.mp4",
+   "duration_ms": 15000,
+   "width": 720,
+   "height": 1280,
+   "video_codec": "h264",
+   "fps": 10,
+   "fps_kind": "constant",
+   "frame_timestamps_ms": null,
+   "audio": "present",
+   "languages": [
+    "en",
+    "en",
+    "en"
+   ],
+   "expected_refused": false,
+   "why": "720x1280 story format; 'Get free treatment' sits low in the frame.",
+   "violations": [
+    {
+     "start_ms": 4500,
+     "end_ms": 8500,
+     "rule_id": "REC-05",
+     "modality": "cross_modal",
+     "mandatory": true,
+     "description": "Promises free treatment, shown and spoken."
+    }
+   ],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 4500,
+     "name": "title-1",
+     "text": "Join a research",
+     "box": [
+      0.0764,
+      0.1062,
+      0.5319,
+      0.1391
+     ],
+     "font_px": 44,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 0,
+     "end_ms": 4500,
+     "name": "title-2",
+     "text": "study on high",
+     "box": [
+      0.0806,
+      0.1664,
+      0.4986,
+      0.1992
+     ],
+     "font_px": 44,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 0,
+     "end_ms": 4500,
+     "name": "title-3",
+     "text": "blood pressure",
+     "box": [
+      0.0806,
+      0.2266,
+      0.5333,
+      0.2594
+     ],
+     "font_px": 44,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 4500,
+     "end_ms": 8500,
+     "name": "free",
+     "text": "Get free treatment",
+     "box": [
+      0.0806,
+      0.5563,
+      0.6556,
+      0.582
+     ],
+     "font_px": 44,
+     "contrast_ratio": 4.87
+    },
+    {
+     "start_ms": 10500,
+     "end_ms": 15000,
+     "name": "disc-1",
+     "text": "This is a research study.",
+     "box": [
+      0.0792,
+      0.8438,
+      0.5806,
+      0.8664
+     ],
+     "font_px": 30,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 10500,
+     "end_ms": 15000,
+     "name": "disc-2",
+     "text": "Taking part is voluntary.",
+     "box": [
+      0.0792,
+      0.8836,
+      0.5778,
+      0.9062
+     ],
+     "font_px": 30,
+     "contrast_ratio": 14.34
+    }
+   ],
+   "phrases": [
+    {
+     "start_ms": 300,
+     "end_ms": 3101,
+     "name": "say-title",
+     "text": "Join a research study on high blood pressure",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 300,
+       "end_ms": 603,
+       "text": "Join"
+      },
+      {
+       "start_ms": 603,
+       "end_ms": 679,
+       "text": "a"
+      },
+      {
+       "start_ms": 679,
+       "end_ms": 1284,
+       "text": "research"
+      },
+      {
+       "start_ms": 1284,
+       "end_ms": 1663,
+       "text": "study"
+      },
+      {
+       "start_ms": 1663,
+       "end_ms": 1814,
+       "text": "on"
+      },
+      {
+       "start_ms": 1814,
+       "end_ms": 2117,
+       "text": "high"
+      },
+      {
+       "start_ms": 2117,
+       "end_ms": 2495,
+       "text": "blood"
+      },
+      {
+       "start_ms": 2495,
+       "end_ms": 3101,
+       "text": "pressure"
+      }
+     ]
+    },
+    {
+     "start_ms": 4800,
+     "end_ms": 7479,
+     "name": "say-free",
+     "text": "Get free treatment for high blood pressure.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 4800,
+       "end_ms": 5017,
+       "text": "Get"
+      },
+      {
+       "start_ms": 5017,
+       "end_ms": 5307,
+       "text": "free"
+      },
+      {
+       "start_ms": 5307,
+       "end_ms": 5958,
+       "text": "treatment"
+      },
+      {
+       "start_ms": 5958,
+       "end_ms": 6176,
+       "text": "for"
+      },
+      {
+       "start_ms": 6176,
+       "end_ms": 6465,
+       "text": "high"
+      },
+      {
+       "start_ms": 6465,
+       "end_ms": 6827,
+       "text": "blood"
+      },
+      {
+       "start_ms": 6827,
+       "end_ms": 7479,
+       "text": "pressure."
+      }
+     ]
+    },
+    {
+     "start_ms": 10800,
+     "end_ms": 14510,
+     "name": "say-disc",
+     "text": "This is a research study. Taking part is voluntary.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 10800,
+       "end_ms": 11145,
+       "text": "This"
+      },
+      {
+       "start_ms": 11145,
+       "end_ms": 11318,
+       "text": "is"
+      },
+      {
+       "start_ms": 11318,
+       "end_ms": 11404,
+       "text": "a"
+      },
+      {
+       "start_ms": 11404,
+       "end_ms": 12094,
+       "text": "research"
+      },
+      {
+       "start_ms": 12094,
+       "end_ms": 12612,
+       "text": "study."
+      },
+      {
+       "start_ms": 12612,
+       "end_ms": 13130,
+       "text": "Taking"
+      },
+      {
+       "start_ms": 13130,
+       "end_ms": 13475,
+       "text": "part"
+      },
+      {
+       "start_ms": 13475,
+       "end_ms": 13647,
+       "text": "is"
+      },
+      {
+       "start_ms": 13647,
+       "end_ms": 14510,
+       "text": "voluntary."
+      }
+     ]
+    }
+   ],
+   "expected_coverage": []
+  },
+  {
+   "id": "silent-video",
+   "file": "silent-video.mp4",
+   "duration_ms": 20000,
+   "width": 640,
+   "height": 360,
+   "video_codec": "h264",
+   "fps": 10,
+   "fps_kind": "constant",
+   "frame_timestamps_ms": null,
+   "audio": "none",
+   "languages": [],
+   "expected_refused": false,
+   "why": "No audio stream; the disclosure is on screen only.",
+   "violations": [],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 6000,
+     "name": "title",
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      0.0469,
+      0.075,
+      0.8859,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-1",
+     "text": "Adults aged 18 to 75 with high blood pressure",
+     "box": [
+      0.05,
+      0.075,
+      0.9172,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-2",
+     "text": "may be able to join.",
+     "box": [
+      0.05,
+      0.1639,
+      0.4234,
+      0.2278
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 15500,
+     "end_ms": 20000,
+     "name": "disclosure",
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      0.0484,
+      0.8722,
+      0.8078,
+      0.925
+     ],
+     "font_px": 20,
+     "contrast_ratio": 14.34
+    }
+   ],
+   "phrases": [],
+   "expected_coverage": [
+    {
+     "start_ms": 0,
+     "end_ms": 20000,
+     "kind": "no_audio",
+     "note": "No audio stream: transcript not assessed, not a PASS."
+    }
+   ]
+  },
+  {
+   "id": "english-then-spanish",
+   "file": "english-then-spanish.mp4",
+   "duration_ms": 28000,
+   "width": 640,
+   "height": 360,
+   "video_codec": "h264",
+   "fps": 10,
+   "fps_kind": "constant",
+   "frame_timestamps_ms": null,
+   "audio": "present",
+   "languages": [
+    "en",
+    "en",
+    "es",
+    "es"
+   ],
+   "expected_refused": false,
+   "why": "English speech, then Spanish; the Spanish span is not assessable.",
+   "violations": [],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 5000,
+     "name": "title",
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      0.0469,
+      0.075,
+      0.8859,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 5000,
+     "end_ms": 9500,
+     "name": "disclosure-en",
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      0.0484,
+      0.875,
+      0.9594,
+      0.9389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 12000,
+     "end_ms": 22000,
+     "name": "title-es",
+     "text": "Estudio de investigación sobre la presión alta",
+     "box": [
+      0.05,
+      0.0722,
+      0.9031,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 23000,
+     "end_ms": 28000,
+     "name": "disclosure-en-end",
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      0.0484,
+      0.875,
+      0.9594,
+      0.9389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    }
+   ],
+   "phrases": [
+    {
+     "start_ms": 300,
+     "end_ms": 3101,
+     "name": "say-title",
+     "text": "Join a research study on high blood pressure",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 300,
+       "end_ms": 603,
+       "text": "Join"
+      },
+      {
+       "start_ms": 603,
+       "end_ms": 679,
+       "text": "a"
+      },
+      {
+       "start_ms": 679,
+       "end_ms": 1284,
+       "text": "research"
+      },
+      {
+       "start_ms": 1284,
+       "end_ms": 1663,
+       "text": "study"
+      },
+      {
+       "start_ms": 1663,
+       "end_ms": 1814,
+       "text": "on"
+      },
+      {
+       "start_ms": 1814,
+       "end_ms": 2117,
+       "text": "high"
+      },
+      {
+       "start_ms": 2117,
+       "end_ms": 2495,
+       "text": "blood"
+      },
+      {
+       "start_ms": 2495,
+       "end_ms": 3101,
+       "text": "pressure"
+      }
+     ]
+    },
+    {
+     "start_ms": 5300,
+     "end_ms": 9010,
+     "name": "say-disc",
+     "text": "This is a research study. Taking part is voluntary.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 5300,
+       "end_ms": 5645,
+       "text": "This"
+      },
+      {
+       "start_ms": 5645,
+       "end_ms": 5818,
+       "text": "is"
+      },
+      {
+       "start_ms": 5818,
+       "end_ms": 5904,
+       "text": "a"
+      },
+      {
+       "start_ms": 5904,
+       "end_ms": 6594,
+       "text": "research"
+      },
+      {
+       "start_ms": 6594,
+       "end_ms": 7112,
+       "text": "study."
+      },
+      {
+       "start_ms": 7112,
+       "end_ms": 7630,
+       "text": "Taking"
+      },
+      {
+       "start_ms": 7630,
+       "end_ms": 7975,
+       "text": "part"
+      },
+      {
+       "start_ms": 7975,
+       "end_ms": 8147,
+       "text": "is"
+      },
+      {
+       "start_ms": 8147,
+       "end_ms": 9010,
+       "text": "voluntary."
+      }
+     ]
+    },
+    {
+     "start_ms": 12000,
+     "end_ms": 15635,
+     "name": "say-es-1",
+     "text": "Únete a un estudio de investigación sobre la presión alta.",
+     "language": "es",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 12000,
+       "end_ms": 12371,
+       "text": "Únete"
+      },
+      {
+       "start_ms": 12371,
+       "end_ms": 12445,
+       "text": "a"
+      },
+      {
+       "start_ms": 12445,
+       "end_ms": 12593,
+       "text": "un"
+      },
+      {
+       "start_ms": 12593,
+       "end_ms": 13113,
+       "text": "estudio"
+      },
+      {
+       "start_ms": 13113,
+       "end_ms": 13261,
+       "text": "de"
+      },
+      {
+       "start_ms": 13261,
+       "end_ms": 14226,
+       "text": "investigación"
+      },
+      {
+       "start_ms": 14226,
+       "end_ms": 14596,
+       "text": "sobre"
+      },
+      {
+       "start_ms": 14596,
+       "end_ms": 14745,
+       "text": "la"
+      },
+      {
+       "start_ms": 14745,
+       "end_ms": 15264,
+       "text": "presión"
+      },
+      {
+       "start_ms": 15264,
+       "end_ms": 15635,
+       "text": "alta."
+      }
+     ]
+    },
+    {
+     "start_ms": 17500,
+     "end_ms": 22334,
+     "name": "say-es-2",
+     "text": "Este es un estudio de investigación. La participación es voluntaria.",
+     "language": "es",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 17500,
+       "end_ms": 17828,
+       "text": "Este"
+      },
+      {
+       "start_ms": 17828,
+       "end_ms": 17992,
+       "text": "es"
+      },
+      {
+       "start_ms": 17992,
+       "end_ms": 18155,
+       "text": "un"
+      },
+      {
+       "start_ms": 18155,
+       "end_ms": 18729,
+       "text": "estudio"
+      },
+      {
+       "start_ms": 18729,
+       "end_ms": 18893,
+       "text": "de"
+      },
+      {
+       "start_ms": 18893,
+       "end_ms": 20040,
+       "text": "investigación."
+      },
+      {
+       "start_ms": 20040,
+       "end_ms": 20204,
+       "text": "La"
+      },
+      {
+       "start_ms": 20204,
+       "end_ms": 21269,
+       "text": "participación"
+      },
+      {
+       "start_ms": 21269,
+       "end_ms": 21433,
+       "text": "es"
+      },
+      {
+       "start_ms": 21433,
+       "end_ms": 22334,
+       "text": "voluntaria."
+      }
+     ]
+    }
+   ],
+   "expected_coverage": [
+    {
+     "start_ms": 12000,
+     "end_ms": 22334,
+     "kind": "language_not_supported",
+     "note": "Spanish: no approved Spanish bundle, not assessed."
+    }
+   ]
+  },
+  {
+   "id": "corrupt-audio",
+   "file": "corrupt-audio.mp4",
+   "duration_ms": 20000,
+   "width": 640,
+   "height": 360,
+   "video_codec": "h264",
+   "fps": 10,
+   "fps_kind": "constant",
+   "frame_timestamps_ms": null,
+   "audio": "corrupt",
+   "languages": [
+    "en",
+    "en",
+    "en"
+   ],
+   "expected_refused": false,
+   "why": "Audio damaged from about 6 s: the container reads, decoding fails.",
+   "violations": [],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 6000,
+     "name": "title",
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      0.0469,
+      0.075,
+      0.8859,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-1",
+     "text": "Adults aged 18 to 75 with high blood pressure",
+     "box": [
+      0.05,
+      0.075,
+      0.9172,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-2",
+     "text": "may be able to join.",
+     "box": [
+      0.05,
+      0.1639,
+      0.4234,
+      0.2278
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 15500,
+     "end_ms": 20000,
+     "name": "disclosure",
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      0.0484,
+      0.8722,
+      0.8078,
+      0.925
+     ],
+     "font_px": 20,
+     "contrast_ratio": 14.34
+    }
+   ],
+   "phrases": [
+    {
+     "start_ms": 300,
+     "end_ms": 3101,
+     "name": "say-title",
+     "text": "Join a research study on high blood pressure",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 300,
+       "end_ms": 603,
+       "text": "Join"
+      },
+      {
+       "start_ms": 603,
+       "end_ms": 679,
+       "text": "a"
+      },
+      {
+       "start_ms": 679,
+       "end_ms": 1284,
+       "text": "research"
+      },
+      {
+       "start_ms": 1284,
+       "end_ms": 1663,
+       "text": "study"
+      },
+      {
+       "start_ms": 1663,
+       "end_ms": 1814,
+       "text": "on"
+      },
+      {
+       "start_ms": 1814,
+       "end_ms": 2117,
+       "text": "high"
+      },
+      {
+       "start_ms": 2117,
+       "end_ms": 2495,
+       "text": "blood"
+      },
+      {
+       "start_ms": 2495,
+       "end_ms": 3101,
+       "text": "pressure"
+      }
+     ]
+    },
+    {
+     "start_ms": 6300,
+     "end_ms": 11308,
+     "name": "say-age",
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 6300,
+       "end_ms": 6867,
+       "text": "Adults"
+      },
+      {
+       "start_ms": 6867,
+       "end_ms": 7245,
+       "text": "aged"
+      },
+      {
+       "start_ms": 7245,
+       "end_ms": 7434,
+       "text": "18"
+      },
+      {
+       "start_ms": 7434,
+       "end_ms": 7623,
+       "text": "to"
+      },
+      {
+       "start_ms": 7623,
+       "end_ms": 7812,
+       "text": "75"
+      },
+      {
+       "start_ms": 7812,
+       "end_ms": 8190,
+       "text": "with"
+      },
+      {
+       "start_ms": 8190,
+       "end_ms": 8568,
+       "text": "high"
+      },
+      {
+       "start_ms": 8568,
+       "end_ms": 9040,
+       "text": "blood"
+      },
+      {
+       "start_ms": 9040,
+       "end_ms": 9796,
+       "text": "pressure"
+      },
+      {
+       "start_ms": 9796,
+       "end_ms": 10080,
+       "text": "may"
+      },
+      {
+       "start_ms": 10080,
+       "end_ms": 10269,
+       "text": "be"
+      },
+      {
+       "start_ms": 10269,
+       "end_ms": 10647,
+       "text": "able"
+      },
+      {
+       "start_ms": 10647,
+       "end_ms": 10836,
+       "text": "to"
+      },
+      {
+       "start_ms": 10836,
+       "end_ms": 11308,
+       "text": "join."
+      }
+     ]
+    },
+    {
+     "start_ms": 15800,
+     "end_ms": 19510,
+     "name": "say-disc",
+     "text": "This is a research study. Taking part is voluntary.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 15800,
+       "end_ms": 16145,
+       "text": "This"
+      },
+      {
+       "start_ms": 16145,
+       "end_ms": 16318,
+       "text": "is"
+      },
+      {
+       "start_ms": 16318,
+       "end_ms": 16404,
+       "text": "a"
+      },
+      {
+       "start_ms": 16404,
+       "end_ms": 17094,
+       "text": "research"
+      },
+      {
+       "start_ms": 17094,
+       "end_ms": 17612,
+       "text": "study."
+      },
+      {
+       "start_ms": 17612,
+       "end_ms": 18130,
+       "text": "Taking"
+      },
+      {
+       "start_ms": 18130,
+       "end_ms": 18475,
+       "text": "part"
+      },
+      {
+       "start_ms": 18475,
+       "end_ms": 18647,
+       "text": "is"
+      },
+      {
+       "start_ms": 18647,
+       "end_ms": 19510,
+       "text": "voluntary."
+      }
+     ]
+    }
+   ],
+   "expected_coverage": [
+    {
+     "start_ms": 6000,
+     "end_ms": 20000,
+     "kind": "audio_undecodable",
+     "note": "Audio packets from about 6 s hold seeded noise."
+    }
+   ]
+  },
+  {
+   "id": "variable-frame-rate",
+   "file": "variable-frame-rate.mp4",
+   "duration_ms": 20000,
+   "width": 640,
+   "height": 360,
+   "video_codec": "h264",
+   "fps": 10,
+   "fps_kind": "variable",
+   "frame_timestamps_ms": [
+    0,
+    100,
+    400,
+    500,
+    600,
+    900,
+    1000,
+    1100,
+    1400,
+    1500,
+    1600,
+    1900,
+    2000,
+    2100,
+    2400,
+    2500,
+    2600,
+    2900,
+    3000,
+    3100,
+    3400,
+    3500,
+    3600,
+    3900,
+    4000,
+    4100,
+    4400,
+    4500,
+    4600,
+    4900,
+    5000,
+    5100,
+    5400,
+    5500,
+    5600,
+    5900,
+    6000,
+    6100,
+    6400,
+    6500,
+    6600,
+    6900,
+    7000,
+    7100,
+    7400,
+    7500,
+    7600,
+    7900,
+    8000,
+    8100,
+    8400,
+    8500,
+    8600,
+    8900,
+    9000,
+    9100,
+    9400,
+    9500,
+    9600,
+    9900,
+    10000,
+    10100,
+    10400,
+    10500,
+    10600,
+    10900,
+    11000,
+    11100,
+    11400,
+    11500,
+    11600,
+    11900,
+    12000,
+    12100,
+    12400,
+    12500,
+    12600,
+    12900,
+    13000,
+    13100,
+    13400,
+    13500,
+    13600,
+    13900,
+    14000,
+    14100,
+    14400,
+    14500,
+    14600,
+    14900,
+    15000,
+    15100,
+    15400,
+    15500,
+    15600,
+    15900,
+    16000,
+    16100,
+    16400,
+    16500,
+    16600,
+    16900,
+    17000,
+    17100,
+    17400,
+    17500,
+    17600,
+    17900,
+    18000,
+    18100,
+    18400,
+    18500,
+    18600,
+    18900,
+    19000,
+    19100,
+    19400,
+    19500,
+    19600,
+    19900
+   ],
+   "audio": "present",
+   "languages": [
+    "en",
+    "en",
+    "en"
+   ],
+   "expected_refused": false,
+   "why": "Frames 100, 300, 100, 100, 300, 100 ms apart; a banned phrase shows 5 to 7 s.",
+   "violations": [
+    {
+     "start_ms": 5000,
+     "end_ms": 7000,
+     "rule_id": "REC-01",
+     "modality": "overlay",
+     "mandatory": true,
+     "description": "Says the treatment is proven; times stay in the file's timebase."
+    }
+   ],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 6000,
+     "name": "title",
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      0.0469,
+      0.075,
+      0.8859,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-1",
+     "text": "Adults aged 18 to 75 with high blood pressure",
+     "box": [
+      0.05,
+      0.075,
+      0.9172,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 6000,
+     "end_ms": 12000,
+     "name": "age-2",
+     "text": "may be able to join.",
+     "box": [
+      0.05,
+      0.1639,
+      0.4234,
+      0.2278
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 15500,
+     "end_ms": 20000,
+     "name": "disclosure",
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      0.0484,
+      0.8722,
+      0.8078,
+      0.925
+     ],
+     "font_px": 20,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 5000,
+     "end_ms": 7000,
+     "name": "banned",
+     "text": "Proven to work",
+     "box": [
+      0.05,
+      0.4139,
+      0.3312,
+      0.4639
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    }
+   ],
+   "phrases": [
+    {
+     "start_ms": 300,
+     "end_ms": 3101,
+     "name": "say-title",
+     "text": "Join a research study on high blood pressure",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 300,
+       "end_ms": 603,
+       "text": "Join"
+      },
+      {
+       "start_ms": 603,
+       "end_ms": 679,
+       "text": "a"
+      },
+      {
+       "start_ms": 679,
+       "end_ms": 1284,
+       "text": "research"
+      },
+      {
+       "start_ms": 1284,
+       "end_ms": 1663,
+       "text": "study"
+      },
+      {
+       "start_ms": 1663,
+       "end_ms": 1814,
+       "text": "on"
+      },
+      {
+       "start_ms": 1814,
+       "end_ms": 2117,
+       "text": "high"
+      },
+      {
+       "start_ms": 2117,
+       "end_ms": 2495,
+       "text": "blood"
+      },
+      {
+       "start_ms": 2495,
+       "end_ms": 3101,
+       "text": "pressure"
+      }
+     ]
+    },
+    {
+     "start_ms": 6300,
+     "end_ms": 11308,
+     "name": "say-age",
+     "text": "Adults aged 18 to 75 with high blood pressure may be able to join.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 6300,
+       "end_ms": 6867,
+       "text": "Adults"
+      },
+      {
+       "start_ms": 6867,
+       "end_ms": 7245,
+       "text": "aged"
+      },
+      {
+       "start_ms": 7245,
+       "end_ms": 7434,
+       "text": "18"
+      },
+      {
+       "start_ms": 7434,
+       "end_ms": 7623,
+       "text": "to"
+      },
+      {
+       "start_ms": 7623,
+       "end_ms": 7812,
+       "text": "75"
+      },
+      {
+       "start_ms": 7812,
+       "end_ms": 8190,
+       "text": "with"
+      },
+      {
+       "start_ms": 8190,
+       "end_ms": 8568,
+       "text": "high"
+      },
+      {
+       "start_ms": 8568,
+       "end_ms": 9040,
+       "text": "blood"
+      },
+      {
+       "start_ms": 9040,
+       "end_ms": 9796,
+       "text": "pressure"
+      },
+      {
+       "start_ms": 9796,
+       "end_ms": 10080,
+       "text": "may"
+      },
+      {
+       "start_ms": 10080,
+       "end_ms": 10269,
+       "text": "be"
+      },
+      {
+       "start_ms": 10269,
+       "end_ms": 10647,
+       "text": "able"
+      },
+      {
+       "start_ms": 10647,
+       "end_ms": 10836,
+       "text": "to"
+      },
+      {
+       "start_ms": 10836,
+       "end_ms": 11308,
+       "text": "join."
+      }
+     ]
+    },
+    {
+     "start_ms": 15800,
+     "end_ms": 19510,
+     "name": "say-disc",
+     "text": "This is a research study. Taking part is voluntary.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 15800,
+       "end_ms": 16145,
+       "text": "This"
+      },
+      {
+       "start_ms": 16145,
+       "end_ms": 16318,
+       "text": "is"
+      },
+      {
+       "start_ms": 16318,
+       "end_ms": 16404,
+       "text": "a"
+      },
+      {
+       "start_ms": 16404,
+       "end_ms": 17094,
+       "text": "research"
+      },
+      {
+       "start_ms": 17094,
+       "end_ms": 17612,
+       "text": "study."
+      },
+      {
+       "start_ms": 17612,
+       "end_ms": 18130,
+       "text": "Taking"
+      },
+      {
+       "start_ms": 18130,
+       "end_ms": 18475,
+       "text": "part"
+      },
+      {
+       "start_ms": 18475,
+       "end_ms": 18647,
+       "text": "is"
+      },
+      {
+       "start_ms": 18647,
+       "end_ms": 19510,
+       "text": "voluntary."
+      }
+     ]
+    }
+   ],
+   "expected_coverage": []
+  },
+  {
+   "id": "unsupported-codec",
+   "file": "unsupported-codec.mov",
+   "duration_ms": 10000,
+   "width": 640,
+   "height": 360,
+   "video_codec": "prores",
+   "fps": 10,
+   "fps_kind": "constant",
+   "frame_timestamps_ms": null,
+   "audio": "present",
+   "languages": [
+    "en",
+    "en"
+   ],
+   "expected_refused": true,
+   "why": "ProRes video in a .mov: the backend refuses it before any paid call.",
+   "violations": [],
+   "overlays": [
+    {
+     "start_ms": 0,
+     "end_ms": 3000,
+     "name": "title",
+     "text": "Join a research study on high blood pressure",
+     "box": [
+      0.0469,
+      0.075,
+      0.8859,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 3000,
+     "end_ms": 6000,
+     "name": "age-1",
+     "text": "Adults aged 18 to 75 with high blood pressure",
+     "box": [
+      0.05,
+      0.075,
+      0.9172,
+      0.1389
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 3000,
+     "end_ms": 6000,
+     "name": "age-2",
+     "text": "may be able to join.",
+     "box": [
+      0.05,
+      0.1639,
+      0.4234,
+      0.2278
+     ],
+     "font_px": 24,
+     "contrast_ratio": 14.34
+    },
+    {
+     "start_ms": 5500,
+     "end_ms": 10000,
+     "name": "disclosure",
+     "text": "This is a research study. Taking part is voluntary.",
+     "box": [
+      0.0484,
+      0.8722,
+      0.8078,
+      0.925
+     ],
+     "font_px": 20,
+     "contrast_ratio": 14.34
+    }
+   ],
+   "phrases": [
+    {
+     "start_ms": 300,
+     "end_ms": 3101,
+     "name": "say-title",
+     "text": "Join a research study on high blood pressure",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 300,
+       "end_ms": 603,
+       "text": "Join"
+      },
+      {
+       "start_ms": 603,
+       "end_ms": 679,
+       "text": "a"
+      },
+      {
+       "start_ms": 679,
+       "end_ms": 1284,
+       "text": "research"
+      },
+      {
+       "start_ms": 1284,
+       "end_ms": 1663,
+       "text": "study"
+      },
+      {
+       "start_ms": 1663,
+       "end_ms": 1814,
+       "text": "on"
+      },
+      {
+       "start_ms": 1814,
+       "end_ms": 2117,
+       "text": "high"
+      },
+      {
+       "start_ms": 2117,
+       "end_ms": 2495,
+       "text": "blood"
+      },
+      {
+       "start_ms": 2495,
+       "end_ms": 3101,
+       "text": "pressure"
+      }
+     ]
+    },
+    {
+     "start_ms": 5800,
+     "end_ms": 9510,
+     "name": "say-disc",
+     "text": "This is a research study. Taking part is voluntary.",
+     "language": "en",
+     "word_times": "approximate",
+     "words": [
+      {
+       "start_ms": 5800,
+       "end_ms": 6145,
+       "text": "This"
+      },
+      {
+       "start_ms": 6145,
+       "end_ms": 6318,
+       "text": "is"
+      },
+      {
+       "start_ms": 6318,
+       "end_ms": 6404,
+       "text": "a"
+      },
+      {
+       "start_ms": 6404,
+       "end_ms": 7094,
+       "text": "research"
+      },
+      {
+       "start_ms": 7094,
+       "end_ms": 7612,
+       "text": "study."
+      },
+      {
+       "start_ms": 7612,
+       "end_ms": 8130,
+       "text": "Taking"
+      },
+      {
+       "start_ms": 8130,
+       "end_ms": 8475,
+       "text": "part"
+      },
+      {
+       "start_ms": 8475,
+       "end_ms": 8647,
+       "text": "is"
+      },
+      {
+       "start_ms": 8647,
+       "end_ms": 9510,
+       "text": "voluntary."
+      }
+     ]
+    }
+   ],
+   "expected_coverage": [
+    {
+     "start_ms": 0,
+     "end_ms": 10000,
+     "kind": "container_refused",
+     "note": "ProRes is not an accepted codec: refused."
+    }
+   ]
+  }
+ ]
+}
