@@ -19,7 +19,9 @@ jobs:
   checks:
     name: Lint, types, migrations, tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The full suite takes 12-15 minutes since the 4-6 Dec merges; 15 cancelled main's CI and the
+    # first staging deploy (6 Dec). 30 leaves room while still stopping a hung run.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
