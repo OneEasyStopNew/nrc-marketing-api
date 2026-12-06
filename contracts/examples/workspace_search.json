@@ -1,0 +1,59 @@
+{
+  "_note": "Workspace list searches for the web app (PR #17): POST /creatives/search and POST /approvals/search. All data is synthetic. Read-only POSTs with no Idempotency-Key, so the search words stay out of URLs and logs (OR-102). Validated against the API schemas and against the web app's zod schemas (tests/web_zod.py) by tests/test_contract.py. See docs/workspace-search.md for where each field comes from.",
+  "draft_page": {
+    "request": "POST /v1/marketing/creatives/search  (creator, X-Tenant-Id: 7b0e6a52-...)  {\"sort\": \"updated_at\", \"direction\": \"desc\", \"page\": 1, \"page_size\": 20, \"review\": [\"NOT_SUBMITTED\", \"PENDING\"], \"q\": \"blood pressure\"}",
+    "status": 200,
+    "schema": "DraftPage",
+    "body": {
+      "items": [
+        {
+          "id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+          "study_id": "8c1e4f7a-2b5d-4c9e-a0f3-6d8b1e4a7c25",
+          "study_title": "[SYNTHETIC] Hypertension Outcomes Study",
+          "version": 3,
+          "prompt_preview": "Invite adults with high blood pressure to learn about our research study near Au",
+          "updated_at": "2026-12-05T16:42:08Z",
+          "created_at": "2026-12-02T10:15:30Z",
+          "created_by": "creator-priya",
+          "validation": "PASS",
+          "review": "PENDING",
+          "has_image": false
+        },
+        {
+          "id": "9e3a7c1d-5f2b-4e84-8a6c-0b1d3f5e7a90",
+          "study_id": "8c1e4f7a-2b5d-4c9e-a0f3-6d8b1e4a7c25",
+          "study_title": "[SYNTHETIC] Hypertension Outcomes Study",
+          "version": 1,
+          "prompt_preview": "Blood pressure check-ins for a research study: short visits, travel costs covere",
+          "updated_at": "2026-12-04T09:05:51Z",
+          "created_at": "2026-12-04T09:05:51Z",
+          "created_by": "creator-marco",
+          "validation": "FAIL",
+          "review": "NOT_SUBMITTED",
+          "has_image": true
+        },
+        {
+          "id": "1b6d9f2e-8a4c-4d37-b5e0-7c2a4e6f8b13",
+          "study_id": "3a5c7e9b-1d2f-4a6b-8c0d-2e4f6a8b0c19",
+          "study_title": "[SYNTHETIC] Sleep and Blood Pressure Study",
+          "version": 2,
+          "prompt_preview": "Do you sleep fewer than six hours and have high blood pressure? Learn about a st",
+          "updated_at": "2026-12-03T14:27:00Z",
+          "created_at": "2026-12-01T08:40:12Z",
+          "created_by": "creator-priya",
+          "validation": "RUNNING",
+          "review": "NOT_SUBMITTED",
+          "has_image": false
+        }
+      ],
+      "total": 3,
+      "page": 1,
+      "page_size": 20,
+      "counts": {
+        "PASS": 1,
+        "FAIL": 1,
+        "RUNNING": 1
+      }
+    }
+  }
+}

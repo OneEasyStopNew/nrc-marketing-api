@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import BaseModel
@@ -59,8 +60,14 @@ from app.schemas.validations import (
     ValidationAccepted,
     ValidationRunRead,
 )
+from app.schemas.workspace_search import DraftPage
 from scripts.export_openapi import CONTRACT_PATH, render
+from tests.web_zod import DRAFT_SUMMARY, DRAFT_VALIDATION, Field, check_page
 
+# Example bodies the web app parses with its own zod schemas (web PR #17, src/api/workspace.ts).
+WEB_SCHEMAS: dict[str, tuple[dict[str, Field], tuple[str, ...]]] = {
+    "DraftPage": (DRAFT_SUMMARY, DRAFT_VALIDATION),
+}
 EXAMPLE_FILES = sorted(
     (Path(__file__).resolve().parents[1] / "contracts" / "examples").glob("*.json")
 )
@@ -84,6 +91,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         ContextRead,
         CreativeRead,
         CreativeVersionPage,
+        DraftPage,
         ErrorBody,
         GenerationEligibility,
         GenerationModelList,
@@ -200,3 +208,25 @@ def test_example_matches_schema(file: str, name: str) -> None:
         if isinstance(run, ValidationAccepted | ValidationRunRead):
             # The API uses the job's id as the run's id (test_validation_jobs._queued checks it).
             assert run.job_id == run.validation_run_id
+
+
+def _web_examples() -> list[tuple[str, str]]:
+    return [
+        (file, name) for file, name in _examples() if _example(file, name)["schema"] in WEB_SCHEMAS
+    ]
+
+
+def _example(file: str, name: str) -> dict[str, Any]:
+    path = next(path for path in EXAMPLE_FILES if path.name == file)
+    example: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))[name]
+    return example
+
+
+@pytest.mark.parametrize(("file", "name"), _web_examples())
+def test_workspace_example_parses_under_the_web_apps_schema(file: str, name: str) -> None:
+    # The same checks the web app's zod schemas make: field names, JSON types, nullability,
+    # enum values, ISO date-times with an offset and counts keyed by enum value.
+    example = _example(file, name)
+    item, keys = WEB_SCHEMAS[example["schema"]]
+
+    assert check_page(example["body"], item, keys) == []
