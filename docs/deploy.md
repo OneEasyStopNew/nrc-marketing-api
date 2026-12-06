@@ -257,8 +257,10 @@ will read.
 `tests/test_chart_values.py` loads the staging env into the app's own settings and checks what
 the app does with it: live text and image validation on the chosen model (Textract for OCR),
 approvals that expire after one day with a separate reviewer, the Meta callback on the path the
-API serves, and publishing off. It runs in CI on every commit, so it covers the deploy commit.
-`PUBLISHING_MODE` goes to `live` only with a values change made on purpose.
+API serves, and live publishing through the approval guard. It runs in CI on every commit, so it
+covers the deploy commit. `PUBLISHING_MODE` is `live` for the 7 Dec demo; to stop all publishing
+from staging, set it to `off` and deploy (a tenant's emergency pause,
+`POST /publishing-controls/pause`, needs no deploy).
 
 Waiting on code: the live malware scanner (Firoz, #58) before `mediaWorker.replicas` goes to 1.
 

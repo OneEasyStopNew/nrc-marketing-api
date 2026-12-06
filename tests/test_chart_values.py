@@ -16,6 +16,7 @@ from app.api.deps import get_approval_rules
 from app.core.config import Settings
 from app.main import create_app
 from app.services.channel_accounts import CALLBACK_PATH, meta_config
+from app.services.providers.meta_publisher import HttpMetaPublisher
 from app.services.providers.ocr import TEXTRACT_ENGINE_VERSION, engine_version_for
 from app.services.providers.text_judge import image_judge_model_id
 from app.workers.publications import build_publishing, check_publishing_settings
@@ -130,20 +131,23 @@ def test_staging_meta_callback_is_the_registered_uri_on_a_path_the_api_serves(
     assert create_app().url_path_for(CALLBACK_ROUTE) == CALLBACK_PATH
 
 
-async def test_staging_publishing_is_off_until_switched_on(
+async def test_staging_publishes_live_through_the_approval_guard(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Set explicitly in values-staging.yaml, so nothing reaches Facebook before someone changes
-    # it on purpose.
+    # Live, never the simulator: the worker starts (guard wired, Meta secret, token key and bucket
+    # all present) and posts through the real Graph API adapter, after the approval guard.
     settings = _staging_settings(monkeypatch)
-    assert _staging_env()["PUBLISHING_MODE"] == "off"
-    assert settings.publishing_mode == "off"
+    assert _staging_env()["PUBLISHING_MODE"] == "live"
+    assert settings.publishing_mode == "live"
 
     check_publishing_settings(settings)
     async with httpx.AsyncClient() as http:
         publishing = build_publishing(settings, http)
 
-    assert publishing.publisher is None
+    assert isinstance(publishing.publisher, HttpMetaPublisher)
+    assert publishing.guard is not None
+    assert publishing.cipher is not None
+    assert publishing.media is not None
 
 
 def test_media_worker_tmp_holds_an_upload_and_a_leftover() -> None:

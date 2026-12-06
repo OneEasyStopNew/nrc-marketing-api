@@ -52,10 +52,11 @@ env:
   # Approvals (NRC-12) last one day on staging, so an approval given over the weekend shows as
   # expired (blocked before anything is sent) in Monday's demo.
   APPROVAL_VALIDITY_DAYS: "1"
-  # Off until someone switches it on on purpose (a values change and a deploy): nothing reaches
-  # Facebook from staging before then. "live" needs the approval guard (in main since #52) and the
-  # Meta Secret.
-  PUBLISHING_MODE: "off"
+  # Live for the 7 Dec demo (Prabhu's plan, 6 Dec): the connector worker posts approved creatives
+  # to the Meta app's test Pages. The worker refuses to start live without the approval guard (in
+  # main since #52), the Meta Secret (marketing-meta) and the media bucket. Set "off" again to stop
+  # all publishing from staging; the per-tenant emergency pause needs no deploy.
+  PUBLISHING_MODE: live
   # Meta (NRC-13): the staging app is owned by OctavoLab and in development mode, so only people
   # with a role on the app can connect. App id, secret and token key come from Secret
   # marketing-meta (below). The callback is served at /webhooks/meta/oauth/callback (outside /v1)
