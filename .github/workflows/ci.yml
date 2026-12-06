@@ -4,12 +4,15 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The staging deploy runs these same checks first.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # github.workflow is the caller's name when called, so a deploy's checks never cancel CI's.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -135,3 +138,208 @@ jobs:
         run: |
           uv export --locked --no-dev --no-emit-project --format requirements-txt -o requirements-audit.txt
           uvx pip-audit@2.10.0 -r requirements-audit.txt --require-hashes --disable-pip
+
+  chart:
+    name: Helm chart lints and renders
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+
+      # Every check says what it ran and what it got: a bare `test` or a render sent to /dev/null
+      # fails the step with exit 1 and nothing else in the log.
+      # yq (mikefarah v4) is preinstalled on GitHub's Ubuntu runners.
+      - name: Lint and render with the staging values
+        run: |
+          set -Eeuo pipefail
+          trap 'echo "::error::Command failed: $BASH_COMMAND"' ERR
+          chart=deploy/helm/nrc-marketing-api
+          staging="$RUNNER_TEMP/staging.yaml"
+          # refuses <error text> <helm template args...>: the render must fail with that error.
+          refuses() {
+            local want="$1" out
+            shift
+            if out="$(helm template x "$chart" "$@" 2>&1)"; then
+              echo "::error::Rendered, but should have failed with '$want': helm template x $chart $*"
+              exit 1
+            fi
+            if ! grep -qF -- "$want" <<<"$out"; then
+              echo "::error::Failed for another reason than '$want': helm template x $chart $*"
+              echo "$out"
+              exit 1
+            fi
+            echo "Refused as expected: $want"
+          }
+          # expect <what> <yq expression> <expected>, on the staging render (yq ea: all documents
+          # as one stream, so a result never carries "---" document separators).
+          expect() {
+            local got
+            got="$(yq ea "$2" "$staging")"
+            if [ "$got" != "$3" ]; then
+              echo "::error::$1: expected [$3], got [$got] from yq ea '$2'"
+              exit 1
+            fi
+            echo "OK: $1"
+          }
+          # The deploy passes both images: the API's and the media worker's (--target worker).
+          images=(--set image.tag=ci --set mediaWorker.image.tag=ci-worker)
+          helm lint "$chart" -f "$chart/values-staging.yaml" "${images[@]}" --strict
+          helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" \
+            "${images[@]}" > "$staging"
+          # The render must fail without an image tag, so a deploy can't ship ":latest", and the
+          # media worker never runs the API image (no ffmpeg: it would refuse to start).
+          refuses "image.tag is required" -f "$chart/values-staging.yaml"
+          refuses "mediaWorker.image.tag is required" -f "$chart/values-staging.yaml" --set image.tag=ci
+          refuses "mediaWorker.image is the API image" -f "$chart/values-staging.yaml" \
+            --set image.tag=ci --set mediaWorker.image.tag=ci \
+            --set mediaWorker.image.repository=
+          # The first cutover (deploy/helm-deploy.sh) relies on these: Helm never deletes the
+          # Service or the binding, and the Service reaches the old pods' unnamed port too.
+          expect "Service and bindings are never deleted by Helm" \
+            '[select(.kind == "Service" or .kind == "TargetGroupBinding") | .kind + "=" + .metadata.annotations."helm.sh/resource-policy"] | join(",")' \
+            Service=keep,TargetGroupBinding=keep,TargetGroupBinding=keep
+          expect "Service targets container port 8000 by number" \
+            '[select(.kind == "Service") | .spec.ports[].targetPort] | join(",")' 8000
+          # The API's target group and the webhooks one (API Gateway's /webhooks/... route, the
+          # Meta OAuth callback), both on Service marketing-api:8000.
+          expect "bindings on Service marketing-api:8000" \
+            '[select(.kind == "TargetGroupBinding") | .metadata.name + " " + .spec.serviceRef.name + ":" + (.spec.serviceRef.port | tostring) + " " + .metadata.labels."nrc-marketing/target-group" + " " + .spec.targetGroupARN] | join(",")' \
+            "marketing-api marketing-api:8000 api arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-stg-api/cafb35b577afe242,marketing-api-webhooks marketing-api:8000 webhooks arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-stg-webhooks/c91b4f2af51b4076"
+          # uvicorn trusts X-Forwarded-* only from the internal ALB's subnets.
+          expect "API trusts forwarded headers from the ALB subnets only" \
+            '[select(.kind == "Deployment" and .metadata.name == "marketing-api") | .spec.template.spec.containers[0].env[] | select(.name == "FORWARDED_ALLOW_IPS") | .value] | join(",")' \
+            "10.40.64.0/19,10.40.96.0/19,10.40.128.0/19"
+          # The upload cleanup job (NRC-3) stays off until its bucket and AWS role exist.
+          expect "no upload cleanup CronJob in staging yet" \
+            '[select(.kind == "CronJob") | .metadata.name] | join(",")' ""
+          # The media worker (NRC-3): its own image and existing service account, the workers'
+          # security context, a bounded /tmp, and no pods until the live malware scanner exists.
+          # The full image, so infra can match the digest the deploy records to the pod spec.
+          expect "media worker runs the worker image under media-worker" \
+            '[select(.kind == "Deployment" and .metadata.name == "media-worker") | .spec.template.spec | .serviceAccountName + " " + .containers[0].image + " " + (.containers[0].command | join(" "))] | join(",")' \
+            "media-worker 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/media-worker:ci-worker python -m app.workers.media"
+          expect "media worker stays at 0 replicas until the live scanner lands" \
+            '[select(.kind == "Deployment" and .metadata.name == "media-worker") | .spec.replicas] | join(",")' 0
+          expect "media worker: read-only root, non-root, 512Mi /tmp, memory above the tool limit" \
+            '[select(.kind == "Deployment" and .metadata.name == "media-worker") | .spec.template.spec | (.containers[0].securityContext.readOnlyRootFilesystem | tostring) + " " + (.securityContext.runAsNonRoot | tostring) + " " + .volumes[0].emptyDir.sizeLimit + " " + .containers[0].resources.limits.memory + " " + .containers[0].resources.limits."ephemeral-storage"] | join(",")' \
+            "true true 512Mi 2560Mi 1Gi"
+          # The policy worker (NRC-4): the API image (pure Python), one replica, the existing
+          # policy-worker account.
+          expect "policy worker runs the API image under policy-worker" \
+            '[select(.kind == "Deployment" and .metadata.name == "policy-worker") | .spec.template.spec | .serviceAccountName + " " + .containers[0].image + " " + (.containers[0].command | join(" "))] | join(",")' \
+            "policy-worker 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/marketing-api:ci python -m app.workers.policy"
+          expect "policy worker: one replica, read-only root, non-root, bounded /tmp and memory" \
+            '[select(.kind == "Deployment" and .metadata.name == "policy-worker") | (.spec.replicas | tostring) + " " + (.spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem | tostring) + " " + (.spec.template.spec.securityContext.runAsNonRoot | tostring) + " " + .spec.template.spec.volumes[0].emptyDir.sizeLimit + " " + .spec.template.spec.containers[0].resources.limits.memory] | join(",")' \
+            "1 true true 256Mi 1536Mi"
+          expect "no service account created for the existing worker accounts" \
+            '[select(.kind == "ServiceAccount") | .metadata.name] | join(",")' nrc-marketing-migrations
+          # Meta (NRC-13): the API and the connector worker read marketing-meta; nothing else does.
+          expect "Secrets per workload" \
+            '[select(.kind == "Deployment" or .kind == "Job") | .metadata.name + "=" + ([.spec.template.spec.containers[].envFrom[] | select(has("secretRef")) | .secretRef.name] | unique | join("+"))] | sort | join(",")' \
+            connector-worker=marketing-db-worker+marketing-meta,marketing-api=marketing-db-app+marketing-meta,media-worker=marketing-db-worker,nrc-marketing-api-migrations=marketing-db-admin,policy-worker=marketing-db-worker
+          helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" "${images[@]}" \
+            --set api.targetGroupBinding.name=old-binding > "$staging"
+          expect "binding name can match an existing binding" \
+            '[select(.kind == "TargetGroupBinding" and .metadata.labels."nrc-marketing/target-group" == "api") | .metadata.name] | join(",")' old-binding
+          # Other environments can leave the media and policy workers out.
+          helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" --set image.tag=ci \
+            --set mediaWorker.enabled=false --set policyWorker.enabled=false > "$staging"
+          expect "no media or policy worker when disabled" \
+            '[select(.kind == "Deployment") | .metadata.name] | sort | join(",")' connector-worker,marketing-api
+
+      # The parts staging keeps off (KEDA, network policies, the API HPA, the upload cleanup job,
+      # the webhooks target group binding) must render too.
+      # yq (mikefarah v4) is preinstalled on GitHub's Ubuntu runners.
+      - name: Render the optional parts and check their guards
+        run: |
+          set -Eeuo pipefail
+          trap 'echo "::error::Command failed: $BASH_COMMAND"' ERR
+          chart=deploy/helm/nrc-marketing-api
+          on="$RUNNER_TEMP/all-on.yaml"
+          refuses() {
+            local want="$1" out
+            shift
+            if out="$(helm template x "$chart" "$@" 2>&1)"; then
+              echo "::error::Rendered, but should have failed with '$want': helm template x $chart $*"
+              exit 1
+            fi
+            if ! grep -qF -- "$want" <<<"$out"; then
+              echo "::error::Failed for another reason than '$want': helm template x $chart $*"
+              echo "$out"
+              exit 1
+            fi
+            echo "Refused as expected: $want"
+          }
+          # expect <what> <yq expression>, then the expected output (yq ea: all documents as one
+          # stream, so a result never carries "---" document separators).
+          expect() {
+            local got
+            got="$(yq ea "$2" "$on")"
+            if [ "$got" != "$3" ]; then
+              echo "::error::$1: expected [$3], got [$got] from yq ea '$2'"
+              exit 1
+            fi
+            echo "OK: $1"
+          }
+          images=(--set image.tag=ci --set mediaWorker.image.tag=ci-worker)
+          webhooks_arn=arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-stg-webhooks/0123456789abcdef
+          helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" \
+            "${images[@]}" --set api.hpa.enabled=true --set worker.keda.enabled=true \
+            --set networkPolicy.enabled=true \
+            --set 'networkPolicy.apiIngressCIDRs={10.0.0.0/24}' \
+            --set 'networkPolicy.postgres.cidrs={10.0.0.0/16}' \
+            --set uploadCleanup.enabled=true \
+            --set api.webhookTargetGroupBinding.enabled=true \
+            --set api.webhookTargetGroupBinding.targetGroupARN="$webhooks_arn" > "$on"
+          # KEDA owns the worker's replicas: the only HPA in the chart targets the API.
+          expect "the only HPA targets the API" \
+            '[select(.kind == "HorizontalPodAutoscaler") | .spec.scaleTargetRef.name] | join(",")' marketing-api
+          expect "KEDA scales the worker" \
+            '[select(.kind == "ScaledObject") | .spec.scaleTargetRef.name] | join(",")' connector-worker
+          expect "the worker Deployment leaves replicas to KEDA" \
+            '[select(.kind == "Deployment" and .metadata.name == "connector-worker") | .spec | has("replicas")] | join(",")' false
+          expect "one network policy per workload plus the default deny" \
+            '[select(.kind == "NetworkPolicy") | .metadata.name] | sort | join(",")' \
+            connector-worker,marketing-api,media-worker,nrc-marketing-api-default-deny,nrc-marketing-api-migrations,nrc-marketing-api-upload-cleanup,policy-worker
+          # The webhooks target group (API Gateway's /webhooks/... route) on the same Service, kept
+          # by Helm like the API's own binding, and told apart by deploy/helm-deploy.sh's label.
+          expect "two bindings on Service marketing-api:8000, both kept" \
+            '[select(.kind == "TargetGroupBinding") | .metadata.name + " " + .metadata.labels."nrc-marketing/target-group" + " " + .spec.serviceRef.name + ":" + (.spec.serviceRef.port | tostring) + " " + .metadata.annotations."helm.sh/resource-policy"] | join(",")' \
+            "marketing-api api marketing-api:8000 keep,marketing-api-webhooks webhooks marketing-api:8000 keep"
+          # One cleanup run at a time, never retried in place, under its own service account.
+          expect "the upload cleanup CronJob runs the cleanup job one run at a time" \
+            '[select(.kind == "CronJob") | .metadata.name + " " + .spec.concurrencyPolicy + " " + (.spec.jobTemplate.spec.backoffLimit | tostring) + " " + .spec.jobTemplate.spec.template.spec.serviceAccountName + " " + (.spec.jobTemplate.spec.template.spec.containers[0].command | join(" "))] | join(",")' \
+            "nrc-marketing-api-upload-cleanup Forbid 0 nrc-marketing-upload-cleanup python -m app.workers.cleanup"
+          # Staging already has its CIDRs (Prabhu, 2 Dec): turning the policies on needs nothing
+          # else in the values once infra enables the network policy agent.
+          helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" "${images[@]}" \
+            --set networkPolicy.enabled=true > "$on"
+          expect "staging: the API accepts traffic only from the internal ALB's subnets" \
+            '[select(.kind == "NetworkPolicy" and .metadata.name == "marketing-api") | .spec.ingress[].from[].ipBlock.cidr] | join(",")' \
+            "10.40.64.0/19,10.40.96.0/19,10.40.128.0/19"
+          expect "staging: Postgres egress only to the DB subnets" \
+            '[select(.kind == "NetworkPolicy" and .metadata.name == "policy-worker") | .spec.egress[] | select(.ports[0].port == 5432) | .to[].ipBlock.cidr] | join(",")' \
+            "10.40.224.0/22,10.40.228.0/22,10.40.232.0/22"
+          # Network policies need their CIDRs; KEDA can't go past its replica ceiling.
+          refuses "networkPolicy.apiIngressCIDRs is required" \
+            -f "$chart/values-staging.yaml" "${images[@]}" --set networkPolicy.enabled=true \
+            --set 'networkPolicy.apiIngressCIDRs=null'
+          refuses "networkPolicy.postgres.cidrs is required" \
+            -f "$chart/values-staging.yaml" "${images[@]}" --set networkPolicy.enabled=true \
+            --set 'networkPolicy.postgres.cidrs=null'
+          refuses "is above worker.keda.replicaCeiling" \
+            -f "$chart/values-staging.yaml" "${images[@]}" \
+            --set worker.keda.enabled=true --set worker.keda.maxReplicas=50
+          # The webhooks binding needs its own target group's ARN.
+          refuses "api.webhookTargetGroupBinding.targetGroupARN is required" \
+            -f "$chart/values-staging.yaml" "${images[@]}" \
+            --set api.webhookTargetGroupBinding.targetGroupARN=
+          refuses "it must be the webhooks target group" \
+            -f "$chart/values-staging.yaml" "${images[@]}" --set api.webhookTargetGroupBinding.enabled=true \
+            --set api.webhookTargetGroupBinding.targetGroupARN=arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-stg-api/cafb35b577afe242
