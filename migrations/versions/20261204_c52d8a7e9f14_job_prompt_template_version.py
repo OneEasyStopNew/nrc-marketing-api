@@ -9,7 +9,7 @@ Expand-only: one nullable column on a table the roles already have table-level g
 grant changes.
 
 Revision ID: c52d8a7e9f14
-Revises: d8a41f6c2b37
+Revises: 292d90b00062
 Create Date: 2026-12-04 10:00:00.000000
 """
 
@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c52d8a7e9f14"
-down_revision: str | None = "d8a41f6c2b37"
+down_revision: str | None = "292d90b00062"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
