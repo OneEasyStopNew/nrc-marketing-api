@@ -19,7 +19,9 @@ jobs:
   checks:
     name: Lint, types, migrations, tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The test suite alone takes about 13 minutes on the runner and grows with each ticket; 15 cut
+    # a run that had passed every test (NRC-3 #58, main 5d28298).
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
