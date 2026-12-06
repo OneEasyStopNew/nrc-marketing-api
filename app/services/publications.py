@@ -532,8 +532,9 @@ def _new_attempt(
     )
 
 
-def _visible(ctx: TenantContext) -> tuple[ColumnElement[bool], ...]:
-    # Tenant, the creative's study and the account's groups: anything else answers 404.
+def visible_filters(ctx: TenantContext) -> tuple[ColumnElement[bool], ...]:
+    # Tenant, the creative's study and the account's groups: anything else answers 404. Every
+    # read uses it (GET /publications and POST /publications/search), so they see the same rows.
     account_visible = exists(
         select(ChannelAccount.id).where(
             ChannelAccount.tenant_id == Publication.tenant_id,
@@ -557,7 +558,7 @@ async def _find(
     # populate_existing: the worker may have moved it since this session last read it.
     query: Select[Publication] = (
         select(Publication)
-        .where(*_visible(ctx), Publication.id == publication_id)
+        .where(*visible_filters(ctx), Publication.id == publication_id)
         .execution_options(populate_existing=True)
     )
     if lock:
@@ -657,7 +658,7 @@ async def list_publications(
     before: datetime | None,
     limit: int,
 ) -> PublicationPage:
-    query = select(Publication).where(*_visible(ctx))
+    query = select(Publication).where(*visible_filters(ctx))
     if state is not None:
         query = query.where(Publication.state == state)
     if creative_id is not None:
