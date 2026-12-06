@@ -1,0 +1,156 @@
+# Staging (AWS account 694702802041, us-east-1, EKS nrc-stg, namespace nrc-marketing).
+# Infra values from Prabhu (26 Nov to 4 Dec 2026); none are still open.
+# Since 4 Dec every app role has the same staging access (any Bedrock model the account has,
+# Textract, Rekognition, Transcribe, Comprehend, Translate, read/write on the three buckets, any
+# nrc/stg/* secret); deletes only under uploads/, generated-images/ and evidence.
+
+image:
+  # The API image, also run by the connector worker and the migration job; tags are immutable
+  # (the git commit). The media worker's image is a second tag in the same repository
+  # (mediaWorker.image.tag, <commit>-worker), set by the deploy workflow.
+  repository: 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/marketing-api
+
+env:
+  APP_ENV: staging
+  LOG_LEVEL: INFO
+  ENABLE_DOCS: "false"
+  PYTHONDONTWRITEBYTECODE: "1"
+  COGNITO_REGION: us-east-1
+  COGNITO_USER_POOL_ID: us-east-1_ozdBHK9iu
+  # The web app's public client (code + PKCE, scopes openid email profile marketing/api).
+  COGNITO_CLIENT_IDS: 6tmb5fjbpqgj44tqd29k1hrpuq
+  REQUIRED_SCOPE: marketing/api
+  CORS_ORIGINS: https://dh15flv1jiy9v.cloudfront.net
+  WEB_APP_URL: https://dh15flv1jiy9v.cloudfront.net
+  AWS_REGION: us-east-1
+  AWS_S3_BUCKET: nrc-stg-media-694702802041
+  # Policy source files (NRC-4): their own bucket. The API signs the upload URLs and reads the
+  # object's head when an upload completes; the media worker inspects the file and the policy
+  # worker extracts it (every role reads and writes it with GetObjectVersion, Prabhu 4 Dec).
+  POLICY_SOURCE_BUCKET: nrc-stg-policy-694702802041
+  # Carried over from the plain manifests staging ran on before Helm.
+  GENERATION_MODE: live
+  GENERATION_DAILY_CREDIT_CEILING_PER_TENANT: "100"
+  # The approved model and Higgsfield's output host (confirmed by Prabhu, 3 Dec).
+  HIGGSFIELD_MODEL: higgsfield-ai/soul/v2/standard
+  HIGGSFIELD_OUTPUT_HOSTS: d3u0tzju9qaucj.cloudfront.net
+  # The worker reads the key at startup through its Pod Identity role; the API never needs it.
+  HIGGSFIELD_SECRET_ID: nrc/stg/higgsfield
+  # Off on purpose: policy search stays lexical and bundles are indexed lexical_only. The roles
+  # may call Bedrock since 4 Dec; turning embeddings on needs the embedding model settings and a
+  # rebuild of every bundle, so it is not a values-only change.
+  EMBEDDING_MODE: "off"
+  # Validation (NRC-7 text, NRC-8 image) runs live in the connector worker: simulated runs can't
+  # be approved, and the simulator modes are refused outside local/demo. Model ids from Firoz
+  # (4 Dec), pending Vishnu's confirmation. Mistral Large 3 is enabled on the account and the
+  # connector worker may call it and Textract (Prabhu, 4 Dec). tests/test_chart_values.py checks
+  # the app reads these as live with this model.
+  VALIDATION_MODEL_MODE: live
+  BEDROCK_VALIDATION_MODEL_ID: mistral.mistral-large-3-675b-instruct
+  IMAGE_VALIDATION_MODE: live
+  BEDROCK_IMAGE_MODEL_ID: mistral.mistral-large-3-675b-instruct
+  # Approvals (NRC-12) last one day on staging, so an approval given over the weekend shows as
+  # expired (blocked before anything is sent) in Monday's demo.
+  APPROVAL_VALIDITY_DAYS: "1"
+  # Live for the 7 Dec demo (Prabhu's plan, 6 Dec): the connector worker posts approved creatives
+  # to the Meta app's test Pages. The worker refuses to start live without the approval guard (in
+  # main since #52), the Meta Secret (marketing-meta) and the media bucket. Set "off" again to stop
+  # all publishing from staging; the per-tenant emergency pause needs no deploy.
+  PUBLISHING_MODE: live
+  # Meta (NRC-13): the staging app is owned by OctavoLab and in development mode, so only people
+  # with a role on the app can connect. App id, secret and token key come from Secret
+  # marketing-meta (below). The callback is served at /webhooks/meta/oauth/callback (outside /v1)
+  # and reaches the API through API Gateway and the webhooks target group
+  # (api.webhookTargetGroupBinding). API Gateway drops the stage name (/stg), so the pods see
+  # /webhooks/meta/oauth/callback; this is the URI registered in the Meta app. The Graph API
+  # version stays the one pinned in the code (META_GRAPH_VERSION).
+  META_OAUTH_REDIRECT_URI: https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/meta/oauth/callback
+  META_APP_MODE: development
+
+# Built by the deploy workflow from Secrets Manager before each upgrade (see docs/deploy.md):
+#   marketing-db-app     DATABASE_URL                       from nrc/stg/db-app
+#   marketing-db-worker  DATABASE_URL, WORKER_DATABASE_URL  from nrc/stg/db-worker (the worker
+#                        connects only with WORKER_DATABASE_URL; settings still require the other)
+#   marketing-db-admin   MIGRATION_DATABASE_URL, APP_DB_PASSWORD, WORKER_DB_PASSWORD
+#                        from the RDS-managed nrc_admin secret (rotated) and the two above
+#   marketing-meta       META_APP_ID, META_APP_SECRET, TOKEN_ENCRYPTION_KEY from nrc/stg/meta
+#                        (app_id, app_secret, token_encryption_key). The API runs the connect
+#                        flow and seals the tokens; the connector worker publishes with them.
+secrets:
+  api: [marketing-db-app, marketing-meta]
+  worker: [marketing-db-worker, marketing-meta]
+  # The media and policy workers need no provider credentials.
+  mediaWorker: [marketing-db-worker]
+  policyWorker: [marketing-db-worker]
+  migrations: [marketing-db-admin]
+
+api:
+  # The ALB's TargetGroupBinding points at Service marketing-api:8000 (target type ip, health
+  # check /readyz).
+  name: marketing-api
+  replicas: 2
+  # The internal ALB sits in the private subnets the pods use (Prabhu, 2 Dec): uvicorn trusts
+  # X-Forwarded-* only from them. Same CIDRs as networkPolicy.apiIngressCIDRs below.
+  forwardedAllowIps: "10.40.64.0/19,10.40.96.0/19,10.40.128.0/19"
+  serviceAccount:
+    # Existing account with the Pod Identity association nrc-stg-pod-marketing-api.
+    create: false
+    name: marketing-api
+  targetGroupBinding:
+    enabled: true
+    targetGroupARN: arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-stg-api/cafb35b577afe242
+  # The second target group, nrc-stg-webhooks: API Gateway sends /webhooks/... (the Meta OAuth
+  # callback) there, to the same Service. Nothing binds it outside Helm (Prabhu, 4 Dec).
+  webhookTargetGroupBinding:
+    enabled: true
+    targetGroupARN: arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-stg-webhooks/c91b4f2af51b4076
+
+worker:
+  name: connector-worker
+  replicas: 1
+  serviceAccount:
+    # Existing account with the Pod Identity association nrc-stg-pod-connector-worker.
+    create: false
+    name: connector-worker
+
+mediaWorker:
+  name: media-worker
+  image:
+    # Its own ECR repository (Prabhu's handoff: nrc-stg/media-worker), tagged with the
+    # commit. The deploy workflow pushes, looks up and deploys this same repository and
+    # stops if it differs from WORKER_REPOSITORY there.
+    repository: 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/media-worker
+  # 0 until the live malware scanner lands (Firoz, NRC-3). MALWARE_SCAN_MODE is live (the
+  # default; the simulator is refused outside local and demo) and the live scanner isn't built
+  # yet, so a pod would exit at start and crash-loop, and `helm upgrade --wait` would fail the
+  # deploy. The Deployment is there; set 1 in the same change that ships the scanner. Until then
+  # uploads stay QUARANTINED (docs/deploy.md, "Media worker").
+  replicas: 0
+  serviceAccount:
+    # Existing account with the Pod Identity association nrc-stg-pod-media-worker (S3 on the
+    # media, evidence and policy buckets, kms:Decrypt).
+    create: false
+    name: media-worker
+
+policyWorker:
+  name: policy-worker
+  # New in staging: nothing ran the policy worker before Helm (Prabhu, 4 Dec). It extracts only
+  # sources whose upload the media worker has made READY, so with the media worker at 0 it starts
+  # and waits; the first policy file is extracted once the live scanner ships.
+  replicas: 1
+  serviceAccount:
+    # Existing account with the Pod Identity association nrc-stg-pod-policy-worker (S3 on the
+    # three buckets, Bedrock, Textract).
+    create: false
+    name: policy-worker
+
+# Off: the VPC CNI network policy agent is off in nrc-stg (Prabhu, 3 Dec), so policies would be
+# accepted and silently ignored. The CIDRs are set, so turning the agent on is the only step
+# left (docs/deploy.md, "Network policies").
+networkPolicy:
+  enabled: false
+  # The internal ALB's subnets (also the pods' private subnets), the only source of API traffic.
+  apiIngressCIDRs: ["10.40.64.0/19", "10.40.96.0/19", "10.40.128.0/19"]
+  postgres:
+    # The DB subnets behind the RDS Proxy (Prabhu, 2 Dec).
+    cidrs: ["10.40.224.0/22", "10.40.228.0/22", "10.40.232.0/22"]

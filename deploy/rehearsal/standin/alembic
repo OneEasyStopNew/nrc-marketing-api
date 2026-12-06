@@ -1,0 +1,7 @@
+#!/bin/sh
+# alembic upgrade head: fails in the migration-fails variant, like a broken migration would.
+if [ "$VARIANT" = migration-fails ]; then
+  echo "stand-in ($VARIANT): alembic $* failed (simulated)" >&2
+  exit 1
+fi
+echo "stand-in ($VARIANT): alembic $* done"

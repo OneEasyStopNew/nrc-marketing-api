@@ -1,0 +1,60 @@
+{{- if .Values.policyWorker.enabled }}
+{{- $policy := .Values.policyWorker }}
+{{- $selector := include "nrc.selector" (dict "root" . "component" "policy-worker") }}
+# Policy worker (NRC-4): extracts the clauses of registered policy sources and builds approved
+# bundles' indexes. Sizing reasons are in values.yaml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "nrc.policyWorkerName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: policy-worker
+spec:
+  replicas: {{ $policy.replicas }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nrc.labels" . | nindent 8 }}
+        {{- $selector | nindent 8 }}
+      annotations:
+        checksum/env: {{ toYaml .Values.env | sha256sum }}
+    spec:
+      serviceAccountName: {{ $policy.serviceAccount.name }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ $policy.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with $policy.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $policy.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: policy-worker
+          # The API image: extraction is pure Python (pypdf), no ffmpeg.
+          image: {{ include "nrc.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Leases policy sources and bundle builds from the database, like the other workers: no
+          # HTTP port, so no probes. A crash restarts the container and the expired lease is
+          # picked up again. It exits at start (and restarts) without POLICY_SOURCE_BUCKET.
+          command: ["python", "-m", "app.workers.policy"]
+          envFrom:
+            {{- include "nrc.envFrom" (dict "root" . "secrets" .Values.secrets.policyWorker) | nindent 12 }}
+          resources:
+            {{- toYaml $policy.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+{{- end }}
