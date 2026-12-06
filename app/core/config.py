@@ -87,6 +87,15 @@ class Settings(RetrievalSettings):
     enable_docs: bool = False
     max_request_body_bytes: int = Field(default=1_048_576, ge=1024)
 
+    # OpenTelemetry traces (NRC-26), off unless this is set: the OTLP/HTTP collector's base URL
+    # (e.g. http://otel-collector.observability:4318); spans go to <base>/v1/traces. Spans are
+    # redacted before export (app.core.tracing).
+    otel_exporter_otlp_endpoint: HttpUrl | None = None
+    # Share of new traces kept (parent-based: a worker step follows its API request's choice).
+    otel_traces_sample_ratio: float = Field(default=1.0, ge=0, le=1)
+    # One export call to the collector; exports run on a background thread, never a request.
+    otel_export_timeout_seconds: float = Field(default=10, gt=0, le=60)
+
     database_url: SecretStr
     db_pool_size: int = Field(default=5, ge=1, le=50)
     db_max_overflow: int = Field(default=5, ge=0, le=50)
@@ -515,6 +524,7 @@ class Settings(RetrievalSettings):
     @field_validator(
         "dev_jwks_file",
         "higgsfield_model",
+        "otel_exporter_otlp_endpoint",
         "meta_app_id",
         "meta_app_secret",
         "meta_oauth_redirect_uri",
@@ -526,7 +536,8 @@ class Settings(RetrievalSettings):
     def _blank_means_unset(cls, value: object) -> object:
         # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
         # `HIGGSFIELD_MODEL=` means no default model, not a model named ""; an empty Meta value
-        # means "Meta not configured", not an invalid one.
+        # means "Meta not configured", not an invalid one; `OTEL_EXPORTER_OTLP_ENDPOINT=` means
+        # tracing off.
         if isinstance(value, str) and not value.strip():
             return None
         return value
