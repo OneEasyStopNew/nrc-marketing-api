@@ -6857,6 +6857,87 @@
         }
       }
     },
+    "/v1/marketing/publications/search": {
+      "post": {
+        "tags": [
+          "publications"
+        ],
+        "summary": "Search publications: one page, with the tab counts and calendar marks",
+        "description": "Read only: nothing is written, so no Idempotency-Key is needed and a repeat is harmless. A POST and not a GET so the search words stay out of web addresses and access logs (OR-102). Same visibility as GET /publications: creatives in your studies, accounts your groups can see. A page past the end returns the last page.",
+        "operationId": "search_publications",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicationSearch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationSearchPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/publications/{publication_id}": {
       "get": {
         "tags": [
@@ -18260,6 +18341,117 @@
         ],
         "title": "PublicationCreate"
       },
+      "PublicationDisplayState": {
+        "type": "string",
+        "enum": [
+          "SCHEDULED",
+          "QUEUED",
+          "PROCESSING",
+          "PUBLISHED",
+          "PARTIAL",
+          "FAILED",
+          "BLOCKED",
+          "CANCELLED",
+          "UNKNOWN",
+          "MANUAL"
+        ],
+        "title": "PublicationDisplayState",
+        "description": "The publication states the web app knows (workspace.ts PublicationState).\n\nThe backend's own states are folded into these (app.services.publication_search\nDISPLAY_STATE). PARTIAL and MANUAL are part of the UI's set but never sent today: a\npublication goes to one account, and every account publishes through the API."
+      },
+      "PublicationListItem": {
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Publication Id"
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "study_title": {
+            "type": "string",
+            "title": "Study Title"
+          },
+          "caption": {
+            "type": "string",
+            "title": "Caption",
+            "description": "The approved version's caption; empty when it has none."
+          },
+          "publish_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2})?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publish At",
+            "description": "Local wall time in timezone, no offset. Null: published as soon as possible.",
+            "examples": [
+              "2026-12-10T09:30:00"
+            ]
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone",
+            "description": "IANA zone of publish_at; UTC for a publish-now post."
+          },
+          "state": {
+            "$ref": "#/components/schemas/PublicationDisplayState"
+          },
+          "state_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Reason"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/PublicationTargetRead"
+            },
+            "type": "array",
+            "title": "Channels"
+          }
+        },
+        "type": "object",
+        "required": [
+          "publication_id",
+          "creative_id",
+          "creative_version",
+          "study_title",
+          "caption",
+          "publish_at",
+          "timezone",
+          "state",
+          "state_reason",
+          "created_by",
+          "created_at",
+          "channels"
+        ],
+        "title": "PublicationListItem"
+      },
       "PublicationPage": {
         "properties": {
           "items": {
@@ -18622,6 +18814,193 @@
         ],
         "title": "PublicationReschedule"
       },
+      "PublicationSearch": {
+        "properties": {
+          "view": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only publications in this view. Left out: every view."
+          },
+          "state": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PublicationDisplayState"
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SocialNetwork"
+                },
+                "type": "array",
+                "maxItems": 8
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel",
+            "description": "Publications to an account on one of these networks."
+          },
+          "publish_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "examples": [
+                  "2026-12-10"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publish From",
+            "description": "Day of the local wall time (publish_at), included. Publish-now posts have no wall time and are left out when a day is given."
+          },
+          "publish_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "examples": [
+                  "2026-12-10"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publish To",
+            "description": "Last day included."
+          },
+          "q": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q",
+            "description": "Words in the publication or creative id, the caption, the study title or the account name. Case does not matter."
+          },
+          "sort": {
+            "$ref": "#/components/schemas/PublicationSort"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/SortDirection"
+          },
+          "page": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "From 1; past the end: the last page."
+          },
+          "page_size": {
+            "type": "integer",
+            "enum": [
+              10,
+              20,
+              30,
+              50
+            ],
+            "title": "Page Size"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sort",
+          "direction",
+          "page",
+          "page_size"
+        ],
+        "title": "PublicationSearch",
+        "description": "Filters, sort and page of the Publications page. Arrays mean \"any of these\"; an empty\nor missing array means no filter."
+      },
+      "PublicationSearchPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicationListItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "Publications matching every filter."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "The page returned; lower than asked past the end."
+          },
+          "page_size": {
+            "type": "integer",
+            "title": "Page Size"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/PublicationViewCounts",
+            "description": "Publications matching every filter except view, per view (the tabs)."
+          },
+          "by_day": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "By Day",
+            "description": "Publications matching every filter except view, per day (YYYY-MM-DD) of publish_at (the calendar). Publish-now posts have no day.",
+            "examples": [
+              {
+                "2026-12-10": 2
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size",
+          "counts",
+          "by_day"
+        ],
+        "title": "PublicationSearchPage"
+      },
+      "PublicationSort": {
+        "type": "string",
+        "enum": [
+          "publish_at",
+          "created_at",
+          "creative_id"
+        ],
+        "title": "PublicationSort"
+      },
       "PublicationState": {
         "type": "string",
         "enum": [
@@ -18861,6 +19240,102 @@
           "cancelled_at"
         ],
         "title": "PublicationSummary"
+      },
+      "PublicationTargetRead": {
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/AccountChannel"
+          },
+          "account_name": {
+            "type": "string",
+            "title": "Account Name"
+          },
+          "format": {
+            "type": "string",
+            "title": "Format",
+            "description": "What the account receives, e.g. Feed image, Reel."
+          },
+          "state": {
+            "$ref": "#/components/schemas/PublicationDisplayState"
+          },
+          "permalink": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permalink",
+            "description": "Set only once the network confirmed the post."
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Why it is FAILED, BLOCKED or UNKNOWN."
+          }
+        },
+        "type": "object",
+        "required": [
+          "account_id",
+          "channel",
+          "account_name",
+          "format",
+          "state",
+          "permalink",
+          "error"
+        ],
+        "title": "PublicationTargetRead",
+        "description": "The one channel account a publication goes to (a backend publication has one target)."
+      },
+      "PublicationView": {
+        "type": "string",
+        "enum": [
+          "upcoming",
+          "attention",
+          "history"
+        ],
+        "title": "PublicationView",
+        "description": "The tabs of the Publications page. Every publication is in exactly one view."
+      },
+      "PublicationViewCounts": {
+        "properties": {
+          "upcoming": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Upcoming"
+          },
+          "attention": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Attention"
+          },
+          "history": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "History"
+          }
+        },
+        "type": "object",
+        "required": [
+          "upcoming",
+          "attention",
+          "history"
+        ],
+        "title": "PublicationViewCounts"
       },
       "PublishCheckRead": {
         "properties": {
@@ -19790,6 +20265,21 @@
         ],
         "title": "SocialLimitsRead"
       },
+      "SocialNetwork": {
+        "type": "string",
+        "enum": [
+          "facebook",
+          "instagram",
+          "threads",
+          "tiktok",
+          "linkedin",
+          "youtube",
+          "pinterest",
+          "snapchat"
+        ],
+        "title": "SocialNetwork",
+        "description": "Networks the UI can filter on (workspace.ts SocialChannel). Only Facebook and Instagram\naccounts exist today; the others are accepted and match nothing."
+      },
       "SocialSetCreate": {
         "properties": {
           "name": {
@@ -19962,6 +20452,14 @@
           "social_sets"
         ],
         "title": "SocialUsage"
+      },
+      "SortDirection": {
+        "type": "string",
+        "enum": [
+          "asc",
+          "desc"
+        ],
+        "title": "SortDirection"
       },
       "SourceExtractionState": {
         "type": "string",

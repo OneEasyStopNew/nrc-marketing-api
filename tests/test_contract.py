@@ -30,6 +30,7 @@ from app.schemas.policy_admin import (
     PolicySourceRead,
 )
 from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
+from app.schemas.publication_search import PublicationSearchPage
 from app.schemas.publications import PublicationPage, PublicationRead, PublishingControlsRead
 from app.schemas.social_access import (
     AccessEventPage,
@@ -107,6 +108,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PolicyUploadRead,
         PublicationPage,
         PublicationRead,
+        PublicationSearchPage,
         PublishCheckRead,
         PublishingControlsRead,
         SetAccountBinding,
