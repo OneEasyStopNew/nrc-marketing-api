@@ -20,9 +20,7 @@ def day_range(
     return conditions
 
 
-def text_match(
-    words: str, columns: Iterable[KeyedColumnElement[str | None]]
-) -> ColumnElement[bool]:
+def text_match(words: str, columns: Iterable[ColumnElement[str | None]]) -> ColumnElement[bool]:
     """Case-insensitive substring search over the columns. autoescape escapes %, _ and the escape
     character itself, so the words are matched literally and always sent as a bound parameter."""
     return or_(*(column.icontains(words, autoescape=True) for column in columns))

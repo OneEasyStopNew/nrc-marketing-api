@@ -32,7 +32,7 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy.dialects.postgresql import distinct_on
-from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.orm import InstrumentedAttribute, aliased
 
 from app.auth.access import TenantContext
 from app.models import (
@@ -108,14 +108,13 @@ def _on_policy(
     return and_(bundle_id == policy.policy_bundle_id, version == policy.version)
 
 
-def version_checks(scope: StatusScope) -> CTE:
-    """Per visible creative version with at least one finished run: the strictest outcome,
-    whether any chosen run is against another policy, which kinds have a run, the findings and
-    the run to show (the brief's, else any)."""
+def latest_runs(scope: StatusScope) -> CTE:
+    """Per visible creative version and input kind, the run the gate would pick: the newest
+    succeeded one with an outcome, preferring one against the active policy."""
     on_policy = _on_policy(
         ValidationRun.policy_bundle_id, ValidationRun.policy_bundle_version, scope.policy
     )
-    latest = (
+    return (
         select(
             ValidationRun.creative_id,
             ValidationRun.creative_version,
@@ -154,6 +153,12 @@ def version_checks(scope: StatusScope) -> CTE:
         )
         .cte("latest_runs")
     )
+
+
+def version_checks(latest: CTE) -> CTE:
+    """Per visible creative version with at least one finished run (latest: latest_runs): the
+    strictest outcome, whether every chosen run is against the active policy, which kinds have a
+    run, the findings and the run to show (the brief's, else any)."""
     kind = latest.c.input_kind
     return (
         select(
@@ -255,13 +260,13 @@ def approval_check(checks: CTE, is_current: ColumnElement[bool]) -> ColumnElemen
     return case((is_current, outcome_of(checks.c.level)), else_=ApprovalCheck.STALE.value)
 
 
-def version_decisions(scope: StatusScope, studies: CTE) -> CTE:
-    """The latest decision on each decided version, and its state now.
+def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
+    """The latest decision on each decided version, and its state now (latest: latest_runs).
 
     An approval is APPROVED while nothing in stale_findings would mark it: it is the creative's
     latest decision, of its current version, not expired, with no recorded invalidation, under the
-    active policy, with the study still recruiting on the approved snapshot, and with no newer
-    image or succeeded run of the version than the approval.
+    active policy, with the study still recruiting on the approved snapshot, the version's newest
+    image the approved one, and every run the gate would pick now one the approval recorded.
     """
     ranked = (
         select(
@@ -277,6 +282,8 @@ def version_decisions(scope: StatusScope, studies: CTE) -> CTE:
             Approval.manifest["policy"]["policy_bundle_id"].astext.label("policy_bundle_id"),
             Approval.manifest["policy"]["version"].astext.label("policy_version"),
             Approval.manifest["study"]["snapshot_id"].astext.label("snapshot_id"),
+            Approval.manifest["asset"]["asset_id"].astext.label("asset_id"),
+            Approval.manifest["validation_runs"].label("approved_runs"),
             func.max(Approval.sequence)
             .over(partition_by=Approval.creative_id)
             .label("latest_sequence"),
@@ -300,6 +307,17 @@ def version_decisions(scope: StatusScope, studies: CTE) -> CTE:
             ranked.c.policy_version == str(policy.version),
         )
     )
+    newest_image = (
+        select(cast(Asset.id, String))
+        .where(
+            Asset.tenant_id == tenant_id,
+            Asset.creative_id == ranked.c.creative_id,
+            Asset.creative_version == ranked.c.creative_version,
+        )
+        .order_by(Asset.created_at.desc(), Asset.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
     fresh = func.coalesce(
         and_(
             ranked.c.decision == ApprovalDecision.APPROVE,
@@ -313,18 +331,15 @@ def version_decisions(scope: StatusScope, studies: CTE) -> CTE:
                 ApprovalInvalidation.tenant_id == tenant_id,
                 ApprovalInvalidation.approval_id == ranked.c.id,
             ),
+            ranked.c.asset_id.is_not_distinct_from(newest_image),
             ~exists().where(
-                Asset.tenant_id == tenant_id,
-                Asset.creative_id == ranked.c.creative_id,
-                Asset.creative_version == ranked.c.creative_version,
-                Asset.created_at > ranked.c.created_at,
-            ),
-            ~exists().where(
-                ValidationRun.tenant_id == tenant_id,
-                ValidationRun.creative_id == ranked.c.creative_id,
-                ValidationRun.creative_version == ranked.c.creative_version,
-                ValidationRun.state == ExecutionState.SUCCEEDED,
-                ValidationRun.created_at > ranked.c.created_at,
+                latest.c.creative_id == ranked.c.creative_id,
+                latest.c.creative_version == ranked.c.creative_version,
+                ~ranked.c.approved_runs.contains(
+                    func.jsonb_build_array(
+                        func.jsonb_build_object("validation_run_id", latest.c.run_id)
+                    )
+                ),
             ),
         ),
         false(),
@@ -382,11 +397,13 @@ def authored_by(
 ) -> ColumnElement[bool]:
     """sub wrote a version up to this one or generated an image of it: the approval gate's
     authors, whom separation of duties keeps from approving it."""
+    # Its own alias: the caller's query already selects from creative_versions.
+    written = aliased(CreativeVersion, name="authored_versions")
     wrote = exists().where(
-        CreativeVersion.tenant_id == scope.ctx.tenant_id,
-        CreativeVersion.creative_id == creative_id,
-        CreativeVersion.version <= version,
-        CreativeVersion.created_by == sub,
+        written.tenant_id == scope.ctx.tenant_id,
+        written.creative_id == creative_id,
+        written.version <= version,
+        written.created_by == sub,
     )
     generated = exists().where(
         Asset.tenant_id == scope.ctx.tenant_id,

@@ -60,13 +60,21 @@ from app.schemas.validations import (
     ValidationAccepted,
     ValidationRunRead,
 )
-from app.schemas.workspace_search import DraftPage
+from app.schemas.workspace_search import ApprovalPage, DraftPage
 from scripts.export_openapi import CONTRACT_PATH, render
-from tests.web_zod import DRAFT_SUMMARY, DRAFT_VALIDATION, Field, check_page
+from tests.web_zod import (
+    APPROVAL_REQUEST,
+    DRAFT_SUMMARY,
+    DRAFT_VALIDATION,
+    REVIEW_STATE,
+    Field,
+    check_page,
+)
 
 # Example bodies the web app parses with its own zod schemas (web PR #17, src/api/workspace.ts).
 WEB_SCHEMAS: dict[str, tuple[dict[str, Field], tuple[str, ...]]] = {
     "DraftPage": (DRAFT_SUMMARY, DRAFT_VALIDATION),
+    "ApprovalPage": (APPROVAL_REQUEST, REVIEW_STATE),
 }
 EXAMPLE_FILES = sorted(
     (Path(__file__).resolve().parents[1] / "contracts" / "examples").glob("*.json")
@@ -81,6 +89,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AccountCapabilityRead,
         ApprovalHistory,
         ApprovalManifestRead,
+        ApprovalPage,
         ApprovalRead,
         ArchiveState,
         AssetRead,

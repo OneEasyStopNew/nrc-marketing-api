@@ -20,6 +20,7 @@ from app.services.review_status import (
     StatusScope,
     draft_review,
     draft_validation,
+    latest_runs,
     open_validation,
     ready_for_review,
     study_now,
@@ -72,9 +73,10 @@ async def search_drafts(
 
 def _draft_rows(scope: StatusScope) -> Subquery:
     ctx = scope.ctx
-    checks = version_checks(scope)
+    runs = latest_runs(scope)
+    checks = version_checks(runs)
     studies = study_now(scope)
-    decisions = version_decisions(scope, studies)
+    decisions = version_decisions(scope, studies, runs)
     running = open_validation(Creative.id, Creative.current_version, scope)
     older_run = exists().where(
         ValidationRun.tenant_id == ctx.tenant_id,

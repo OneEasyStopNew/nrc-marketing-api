@@ -20,7 +20,8 @@ from app.schemas.approvals import (
     ApprovalRead,
 )
 from app.schemas.common import ErrorBody
-from app.services import approvals
+from app.schemas.workspace_search import ApprovalPage, ApprovalQuery
+from app.services import approval_search, approvals
 
 router = APIRouter(tags=["approvals"])
 
@@ -56,6 +57,25 @@ async def get_approval_manifest(
     return await approvals.get_manifest(
         db, ctx, creative_id, version, now, channel_account_id=channel_account_id
     )
+
+
+@router.post(
+    "/approvals/search",
+    summary="Search the review queue, one numbered page at a time",
+    description="Read-only, so no Idempotency-Key: a POST only so the search words stay out of "
+    "URLs and access logs (OR-102). An entry is one creative version: each decided version "
+    "with its latest decision (approval_id is that decision's id), and each current version "
+    "that is ready for review with no decision yet (state PENDING, approval_id "
+    "'<creative_id>:v<version>'). Ready means its checks are done against the active policy "
+    "and none failed; the approval manifest still lists any blocker. counts holds the entries "
+    "that match every filter except state, per state. Days are whole UTC days, both ends "
+    "included; a page past the end returns the last page. Ties sort by approval_id.",
+    responses={422: {"model": ErrorBody, "description": "Unknown field, sort or page size."}},
+)
+async def search_approvals(
+    body: ApprovalQuery, ctx: CreativeReader, db: DbSession, now: RequestTime
+) -> ApprovalPage:
+    return await approval_search.search_approvals(db, ctx, body, now)
 
 
 @router.post(

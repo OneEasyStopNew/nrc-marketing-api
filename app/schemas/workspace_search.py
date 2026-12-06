@@ -11,7 +11,7 @@ from enum import StrEnum
 from typing import Annotated, Final, Literal, Self
 from uuid import UUID
 
-from pydantic import AfterValidator, BeforeValidator, Field, model_validator
+from pydantic import AfterValidator, AwareDatetime, BeforeValidator, Field, model_validator
 
 from app.schemas.common import ApiModel, RequestModel
 
@@ -130,7 +130,7 @@ class ApprovalQuery(_PageQuery):
     exclude_own: bool = Field(
         default=False, description="Leave out versions the caller wrote or generated."
     )
-    due_before: datetime | None = Field(
+    due_before: AwareDatetime | None = Field(
         default=None,
         description="Only entries due before this moment. There are no due dates yet, so any "
         "value matches nothing.",

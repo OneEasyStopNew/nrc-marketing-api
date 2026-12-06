@@ -228,8 +228,11 @@ def manifest(
     *,
     policy_bundle_id: UUID | None = None,
     policy_version: int = 1,
+    run_ids: Sequence[UUID] = (),
+    asset_id: UUID | None = None,
 ) -> dict[str, Any]:
-    # The parts of approval-manifest-v1 the search reads (policy and study); the rest is filler.
+    # The parts of approval-manifest-v1 the search reads (policy, study, image, runs) as the gate
+    # records them; the rest is filler.
     bundle_id = policy_bundle_id or tenant.policy_bundle_id
     return {
         "manifest_schema": "approval-manifest-v1",
@@ -243,14 +246,14 @@ def manifest(
             "site": None,
             "destination_url": None,
         },
-        "asset": None,
+        "asset": None if asset_id is None else {"asset_id": str(asset_id)},
         "study": {
             "study_id": str(tenant.study_id),
             "snapshot_id": str(tenant.snapshot_id),
             "snapshot_version": 1,
         },
         "policy": {"policy_bundle_id": str(bundle_id), "version": policy_version},
-        "validation_runs": [],
+        "validation_runs": [{"validation_run_id": str(run_id)} for run_id in run_ids],
         "media_authorizations": [],
     }
 
@@ -269,7 +272,24 @@ async def add_decision(
     expires_at: datetime | None = None,
     policy_version: int = 1,
 ) -> UUID:
+    """A decision on what the version holds now: its stored runs and newest image, as the
+    approval manifest records them."""
     decided_at = created_at or datetime.now(UTC) - timedelta(hours=1)
+    run_ids = list(
+        await db.scalars(
+            select(ValidationRun.id).where(
+                ValidationRun.creative_id == creative_id,
+                ValidationRun.creative_version == version,
+                ValidationRun.state == ExecutionState.SUCCEEDED,
+            )
+        )
+    )
+    asset_id = await db.scalar(
+        select(Asset.id)
+        .where(Asset.creative_id == creative_id, Asset.creative_version == version)
+        .order_by(Asset.created_at.desc(), Asset.id.desc())
+        .limit(1)
+    )
     approving = decision is ApprovalDecision.APPROVE
     approval_id = uuid4()
     db.add(
@@ -280,7 +300,14 @@ async def add_decision(
             creative_version=version,
             sequence=sequence,
             decision=decision,
-            manifest=manifest(tenant, creative_id, version, policy_version=policy_version),
+            manifest=manifest(
+                tenant,
+                creative_id,
+                version,
+                policy_version=policy_version,
+                run_ids=run_ids,
+                asset_id=asset_id,
+            ),
             manifest_schema="approval-manifest-v1",
             manifest_sha256="0" * 64,
             approver_sub=approver,
