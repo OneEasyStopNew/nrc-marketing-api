@@ -12097,6 +12097,2068 @@
           }
         }
       }
+    },
+    "/v1/marketing/analytics/generation": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Image generation: jobs, outcomes, durations, credits and provider spend",
+        "description": "Counts every image job created inside the window, in your studies. spend is unavailable (NOT_PERMITTED) without spend:read. Estimates are never reported as actual cost.",
+        "operationId": "get_generation_analytics",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "First local day counted, e.g. 2026-11-01.",
+              "title": "From Date"
+            },
+            "description": "First local day counted, e.g. 2026-11-01."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Last local day counted (inclusive).",
+              "title": "To Date"
+            },
+            "description": "Last local day counted (inclusive)."
+          },
+          {
+            "name": "time_zone",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_+\\-/]{0,63}$",
+              "description": "IANA time zone the days are in, e.g. Asia/Kolkata, America/New_York or UTC. Required: the API never guesses the viewer's zone.",
+              "examples": [
+                "Asia/Kolkata"
+              ],
+              "title": "Time Zone"
+            },
+            "description": "IANA time zone the days are in, e.g. Asia/Kolkata, America/New_York or UTC. Required: the API never guesses the viewer's zone."
+          },
+          {
+            "name": "study_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this study. Without it, every study you can access.",
+              "title": "Study Id"
+            },
+            "description": "Only this study. Without it, every study you can access."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerationAnalytics"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters (VALIDATION_FAILED), or UNKNOWN_TIME_ZONE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "study_id is not one of your studies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/analytics/validation": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Validation: outcomes, rule issues, coverage gaps and correction cycles",
+        "description": "Counts every validation run created inside the window, in your studies. Image figures are unavailable until image validation stores runs (NRC-8).",
+        "operationId": "get_validation_analytics",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "First local day counted, e.g. 2026-11-01.",
+              "title": "From Date"
+            },
+            "description": "First local day counted, e.g. 2026-11-01."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Last local day counted (inclusive).",
+              "title": "To Date"
+            },
+            "description": "Last local day counted (inclusive)."
+          },
+          {
+            "name": "time_zone",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_+\\-/]{0,63}$",
+              "description": "IANA time zone the days are in, e.g. Asia/Kolkata, America/New_York or UTC. Required: the API never guesses the viewer's zone.",
+              "examples": [
+                "Asia/Kolkata"
+              ],
+              "title": "Time Zone"
+            },
+            "description": "IANA time zone the days are in, e.g. Asia/Kolkata, America/New_York or UTC. Required: the API never guesses the viewer's zone."
+          },
+          {
+            "name": "study_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this study. Without it, every study you can access.",
+              "title": "Study Id"
+            },
+            "description": "Only this study. Without it, every study you can access."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationAnalytics"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters (VALIDATION_FAILED), or UNKNOWN_TIME_ZONE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "study_id is not one of your studies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/analytics/social": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Social posts: publications, engagement and per-post usage (not available yet)",
+        "description": "Every section is unavailable with the tickets it waits on; channel_capabilities lists which metrics each network's official API provides.",
+        "operationId": "get_social_analytics",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "First local day counted, e.g. 2026-11-01.",
+              "title": "From Date"
+            },
+            "description": "First local day counted, e.g. 2026-11-01."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Last local day counted (inclusive).",
+              "title": "To Date"
+            },
+            "description": "Last local day counted (inclusive)."
+          },
+          {
+            "name": "time_zone",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_+\\-/]{0,63}$",
+              "description": "IANA time zone the days are in, e.g. Asia/Kolkata, America/New_York or UTC. Required: the API never guesses the viewer's zone.",
+              "examples": [
+                "Asia/Kolkata"
+              ],
+              "title": "Time Zone"
+            },
+            "description": "IANA time zone the days are in, e.g. Asia/Kolkata, America/New_York or UTC. Required: the API never guesses the viewer's zone."
+          },
+          {
+            "name": "study_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this study. Without it, every study you can access.",
+              "title": "Study Id"
+            },
+            "description": "Only this study. Without it, every study you can access."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialAnalytics"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters (VALIDATION_FAILED), or UNKNOWN_TIME_ZONE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "study_id is not one of your studies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/client-creatives": {
+      "post": {
+        "tags": [
+          "validation-only"
+        ],
+        "summary": "Start a validation-only creative from pasted text and uploads",
+        "description": "No prompt, generation job, social account or publish permission is needed. media_asset_ids are READY NRC-3 uploads of the same study. A study without an approved snapshot is accepted; its reports then need review. Then call POST /client-creatives/{id}/validation-reports.",
+        "operationId": "create_client_creative",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientCreativeCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCreativeRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency-Key reused with another body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/client-creatives/{creative_id}": {
+      "get": {
+        "tags": [
+          "validation-only"
+        ],
+        "summary": "Current version, content status and latest report",
+        "operationId": "get_client_creative",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCreativeRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/client-creatives/{creative_id}/versions/{version}": {
+      "get": {
+        "tags": [
+          "validation-only"
+        ],
+        "summary": "One immutable version (the original stays readable)",
+        "operationId": "get_client_creative_version",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Version"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCreativeVersionRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/client-creatives/{creative_id}/versions": {
+      "post": {
+        "tags": [
+          "validation-only"
+        ],
+        "summary": "Manual replacement: a new caption and/or new uploads, validated at once",
+        "description": "Requires If-Match: \"<current version>\". The earlier version and its bytes stay unchanged; its reports are invalidated. The new version is validated in the same request (see latest_report).",
+        "operationId": "replace_client_creative",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Quoted version you edited, e.g. \"3\".",
+              "title": "If-Match"
+            },
+            "description": "Quoted version you edited, e.g. \"3\"."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualReplacement"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientCreativeRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "CONTENT_NOT_ACCEPTED or invalid fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "VERSION_CONFLICT: details.current_version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match missing or malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency-Key reused with another body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/client-creatives/{creative_id}/validation-reports": {
+      "post": {
+        "tags": [
+          "validation-only"
+        ],
+        "summary": "Validate the current version into one combined report",
+        "description": "Runs every mandatory component (caption, image, video, disclosures, cross-media). A pending component leaves state RUNNING and outcome null (POST .../refresh later); one that is not available, unreadable or without rules blocks readiness and keeps the outcome from PASS. Never calls a generation provider. A PASS is not an approval.",
+        "operationId": "create_validation_report",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationReportRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency-Key reused with another body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "VERSION_CONFLICT: details.current_version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/client-creatives/{creative_id}/validation-reports/{report_id}": {
+      "get": {
+        "tags": [
+          "validation-only"
+        ],
+        "summary": "A combined report: components, blockers and findings",
+        "operationId": "get_validation_report",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationReportRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/client-creatives/{creative_id}/validation-reports/{report_id}/refresh": {
+      "post": {
+        "tags": [
+          "validation-only"
+        ],
+        "summary": "Collect pending components of a RUNNING report",
+        "description": "Settled components keep their result; a settled report is returned as is. Runs only while the version holds exactly the media pins (asset id, storage version, checksum) the report recorded.",
+        "operationId": "refresh_validation_report",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationReportRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "REPORT_INPUTS_CHANGED: the content is not what the report checked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/client-creatives/{creative_id}/correction-proposals": {
+      "get": {
+        "tags": [
+          "validation-only"
+        ],
+        "summary": "Correction proposals for a version (default: current)",
+        "description": "available is false until NRC-11 proposals are wired.",
+        "operationId": "list_correction_proposals",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectionProposalPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "validation-only"
+        ],
+        "summary": "Ask NRC-11 for corrections of the current report's findings",
+        "operationId": "request_correction_proposals",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectionProposalPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "REPORT_REQUIRED, or Idempotency-Key reused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "CORRECTIONS_NOT_AVAILABLE (NRC-11).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/client-creatives/{creative_id}/correction-proposals/{proposal_id}/accept": {
+      "post": {
+        "tags": [
+          "validation-only"
+        ],
+        "summary": "Accept a correction: new version, revalidated; the original is kept",
+        "description": "Requires If-Match: \"<the proposal's base version>\". A picture repair (or an overlay the engine can't render) answers 409 AUTOMATED_EDIT_UNSUPPORTED with details.options (manual replacement, paid regeneration opt-in) and changes nothing.",
+        "operationId": "accept_correction",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Proposal Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Quoted version you edited, e.g. \"3\".",
+              "title": "If-Match"
+            },
+            "description": "Quoted version you edited, e.g. \"3\"."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectionAccepted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "VERSION_CONFLICT: details.current_version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match missing or malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CORRECTION_NOT_OPEN (details.status), CORRECTION_NOT_APPLICABLE, AUTOMATED_EDIT_UNSUPPORTED (details.options), or Idempotency-Key reused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/client-creatives/{creative_id}/correction-proposals/{proposal_id}/reject": {
+      "post": {
+        "tags": [
+          "validation-only"
+        ],
+        "summary": "Reject a correction; the content stays as it is",
+        "operationId": "reject_correction",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Proposal Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CorrectionProposalRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CORRECTION_NOT_OPEN (details.status), or Idempotency-Key reused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/client-creatives/{creative_id}/regeneration-estimate": {
+      "get": {
+        "tags": [
+          "validation-only"
+        ],
+        "summary": "Cost estimate shown before a paid regeneration opt-in (no provider call)",
+        "operationId": "get_regeneration_estimate",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegenerationEstimate"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/client-creatives/{creative_id}/regeneration-requests": {
+      "post": {
+        "tags": [
+          "validation-only"
+        ],
+        "summary": "Opt in to a paid regeneration of one media item",
+        "description": "Requires If-Match, confirm: true and the estimate you were shown. Answers 501 REGENERATION_NOT_AVAILABLE until the generation handoff is wired; nothing is started or charged then.",
+        "operationId": "request_regeneration",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Quoted version you edited, e.g. \"3\".",
+              "title": "If-Match"
+            },
+            "description": "Quoted version you edited, e.g. \"3\"."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegenerationRequestCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegenerationAccepted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "VERSION_CONFLICT: details.current_version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match missing or malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ESTIMATE_CHANGED (details.estimate_max_usd), or Idempotency-Key reused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "REGENERATION_NOT_AVAILABLE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -12886,6 +14948,86 @@
           "reason"
         ],
         "title": "AdjudicationCreate"
+      },
+      "AnalyticsNetwork": {
+        "type": "string",
+        "enum": [
+          "facebook",
+          "instagram",
+          "threads",
+          "tiktok",
+          "linkedin",
+          "youtube",
+          "pinterest",
+          "snapchat"
+        ],
+        "title": "AnalyticsNetwork"
+      },
+      "AnalyticsSource": {
+        "type": "string",
+        "enum": [
+          "jobs",
+          "credit_reservations",
+          "assets",
+          "validation_runs",
+          "approvals",
+          "publications",
+          "social_insights",
+          "usage_ledger"
+        ],
+        "title": "AnalyticsSource"
+      },
+      "AnalyticsWindow": {
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date",
+            "title": "To Date"
+          },
+          "time_zone": {
+            "type": "string",
+            "title": "Time Zone"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start At",
+            "description": "from_date 00:00 in time_zone, as UTC (inclusive)."
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "End At",
+            "description": "The day after to_date, 00:00 in time_zone (exclusive)."
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "When the figures were read. Everything committed before it is counted."
+          },
+          "period_closed": {
+            "type": "boolean",
+            "title": "Period Closed",
+            "description": "False while end_at is still in the future."
+          }
+        },
+        "type": "object",
+        "required": [
+          "from_date",
+          "to_date",
+          "time_zone",
+          "start_at",
+          "end_at",
+          "as_of",
+          "period_closed"
+        ],
+        "title": "AnalyticsWindow"
       },
       "Applicability": {
         "type": "string",
@@ -13724,6 +15866,13 @@
         ],
         "title": "ApprovalState"
       },
+      "ApprovalStatus": {
+        "type": "string",
+        "enum": [
+          "NOT_REQUESTED"
+        ],
+        "title": "ApprovalStatus"
+      },
       "ApprovedWording": {
         "properties": {
           "key": {
@@ -14302,6 +16451,21 @@
         ],
         "title": "CallToAction"
       },
+      "CanonicalMetric": {
+        "type": "string",
+        "enum": [
+          "views",
+          "impressions",
+          "reach",
+          "reactions",
+          "comments",
+          "shares",
+          "saves",
+          "clicks",
+          "watch_time"
+        ],
+        "title": "CanonicalMetric"
+      },
       "Capability": {
         "type": "string",
         "enum": [
@@ -14315,6 +16479,8 @@
           "policy:activate",
           "publication:manage",
           "membership:manage",
+          "analytics:read",
+          "spend:read",
           "media:archive"
         ],
         "title": "Capability"
@@ -14767,6 +16933,69 @@
         "title": "ChannelCapabilities",
         "description": "What this account can publish now. Checked again at dispatch; not a promise."
       },
+      "ChannelCapability": {
+        "properties": {
+          "network": {
+            "$ref": "#/components/schemas/AnalyticsNetwork"
+          },
+          "api": {
+            "type": "string",
+            "title": "Api"
+          },
+          "api_version": {
+            "type": "string",
+            "title": "Api Version"
+          },
+          "checked_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Checked On"
+          },
+          "connector_ticket": {
+            "type": "string",
+            "title": "Connector Ticket"
+          },
+          "collecting": {
+            "type": "boolean",
+            "title": "Collecting",
+            "description": "False until the connector and its insights poll ship."
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MetricCapability"
+            },
+            "type": "array",
+            "title": "Metrics"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes"
+          },
+          "docs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Docs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "network",
+          "api",
+          "api_version",
+          "checked_on",
+          "connector_ticket",
+          "collecting",
+          "metrics",
+          "notes",
+          "docs"
+        ],
+        "title": "ChannelCapability"
+      },
       "CheckCode": {
         "type": "string",
         "enum": [
@@ -14804,6 +17033,294 @@
         "title": "CheckType",
         "description": "What makes the final decision for a rule: code alone, or the model after a phrase check."
       },
+      "ClientCreativeCreate": {
+        "properties": {
+          "study_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Study Id",
+            "description": "A study you are authorized for."
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/Channel",
+            "description": "Where the content is meant to run."
+          },
+          "post_format": {
+            "$ref": "#/components/schemas/PostFormat"
+          },
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "media_asset_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Media Asset Ids",
+            "description": "Uploaded assets (GET /media, origin uploaded) in display order."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "study_id",
+          "language",
+          "channel",
+          "post_format"
+        ],
+        "title": "ClientCreativeCreate",
+        "description": "Paste a caption, attach NRC-3 uploads (READY, same study), or both. No prompt."
+      },
+      "ClientCreativeRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "study_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Study Id"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/CreativeOrigin"
+          },
+          "workflow_mode": {
+            "$ref": "#/components/schemas/WorkflowMode"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "Send as If-Match: \"<version>\" when changing it."
+          },
+          "current": {
+            "$ref": "#/components/schemas/ClientCreativeVersionRead"
+          },
+          "content_status": {
+            "$ref": "#/components/schemas/ContentStatus"
+          },
+          "approval_status": {
+            "$ref": "#/components/schemas/ApprovalStatus"
+          },
+          "latest_report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ValidationReportSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Newest report of the current version."
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "study_id",
+          "origin",
+          "workflow_mode",
+          "version",
+          "current",
+          "content_status",
+          "approval_status",
+          "latest_report",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ClientCreativeRead"
+      },
+      "ClientCreativeVersionRead": {
+        "properties": {
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/CreativeOrigin"
+          },
+          "workflow_mode": {
+            "$ref": "#/components/schemas/WorkflowMode"
+          },
+          "change": {
+            "$ref": "#/components/schemas/VersionChange"
+          },
+          "parent_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Version"
+          },
+          "correction_proposal_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correction Proposal Id"
+          },
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "media": {
+            "items": {
+              "$ref": "#/components/schemas/ClientMediaRead"
+            },
+            "type": "array",
+            "title": "Media"
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/Channel"
+          },
+          "post_format": {
+            "$ref": "#/components/schemas/PostFormat"
+          },
+          "study_snapshot_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Snapshot Version",
+            "description": "Null when the study has no approved snapshot; study-fact checks then need review."
+          },
+          "content_sha256": {
+            "type": "string",
+            "title": "Content Sha256",
+            "description": "Hash of the caption, each media pin (asset id, storage version, checksum) and the target."
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "creative_id",
+          "version",
+          "origin",
+          "workflow_mode",
+          "change",
+          "parent_version",
+          "correction_proposal_id",
+          "caption",
+          "media",
+          "language",
+          "channel",
+          "post_format",
+          "study_snapshot_version",
+          "content_sha256",
+          "created_by",
+          "created_at"
+        ],
+        "title": "ClientCreativeVersionRead",
+        "description": "One immutable version. Earlier versions stay readable after a correction."
+      },
+      "ClientMediaRead": {
+        "properties": {
+          "position": {
+            "type": "integer",
+            "title": "Position"
+          },
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MediaKind"
+          },
+          "storage_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Version Id",
+            "description": "The stored object version (S3 version id) that is pinned. Null when storage kept no version; such content is never ready for approval (STORAGE_VERSION_MISSING)."
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "position",
+          "asset_id",
+          "kind",
+          "storage_version_id",
+          "checksum_sha256"
+        ],
+        "title": "ClientMediaRead"
+      },
       "Command": {
         "type": "string",
         "enum": [
@@ -14817,6 +17334,114 @@
           "retire"
         ],
         "title": "Command"
+      },
+      "ComponentKind": {
+        "type": "string",
+        "enum": [
+          "caption",
+          "image",
+          "video",
+          "disclosures",
+          "cross_media"
+        ],
+        "title": "ComponentKind",
+        "description": "One part of the combined report. Each is filled by its own validator port."
+      },
+      "ComponentReport": {
+        "properties": {
+          "component": {
+            "$ref": "#/components/schemas/ComponentKind"
+          },
+          "mandatory": {
+            "type": "boolean",
+            "title": "Mandatory"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ComponentStatus"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set only when status is COMPLETED."
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail",
+            "description": "Why it is not completed, or what it covered."
+          },
+          "waits_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waits On",
+            "description": "Ticket or PR that wires this component, if any."
+          },
+          "rule_results": {
+            "items": {
+              "$ref": "#/components/schemas/RuleResult"
+            },
+            "type": "array",
+            "title": "Rule Results"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "type": "array",
+            "title": "Findings"
+          },
+          "coverage_gaps": {
+            "items": {
+              "$ref": "#/components/schemas/CoverageGap"
+            },
+            "type": "array",
+            "title": "Coverage Gaps"
+          }
+        },
+        "type": "object",
+        "required": [
+          "component",
+          "mandatory",
+          "status",
+          "outcome",
+          "detail",
+          "waits_on",
+          "rule_results",
+          "findings",
+          "coverage_gaps"
+        ],
+        "title": "ComponentReport"
+      },
+      "ComponentStatus": {
+        "type": "string",
+        "enum": [
+          "COMPLETED",
+          "PENDING",
+          "EXTRACTION_FAILED",
+          "RULES_MISSING",
+          "NOT_AVAILABLE",
+          "NOT_APPLICABLE"
+        ],
+        "title": "ComponentStatus",
+        "description": "Whether a component produced a result. Only COMPLETED carries an outcome."
       },
       "ConnectCandidate": {
         "properties": {
@@ -14885,6 +17510,17 @@
           "FAILED"
         ],
         "title": "ConnectStatus"
+      },
+      "ContentStatus": {
+        "type": "string",
+        "enum": [
+          "NOT_VALIDATED",
+          "CHECKING",
+          "BLOCKED",
+          "READY_FOR_APPROVAL"
+        ],
+        "title": "ContentStatus",
+        "description": "Where the content stands. Separate from a report's execution state, and never approval."
       },
       "ContentType": {
         "type": "string",
@@ -15179,6 +17815,309 @@
         ],
         "title": "ContextStatementRead"
       },
+      "CorrectionAccepted": {
+        "properties": {
+          "proposal": {
+            "$ref": "#/components/schemas/CorrectionProposalRead"
+          },
+          "creative": {
+            "$ref": "#/components/schemas/ClientCreativeRead"
+          },
+          "report": {
+            "$ref": "#/components/schemas/ValidationReportRead",
+            "description": "Revalidation of the new version's content."
+          }
+        },
+        "type": "object",
+        "required": [
+          "proposal",
+          "creative",
+          "report"
+        ],
+        "title": "CorrectionAccepted"
+      },
+      "CorrectionCycles": {
+        "properties": {
+          "items_checked": {
+            "type": "integer",
+            "title": "Items Checked"
+          },
+          "passed_first_run": {
+            "type": "integer",
+            "title": "Passed First Run"
+          },
+          "passed_after_correction": {
+            "type": "integer",
+            "title": "Passed After Correction"
+          },
+          "not_passed": {
+            "type": "integer",
+            "title": "Not Passed"
+          },
+          "revalidation_runs": {
+            "type": "integer",
+            "title": "Revalidation Runs",
+            "description": "Runs after an item's first run."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items_checked",
+          "passed_first_run",
+          "passed_after_correction",
+          "not_passed",
+          "revalidation_runs"
+        ],
+        "title": "CorrectionCycles",
+        "description": "Per checked item (one creative's brief or text): how it got to PASS inside the window."
+      },
+      "CorrectionDecision": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CorrectionDecision"
+      },
+      "CorrectionProposalPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CorrectionProposalRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available",
+            "description": "False until NRC-11 proposals are wired."
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass as cursor for the next (older) page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "available",
+          "unavailable_reason"
+        ],
+        "title": "CorrectionProposalPage"
+      },
+      "CorrectionProposalRead": {
+        "properties": {
+          "proposal_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Proposal Id"
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "base_version": {
+            "type": "integer",
+            "title": "Base Version"
+          },
+          "report_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Report Id"
+          },
+          "target": {
+            "$ref": "#/components/schemas/ProposalTarget"
+          },
+          "media_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Position"
+          },
+          "media": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaPinRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The media item it was made for; accepting needs exactly this pin."
+          },
+          "rule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Id"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "original_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Text"
+          },
+          "proposed_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Text"
+          },
+          "diff": {
+            "items": {
+              "$ref": "#/components/schemas/DiffOp"
+            },
+            "type": "array",
+            "title": "Diff",
+            "description": "Word-level diff of original_text to proposed_text."
+          },
+          "automated_edit_supported": {
+            "type": "boolean",
+            "title": "Automated Edit Supported",
+            "description": "False for picture repairs: accept answers 409 AUTOMATED_EDIT_UNSUPPORTED with the manual replacement and paid regeneration options."
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProposalStatus"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decision_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Note"
+          },
+          "result_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Version",
+            "description": "Version created when it was accepted."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "proposal_id",
+          "creative_id",
+          "base_version",
+          "report_id",
+          "target",
+          "media_position",
+          "media",
+          "rule_id",
+          "reason",
+          "original_text",
+          "proposed_text",
+          "diff",
+          "automated_edit_supported",
+          "source",
+          "status",
+          "decided_by",
+          "decided_at",
+          "decision_note",
+          "result_version",
+          "created_at"
+        ],
+        "title": "CorrectionProposalRead"
+      },
       "CoverageGap": {
         "properties": {
           "rule_id": {
@@ -15202,6 +18141,64 @@
           "reason"
         ],
         "title": "CoverageGap"
+      },
+      "CoverageGapCount": {
+        "properties": {
+          "rule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Id",
+            "description": "Null for gaps that cover the whole run."
+          },
+          "gaps": {
+            "type": "integer",
+            "title": "Gaps"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule_id",
+          "gaps"
+        ],
+        "title": "CoverageGapCount"
+      },
+      "CoverageSummary": {
+        "properties": {
+          "runs_with_gaps": {
+            "type": "integer",
+            "title": "Runs With Gaps"
+          },
+          "gaps_total": {
+            "type": "integer",
+            "title": "Gaps Total"
+          },
+          "runs_without_policy_context": {
+            "type": "integer",
+            "title": "Runs Without Policy Context"
+          },
+          "by_rule": {
+            "items": {
+              "$ref": "#/components/schemas/CoverageGapCount"
+            },
+            "type": "array",
+            "title": "By Rule",
+            "description": "At most 10, most frequent."
+          }
+        },
+        "type": "object",
+        "required": [
+          "runs_with_gaps",
+          "gaps_total",
+          "runs_without_policy_context",
+          "by_rule"
+        ],
+        "title": "CoverageSummary"
       },
       "CreativeCreate": {
         "properties": {
@@ -15380,6 +18377,13 @@
           "kind"
         ],
         "title": "CreativeJobCreate"
+      },
+      "CreativeOrigin": {
+        "type": "string",
+        "enum": [
+          "CLIENT_UPLOAD"
+        ],
+        "title": "CreativeOrigin"
       },
       "CreativeRead": {
         "properties": {
@@ -15895,6 +18899,80 @@
         ],
         "title": "CreativeVersionRead"
       },
+      "CreditTotals": {
+        "properties": {
+          "reservations": {
+            "type": "integer",
+            "title": "Reservations"
+          },
+          "reserved": {
+            "type": "integer",
+            "title": "Reserved"
+          },
+          "held": {
+            "type": "integer",
+            "title": "Held",
+            "description": "Kept after an unknown outcome until settled."
+          },
+          "committed": {
+            "type": "integer",
+            "title": "Committed"
+          },
+          "released": {
+            "type": "integer",
+            "title": "Released"
+          },
+          "units_reserved": {
+            "type": "integer",
+            "title": "Units Reserved"
+          },
+          "units_committed": {
+            "type": "integer",
+            "title": "Units Committed"
+          },
+          "units_outstanding": {
+            "type": "integer",
+            "title": "Units Outstanding",
+            "description": "Units still reserved or held."
+          }
+        },
+        "type": "object",
+        "required": [
+          "reservations",
+          "reserved",
+          "held",
+          "committed",
+          "released",
+          "units_reserved",
+          "units_committed",
+          "units_outstanding"
+        ],
+        "title": "CreditTotals",
+        "description": "Generation credits (integer units, not money) held for the jobs in scope."
+      },
+      "DiffOp": {
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "equal",
+              "insert",
+              "delete"
+            ],
+            "title": "Op"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "op",
+          "text"
+        ],
+        "title": "DiffOp"
+      },
       "DispatchAuthorization": {
         "properties": {
           "tenant_id": {
@@ -16242,6 +19320,68 @@
         "title": "DraftValidation",
         "description": "The latest check of a draft's current version, as the drafts list shows it."
       },
+      "DurationStats": {
+        "properties": {
+          "sample_jobs": {
+            "type": "integer",
+            "title": "Sample Jobs"
+          },
+          "mean_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Ms"
+          },
+          "p50_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50 Ms"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          },
+          "max_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sample_jobs",
+          "mean_ms",
+          "p50_ms",
+          "p95_ms",
+          "max_ms"
+        ],
+        "title": "DurationStats",
+        "description": "Created to completed, for succeeded jobs only. Null when there were none."
+      },
       "EdgeCreate": {
         "properties": {
           "edge_type": {
@@ -16536,6 +19676,24 @@
         ],
         "title": "ExtractionCode"
       },
+      "FailureCodeCount": {
+        "properties": {
+          "failure_code": {
+            "type": "string",
+            "title": "Failure Code"
+          },
+          "jobs": {
+            "type": "integer",
+            "title": "Jobs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "failure_code",
+          "jobs"
+        ],
+        "title": "FailureCodeCount"
+      },
       "Finding": {
         "properties": {
           "rule_id": {
@@ -16775,6 +19933,136 @@
         ],
         "title": "GateResult"
       },
+      "GenerationAnalytics": {
+        "properties": {
+          "window": {
+            "$ref": "#/components/schemas/AnalyticsWindow"
+          },
+          "sources": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/LiveSource"
+                },
+                {
+                  "$ref": "#/components/schemas/UnavailableSource"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "status",
+                "mapping": {
+                  "live": "#/components/schemas/LiveSource",
+                  "unavailable": "#/components/schemas/UnavailableSource"
+                }
+              }
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/GenerationTotals"
+          },
+          "by_state": {
+            "items": {
+              "$ref": "#/components/schemas/StateCount"
+            },
+            "type": "array",
+            "title": "By State"
+          },
+          "durations": {
+            "$ref": "#/components/schemas/DurationStats"
+          },
+          "top_failure_codes": {
+            "items": {
+              "$ref": "#/components/schemas/FailureCodeCount"
+            },
+            "type": "array",
+            "title": "Top Failure Codes",
+            "description": "At most 10, most frequent."
+          },
+          "by_model": {
+            "items": {
+              "$ref": "#/components/schemas/ModelUsage"
+            },
+            "type": "array",
+            "title": "By Model",
+            "description": "At most 20, most used."
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/GenerationDay"
+            },
+            "type": "array",
+            "title": "Daily",
+            "description": "Every day of the window, zero days included."
+          },
+          "credits": {
+            "$ref": "#/components/schemas/CreditTotals"
+          },
+          "spend": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GenerationSpend"
+              },
+              {
+                "$ref": "#/components/schemas/Unavailable"
+              }
+            ],
+            "title": "Spend",
+            "discriminator": {
+              "propertyName": "status",
+              "mapping": {
+                "available": "#/components/schemas/GenerationSpend",
+                "unavailable": "#/components/schemas/Unavailable"
+              }
+            }
+          }
+        },
+        "type": "object",
+        "required": [
+          "window",
+          "sources",
+          "totals",
+          "by_state",
+          "durations",
+          "top_failure_codes",
+          "by_model",
+          "daily",
+          "credits",
+          "spend"
+        ],
+        "title": "GenerationAnalytics"
+      },
+      "GenerationDay": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day",
+            "description": "Local day in the window's time_zone."
+          },
+          "jobs": {
+            "type": "integer",
+            "title": "Jobs"
+          },
+          "succeeded": {
+            "type": "integer",
+            "title": "Succeeded"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "jobs",
+          "succeeded",
+          "failed"
+        ],
+        "title": "GenerationDay"
+      },
       "GenerationEligibility": {
         "properties": {
           "creative_id": {
@@ -16915,6 +20203,186 @@
         ],
         "title": "GenerationModelList"
       },
+      "GenerationSpend": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "available",
+            "title": "Status",
+            "default": "available"
+          },
+          "currency": {
+            "type": "string",
+            "const": "USD",
+            "title": "Currency",
+            "default": "USD"
+          },
+          "ledger_committed_usd": {
+            "type": "string",
+            "title": "Ledger Committed Usd",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "ledger_committed_jobs": {
+            "type": "integer",
+            "title": "Ledger Committed Jobs"
+          },
+          "provider_reported_usd": {
+            "type": "string",
+            "title": "Provider Reported Usd",
+            "description": "Committed jobs whose provider status stated the cost.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "provider_reported_jobs": {
+            "type": "integer",
+            "title": "Provider Reported Jobs"
+          },
+          "estimate_only_usd": {
+            "type": "string",
+            "title": "Estimate Only Usd",
+            "description": "Committed jobs with no stated cost: their pre-submit estimate, not actual.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "estimate_only_jobs": {
+            "type": "integer",
+            "title": "Estimate Only Jobs"
+          },
+          "reserved_usd": {
+            "type": "string",
+            "title": "Reserved Usd",
+            "description": "Estimates still reserved: in flight, or outcome unknown.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "reserved_jobs": {
+            "type": "integer",
+            "title": "Reserved Jobs"
+          },
+          "released_jobs": {
+            "type": "integer",
+            "title": "Released Jobs",
+            "description": "Reservations released: the provider billed nothing."
+          },
+          "unreserved_jobs": {
+            "type": "integer",
+            "title": "Unreserved Jobs",
+            "description": "Jobs that never reserved spend (not submitted yet, or stopped before)."
+          },
+          "by_model": {
+            "items": {
+              "$ref": "#/components/schemas/SpendByModel"
+            },
+            "type": "array",
+            "title": "By Model"
+          },
+          "confirmed_billed": {
+            "$ref": "#/components/schemas/Unavailable"
+          },
+          "cost_per_usable_output": {
+            "$ref": "#/components/schemas/Unavailable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ledger_committed_usd",
+          "ledger_committed_jobs",
+          "provider_reported_usd",
+          "provider_reported_jobs",
+          "estimate_only_usd",
+          "estimate_only_jobs",
+          "reserved_usd",
+          "reserved_jobs",
+          "released_jobs",
+          "unreserved_jobs",
+          "by_model",
+          "confirmed_billed",
+          "cost_per_usable_output"
+        ],
+        "title": "GenerationSpend",
+        "description": "Provider spend from the NRC-6 spend ledger (jobs.provider_spend_state), as USD decimals.\n\nThe ledger keeps integer micro-USD; each amount here is that value divided by 1,000,000\nexactly. ledger_committed = provider_reported + estimate_only, and summed over every tenant\nit equals provider_spend.committed_usd_micros. An estimate is never reported as actual cost."
+      },
+      "GenerationTotals": {
+        "properties": {
+          "jobs": {
+            "type": "integer",
+            "title": "Jobs"
+          },
+          "succeeded": {
+            "type": "integer",
+            "title": "Succeeded"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "cancelled": {
+            "type": "integer",
+            "title": "Cancelled"
+          },
+          "unknown": {
+            "type": "integer",
+            "title": "Unknown",
+            "description": "Outcome unknown at the provider; credits stay held."
+          },
+          "needs_review": {
+            "type": "integer",
+            "title": "Needs Review"
+          },
+          "in_progress": {
+            "type": "integer",
+            "title": "In Progress",
+            "description": "Queued, running, waiting or cancel requested."
+          },
+          "failed_attempts": {
+            "type": "integer",
+            "title": "Failed Attempts",
+            "description": "Provider calls that were refused or failed before the provider accepted the request (jobs.attempt_count): retried ones and the one that failed a job."
+          },
+          "jobs_with_failed_attempts": {
+            "type": "integer",
+            "title": "Jobs With Failed Attempts"
+          },
+          "success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Rate",
+            "description": "succeeded / (succeeded + failed); null when neither happened."
+          },
+          "assets_generated": {
+            "type": "integer",
+            "title": "Assets Generated",
+            "description": "Stored images produced by these jobs."
+          }
+        },
+        "type": "object",
+        "required": [
+          "jobs",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "unknown",
+          "needs_review",
+          "in_progress",
+          "failed_attempts",
+          "jobs_with_failed_attempts",
+          "success_rate",
+          "assets_generated"
+        ],
+        "title": "GenerationTotals"
+      },
       "GrantRequest": {
         "properties": {
           "permission": {
@@ -17043,6 +20511,87 @@
         ],
         "title": "ImageRegion",
         "description": "Fractions (0..1) of the stored image's original width and height, top-left origin."
+      },
+      "InputKindOutcomes": {
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "finished": {
+            "type": "integer",
+            "title": "Finished",
+            "description": "Runs with an outcome."
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "needs_review": {
+            "type": "integer",
+            "title": "Needs Review"
+          },
+          "pass_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pass Rate",
+            "description": "passed / finished; null when finished is 0."
+          },
+          "fail_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fail Rate"
+          },
+          "needs_review_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs Review Rate"
+          },
+          "status": {
+            "type": "string",
+            "const": "available",
+            "title": "Status",
+            "default": "available"
+          },
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "runs",
+          "finished",
+          "passed",
+          "failed",
+          "needs_review",
+          "pass_rate",
+          "fail_rate",
+          "needs_review_rate",
+          "input_kind"
+        ],
+        "title": "InputKindOutcomes"
       },
       "InvalidationSource": {
         "type": "string",
@@ -17226,6 +20775,57 @@
           "max_accounts_per_set"
         ],
         "title": "LimitName"
+      },
+      "LiveSource": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "live",
+            "title": "Status",
+            "default": "live"
+          },
+          "source": {
+            "$ref": "#/components/schemas/AnalyticsSource"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "latest_record_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Record At",
+            "description": "Newest change in this source inside the window and scope; null when none."
+          },
+          "unsettled_records": {
+            "type": "integer",
+            "title": "Unsettled Records",
+            "description": "Records in the window whose state can still change (e.g. running jobs)."
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "description": "True only when the period is closed and nothing is unsettled, so the figures for this window will not change."
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "as_of",
+          "latest_record_at",
+          "unsettled_records",
+          "complete"
+        ],
+        "title": "LiveSource",
+        "description": "A source read directly when the request ran: its figures are current as of as_of."
       },
       "ManifestAsset": {
         "properties": {
@@ -17551,6 +21151,56 @@
           "policy_bundle_version"
         ],
         "title": "ManifestValidationRun"
+      },
+      "ManualReplacement": {
+        "properties": {
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2200,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "media_asset_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array",
+                "maxItems": 10
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Asset Ids"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ManualReplacement",
+        "description": "A new version made by hand: a new caption and/or replacement uploads.\n\nOmitted fields keep their value; send caption: null to remove the caption."
       },
       "MeRead": {
         "properties": {
@@ -17899,6 +21549,39 @@
         ],
         "title": "MediaPage"
       },
+      "MediaPinRead": {
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id"
+          },
+          "storage_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Version Id",
+            "description": "The stored object version (S3 version id) that is pinned. Null when storage kept no version; such content is never ready for approval (STORAGE_VERSION_MISSING)."
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "asset_id",
+          "storage_version_id",
+          "checksum_sha256"
+        ],
+        "title": "MediaPinRead",
+        "description": "Exactly which stored object: the upload, its object version and its bytes."
+      },
       "MetaAdsConnectionRead": {
         "properties": {
           "connection_id": {
@@ -18068,6 +21751,51 @@
         ],
         "title": "MetaConnectionRead"
       },
+      "MetricCapability": {
+        "properties": {
+          "metric": {
+            "$ref": "#/components/schemas/CanonicalMetric"
+          },
+          "support": {
+            "$ref": "#/components/schemas/MetricSupport"
+          },
+          "provider_metrics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Provider Metrics"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "metric",
+          "support",
+          "provider_metrics"
+        ],
+        "title": "MetricCapability"
+      },
+      "MetricSupport": {
+        "type": "string",
+        "enum": [
+          "supported",
+          "restricted",
+          "unsupported",
+          "unverified"
+        ],
+        "title": "MetricSupport"
+      },
       "MissingContextCode": {
         "type": "string",
         "enum": [
@@ -18116,6 +21844,58 @@
           "detail"
         ],
         "title": "MissingContextRead"
+      },
+      "ModelUsage": {
+        "properties": {
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "jobs": {
+            "type": "integer",
+            "title": "Jobs"
+          },
+          "succeeded": {
+            "type": "integer",
+            "title": "Succeeded"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "unknown": {
+            "type": "integer",
+            "title": "Unknown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "model",
+          "jobs",
+          "succeeded",
+          "failed",
+          "unknown"
+        ],
+        "title": "ModelUsage"
       },
       "Network": {
         "type": "string",
@@ -18513,6 +22293,77 @@
         ],
         "title": "Outcome",
         "description": "Overall result. PASS is not approval and does not make content ready to publish."
+      },
+      "OutcomeCounts": {
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "finished": {
+            "type": "integer",
+            "title": "Finished",
+            "description": "Runs with an outcome."
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "needs_review": {
+            "type": "integer",
+            "title": "Needs Review"
+          },
+          "pass_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pass Rate",
+            "description": "passed / finished; null when finished is 0."
+          },
+          "fail_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fail Rate"
+          },
+          "needs_review_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs Review Rate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "runs",
+          "finished",
+          "passed",
+          "failed",
+          "needs_review",
+          "pass_rate",
+          "fail_rate",
+          "needs_review_rate"
+        ],
+        "title": "OutcomeCounts"
       },
       "Overage": {
         "properties": {
@@ -20246,6 +24097,28 @@
         "title": "ProposalOrigin",
         "description": "Who produced a graph row. LLM_SIMULATED is a labelled stand-in, never a real model."
       },
+      "ProposalStatus": {
+        "type": "string",
+        "enum": [
+          "PROPOSED",
+          "ACCEPTED",
+          "REJECTED",
+          "SUPERSEDED"
+        ],
+        "title": "ProposalStatus"
+      },
+      "ProposalTarget": {
+        "type": "string",
+        "enum": [
+          "caption",
+          "image_overlay",
+          "video_subtitle",
+          "image_repair",
+          "video_repair"
+        ],
+        "title": "ProposalTarget",
+        "description": "What a correction proposal changes. Only text targets can be applied automatically."
+      },
       "PublicationAttemptRead": {
         "properties": {
           "attempt_id": {
@@ -21720,6 +25593,126 @@
         ],
         "title": "RecruitmentStatus"
       },
+      "RegenerationAccepted": {
+        "properties": {
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "handoff_ref": {
+            "type": "string",
+            "title": "Handoff Ref",
+            "description": "Reference of the started generation, for polling."
+          },
+          "accepted_estimate_max_usd": {
+            "type": "string",
+            "title": "Accepted Estimate Max Usd"
+          }
+        },
+        "type": "object",
+        "required": [
+          "creative_id",
+          "creative_version",
+          "handoff_ref",
+          "accepted_estimate_max_usd"
+        ],
+        "title": "RegenerationAccepted"
+      },
+      "RegenerationEstimate": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "estimate_max_usd": {
+            "type": "string",
+            "title": "Estimate Max Usd",
+            "description": "Upper bound per image (the configured cap)."
+          },
+          "requires_confirmation": {
+            "type": "boolean",
+            "const": true,
+            "title": "Requires Confirmation"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available",
+            "description": "False until the generation handoff is wired."
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "estimate_max_usd",
+          "requires_confirmation",
+          "available",
+          "unavailable_reason"
+        ],
+        "title": "RegenerationEstimate",
+        "description": "What a paid regeneration may cost. Shown before any opt-in; no provider was called."
+      },
+      "RegenerationRequestCreate": {
+        "properties": {
+          "confirm": {
+            "type": "boolean",
+            "const": true,
+            "title": "Confirm",
+            "description": "Must be true: you accept the paid operation."
+          },
+          "accepted_estimate_max_usd": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Accepted Estimate Max Usd",
+            "description": "The estimate_max_usd you were shown; a changed estimate answers 409."
+          },
+          "prompt": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Prompt",
+            "description": "What to generate instead of the media item."
+          },
+          "media_position": {
+            "type": "integer",
+            "exclusiveMaximum": 10.0,
+            "minimum": 0.0,
+            "title": "Media Position"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "confirm",
+          "accepted_estimate_max_usd",
+          "prompt",
+          "media_position"
+        ],
+        "title": "RegenerationRequestCreate",
+        "description": "Explicit opt-in to a paid generation. Validation-only never starts one by itself."
+      },
       "RegionSource": {
         "type": "string",
         "enum": [
@@ -21761,6 +25754,64 @@
           "reasons"
         ],
         "title": "RejectedAdRead"
+      },
+      "ReportBlocker": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ReportBlockerCode"
+          },
+          "component": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComponentKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ReportBlocker"
+      },
+      "ReportBlockerCode": {
+        "type": "string",
+        "enum": [
+          "COMPONENT_PENDING",
+          "COMPONENT_NOT_AVAILABLE",
+          "EXTRACTION_FAILED",
+          "RULES_MISSING",
+          "STUDY_CONTEXT_MISSING",
+          "STORAGE_VERSION_MISSING",
+          "OUTCOME_FAIL",
+          "OUTCOME_NEEDS_REVIEW"
+        ],
+        "title": "ReportBlockerCode",
+        "description": "Why a report is not ready for approval. The UI branches on these values."
+      },
+      "ReportCreate": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "The current version; an older one answers 412."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "title": "ReportCreate"
       },
       "RequiredAdjudication": {
         "properties": {
@@ -22194,6 +26245,40 @@
         ],
         "title": "RuleExceptionRead"
       },
+      "RuleIssue": {
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "title": "Rule Id"
+          },
+          "mandatory": {
+            "type": "boolean",
+            "title": "Mandatory",
+            "description": "Mandatory in at least one counted run."
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "needs_review": {
+            "type": "integer",
+            "title": "Needs Review"
+          },
+          "unable_to_assess": {
+            "type": "integer",
+            "title": "Unable To Assess"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule_id",
+          "mandatory",
+          "failed",
+          "needs_review",
+          "unable_to_assess"
+        ],
+        "title": "RuleIssue"
+      },
       "RuleResult": {
         "properties": {
           "rule_id": {
@@ -22453,6 +26538,68 @@
           "minor"
         ],
         "title": "Severity"
+      },
+      "SocialAnalytics": {
+        "properties": {
+          "window": {
+            "$ref": "#/components/schemas/AnalyticsWindow"
+          },
+          "sources": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/LiveSource"
+                },
+                {
+                  "$ref": "#/components/schemas/UnavailableSource"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "status",
+                "mapping": {
+                  "live": "#/components/schemas/LiveSource",
+                  "unavailable": "#/components/schemas/UnavailableSource"
+                }
+              }
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "approvals": {
+            "$ref": "#/components/schemas/Unavailable"
+          },
+          "publications": {
+            "$ref": "#/components/schemas/Unavailable"
+          },
+          "engagement": {
+            "$ref": "#/components/schemas/Unavailable"
+          },
+          "per_post_usage": {
+            "$ref": "#/components/schemas/Unavailable"
+          },
+          "cost_per_published_post": {
+            "$ref": "#/components/schemas/Unavailable"
+          },
+          "channel_capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/ChannelCapability"
+            },
+            "type": "array",
+            "title": "Channel Capabilities"
+          }
+        },
+        "type": "object",
+        "required": [
+          "window",
+          "sources",
+          "approvals",
+          "publications",
+          "engagement",
+          "per_post_usage",
+          "cost_per_published_post",
+          "channel_capabilities"
+        ],
+        "title": "SocialAnalytics"
       },
       "SocialLimits": {
         "properties": {
@@ -22958,6 +27105,74 @@
         ],
         "title": "SourceReference"
       },
+      "SpendByModel": {
+        "properties": {
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "ledger_committed_usd": {
+            "type": "string",
+            "title": "Ledger Committed Usd",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "provider_reported_usd": {
+            "type": "string",
+            "title": "Provider Reported Usd",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "estimate_only_usd": {
+            "type": "string",
+            "title": "Estimate Only Usd",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "reserved_usd": {
+            "type": "string",
+            "title": "Reserved Usd",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "model",
+          "ledger_committed_usd",
+          "provider_reported_usd",
+          "estimate_only_usd",
+          "reserved_usd"
+        ],
+        "title": "SpendByModel"
+      },
       "StaleReason": {
         "type": "string",
         "enum": [
@@ -22973,6 +27188,23 @@
         ],
         "title": "StaleReason",
         "description": "Why an approval no longer covers what would be published. Once one of these is recorded\nfor an approval, the approval stays stale."
+      },
+      "StateCount": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/ExecutionState"
+          },
+          "jobs": {
+            "type": "integer",
+            "title": "Jobs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "jobs"
+        ],
+        "title": "StateCount"
       },
       "StudyAvailability": {
         "type": "string",
@@ -23788,6 +28020,83 @@
         ],
         "title": "TransitionCommandRequest"
       },
+      "Unavailable": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "unavailable",
+            "title": "Status",
+            "default": "unavailable"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/UnavailableReason"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Depends On",
+            "description": "Jira keys that make this figure available."
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason",
+          "message",
+          "depends_on"
+        ],
+        "title": "Unavailable",
+        "description": "A figure the API cannot give. Show the message; never render it as zero."
+      },
+      "UnavailableReason": {
+        "type": "string",
+        "enum": [
+          "DEPENDENCY_NOT_BUILT",
+          "NOT_PERMITTED",
+          "PROVIDER_ACCESS_PENDING"
+        ],
+        "title": "UnavailableReason"
+      },
+      "UnavailableSource": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "unavailable",
+            "title": "Status",
+            "default": "unavailable"
+          },
+          "source": {
+            "$ref": "#/components/schemas/AnalyticsSource"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/UnavailableReason"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Depends On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "reason",
+          "message",
+          "depends_on"
+        ],
+        "title": "UnavailableSource"
+      },
       "UploadCreate": {
         "properties": {
           "study_id": {
@@ -24305,6 +28614,103 @@
         ],
         "title": "ValidationAccepted"
       },
+      "ValidationAnalytics": {
+        "properties": {
+          "window": {
+            "$ref": "#/components/schemas/AnalyticsWindow"
+          },
+          "sources": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/LiveSource"
+                },
+                {
+                  "$ref": "#/components/schemas/UnavailableSource"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "status",
+                "mapping": {
+                  "live": "#/components/schemas/LiveSource",
+                  "unavailable": "#/components/schemas/UnavailableSource"
+                }
+              }
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/OutcomeCounts"
+          },
+          "by_input_kind": {
+            "items": {
+              "$ref": "#/components/schemas/InputKindOutcomes"
+            },
+            "type": "array",
+            "title": "By Input Kind",
+            "description": "brief and text."
+          },
+          "image": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InputKindOutcomes"
+              },
+              {
+                "$ref": "#/components/schemas/Unavailable"
+              }
+            ],
+            "title": "Image",
+            "discriminator": {
+              "propertyName": "status",
+              "mapping": {
+                "available": "#/components/schemas/InputKindOutcomes",
+                "unavailable": "#/components/schemas/Unavailable"
+              }
+            }
+          },
+          "rule_issues": {
+            "items": {
+              "$ref": "#/components/schemas/RuleIssue"
+            },
+            "type": "array",
+            "title": "Rule Issues",
+            "description": "At most 20, most failures first."
+          },
+          "rules_with_issues": {
+            "type": "integer",
+            "title": "Rules With Issues",
+            "description": "All rules with an issue, beyond the 20 shown."
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/CoverageSummary"
+          },
+          "corrections": {
+            "$ref": "#/components/schemas/CorrectionCycles"
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationDay"
+            },
+            "type": "array",
+            "title": "Daily"
+          }
+        },
+        "type": "object",
+        "required": [
+          "window",
+          "sources",
+          "totals",
+          "by_input_kind",
+          "image",
+          "rule_issues",
+          "rules_with_issues",
+          "coverage",
+          "corrections",
+          "daily"
+        ],
+        "title": "ValidationAnalytics"
+      },
       "ValidationContextRead": {
         "properties": {
           "validation_run_id": {
@@ -24524,6 +28930,40 @@
         ],
         "title": "ValidationCreate"
       },
+      "ValidationDay": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "needs_review": {
+            "type": "integer",
+            "title": "Needs Review"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "runs",
+          "passed",
+          "failed",
+          "needs_review"
+        ],
+        "title": "ValidationDay"
+      },
       "ValidationInputKind": {
         "type": "string",
         "enum": [
@@ -24533,6 +28973,229 @@
           "image_text"
         ],
         "title": "ValidationInputKind"
+      },
+      "ValidationReportRead": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Report Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ExecutionState",
+            "description": "Execution of the check, not the content result."
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null while a mandatory component is pending."
+          },
+          "ready_for_approval": {
+            "type": "boolean",
+            "title": "Ready For Approval",
+            "description": "All mandatory components completed and passed. Not an approval."
+          },
+          "is_current": {
+            "type": "boolean",
+            "title": "Is Current",
+            "description": "False once a newer version exists."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "content_sha256": {
+            "type": "string",
+            "title": "Content Sha256"
+          },
+          "media": {
+            "items": {
+              "$ref": "#/components/schemas/ClientMediaRead"
+            },
+            "type": "array",
+            "title": "Media",
+            "description": "The media pins this report checked; it never applies to other uploads or object versions, even with identical bytes."
+          },
+          "policy_bundle_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Bundle Version"
+          },
+          "study_snapshot_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Snapshot Version"
+          },
+          "components": {
+            "items": {
+              "$ref": "#/components/schemas/ComponentReport"
+            },
+            "type": "array",
+            "title": "Components"
+          },
+          "blockers": {
+            "items": {
+              "$ref": "#/components/schemas/ReportBlocker"
+            },
+            "type": "array",
+            "title": "Blockers"
+          },
+          "approval_status": {
+            "$ref": "#/components/schemas/ApprovalStatus",
+            "description": "Validation never approves; approval is a separate person's decision."
+          },
+          "corrections_available": {
+            "type": "boolean",
+            "title": "Corrections Available",
+            "description": "Whether correction proposals (NRC-11) can be requested."
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "invalidated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invalidated At"
+          },
+          "invalidation_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invalidation Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "creative_version",
+          "state",
+          "outcome",
+          "ready_for_approval",
+          "is_current",
+          "created_at",
+          "creative_id",
+          "content_sha256",
+          "media",
+          "policy_bundle_version",
+          "study_snapshot_version",
+          "components",
+          "blockers",
+          "approval_status",
+          "corrections_available",
+          "created_by",
+          "completed_at",
+          "invalidated_at",
+          "invalidation_reason"
+        ],
+        "title": "ValidationReportRead",
+        "description": "The combined report. A PASS here is not an approval and allows no publication."
+      },
+      "ValidationReportSummary": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Report Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ExecutionState",
+            "description": "Execution of the check, not the content result."
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null while a mandatory component is pending."
+          },
+          "ready_for_approval": {
+            "type": "boolean",
+            "title": "Ready For Approval",
+            "description": "All mandatory components completed and passed. Not an approval."
+          },
+          "is_current": {
+            "type": "boolean",
+            "title": "Is Current",
+            "description": "False once a newer version exists."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "creative_version",
+          "state",
+          "outcome",
+          "ready_for_approval",
+          "is_current",
+          "created_at"
+        ],
+        "title": "ValidationReportSummary"
       },
       "ValidationRunRead": {
         "properties": {
@@ -24723,6 +29386,16 @@
         ],
         "title": "ValidationRunSummary"
       },
+      "VersionChange": {
+        "type": "string",
+        "enum": [
+          "INITIAL",
+          "CORRECTION_ACCEPTED",
+          "MANUAL_REPLACEMENT"
+        ],
+        "title": "VersionChange",
+        "description": "How a version came to be. Every change is a new immutable version; none is edited."
+      },
       "VideoInfo": {
         "properties": {
           "duration_ms": {
@@ -24859,6 +29532,13 @@
           "STUDY_APPROVED_WORDING"
         ],
         "title": "WordingKind"
+      },
+      "WorkflowMode": {
+        "type": "string",
+        "enum": [
+          "VALIDATION_ONLY"
+        ],
+        "title": "WorkflowMode"
       },
       "YouTubeBindRequest": {
         "properties": {

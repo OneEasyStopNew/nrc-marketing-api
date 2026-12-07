@@ -94,6 +94,8 @@ class Job(Base):
         Index("ix_jobs_tenant_id_state", "tenant_id", "state"),
         # The asset's foreign key is checked on every asset delete; never a full scan.
         Index("ix_jobs_tenant_id_asset_id", "tenant_id", "asset_id"),
+        # Analytics (NRC-45) reads one tenant's jobs over a created_at range.
+        Index("ix_jobs_tenant_id_created_at", "tenant_id", "created_at"),
         # provider_in_flight() runs under a lock every submit waits on: never a full scan.
         Index(
             "ix_jobs_provider_in_flight",
