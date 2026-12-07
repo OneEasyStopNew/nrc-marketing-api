@@ -132,7 +132,8 @@ class ApprovalManifestMismatchError(ConflictError):
 
 
 class ApprovalNotAllowedError(ConflictError):
-    # details: blockers, missing_adjudications and invalid_adjudications (lists).
+    # details: blockers, missing_adjudications, invalid_adjudications,
+    # missing_gap_acknowledgements and invalid_gap_acknowledgements (lists).
     code = "APPROVAL_NOT_ALLOWED"
     default_message = "This creative version cannot be approved yet."
 

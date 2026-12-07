@@ -20,7 +20,7 @@ from app.models.enums import (
 )
 from app.models.policy_graph import RULE_ID_PATTERN
 from app.schemas.common import ApiModel, RequestModel, ReviewText
-from app.schemas.validations import RuleResultValue
+from app.schemas.validations import CoverageGapCode, RuleResultValue
 
 MANIFEST_SCHEMA: Final = "approval-manifest-v1"
 PERMISSION_POLICY: Final = "approval-permissions-v1"
@@ -30,6 +30,8 @@ MIN_ADJUDICATION_REASON_CHARS: Final = 20
 MIN_DECISION_REASON_CHARS: Final = 10
 MAX_ADJUDICATIONS: Final = 100
 SHA256_PATTERN: Final = r"^[0-9a-f]{64}$"
+# A coverage gap's id within its run: its code and its place in the run's coverage_gaps.
+GAP_ID_PATTERN: Final = r"^[A-Z][A-Z0-9_]{0,63}:[0-9]{1,4}$"
 
 
 # ---- The manifest: everything an approval is bound to. Hashed as canonical JSON.
@@ -141,7 +143,9 @@ class BlockerCode(StrEnum):
     # The run needs review but names nothing a reviewer may resolve.
     VALIDATION_UNRESOLVED = "VALIDATION_UNRESOLVED"
     # The run has a coverage gap no rule result covers (no policy context, no rules selected, a
-    # simulated model check). Not adjudicable: the evidence is missing.
+    # simulated model check). Not adjudicable: the evidence is missing. The one exception is a gap
+    # that asks a person to look at the image (LOW_OCR_CONFIDENCE): it is listed in
+    # gap_acknowledgements_required instead.
     VALIDATION_INCOMPLETE = "VALIDATION_INCOMPLETE"
     IMAGE_MISSING = "IMAGE_MISSING"
     # No stored image validation for this exact image under the active policy.
@@ -172,16 +176,31 @@ class RequiredAdjudication(ApiModel):
     result: RuleResultValue
 
 
+class RequiredGapAcknowledgement(ApiModel):
+    """A coverage gap a reviewer must explicitly acknowledge, with a note, to approve: the gap asks
+    a person to look at the image (code LOW_OCR_CONFIDENCE)."""
+
+    validation_run_id: UUID
+    input_kind: ValidationInputKind
+    gap_id: str = Field(description="Send it back with validation_run_id to acknowledge the gap.")
+    code: CoverageGapCode
+    reason: str = Field(description="The gap's text, as the validation run stored it.")
+
+
 class ApprovalManifestRead(ApiModel):
     creative_id: UUID
     creative_version: int
     manifest: ApprovalManifest
     manifest_sha256: str = Field(description="Send this back in POST /approvals.")
     approvable: bool = Field(
-        description="No blockers. Every adjudications_required item must still be answered."
+        description="No blockers. Every adjudications_required and "
+        "gap_acknowledgements_required item must still be answered."
     )
     blockers: list[ApprovalBlocker]
     adjudications_required: list[RequiredAdjudication]
+    gap_acknowledgements_required: list[RequiredGapAcknowledgement] = Field(
+        description="Coverage gaps the approver must acknowledge after looking at the image."
+    )
     latest_sequence: int = Field(
         description="Sequence of the latest decision on the creative (0: none). Send it as "
         "expected_sequence."
@@ -211,6 +230,21 @@ class AdjudicationCreate(RequestModel):
         return self
 
 
+class GapAcknowledgementCreate(RequestModel):
+    validation_run_id: UUID
+    gap_id: str = Field(pattern=GAP_ID_PATTERN)
+    note: ReviewText = Field(
+        description=f"What the reviewer checked in the image; at least "
+        f"{MIN_ADJUDICATION_REASON_CHARS} characters."
+    )
+
+    @model_validator(mode="after")
+    def _note_says_something(self) -> Self:
+        if len(self.note.strip()) < MIN_ADJUDICATION_REASON_CHARS:
+            raise ValueError(f"note must have at least {MIN_ADJUDICATION_REASON_CHARS} characters")
+        return self
+
+
 class ApprovalCreate(RequestModel):
     creative_id: UUID
     creative_version: int = Field(ge=1)
@@ -231,6 +265,11 @@ class ApprovalCreate(RequestModel):
         max_length=MAX_ADJUDICATIONS,
         description="APPROVE only: one per adjudications_required item.",
     )
+    gap_acknowledgements: list[GapAcknowledgementCreate] = Field(
+        default_factory=list,
+        max_length=MAX_ADJUDICATIONS,
+        description="APPROVE only: one per gap_acknowledgements_required item.",
+    )
     expected_sequence: int = Field(
         ge=0, description="latest_sequence from the manifest the reviewer looked at."
     )
@@ -241,9 +280,12 @@ class ApprovalCreate(RequestModel):
             pairs = [(item.validation_run_id, item.rule_id) for item in self.adjudications]
             if len(pairs) != len(set(pairs)):
                 raise ValueError("each rule of a run may be adjudicated once")
+            gaps = [(item.validation_run_id, item.gap_id) for item in self.gap_acknowledgements]
+            if len(gaps) != len(set(gaps)):
+                raise ValueError("each gap of a run may be acknowledged once")
             return self
-        if self.adjudications:
-            raise ValueError("adjudications are only allowed with APPROVE")
+        if self.adjudications or self.gap_acknowledgements:
+            raise ValueError("adjudications and gap_acknowledgements are only allowed with APPROVE")
         if self.reason is None or len(self.reason.strip()) < MIN_DECISION_REASON_CHARS:
             raise ValueError(
                 f"reason of at least {MIN_DECISION_REASON_CHARS} characters is required for "
@@ -260,6 +302,19 @@ class Adjudication(ApiModel):
     result: RuleResultValue
     reason: str
     evidence: str | None
+
+
+class GapAcknowledgement(ApiModel):
+    """A coverage gap the approver acknowledged: who, when, and what they checked."""
+
+    validation_run_id: UUID
+    input_kind: ValidationInputKind
+    gap_id: str
+    code: CoverageGapCode
+    reason: str = Field(description="The gap's text, as the validation run stored it.")
+    note: str
+    acknowledged_by: str = Field(description="The approver's subject.")
+    acknowledged_at: datetime
 
 
 class PermissionPolicy(ApiModel):
@@ -292,6 +347,7 @@ class ApprovalRead(ApiModel):
     approver_roles: list[str]
     reason: str | None
     adjudications: list[Adjudication]
+    gap_acknowledgements: list[GapAcknowledgement]
     permission_policy: PermissionPolicy
     expires_at: datetime | None = Field(description="APPROVE only.")
     created_at: datetime

@@ -13,7 +13,12 @@ from app.schemas.ad_accounts import (
     MetaAdsConnectionRead,
     SocialSetAdAccountRead,
 )
-from app.schemas.approvals import ApprovalHistory, ApprovalManifestRead, ApprovalRead
+from app.schemas.approvals import (
+    ApprovalCreate,
+    ApprovalHistory,
+    ApprovalManifestRead,
+    ApprovalRead,
+)
 from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.channel_accounts import (
     ChannelAccountList,
@@ -94,6 +99,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AccessGroupRead,
         AccountCapabilityRead,
         AdAccountHealthRead,
+        ApprovalCreate,
         ApprovalHistory,
         ApprovalManifestRead,
         ApprovalPage,

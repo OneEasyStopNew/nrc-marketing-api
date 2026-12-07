@@ -35,7 +35,9 @@ router = APIRouter(tags=["approvals"])
     "manifest with the account the post goes to, show it, and send channel_account_id, "
     "manifest_sha256 and latest_sequence back in POST /approvals. approvable is false while any "
     "blocker remains (PLACEMENT_MISSING without an account); every adjudications_required item "
-    "must be answered with a reason to approve.",
+    "must be answered with a reason, and every gap_acknowledgements_required item (a coverage "
+    "gap that asks a person to look at the image, such as words read with low OCR confidence) "
+    "acknowledged with a note, to approve.",
     responses={
         404: {
             "model": ErrorBody,
@@ -86,7 +88,8 @@ async def search_approvals(
     "and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), "
     "whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, "
     "details.current_sequence) or, for APPROVE, that names no channel account, has blockers or "
-    "does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). "
+    "does not adjudicate exactly the adjudications_required items and acknowledge exactly the "
+    "gap_acknowledgements_required items (409 APPROVAL_NOT_ALLOWED). "
     "The manifest hash covers the channel account, so a manifest loaded for one account cannot "
     "approve another (409 APPROVAL_MANIFEST_MISMATCH). Authors of the "
     "content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on "

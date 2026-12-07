@@ -77,6 +77,7 @@
       "approvable": true,
       "blockers": [],
       "adjudications_required": [],
+      "gap_acknowledgements_required": [],
       "latest_sequence": 0
     }
   },
@@ -165,6 +166,7 @@
         }
       ],
       "adjudications_required": [],
+      "gap_acknowledgements_required": [],
       "latest_sequence": 0
     }
   },
@@ -254,6 +256,7 @@
           "result": "FAIL"
         }
       ],
+      "gap_acknowledgements_required": [],
       "latest_sequence": 0
     }
   },
@@ -335,6 +338,7 @@
         }
       ],
       "adjudications_required": [],
+      "gap_acknowledgements_required": [],
       "latest_sequence": 0
     }
   },
@@ -432,6 +436,7 @@
           "evidence": "IRB-approved ad copy, section 4"
         }
       ],
+      "gap_acknowledgements": [],
       "permission_policy": {
         "policy": "approval-permissions-v1",
         "capability": "approval:decide",
@@ -544,6 +549,7 @@
               "evidence": "IRB-approved ad copy, section 4"
             }
           ],
+          "gap_acknowledgements": [],
           "permission_policy": {
             "policy": "approval-permissions-v1",
             "capability": "approval:decide",
@@ -629,7 +635,9 @@
             "result": "FAIL"
           }
         ],
-        "invalid_adjudications": []
+        "invalid_adjudications": [],
+        "missing_gap_acknowledgements": [],
+        "invalid_gap_acknowledgements": []
       },
       "retryable": false
     }
@@ -672,6 +680,255 @@
       "message": "You wrote or generated part of this content, so you cannot approve it.",
       "request_id": "0f3a5c7e-9b1d-4f6a-8c2e-4a6c8e0a2c91",
       "details": null,
+      "retryable": false
+    }
+  },
+  "manifest_needs_gap_acknowledgement": {
+    "request": "GET /v1/marketing/creatives/4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02/approval-manifest?channel_account_id=6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7 (brief and caption PASS; the image run is NEEDS_REVIEW with no findings and one coverage gap: 2 words read below the minimum OCR confidence. Approving needs the reviewer to look at the image and acknowledge the gap with a note)",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+      "creative_version": 1,
+      "manifest": {
+        "manifest_schema": "approval-manifest-v1",
+        "creative": {
+          "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+          "version": 1,
+          "authors": [
+            "creator-priya"
+          ]
+        },
+        "content": {
+          "prompt": "Invite adults with high blood pressure to learn about our research study.",
+          "caption": "This is a research study. Taking part is voluntary. Learn about a study near you.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "facebook",
+          "post_format": "feed_image",
+          "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "5f8a2c4e-6b1d-4e93-a7c0-9d2e4f6a8b35",
+          "checksum_sha256": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+          "s3_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY",
+          "mime_type": "image/png",
+          "size_bytes": 1482113,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "1a3c5e7f-2b4d-4f68-9a0c-6e8f0a2c4e46",
+            "outcome": "PASS",
+            "input_hash": "0f6f084dd0936c24ce776cee8c16078c1d4955cfc51a077729e042eba59476ff",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "text",
+            "validation_run_id": "2b4d6f8a-3c5e-4a79-8b1d-7f9a1b3d5f57",
+            "outcome": "PASS",
+            "input_hash": "540d7c3014d8e68555e73433abebb36386c92018ec16f5f63fc801e8d7205655",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "image",
+            "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+            "outcome": "NEEDS_REVIEW",
+            "input_hash": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+            "policy_bundle_version": 1
+          }
+        ],
+        "media_authorizations": []
+      },
+      "manifest_sha256": "acc3420af1dd8ef9fa8a64380088c723dbd82c3e32d25b052c2393e9fde89ac0",
+      "approvable": true,
+      "blockers": [],
+      "adjudications_required": [],
+      "gap_acknowledgements_required": [
+        {
+          "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+          "input_kind": "image",
+          "gap_id": "LOW_OCR_CONFIDENCE:0",
+          "code": "LOW_OCR_CONFIDENCE",
+          "reason": "2 word(s) were read below the minimum OCR confidence, so the text may be wrong; a person must review the image."
+        }
+      ],
+      "latest_sequence": 0
+    }
+  },
+  "approve_with_gap_acknowledgement_request": {
+    "request": "POST /v1/marketing/approvals with Idempotency-Key: the body the frontend sends to approve the manifest above",
+    "status": null,
+    "schema": "ApprovalCreate",
+    "body": {
+      "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+      "creative_version": 1,
+      "manifest_sha256": "acc3420af1dd8ef9fa8a64380088c723dbd82c3e32d25b052c2393e9fde89ac0",
+      "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+      "decision": "APPROVE",
+      "reason": null,
+      "adjudications": [],
+      "gap_acknowledgements": [
+        {
+          "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+          "gap_id": "LOW_OCR_CONFIDENCE:0",
+          "note": "Read the image at full size: the two small words are 'research study' in the footer, as the OCR text says."
+        }
+      ],
+      "expected_sequence": 0
+    }
+  },
+  "approved_with_gap_acknowledgement": {
+    "request": "POST /v1/marketing/approvals {creative_id, creative_version: 1, channel_account_id, manifest_sha256, decision: APPROVE, gap_acknowledgements: [{validation_run_id, gap_id: LOW_OCR_CONFIDENCE:0, note}], expected_sequence: 0}",
+    "status": 201,
+    "schema": "ApprovalRead",
+    "body": {
+      "approval_id": "6e9b3d5f-7a2c-4f04-b8d1-0e3f5a7c9e79",
+      "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+      "creative_version": 1,
+      "sequence": 1,
+      "decision": "APPROVE",
+      "manifest_sha256": "acc3420af1dd8ef9fa8a64380088c723dbd82c3e32d25b052c2393e9fde89ac0",
+      "manifest": {
+        "manifest_schema": "approval-manifest-v1",
+        "creative": {
+          "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
+          "version": 1,
+          "authors": [
+            "creator-priya"
+          ]
+        },
+        "content": {
+          "prompt": "Invite adults with high blood pressure to learn about our research study.",
+          "caption": "This is a research study. Taking part is voluntary. Learn about a study near you.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "facebook",
+          "post_format": "feed_image",
+          "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "5f8a2c4e-6b1d-4e93-a7c0-9d2e4f6a8b35",
+          "checksum_sha256": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+          "s3_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY",
+          "mime_type": "image/png",
+          "size_bytes": 1482113,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "1a3c5e7f-2b4d-4f68-9a0c-6e8f0a2c4e46",
+            "outcome": "PASS",
+            "input_hash": "0f6f084dd0936c24ce776cee8c16078c1d4955cfc51a077729e042eba59476ff",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "text",
+            "validation_run_id": "2b4d6f8a-3c5e-4a79-8b1d-7f9a1b3d5f57",
+            "outcome": "PASS",
+            "input_hash": "540d7c3014d8e68555e73433abebb36386c92018ec16f5f63fc801e8d7205655",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "image",
+            "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+            "outcome": "NEEDS_REVIEW",
+            "input_hash": "9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a",
+            "policy_bundle_version": 1
+          }
+        ],
+        "media_authorizations": []
+      },
+      "approver_sub": "reviewer-anand",
+      "approver_name": "Anand Rao",
+      "approver_roles": [
+        "reviewer"
+      ],
+      "reason": null,
+      "adjudications": [],
+      "gap_acknowledgements": [
+        {
+          "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+          "input_kind": "image",
+          "gap_id": "LOW_OCR_CONFIDENCE:0",
+          "code": "LOW_OCR_CONFIDENCE",
+          "reason": "2 word(s) were read below the minimum OCR confidence, so the text may be wrong; a person must review the image.",
+          "note": "Read the image at full size: the two small words are 'research study' in the footer, as the OCR text says.",
+          "acknowledged_by": "reviewer-anand",
+          "acknowledged_at": "2026-12-01T09:30:00Z"
+        }
+      ],
+      "permission_policy": {
+        "policy": "approval-permissions-v1",
+        "capability": "approval:decide",
+        "approver_roles": [
+          "reviewer"
+        ],
+        "separation_required": true,
+        "validity_days": 30
+      },
+      "expires_at": "2026-12-31T09:30:00Z",
+      "created_at": "2026-12-01T09:30:00Z",
+      "fresh": true,
+      "stale_reasons": [],
+      "invalidations": []
+    }
+  },
+  "not_allowed_gap_not_acknowledged": {
+    "request": "POST /v1/marketing/approvals (APPROVE without acknowledging the low OCR confidence gap)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "APPROVAL_NOT_ALLOWED",
+      "message": "This creative version cannot be approved yet.",
+      "request_id": "0f3a5c7e-9b1d-4f6a-8c2e-4a6c8e0a2c91",
+      "details": {
+        "blockers": [],
+        "missing_adjudications": [],
+        "invalid_adjudications": [],
+        "missing_gap_acknowledgements": [
+          {
+            "validation_run_id": "3c5e7a9b-4d6f-4b8a-9c2e-8a0b2c4e6a68",
+            "input_kind": "image",
+            "gap_id": "LOW_OCR_CONFIDENCE:0",
+            "code": "LOW_OCR_CONFIDENCE",
+            "reason": "2 word(s) were read below the minimum OCR confidence, so the text may be wrong; a person must review the image."
+          }
+        ],
+        "invalid_gap_acknowledgements": []
+      },
       "retryable": false
     }
   }

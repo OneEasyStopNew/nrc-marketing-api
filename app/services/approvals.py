@@ -9,7 +9,7 @@ approval_invalidations by the edit, the next decision, the reconcile and the dis
 """
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -36,7 +36,6 @@ from app.models.enums import ApprovalDecision, Channel, InvalidationSource, Stal
 from app.schemas.approvals import (
     MANIFEST_SCHEMA,
     Adjudication,
-    AdjudicationCreate,
     ApprovalBlocker,
     ApprovalCreate,
     ApprovalHistory,
@@ -47,9 +46,12 @@ from app.schemas.approvals import (
     ApprovalState,
     BlockerCode,
     EffectiveApproval,
+    GapAcknowledgement,
+    GapAcknowledgementCreate,
     NextAction,
     PermissionPolicy,
     RequiredAdjudication,
+    RequiredGapAcknowledgement,
 )
 from app.services import idempotency, tenancy
 from app.services.account_access import visible_accounts
@@ -70,6 +72,13 @@ from app.services.creatives import visible_to
 from app.services.study_locks import share_study_lock
 
 DECIDE_ROUTE: Final = "POST /approvals"
+# Gap acknowledgements are stored in the approval's adjudications column next to the rule
+# adjudications, each marked with this, so no schema change was needed. Items without the marker
+# are rule adjudications (every approval stored before NRC-12's gap acknowledgements).
+_ITEM_KEY: Final = "item"
+_GAP_ITEM: Final = "coverage_gap"
+# A required item of one validation run: (run id, rule id or gap id).
+type _ItemKey = tuple[UUID, str]
 RECONCILE_BATCH: Final = 200
 _REASON_ORDER: Final = tuple(StaleReason)
 _STATE_BY_DECISION: Final[Mapping[ApprovalDecision, ApprovalState]] = MappingProxyType(
@@ -162,6 +171,7 @@ async def get_manifest(
         approvable=not evaluation.blockers,
         blockers=evaluation.blockers,
         adjudications_required=evaluation.adjudications_required,
+        gap_acknowledgements_required=evaluation.gap_acknowledgements_required,
         latest_sequence=0 if latest is None else latest.sequence,
     )
 
@@ -183,7 +193,8 @@ async def decide(
         SelfApprovalError: the approver wrote or generated the content (separation is on).
         ApprovalManifestMismatchError: the manifest changed since the reviewer loaded it.
         DecisionConflictError: another decision was recorded since (expected_sequence).
-        ApprovalNotAllowedError: blockers, or missing or invalid adjudications.
+        ApprovalNotAllowedError: blockers, or missing or invalid adjudications or gap
+            acknowledgements.
         IdempotencyKeyReusedError: the key was used before with a different body.
     """
     fingerprint = idempotency.request_hash(ctx.principal.sub, body)
@@ -224,9 +235,9 @@ async def decide(
     if body.expected_sequence != latest_sequence:
         raise DecisionConflictError(details={"current_sequence": latest_sequence})
     if approving:
-        adjudications = _accepted_adjudications(evaluation, body.adjudications)
+        accepted = _accepted(evaluation, body, ctx.principal.sub, now)
     else:
-        adjudications = []
+        accepted = _Accepted([], [])
         not_current = [
             blocker
             for blocker in evaluation.blockers
@@ -235,7 +246,7 @@ async def decide(
         if not_current:
             raise ApprovalNotAllowedError(
                 "Only the current version can be decided on.",
-                details=_refusal(not_current, [], []),
+                details=_refusal(not_current),
             )
 
     approval = Approval(
@@ -251,7 +262,7 @@ async def decide(
         approver_sub=ctx.principal.sub,
         approver_roles=sorted(role.value for role in ctx.roles),
         reason=body.reason,
-        adjudications=[item.model_dump(mode="json") for item in adjudications],
+        adjudications=accepted.stored(),
         permission_policy=PermissionPolicy(
             capability=Capability.APPROVAL_DECIDE.value,
             approver_roles=sorted(role.value for role in ctx.roles),
@@ -520,6 +531,7 @@ def _decision_gate(state: VersionState, now: datetime) -> Evaluation:
     return Evaluation(
         evaluation.blockers + placement_blockers(state.manifest.placement),
         evaluation.adjudications_required,
+        evaluation.gap_acknowledgements_required,
     )
 
 
@@ -547,32 +559,68 @@ async def _repeats(
     return not (await _invalidations(db, latest.tenant_id, [latest.id])).get(latest.id)
 
 
-def _accepted_adjudications(
-    evaluation: Evaluation, given: Sequence[AdjudicationCreate]
-) -> list[Adjudication]:
-    """The approver's adjudications, if they answer exactly what the gate requires.
+@dataclass(frozen=True, slots=True)
+class _Accepted:
+    # What an approval records: the rule adjudications and the gap acknowledgements.
+    adjudications: list[Adjudication]
+    gap_acknowledgements: list[GapAcknowledgement]
+
+    def stored(self) -> list[dict[str, object]]:
+        """Both, as the approval's adjudications column holds them."""
+        gaps = [
+            {**item.model_dump(mode="json"), _ITEM_KEY: _GAP_ITEM}
+            for item in self.gap_acknowledgements
+        ]
+        return [*(item.model_dump(mode="json") for item in self.adjudications), *gaps]
+
+    @classmethod
+    def of(cls, stored: Iterable[Mapping[str, object]]) -> Self:
+        """Split the approval's adjudications column back into its two kinds."""
+        adjudications: list[Adjudication] = []
+        gaps: list[GapAcknowledgement] = []
+        for item in stored:
+            if item.get(_ITEM_KEY) == _GAP_ITEM:
+                gaps.append(GapAcknowledgement.model_validate(item))
+            else:
+                adjudications.append(Adjudication.model_validate(item))
+        return cls(adjudications, gaps)
+
+
+def _accepted(
+    evaluation: Evaluation, body: ApprovalCreate, approver: str, now: datetime
+) -> _Accepted:
+    """The approver's adjudications and gap acknowledgements, if they answer exactly what the gate
+    requires. Each acknowledgement records the approver and the time.
 
     Raises:
-        ApprovalNotAllowedError: blockers, an item left unanswered, or an adjudication of a
-            rule result that is not adjudicable (a PASS, a mandatory FAIL or UNABLE_TO_ASSESS).
+        ApprovalNotAllowedError: blockers, an item left unanswered, an adjudication of a rule
+            result that is not adjudicable (a PASS, a mandatory FAIL or UNABLE_TO_ASSESS), or an
+            acknowledgement of a gap that is not reviewable (simulated, not read at all, no code).
     """
-    required: dict[tuple[UUID, str], RequiredAdjudication] = {
+    required: dict[_ItemKey, RequiredAdjudication] = {
         (item.validation_run_id, item.rule_id): item for item in evaluation.adjudications_required
     }
-    answered = {(item.validation_run_id, item.rule_id): item for item in given}
-    invalid = [
-        {"validation_run_id": str(run_id), "rule_id": rule_id}
-        for run_id, rule_id in answered
-        if (run_id, rule_id) not in required
-    ]
-    missing = [item for key, item in required.items() if key not in answered]
-    if evaluation.blockers or invalid or missing:
+    answered = {(item.validation_run_id, item.rule_id): item for item in body.adjudications}
+    missing, invalid = _unmatched(required, answered.keys(), "rule_id")
+    gaps_required: dict[_ItemKey, RequiredGapAcknowledgement] = {
+        (item.validation_run_id, item.gap_id): item
+        for item in evaluation.gap_acknowledgements_required
+    }
+    acknowledged: dict[_ItemKey, GapAcknowledgementCreate] = {
+        (item.validation_run_id, item.gap_id): item for item in body.gap_acknowledgements
+    }
+    missing_gaps, invalid_gaps = _unmatched(gaps_required, acknowledged.keys(), "gap_id")
+    if evaluation.blockers or invalid or missing or invalid_gaps or missing_gaps:
         raise ApprovalNotAllowedError(
             details=_refusal(
-                evaluation.blockers, [item.model_dump(mode="json") for item in missing], invalid
+                evaluation.blockers,
+                missing=[item.model_dump(mode="json") for item in missing],
+                invalid=invalid,
+                missing_gaps=[item.model_dump(mode="json") for item in missing_gaps],
+                invalid_gaps=invalid_gaps,
             )
         )
-    return [
+    adjudications = [
         Adjudication(
             validation_run_id=item.validation_run_id,
             input_kind=item.input_kind,
@@ -584,17 +632,50 @@ def _accepted_adjudications(
         )
         for key, item in required.items()
     ]
+    gaps = [
+        GapAcknowledgement(
+            validation_run_id=item.validation_run_id,
+            input_kind=item.input_kind,
+            gap_id=item.gap_id,
+            code=item.code,
+            reason=item.reason,
+            note=acknowledged[key].note,
+            acknowledged_by=approver,
+            acknowledged_at=now,
+        )
+        for key, item in gaps_required.items()
+    ]
+    return _Accepted(adjudications, gaps)
+
+
+def _unmatched[T](
+    required: Mapping[_ItemKey, T], answered: Collection[_ItemKey], id_field: str
+) -> tuple[list[T], list[dict[str, str]]]:
+    # The required items left unanswered, and the answers to nothing required (as run id and the
+    # item's id under id_field, for the refusal).
+    missing = [item for key, item in required.items() if key not in answered]
+    invalid = [
+        {"validation_run_id": str(run_id), id_field: item_id}
+        for run_id, item_id in answered
+        if (run_id, item_id) not in required
+    ]
+    return missing, invalid
 
 
 def _refusal(
     blockers: Iterable[ApprovalBlocker],
-    missing: list[dict[str, object]],
-    invalid: list[dict[str, str]],
+    *,
+    missing: list[dict[str, object]] | None = None,
+    invalid: list[dict[str, str]] | None = None,
+    missing_gaps: list[dict[str, object]] | None = None,
+    invalid_gaps: list[dict[str, str]] | None = None,
 ) -> dict[str, object]:
     return {
         "blockers": [blocker.model_dump(mode="json") for blocker in blockers],
-        "missing_adjudications": missing,
-        "invalid_adjudications": invalid,
+        "missing_adjudications": missing or [],
+        "invalid_adjudications": invalid or [],
+        "missing_gap_acknowledgements": missing_gaps or [],
+        "invalid_gap_acknowledgements": invalid_gaps or [],
     }
 
 
@@ -618,6 +699,7 @@ async def _reads(
             live = _findings(approval, current, latest_sequence, now)
             reasons = _ordered({f.reason for f in live} | set(reasons))
             fresh = not reasons
+        recorded_items = _Accepted.of(approval.adjudications)
         reads.append(
             ApprovalRead(
                 approval_id=approval.id,
@@ -631,7 +713,8 @@ async def _reads(
                 approver_name=names.get(approval.approver_sub),
                 approver_roles=approval.approver_roles,
                 reason=approval.reason,
-                adjudications=[Adjudication.model_validate(a) for a in approval.adjudications],
+                adjudications=recorded_items.adjudications,
+                gap_acknowledgements=recorded_items.gap_acknowledgements,
                 permission_policy=PermissionPolicy.model_validate(approval.permission_policy),
                 expires_at=approval.expires_at,
                 created_at=approval.created_at,

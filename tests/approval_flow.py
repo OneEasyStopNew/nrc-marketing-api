@@ -290,6 +290,7 @@ async def decide(
     key: str | None = None,
     reason: str | None = None,
     adjudications: list[dict[str, Any]] | None = None,
+    gap_acknowledgements: list[dict[str, Any]] | None = None,
     expected_sequence: int | None = None,
     manifest_sha256: str | None = None,
     account: UUID | None = None,
@@ -312,6 +313,8 @@ async def decide(
         body["reason"] = reason
     if adjudications is not None:
         body["adjudications"] = adjudications
+    if gap_acknowledgements is not None:
+        body["gap_acknowledgements"] = gap_acknowledgements
     return await http.post(
         f"{API}/approvals",
         headers=auth(sub, tenant_id, **{"Idempotency-Key": key or uuid4().hex}),
