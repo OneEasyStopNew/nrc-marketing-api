@@ -6,6 +6,8 @@ import logging.config
 from datetime import UTC, datetime
 from typing import override
 
+from opentelemetry import trace
+
 from app.core.request_context import request_id_var
 
 MAX_MESSAGE_CHARS = 4000
@@ -26,6 +28,11 @@ class JsonFormatter(logging.Formatter):
             "message": record.getMessage()[:MAX_MESSAGE_CHARS],
             "request_id": request_id_var.get(),
         }
+        # With tracing on, the trace this line belongs to, so a span and its logs can be joined.
+        span = trace.get_current_span().get_span_context()
+        if span.is_valid:
+            payload["trace_id"] = trace.format_trace_id(span.trace_id)
+            payload["span_id"] = trace.format_span_id(span.span_id)
         if record.exc_info:
             payload["exception"] = self.formatException(record.exc_info)
         return json.dumps(payload, ensure_ascii=False)

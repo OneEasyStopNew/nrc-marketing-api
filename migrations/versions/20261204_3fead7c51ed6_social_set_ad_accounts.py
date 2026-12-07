@@ -9,7 +9,7 @@ meta_connect_sessions.purpose tells an organic login (NRC-13, Pages and Instagra
 login (ads_read, ads_management): both come back on the same registered callback URL.
 
 Revision ID: 3fead7c51ed6
-Revises: b7d1e4a9c352
+Revises: 292d90b00062
 Create Date: 2026-12-04 10:00:00.000000
 """
 
@@ -20,7 +20,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "3fead7c51ed6"
-down_revision: str | None = "b7d1e4a9c352"
+down_revision: str | None = "292d90b00062"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

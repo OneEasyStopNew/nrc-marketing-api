@@ -1,22 +1,53 @@
 # Studies and their approved, marketing-safe snapshots.
 
 from datetime import datetime
+from typing import Final
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKey, ForeignKeyConstraint, String, UniqueConstraint, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    String,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
-from app.models.enums import Language, RecruitmentStatus, enum_column
+from app.models.enums import (
+    Language,
+    RecruitmentPhase,
+    RecruitmentStatus,
+    TitleSource,
+    enum_column,
+)
+
+# Recruitment is over: no new drafts or generation. A future study may still be prepared.
+RECRUITMENT_OVER: Final = frozenset({RecruitmentPhase.PAST, RecruitmentPhase.CLOSED})
 
 
 class Study(Base):
     __tablename__ = "studies"
-    __table_args__ = (UniqueConstraint("tenant_id", "id"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        # The source system's study id: the import finds the study by it, so one per tenant.
+        Index(
+            "uq_studies_tenant_id_external_ref",
+            "tenant_id",
+            "external_ref",
+            unique=True,
+            postgresql_where=text("external_ref IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
+    # The current title: the latest snapshot's. Each snapshot keeps the title it was approved with.
     title: Mapped[str] = mapped_column(String(300))
     external_ref: Mapped[str | None] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -30,13 +61,27 @@ class StudySnapshot(Base):
         UniqueConstraint("tenant_id", "id"),
         UniqueConstraint("study_id", "version"),
         ForeignKeyConstraint(["tenant_id", "study_id"], ["studies.tenant_id", "studies.id"]),
+        # NULL on either side passes: a bound the source did not give stays unknown.
+        CheckConstraint(
+            "recruitment_ends_at > recruitment_starts_at", name="recruitment_dates_in_order"
+        ),
+        CheckConstraint("title_source IN ('source', 'inferred')", name="title_source_known"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID]
     study_id: Mapped[UUID]
     version: Mapped[int]
+    title: Mapped[str] = mapped_column(String(300))
+    # Every snapshot written now carries its source's title; only the migration's backfill of
+    # older snapshots writes INFERRED.
+    title_source: Mapped[TitleSource] = mapped_column(
+        enum_column(TitleSource), default=TitleSource.SOURCE
+    )
     recruitment_status: Mapped[RecruitmentStatus] = mapped_column(enum_column(RecruitmentStatus))
+    # The approved recruitment window, half-open: [starts_at, ends_at). Null means unknown.
+    recruitment_starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    recruitment_ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     language: Mapped[Language] = mapped_column(enum_column(Language))
     facts: Mapped[dict[str, object]] = mapped_column(JSONB)
     source_ref: Mapped[str] = mapped_column(String(300))
@@ -44,3 +89,29 @@ class StudySnapshot(Base):
     approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     is_synthetic: Mapped[bool]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    def recruitment_phase(self, at: datetime) -> RecruitmentPhase:
+        return recruitment_phase(
+            self.recruitment_status, self.recruitment_starts_at, self.recruitment_ends_at, at
+        )
+
+
+def recruitment_phase(
+    status: RecruitmentStatus,
+    starts_at: datetime | None,
+    ends_at: datetime | None,
+    at: datetime,
+) -> RecruitmentPhase:
+    """Read an approved status and recruitment window at one moment (aware datetimes).
+
+    An explicit close wins over any dates. Otherwise the window is half-open: the start instant
+    is active and the end instant is already past. A bound the source did not give is unknown,
+    so it does not limit the window; the source's recruiting status stands for that side.
+    """
+    if status is RecruitmentStatus.CLOSED:
+        return RecruitmentPhase.CLOSED
+    if starts_at is not None and at < starts_at:
+        return RecruitmentPhase.FUTURE
+    if ends_at is not None and at >= ends_at:
+        return RecruitmentPhase.PAST
+    return RecruitmentPhase.ACTIVE
