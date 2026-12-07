@@ -47,14 +47,15 @@ class PolicyLanguage(StrEnum):
 
 
 class Channel(StrEnum):
-    # Networks a creative is made for and a media authorization can cover. A creative's
-    # post format decides its channel (FORMAT_SPECS); Instagram has no generated post format
-    # yet, so it appears only on media authorizations (NRC-15).
+    # Networks a creative is made for and a media authorization can cover. FORMAT_SPECS says
+    # which post formats each channel offers.
     FACEBOOK = "facebook"
     INSTAGRAM = "instagram"
 
 
 class PostFormat(StrEnum):
+    # Channel-neutral shapes of a post; the size and stored type come from FORMAT_SPECS for the
+    # creative's (channel, post_format) pair.
     FEED_IMAGE = "feed_image"
     # Drafts and generation only; publishing Stories comes with NRC-32.
     STORY_IMAGE = "story_image"
@@ -524,6 +525,15 @@ class InvalidationSource(StrEnum):
     DISPATCH = "dispatch"
 
 
+# Brief fields that only make sense on a post with a link.
+LINK_BRIEF_FIELDS: Final = frozenset(
+    {BriefField.HEADLINE, BriefField.CALL_TO_ACTION, BriefField.DESTINATION_URL}
+)
+# Instagram's content publishing API takes JPEG images only.
+JPEG: Final = "image/jpeg"
+PNG: Final = "image/png"
+
+
 @dataclass(frozen=True, slots=True)
 class FormatSpec:
     channel: Channel
@@ -533,28 +543,64 @@ class FormatSpec:
     # A post with a link fills all of these, or none. Checked for readiness, never on save,
     # because drafts autosave while the user is still filling them in.
     link_fields: frozenset[BriefField]
+    # The type a generated image is stored as (re-encoded at generation).
+    mime_type: str
+    # Brief fields the channel has no place for: refused on save (an Instagram post has no link).
+    refused_fields: frozenset[BriefField] = frozenset()
 
 
-FORMAT_SPECS: Final[Mapping[PostFormat, FormatSpec]] = MappingProxyType(
+# Keyed by (channel, post_format): the same post format can have another size and stored type on
+# another channel. A pair missing here is not offered.
+FORMAT_SPECS: Final[Mapping[tuple[Channel, PostFormat], FormatSpec]] = MappingProxyType(
     {
         # The feed shows the headline as the link headline under the image.
-        PostFormat.FEED_IMAGE: FormatSpec(
+        (Channel.FACEBOOK, PostFormat.FEED_IMAGE): FormatSpec(
             Channel.FACEBOOK,
             "1:1",
             1080,
             1080,
             frozenset({BriefField.DESTINATION_URL, BriefField.CALL_TO_ACTION, BriefField.HEADLINE}),
+            PNG,
         ),
         # A Story link has a button but no headline.
-        PostFormat.STORY_IMAGE: FormatSpec(
+        (Channel.FACEBOOK, PostFormat.STORY_IMAGE): FormatSpec(
             Channel.FACEBOOK,
             "9:16",
             1080,
             1920,
             frozenset({BriefField.DESTINATION_URL, BriefField.CALL_TO_ACTION}),
+            PNG,
+        ),
+        # Instagram feed image (IG User Media reference): JPEG, 8 MB, 4:5 to 1.91:1, 320 to
+        # 1440 px wide. 1:1 because every pinned image model accepts it (4:5 only Ideogram).
+        # No link: links in captions are not clickable and the API has no link field.
+        (Channel.INSTAGRAM, PostFormat.FEED_IMAGE): FormatSpec(
+            Channel.INSTAGRAM,
+            "1:1",
+            1080,
+            1080,
+            frozenset(),
+            JPEG,
+            LINK_BRIEF_FIELDS,
+        ),
+        # Instagram Story image: JPEG, 8 MB, 9:16 recommended. Drafts and generation only, like
+        # the Facebook Story; publishing Stories is NRC-32.
+        (Channel.INSTAGRAM, PostFormat.STORY_IMAGE): FormatSpec(
+            Channel.INSTAGRAM,
+            "9:16",
+            1080,
+            1920,
+            frozenset(),
+            JPEG,
+            LINK_BRIEF_FIELDS,
         ),
     }
 )
+
+
+def format_spec(channel: Channel, post_format: PostFormat) -> FormatSpec | None:
+    """The spec of a post format on a channel; None when the channel does not offer it."""
+    return FORMAT_SPECS.get((channel, post_format))
 
 
 def enum_column[E: StrEnum](enum_cls: type[E]) -> Enum:

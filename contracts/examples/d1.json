@@ -59,8 +59,10 @@
       ],
       "languages": ["en"],
       "post_formats": [
-        {"channel": "facebook", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": ["headline", "call_to_action", "destination_url"]},
-        {"channel": "facebook", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": ["call_to_action", "destination_url"]}
+        {"channel": "facebook", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": ["headline", "call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
+        {"channel": "facebook", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": ["call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
+        {"channel": "instagram", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"},
+        {"channel": "instagram", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"}
       ],
       "call_to_actions": ["learn_more", "sign_up", "apply_now", "contact_us"],
       "active_policy": {"policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06", "version": 1, "name": "[SYNTHETIC] Demo recruitment advertising rules", "is_synthetic": true, "rule_count": 9}
@@ -270,8 +272,10 @@
     "body": {
       "languages": ["en"],
       "post_formats": [
-        {"channel": "facebook", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": ["headline", "call_to_action", "destination_url"]},
-        {"channel": "facebook", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": ["call_to_action", "destination_url"]}
+        {"channel": "facebook", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": ["headline", "call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
+        {"channel": "facebook", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": ["call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
+        {"channel": "instagram", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"},
+        {"channel": "instagram", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"}
       ],
       "call_to_actions": ["learn_more", "sign_up", "apply_now", "contact_us"],
       "text_limits": {

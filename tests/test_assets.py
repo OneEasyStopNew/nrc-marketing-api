@@ -193,6 +193,43 @@ async def test_generated_image_is_stored_and_downloadable(
     assert reservation is ReservationState.COMMITTED
 
 
+@pytest.mark.parametrize(
+    ("post_format", "size"), [("feed_image", (1080, 1080)), ("story_image", (1080, 1920))]
+)
+async def test_an_instagram_image_is_stored_as_jpeg_at_its_format_size(
+    sessions: Sessions,
+    sink: StoredImageSink,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    post_format: str,
+    size: tuple[int, int],
+) -> None:
+    # Instagram takes JPEG only (NRC-15): the provider's PNG is re-encoded at generation, so
+    # what is approved and published is a JPEG Instagram accepts.
+    provider = SimulatedImageProvider()
+    _output(provider, (1536, 1536))
+    creative_id = await _creative(
+        client, auth, world.a, sessions, channel="instagram", post_format=post_format
+    )
+    response = await _post_job(client, auth, world, creative_id)
+    assert response.status_code == 202, response.text
+    while await run_once(sessions, {"simulator": provider}, sink, get_settings()):
+        pass
+
+    job = await _job_json(client, auth, world, UUID(response.json()["job_id"]))
+    assert job["state"] == "SUCCEEDED", job
+    asset = (
+        await _get_asset(client, auth, "creator-a", world.a.tenant_id, job["result_asset_id"])
+    ).json()
+    assert (asset["mime_type"], asset["width_px"], asset["height_px"]) == ("image/jpeg", *size)
+    async with httpx.AsyncClient() as downloader:
+        downloaded = await downloader.get(asset["download_url"])
+    assert hashlib.sha256(downloaded.content).hexdigest() == asset["checksum_sha256"]
+    with Image.open(io.BytesIO(downloaded.content)) as image:
+        assert (image.format, image.mode, image.size) == ("JPEG", "RGB", size)
+
+
 async def test_other_tenant_gets_404(
     sessions: Sessions,
     sink: StoredImageSink,

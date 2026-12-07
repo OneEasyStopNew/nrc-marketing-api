@@ -22,7 +22,7 @@ from app.core.errors import (
 )
 from app.db.session import bind_tenant
 from app.models import Creative, CreativeVersion, CreditReservation, Job, OutboxEvent, Tenant
-from app.models.enums import FORMAT_SPECS, ExecutionState, FormatSpec, JobStage
+from app.models.enums import ExecutionState, FormatSpec, JobStage, format_spec
 from app.models.jobs import ReservationState
 from app.schemas.jobs import (
     CreativeJobCreate,
@@ -174,7 +174,9 @@ async def job_content(db: AsyncSession, job: Job) -> JobContent:
     # Runs under the job's tenant (RLS); the version is fixed on the job when it is accepted.
     row = (
         await db.execute(
-            select(CreativeVersion.prompt, CreativeVersion.post_format).where(
+            select(
+                CreativeVersion.prompt, CreativeVersion.channel, CreativeVersion.post_format
+            ).where(
                 CreativeVersion.tenant_id == job.tenant_id,
                 CreativeVersion.creative_id == job.creative_id,
                 CreativeVersion.version == job.creative_version,
@@ -183,7 +185,10 @@ async def job_content(db: AsyncSession, job: Job) -> JobContent:
     ).one_or_none()
     if row is None:
         raise JobContentMissingError("The job's creative version could not be found.")
-    return JobContent(prompt=row.prompt, spec=FORMAT_SPECS[row.post_format])
+    spec = format_spec(row.channel, row.post_format)
+    if spec is None:
+        raise JobContentMissingError("The job's channel does not offer its post format.")
+    return JobContent(prompt=row.prompt, spec=spec)
 
 
 def provider_idempotency_key(job_id: UUID) -> str:

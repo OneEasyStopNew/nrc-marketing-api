@@ -1,10 +1,12 @@
 # Decoded-signature image checks. The claimed type and file extension are never trusted.
 
 import warnings
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
+from types import MappingProxyType
+from typing import Final
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -96,21 +98,40 @@ def inspect_image(content: bytes, *, max_pixels: int) -> ImageInfo:
         return info
 
 
+# Generated images are re-encoded as one of these (the format spec's mime_type).
+_STORED_FORMATS: Final[Mapping[str, str]] = MappingProxyType(
+    {"image/png": "PNG", "image/jpeg": "JPEG"}
+)
+# JPEG has no alpha: transparent pixels are laid on white, like most viewers show them.
+_JPEG_BACKGROUND: Final = (255, 255, 255)
+_JPEG_QUALITY: Final = 90
+
+
 @dataclass(frozen=True, slots=True)
 class FittedImage:
     content: bytes
-    # The image as received (decoded type and size) and as stored (PNG at the format's size).
+    # The image as received (decoded type and size) and as stored (at the format's size and
+    # stored type).
     source: ImageInfo
     stored: ImageInfo
 
 
-def fit_to_format(content: bytes, *, width_px: int, height_px: int, max_pixels: int) -> FittedImage:
+def fit_to_format(
+    content: bytes, *, width_px: int, height_px: int, max_pixels: int, mime_type: str
+) -> FittedImage:
     """Verify the image, center-crop it to the format's aspect ratio, resize it to the format's
-    exact size and re-encode it as PNG, decoding it once.
+    exact size and re-encode it as mime_type (PNG, or JPEG for Instagram), decoding it once.
 
     The same input always gives the same bytes (so checksums are stable) and no metadata
     survives. CPU-bound: call through asyncio.to_thread from async code.
+
+    Raises:
+        MediaRejectedError: the input is not a usable image.
+        ValueError: mime_type is not a stored image type (a format spec bug).
     """
+    stored_format = _STORED_FORMATS.get(mime_type)
+    if stored_format is None:
+        raise ValueError(f"unsupported stored image type {mime_type!r}")
     with _decoded(content, max_pixels=max_pixels) as (source, opened):
         image = ImageOps.exif_transpose(opened)
         # Pillow only writes ICC and EXIF data it finds in info, so a fresh copy drops them.
@@ -129,6 +150,19 @@ def fit_to_format(content: bytes, *, width_px: int, height_px: int, max_pixels: 
             box = (0, top, width, top + crop_height)
         image = image.crop(box).resize((width_px, height_px), Image.Resampling.LANCZOS)
         out = BytesIO()
-        image.save(out, format="PNG", compress_level=6)
-    stored = ImageInfo(mime_type="image/png", ext="png", width_px=width_px, height_px=height_px)
+        if stored_format == "JPEG":
+            if image.mode == "RGBA":
+                flat = Image.new("RGB", image.size, _JPEG_BACKGROUND)
+                flat.paste(image, mask=image.getchannel("A"))
+                image = flat
+            # Baseline JPEG, sRGB assumed (no ICC profile), which is what Instagram expects.
+            image.save(out, format="JPEG", quality=_JPEG_QUALITY)
+        else:
+            image.save(out, format="PNG", compress_level=6)
+    stored = ImageInfo(
+        mime_type=mime_type,
+        ext=IMAGE_EXTENSIONS[mime_type],
+        width_px=width_px,
+        height_px=height_px,
+    )
     return FittedImage(content=out.getvalue(), source=source, stored=stored)

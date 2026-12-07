@@ -18788,6 +18788,19 @@
             "type": "array",
             "title": "Link Fields",
             "description": "A post with a link fills all of these, or none. Not enforced on save; missing ones show in the creative's brief_issues."
+          },
+          "refused_fields": {
+            "items": {
+              "$ref": "#/components/schemas/BriefField"
+            },
+            "type": "array",
+            "title": "Refused Fields",
+            "description": "Brief fields this channel has no place for; saving one is refused (422, type not_on_channel). Instagram posts carry no link."
+          },
+          "mime_type": {
+            "type": "string",
+            "title": "Mime Type",
+            "description": "The type generated images are stored as: image/png, or image/jpeg on Instagram (it takes JPEG only)."
           }
         },
         "type": "object",
@@ -18797,7 +18810,9 @@
           "aspect_ratio",
           "width_px",
           "height_px",
-          "link_fields"
+          "link_fields",
+          "refused_fields",
+          "mime_type"
         ],
         "title": "PostFormatOption"
       },

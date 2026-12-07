@@ -380,7 +380,7 @@ async def test_instructions_aimed_at_the_checker_in_a_brief_are_never_a_trusted_
 # networks only media authorizations cover (Instagram, NRC-15), which no creative can name.
 @pytest.mark.parametrize(
     ("channel", "post_format"),
-    [(spec.channel, post_format) for post_format, spec in FORMAT_SPECS.items()],
+    list(FORMAT_SPECS),
 )
 async def test_every_channel_and_format_gets_the_same_brief_guidance(
     client: httpx.AsyncClient,

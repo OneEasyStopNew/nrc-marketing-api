@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
-from app.models.enums import FORMAT_SPECS, BriefField, CallToAction, Channel, Language, PostFormat
+from app.models.enums import BriefField, CallToAction, Channel, Language, PostFormat, format_spec
 from app.schemas.common import (
     ApiModel,
     AudienceText,
@@ -45,7 +45,7 @@ class CreativeCreate(RequestModel):
 
     @model_validator(mode="after")
     def _format_matches_channel(self) -> Self:
-        if FORMAT_SPECS[self.post_format].channel is not self.channel:
+        if format_spec(self.channel, self.post_format) is None:
             raise ValueError(
                 f"post_format {self.post_format.value!r} is not offered on {self.channel.value!r}"
             )

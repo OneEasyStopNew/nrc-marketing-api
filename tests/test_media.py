@@ -200,7 +200,9 @@ def test_mpo_is_accepted_as_jpeg() -> None:
 
 
 def _fit(content: bytes, max_pixels: int = 25_000_000) -> tuple[bytes, Image.Image]:
-    fitted = fit_to_format(content, width_px=1080, height_px=1080, max_pixels=max_pixels)
+    fitted = fit_to_format(
+        content, width_px=1080, height_px=1080, max_pixels=max_pixels, mime_type="image/png"
+    )
     out, info = fitted.content, fitted.stored
     assert (info.mime_type, info.ext, info.width_px, info.height_px) == (
         "image/png",
@@ -218,7 +220,11 @@ def _pixel(image: Image.Image, xy: tuple[int, int]) -> tuple[int, int, int]:
 
 def test_fit_reports_the_source_type_and_size() -> None:
     fitted = fit_to_format(
-        _image("JPEG", (1200, 900)), width_px=1080, height_px=1080, max_pixels=25_000_000
+        _image("JPEG", (1200, 900)),
+        width_px=1080,
+        height_px=1080,
+        max_pixels=25_000_000,
+        mime_type="image/png",
     )
     source = fitted.source
     assert (source.mime_type, source.width_px, source.height_px) == ("image/jpeg", 1200, 900)
@@ -295,13 +301,25 @@ def test_fit_applies_exif_orientation() -> None:
 
 def test_fit_keeps_the_pixel_cap() -> None:
     with pytest.raises(MediaRejectedError, match="too many pixels") as raised:
-        fit_to_format(_image("PNG", (100, 100)), width_px=1080, height_px=1080, max_pixels=9_999)
+        fit_to_format(
+            _image("PNG", (100, 100)),
+            width_px=1080,
+            height_px=1080,
+            max_pixels=9_999,
+            mime_type="image/png",
+        )
     assert raised.value.code == "MEDIA_TOO_LARGE"
 
 
 def test_fit_rejects_a_corrupt_image() -> None:
     with pytest.raises(MediaRejectedError, match="not a valid, complete image") as raised:
-        fit_to_format(_image("PNG")[:-20], width_px=1080, height_px=1080, max_pixels=MAX_PIXELS)
+        fit_to_format(
+            _image("PNG")[:-20],
+            width_px=1080,
+            height_px=1080,
+            max_pixels=MAX_PIXELS,
+            mime_type="image/png",
+        )
     assert raised.value.code == "MEDIA_CORRUPT"
 
 
@@ -310,5 +328,46 @@ def test_fit_rejects_a_corrupt_image() -> None:
 def test_fit_to_format_respects_the_pillow_limit(size: tuple[int, int]) -> None:
     configure_pillow(get_settings().model_copy(update={"max_image_pixels": 10_000}))
     with pytest.raises(MediaRejectedError, match="too many pixels") as raised:
-        fit_to_format(_image("PNG", size), width_px=10, height_px=10, max_pixels=MAX_PIXELS)
+        fit_to_format(
+            _image("PNG", size),
+            width_px=10,
+            height_px=10,
+            max_pixels=MAX_PIXELS,
+            mime_type="image/png",
+        )
     assert raised.value.code == "MEDIA_TOO_LARGE"
+
+
+# Instagram takes JPEG only, so its formats are stored as JPEG (NRC-15).
+
+
+def _fit_jpeg(content: bytes, size: tuple[int, int] = (1080, 1080)) -> tuple[bytes, Image.Image]:
+    width, height = size
+    fitted = fit_to_format(
+        content, width_px=width, height_px=height, max_pixels=25_000_000, mime_type="image/jpeg"
+    )
+    assert (fitted.stored.mime_type, fitted.stored.ext) == ("image/jpeg", "jpg")
+    return fitted.content, Image.open(BytesIO(fitted.content))
+
+
+def test_fit_turns_a_png_into_a_baseline_jpeg_at_the_format_size() -> None:
+    out, image = _fit_jpeg(_image("PNG", (1536, 1024)), (1080, 1920))
+    assert (image.format, image.mode, image.size) == ("JPEG", "RGB", (1080, 1920))
+    assert "progressive" not in image.info
+    # Every encode of the same input is the same bytes (stable checksums).
+    assert _fit_jpeg(_image("PNG", (1536, 1024)), (1080, 1920))[0] == out
+
+
+def test_fit_lays_transparent_pixels_on_white_for_jpeg() -> None:
+    buffer = BytesIO()
+    Image.new("RGBA", (40, 40), (0, 0, 0, 0)).save(buffer, format="PNG")
+    _, image = _fit_jpeg(buffer.getvalue())
+    r, g, b = _pixel(image, (540, 540))
+    assert min(r, g, b) >= 250
+
+
+def test_fit_refuses_a_stored_type_it_cannot_write() -> None:
+    with pytest.raises(ValueError, match="unsupported stored image type 'image/webp'"):
+        fit_to_format(
+            _image("PNG"), width_px=10, height_px=10, max_pixels=MAX_PIXELS, mime_type="image/webp"
+        )

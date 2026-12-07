@@ -716,6 +716,8 @@ async def _creative(
     worker: Sessions,
     *,
     prompt: str = "Invite adults with high blood pressure to learn about the study.",
+    channel: str = "facebook",
+    post_format: str = "feed_image",
 ) -> str:
     # Creates a draft and validates its brief, running the validation job on the worker's
     # sessions: generation needs a stored run (NRC-7 gate).
@@ -726,8 +728,8 @@ async def _creative(
             "study_id": str(tenant.study_id),
             "prompt": prompt,
             "language": "en",
-            "channel": "facebook",
-            "post_format": "feed_image",
+            "channel": channel,
+            "post_format": post_format,
         },
     )
     assert response.status_code == 201, response.text
