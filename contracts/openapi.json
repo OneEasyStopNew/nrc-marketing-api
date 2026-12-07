@@ -1384,8 +1384,8 @@
         "tags": [
           "validations"
         ],
-        "summary": "Validate a brief, caption or image",
-        "description": "Briefs and captions are queued as a job (state QUEUED) and checked against the active policy and the study facts by the worker: poll GET /validations/{validation_run_id} until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, configuration and versions is reused (state SUCCEEDED), and so is a NEEDS_REVIEW with no rule UNABLE_TO_ASSESS and no coverage gap (e.g. only an optional rule failed). job_id equals validation_run_id. An equal request for the same creative version made while its run is still queued or running gets that run back (its id, state QUEUED or RUNNING) instead of a second job; two clicks can therefore return the same validation_run_id. Images (input_kind image with an asset_id) are queued the same way when IMAGE_VALIDATION_MODE is on (or answered by DEMO_STUBS), and 501 otherwise: the asset must be an image of the creative's study, or one generated for the creative, and its exact stored version and hash are pinned, so an edited or overlaid image (a new asset) is a new check. Image runs have their own limit of queued or running validations and a daily limit per tenant, both 429 VALIDATION_LIMIT_REACHED (retry later). Poll until SUCCEEDED. A retry with the same Idempotency-Key and body returns the original run. Each brief or caption run also stores the policy context it was checked against (see GET /validations/{validation_run_id}/context). What that context can't settle is part of the stored run: a mandatory rule with a missing source, unresolved applicability or an incomplete walk is UNABLE_TO_ASSESS, one in a conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context can't be gathered at all (each of its database queries has a time limit), every mandatory rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
+        "summary": "Validate a brief, caption, image text or image",
+        "description": "Briefs, captions and image text (input_kind image_text, the words inside the image) are queued as a job (state QUEUED) and checked against the active policy and the study facts by the worker: poll GET /validations/{validation_run_id} until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, configuration and versions is reused (state SUCCEEDED), and so is a NEEDS_REVIEW with no rule UNABLE_TO_ASSESS and no coverage gap (e.g. only an optional rule failed). job_id equals validation_run_id. An equal request for the same creative version made while its run is still queued or running gets that run back (its id, state QUEUED or RUNNING) instead of a second job; two clicks can therefore return the same validation_run_id. Images (input_kind image with an asset_id) are queued the same way when IMAGE_VALIDATION_MODE is on (or answered by DEMO_STUBS), and 501 otherwise: the asset must be an image of the creative's study, or one generated for the creative, and its exact stored version and hash are pinned, so an edited or overlaid image (a new asset) is a new check. Image runs have their own limit of queued or running validations and a daily limit per tenant, both 429 VALIDATION_LIMIT_REACHED (retry later). Poll until SUCCEEDED. A retry with the same Idempotency-Key and body returns the original run. Each brief or caption run also stores the policy context it was checked against (see GET /validations/{validation_run_id}/context). What that context can't settle is part of the stored run: a mandatory rule with a missing source, unresolved applicability or an incomplete walk is UNABLE_TO_ASSESS, one in a conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context can't be gathered at all (each of its database queries has a time limit), every mandatory rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
         "operationId": "create_validation",
         "security": [
           {
@@ -1520,7 +1520,7 @@
           "validations"
         ],
         "summary": "Validate all the text of a creative version in one go",
-        "description": "Validates every text field the version has (brief and caption; a field with no text is listed in not_provided) as ordinary validation runs, each queued or reused exactly as POST /validations does, and queues a suggestion step that runs once every field is checked. Poll GET /validations/text-sets/{text_set_id} until state is SUCCEEDED. The set's outcome is the strictest of its fields' outcomes: PASS only when every field with text passed. For each field with a failed rule the model proposes a replacement, using all the fields together; suggestions are never applied and are not validated: edit the creative and validate the new version. Every job the set queues needs a slot under the tenant's validation limit; if they don't all fit, nothing is queued (429). A retry with the same Idempotency-Key and body returns the original set. A field whose equal run is already queued or running for this version (an earlier click, or POST /validations) points at that run instead of queueing another, so two sets can share a field's validation_run_id.",
+        "description": "Validates every text field the version has (brief, image_text and caption; a field with no text is listed in not_provided) as ordinary validation runs, each queued or reused exactly as POST /validations does, and queues a suggestion step that runs once every field is checked. Poll GET /validations/text-sets/{text_set_id} until state is SUCCEEDED. The set's outcome is the strictest of its fields' outcomes: PASS only when every field with text passed. For each field with a failed rule the model proposes up to three replacement options (items, best first), using all the fields together; suggestions are never applied and are not validated: edit the creative and validate the new version. Every job the set queues needs a slot under the tenant's validation limit; if they don't all fit, nothing is queued (429). A retry with the same Idempotency-Key and body returns the original set. A field whose equal run is already queued or running for this version (an earlier click, or POST /validations) points at that run instead of queueing another, so two sets can share a field's validation_run_id.",
         "operationId": "create_text_validation",
         "security": [
           {
@@ -2013,7 +2013,7 @@
             }
           },
           "422": {
-            "description": "Invalid fields, or GENERATION_REQUEST_INVALID: details.reason is MODEL_NOT_ENABLED, IMAGE_TEXT_REQUIRED or BRIEF_TOO_LONG (with max_brief_chars).",
+            "description": "Invalid fields, or GENERATION_REQUEST_INVALID: details.reason is MODEL_NOT_ENABLED, IMAGE_TEXT_REQUIRED (the model is for images with text and the draft has none), IMAGE_TEXT_NOT_SUPPORTED (the draft has image text and the model cannot render it), IMAGE_TEXT_INVALID (a line the model cannot show exactly, such as one with a quote mark, or image text that no longer fits next to the brief) or BRIEF_TOO_LONG (with max_brief_chars).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2033,7 +2033,7 @@
             }
           },
           "409": {
-            "description": "GENERATION_NOT_ELIGIBLE (details.reason), VALIDATION_NOT_PASSED (details.validation_run_id and status), or Idempotency-Key reused.",
+            "description": "GENERATION_NOT_ELIGIBLE (details.reason), VALIDATION_NOT_PASSED (details.validation_run_id and status; details.input_kind is \"image_text\" when the draft's image text is what has not passed, absent when it is the brief), or Idempotency-Key reused.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16715,7 +16715,7 @@
               "$ref": "#/components/schemas/ValidationInputKind"
             },
             "type": "array",
-            "maxItems": 3,
+            "maxItems": 4,
             "title": "Input Kinds"
           },
           "channels": {
@@ -16897,7 +16897,7 @@
                   "$ref": "#/components/schemas/ValidationInputKind"
                 },
                 "type": "array",
-                "maxItems": 3
+                "maxItems": 4
               },
               {
                 "type": "null"
@@ -18163,7 +18163,7 @@
               "$ref": "#/components/schemas/ValidationInputKind"
             },
             "type": "array",
-            "maxItems": 3,
+            "maxItems": 4,
             "minItems": 1,
             "title": "Applies To"
           },
@@ -20194,7 +20194,7 @@
               "$ref": "#/components/schemas/ValidationInputKind"
             },
             "type": "array",
-            "maxItems": 3,
+            "maxItems": 4,
             "title": "Input Kinds"
           },
           "channels": {
@@ -21630,7 +21630,7 @@
           "generation_text_max_chars": {
             "type": "integer",
             "title": "Generation Text Max Chars",
-            "description": "Prompt plus image text together. Checked when generation starts, not on save, because drafts that are only validated never generate."
+            "description": "Ideogram's limit on the whole prompt it receives: the style template, the brief and the image text. Not checked as such: generation enforces the room left for the brief, `max_brief_chars` of `GET /generation-models`, when `POST /creative-jobs` is called, not on save, because drafts that are only validated never generate."
           }
         },
         "type": "object",
@@ -21920,7 +21920,7 @@
             },
             "type": "array",
             "title": "Items",
-            "description": "Proposals only: edit the creative (new version) and validate again; a suggestion is not validated itself."
+            "description": "Up to three options per failed field, the best first. Proposals only: edit the creative (new version) and validate again; a suggestion is not validated itself."
           }
         },
         "type": "object",
@@ -22709,7 +22709,8 @@
         "enum": [
           "brief",
           "text",
-          "image"
+          "image",
+          "image_text"
         ],
         "title": "ValidationInputKind"
       },
