@@ -25,6 +25,8 @@ secrets:
   worker: []
   mediaWorker: []
   policyWorker: []
+  # The ad spend sync job (NRC-54): the worker database role and the Meta app and token key.
+  adSpend: []
   migrations: []
 
 podSecurityContext:
@@ -244,6 +246,53 @@ uploadCleanup:
   nodeSelector: {}
   tolerations: []
 
+# Ad spend sync (NRC-54, templates/ad-spend-sync-cronjob.yaml): a CronJob that runs one pass of
+# `python -m app.workers.ad_spend` per schedule and exits: it reads spend and results from Meta for
+# every ad account that is due, one after another, as marketing_worker. Needs secrets.adSpend (the
+# worker database Secret and the Meta Secret); the render fails without it. It also needs
+# env.AD_SPEND_SYNC_ENABLED "true": the app's default is off, and the job then exits 0 at once
+# without calling Meta. That setting is in the shared ConfigMap, so it also lets admins ask for a
+# sync through the API (otherwise 501).
+adSpendSync:
+  enabled: false
+  # CronJob name; empty means <release>-ad-spend-sync.
+  name: ""
+  # Every 15 minutes, off the quarter hours (the upload cleanup runs at :17). A set is due again
+  # AD_SPEND_SYNC_INTERVAL_SECONDS (1 h) after its last sync *started*, and a run lists the due
+  # sets when it starts. With an hourly schedule a set synced a few seconds into one run would not
+  # be due yet when the next run starts, and would wait for the run after: every 2 h. A run that
+  # finds nothing due costs one query. tests/test_chart_values.py keeps the gap between runs
+  # below the interval.
+  schedule: "7,22,37,52 * * * *"
+  timeZone: Etc/UTC
+  # A run missed by more than this (cluster down, previous run still going) is skipped; the next
+  # one comes within 15 minutes.
+  startingDeadlineSeconds: 300
+  # Longest a run may take: up to AD_SPEND_SYNC_BATCH_SIZE (50) sets, one after another. At the
+  # deadline the pod gets SIGTERM, so the running set is cancelled cleanly (CANCELLED, figures
+  # kept) and the sets not reached wait for the next run.
+  activeDeadlineSeconds: 1800
+  # No retry in place: one set's failure is recorded on that set with a backoff, and a run that
+  # fails as a whole (no database, missing Meta Secret) fails the same way again at once.
+  backoffLimit: 0
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  # Above AD_SPEND_STOP_GRACE_SECONDS (20): the running sync gets that long after SIGTERM, then is
+  # cancelled and frees its set (one database write) before the process exits. A pod killed before
+  # that leaves its set held until the lease runs out. tests/test_chart_values.py checks it.
+  terminationGracePeriodSeconds: 60
+  serviceAccount:
+    # Not created by the chart. Empty means the connector worker's account (worker.serviceAccount):
+    # the sync needs no AWS access, only the database and Meta.
+    name: ""
+  resources:
+    # One Python process (about 300 MB with the app loaded) holding one ad account's report at a
+    # time; Meta's report is paged and a too-large one is refused (REPORT_TOO_LARGE).
+    requests: {cpu: 100m, memory: 384Mi}
+    limits: {memory: 768Mi}
+  nodeSelector: {}
+  tolerations: []
+
 # NetworkPolicies (templates/networkpolicies.yaml): default deny for every pod of the release,
 # then only what each workload uses. Off by default: enforcement needs the VPC CNI network
 # policy agent (vpc-cni add-on, enableNetworkPolicy=true), and the CIDRs below come from infra.
@@ -255,9 +304,10 @@ networkPolicy:
     # Required when enabled: the RDS Proxy subnets (or the VPC CIDR).
     cidrs: []
     port: 5432
-  # HTTPS for S3, Secrets Manager, Cognito JWKS, Bedrock, Higgsfield and its output CDN. These
-  # are public endpoints on changing addresses, so port 443 anywhere; narrow it to VPC endpoint
-  # subnets once every one of them has an endpoint (Higgsfield never will).
+  # HTTPS for S3, Secrets Manager, Cognito JWKS, Bedrock, Higgsfield and its output CDN, and
+  # Meta's Graph API. These are public endpoints on changing addresses, so port 443 anywhere;
+  # narrow it to VPC endpoint subnets once every one of them has an endpoint (Higgsfield and Meta
+  # never will).
   httpsCIDRs: ["0.0.0.0/0"]
   dns:
     namespaceLabels: {kubernetes.io/metadata.name: kube-system}

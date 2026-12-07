@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.config import Settings, get_settings
 from app.core.errors import GenerationRequestError
-from app.models.enums import FORMAT_SPECS, PostFormat
+from app.models.enums import FORMAT_SPECS, Channel, PostFormat
 from app.services import jobs as jobs_service
 from app.services.jobs import _choose_model
 from app.services.providers import higgsfield
@@ -781,10 +781,8 @@ async def test_a_format_the_template_has_no_layout_for_is_refused_at_admission(
 ) -> None:
     # TA words 1:1 and 9:16 only; a format with another ratio (4:5) must not become a queued job
     # that fails later.
-    spec = FORMAT_SPECS[PostFormat.FEED_IMAGE]
-    monkeypatch.setattr(
-        jobs_service, "FORMAT_SPECS", {PostFormat.FEED_IMAGE: replace(spec, aspect_ratio="4:5")}
-    )
+    spec = replace(FORMAT_SPECS[(Channel.FACEBOOK, PostFormat.FEED_IMAGE)], aspect_ratio="4:5")
+    monkeypatch.setattr(jobs_service, "format_spec", lambda channel, post_format: spec)
     creative_id = await _creative(client, auth, world.a, sessions, image_text=IMAGE_TEXT)
 
     response = await _start(client, auth, world, creative_id, IDEOGRAM)

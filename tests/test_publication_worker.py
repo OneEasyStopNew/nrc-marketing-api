@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import delete, func, insert, select, text, update
+from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.api.routes.publications import get_approval_guard
@@ -61,6 +61,8 @@ from tests.publication_world import (
     FakeMeta,
     Scene,
 )
+from tests.publication_world import due_now as _due_now
+from tests.publication_world import expire_leases as _expire_leases
 
 NEW_YORK = ZoneInfo("America/New_York")
 
@@ -94,23 +96,6 @@ async def scene(
     built = Scene(client, auth, connection, world, sessions, guard, FakeMeta(), FakeMedia())
     await built.build()
     return built
-
-
-async def _due_now(connection: AsyncConnection, world: World) -> None:
-    # As if every pending dispatch event's time had come (the lease uses the database clock).
-    await bind_test_tenant(connection, world.a.tenant_id)
-    await connection.execute(
-        update(OutboxEvent)
-        .where(OutboxEvent.processed_at.is_(None))
-        .values(available_at=func.clock_timestamp() - timedelta(seconds=1))
-    )
-
-
-async def _expire_leases(connection: AsyncConnection, world: World) -> None:
-    await bind_test_tenant(connection, world.a.tenant_id)
-    await connection.execute(
-        text("UPDATE outbox_events SET leased_until = clock_timestamp() - interval '1 second'")
-    )
 
 
 async def _read(scene: Scene, publication_id: str) -> dict[str, Any]:
@@ -230,6 +215,25 @@ async def test_a_short_video_records_its_id_first_and_is_published_after_process
     assert done["permalink_url"] is not None
     assert scene.meta.calls[:3] == ["start_reel", "upload_reel", "finish_reel"]
     assert scene.meta.sends() == 1
+
+
+async def test_a_reel_whose_approval_expires_during_the_upload_is_not_finished(
+    scene: Scene,
+) -> None:
+    # The approval is checked again on a fresh clock after the upload, before finish_reel.
+    asset = await scene.add_upload(mime_type="video/mp4")
+    published = await scene.publish(content_type="short_video", asset_id=asset)
+    scene.guard.expires_at = datetime.now(UTC) + timedelta(hours=1)
+    late = scene.publishing(clock=lambda: datetime.now(UTC) + timedelta(hours=2))
+
+    await scene.run(publishing=late)
+
+    body = await _read(scene, published["publication_id"])
+    assert body["state"] == "BLOCKED"
+    assert body["state_code"] == "APPROVAL_NOT_FRESH"
+    assert body["permalink_url"] is None
+    assert scene.meta.calls == ["start_reel", "upload_reel"]
+    assert scene.guard.calls == [UUID(published["approval_id"])] * 3
 
 
 async def test_failed_video_processing_is_never_shown_as_published(scene: Scene) -> None:
@@ -817,11 +821,14 @@ async def test_the_simulator_is_labelled_and_off_publishes_nothing(
         )
 
     assert off.publisher is None
+    assert off.instagram is None
     assert off.guard is simulated.guard is assert_dispatch_allowed
     assert simulated.publisher is not None
     assert simulated.publisher.simulated
+    assert simulated.instagram is not None
+    assert simulated.instagram.simulated
     assert "PUBLISHING_MODE=simulator (demo fallback)" in caplog.text
-    assert "nothing reaches Facebook" in caplog.text
+    assert "nothing reaches Facebook or Instagram" in caplog.text
 
 
 async def test_worker_role_cannot_see_another_tenants_publications(

@@ -45,9 +45,15 @@ MetaGraphDep = Annotated[MetaConnectGraph, Depends(get_meta_graph)]
 _NOT_CONFIGURED: dict[int | str, dict[str, Any]] = {
     501: {"model": ErrorBody, "description": "Meta is not configured here."}
 }
-_OTHER_PROVIDER: dict[str, Any] = {
-    "model": ErrorBody,
-    "description": "ACCOUNT_PROVIDER_MISMATCH: a LinkedIn account; use its LinkedIn endpoints.",
+# Meta's check and reconnect refuse other providers' accounts: Threads accounts (NRC-34) with
+# ACCOUNT_CHANNEL_MISMATCH, LinkedIn accounts (NRC-36) with ACCOUNT_PROVIDER_MISMATCH, others such
+# as TikTok (NRC-35) with WRONG_CHANNEL (details.use names the path that handles them).
+_WRONG_CHANNEL: dict[int | str, dict[str, Any]] = {
+    409: {
+        "model": ErrorBody,
+        "description": "ACCOUNT_CHANNEL_MISMATCH (Threads), ACCOUNT_PROVIDER_MISMATCH (LinkedIn) "
+        "or WRONG_CHANNEL: not a Facebook or Instagram account.",
+    }
 }
 
 
@@ -122,7 +128,7 @@ async def bind_meta_accounts(
     summary="Start a Meta login that refreshes one account",
     description="Same browser flow as connect; the callback refreshes this account directly and "
     "redirects with meta_connect=reconnected (or failed).",
-    responses={404: {"model": ErrorBody}, 409: _OTHER_PROVIDER, **_NOT_CONFIGURED},
+    responses={404: {"model": ErrorBody}, **_WRONG_CHANNEL, **_NOT_CONFIGURED},
 )
 async def reconnect_channel_account(
     account_id: UUID,
@@ -141,7 +147,7 @@ async def reconnect_channel_account(
     summary="Ask Meta for the account's current access and permissions",
     responses={
         404: {"model": ErrorBody},
-        409: _OTHER_PROVIDER,
+        **_WRONG_CHANNEL,
         503: {"model": ErrorBody, "description": "Meta did not answer."},
         **_NOT_CONFIGURED,
     },

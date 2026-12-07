@@ -1,4 +1,4 @@
-# Connected social accounts and the Meta connect flow (NRC-13).
+# Connected social accounts (NRC-13; TikTok in NRC-35) and the Meta connect flow.
 
 from datetime import datetime
 from typing import Annotated
@@ -15,10 +15,13 @@ class ChannelCapabilities(ApiModel):
     """What this account can publish now. Checked again at dispatch; not a promise."""
 
     version: str = Field(description="Capability matrix version; publication manifests keep it.")
-    text_only: bool = Field(description="A post with no media is allowed (Facebook Pages only).")
+    text_only: bool = Field(description="A post with no media is allowed.")
     requires_media: bool
     image: bool
-    video: bool = Field(description="Short video (a Page Reel) can be published here now.")
+    video: bool = Field(
+        description="Video can be published here now (a Facebook Page Reel, an Instagram Reel, "
+        "Threads video or a TikTok video)."
+    )
     formats: list[PostFormat] = Field(description="Post formats this app can publish here now.")
     image_mime_types: list[str]
     max_image_bytes: int | None
@@ -33,20 +36,31 @@ class ChannelAccountRead(ApiModel):
     id: UUID
     channel: AccountChannel
     provider_account_id: str = Field(
-        description="Page id (Facebook), Instagram user id, or LinkedIn organization or person id."
+        description="Page id (Facebook), Instagram user id, Threads user id, TikTok open_id, or "
+        "LinkedIn organization or person id."
     )
     name: str
     handle: str | None = Field(
-        description="Instagram username or LinkedIn Page vanity name; null otherwise."
+        description="Instagram, Threads or TikTok username, or LinkedIn Page vanity name; null "
+        "otherwise."
     )
     state: AccountState
     state_reason: str | None = Field(description="What to do next, for states other than ready.")
-    can_publish: bool = Field(description="True only in CONNECTED, or TEST_ONLY for test accounts.")
-    permissions: list[str] = Field(description="Provider permissions granted for this account.")
+    can_publish: bool = Field(
+        description="True only in CONNECTED, or TEST_ONLY (Meta, Threads and LinkedIn: the app's "
+        "test accounts only; TikTok: posts stay private to the creator and never count as "
+        "published)."
+    )
+    permissions: list[str] = Field(
+        description="Provider permissions, or TikTok scopes, granted for this account."
+    )
     missing_permissions: list[str]
     connected_by: str
     connected_at: datetime
-    expires_at: datetime | None = Field(description="When the token stops working, if Meta says.")
+    expires_at: datetime | None = Field(
+        description="When the token stops working, if the provider says (TikTok: the access "
+        "token, renewed automatically)."
+    )
     last_checked_at: datetime | None
     disconnected_at: datetime | None
     capabilities: ChannelCapabilities

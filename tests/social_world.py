@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.db.session import bind_tenant
 from app.models import ChannelAccount, Membership, MembershipStudy, SocialAccessEvent
 from app.models.channel_accounts import AccountChannel, AccountState
-from app.services.channel_accounts import CAPABILITY_VERSION
+from app.services.channel_accounts import CAPABILITY_VERSIONS
 from scripts.set_social_limits import set_social_limits
 from tests.conftest import AuthHeaders, World, app_session, owner_session
 
@@ -38,7 +38,7 @@ async def add_account(
     name: str,
     channel: AccountChannel = AccountChannel.FACEBOOK,
     state: AccountState = AccountState.CONNECTED,
-    capability_version: str = CAPABILITY_VERSION,
+    capability_version: str | None = None,
     missing: list[str] | None = None,
 ) -> UUID:
     account_id = uuid4()
@@ -54,7 +54,7 @@ async def add_account(
                 state=state,
                 missing_permissions=missing or [],
                 token_encrypted=None if state is AccountState.DISCONNECTED else FAKE_TOKEN,
-                capability_version=capability_version,
+                capability_version=capability_version or CAPABILITY_VERSIONS[channel],
                 connected_by="admin-a",
                 connected_at=datetime(2026, 11, 30, tzinfo=UTC),
             )

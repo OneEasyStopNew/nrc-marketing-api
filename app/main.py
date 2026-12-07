@@ -14,6 +14,8 @@ from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 from app.api.errors import COMMON_ERROR_RESPONSES, register_exception_handlers
 from app.api.routes import (
     ad_accounts,
+    ad_runs,
+    ad_spend,
     analytics,
     approvals,
     assets,
@@ -31,6 +33,8 @@ from app.api.routes import (
     publications,
     social_access,
     studies,
+    threads,
+    tiktok_accounts,
     workflows,
 )
 from app.auth.tokens import JwksClient, LocalJwks, SigningKeyProvider
@@ -50,8 +54,13 @@ from app.services.linkedin_accounts import linkedin_config
 from app.services.linkedin_api import HttpLinkedInApi
 from app.services.media import configure_pillow
 from app.services.meta_graph import HttpMetaGraph
+from app.services.providers.meta_ads_api import build_meta_ads_api
 from app.services.publication_approval import build_approval_guard
 from app.services.storage import ObjectStorage
+from app.services.threads_accounts import threads_config
+from app.services.threads_api import HttpThreadsApi
+from app.services.tiktok_accounts import tiktok_config
+from app.services.tiktok_api import HttpTikTokApi
 
 API_PREFIX = "/v1/marketing"
 API_VERSION = "0.1.0"
@@ -92,6 +101,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # NRC-12's dispatch guard (None only in a build without it: publications fail closed).
             app.state.approval_guard = build_approval_guard()
             app.state.meta_config = meta_config(settings)
+            # NRC-52: None unless ADS_MODE is simulator or live (ad commands answer 501).
+            app.state.meta_ads_api = build_meta_ads_api(settings, http)
             app.state.meta_graph = (
                 HttpMetaGraph(
                     http,
@@ -115,6 +126,31 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     client_secret=settings.linkedin_client_secret,
                 )
                 if settings.linkedin_client_id and settings.linkedin_client_secret
+                else None
+            )
+            # Same for Threads (NRC-34): its own app id and secret.
+            app.state.threads_config = threads_config(settings)
+            app.state.threads_api = (
+                HttpThreadsApi(
+                    http,
+                    base_url=str(settings.threads_api_base_url),
+                    version=settings.threads_api_version,
+                    app_id=settings.threads_app_id,
+                    app_secret=settings.threads_app_secret,
+                )
+                if settings.threads_app_id and settings.threads_app_secret
+                else None
+            )
+            # Same for TikTok (NRC-35): connecting answers 501 until every setting is there.
+            app.state.tiktok_config = tiktok_config(settings)
+            app.state.tiktok_api = (
+                HttpTikTokApi(
+                    http,
+                    api_base_url=str(settings.tiktok_api_base_url),
+                    client_key=settings.tiktok_client_key,
+                    client_secret=settings.tiktok_client_secret,
+                )
+                if settings.tiktok_client_key and settings.tiktok_client_secret
                 else None
             )
             yield
@@ -157,17 +193,23 @@ def create_app() -> FastAPI:
         channel_accounts.router,
         social_access.router,
         linkedin_accounts.router,
+        tiktok_accounts.router,
         ad_accounts.router,
+        ad_runs.router,
+        ad_spend.router,
         approvals.router,
         publications.router,
         policy_uploads.router,
         policy_admin.router,
+        threads.router,
         analytics.router,
         client_creatives.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
     app.include_router(health.router)
     app.include_router(channel_accounts.callback_router)
+    app.include_router(threads.callback_router)
+    app.include_router(tiktok_accounts.callback_router)
     app.include_router(linkedin_accounts.callback_router)
     app.include_router(demo_files.router)
 

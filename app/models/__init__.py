@@ -1,6 +1,8 @@
 # Database models. Importing this package registers every table on Base.metadata.
 
 from app.models.ad_accounts import SocialSetAdAccount
+from app.models.ad_runs import AdRun, AdRunEvent, StudyAdSettings, TenantAdControl
+from app.models.ad_spend import AdCampaign, AdCampaignAd, AdDailyMetric, AdSpendSync
 from app.models.approvals import Approval, ApprovalInvalidation
 from app.models.assets import Asset, AssetArchiveEvent
 from app.models.channel_accounts import ChannelAccount, MetaConnectSession
@@ -38,6 +40,8 @@ from app.models.social_access import (
 )
 from app.models.studies import Study, StudySnapshot
 from app.models.tenancy import Membership, MembershipStudy, Tenant
+from app.models.threads import ThreadsConnectSession
+from app.models.tiktok import TikTokAccountProfile, TikTokConnectSession
 from app.models.uploads import (
     MediaUpload,
     StorageCleanupAudit,
@@ -59,6 +63,12 @@ __all__ = [
     "AccessGroup",
     "AccessGroupGrant",
     "AccessGroupMember",
+    "AdCampaign",
+    "AdCampaignAd",
+    "AdDailyMetric",
+    "AdRun",
+    "AdRunEvent",
+    "AdSpendSync",
     "Approval",
     "ApprovalInvalidation",
     "Asset",
@@ -105,11 +115,16 @@ __all__ = [
     "StorageCleanupCursor",
     "StorageCleanupIntent",
     "Study",
+    "StudyAdSettings",
     "StudySnapshot",
     "Tenant",
+    "TenantAdControl",
     "TenantPublishingPause",
     "TextSuggestion",
     "TextValidationSet",
+    "ThreadsConnectSession",
+    "TikTokAccountProfile",
+    "TikTokConnectSession",
     "UsageEvent",
     "ValidationReport",
     "ValidationRun",

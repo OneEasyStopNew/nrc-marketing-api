@@ -18,9 +18,12 @@ from app.schemas.validations import ValidationRunSummary
 class AssetOrigin(StrEnum):
     GENERATED = "generated"
     UPLOADED = "uploaded"
+    # An upload re-encoded for one Instagram creative version (NRC-15); never listed in the
+    # media library, which shows the upload itself.
+    CONVERTED = "converted"
 
 
-_UPLOAD_ONLY = "Set for uploads; null for generated images."
+_UPLOAD_ONLY = "Set for uploads and their Instagram copies; null for generated images."
 _VIDEO_ONLY = "Set for videos; null for images."
 
 
