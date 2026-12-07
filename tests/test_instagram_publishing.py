@@ -18,6 +18,7 @@ from app.api.routes.publications import get_approval_guard
 from app.core.config import Settings, get_settings
 from app.models import ChannelAccount, CreativeVersion, MediaUpload, PublicationAccountBackoff
 from app.models.channel_accounts import AccountState
+from app.models.enums import Channel
 from app.schemas.channel_capabilities import ContentType, Network
 from app.services.channel_capabilities import RECORDS
 from app.services.providers.instagram_publisher import (
@@ -42,6 +43,7 @@ from tests.publication_world import (
     due_now,
     expire_leases,
 )
+from tests.social_world import Api
 
 API = "/v1/marketing"
 EXAMPLES = Path(__file__).resolve().parents[1] / "contracts" / "examples"
@@ -310,6 +312,41 @@ async def test_an_approval_still_fresh_at_the_recheck_publishes(scene: Scene) ->
     assert body["attempts"][0]["publish_requested_at"] is not None
     assert scene.instagram.sends() == 1
     assert scene.guard.calls == [UUID(published["approval_id"])] * 3
+
+
+async def test_every_approval_check_of_an_instagram_post_is_for_the_instagram_account(
+    scene: Scene,
+) -> None:
+    # NRC-12's guard is asked about the Instagram placement at scheduling, at dispatch and right
+    # before the publish mark, the same three checks a Facebook Reel gets.
+    published = await _ig_post(scene)
+
+    await scene.run()
+
+    body = await _read(scene, published["publication_id"])
+    assert body["state"] == "PUBLISHED"
+    assert scene.guard.calls == [UUID(published["approval_id"])] * 3
+    assert {(p.channel, p.channel_account_id) for p in scene.guard.placements} == {
+        (Channel.INSTAGRAM, scene.ig_account)
+    }
+
+
+async def test_an_instagram_account_moved_out_of_the_set_after_scheduling_is_blocked_by_the_gate(
+    scene: Scene,
+) -> None:
+    # NRC-31's dispatch gate runs for Instagram as for Facebook: the post was scheduled for the
+    # Brand North set, so moving the account to another set blocks it before any container.
+    published = await _ig_post(scene)
+    api = Api(scene.client, scene.auth, scene.tenant)
+    other, _ = await api.team("Brand East", [], ["publisher-a"], "publish")
+    assert (await api.put_account(other, scene.ig_account)).status_code == 200
+
+    await scene.run()
+
+    body = await _read(scene, published["publication_id"])
+    assert (body["state"], body["state_code"]) == ("BLOCKED", "ACCOUNT_NOT_IN_SET")
+    assert body["attempts"][0]["provider_container_id"] is None
+    assert scene.instagram.calls == []
 
 
 async def test_a_change_during_the_restart_still_blocks_the_recorded_container(

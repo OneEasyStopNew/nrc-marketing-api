@@ -18,6 +18,7 @@ from app.api.routes.publications import get_approval_guard
 from app.core.config import get_settings
 from app.db.session import bind_tenant
 from app.models import ApprovalInvalidation, OutboxEvent, Publication, StudySnapshot
+from app.models.channel_accounts import AccountChannel
 from app.services.providers.meta_publisher_simulator import SimulatedMetaPublisher
 from app.services.publication_approval import build_approval_guard
 from app.workers.publications import Publishing
@@ -216,6 +217,54 @@ async def test_a_dispatch_redirected_to_another_page_is_blocked_by_the_worker(
 
     body = await _read(scene, created.json()["publication_id"])
     assert (body["state"], body["state_code"]) == ("BLOCKED", "APPROVAL_PLACEMENT_MISMATCH")
+    assert scene.meta.sends() == 0
+
+
+async def test_an_approval_for_the_page_does_not_cover_the_brands_instagram_account(
+    scene: Scene,
+) -> None:
+    # NRC-15 goes through the same guard: a creative version is made for Facebook, so its
+    # approval names the Page and cannot be used to post on Instagram.
+    assert scene.social is not None
+    approved = await _approved_image(scene, scene.account)
+
+    to_instagram = await scene.post(_publication(scene, approved, scene.social.a_ig))
+
+    assert to_instagram.status_code == 409, to_instagram.text
+    details = to_instagram.json()["details"]
+    assert details["reason"] == "APPROVAL_PLACEMENT_MISMATCH"
+    assert details["fields"] == ["channel", "channel_account_id"]
+    async with scene.sessions() as db:
+        await bind_tenant(db, scene.tenant)
+        assert list(await db.scalars(select(Publication.id))) == []
+    assert scene.instagram.calls == []
+    assert scene.guard.calls == []
+
+
+async def test_a_dispatch_redirected_to_instagram_is_blocked_before_any_container(
+    scene: Scene,
+) -> None:
+    assert scene.social is not None
+    instagram = scene.social.a_ig
+    approved = await _approved_image(scene, scene.account)
+    created = await scene.post(_publication(scene, approved, scene.account))
+    assert created.status_code == 202, created.text
+
+    async def redirect(db: AsyncSession) -> None:
+        # The row is pointed at the Instagram account after scheduling (a bug or a hand edit).
+        await db.execute(
+            update(Publication)
+            .where(Publication.id == UUID(created.json()["publication_id"]))
+            .values(channel_account_id=instagram, channel=AccountChannel.INSTAGRAM)
+        )
+
+    await scene.owner(redirect)
+    await scene.run(publishing=_real_guard(scene))
+
+    body = await _read(scene, created.json()["publication_id"])
+    assert (body["state"], body["state_code"]) == ("BLOCKED", "APPROVAL_PLACEMENT_MISMATCH")
+    assert body["attempts"][0]["provider_container_id"] is None
+    assert scene.instagram.calls == []
     assert scene.meta.sends() == 0
 
 
