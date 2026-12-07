@@ -14991,7 +14991,8 @@
               "$ref": "#/components/schemas/ValidationRunSummary"
             },
             "type": "array",
-            "title": "Validation Runs"
+            "title": "Validation Runs",
+            "description": "The newest stored run of each check (brief, text, image, image_text) of the current version, in that order; a check that has not run, or is still queued, is left out. Same is_current as GET /validations/{validation_run_id}."
           },
           "brief_issues": {
             "items": {
@@ -15295,6 +15296,19 @@
           "post_format": {
             "$ref": "#/components/schemas/PostFormat"
           },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id",
+            "description": "Newest image generated for this version (what asset_id on the creative showed while it was current); null when none was. An edit starts a version without one."
+          },
           "created_by": {
             "type": "string",
             "title": "Created By"
@@ -15309,7 +15323,7 @@
               }
             ],
             "title": "Created By Name",
-            "description": "The author's display name in this tenant; null when none is set."
+            "description": "The author's display name in this tenant; null when none is set, then show created_by (as approvals and the media library do)."
           },
           "created_at": {
             "type": "string",
@@ -15333,6 +15347,7 @@
           "language",
           "channel",
           "post_format",
+          "asset_id",
           "created_by",
           "created_by_name",
           "created_at"
@@ -24023,15 +24038,6 @@
             ],
             "title": "Evaluated At"
           },
-          "job_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Job Id"
-          },
-          "input_hash": {
-            "type": "string",
-            "title": "Input Hash"
-          },
           "asset_id": {
             "anyOf": [
               {
@@ -24043,6 +24049,15 @@
               }
             ],
             "title": "Asset Id"
+          },
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "input_hash": {
+            "type": "string",
+            "title": "Input Hash"
           },
           "study_snapshot_version": {
             "type": "integer",
@@ -24097,9 +24112,9 @@
           "outcome",
           "is_current",
           "evaluated_at",
+          "asset_id",
           "job_id",
           "input_hash",
-          "asset_id",
           "study_snapshot_version",
           "policy_bundle_version",
           "gates",
@@ -24153,6 +24168,19 @@
               }
             ],
             "title": "Evaluated At"
+          },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id",
+            "description": "Image runs: the image that was checked. Null for text runs."
           }
         },
         "type": "object",
