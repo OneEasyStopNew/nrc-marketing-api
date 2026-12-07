@@ -78,6 +78,15 @@ class Asset(Base):
             " AND has_audio IS NULL AND inspector IS NULL AND inspector_version IS NULL)",
             name="video_fields_match_type",
         ),
+        # The newest image of a creative version: the creative detail, its version history, the
+        # drafts list and the approval gate all look it up this way.
+        Index(
+            "ix_assets_tenant_id_creative_id_creative_version",
+            "tenant_id",
+            "creative_id",
+            "creative_version",
+            "created_at",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)

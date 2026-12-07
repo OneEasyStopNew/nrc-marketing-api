@@ -126,7 +126,12 @@ class CreativeRead(_BriefFields):
     created_by: str
     created_at: datetime
     updated_at: datetime
-    validation_runs: list[ValidationRunSummary] = Field(default_factory=list)
+    validation_runs: list[ValidationRunSummary] = Field(
+        default_factory=list,
+        description="The newest stored run of each check (brief, text, image, image_text) of the "
+        "current version, in that order; a check that has not run, or is still queued, is left "
+        "out. Same is_current as GET /validations/{validation_run_id}.",
+    )
     brief_issues: list[BriefIssue] = Field(
         default_factory=list,
         description="What the current version still needs before it can be approved. Saving "
@@ -143,9 +148,14 @@ class CreativeVersionRead(_BriefFields):
     language: Language
     channel: Channel
     post_format: PostFormat
+    asset_id: UUID | None = Field(
+        description="Newest image generated for this version (what asset_id on the creative "
+        "showed while it was current); null when none was. An edit starts a version without one."
+    )
     created_by: str
     created_by_name: str | None = Field(
-        description="The author's display name in this tenant; null when none is set."
+        description="The author's display name in this tenant; null when none is set, then show "
+        "created_by (as approvals and the media library do)."
     )
     created_at: datetime
 
