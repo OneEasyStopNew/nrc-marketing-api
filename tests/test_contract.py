@@ -17,6 +17,7 @@ from app.schemas.ad_accounts import (
     MetaAdsConnectionRead,
     SocialSetAdAccountRead,
 )
+from app.schemas.analytics import GenerationAnalytics, SocialAnalytics, ValidationAnalytics
 from app.schemas.approvals import ApprovalHistory, ApprovalManifestRead, ApprovalRead
 from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.channel_accounts import (
@@ -64,6 +65,14 @@ from app.schemas.studies import (
 )
 from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
+from app.schemas.validation_only import (
+    ClientCreativeRead,
+    ClientCreativeVersionRead,
+    CorrectionAccepted,
+    CorrectionProposalPage,
+    RegenerationEstimate,
+    ValidationReportRead,
+)
 from app.schemas.validations import (
     TextSetAccepted,
     TextSetRead,
@@ -108,11 +117,16 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         ChannelAccountList,
         ChannelAccountPage,
         ChannelAccountRead,
+        ClientCreativeRead,
+        ClientCreativeVersionRead,
         ContextRead,
+        CorrectionAccepted,
+        CorrectionProposalPage,
         CreativeRead,
         CreativeVersionPage,
         DraftPage,
         ErrorBody,
+        GenerationAnalytics,
         GenerationEligibility,
         GenerationModelList,
         GroupGrantRead,
@@ -139,7 +153,9 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PublicationSearchPage,
         PublishCheckRead,
         PublishingControlsRead,
+        RegenerationEstimate,
         SetAccountBinding,
+        SocialAnalytics,
         SocialLimitsRead,
         SocialSetPage,
         SocialSetRead,
@@ -153,7 +169,9 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         UploadPage,
         UploadRead,
         ValidationAccepted,
+        ValidationAnalytics,
         ValidationContextRead,
+        ValidationReportRead,
         ValidationRunRead,
     )
 }
