@@ -180,9 +180,11 @@ read-only), and `uv run python -m scripts.job_operations` replays or settles one
 Job states, cancel, replay, settle and the provider limits:
 [docs/runbooks/durable-jobs.md](docs/runbooks/durable-jobs.md).
 
-The same worker sends scheduled Facebook posts (NRC-14). `PUBLISHING_MODE` defaults to `off`;
-`simulator` publishes to an in-memory, clearly simulated Page. Until NRC-12 approvals are wired
-every publication is BLOCKED (`APPROVAL_GUARD_UNAVAILABLE`). Flow, states and settings:
+The same worker sends scheduled Facebook posts (NRC-14) and Instagram images and Reels
+(NRC-15, [docs/instagram-publishing.md](docs/instagram-publishing.md)). `PUBLISHING_MODE`
+defaults to `off`; `simulator` publishes to an in-memory, clearly simulated Page and
+Instagram account. Every post passes NRC-12's approval guard and NRC-31's publish gate when it
+is scheduled and again when it is sent. Flow, states and settings:
 [docs/publications.md](docs/publications.md); UNKNOWN outcomes:
 [docs/runbooks/publication-unknown.md](docs/runbooks/publication-unknown.md).
 
@@ -285,6 +287,22 @@ Validation (NRC-7):
   when the creative gets a new version or the policy a new version.
 - A tenant without a policy gets 409 `NO_ACTIVE_POLICY`. Image input answers 501 unless
   `DEMO_STUBS=true`.
+
+Creative detail and version history (NRC-2):
+
+- `GET /creatives/{id}` returns `validation_runs`: the newest stored run of each check (`brief`,
+  `text`, `image`, `image_text`) of the current version, in that order. A check that has not run,
+  or is still queued, is not listed (poll `GET /validations/{id}` for those). `is_current` is the
+  same as on `GET /validations/{id}`; image runs carry the `asset_id` they checked. An edit starts
+  a new version with no runs.
+- `asset_id` on the creative is the newest image generated for the current version. Each item of
+  `GET /creatives/{id}/versions` has its own `asset_id` by the same rule, so an older version's
+  image can be shown (`GET /assets/{asset_id}` signs a URL). An edit does not carry the image
+  forward: approval needs an image generated, and validated, for that exact version.
+  There is no restore of an older version yet.
+- `created_by_name` is the author's display name in this tenant, the same source as approvals and
+  the media library. It is null when the membership has none: show `created_by`, or set names with
+  `grant_access --display-name`.
 
 ## Demo stubs (frontend integration before D3-D5)
 
@@ -417,6 +435,21 @@ those two folders are never deleted; an operator can keep a rejected upload's by
   tries it again (once per pass when a page limit applies). `stray_scan_truncated=True` in the summary
   means this run paused a folder; raise the limit or run more often to finish passes sooner.
 
+### Ad spend sync (NRC-54)
+
+Reads spend, impressions, clicks, results and status per campaign and ad of each bound Meta ad
+account (NRC-51), and raises a pacing alert when spend runs ahead of budget. Off unless
+`AD_SPEND_SYNC_ENABLED=true`. One run syncs the due ad accounts and exits; schedule it (every
+15 minutes is enough). It connects as `marketing_worker` (`WORKER_DATABASE_URL`) and needs
+`META_APP_ID`, `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`:
+
+```powershell
+uv run python -m app.workers.ad_spend
+```
+
+Endpoints, freshness, the pacing formula, throttling and what is still pending:
+`docs/meta-ads-spend.md`.
+
 ### Policy source extraction (NRC-4)
 
 A policy source is registered from a `READY` policy upload. The policy worker then reads the file
@@ -516,6 +549,9 @@ Sign-off before activating a real (non-synthetic) bundle:
   to `uploads/` and `generated-images/`, and `s3:DeleteObjectVersion` on those two folders only.
   Without the delete permission a `delete` run logs failures and retries; `dry_run` needs only the
   first two.
+- Ad spend sync (NRC-54): a schedule for `python -m app.workers.ad_spend` with
+  `WORKER_DATABASE_URL`, the Meta app settings and `TOKEN_ENCRYPTION_KEY`, and
+  `AD_SPEND_SYNC_ENABLED=true`; NRC's ad account bound through NRC-51.
 
 ## Not done yet
 

@@ -14,8 +14,9 @@ from app.schemas.channel_capabilities import (
 )
 from app.services.meta_graph import FACEBOOK_SCOPES
 
-# Equal to app.services.channel_accounts.CAPABILITY_VERSION (tests/test_channel_capabilities.py
-# checks it): accounts store that value when they connect, so the two move together.
+# Equal to app.services.channel_accounts.CAPABILITY_VERSIONS[facebook] (tests/
+# test_channel_capabilities.py checks it): Facebook accounts store that value when they connect,
+# so the two move together. Instagram has its own (instagram.py).
 META_CAPABILITY_VERSION: Final = "meta-v26.0-2026-12-01"
 MB: Final = 1024 * 1024
 

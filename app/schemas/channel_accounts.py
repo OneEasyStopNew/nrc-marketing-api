@@ -15,11 +15,12 @@ class ChannelCapabilities(ApiModel):
     """What this account can publish now. Checked again at dispatch; not a promise."""
 
     version: str = Field(description="Capability matrix version; publication manifests keep it.")
-    text_only: bool = Field(description="A post with no media is allowed (Facebook Pages only).")
+    text_only: bool = Field(description="A post with no media is allowed.")
     requires_media: bool
     image: bool
     video: bool = Field(
-        description="Video (a Page Reel or a TikTok video) can be published here now."
+        description="Video can be published here now (a Facebook Page Reel, an Instagram Reel, "
+        "Threads video or a TikTok video)."
     )
     formats: list[PostFormat] = Field(description="Post formats this app can publish here now.")
     image_mime_types: list[str]
@@ -35,18 +36,20 @@ class ChannelAccountRead(ApiModel):
     id: UUID
     channel: AccountChannel
     provider_account_id: str = Field(
-        description="Page id (Facebook), Instagram user id, or TikTok open_id."
+        description="Page id (Facebook), Instagram user id, Threads user id or TikTok open_id."
     )
     name: str
-    handle: str | None = Field(description="Instagram or TikTok username; null for Facebook Pages.")
+    handle: str | None = Field(
+        description="Instagram, Threads or TikTok username; null for Facebook Pages."
+    )
     state: AccountState
     state_reason: str | None = Field(description="What to do next, for states other than ready.")
     can_publish: bool = Field(
-        description="True only in CONNECTED, or TEST_ONLY (Meta: the app's test accounts only; "
-        "TikTok: posts stay private to the creator and never count as published)."
+        description="True only in CONNECTED, or TEST_ONLY (Meta and Threads: the app's test "
+        "accounts only; TikTok: posts stay private to the creator and never count as published)."
     )
     permissions: list[str] = Field(
-        description="Meta permissions or TikTok scopes granted for this account."
+        description="Meta or Threads permissions, or TikTok scopes, granted for this account."
     )
     missing_permissions: list[str]
     connected_by: str

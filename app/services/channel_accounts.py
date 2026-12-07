@@ -20,6 +20,7 @@ from app.auth.access import TenantContext
 from app.core.config import MetaAdsAccess, Settings
 from app.core.crypto import TokenCipher, TokenDecryptError
 from app.core.errors import (
+    AccountChannelMismatchError,
     AccountNotOfferedError,
     ConnectSessionClosedError,
     DependencyUnavailableError,
@@ -49,6 +50,7 @@ from app.schemas.channel_accounts import (
     MetaConnectStarted,
 )
 from app.services import account_access
+from app.services.channel_capabilities import threads as threads_record
 from app.services.channel_capabilities import tiktok as tiktok_record
 from app.services.meta_graph import (
     ADS_REQUESTED_SCOPES,
@@ -65,10 +67,19 @@ from app.services.meta_graph import (
 logger = logging.getLogger(__name__)
 
 # Bump whenever a value below changes; publication manifests record the version they relied on.
+# Each equals its network record's version in app/services/channel_capabilities/ (checked by
+# tests/test_channel_capabilities.py). CAPABILITY_VERSION is the Facebook one.
 CAPABILITY_VERSION: Final = "meta-v26.0-2026-12-01"
-# Sources: Meta's Graph API Page feed/photos and IG User Media references (Nov 2026). Values
-# Meta does not state are null rather than guessed. Publishing itself is NRC-14 (Facebook) and
-# NRC-15 (Instagram); Instagram has no post format in this app yet.
+INSTAGRAM_CAPABILITY_VERSION: Final = "instagram-v26.0-2026-12-01"
+CAPABILITY_VERSIONS: Final = MappingProxyType(
+    {
+        AccountChannel.FACEBOOK: CAPABILITY_VERSION,
+        AccountChannel.INSTAGRAM: INSTAGRAM_CAPABILITY_VERSION,
+    }
+)
+# Sources: Meta's Graph API Page feed/photos and IG User Media references (Nov-Dec 2026). Values
+# Meta does not state are null rather than guessed. Publishing is NRC-14 (Facebook) and NRC-15
+# (Instagram single image and Reels).
 CAPABILITIES: Final = MappingProxyType(
     {
         AccountChannel.FACEBOOK: ChannelCapabilities(
@@ -87,17 +98,34 @@ CAPABILITIES: Final = MappingProxyType(
             delete=False,
         ),
         AccountChannel.INSTAGRAM: ChannelCapabilities(
-            version=CAPABILITY_VERSION,
+            version=INSTAGRAM_CAPABILITY_VERSION,
             text_only=False,
             requires_media=True,
             image=True,
-            video=False,
-            formats=[],
+            video=True,
+            formats=[PostFormat.FEED_IMAGE],
             image_mime_types=["image/jpeg"],
             max_image_bytes=8 * 1024 * 1024,
             min_aspect_ratio="4:5",
             max_aspect_ratio="1.91:1",
             caption_max_chars=2200,
+            schedule=False,
+            delete=False,
+        ),
+        # NRC-34. The full record (formats, limits, evidence) is channel_capabilities/threads.py.
+        AccountChannel.THREADS: ChannelCapabilities(
+            version=threads_record.RECORD.version,
+            text_only=True,
+            requires_media=False,
+            image=True,
+            video=True,
+            # No creative post format targets Threads yet (creatives are Facebook-only today).
+            formats=[],
+            image_mime_types=list(threads_record.IMAGE_MIME_TYPES),
+            max_image_bytes=8 * 1024 * 1024,
+            min_aspect_ratio=None,
+            max_aspect_ratio="10:1",
+            caption_max_chars=threads_record.TEXT_MAX_CHARS,
             schedule=False,
             delete=False,
         ),
@@ -335,7 +363,11 @@ async def _account(
 
 
 def _require_meta(account: ChannelAccount, action: str) -> ChannelAccount:
-    # Meta's check and reconnect would send another provider's token to Meta.
+    # Meta's check and reconnect would send another provider's token to Meta. Threads accounts
+    # (NRC-34) keep their ACCOUNT_CHANNEL_MISMATCH answer; others (TikTok, NRC-35) get
+    # WRONG_CHANNEL with the path that handles them.
+    if account.channel is AccountChannel.THREADS:
+        raise AccountChannelMismatchError(details={"channel": account.channel.value})
     if account.channel not in SCOPES_BY_CHANNEL:
         raise WrongChannelError(
             details={
@@ -566,7 +598,7 @@ def _apply_page(
         config.cipher, account, page.access_token.get_secret_value()
     )
     account.token_expires_at = None
-    account.capability_version = CAPABILITY_VERSION
+    account.capability_version = CAPABILITY_VERSIONS[account.channel]
     account.connected_by = user_sub
     account.connected_at = _now()
     account.last_checked_at = _now()
@@ -713,7 +745,7 @@ async def _claim_account(
             page_id=page.id,
             name=page.name,
             state=AccountState.DISCONNECTED,
-            capability_version=CAPABILITY_VERSION,
+            capability_version=CAPABILITY_VERSIONS[pick.channel],
             connected_by=ctx.principal.sub,
             connected_at=now,
         )

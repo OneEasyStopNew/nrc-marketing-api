@@ -248,6 +248,20 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # columns, a column grant not listed here), and saves where each folder's scan stopped.
         "storage_cleanup_intents": {"SELECT", "INSERT"},
         "storage_cleanup_cursors": {"SELECT", "INSERT", "UPDATE"},
+        # The ad spend sync (NRC-54) reads the bound ad account (to decrypt its token), keeps its
+        # own sync row, upserts campaigns and ads, and replaces the synced days' figures (deleted
+        # and inserted again, never updated).
+        "social_set_ad_accounts": {"SELECT"},
+        "ad_spend_syncs": {"SELECT", "INSERT", "UPDATE"},
+        "ad_campaigns": {"SELECT", "INSERT", "UPDATE"},
+        "ad_campaign_ads": {"SELECT", "INSERT", "UPDATE"},
+        "ad_daily_metrics": {"SELECT", "INSERT", "DELETE"},
+        # The ads auto-pause (NRC-52) settles runs, writes their audit without reading it, sees
+        # the tenant's emergency stop and decrypts the ad account's token to pause on Meta (the
+        # SELECT on social_set_ad_accounts above, granted by NRC-54's migration).
+        "ad_runs": {"SELECT", "UPDATE"},
+        "ad_run_events": {"INSERT"},
+        "tenant_ad_controls": {"SELECT"},
         # GuardDuty scan results taken off the media queue; the status and report time are a
         # column grant not listed here, and there is no delete.
     }

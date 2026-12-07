@@ -3,7 +3,9 @@
 A publisher sends an approved creative version to a connected Facebook Page, now or at a local
 time, and sees the confirmed outcome. Builds on NRC-13 (connected accounts, encrypted Page
 tokens), NRC-31 (social sets, the publish gate, the capability registry) and NRC-6 (the durable
-job/outbox worker). Instagram is NRC-15. Frontend samples: `contracts/examples/publications.json`.
+job/outbox worker). Instagram runs on the same records and worker:
+[instagram-publishing.md](instagram-publishing.md) (NRC-15). Frontend samples:
+`contracts/examples/publications.json` and `instagram_publications.json`.
 
 ## API (role `publisher`, capability `publication:manage`)
 
@@ -155,8 +157,10 @@ approved media in order (`asset_ids`): a `feed_image` approval covers the image 
 caption-only text post of the same version.
 
 Consequences to know for the demo:
-- Every creative is `feed_image` today, so an approval always includes its image and the
-  publication must be an `image` post of that image. A `text` post of an approved creative is
+- Published creatives are `feed_image` (Facebook or Instagram), so an approval always includes
+  its image and the publication must be an `image` post of that image. The approval is for one
+  account on the version's channel: a Facebook approval never covers Instagram and the other way
+  round (`APPROVAL_PLACEMENT_MISMATCH`, `fields: ["channel", "channel_account_id"]`). A `text` post of an approved creative is
   refused (`APPROVAL_MISMATCH`) until a text post format exists (NRC-32).
 - A version with a `destination_url` is refused (`APPROVAL_PLACEMENT_MISMATCH`, `fields:
   ["destination_url"]`) because the post would go out without the approved link. Leave the link
@@ -206,4 +210,4 @@ is simulated, and it is labelled everywhere:
   deduplication need App Review webhooks setup (the state machine already only moves forward).
   Removing a live post after an edit (`delete` capability) is not built: cancel answers with the
   residual risk instead. Load validation of the 60 s p95 target. Frontend screens (Praneeth).
-- Instagram (NRC-15), Stories and long video (NRC-32).
+- Instagram single image and Reels: NRC-15, [instagram-publishing.md](instagram-publishing.md). Stories, carousels and long video: NRC-32.

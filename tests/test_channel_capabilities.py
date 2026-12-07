@@ -31,8 +31,9 @@ DOCS = Path(__file__).resolve().parents[1] / "docs" / "social-accounts.md"
 KNOWN = {
     # Bumped by NRC-14: Facebook text and short video (Page Reel) are built.
     Network.FACEBOOK: ("meta-v26.0-2026-12-01", "a04ed5168ceeafeb"),
-    Network.INSTAGRAM: ("meta-v26.0-2026-12-01", "cab8bdd2b4f70a74"),
-    Network.THREADS: ("threads-v1.0-2026-12-01", "02f60ab31ad27ebe"),
+    # Bumped by NRC-15: Instagram image and short video (Reel) are built; its own version.
+    Network.INSTAGRAM: ("instagram-v26.0-2026-12-01", "684e0f5ce6ad4bba"),
+    Network.THREADS: ("threads-v1.0-2026-12-01-nrc34", "e36f57f2c4d2810f"),
     Network.TIKTOK: ("tiktok-v2-2026-12-01-nrc35", "f85b47ea029418cc"),
     Network.LINKEDIN: ("linkedin-202611-2026-12-01", "fc741aef3f8e0d91"),
     Network.YOUTUBE: ("youtube-v3-2026-12-01", "5552df9d6070b277"),
@@ -95,8 +96,11 @@ def test_meta_records_agree_with_what_nrc13_shows_on_accounts() -> None:
         assert record is not None
         image = format_rule(record, ContentType.IMAGE)
         assert image is not None
-        assert record.version == channel_accounts.CAPABILITY_VERSION == shown.version
+        assert record.version == channel_accounts.CAPABILITY_VERSIONS[channel] == shown.version
         assert image.enabled is (PostFormat.FEED_IMAGE in shown.formats)
+        short_video = format_rule(record, ContentType.SHORT_VIDEO)
+        assert short_video is not None
+        assert short_video.enabled is shown.video
         assert list(image.mime_types) == shown.image_mime_types
         assert record.text_max_chars == shown.caption_max_chars
         text = format_rule(record, ContentType.TEXT)
@@ -128,11 +132,17 @@ def test_each_account_state_has_its_own_availability(
 
 
 def test_a_network_without_a_built_content_type_never_publishes() -> None:
-    # A Threads icon on screen does not make a connected Threads account publishable.
-    threads = RECORDS[Network.THREADS]
+    # A channel icon on screen does not make a connected account publishable. Built from a real
+    # record with nothing enabled, so it holds whichever connectors have shipped.
+    record = RECORDS[Network.THREADS]
+    unbuilt = record.model_copy(
+        update={
+            "formats": tuple(rule.model_copy(update={"enabled": False}) for rule in record.formats)
+        }
+    )
 
-    assert availability(AccountState.CONNECTED, threads) is Availability.NOT_BUILT
-    assert publishable_types(AccountState.CONNECTED, threads) == []
+    assert availability(AccountState.CONNECTED, unbuilt) is Availability.NOT_BUILT
+    assert publishable_types(AccountState.CONNECTED, unbuilt) == []
     assert availability(AccountState.CONNECTED, None) is Availability.NOT_BUILT
 
 

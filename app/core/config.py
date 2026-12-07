@@ -1,11 +1,21 @@
 # Application settings, loaded from the environment (see .env.example).
 
+import re
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, HttpUrl, SecretStr, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    SecretStr,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.core.media_types import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
@@ -16,6 +26,22 @@ AppEnv = Literal["local", "demo", "staging", "production"]
 MetaAdsAccess = Literal["standard", "in_review", "advanced"]
 # Environments where simulated data and locally signed tokens are allowed.
 NON_PRODUCTION_ENVS: Final[frozenset[str]] = frozenset({"local", "demo"})
+# A DNS host name, lower case (ADS_APPLY_HOSTS).
+_HOSTNAME: Final = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", re.ASCII)
+# NRC-52: off (default, nothing is sent), simulator (labelled, local/demo only) or live.
+AdsMode = Literal["off", "simulator", "live"]
+
+
+class AdSitePreset(BaseModel):
+    """A study site an ad may target by radius (NRC-52 seam; NRC-53 owns the real presets)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    label: str = Field(min_length=1, max_length=120)
+    latitude: Decimal = Field(ge=-90, le=90, max_digits=9, decimal_places=6)
+    longitude: Decimal = Field(ge=-180, le=180, max_digits=10, decimal_places=6)
+
+
 # lease_outbox_events() clamps its lease to the same range in SQL; keep the two in sync.
 LEASE_MIN_SECONDS = 5
 LEASE_MAX_SECONDS = 600
@@ -239,6 +265,31 @@ class Settings(RetrievalSettings):
     # ads_read/ads_management is submitted (ad accounts show PENDING_APP_REVIEW). advanced:
     # granted. META_APP_MODE=development still makes every ad account TEST_ONLY.
     meta_ads_access: MetaAdsAccess = "standard"
+    # Ad spend sync (NRC-54). Off unless set: the scheduled job (python -m app.workers.ad_spend)
+    # then exits without calling Meta, and asking for a sync (POST .../ad-spend/sync) answers 501.
+    ad_spend_sync_enabled: bool = False
+    # A set's ad account is synced again this long after its last successful sync.
+    ad_spend_sync_interval_seconds: int = Field(default=3600, ge=300, le=86_400)
+    # Days read again on every sync (Meta revises recent days as attribution settles), and days
+    # read on the first sync of an ad account.
+    ad_spend_sync_lookback_days: int = Field(default=28, ge=1, le=90)
+    ad_spend_sync_backfill_days: int = Field(default=90, ge=1, le=1095)
+    # Ad accounts one scheduled run syncs, one after another.
+    ad_spend_sync_batch_size: int = Field(default=50, ge=1, le=500)
+    # A sync stops (THROTTLED) when Meta's usage headers report this share of a limit used.
+    ad_spend_usage_ceiling_pct: int = Field(default=75, ge=10, le=100)
+    # Backoff after a failed sync: doubles from the base up to the max, with jitter.
+    ad_spend_retry_base_seconds: int = Field(default=300, ge=30, le=3600)
+    ad_spend_retry_max_seconds: int = Field(default=21_600, ge=60, le=86_400)
+    # Figures older than this are flagged stale in the API.
+    ad_spend_stale_after_seconds: int = Field(default=10_800, ge=600, le=604_800)
+    # The least time between two syncs an admin asks for, per set (each costs Meta rate limit).
+    ad_spend_manual_min_interval_seconds: int = Field(default=300, ge=0, le=86_400)
+    # On SIGTERM the job lets the running sync finish this long, then cancels it (the cancelled
+    # sync frees its set). Keep it well under the pod's terminationGracePeriodSeconds.
+    ad_spend_stop_grace_seconds: float = Field(default=20, ge=0, le=300)
+    # Pacing alert: spend at least this many percent above the prorated budget.
+    ad_pacing_tolerance_pct: int = Field(default=20, ge=0, le=500)
     # The web app's address; after the callback the browser lands on its accounts page.
     web_app_url: HttpUrl | None = None
     # 32-byte AES key, base64, prefixed with a key id: "<key-id>:<base64>". Encrypts provider
@@ -301,6 +352,47 @@ class Settings(RetrievalSettings):
     publication_submit_timeout_seconds: float = Field(default=45, gt=0, le=600)
     # How often the worker's schedule reconciler repairs lost dispatch events.
     publication_reconcile_interval_seconds: float = Field(default=30, gt=0, le=3600)
+    # Threads (NRC-34). Its own app id and secret (App Dashboard > Threads use case > Settings),
+    # not the Meta ones. Connecting answers 501 until id, secret, callback URL, WEB_APP_URL and
+    # TOKEN_ENCRYPTION_KEY are all set.
+    threads_app_id: str | None = Field(default=None, pattern=r"^[0-9]{5,32}$")
+    threads_app_secret: SecretStr | None = None
+    # Pinned API version; graph.threads.com and graph.threads.net serve the same API.
+    threads_api_version: str = Field(default="v1.0", pattern=r"^v[0-9]{1,2}\.[0-9]$")
+    threads_api_base_url: HttpUrl = HttpUrl("https://graph.threads.com")
+    threads_authorize_url: HttpUrl = HttpUrl("https://threads.com/oauth/authorize")
+    # This API's /webhooks/threads/oauth/callback, exactly as in the app's redirect URIs.
+    threads_oauth_redirect_uri: HttpUrl | None = None
+    # development: only Threads testers of the app can connect and publish (TEST_ONLY).
+    # in_review: threads_content_publish is in App Review, publishing stays blocked.
+    # live: Advanced Access granted.
+    threads_app_mode: Literal["development", "in_review", "live"] = "development"
+    threads_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+
+    # Running a published Page post as a Meta ad (NRC-52). See docs/ads.md.
+    # off: creating and changing ads answers 501 and nothing is sent. simulator: a labelled fake
+    # Marketing API in memory (APP_ENV=local or demo only). live: the Marketing API on the social
+    # set's bound ad account.
+    ads_mode: AdsMode = "off"
+    # Site presets by key (JSON object): {"doral": {"label": "...", "latitude": .., "longitude":
+    # ..}}. Empty means no ad can be targeted. NRC-53 replaces this with checked presets.
+    ads_site_presets: dict[str, AdSitePreset] = Field(default_factory=dict)
+    # Hosts an ad's apply link may point to (NRC-63 seam), comma separated, e.g.
+    # apply.example.org. Empty: no apply link and no campaign code is accepted.
+    ads_apply_hosts: Annotated[tuple[str, ...], NoDecode] = ()
+    # Query parameter that carries the campaign code on clicks (Meta url_tags). Agree it with
+    # the apply page (NRC-63) before changing.
+    ads_campaign_code_param: str = Field(default="nrc_cc", pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    # Budget bounds in the ad account currency's basic unit (cents for USD), and run length.
+    ads_min_daily_budget: int = Field(default=500, ge=100, le=1_000_000)
+    ads_max_daily_budget: int = Field(default=50_000, ge=100, le=10_000_000)
+    ads_max_lifetime_budget: int = Field(default=500_000, ge=100, le=100_000_000)
+    ads_max_run_days: int = Field(default=92, ge=2, le=366)
+    # A Meta call recorded as in flight this recently may still be running: reconciling waits.
+    ads_in_flight_grace_seconds: int = Field(default=120, ge=10, le=3600)
+    # How often the connector worker pauses ads of studies that stopped recruiting, and ads
+    # still running in a tenant that pressed the emergency stop.
+    ads_sweep_interval_seconds: float = Field(default=300, gt=0, le=86_400)
 
     # Text judge for policy validation (NRC-7). "off" uses no model judge, "simulator" returns
     # labelled SIMULATED answers (local and demo only), "live" calls Amazon Bedrock and never
@@ -476,6 +568,7 @@ class Settings(RetrievalSettings):
     @field_validator(
         "cognito_client_ids",
         "cors_origins",
+        "ads_apply_hosts",
         "higgsfield_output_hosts",
         "higgsfield_models",
         "upload_image_types",
@@ -574,6 +667,9 @@ class Settings(RetrievalSettings):
         "meta_oauth_redirect_uri",
         "web_app_url",
         "token_encryption_key",
+        "threads_app_id",
+        "threads_app_secret",
+        "threads_oauth_redirect_uri",
         "tiktok_client_key",
         "tiktok_client_secret",
         "tiktok_oauth_redirect_uri",
@@ -583,7 +679,7 @@ class Settings(RetrievalSettings):
     def _blank_means_unset(cls, value: object) -> object:
         # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
         # `HIGGSFIELD_MODEL=` means no default model, not a model named ""; an empty Meta or
-        # TikTok value means "not configured", not an invalid one;
+        # Threads or TikTok value means "not configured", not an invalid one;
         # `OTEL_EXPORTER_OTLP_ENDPOINT=` means tracing off.
         if isinstance(value, str) and not value.strip():
             return None
@@ -626,6 +722,7 @@ class Settings(RetrievalSettings):
                 ("DEV_JWKS_FILE", self.dev_jwks_file),
                 ("MALWARE_SCAN_MODE=simulator", self.malware_scan_mode == "simulator"),
                 ("PUBLISHING_MODE=simulator", self.publishing_mode == "simulator"),
+                ("ADS_MODE=simulator", self.ads_mode == "simulator"),
                 ("APPROVAL_REQUIRE_SEPARATION=false", not self.approval_require_separation),
             )
             if on
@@ -637,6 +734,21 @@ class Settings(RetrievalSettings):
             )
         return self
 
+    @field_validator("ads_apply_hosts")
+    @classmethod
+    def _apply_hosts_are_hostnames(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        hosts = tuple(host.lower() for host in value)
+        for host in hosts:
+            if not _HOSTNAME.fullmatch(host):
+                raise ValueError(f"ADS_APPLY_HOSTS: {host!r} is not a host name")
+        return hosts
+
+    @model_validator(mode="after")
+    def _ad_budget_bounds_in_order(self) -> Self:
+        if self.ads_min_daily_budget > self.ads_max_daily_budget:
+            raise ValueError("ADS_MIN_DAILY_BUDGET must not exceed ADS_MAX_DAILY_BUDGET")
+        return self
+
     @model_validator(mode="after")
     def _cleanup_dry_run_in_production(self) -> Self:
         # Temporary: see upload_cleanup_mode.
@@ -644,6 +756,17 @@ class Settings(RetrievalSettings):
             raise ValueError(
                 "UPLOAD_CLEANUP_MODE=delete cannot be used when APP_ENV='production' until NRC "
                 "confirms the retention policy; leave it unset (dry_run)"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _ad_spend_timings_consistent(self) -> Self:
+        if self.ad_spend_retry_max_seconds < self.ad_spend_retry_base_seconds:
+            raise ValueError("AD_SPEND_RETRY_MAX_SECONDS must not be below the base")
+        if self.ad_spend_stale_after_seconds < self.ad_spend_sync_interval_seconds:
+            # Otherwise every set would show stale between two on-time syncs.
+            raise ValueError(
+                "AD_SPEND_STALE_AFTER_SECONDS must not be below AD_SPEND_SYNC_INTERVAL_SECONDS"
             )
         return self
 

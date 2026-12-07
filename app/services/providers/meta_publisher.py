@@ -22,6 +22,7 @@ Authorization header with an appsecret_proof; no token, URL or Meta message body
 
 import hashlib
 import hmac
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Final, Protocol
@@ -37,7 +38,7 @@ _TRACE_HEADER: Final = "x-fb-trace-id"
 _TOKEN_CODES: Final = frozenset({102, 190})
 _THROTTLE_CODES: Final = frozenset({4, 17, 32, 368, 613, 80001})
 # Unknown error / service temporarily unavailable: Meta may still have acted on a create.
-_AMBIGUOUS_CODES: Final = frozenset({1, 2})
+AMBIGUOUS_CODES: Final = frozenset({1, 2})
 _PERMISSION_CODES: Final = frozenset({10, *range(200, 300)})
 
 
@@ -63,12 +64,14 @@ class MetaPublishError(Exception):
         message: str,
         *,
         code: int | None = None,
+        subcode: int | None = None,
         trace_id: str | None = None,
     ) -> None:
         super().__init__(message)
         self.kind = kind
         self.message = message
         self.code = code
+        self.subcode = subcode
         self.trace_id = trace_id
 
 
@@ -138,56 +141,57 @@ class MetaPublisher(Protocol):
     async def post_status(self, post_id: str, token: SecretStr) -> PostStatus: ...
 
 
-class _Meta(BaseModel):
+class GraphModel(BaseModel):
     # Meta adds fields over time; keep what we read, ignore the rest.
     model_config = ConfigDict(extra="ignore")
 
 
-class _ErrorDetails(_Meta):
+class ErrorDetails(GraphModel):
     message: str = ""
     code: int | None = None
+    error_subcode: int | None = None
     is_transient: bool = False
 
 
-class _ErrorBody(_Meta):
-    error: _ErrorDetails | None = None
+class _ErrorBody(GraphModel):
+    error: ErrorDetails | None = None
 
 
-class _FeedBody(_Meta):
+class _FeedBody(GraphModel):
     id: str = Field(pattern=GRAPH_ID)
 
 
-class _PhotoBody(_Meta):
+class _PhotoBody(GraphModel):
     id: str = Field(pattern=GRAPH_ID)
     post_id: str = Field(pattern=GRAPH_ID)
 
 
-class _ReelStartBody(_Meta):
+class _ReelStartBody(GraphModel):
     video_id: str = Field(pattern=GRAPH_ID)
 
 
-class _SuccessBody(_Meta):
+class _SuccessBody(GraphModel):
     success: bool = False
     post_id: str | None = Field(default=None, pattern=GRAPH_ID)
 
 
-class _Phase(_Meta):
+class _Phase(GraphModel):
     status: str | None = None
     publish_status: str | None = None
 
 
-class _VideoStatus(_Meta):
+class _VideoStatus(GraphModel):
     video_status: str | None = None
     uploading_phase: _Phase = _Phase()
     processing_phase: _Phase = _Phase()
     publishing_phase: _Phase = _Phase()
 
 
-class _VideoBody(_Meta):
+class _VideoBody(GraphModel):
     status: _VideoStatus = _VideoStatus()
 
 
-class _PostBody(_Meta):
+class _PostBody(GraphModel):
     id: str = Field(pattern=GRAPH_ID)
     permalink_url: str | None = Field(default=None, max_length=2048)
     is_published: bool = False
@@ -209,7 +213,7 @@ def reel_phase(status: _VideoStatus) -> ReelPhase:
     return ReelPhase.IN_PROGRESS
 
 
-def classify(details: _ErrorDetails) -> FailureKind:
+def classify(details: ErrorDetails) -> FailureKind:
     if details.code in _TOKEN_CODES:
         return FailureKind.TOKEN_INVALID
     if details.code in _PERMISSION_CODES:
@@ -221,8 +225,9 @@ def classify(details: _ErrorDetails) -> FailureKind:
     return FailureKind.REJECTED
 
 
-class HttpMetaPublisher:
-    """The live adapter. Uses the worker's shared httpx client, whose timeout bounds every call."""
+class GraphCaller:
+    """One Graph API call with the outcome rules above; shared by the Facebook Page and the
+    Instagram adapters. Uses the worker's shared httpx client, whose timeout bounds every call."""
 
     def __init__(
         self,
@@ -231,7 +236,6 @@ class HttpMetaPublisher:
         graph_base_url: str,
         version: str,
         app_secret: SecretStr,
-        rupload_base_url: str = RUPLOAD_BASE_URL,
         submit_timeout: float | None = None,
     ) -> None:
         self._http = http
@@ -243,21 +247,16 @@ class HttpMetaPublisher:
             if submit_timeout is None
             else httpx.Timeout(submit_timeout, connect=http.timeout.connect)
         )
-        self._version = version
-        self._base = f"{graph_base_url.rstrip('/')}/{version}"
-        self._rupload = rupload_base_url.rstrip("/")
+        self.version = version
+        self.base = f"{graph_base_url.rstrip('/')}/{version}"
         self._app_secret = app_secret
-
-    @property
-    def simulated(self) -> bool:
-        return False
 
     def _proof(self, token: SecretStr) -> str:
         # appsecret_proof: a stolen token alone cannot call the API as this app.
         secret = self._app_secret.get_secret_value().encode()
         return hmac.new(secret, token.get_secret_value().encode(), hashlib.sha256).hexdigest()
 
-    async def _call(
+    async def call(
         self,
         method: str,
         url: str,
@@ -267,9 +266,14 @@ class HttpMetaPublisher:
         params: dict[str, str] | None = None,
         data: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
+        classifier: Callable[[ErrorDetails], FailureKind] = classify,
+        messages: Mapping[int, str] | None = None,
+        ambiguous_codes: frozenset[int] = AMBIGUOUS_CODES,
     ) -> tuple[dict[str, Any], str | None]:
         """One Graph call. `creates`: the request can publish something, so a lost answer is
-        an unknown outcome rather than a retryable error."""
+        an unknown outcome rather than a retryable error. `classifier` sorts Meta's error,
+        `messages` replaces Meta's text for known error subcodes, `ambiguous_codes` are error
+        codes after which a create may still have happened."""
         request_headers = {"Authorization": f"Bearer {token.get_secret_value()}", **(headers or {})}
         query = {**(params or {}), "appsecret_proof": self._proof(token)}
         try:
@@ -300,17 +304,58 @@ class HttpMetaPublisher:
             if creates and (response.is_success or response.is_server_error):
                 raise MetaOutcomeUnknownError(message, trace_id=trace_id)
             raise MetaPublishError(FailureKind.RETRYABLE, message, trace_id=trace_id)
-        error = _parse(_ErrorBody, body, trace_id).error
+        error = parse_body(_ErrorBody, body, trace_id).error
         if error is not None or response.is_error:
-            details = error or _ErrorDetails()
-            message = (details.message or f"Meta answered {response.status_code}")[:300]
-            if creates and (response.is_server_error or details.code in _AMBIGUOUS_CODES):
+            details = error or ErrorDetails()
+            known = (
+                None
+                if details.error_subcode is None
+                else (messages or {}).get(details.error_subcode)
+            )
+            message = (known or details.message or f"Meta answered {response.status_code}")[:300]
+            if creates and (response.is_server_error or details.code in ambiguous_codes):
                 raise MetaOutcomeUnknownError(message, trace_id=trace_id)
-            kind = classify(details)
+            kind = classifier(details)
             if response.is_server_error and kind is FailureKind.REJECTED:
                 kind = FailureKind.RETRYABLE
-            raise MetaPublishError(kind, message, code=details.code, trace_id=trace_id)
+            raise MetaPublishError(
+                kind,
+                message,
+                code=details.code,
+                subcode=details.error_subcode,
+                trace_id=trace_id,
+            )
         return body, trace_id
+
+
+class HttpMetaPublisher:
+    """The live Facebook Page adapter."""
+
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        *,
+        graph_base_url: str,
+        version: str,
+        app_secret: SecretStr,
+        rupload_base_url: str = RUPLOAD_BASE_URL,
+        submit_timeout: float | None = None,
+    ) -> None:
+        self._graph = GraphCaller(
+            http,
+            graph_base_url=graph_base_url,
+            version=version,
+            app_secret=app_secret,
+            submit_timeout=submit_timeout,
+        )
+        self._version = version
+        self._base = self._graph.base
+        self._rupload = rupload_base_url.rstrip("/")
+        self._call = self._graph.call
+
+    @property
+    def simulated(self) -> bool:
+        return False
 
     async def publish_text(self, page_id: str, token: SecretStr, message: str) -> PostReceipt:
         body, trace = await self._call(
@@ -320,7 +365,7 @@ class HttpMetaPublisher:
             creates=True,
             data={"message": message, "published": "true"},
         )
-        post = _parse_accepted(_FeedBody, body, trace)
+        post = parse_accepted(_FeedBody, body, trace)
         return PostReceipt(post_id=post.id, media_id=None, trace_id=trace)
 
     async def publish_photo(
@@ -332,7 +377,7 @@ class HttpMetaPublisher:
         body, trace = await self._call(
             "POST", f"{self._base}/{page_id}/photos", token, creates=True, data=data
         )
-        photo = _parse_accepted(_PhotoBody, body, trace)
+        photo = parse_accepted(_PhotoBody, body, trace)
         return PostReceipt(post_id=photo.post_id, media_id=photo.id, trace_id=trace)
 
     async def start_reel(self, page_id: str, token: SecretStr) -> str:
@@ -344,7 +389,7 @@ class HttpMetaPublisher:
             creates=False,
             data={"upload_phase": "start"},
         )
-        return _parse(_ReelStartBody, body, trace).video_id
+        return parse_body(_ReelStartBody, body, trace).video_id
 
     async def upload_reel(self, video_id: str, token: SecretStr, file_url: str) -> None:
         body, trace = await self._call(
@@ -355,7 +400,7 @@ class HttpMetaPublisher:
             # The reels guide authenticates rupload with the OAuth scheme.
             headers={"Authorization": f"OAuth {token.get_secret_value()}", "file_url": file_url},
         )
-        if not _parse(_SuccessBody, body, trace).success:
+        if not parse_body(_SuccessBody, body, trace).success:
             raise MetaPublishError(
                 FailureKind.RETRYABLE, "Meta did not confirm the upload.", trace_id=trace
             )
@@ -369,7 +414,7 @@ class HttpMetaPublisher:
         body, trace = await self._call(
             "POST", f"{self._base}/{page_id}/video_reels", token, creates=True, data=data
         )
-        finished = _parse_accepted(_SuccessBody, body, trace)
+        finished = parse_accepted(_SuccessBody, body, trace)
         if not finished.success:
             raise MetaOutcomeUnknownError("Meta did not confirm the reel.", trace_id=trace)
         return PostReceipt(post_id=finished.post_id, media_id=video_id, trace_id=trace)
@@ -378,7 +423,9 @@ class HttpMetaPublisher:
         body, trace = await self._call(
             "GET", f"{self._base}/{video_id}", token, creates=False, params={"fields": "status"}
         )
-        return ReelStatus(phase=reel_phase(_parse(_VideoBody, body, trace).status), trace_id=trace)
+        return ReelStatus(
+            phase=reel_phase(parse_body(_VideoBody, body, trace).status), trace_id=trace
+        )
 
     async def post_status(self, post_id: str, token: SecretStr) -> PostStatus:
         body, trace = await self._call(
@@ -388,13 +435,13 @@ class HttpMetaPublisher:
             creates=False,
             params={"fields": "id,permalink_url,is_published"},
         )
-        post = _parse(_PostBody, body, trace)
+        post = parse_body(_PostBody, body, trace)
         return PostStatus(
             is_published=post.is_published, permalink_url=post.permalink_url, trace_id=trace
         )
 
 
-def _parse[M: _Meta](model: type[M], body: dict[str, Any], trace_id: str | None) -> M:
+def parse_body[M: GraphModel](model: type[M], body: dict[str, Any], trace_id: str | None) -> M:
     try:
         return model.model_validate(body)
     except ValidationError:
@@ -406,7 +453,7 @@ def _parse[M: _Meta](model: type[M], body: dict[str, Any], trace_id: str | None)
         ) from None
 
 
-def _parse_accepted[M: _Meta](model: type[M], body: dict[str, Any], trace_id: str | None) -> M:
+def parse_accepted[M: GraphModel](model: type[M], body: dict[str, Any], trace_id: str | None) -> M:
     # A create that answered 200 but with an unreadable body may still have published.
     try:
         return model.model_validate(body)

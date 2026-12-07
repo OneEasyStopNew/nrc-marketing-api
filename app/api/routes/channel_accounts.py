@@ -45,10 +45,15 @@ MetaGraphDep = Annotated[MetaConnectGraph, Depends(get_meta_graph)]
 _NOT_CONFIGURED: dict[int | str, dict[str, Any]] = {
     501: {"model": ErrorBody, "description": "Meta is not configured here."}
 }
-# NRC-35: Meta's check and reconnect refuse other providers' accounts (details.use names the
-# path that handles them).
+# Meta's check and reconnect refuse other providers' accounts: Threads accounts (NRC-34) with
+# ACCOUNT_CHANNEL_MISMATCH, others such as TikTok (NRC-35) with WRONG_CHANNEL (details.use names
+# the path that handles them).
 _WRONG_CHANNEL: dict[int | str, dict[str, Any]] = {
-    409: {"model": ErrorBody, "description": "WRONG_CHANNEL: not a Facebook or Instagram account."}
+    409: {
+        "model": ErrorBody,
+        "description": "ACCOUNT_CHANNEL_MISMATCH (Threads) or WRONG_CHANNEL: not a Facebook or "
+        "Instagram account.",
+    }
 }
 
 
