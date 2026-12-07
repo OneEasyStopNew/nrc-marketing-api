@@ -613,6 +613,15 @@ async def test_image_text_validated_under_an_older_policy_blocks_generation(
     connection: AsyncConnection,
 ) -> None:
     creative_id = await _creative(client, auth, world.a, sessions, image_text=IMAGE_TEXT)
+    # The test runs in one transaction, so every run would get the same created_at and the "latest"
+    # run of the brief would be picked by its random id: age the first runs, as real time would.
+    await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "UPDATE validation_runs SET created_at = created_at - interval '1 hour'"
+        " WHERE tenant_id = :t",
+        {"t": world.a.tenant_id},
+    )
     # A new policy version replaces v1; the brief is validated again under it, the image text not.
     await owner_sql(
         connection,
