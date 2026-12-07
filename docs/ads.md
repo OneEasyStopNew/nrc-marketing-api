@@ -170,5 +170,5 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
 
 Set `ADS_MODE=off` (commands answer 501; the worker stops sweeping). Before that, press the
 emergency stop so every campaign is paused on Meta. The migration `cffa90ce0c04` downgrades to
-`6c2f8e4a9d31` and drops the four tables and the function; the ads stay paused on Meta and can be
+`c4e8a2f61d37` and drops the four tables and the function; the ads stay paused on Meta and can be
 deleted in Ads Manager.
