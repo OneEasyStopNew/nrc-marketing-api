@@ -26,8 +26,15 @@ from app.services.providers.meta_ads_api import (
     SimulatedMetaAds,
     build_meta_ads_api,
 )
-from tests.test_config import REQUIRED
 
+# The settings every test needs (as in tests/test_config.py; test modules do not import each other).
+REQUIRED: dict[str, Any] = {
+    "database_url": "postgresql+asyncpg://u:p@localhost/db",
+    "cognito_region": "ap-south-1",
+    "cognito_user_pool_id": "ap-south-1_TESTPOOL",
+    "cognito_client_ids": ("c",),
+    "required_scope": "marketing/api",
+}
 TOKEN = SecretStr("EAAG-unit-ad-token")
 SECRET = SecretStr("unit-app-secret")
 ACCOUNT = "900000000000001"
