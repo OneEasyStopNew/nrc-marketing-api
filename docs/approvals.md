@@ -167,9 +167,10 @@ transaction advisory lock (`app.services.study_locks`). Anything that inserts a 
 - NRC-2 (#32, done in NRC-49): the manifest's audience, site and destination come from the
   version row. The study import (`scripts.import_study_snapshot`) takes `lock_study_for_change`
   before adding a snapshot to an existing study.
-- Uploaded media: an upload can't be attached to a creative version yet (assets lineage check),
-  so `media_authorizations` is always empty. The expiry and channel rules are in place for when
-  it can.
+- Uploaded media (NRC-15): an upload attached to an Instagram version
+  (`POST /creatives/{id}/media`) becomes the version's image as its Instagram copy, and
+  `media_authorizations` carries the upload's release. Facebook versions can't attach uploads
+  yet, so theirs stays empty.
 - NRC-14 (done in NRC-49): scheduling, retry and the worker call the dispatch guard with the
   publication's placement (channel, account, the version's audience and site, and the link it
   posts: none yet). The worker role has SELECT on approvals, SELECT and INSERT on

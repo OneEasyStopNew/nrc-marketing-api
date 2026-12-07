@@ -54,9 +54,81 @@ Instagram post formats (`GET /context` and `GET /capabilities`, `post_formats`):
 - An Instagram creative has no link: `headline`, `call_to_action` and `destination_url` are
   refused on create and edit (422, `type` `not_on_channel`; `refused_fields` in `post_formats`).
   Instagram has no link field and caption links are not clickable.
-- A PNG or wrongly shaped image on an Instagram post (an upload, or an image stored by hand) is
-  refused at scheduling with `MEDIA_TYPE_MISMATCH` / `MEDIA_ASPECT_RATIO`, before any call to
-  Instagram.
+- An uploaded image goes on an Instagram post through its Instagram copy (next section). A PNG
+  or wrongly shaped image that is still on an Instagram post (stored before NRC-15, or by hand) is
+  refused at scheduling with `MEDIA_TYPE_MISMATCH` / `MEDIA_ASPECT_RATIO`, and an upload as it
+  was uploaded with `MEDIA_NOT_INSTAGRAM_READY`, before any call to Instagram.
+
+## Uploaded images on Instagram
+
+Instagram takes a single baseline JPEG frame only. Phones often save MPO (two pictures in one
+file) or Display P3 colour, and designers upload PNGs with transparency, so an upload is made
+into the JPEG Instagram takes once, before anyone validates or approves it:
+
+1. Upload as before (NRC-3): quarantine, scan, inspection, READY asset. The upload is never
+   changed; Facebook posts keep using it as it is.
+2. `POST /creatives/{id}/media` with `{"asset_id": "<upload>"}`, `If-Match: "<current version>"`
+   and an `Idempotency-Key` (creator role). It reads the upload, checks its hash, converts it
+   (in a worker thread, with the same pixel limit as inspection) and stores the result as a new
+   asset with `origin` `converted`: its own object under `generated-images/`, `upload_id` naming
+   the upload (whose release it carries), and the creative version set. That copy is now the
+   version's image (`asset_id` on `GET /creatives/{id}`). The response lists what changed.
+3. Image validation (NRC-8) runs on the copy (`POST /validations` with the copy's `asset_id`).
+4. The approval manifest names the copy (id, checksum, stored object version) and the upload's
+   release under `media_authorizations`. NRC-12 pins those; attaching another image later makes
+   the approval stale.
+5. `POST /publications` with the copy's `asset_id`. The worker signs a URL for that exact object
+   version, so Instagram receives the approved bytes. Nothing re-encodes after approval.
+
+Only Instagram `feed_image` versions take an attachment (409 `MEDIA_ATTACH_NOT_SUPPORTED`
+otherwise): Facebook posts use uploads as they are, and Stories are NRC-32. Errors: 404 for an
+upload of another study or tenant, a generated image or a video; 409 `ASSET_ARCHIVED`; 412 for an
+old version; 422 `MEDIA_NOT_CONVERTIBLE` with `details.reason` (`MEDIA_TOO_SMALL`,
+`MEDIA_TOO_LARGE`, `MEDIA_CORRUPT`, `MEDIA_CHANGED`); 503 when storage is down. A retry with the
+same key returns the same copy and stores nothing new.
+
+Why at attach time and not in the media worker: one upload can serve several posts and channels,
+so inspection keeps the original, and the copy is made for the version that uses it, the way a
+generated image is fitted to its version's format. Converting in the publish worker would send
+bytes nobody approved.
+
+Conversion rules (`app.services.media.to_baseline_jpeg`, limits from the Instagram capability
+record):
+
+| Rule | What we do | Source |
+|---|---|---|
+| Format | One baseline JPEG frame, quality 90, 4:2:0, no progressive or optimised pass. MPO, JPS, progressive and multi-frame inputs keep their first picture only (`first_frame_only`). | Content publishing guide: JPEG only, MPO and JPS not supported. IG User Media: format JPEG. |
+| Colour | Converted to sRGB from an embedded ICC profile (Display P3, Adobe RGB) with LittleCMS (`converted_to_srgb`); CMYK, greyscale and palette images become RGB (`converted_to_rgb`); transparency is laid on white (`alpha_flattened`). A broken profile is ignored and the pixels read as sRGB. | IG User Media: colour space sRGB (Meta converts others itself, which would change what was approved). |
+| Metadata | EXIF orientation applied to the pixels first (`rotated_upright`), then EXIF, ICC, XMP and comments dropped. | Not needed by Meta; keeps location data off the post. |
+| Width | Over 1440 px: scaled down to 1440 keeping the ratio (`downscaled`). Under 320 px: scaled up to 320 (`upscaled`), unless that is more than 4 times, which is refused as `MEDIA_TOO_SMALL` (under 80 px wide is an icon, not a photo). | IG User Media: minimum width 320, maximum 1440 (Meta rescales outside that). |
+| Shape | Outside 4:5 to 1.91:1, white bars are added to reach the nearest limit (`padded`): a 3:1 panorama becomes 1440x754, a 9:16 image 1440x1800. Never cropped, so approved text and faces stay whole; the reviewer approves the padded image. | IG User Media: aspect ratio 4:5 to 1.91:1. |
+| Size | Saved at quality 90, then 85, 80 and so on down to 60 until it is at most 8 MB (`quality_reduced`); still over is `MEDIA_TOO_LARGE`. At 1440 px wide this practically never steps down. | IG User Media: 8 MB maximum. |
+| Same bytes | The same upload gives the same bytes (fixed settings, integer size maths), with the same Pillow, libjpeg and LittleCMS builds. | So a replay or re-check matches the approved checksum. |
+
+Upload types: the upload pipeline accepts PNG and JPEG (MPO included) only
+(`UPLOAD_IMAGE_TYPES`), and all of them convert. WebP and HEIC are not accepted uploads, and
+Pillow here has no HEIF reader, so HEIC would need a new dependency (pillow-heif) and a decision
+first.
+
+Scheduling keeps a defensive check: an Instagram image must be one this service encoded (a
+generated image or an upload's Instagram copy). Scheduling reads rows, not bytes, so the encoder
+is the proof that the file is a single baseline frame; an upload as uploaded is refused
+(`MEDIA_NOT_INSTAGRAM_READY`), and type, 8 MB and shape are checked as before.
+
+Migration `044192598ab8` (after `061e11e0fa9d`), no new column: the assets
+`lineage_matches_origin` CHECK gains `converted` (upload_id set and not the row's own id,
+creative version set, study set, no job, `image/jpeg` only), and the unique constraint on
+`upload_id` becomes a partial unique index on uploaded rows. RLS and grants unchanged
+(marketing_app already inserts and reads assets). Downgrade fails while converted rows exist.
+
+Tests: `tests/test_instagram_uploads.py` (every rule above, the attach endpoint, replay, 403,
+404, 409, 412, 422), `test_an_uploads_instagram_copy_is_validated_for_its_own_creative_only`
+(`tests/test_image_validation_admission.py`) and, with the real guard,
+`test_an_uploaded_phone_photo_is_attached_approved_and_published_on_instagram`
+(`tests/test_publication_approval_e2e.py`): an MPO upload attached, validated, approved,
+scheduled and published, with the object version Instagram was given checked against the
+approved checksum. Facebook: `test_an_upload_still_goes_to_facebook_as_it_was_uploaded`
+(`tests/test_instagram_publishing.py`).
 
 Tests (`tests/test_publication_approval_e2e.py`, real guard):
 `test_an_instagram_creative_approved_for_the_instagram_account_is_published`,
@@ -146,7 +218,8 @@ or `ads_read`; organic connect does not ask for those, so give the test account 
 
 Checked 1 Dec 2026 and again 7 Dec 2026 (nothing changed for these calls; the examples now use
 v27.0, and the reference still says 50 per 24 hours where the guide says 100). On 7 Dec the image
-specs were checked again for the Instagram post formats: IG User Media says feed images are JPEG,
+specs were checked again for the Instagram post formats and the upload conversion: IG User
+Media says feed images are JPEG,
 8 MB, 4:5 to 1.91:1, 320 to 1440 px wide, sRGB; Story images JPEG, 8 MB, 9:16 recommended. The
 content publishing guide says JPEG is the only image format and MPO/JPS are not supported:
 developers.facebook.com/docs/instagram-platform/content-publishing/,
@@ -158,6 +231,7 @@ developers.facebook.com/docs/instagram-platform/content-publishing/,
 
 - `PUBLISHING_MODE=simulator` also simulates Instagram (ids start with 9100, permalinks on
   `simulated-instagram.invalid`). `live` uses the same Meta app secret and token key as Facebook.
+- Migration `044192598ab8` (after `061e11e0fa9d`): converted assets (see above).
 - Migration `061e11e0fa9d` (after `3fead7c51ed6`): `provider_container_id` and
   `publish_requested_at` on `publication_attempts`. No new grants. Rollback:
   `alembic downgrade 3fead7c51ed6` drops them; posts already on Instagram stay.
@@ -174,8 +248,8 @@ developers.facebook.com/docs/instagram-platform/content-publishing/,
   tester, `instagram_content_publish` granted), with redacted traces of container, status, quota,
   publish and permalink calls; confirming the `status` text format on ERROR and the real
   `quota_total`; Meta reaching our signed S3 URL for images and video.
-- **Pending, other work:** uploaded images are not converted: an uploaded PNG stays PNG and is
-  refused for Instagram at scheduling (`MEDIA_TYPE_MISMATCH`). A phone JPEG that Pillow reads as
-  MPO is stored as `image/jpeg`, but Instagram does not take MPO, so Instagram would refuse it
-  (`PROVIDER_REJECTED`, 2207005). Removing a live post, carousels and Stories (NRC-32). Frontend
-  screens: the channel picker and the hidden link fields on Instagram creatives (Praneeth).
+- **Pending, other work:** removing a live post, carousels and Stories (NRC-32). Frontend
+  screens: the channel picker, the hidden link fields on Instagram creatives, and "use an upload"
+  on an Instagram draft that calls `POST /creatives/{id}/media` and shows the copy with its
+  `adjustments` (Praneeth). Attaching uploads to Facebook versions is not built (Facebook posts
+  name the upload directly).
