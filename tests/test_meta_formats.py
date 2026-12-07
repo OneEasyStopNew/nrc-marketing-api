@@ -4,6 +4,7 @@
 # calls the Graph API. Real-account evidence is pending.
 
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -31,10 +32,8 @@ from app.workers.publications import Publishing
 from tests.conftest import AuthHeaders, Sessions, World
 from tests.publication_world import (
     CAPTION,
-    MANIFEST,
     OK,
     PUBLICATIONS,
-    Clearance,
     FakeGuard,
     FakeMedia,
     FakeMeta,
@@ -131,7 +130,7 @@ async def _refusal(
     approved: Sequence[UUID] | None = None,
 ) -> httpx.Response:
     creative = await scene.creative()
-    approval = scene.guard.approve(
+    approval = await scene.approve(
         creative, 1, asset_id, asset_ids=asset_ids if approved is None else approved
     )
     return await scene.post(
@@ -556,14 +555,7 @@ async def test_the_approval_must_cover_the_items_in_the_same_order(scene: Scene)
     approval = UUID(published["approval_id"])
     cleared = scene.guard.approvals[approval]
     # After scheduling the approval changes to a different order of the same items.
-    scene.guard.approvals[approval] = Clearance(
-        approval,
-        cleared.creative_id,
-        1,
-        MANIFEST,
-        items[0],
-        (items[0], items[2], items[1]),
-    )
+    scene.guard.approvals[approval] = replace(cleared, asset_ids=(items[0], items[2], items[1]))
 
     await scene.run()
 
@@ -591,7 +583,7 @@ async def test_carousel_requests_with_the_wrong_media_fields_are_rejected(
     creative = await scene.creative()
     body = scene.body(
         creative,
-        scene.guard.approve(creative, 1, first),
+        await scene.approve(creative, 1, first),
         content_type=body_changes["content_type"],
         asset_id=first,
         account=scene.ig_account,
@@ -623,7 +615,7 @@ async def test_an_instagram_image_story_is_sent_without_its_caption(
     feed = await scene.post(
         scene.body(
             creative,
-            scene.guard.approve(creative, 1, story),
+            await scene.approve(creative, 1, story),
             content_type="image",
             asset_id=story,
             account=scene.ig_account,

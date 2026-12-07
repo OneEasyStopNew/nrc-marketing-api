@@ -1,5 +1,7 @@
 # Database models. Importing this package registers every table on Base.metadata.
 
+from app.models.ad_accounts import SocialSetAdAccount
+from app.models.approvals import Approval, ApprovalInvalidation
 from app.models.assets import Asset, AssetArchiveEvent
 from app.models.channel_accounts import ChannelAccount, MetaConnectSession
 from app.models.context_manifests import ContextManifestRecord
@@ -42,16 +44,32 @@ from app.models.uploads import (
     StorageCleanupCursor,
     StorageCleanupIntent,
 )
+from app.models.validation_only import (
+    ClientCreative,
+    ClientCreativeMedia,
+    ClientCreativeReplay,
+    ClientCreativeVersion,
+    CorrectionProposal,
+    UsageEvent,
+    ValidationReport,
+)
 from app.models.validations import TextSuggestion, TextValidationSet, ValidationRun
 
 __all__ = [
     "AccessGroup",
     "AccessGroupGrant",
     "AccessGroupMember",
+    "Approval",
+    "ApprovalInvalidation",
     "Asset",
     "AssetArchiveEvent",
     "ChannelAccount",
+    "ClientCreative",
+    "ClientCreativeMedia",
+    "ClientCreativeReplay",
+    "ClientCreativeVersion",
     "ContextManifestRecord",
+    "CorrectionProposal",
     "Creative",
     "CreativeVersion",
     "CreditReservation",
@@ -82,6 +100,7 @@ __all__ = [
     "SocialEntitlement",
     "SocialSet",
     "SocialSetAccount",
+    "SocialSetAdAccount",
     "StorageCleanupAudit",
     "StorageCleanupCursor",
     "StorageCleanupIntent",
@@ -91,5 +110,7 @@ __all__ = [
     "TenantPublishingPause",
     "TextSuggestion",
     "TextValidationSet",
+    "UsageEvent",
+    "ValidationReport",
     "ValidationRun",
 ]

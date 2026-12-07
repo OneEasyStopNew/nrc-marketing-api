@@ -240,6 +240,9 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         "publication_items": {"SELECT"},
         "tenant_publishing_pauses": {"SELECT"},
         "publication_account_backoff": {"SELECT", "INSERT", "UPDATE"},
+        # NRC-12's dispatch guard (NRC-49): reads approvals and records why one went stale.
+        "approvals": {"SELECT"},
+        "approval_invalidations": {"SELECT", "INSERT"},
         # The upload cleanup job (NRC-3) records each deleted object version; nothing reads or
         # changes those rows through this role.
         "storage_cleanup_audit": {"INSERT"},
@@ -247,6 +250,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # columns, a column grant not listed here), and saves where each folder's scan stopped.
         "storage_cleanup_intents": {"SELECT", "INSERT"},
         "storage_cleanup_cursors": {"SELECT", "INSERT", "UPDATE"},
+        # GuardDuty scan results taken off the media queue; the status and report time are a
+        # column grant not listed here, and there is no delete.
     }
     rows = (
         await connection.execute(
@@ -261,6 +266,23 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         granted.setdefault(row.table_name, set()).add(row.privilege_type)
 
     assert granted == expected
+
+
+async def test_worker_may_lock_creatives_but_update_only_their_timestamp(
+    connection: AsyncConnection,
+) -> None:
+    # The guard's SELECT ... FOR UPDATE needs an UPDATE privilege on some column (NRC-49).
+    rows = (
+        await connection.execute(
+            text(
+                "SELECT table_name, column_name FROM information_schema.column_privileges"
+                " WHERE grantee = 'marketing_worker' AND privilege_type = 'UPDATE'"
+                " AND table_name = 'creatives'"
+            )
+        )
+    ).all()
+
+    assert [(row.table_name, row.column_name) for row in rows] == [("creatives", "updated_at")]
 
 
 async def test_worker_updates_only_the_queue_columns_of_bundles_and_sources(

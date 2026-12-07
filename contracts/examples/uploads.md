@@ -79,6 +79,20 @@ video rules are in "Videos" below.
 - `GET /media` returns images by default. Ask for videos with `?kind=video`; do not assume every
   item is an image. `GET /assets/{id}` returns either kind, with `kind` and `video`.
 
+## Using an upload on Instagram (NRC-15)
+
+- Instagram takes one baseline JPEG frame only, so an image upload is not put on an Instagram
+  post directly. Call `POST /creatives/{id}/media` with `{"asset_id": "<upload>"}`,
+  `If-Match: "<current version>"` and an `Idempotency-Key`. It returns the Instagram copy
+  (`asset_id`, `origin` `converted` in `GET /assets/{id}`) and `adjustments`: show those to the
+  user, especially `padded` (white bars, nothing cropped) and `first_frame_only` (a phone MPO).
+- The copy becomes the draft's image. Validate it, have it approved and publish it by its
+  `asset_id`. The upload itself stays in the media library unchanged; copies are not listed
+  there.
+- Facebook posts keep using the upload's own `asset_id`.
+- See `instagram_publications.json` (`media_attached_phone_photo` and the `error_attach_*`
+  examples) and docs/instagram-publishing.md.
+
 ## Secrets and URLs
 
 - `upload.url` and every `download_url` are secret. Do not log, store, cache or put them in

@@ -2,11 +2,18 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import BaseModel
 
 from app.models.enums import JobStage
+from app.schemas.ad_accounts import (
+    AdAccountHealthRead,
+    MetaAdsConnectionRead,
+    SocialSetAdAccountRead,
+)
+from app.schemas.approvals import ApprovalHistory, ApprovalManifestRead, ApprovalRead
 from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.channel_accounts import (
     ChannelAccountList,
@@ -17,7 +24,7 @@ from app.schemas.channel_accounts import (
 )
 from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRegistryRead
 from app.schemas.common import ErrorBody
-from app.schemas.creatives import CreativeRead, CreativeVersionPage
+from app.schemas.creatives import AttachedMedia, CreativeRead, CreativeVersionPage
 from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
 from app.schemas.policies import GenerationEligibility, PolicyBundleRead
 from app.schemas.policy_admin import (
@@ -29,6 +36,7 @@ from app.schemas.policy_admin import (
     PolicySourceRead,
 )
 from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
+from app.schemas.publication_search import PublicationSearchPage
 from app.schemas.publications import PublicationPage, PublicationRead, PublishingControlsRead
 from app.schemas.social_access import (
     AccessEventPage,
@@ -43,16 +51,45 @@ from app.schemas.social_access import (
     SocialSetPage,
     SocialSetRead,
 )
+from app.schemas.studies import (
+    PlatformCapabilities,
+    StudyAvailability,
+    StudyPage,
+    StudyRead,
+    StudySnapshotPage,
+)
 from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
+from app.schemas.validation_only import (
+    ClientCreativeRead,
+    ClientCreativeVersionRead,
+    CorrectionAccepted,
+    CorrectionProposalPage,
+    RegenerationEstimate,
+    ValidationReportRead,
+)
 from app.schemas.validations import (
     TextSetAccepted,
     TextSetRead,
     ValidationAccepted,
     ValidationRunRead,
 )
+from app.schemas.workspace_search import ApprovalPage, DraftPage
 from scripts.export_openapi import CONTRACT_PATH, render
+from tests.web_zod import (
+    APPROVAL_REQUEST,
+    DRAFT_SUMMARY,
+    DRAFT_VALIDATION,
+    REVIEW_STATE,
+    Field,
+    check_page,
+)
 
+# Example bodies the web app parses with its own zod schemas (web PR #17, src/api/workspace.ts).
+WEB_SCHEMAS: dict[str, tuple[dict[str, Field], tuple[str, ...]]] = {
+    "DraftPage": (DRAFT_SUMMARY, DRAFT_VALIDATION),
+    "ApprovalPage": (APPROVAL_REQUEST, REVIEW_STATE),
+}
 EXAMPLE_FILES = sorted(
     (Path(__file__).resolve().parents[1] / "contracts" / "examples").glob("*.json")
 )
@@ -64,15 +101,26 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AccessGroupPage,
         AccessGroupRead,
         AccountCapabilityRead,
+        AdAccountHealthRead,
+        ApprovalHistory,
+        ApprovalManifestRead,
+        ApprovalPage,
+        ApprovalRead,
         ArchiveState,
         AssetRead,
+        AttachedMedia,
         CapabilityRegistryRead,
         ChannelAccountList,
         ChannelAccountPage,
         ChannelAccountRead,
+        ClientCreativeRead,
+        ClientCreativeVersionRead,
         ContextRead,
+        CorrectionAccepted,
+        CorrectionProposalPage,
         CreativeRead,
         CreativeVersionPage,
+        DraftPage,
         ErrorBody,
         GenerationEligibility,
         GenerationModelList,
@@ -84,6 +132,8 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         MeRead,
         MetaConnectStarted,
         MetaConnectionRead,
+        MetaAdsConnectionRead,
+        PlatformCapabilities,
         PolicyAuditPage,
         PolicyBundleChecks,
         PolicyBundleDetail,
@@ -95,12 +145,18 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PolicyUploadRead,
         PublicationPage,
         PublicationRead,
+        PublicationSearchPage,
         PublishCheckRead,
         PublishingControlsRead,
+        RegenerationEstimate,
         SetAccountBinding,
         SocialLimitsRead,
         SocialSetPage,
         SocialSetRead,
+        SocialSetAdAccountRead,
+        StudyPage,
+        StudyRead,
+        StudySnapshotPage,
         TextSetAccepted,
         TextSetRead,
         UploadLimits,
@@ -108,6 +164,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         UploadRead,
         ValidationAccepted,
         ValidationContextRead,
+        ValidationReportRead,
         ValidationRunRead,
     )
 }
@@ -139,6 +196,30 @@ def test_job_stage_is_a_published_enum() -> None:
     ]
 
 
+def test_study_snapshots_publish_their_approved_title_and_recruitment_dates() -> None:
+    # The effective-date decision is part of the contract: per-snapshot title, nullable source
+    # dates (null = unknown, never filled in) and the availability values the UI switches on.
+    schemas = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))["components"]["schemas"]
+    snapshot = schemas["StudySnapshotRead"]
+
+    for name in ("recruitment_starts_at", "recruitment_ends_at"):
+        assert name in snapshot["required"]
+        assert snapshot["properties"][name]["anyOf"] == [
+            {"type": "string", "format": "date-time"},
+            {"type": "null"},
+        ]
+        assert "Null when the source gave" in snapshot["properties"][name]["description"]
+    assert "later rename does not change it" in snapshot["properties"]["study_title"]["description"]
+    assert schemas["StudyAvailability"]["enum"] == [value.value for value in StudyAvailability]
+    assert [value.value for value in StudyAvailability] == [
+        "recruiting",
+        "not_yet_recruiting",
+        "recruitment_ended",
+        "closed",
+        "no_approved_snapshot",
+    ]
+
+
 def _examples() -> list[tuple[str, str]]:
     return [
         (path.name, name)
@@ -161,3 +242,25 @@ def test_example_matches_schema(file: str, name: str) -> None:
         if isinstance(run, ValidationAccepted | ValidationRunRead):
             # The API uses the job's id as the run's id (test_validation_jobs._queued checks it).
             assert run.job_id == run.validation_run_id
+
+
+def _web_examples() -> list[tuple[str, str]]:
+    return [
+        (file, name) for file, name in _examples() if _example(file, name)["schema"] in WEB_SCHEMAS
+    ]
+
+
+def _example(file: str, name: str) -> dict[str, Any]:
+    path = next(path for path in EXAMPLE_FILES if path.name == file)
+    example: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))[name]
+    return example
+
+
+@pytest.mark.parametrize(("file", "name"), _web_examples())
+def test_workspace_example_parses_under_the_web_apps_schema(file: str, name: str) -> None:
+    # The same checks the web app's zod schemas make: field names, JSON types, nullability,
+    # enum values, ISO date-times with an offset and counts keyed by enum value.
+    example = _example(file, name)
+    item, keys = WEB_SCHEMAS[example["schema"]]
+
+    assert check_page(example["body"], item, keys) == []

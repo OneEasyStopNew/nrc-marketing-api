@@ -14,8 +14,10 @@ A finished definite result (PASS, FAIL, or a NEEDS_REVIEW with nothing left open
 _DEFINITE_NEEDS_REVIEW) with an equal reuse key (same content, configuration and dependency
 versions) is copied instead of checked again.
 
-Runs are insert-only: a run is written once, finished. Image validation (D4) is not built here;
-the routes answer it from the demo stubs or with 501.
+Runs are insert-only: a run is written once, finished. Image validation (NRC-8) is admitted here:
+POST pins the exact asset version and queues a job of its own kind with its own per-tenant limit
+(IMAGE_VALIDATION_MODE off answers 501); the worker pipeline that runs it is
+app.services.image_validation_jobs.
 """
 
 import hashlib
@@ -42,7 +44,17 @@ from app.core.errors import (
     PolicyContextUnavailableError,
     ValidationLimitError,
 )
-from app.models import Creative, CreativeVersion, Job, OutboxEvent, StudySnapshot, ValidationRun
+from app.core.media_types import IMAGE_EXTENSIONS
+from app.models import (
+    Asset,
+    Creative,
+    CreativeVersion,
+    Job,
+    MediaUpload,
+    OutboxEvent,
+    StudySnapshot,
+    ValidationRun,
+)
 from app.models.enums import (
     Channel,
     ExecutionState,
@@ -53,9 +65,11 @@ from app.models.enums import (
     PostFormat,
     ValidationInputKind,
 )
+from app.schemas.assets import AssetOrigin
 from app.schemas.common import ApiModel
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
+from app.schemas.uploads import AuthorizationStatus
 from app.schemas.validations import (
     CoverageGap,
     Finding,
@@ -77,7 +91,9 @@ from app.services.policy_context import (
     StoredManifest,
 )
 from app.services.policy_context.manifest import MAX_STATEMENT_CHARS, ContextManifest, Statement
-from app.services.providers.text_judge import judge_model_id
+from app.services.providers.ocr import engine_version_for
+from app.services.providers.text_judge import image_judge_model_id, judge_model_id
+from app.services.uploads import authorization_status
 
 VALIDATE_ROUTE: Final = "POST /validations"
 # Postgres "query_canceled": a statement hit statement_timeout.
@@ -93,9 +109,16 @@ CONTEXT_UNAVAILABLE_RULE: Final = "No policy context was gathered for this rule.
 # Job kinds for validation: internal, never accepted by POST /creative-jobs (JobKind is that
 # route's contract). Plain strings, like jobs.kind.
 JOB_KIND_BY_INPUT: Final = MappingProxyType(
-    {ValidationInputKind.BRIEF: "brief_validation", ValidationInputKind.TEXT: "text_validation"}
+    {
+        ValidationInputKind.BRIEF: "brief_validation",
+        ValidationInputKind.TEXT: "text_validation",
+        ValidationInputKind.IMAGE_TEXT: "image_text_validation",
+    }
 )
 INPUT_BY_JOB_KIND: Final = MappingProxyType({v: k for k, v in JOB_KIND_BY_INPUT.items()})
+# The job kind of an image validation (NRC-8): its own kind, handler and per-tenant limit, never
+# in VALIDATION_JOB_KINDS (the text limit and the text worker handler).
+IMAGE_JOB_KIND: Final = "image_validation"
 # The job of a text set that proposes rewrites once its fields are checked (app.services.
 # text_suggestions); its id is the set's id. It runs on the same event and counts toward the
 # same per-tenant limit.
@@ -136,6 +159,14 @@ class BriefOutcome:
 
 
 @dataclass(frozen=True, slots=True)
+class ImageOutcome:
+    # The latest finished run for one exact image, for the approval gate.
+    validation_run_id: UUID
+    outcome: Outcome
+    policy_bundle_version: int
+
+
+@dataclass(frozen=True, slots=True)
 class Target:
     # The exact creative version under check and the study snapshot it was written against.
     prompt: str
@@ -146,9 +177,86 @@ class Target:
     facts: StudyFacts
     snapshot_id: UUID
     snapshot_version: int
+    # The words to render inside the image; None when the image has no text.
+    image_text: str | None = None
 
     def text(self, kind: ValidationInputKind) -> str:
-        return self.prompt if kind is ValidationInputKind.BRIEF else self.caption or ""
+        # "" when the version has no text in that field.
+        match kind:
+            case ValidationInputKind.BRIEF:
+                return self.prompt
+            case ValidationInputKind.TEXT:
+                return self.caption or ""
+            case ValidationInputKind.IMAGE_TEXT:
+                return self.image_text or ""
+            case _:
+                # An image has no text of its own (it is checked by NRC-8's own flow).
+                return ""
+
+
+@dataclass(frozen=True, slots=True)
+class AssetPin:
+    # The exact stored image an image validation checks. Assets are immutable rows, so an edit or
+    # an overlay is a new asset with a new hash and never reuses this pin's result.
+    asset_id: UUID
+    checksum_sha256: str
+    s3_version_id: str | None
+    # The upload's authorization state when the pin was made (None for a generated image), part
+    # of the reuse key: a result is never reused once the authorization behind it has changed or
+    # expired.
+    authorization: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MediaAuthorizationState:
+    """What the image's usage authorization allows at one moment, for the media gate."""
+
+    # A short stable text for the reuse key, e.g. "RECORDED/permitted".
+    key: str
+    # Why the media gate needs a person, or None when nothing blocks.
+    hold: str | None
+
+
+AUTHORIZATION_HOLD: Final = (
+    "The image's usage authorization is {state}, so the media gate needs a person's review "
+    "before this image can be used."
+)
+CHANNEL_HOLD: Final = (
+    "The image's usage authorization does not cover this creative's channel, so the media gate "
+    "needs a person's review before this image can be used."
+)
+
+
+def media_authorization_state(
+    upload: MediaUpload | None, channel: Channel, now: datetime
+) -> MediaAuthorizationState | None:
+    """The authorization state of an uploaded image at `now`; None for a generated one (no
+    upload, nothing to authorize).
+
+    Missing or expired authorization blocks the media gate (NRC-8, acceptance criterion 6); so
+    does an authorization on record whose permitted channels (when it lists any) leave this one
+    out. A declaration that no identifiable person appears blocks nothing: it is a declaration,
+    not a check.
+    """
+    if upload is None:
+        return None
+    status = authorization_status(
+        upload.identifiable_person,
+        upload.usage_authorization_ref,
+        upload.authorization_expires_at,
+        now,
+    )
+    # The stored values as they are: one that is no longer a Channel never matches, so it can only
+    # narrow what is permitted (an empty list means none recorded).
+    channel_ok = not upload.permitted_channels or channel.value in upload.permitted_channels
+    hold: str | None = None
+    if status in {AuthorizationStatus.MISSING, AuthorizationStatus.EXPIRED}:
+        hold = AUTHORIZATION_HOLD.format(state=status.value)
+    elif status is AuthorizationStatus.RECORDED and not channel_ok:
+        hold = CHANNEL_HOLD
+    return MediaAuthorizationState(
+        key=f"{status.value}/{'permitted' if channel_ok else 'channel_not_permitted'}", hold=hold
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,12 +278,16 @@ async def create_validation(
     whether this was a replay.
 
     Raises:
-        FeatureNotAvailableError: image input (D4 is not built).
-        NotFoundError: no such creative or version visible to the caller.
+        FeatureNotAvailableError: image input while IMAGE_VALIDATION_MODE is off.
+        NotFoundError: no such creative or version visible to the caller, or an asset that is not
+            visible, not an image, or not this creative's (an upload of its study, or its own
+            generated image).
+        ValidationLimitError: too many image validations queued or running for the tenant.
         NoActivePolicyError: the tenant has no policy to validate against.
         IdempotencyKeyReusedError: the key was used before with a different body.
     """
-    if body.input_kind is ValidationInputKind.IMAGE:
+    is_image = body.input_kind is ValidationInputKind.IMAGE
+    if is_image and settings.image_validation_mode == "off":
         raise FeatureNotAvailableError("Image validation is not implemented yet.")
     fingerprint = idempotency.request_hash(ctx.principal.sub, body)
     existing_id = await idempotency.claim(
@@ -189,10 +301,18 @@ async def create_validation(
         ), True
 
     target = await load_target(db, visible_to(ctx), body.creative_id, body.creative_version)
+    asset = (
+        await load_asset_pin(
+            db, ctx, body.creative_id, body.asset_id, target.channel, datetime.now(tz=UTC)
+        )
+        if is_image and body.asset_id is not None
+        else None
+    )
     policy = await active_policy(db, ctx)
-    text = target.text(body.input_kind)
+    # An image run's content is the asset's pinned hash (in the key), not text.
+    text = "" if is_image else target.text(body.input_kind)
     now = datetime.now(tz=UTC)
-    key = reuse_key(body.input_kind, text, target, policy, settings, now.date())
+    key = reuse_key(body.input_kind, text, target, policy, settings, now.date(), asset)
     reused = await reusable(db, ctx.tenant_id, key)
     if reused is None:
         await admission_lock(db, ctx.tenant_id)
@@ -203,11 +323,22 @@ async def create_validation(
             )
             await db.commit()
             return _accepted(in_flight.id, in_flight.state), False
-        await check_active_limit(db, ctx.tenant_id, settings)
+        if is_image:
+            await check_active_limit(
+                db,
+                ctx.tenant_id,
+                settings,
+                kinds=(IMAGE_JOB_KIND,),
+                limit=settings.image_validation_max_active_jobs_per_tenant,
+            )
+            await check_daily_image_quota(db, ctx.tenant_id, settings, now)
+        else:
+            await check_active_limit(db, ctx.tenant_id, settings)
         run_id = await queue(
             db,
             ctx,
-            job_kind=JOB_KIND_BY_INPUT[body.input_kind],
+            job_kind=IMAGE_JOB_KIND if is_image else JOB_KIND_BY_INPUT[body.input_kind],
+            asset=asset,
             creative_id=body.creative_id,
             creative_version=body.creative_version,
             target=target,
@@ -219,7 +350,7 @@ async def create_validation(
         await idempotency.complete(db, ctx.tenant_id, VALIDATE_ROUTE, idempotency_key, run_id)
         await db.commit()
         return _accepted(run_id, ExecutionState.QUEUED), False
-    run = copy_run(reused, ctx, body.creative_id, body.creative_version)
+    run = copy_run(reused, ctx, body.creative_id, body.creative_version, asset)
     db.add(run)
     await idempotency.complete(db, ctx.tenant_id, VALIDATE_ROUTE, idempotency_key, run.id)
     await db.commit()
@@ -269,7 +400,7 @@ async def get_validation(
         evaluated_at=run.evaluated_at,
         job_id=run.id,
         input_hash=run.input_hash,
-        asset_id=None,
+        asset_id=run.asset_id,
         study_snapshot_version=run.study_snapshot_version,
         policy_bundle_version=run.policy_bundle_version,
         gates=result.gates,
@@ -282,7 +413,18 @@ async def get_validation(
 async def latest_brief_outcome(
     db: AsyncSession, tenant_id: UUID, creative_id: UUID, version: int
 ) -> BriefOutcome | None:
-    # The caller has already checked that the creative is visible.
+    return await latest_outcome(db, tenant_id, creative_id, version, ValidationInputKind.BRIEF)
+
+
+async def latest_outcome(
+    db: AsyncSession,
+    tenant_id: UUID,
+    creative_id: UUID,
+    version: int,
+    input_kind: ValidationInputKind,
+) -> BriefOutcome | None:
+    # The latest finished run of one input kind, for the generation gate. The caller has already
+    # checked that the creative is visible.
     row = (
         await db.execute(
             select(ValidationRun.id, ValidationRun.outcome, ValidationRun.policy_bundle_version)
@@ -290,7 +432,7 @@ async def latest_brief_outcome(
                 ValidationRun.tenant_id == tenant_id,
                 ValidationRun.creative_id == creative_id,
                 ValidationRun.creative_version == version,
-                ValidationRun.input_kind == ValidationInputKind.BRIEF,
+                ValidationRun.input_kind == input_kind,
                 ValidationRun.state == ExecutionState.SUCCEEDED,
             )
             .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
@@ -300,6 +442,40 @@ async def latest_brief_outcome(
     if row is None or row.outcome is None:
         return None
     return BriefOutcome(row.id, row.outcome, row.policy_bundle_version)
+
+
+async def latest_image_outcome(
+    db: AsyncSession, tenant_id: UUID, creative_id: UUID, version: int, pin: AssetPin
+) -> ImageOutcome | None:
+    """The latest finished image run for exactly this asset, stored version and bytes, for the
+    approval gate. None means no run clears this image.
+
+    Another asset with equal bytes, another stored version, or an image with no stored version
+    never matches: a result stands only for the pin it recorded. The caller has already checked
+    that the creative is visible.
+    """
+    if pin.s3_version_id is None:
+        return None
+    row = (
+        await db.execute(
+            select(ValidationRun.id, ValidationRun.outcome, ValidationRun.policy_bundle_version)
+            .where(
+                ValidationRun.tenant_id == tenant_id,
+                ValidationRun.creative_id == creative_id,
+                ValidationRun.creative_version == version,
+                ValidationRun.input_kind == ValidationInputKind.IMAGE,
+                ValidationRun.state == ExecutionState.SUCCEEDED,
+                ValidationRun.asset_id == pin.asset_id,
+                ValidationRun.asset_checksum_sha256 == pin.checksum_sha256,
+                ValidationRun.asset_s3_version_id == pin.s3_version_id,
+            )
+            .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
+            .limit(1)
+        )
+    ).one_or_none()
+    if row is None or row.outcome is None:
+        return None
+    return ImageOutcome(row.id, row.outcome, row.policy_bundle_version)
 
 
 async def latest_summary(
@@ -351,6 +527,7 @@ async def load_target(
             select(
                 CreativeVersion.prompt,
                 CreativeVersion.caption,
+                CreativeVersion.image_text,
                 CreativeVersion.language,
                 CreativeVersion.channel,
                 CreativeVersion.post_format,
@@ -384,12 +561,66 @@ async def load_target(
     return Target(
         prompt=row.prompt,
         caption=row.caption,
+        image_text=row.image_text,
         language=row.language,
         channel=row.channel,
         post_format=row.post_format,
         facts=StudyFacts.model_validate(row.facts),
         snapshot_id=row.snapshot_id,
         snapshot_version=row.version,
+    )
+
+
+async def load_asset_pin(
+    db: AsyncSession,
+    ctx: TenantContext,
+    creative_id: UUID,
+    asset_id: UUID,
+    channel: Channel,
+    now: datetime,
+) -> AssetPin:
+    """The asset to validate, pinned by hash and S3 version.
+
+    It must be an image the caller can see that belongs to this creative: an upload of the
+    creative's own study, an image generated for this creative, or an upload's Instagram copy
+    made for it. Anything else looks like
+    "not found" (another tenant's, another study's, another creative's generated image).
+
+    Raises:
+        NotFoundError: no such asset for this creative.
+    """
+    row = (
+        await db.execute(
+            select(Asset.id, Asset.checksum_sha256, Asset.s3_version_id, MediaUpload)
+            .join(
+                Creative,
+                and_(Creative.tenant_id == Asset.tenant_id, Creative.id == creative_id),
+            )
+            .outerjoin(
+                MediaUpload,
+                and_(MediaUpload.tenant_id == Asset.tenant_id, MediaUpload.id == Asset.upload_id),
+            )
+            .where(
+                *visible_to(ctx),
+                Asset.id == asset_id,
+                Asset.mime_type.in_(tuple(IMAGE_EXTENSIONS)),
+                or_(
+                    and_(Asset.origin == AssetOrigin.UPLOADED, Asset.study_id == Creative.study_id),
+                    and_(Asset.origin == AssetOrigin.GENERATED, Asset.creative_id == Creative.id),
+                    # An upload's Instagram copy, made for this creative (NRC-15).
+                    and_(Asset.origin == AssetOrigin.CONVERTED, Asset.creative_id == Creative.id),
+                ),
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise NotFoundError("Asset not found.")
+    state = media_authorization_state(row[3], channel, now)
+    return AssetPin(
+        asset_id=row.id,
+        checksum_sha256=row.checksum_sha256,
+        s3_version_id=row.s3_version_id,
+        authorization=None if state is None else state.key,
     )
 
 
@@ -400,6 +631,7 @@ def reuse_key(
     policy: PolicyBundleRead,
     settings: Settings,
     day: date,
+    asset: AssetPin | None = None,
 ) -> str:
     """sha256 of the content, its scope and every version the result depends on.
 
@@ -410,7 +642,7 @@ def reuse_key(
     worker's EMBEDDING_MODE on, its lookup key never matches a stored one: no reuse, never a
     wrong result.
     """
-    parts = {
+    parts: dict[str, object] = {
         "kind": kind.value,
         "text": hashlib.sha256(text.encode()).hexdigest(),
         "channel": target.channel,
@@ -420,6 +652,7 @@ def reuse_key(
         "study_snapshot": f"{target.snapshot_id}:{target.snapshot_version}",
         "evaluation": rules.EVALUATION_VERSION,
         "judge": judge_model_id(settings),
+        "judge_fallback": settings.bedrock_validation_fallback_model_id,
         "prompt": judging.PROMPT_TEMPLATE_VERSION,
         "embedding": f"{settings.embedding_mode}:{settings.bedrock_embedding_model_id}",
         "retrieval": {
@@ -430,6 +663,27 @@ def reuse_key(
         },
         "day": day.isoformat(),
     }
+    if asset is not None:
+        # The exact stored image (its hash and S3 version), how it is read (OCR) and judged (the
+        # vision model, its fallback and prompt): an edit or overlay is a new asset with a new
+        # hash, so it never reuses this result. The asset id is not in the key: the same bytes
+        # in another asset row give the same result.
+        parts["asset"] = {
+            "sha256": asset.checksum_sha256,
+            "s3_version_id": asset.s3_version_id,
+            "authorization": asset.authorization,
+        }
+        # The engine, and the confidence below which a run can't pass: a PASS stored under a
+        # looser threshold is never reused under a stricter one.
+        parts["ocr"] = {
+            "engine": engine_version_for(settings),
+            "min_word_confidence": settings.ocr_min_word_confidence,
+        }
+        parts["image_judge"] = {
+            "model": image_judge_model_id(settings),
+            "fallback": settings.bedrock_image_fallback_model_id,
+            "prompt": judging.IMAGE_PROMPT_TEMPLATE_VERSION,
+        }
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
@@ -574,6 +828,9 @@ def new_run(
     created_by: str,
     judged: Judged,
     reuse_key: str | None,
+    asset: AssetPin | None = None,
+    ocr_engine_version: str | None = None,
+    vision: Judged | None = None,
 ) -> ValidationRun:
     return ValidationRun(
         id=run_id,
@@ -583,7 +840,12 @@ def new_run(
         input_kind=kind,
         state=ExecutionState.SUCCEEDED,
         outcome=evaluation.outcome,
-        input_hash=input_hash(kind, text),
+        # An image run's content is the pinned asset's hash.
+        input_hash=input_hash(kind, text) if asset is None else asset.checksum_sha256,
+        asset_id=None if asset is None else asset.asset_id,
+        asset_checksum_sha256=None if asset is None else asset.checksum_sha256,
+        asset_s3_version_id=None if asset is None else asset.s3_version_id,
+        ocr_engine_version=ocr_engine_version,
         policy_bundle_id=policy.policy_bundle_id,
         policy_bundle_version=policy.version,
         study_snapshot_version=target.snapshot_version,
@@ -592,6 +854,9 @@ def new_run(
         judge_model_id=judged.model_id,
         judge_prompt_version=judged.prompt_version,
         judge_attempts=judged.attempts,
+        vision_model_id=None if vision is None else vision.model_id,
+        vision_prompt_version=None if vision is None else vision.prompt_version,
+        vision_attempts=None if vision is None else vision.attempts,
         evaluation_version=rules.EVALUATION_VERSION,
         reuse_key=reuse_key,
         result=StoredResult(
@@ -621,6 +886,7 @@ def pinned_policy_version(job: Job) -> int | None:
 
 
 def input_hash(kind: ValidationInputKind, text: str) -> str:
+    # What a brief or caption run pins; the approval gate (NRC-12) compares it with the text now.
     return hashlib.sha256(f"{kind.value}:{text}".encode()).hexdigest()
 
 
@@ -679,7 +945,13 @@ async def joinable(
 
 
 async def check_active_limit(
-    db: AsyncSession, tenant_id: UUID, settings: Settings, needed: int = 1
+    db: AsyncSession,
+    tenant_id: UUID,
+    settings: Settings,
+    needed: int = 1,
+    *,
+    kinds: tuple[str, ...] = VALIDATION_JOB_KINDS,
+    limit: int | None = None,
 ) -> None:
     # Each queued job may call the paid model, so a tenant's backlog is bounded. A reused result
     # queues nothing and is never refused. Admission is serialised per tenant (as for
@@ -691,12 +963,36 @@ async def check_active_limit(
         .select_from(Job)
         .where(
             Job.tenant_id == tenant_id,
-            Job.kind.in_(VALIDATION_JOB_KINDS),
+            Job.kind.in_(kinds),
             Job.state.in_((ExecutionState.QUEUED, ExecutionState.RUNNING)),
         )
     )
-    if (active or 0) + needed > settings.validation_max_active_jobs_per_tenant:
+    cap = settings.validation_max_active_jobs_per_tenant if limit is None else limit
+    if (active or 0) + needed > cap:
         raise ValidationLimitError()
+
+
+async def check_daily_image_quota(
+    db: AsyncSession, tenant_id: UUID, settings: Settings, now: datetime
+) -> None:
+    # Each image job pays for an OCR page and up to two model calls, so a tenant's spend over a
+    # day is bounded, not only how many run at once. Counts the jobs queued in the last 24 hours
+    # whatever their state (a failed job may already have paid); a reused result queues nothing
+    # and is never counted. Called with the admission lock held, so two requests can't both take
+    # the last slot.
+    queued = await db.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(
+            Job.tenant_id == tenant_id,
+            Job.kind == IMAGE_JOB_KIND,
+            Job.created_at > now - timedelta(days=1),
+        )
+    )
+    if (queued or 0) >= settings.image_validation_max_jobs_per_tenant_per_day:
+        raise ValidationLimitError(
+            "The daily limit of image validations is reached. Try again tomorrow."
+        )
 
 
 async def queue(
@@ -711,6 +1007,7 @@ async def queue(
     settings: Settings,
     now: datetime,
     reuse_key: str | None = None,
+    asset: AssetPin | None = None,
 ) -> UUID:
     # One job and its run event; the run will carry the job's id. The bundle version is pinned
     # now, so a policy activated meanwhile doesn't change what this run is checked against.
@@ -730,8 +1027,12 @@ async def queue(
             attempt_count=0,
             max_attempts=settings.validation_job_max_attempts,
             deadline_at=now + timedelta(seconds=settings.validation_job_deadline_seconds),
-            model=judge_model_id(settings),
+            model=judge_model_id(settings) if asset is None else image_judge_model_id(settings),
             reuse_key=reuse_key,
+            asset_id=None if asset is None else asset.asset_id,
+            asset_checksum_sha256=None if asset is None else asset.checksum_sha256,
+            asset_s3_version_id=None if asset is None else asset.s3_version_id,
+            ocr_engine_version=None if asset is None else engine_version_for(settings),
             created_by=ctx.principal.sub,
             # The instant the reuse key's day came from: the worker derives the stored run's key
             # from it, so the two can't straddle midnight.
@@ -768,10 +1069,17 @@ async def reusable(db: AsyncSession, tenant_id: UUID, key: str) -> ValidationRun
 
 
 def copy_run(
-    source: ValidationRun, ctx: TenantContext, creative_id: UUID, creative_version: int
+    source: ValidationRun,
+    ctx: TenantContext,
+    creative_id: UUID,
+    creative_version: int,
+    asset: AssetPin | None = None,
 ) -> ValidationRun:
     # The same result for this creative version: same content, configuration and dependency
-    # versions (equal reuse key), so no model call and no second charge. Provenance is kept.
+    # versions (equal reuse key), so no model call and no second charge. Provenance is kept, and
+    # source_run_id names the run it came from. An image result names the asset the caller asked
+    # about (the same bytes can sit in another asset row), so the frontend matches it to the
+    # image it shows.
     logger.info("validation reused run=%s tenant=%s", source.id, ctx.tenant_id)
     return ValidationRun(
         id=uuid4(),
@@ -782,6 +1090,10 @@ def copy_run(
         state=ExecutionState.SUCCEEDED,
         outcome=source.outcome,
         input_hash=source.input_hash,
+        asset_id=source.asset_id if asset is None else asset.asset_id,
+        asset_checksum_sha256=source.asset_checksum_sha256,
+        asset_s3_version_id=source.asset_s3_version_id,
+        ocr_engine_version=source.ocr_engine_version,
         policy_bundle_id=source.policy_bundle_id,
         policy_bundle_version=source.policy_bundle_version,
         study_snapshot_version=source.study_snapshot_version,
@@ -790,6 +1102,10 @@ def copy_run(
         judge_model_id=source.judge_model_id,
         judge_prompt_version=source.judge_prompt_version,
         judge_attempts=source.judge_attempts,
+        vision_model_id=source.vision_model_id,
+        vision_prompt_version=source.vision_prompt_version,
+        vision_attempts=source.vision_attempts,
+        source_run_id=source.id,
         evaluation_version=source.evaluation_version,
         reuse_key=source.reuse_key,
         result=source.result,
@@ -811,14 +1127,15 @@ async def _pending_read(
             .where(
                 *visible_to(ctx),
                 Job.id == job_id,
-                Job.kind.in_(tuple(INPUT_BY_JOB_KIND)),
+                Job.kind.in_((*INPUT_BY_JOB_KIND, IMAGE_JOB_KIND)),
             )
         )
     ).one_or_none()
     if row is None:
         raise NotFoundError("Validation run not found.")
     job, current_version = row
-    kind = INPUT_BY_JOB_KIND[job.kind]
+    is_image = job.kind == IMAGE_JOB_KIND
+    kind = ValidationInputKind.IMAGE if is_image else INPUT_BY_JOB_KIND[job.kind]
     target = await load_target(db, visible_to(ctx), job.creative_id, job.creative_version)
     bundle_version = pinned_policy_version(job)
     return ValidationRunRead(
@@ -832,8 +1149,8 @@ async def _pending_read(
         ),
         evaluated_at=None,
         job_id=job.id,
-        input_hash=input_hash(kind, target.text(kind)),
-        asset_id=None,
+        input_hash=job.asset_checksum_sha256 or input_hash(kind, target.text(kind)),
+        asset_id=job.asset_id,
         study_snapshot_version=job.study_snapshot_version,
         policy_bundle_version=bundle_version,
         gates=[],

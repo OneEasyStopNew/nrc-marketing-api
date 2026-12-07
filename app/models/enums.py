@@ -12,8 +12,27 @@ from app.core.media_types import VIDEO_EXTENSIONS
 
 
 class RecruitmentStatus(StrEnum):
+    # The source's explicit decision. Closed wins over any dates.
     RECRUITING = "recruiting"
     CLOSED = "closed"
+
+
+class RecruitmentPhase(StrEnum):
+    """Where recruitment stands at a moment: the snapshot's status read against its dates."""
+
+    FUTURE = "future"  # recruiting, but the approved start is still ahead
+    ACTIVE = "active"  # recruiting and inside the approved dates (an unknown bound does not limit)
+    PAST = "past"  # recruiting, but the approved end has passed
+    CLOSED = "closed"  # the source closed recruitment explicitly
+
+
+class TitleSource(StrEnum):
+    """Where a study snapshot's title comes from."""
+
+    SOURCE = "source"  # approved with the snapshot: imported from its source
+    # Filled in by migration 5711036cd794 for snapshots stored before titles were kept per
+    # snapshot: copied from the study's title at that time, not from the snapshot's source.
+    INFERRED = "inferred"
 
 
 class Language(StrEnum):
@@ -28,15 +47,58 @@ class PolicyLanguage(StrEnum):
 
 
 class Channel(StrEnum):
-    # Networks a creative is made for and a media authorization can cover. A creative's
-    # post format decides its channel (FORMAT_SPECS); Instagram has no generated post format
-    # yet, so it appears only on media authorizations (NRC-15).
+    # Networks a creative is made for and a media authorization can cover. FORMAT_SPECS says
+    # which post formats each channel offers.
     FACEBOOK = "facebook"
     INSTAGRAM = "instagram"
 
 
 class PostFormat(StrEnum):
+    # Channel-neutral shapes of a post; the size and stored type come from FORMAT_SPECS for the
+    # creative's (channel, post_format) pair.
     FEED_IMAGE = "feed_image"
+    # Drafts and generation only; publishing Stories comes with NRC-32.
+    STORY_IMAGE = "story_image"
+
+
+class ImageAdjustment(StrEnum):
+    """What making an uploaded image ready for Instagram changed, beyond the re-encode itself
+    (always a new baseline JPEG with no metadata). The reviewer approves the result."""
+
+    # A multi-picture (MPO) or multi-frame file: only the first picture is kept.
+    FIRST_FRAME_ONLY = "first_frame_only"
+    # The EXIF orientation was applied to the pixels before the EXIF data was dropped.
+    ROTATED_UPRIGHT = "rotated_upright"
+    # Colours converted from the embedded ICC profile (for example Display P3) to sRGB.
+    CONVERTED_TO_SRGB = "converted_to_srgb"
+    # CMYK, greyscale or palette pixels converted to RGB.
+    CONVERTED_TO_RGB = "converted_to_rgb"
+    # Transparent pixels laid on white (JPEG has no transparency).
+    ALPHA_FLATTENED = "alpha_flattened"
+    DOWNSCALED = "downscaled"
+    UPSCALED = "upscaled"
+    # White bars added to bring the width:height into Instagram's range; nothing is cropped.
+    PADDED = "padded"
+    # Saved below quality 90 to stay under Instagram's file size limit.
+    QUALITY_REDUCED = "quality_reduced"
+
+
+class CallToAction(StrEnum):
+    # The link button of a post. Fixed values, so they map straight to Meta's CTA types later.
+    LEARN_MORE = "learn_more"
+    SIGN_UP = "sign_up"
+    APPLY_NOW = "apply_now"
+    CONTACT_US = "contact_us"
+
+
+class BriefField(StrEnum):
+    # Brief fields beyond the prompt, caption and image text; named in brief_issues and formats.
+    HEADLINE = "headline"
+    CALL_TO_ACTION = "call_to_action"
+    DESTINATION_URL = "destination_url"
+    SITE = "site"
+    AUDIENCE = "audience"
+    VISUAL_INSTRUCTIONS = "visual_instructions"
 
 
 class ExecutionState(StrEnum):
@@ -57,6 +119,18 @@ class ValidationInputKind(StrEnum):
     BRIEF = "brief"
     TEXT = "text"
     IMAGE = "image"
+    # The words to render inside the image (CreativeVersion.image_text), checked as text. Added
+    # last so the order other code sorts by (approval gate) stays as it was.
+    IMAGE_TEXT = "image_text"
+
+
+class RegionSource(StrEnum):
+    """Where a finding's image_region came from. The frontend branches on it."""
+
+    # Read by OCR (Amazon Textract): exact for the words it boxes.
+    OCR = "ocr"
+    # Estimated by a vision model: shown as approximate, never as a pixel-exact box.
+    MODEL_ESTIMATE = "model_estimate"
 
 
 class Outcome(StrEnum):
@@ -415,6 +489,16 @@ class CleanupReason(StrEnum):
     STRAY_VERSION = "STRAY_VERSION"
 
 
+class ScanResultStatus(StrEnum):
+    # GuardDuty Malware Protection for S3 scan results (event scanResultStatus, and the value of
+    # the GuardDutyMalwareScanStatus object tag). Only NO_THREATS_FOUND is clean.
+    NO_THREATS_FOUND = "NO_THREATS_FOUND"
+    THREATS_FOUND = "THREATS_FOUND"
+    UNSUPPORTED = "UNSUPPORTED"
+    ACCESS_DENIED = "ACCESS_DENIED"
+    FAILED = "FAILED"
+
+
 class CleanupOutcome(StrEnum):
     # How a deletion intent (storage_cleanup_intents) was settled; NULL while still open.
     DELETED = "DELETED"
@@ -436,17 +520,122 @@ class IdentifiablePerson(StrEnum):
     UNKNOWN = "unknown"
 
 
+# Human approval (NRC-12): stored on approvals and approval_invalidations, shown by the API.
+
+
+class ApprovalDecision(StrEnum):
+    APPROVE = "APPROVE"
+    REJECT = "REJECT"
+    REQUEST_CHANGES = "REQUEST_CHANGES"
+
+
+class StaleReason(StrEnum):
+    """Why an approval no longer covers what would be published. Once one of these is recorded
+    for an approval, the approval stays stale."""
+
+    # A newer creative version exists (an edit of the text, channel, format or language).
+    CONTENT_CHANGED = "CONTENT_CHANGED"
+    # The version's image is a different stored object than the one approved.
+    ASSET_CHANGED = "ASSET_CHANGED"
+    # A validation run newer than the approved one exists for the version.
+    VALIDATION_CHANGED = "VALIDATION_CHANGED"
+    # Another policy version is active, or none is (activation or retraction).
+    POLICY_CHANGED = "POLICY_CHANGED"
+    # The study has a newer snapshot than the one the version was written against.
+    STUDY_CHANGED = "STUDY_CHANGED"
+    STUDY_CLOSED = "STUDY_CLOSED"
+    MEDIA_AUTHORIZATION_EXPIRED = "MEDIA_AUTHORIZATION_EXPIRED"
+    # The approval's validity period ended.
+    EXPIRED = "EXPIRED"
+    # A later decision on the creative replaced it.
+    SUPERSEDED = "SUPERSEDED"
+
+
+class InvalidationSource(StrEnum):
+    # What recorded an invalidation: the edit itself, the next decision on the creative, the
+    # periodic reconcile, or the dispatch guard.
+    EDIT = "edit"
+    DECISION = "decision"
+    RECONCILE = "reconcile"
+    DISPATCH = "dispatch"
+
+
+# Brief fields that only make sense on a post with a link.
+LINK_BRIEF_FIELDS: Final = frozenset(
+    {BriefField.HEADLINE, BriefField.CALL_TO_ACTION, BriefField.DESTINATION_URL}
+)
+# Instagram's content publishing API takes JPEG images only.
+JPEG: Final = "image/jpeg"
+PNG: Final = "image/png"
+
+
 @dataclass(frozen=True, slots=True)
 class FormatSpec:
     channel: Channel
     aspect_ratio: str
     width_px: int
     height_px: int
+    # A post with a link fills all of these, or none. Checked for readiness, never on save,
+    # because drafts autosave while the user is still filling them in.
+    link_fields: frozenset[BriefField]
+    # The type a generated image is stored as (re-encoded at generation).
+    mime_type: str
+    # Brief fields the channel has no place for: refused on save (an Instagram post has no link).
+    refused_fields: frozenset[BriefField] = frozenset()
 
 
-FORMAT_SPECS: Final[Mapping[PostFormat, FormatSpec]] = MappingProxyType(
-    {PostFormat.FEED_IMAGE: FormatSpec(Channel.FACEBOOK, "1:1", 1080, 1080)}
+# Keyed by (channel, post_format): the same post format can have another size and stored type on
+# another channel. A pair missing here is not offered.
+FORMAT_SPECS: Final[Mapping[tuple[Channel, PostFormat], FormatSpec]] = MappingProxyType(
+    {
+        # The feed shows the headline as the link headline under the image.
+        (Channel.FACEBOOK, PostFormat.FEED_IMAGE): FormatSpec(
+            Channel.FACEBOOK,
+            "1:1",
+            1080,
+            1080,
+            frozenset({BriefField.DESTINATION_URL, BriefField.CALL_TO_ACTION, BriefField.HEADLINE}),
+            PNG,
+        ),
+        # A Story link has a button but no headline.
+        (Channel.FACEBOOK, PostFormat.STORY_IMAGE): FormatSpec(
+            Channel.FACEBOOK,
+            "9:16",
+            1080,
+            1920,
+            frozenset({BriefField.DESTINATION_URL, BriefField.CALL_TO_ACTION}),
+            PNG,
+        ),
+        # Instagram feed image (IG User Media reference): JPEG, 8 MB, 4:5 to 1.91:1, 320 to
+        # 1440 px wide. 1:1 because every pinned image model accepts it (4:5 only Ideogram).
+        # No link: links in captions are not clickable and the API has no link field.
+        (Channel.INSTAGRAM, PostFormat.FEED_IMAGE): FormatSpec(
+            Channel.INSTAGRAM,
+            "1:1",
+            1080,
+            1080,
+            frozenset(),
+            JPEG,
+            LINK_BRIEF_FIELDS,
+        ),
+        # Instagram Story image: JPEG, 8 MB, 9:16 recommended. Drafts and generation only, like
+        # the Facebook Story; publishing Stories is NRC-32.
+        (Channel.INSTAGRAM, PostFormat.STORY_IMAGE): FormatSpec(
+            Channel.INSTAGRAM,
+            "9:16",
+            1080,
+            1920,
+            frozenset(),
+            JPEG,
+            LINK_BRIEF_FIELDS,
+        ),
+    }
 )
+
+
+def format_spec(channel: Channel, post_format: PostFormat) -> FormatSpec | None:
+    """The spec of a post format on a channel; None when the channel does not offer it."""
+    return FORMAT_SPECS.get((channel, post_format))
 
 
 def enum_column[E: StrEnum](enum_cls: type[E]) -> Enum:
@@ -497,3 +686,15 @@ class ReviewItemKind(StrEnum):
     NODE = "node"
     EDGE = "edge"
     WORDING = "wording"
+
+
+class GenerationRequestReason(StrEnum):
+    # details.reason of GENERATION_REQUEST_INVALID: the frontend branches on these.
+    MODEL_NOT_ENABLED = "MODEL_NOT_ENABLED"
+    IMAGE_TEXT_REQUIRED = "IMAGE_TEXT_REQUIRED"
+    # The draft has image text and the chosen model, or the switch for style templates, can't
+    # put it in the image.
+    IMAGE_TEXT_NOT_SUPPORTED = "IMAGE_TEXT_NOT_SUPPORTED"
+    # The text can't go in the model's prompt as it is (for example a line with a quote mark).
+    IMAGE_TEXT_INVALID = "IMAGE_TEXT_INVALID"
+    BRIEF_TOO_LONG = "BRIEF_TOO_LONG"

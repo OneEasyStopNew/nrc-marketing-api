@@ -1,6 +1,7 @@
 # Request dependencies: database session, caller identity, tenant context and command headers.
 
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -19,7 +20,9 @@ from app.core.errors import (
     PolicySourceStorageUnavailableError,
 )
 from app.services import tenancy
+from app.services.approvals import ApprovalRules
 from app.services.demo_stubs import DemoStubs
+from app.services.policy_context import AuroraPolicyContextProvider, PolicyContextProvider
 from app.services.storage import ObjectStorage
 
 
@@ -64,6 +67,24 @@ StorageDep = Annotated[ObjectStorage, Depends(get_storage)]
 OptionalStorageDep = Annotated[ObjectStorage | None, Depends(get_optional_storage)]
 PolicySourceStorageDep = Annotated[ObjectStorage, Depends(get_policy_source_storage)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+
+
+async def get_context_provider(settings: SettingsDep) -> PolicyContextProvider:
+    # Validation-only content (NRC-40) checks its caption inside the request; POST /validations
+    # gathers its context on the worker (NRC-7). No embedder: a request never calls a model
+    # provider, so search is full-text only.
+    return AuroraPolicyContextProvider(settings)
+
+
+ContextProviderDep = Annotated[PolicyContextProvider, Depends(get_context_provider)]
+
+
+async def get_context_timeout(settings: SettingsDep) -> float:
+    # Its own dependency, so tests can shorten the deadline without other settings.
+    return settings.policy_context_timeout_seconds
+
+
+ContextTimeoutDep = Annotated[float, Depends(get_context_timeout)]
 
 
 def require_storage(storage: ObjectStorage | None) -> ObjectStorage:
@@ -154,7 +175,27 @@ GenerationRunner = Annotated[TenantContext, Depends(require_capability(Capabilit
 PublicationManager = Annotated[
     TenantContext, Depends(require_capability(Capability.PUBLICATION_MANAGE))
 ]
+ApprovalDecider = Annotated[TenantContext, Depends(require_capability(Capability.APPROVAL_DECIDE))]
 MediaArchiver = Annotated[TenantContext, Depends(require_capability(Capability.MEDIA_ARCHIVE))]
+
+
+async def get_approval_rules(settings: SettingsDep) -> ApprovalRules:
+    return ApprovalRules(
+        validity_days=settings.approval_validity_days,
+        require_separation=settings.approval_require_separation,
+    )
+
+
+ApprovalRulesDep = Annotated[ApprovalRules, Depends(get_approval_rules)]
+
+
+async def get_request_time() -> datetime:
+    # The time a request's decisions are made at (approval expiry); its own dependency so tests
+    # can move the clock.
+    return datetime.now(tz=UTC)
+
+
+RequestTime = Annotated[datetime, Depends(get_request_time)]
 
 IdempotencyKey = Annotated[
     str,

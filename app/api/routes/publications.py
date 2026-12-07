@@ -20,6 +20,7 @@ from app.core.errors import VersionRequiredError
 from app.core.request_context import request_id_var
 from app.models.publications import PublicationState
 from app.schemas.common import ErrorBody
+from app.schemas.publication_search import PublicationSearch, PublicationSearchPage
 from app.schemas.publications import (
     PublicationCreate,
     PublicationPage,
@@ -29,7 +30,7 @@ from app.schemas.publications import (
     PublishingControlsRead,
     PublishingPauseCreate,
 )
-from app.services import publications
+from app.services import publication_search, publications
 from app.services.publication_approval import ApprovalGuard
 
 router = APIRouter(tags=["publications"])
@@ -53,7 +54,8 @@ _STATE: Final[dict[int | str, dict[str, Any]]] = {
 
 
 async def get_approval_guard(request: Request) -> ApprovalGuard | None:
-    # None until NRC-12's guard is wired (app.services.publication_approval).
+    # NRC-12's dispatch guard (app.services.publication_approval); None only in a build without
+    # it, which records publications BLOCKED instead of sending.
     guard: ApprovalGuard | None = request.app.state.approval_guard
     return guard
 
@@ -88,16 +90,17 @@ def _answer(request: Request, response: Response, publication: PublicationRead) 
     description="Records the publication and its first attempt, then answers; the worker sends "
     "it when due. scheduled_local_time is a wall-clock time in timezone (IANA); a time that "
     "does not exist or happens twice at a DST change is refused (422 SCHEDULE_TIME_INVALID). "
-    "Until approvals (NRC-12) are connected it is recorded BLOCKED with "
-    "APPROVAL_GUARD_UNAVAILABLE and nothing is sent. A retry with the same Idempotency-Key and "
-    "body returns the original with Idempotent-Replayed: true.",
+    "NRC-12's approval guard re-checks the approval for this exact account first; the worker "
+    "runs it again right before sending. A retry with the same Idempotency-Key and body returns "
+    "the original with Idempotent-Replayed: true.",
     responses={
         404: {"model": ErrorBody, "description": "Creative or account not found or not visible."},
         409: {
             "model": ErrorBody,
             "description": "PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH "
-            "with details.stale_reasons), PUBLICATION_EXISTS (details.publication_id), or "
-            "Idempotency-Key reused.",
+            "with details.stale_reasons, or APPROVAL_PLACEMENT_MISMATCH with details.fields when "
+            "the approval is for another account or link), PUBLICATION_EXISTS "
+            "(details.publication_id), or Idempotency-Key reused.",
         },
     },
 )
@@ -149,6 +152,20 @@ async def list_publications(
         before=before,
         limit=limit,
     )
+
+
+@router.post(
+    "/publications/search",
+    summary="Search publications: one page, with the tab counts and calendar marks",
+    description="Read only: nothing is written, so no Idempotency-Key is needed and a repeat is "
+    "harmless. A POST and not a GET so the search words stay out of web addresses and access "
+    "logs (OR-102). Same visibility as GET /publications: creatives in your studies, accounts "
+    "your groups can see. A page past the end returns the last page.",
+)
+async def search_publications(
+    body: PublicationSearch, ctx: CreativeReader, db: DbSession
+) -> PublicationSearchPage:
+    return await publication_search.search_publications(db, ctx, body)
 
 
 @router.get(
@@ -219,7 +236,7 @@ async def cancel_publication(
         409: {
             "model": ErrorBody,
             "description": "PUBLICATION_STATE_CONFLICT, or PUBLICATION_NOT_ALLOWED "
-            "(details.reason, e.g. APPROVAL_NOT_FRESH or APPROVAL_GUARD_UNAVAILABLE).",
+            "(details.reason, e.g. APPROVAL_NOT_FRESH or APPROVAL_PLACEMENT_MISMATCH).",
         },
     },
 )

@@ -80,6 +80,42 @@ async def test_a_photo_is_sent_by_url_with_its_caption_and_both_ids_are_kept() -
     assert (receipt.media_id, receipt.post_id) == ("777", f"{PAGE}_778")
 
 
+async def test_a_photo_send_waits_for_meta_to_fetch_the_image_but_lookups_stay_short() -> None:
+    # Meta downloads the signed S3 URL and processes the image before it answers /photos; the
+    # worker client's 5 s default would turn a slow but successful post into UNKNOWN.
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.method == "POST":
+            return httpx.Response(200, json={"id": "777", "post_id": f"{PAGE}_778"})
+        return httpx.Response(
+            200,
+            json={
+                "id": f"{PAGE}_778",
+                "permalink_url": "https://www.facebook.com/1001/posts/778",
+                "is_published": True,
+            },
+        )
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=5)
+    publisher = HttpMetaPublisher(
+        http,
+        graph_base_url="https://graph.facebook.com",
+        version="v26.0",
+        app_secret=SecretStr("app-secret"),
+        submit_timeout=45,
+    )
+    async with http:
+        await publisher.publish_photo(PAGE, TOKEN, "https://media.example.test/a.png?sig=x", None)
+        await publisher.post_status(f"{PAGE}_778", TOKEN)
+
+    send, lookup = seen
+    assert send.extensions["timeout"]["read"] == 45
+    assert send.extensions["timeout"]["connect"] == 5
+    assert lookup.extensions["timeout"]["read"] == 5
+
+
 async def test_a_reel_starts_uploads_by_hosted_url_and_finishes() -> None:
     seen: list[httpx.Request] = []
 

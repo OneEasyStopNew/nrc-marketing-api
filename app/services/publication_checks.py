@@ -3,7 +3,7 @@
 They read the source tables, never the publication's own copy, so an edit, a study closure, a
 new policy or an expired media authorization after scheduling blocks unsent content. The
 approval guard (NRC-12) and the publish gate (NRC-31) run next to these; this module covers what
-neither owns and keeps the publication safe on its own while NRC-12 is not wired.
+neither owns.
 
 A carousel or multi-photo post (NRC-32) is checked item by item, in the approved order, before
 anything is sent: every item must pass the same lineage, authorization, type, size and shape
@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ValidationNotPassedError
 from app.models import Asset, Creative, CreativeVersion, MediaUpload, StudySnapshot
-from app.models.enums import IdentifiablePerson, RecruitmentStatus
+from app.models.enums import IdentifiablePerson, MediaKind, RecruitmentStatus, media_kind
 from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import CapabilityRecord, ContentType, FormatRule, Network
 from app.schemas.uploads import AuthorizationStatus
@@ -40,13 +40,17 @@ class BlockReason(StrEnum):
     """Why a publication is BLOCKED (state_code). The UI branches on these values; NRC-31's
     DispatchBlock values (ROLE_NOT_ALLOWED, ACCOUNT_NOT_IN_SET, ...) appear here too."""
 
-    # Fail closed: no approval guard is wired yet (NRC-12).
+    # Fail closed: the build has no approval guard (NRC-12; wired since NRC-49).
     APPROVAL_GUARD_UNAVAILABLE = "APPROVAL_GUARD_UNAVAILABLE"
     APPROVAL_NOT_FOUND = "APPROVAL_NOT_FOUND"
     # The guard's own refusal code (stale approval); details.stale_reasons says why.
     APPROVAL_NOT_FRESH = "APPROVAL_NOT_FRESH"
     # The approval covers another version, manifest or asset than this publication.
     APPROVAL_MISMATCH = "APPROVAL_MISMATCH"
+    # The guard's placement refusals: the approval or the publication names no channel account,
+    # or the approval covers another account or destination (details.fields).
+    APPROVAL_PLACEMENT_MISSING = "APPROVAL_PLACEMENT_MISSING"
+    APPROVAL_PLACEMENT_MISMATCH = "APPROVAL_PLACEMENT_MISMATCH"
     CREATIVE_EDITED = "CREATIVE_EDITED"
     STUDY_CLOSED = "STUDY_CLOSED"
     # The brief has no PASS against the active policy version (new rules, or never validated).
@@ -63,6 +67,9 @@ class BlockReason(StrEnum):
     # crops every item to the first one's ratio, which could cut off a disclosure (NRC-32).
     CAROUSEL_MIXED_FRAMING = "CAROUSEL_MIXED_FRAMING"
     MEDIA_TYPE_MISMATCH = "MEDIA_TYPE_MISMATCH"
+    # An Instagram image that is not one this service encoded (a generated image, or an upload's
+    # Instagram copy): only those are known to be single-frame baseline JPEGs.
+    MEDIA_NOT_INSTAGRAM_READY = "MEDIA_NOT_INSTAGRAM_READY"
     MEDIA_TOO_LARGE = "MEDIA_TOO_LARGE"
     MEDIA_ASPECT_RATIO = "MEDIA_ASPECT_RATIO"
     MEDIA_NOT_FOR_VERSION = "MEDIA_NOT_FOR_VERSION"
@@ -85,6 +92,10 @@ MESSAGES: Final = {
     BlockReason.APPROVAL_NOT_FRESH: "The approval no longer covers the creative as it is now. "
     "Get a new approval.",
     BlockReason.APPROVAL_MISMATCH: "The approval is for another version, manifest or asset.",
+    BlockReason.APPROVAL_PLACEMENT_MISSING: "The approval does not name the account this post "
+    "goes to. Get an approval for this account.",
+    BlockReason.APPROVAL_PLACEMENT_MISMATCH: "The approval covers a different account or "
+    "destination. Get an approval for this account.",
     BlockReason.CREATIVE_EDITED: "The creative was edited after this version was approved.",
     BlockReason.STUDY_CLOSED: "The study is closed to recruitment.",
     BlockReason.VALIDATION_NOT_CURRENT: "The brief has not passed validation against the active "
@@ -104,6 +115,8 @@ MESSAGES: Final = {
     BlockReason.MEDIA_TYPE_MISMATCH: "The media file is not a type this network accepts for "
     "this post (Instagram takes JPEG images and MP4/MOV video; Facebook multi-photo posts take "
     "JPEG and PNG photos).",
+    BlockReason.MEDIA_NOT_INSTAGRAM_READY: "Instagram takes a single-frame baseline JPEG. Attach "
+    "the upload to the Instagram version to make that copy, then validate and approve it.",
     BlockReason.MEDIA_TOO_LARGE: "The media file is larger than this network accepts for this "
     "post.",
     BlockReason.MEDIA_ASPECT_RATIO: "The media's width:height is outside what this network "
@@ -122,6 +135,8 @@ MESSAGES: Final = {
     BlockReason.SCHEDULE_MISSED: "The post was not sent near its scheduled time (worker outage, "
     "pause or restore). Retry it to send it now.",
 }
+# Origins whose Instagram images this service encoded itself (see _check_instagram_image).
+_INSTAGRAM_ENCODED: Final = frozenset({AssetOrigin.GENERATED.value, AssetOrigin.CONVERTED.value})
 _USABLE_AUTHORIZATION: Final = frozenset(
     {AuthorizationStatus.NO_PERSON_DECLARED, AuthorizationStatus.RECORDED}
 )
@@ -399,13 +414,24 @@ def _check_item(
     if found is None:
         raise blocked(BlockReason.MEDIA_NOT_FOUND)
     asset, upload = found
+    # Every image on Instagram (a carousel item or a Story too) must be one this service encoded.
+    _check_instagram_image(target.network, asset)
     limits = item_limits(record, target.content_type, asset.mime_type)
     if limits is None or asset.mime_type not in limits.mime_types:
         raise blocked(BlockReason.MEDIA_TYPE_MISMATCH, mime_type=asset.mime_type)
     if limits.max_bytes is not None and asset.size_bytes > limits.max_bytes:
         raise blocked(BlockReason.MEDIA_TOO_LARGE, max_bytes=limits.max_bytes)
     _check_shape(limits, asset.width_px, asset.height_px)
-    if asset.origin == AssetOrigin.GENERATED.value:
+    if asset.origin == AssetOrigin.CONVERTED.value:
+        # An upload's Instagram copy: it belongs to one version and carries the upload's
+        # authorization.
+        if upload is None or (asset.creative_id, asset.creative_version) != (
+            target.creative_id,
+            target.creative_version,
+        ):
+            raise blocked(BlockReason.MEDIA_NOT_FOR_VERSION)
+        _check_authorization(upload, target.network, now)
+    elif asset.origin == AssetOrigin.GENERATED.value:
         if (asset.creative_id, asset.creative_version) != (
             target.creative_id,
             target.creative_version,
@@ -440,6 +466,23 @@ def _check_authorization(upload: MediaUpload, network: Network, now: datetime) -
         raise blocked(BlockReason.MEDIA_NOT_AUTHORIZED, status=status.value, channel=network.value)
 
 
+def _check_instagram_image(network: Network, asset: Asset) -> None:
+    """Defence in depth for images on Instagram (rows stored before NRC-15, or by hand).
+
+    Scheduling reads rows, not bytes, so the encoder is the proof: a generated Instagram image
+    (app.services.media.fit_to_format) and an upload's Instagram copy (to_baseline_jpeg) are
+    written as one baseline frame with no metadata. An upload as it was uploaded may be an MPO,
+    a progressive JPEG or a PNG, so it is refused. Videos are checked by Instagram itself.
+    """
+    if network is not Network.INSTAGRAM or media_kind(asset.mime_type) is not MediaKind.IMAGE:
+        return
+    # The type itself is the format rule's check (MEDIA_TYPE_MISMATCH for an old PNG).
+    if asset.origin not in _INSTAGRAM_ENCODED:
+        raise blocked(
+            BlockReason.MEDIA_NOT_INSTAGRAM_READY, origin=asset.origin, mime_type=asset.mime_type
+        )
+
+
 def check_caption(network: Network, caption: str | None) -> None:
     """Check the network's caption limits: length, hashtags and @mentions.
 
@@ -467,7 +510,7 @@ def check_caption(network: Network, caption: str | None) -> None:
         raise blocked(BlockReason.CAPTION_TOO_MANY_MENTIONS, count=mentions, max=max_mentions)
 
 
-def _ratio(value: str) -> Fraction:
+def parse_aspect_ratio(value: str) -> Fraction:
     # "4:5", "1.91:1", "0.01:1" as exact fractions. Registry values, so a bad one is a bug.
     try:
         width, height = (Decimal(part) for part in value.split(":"))
@@ -481,8 +524,12 @@ def _check_shape(limits: ItemLimits, width: int, height: int) -> None:
         return
     unusable = width <= 0 or height <= 0
     shape = Fraction(max(width, 1), max(height, 1))
-    too_narrow = limits.min_aspect_ratio is not None and shape < _ratio(limits.min_aspect_ratio)
-    too_wide = limits.max_aspect_ratio is not None and shape > _ratio(limits.max_aspect_ratio)
+    too_narrow = limits.min_aspect_ratio is not None and shape < parse_aspect_ratio(
+        limits.min_aspect_ratio
+    )
+    too_wide = limits.max_aspect_ratio is not None and shape > parse_aspect_ratio(
+        limits.max_aspect_ratio
+    )
     if unusable or too_narrow or too_wide:
         raise blocked(
             BlockReason.MEDIA_ASPECT_RATIO,

@@ -47,6 +47,77 @@ reactivates the membership. Admin is not a super-role; it only manages membershi
 Add `--display-name "<sub>=Priya Shah"` (once per member) to show a name instead of the sub in
 version history and the media library. Re-running without it keeps the name already set.
 
+## Importing approved study facts
+
+Until Study Management exists, approved study facts come in as one reviewed JSON file per
+snapshot. Marketing stores exactly what the file says. It never fills in a fact, and the file holds
+no patient data (unknown fields are refused).
+
+```powershell
+uv run python -m scripts.import_study_snapshot --tenant-id <tenant-uuid> --file snapshot.json
+```
+
+```json
+{
+  "external_ref": "SM-2026-0142",
+  "source_ref": "study-management:SM-2026-0142:v7",
+  "title": "[SYNTHETIC] Blood pressure study",
+  "recruitment_status": "recruiting",
+  "recruitment_starts_at": "2026-11-24T00:00:00+00:00",
+  "language": "en",
+  "facts": {
+    "condition": "high blood pressure",
+    "eligibility_summary": "Adults aged 18 to 75 who have been told they have high blood pressure.",
+    "min_age": 18,
+    "max_age": 75,
+    "sites": ["Synthetic Site North"],
+    "approved_claims": [
+      {"key": "treatment", "text": "The study is testing an investigational treatment."}
+    ],
+    "required_disclosures": [
+      {"key": "voluntary", "text": "This is a research study. Taking part is voluntary."}
+    ],
+    "compensation_statement": null,
+    "contact_url": "https://example.org/synthetic-bp-study"
+  },
+  "approved_by": "reviewer.synthetic@example.org",
+  "approved_at": "2026-11-20T09:30:00+00:00",
+  "is_synthetic": true
+}
+```
+
+- `external_ref` is the study's id at the source, one study per id in a tenant. `source_ref` is
+  the source version of these facts.
+- A new `source_ref` adds the next snapshot version. A new version with `"recruitment_status":
+  "closed"` closes the study: no new drafts, and existing ones stay readable.
+- Each claim and disclosure has a `key` that stays the same in every source version. The import
+  stores an approval record per wording (text, language, version, SHA-256 of the text, approved
+  by and when). Unchanged text in the same language keeps its record; changed text or a new
+  language gets the next version and this file's approval. The API returns the records as
+  `approved_claim_records` and
+  `required_disclosure_records` next to the plain text lists.
+- Each snapshot keeps the `title` it was approved with. A new version with another title renames
+  the study, but older versions in the history (and drafts pinned to them) keep their own title.
+  Imported snapshots show `study_title_source: "source"`. Snapshots stored before titles were
+  kept per snapshot got the study's title at migration time and show `"inferred"`: that title
+  may not be the one approved with that version, so the UI should label it.
+- `recruitment_starts_at` and `recruitment_ends_at` are the approved recruitment dates from the
+  source, as timestamps with a time zone. Both are optional: a date left out stays unknown (null
+  in the API), and no end means an open-ended study. An end that is not after the start is
+  refused. The window is half-open: recruiting from the start instant, ended at the end instant.
+- Study `availability` reads the latest snapshot now: `closed` when the source closed it
+  (whatever the dates say), `not_yet_recruiting` before the start, `recruitment_ended` from the
+  end, otherwise `recruiting`. New drafts and image generation stop for `closed` and
+  `recruitment_ended` (`409 STUDY_CLOSED`, `details.recruitment` = `closed` or `past`); a study
+  that has not started yet can still be prepared. History and existing drafts stay readable.
+- Importing the same file again changes nothing. A `source_ref` that was already imported with
+  different content, an older `source_ref`, or mixing synthetic and real snapshots is refused
+  (exit code 2) and nothing is written.
+- Synthetic studies need `"is_synthetic": true` and a title starting with `[SYNTHETIC]`. Real
+  studies have neither.
+- Drafts, validation runs and jobs keep the snapshot they were created with.
+- A new study is visible to nobody until `scripts.grant_access` runs again for its members.
+
 ### Local object storage (SeaweedFS)
 
 `docker compose up -d --wait` also starts SeaweedFS, an S3-compatible server on
@@ -112,8 +183,8 @@ Job states, cancel, replay, settle and the provider limits:
 The same worker sends scheduled Facebook posts (NRC-14) and Instagram images and Reels
 (NRC-15, [docs/instagram-publishing.md](docs/instagram-publishing.md)). `PUBLISHING_MODE`
 defaults to `off`; `simulator` publishes to an in-memory, clearly simulated Page and
-Instagram account. Until NRC-12 approvals are wired
-every publication is BLOCKED (`APPROVAL_GUARD_UNAVAILABLE`). Flow, states and settings:
+Instagram account. Every post passes NRC-12's approval guard and NRC-31's publish gate when it
+is scheduled and again when it is sent. Flow, states and settings:
 [docs/publications.md](docs/publications.md); UNKNOWN outcomes:
 [docs/runbooks/publication-unknown.md](docs/runbooks/publication-unknown.md).
 
@@ -168,8 +239,9 @@ uv run pytest            # uses the marketing_test database; each test is rolled
 
 - `contracts/openapi.json` is the spec. Regenerate it with `uv run python -m scripts.export_openapi`.
   A test fails if it is stale. Operation IDs are the handler names (for example `create_creative`).
-- `contracts/examples/` (`d1.json`, `d3.json`) holds sample responses for mocks. They are validated against the
-  schemas.
+- `contracts/examples/` (`d1.json`, `d3.json`, `nrc8.json` and others) holds sample responses for mocks. They are
+  validated against the schemas. Image validation (boxes, `region_source`, outcomes) is explained in
+  `contracts/examples/nrc8.md`.
 - Generate the TypeScript types with `npx openapi-typescript@7.4.4 contracts/openapi.json -o schema.d.ts`.
   CI checks that they compile.
 
@@ -269,8 +341,9 @@ machine that ran `init`.
 Uploads go straight from the browser to the bucket through a short-lived presigned PUT; the API
 never proxies file bytes. `POST /assets/{id}/complete` puts an upload in quarantine, and the media
 worker inspects it (size and SHA-256, the decoded image type and pixel cap or, for a video, its
-container, codecs, duration, resolution and frame rate, then a malware scan) before it becomes
-`READY` and an asset. In a third terminal:
+container, codecs, duration, resolution and frame rate) before it becomes `READY` and an asset.
+The malware verdict comes first: no parser reads a file that has no clean verdict. In a third
+terminal:
 
 ```powershell
 uv run python -m app.workers.media
@@ -278,8 +351,21 @@ uv run python -m app.workers.media
 
 Locally set `MALWARE_SCAN_MODE=simulator` (as in the example environment file): every verdict is
 then labelled SIMULATED, in the API (`scan.simulated: true`) and in the logs. The default, `live`,
-refuses to start because no real scanner is chosen yet, and `simulator` is refused outside local
-and demo. The flow for the frontend and the examples are in `contracts/examples/uploads.md`.
+uses GuardDuty Malware Protection for S3, and `simulator` is refused outside local and demo. The
+flow for the frontend and the examples are in `contracts/examples/uploads.md`.
+
+In live mode GuardDuty scans every new object version under `uploads/` (media bucket and policy
+source bucket) on its own. The media worker reads its verdict from the `GuardDutyMalwareScanStatus`
+tag of the exact version the upload was pinned to, in the upload's own bucket. Only
+`NO_THREATS_FOUND` makes an upload `READY`.
+
+| GuardDuty result | Upload |
+|---|---|
+| `NO_THREATS_FOUND` | clean; the file checks run, then `READY` |
+| `THREATS_FOUND` | `REJECTED` `MALWARE_DETECTED` (the cleanup job deletes the bytes) |
+| `UNSUPPORTED` | `REJECTED` `INSPECTION_FAILED` at once (logged at ERROR) |
+| `ACCESS_DENIED`, `FAILED` | waits as `QUARANTINED` `SCAN_UNAVAILABLE` (logged at ERROR); `INSPECTION_FAILED` when `MEDIA_INSPECTION_RETRY_WINDOW_SECONDS` ends |
+| no tag yet, an unknown value, a tag on another version | waits like the line above; WARNING after `MALWARE_SCAN_STALE_AFTER_SECONDS` |
 
 Videos (MP4) are read by `ffprobe`, which the media worker runs as a child process that is killed
 at `VIDEO_INSPECT_TIMEOUT_SECONDS`; install ffmpeg locally (`winget install --id Gyan.FFmpeg -e`
@@ -420,8 +506,13 @@ Sign-off before activating a real (non-synthetic) bundle:
   and complete returns 503 instead of the retryable 409); the media
   worker's role needs `s3:GetObject` and `s3:GetObjectVersion` there; for videos the worker pod
   also needs the image with ffprobe and ephemeral storage of at least twice
-  `UPLOAD_VIDEO_MAX_BYTES`; a real malware scanner (until then the media worker refuses
-  to start there, so uploads stay `QUARANTINED`).
+  `UPLOAD_VIDEO_MAX_BYTES`.
+- Malware scan (NRC-3): GuardDuty Malware Protection for S3 on `uploads/` in the media bucket and
+  the policy source bucket, with object tagging on. The media worker's role needs
+  `s3:GetObjectVersionTagging` on `uploads/*` in both buckets (the tag of the pinned version).
+  The API role can write tags on `uploads/`, so a bucket policy on each bucket should deny
+  `s3:PutObjectTagging` and `s3:PutObjectVersionTagging` of the `GuardDutyMalwareScanStatus` tag
+  to everyone but GuardDuty's service role; otherwise an upload could set its own clean verdict.
 - Upload cleanup (NRC-3): a versioned bucket; a schedule for `python -m app.workers.cleanup` with
   `WORKER_DATABASE_URL`; its role needs `s3:GetBucketVersioning`, `s3:ListBucketVersions` limited
   to `uploads/` and `generated-images/`, and `s3:DeleteObjectVersion` on those two folders only.

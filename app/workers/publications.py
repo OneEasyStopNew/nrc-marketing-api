@@ -113,10 +113,11 @@ from app.services.publications import (
     dispatch_event,
     has_provider_id,
     media_ids,
+    publication_placement,
     tenant_paused,
 )
 from app.services.storage import ObjectStorage, StorageError
-from app.workers.common import WorkerConfigError, backoff_seconds
+from app.workers.common import WorkerConfigError, backoff_seconds, lease_seconds
 
 if TYPE_CHECKING:
     from app.workers.connector import LeasedEvent, Step
@@ -152,6 +153,12 @@ CONTAINER_POLL_SECONDS: Final = 60.0
 # Facebook content sent in steps, with a publish mark before the visible call (NRC-32).
 _FACEBOOK_STAGED: Final = frozenset({ContentType.MULTI_IMAGE, ContentType.STORY})
 _DAY_SECONDS: Final = 86_400
+# state_code of a PUBLISHED publication whose send went to the simulator.
+SIMULATED: Final = "SIMULATED"
+SIMULATED_MESSAGE: Final = (
+    "SIMULATED: PUBLISHING_MODE=simulator (demo fallback). Nothing was posted to Facebook or "
+    "Instagram; the post id and link are not real."
+)
 _DAY: Final = timedelta(hours=24)
 _MAX_BACKOFF_EXPONENT: Final = 20
 _RECONCILE_BATCH: Final = 100
@@ -180,7 +187,8 @@ class Publishing:
     publisher: MetaPublisher | None
     # The Instagram client; None exactly when publisher is None.
     instagram: InstagramPublisher | None
-    # None: NRC-12 not wired, every dispatch is BLOCKED (APPROVAL_GUARD_UNAVAILABLE).
+    # NRC-12's guard; None (a build without it): every dispatch is BLOCKED
+    # (APPROVAL_GUARD_UNAVAILABLE).
     guard: ApprovalGuard | None
     cipher: TokenCipher | None
     media: MediaLinks | None
@@ -426,9 +434,19 @@ class PublicationDispatchHandler:
         # The approved media in order (a read; the guard is still the first write).
         approved = await media_ids(db, publication)
         try:
-            # It may commit its own evidence when it refuses.
+            # The guard is the first write of this transaction (the placement is a read): it may
+            # commit its own evidence when it refuses. The approval must cover this account.
+            placement = await publication_placement(
+                db, publication.tenant_id, publication, publication.channel
+            )
             await check_approval(
-                db, self._p.guard, publication.tenant_id, publication, step.now, approved
+                db,
+                self._p.guard,
+                publication.tenant_id,
+                publication,
+                placement,
+                step.now,
+                approved,
             )
         except PublicationBlockedError as error:
             await self._finish(db, publication, attempt, PublicationState.BLOCKED, error, step)
@@ -480,11 +498,14 @@ class PublicationDispatchHandler:
         # The lag is measured once per attempt (an Instagram resume passes here again).
         first_submit = attempt.due_to_submit_ms is None
         lag = _ms(step.now - locked.dispatch_at) if first_submit else attempt.due_to_submit_ms
+        client = ready.instagram if locked.channel is AccountChannel.INSTAGRAM else None
+        simulated = ready.publisher.simulated if client is None else client.simulated
         if not await _move(
             db,
             locked,
             PublicationState.SUBMITTING,
             allowed_from=frozenset({PublicationState.VALIDATING}),
+            simulated=simulated,
         ):
             return None
         await _update_attempt(
@@ -493,7 +514,17 @@ class PublicationDispatchHandler:
             state=PublicationState.SUBMITTING,
             submitted_at=step.now,
             due_to_submit_ms=lag,
+            simulated=simulated,
         )
+        if simulated:
+            logger.warning(
+                "publication SIMULATED (PUBLISHING_MODE=simulator, demo fallback): nothing is "
+                "sent to %s publication=%s tenant=%s account=%s",
+                "Instagram" if client is not None else "Facebook",
+                locked.id,
+                locked.tenant_id,
+                locked.channel_account_id,
+            )
         await _job(db, attempt, ExecutionState.RUNNING, stage=JobStage.SUBMITTING)
         if first_submit and lag is not None:
             _metric("publication.due_to_submit_lag_ms", lag, locked, attempt)
@@ -834,12 +865,15 @@ class PublicationDispatchHandler:
         guard = self._p.guard
         if guard is None:
             raise blocked(BlockReason.APPROVAL_GUARD_UNAVAILABLE)
-        # Ends the transaction (the lease renewal) so the guard is its first write again.
+        # Ends the transaction (the lease renewal) so the guard is its first write again; the
+        # approved media and the placement are reads. The approval must still cover this account.
         await db.commit()
-        # The approved media in order (a read; the guard is still the first write).
         approved = await media_ids(db, publication)
+        placement = await publication_placement(
+            db, publication.tenant_id, publication, publication.channel
+        )
         await check_approval(
-            db, guard, publication.tenant_id, publication, self._p.clock(), approved
+            db, guard, publication.tenant_id, publication, placement, self._p.clock(), approved
         )
 
     async def _approve_then_mark(
@@ -1341,11 +1375,14 @@ class PublicationDispatchHandler:
         source: str,
         step: Step,
     ) -> None:
+        # A simulated post is labelled on the record itself, not only in the logs.
         moved = await _move(
             db,
             publication,
             PublicationState.PUBLISHED,
             allowed_from=frozenset({PublicationState.PROCESSING, PublicationState.UNKNOWN}),
+            code=SIMULATED if attempt.simulated else None,
+            message=SIMULATED_MESSAGE if attempt.simulated else None,
             permalink_url=permalink,
             published_at=step.now,
             provider_post_id=attempt.provider_post_id,
@@ -1756,6 +1793,9 @@ def check_live_publishing(settings: Settings, guard: ApprovalGuard | None) -> No
         problems.append("missing TOKEN_ENCRYPTION_KEY")
     if not settings.aws_s3_bucket:
         problems.append("missing AWS_S3_BUCKET (image and video posts need storage)")
+    if settings.publication_submit_timeout_seconds >= lease_seconds(settings):
+        # The send must end inside the lease renewed just before it.
+        problems.append("PUBLICATION_SUBMIT_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS")
     if problems:
         raise WorkerConfigError(f"PUBLISHING_MODE=live refused: {'; '.join(problems)}")
 
@@ -1778,6 +1818,7 @@ def build_publishing(settings: Settings, http: httpx.AsyncClient) -> Publishing:
                 graph_base_url=str(settings.meta_graph_base_url),
                 version=settings.meta_graph_version,
                 app_secret=settings.meta_app_secret,
+                submit_timeout=settings.publication_submit_timeout_seconds,
             )
             instagram = HttpInstagramPublisher(
                 http,
@@ -1787,7 +1828,9 @@ def build_publishing(settings: Settings, http: httpx.AsyncClient) -> Publishing:
             )
     elif settings.publishing_mode == "simulator":
         logger.warning(
-            "PUBLISHING_MODE=simulator: Facebook and Instagram posts are SIMULATED in memory"
+            "PUBLISHING_MODE=simulator (demo fallback): Facebook and Instagram posts are "
+            "SIMULATED in this worker's memory and nothing reaches Facebook or Instagram; run one "
+            "worker replica"
         )
         publisher = SimulatedMetaPublisher()
         instagram = SimulatedInstagramPublisher()

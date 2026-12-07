@@ -3,6 +3,7 @@
 # Not named eligibility.py: NRC-7 (Dinesh) owns app.services.eligibility and its validation gate.
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Final, NoReturn
 from uuid import UUID
 
@@ -12,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.access import TenantContext
 from app.core.errors import GenerationNotEligibleError, VersionConflictError
 from app.models import StudySnapshot
-from app.models.enums import FORMAT_SPECS, PostFormat, RecruitmentStatus
+from app.models.enums import PostFormat, format_spec
+from app.models.studies import RECRUITMENT_OVER
 from app.services import creatives
 from app.services.eligibility import assert_generation_allowed
 
@@ -45,10 +47,11 @@ async def assert_generation_eligible(
     if creative.version != creative_version:
         raise VersionConflictError(details={"current_version": creative.version})
 
-    # The latest snapshot decides: a study closed after the draft was written is not eligible.
+    # The latest snapshot decides: a study closed, or whose approved end date passed, after the
+    # draft was written is not eligible.
     latest = (
-        await db.execute(
-            select(StudySnapshot.recruitment_status, StudySnapshot.language)
+        await db.scalars(
+            select(StudySnapshot)
             .where(
                 StudySnapshot.tenant_id == ctx.tenant_id,
                 StudySnapshot.study_id == creative.study_id,
@@ -57,12 +60,11 @@ async def assert_generation_eligible(
             .limit(1)
         )
     ).one()
-    if latest.recruitment_status is not RecruitmentStatus.RECRUITING:
+    if latest.recruitment_phase(datetime.now(UTC)) in RECRUITMENT_OVER:
         _not_eligible("STUDY_CLOSED")
     if creative.language != latest.language:
         _not_eligible("LANGUAGE_NOT_ALLOWED")
-    spec = FORMAT_SPECS.get(creative.post_format)
-    if spec is None or spec.channel != creative.channel:
+    if format_spec(creative.channel, creative.post_format) is None:
         _not_eligible("FORMAT_NOT_ALLOWED")
     await assert_generation_allowed(db, ctx.tenant_id, creative_id, creative_version)
     return EligibleCreative(

@@ -314,6 +314,7 @@ async def test_exception_applies_when_the_snapshot_has_the_fact(
                 tenant_id=world.a.tenant_id,
                 study_id=world.a.study_id,
                 version=2,
+                title="[SYNTHETIC] Open study",
                 recruitment_status=RecruitmentStatus.RECRUITING,
                 language=Language.EN,
                 facts={**SYNTHETIC_FACTS, "compensation_statement": "[SYNTHETIC] $50 per visit"},
