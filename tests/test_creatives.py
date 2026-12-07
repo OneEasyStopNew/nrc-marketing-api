@@ -9,9 +9,16 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.db.session import bind_tenant
-from app.models import Asset, Job
-from app.models.enums import ExecutionState
-from tests.conftest import CREATOR_A_NAME, AuthHeaders, SeededTenant, World, _session
+from app.models import Asset, Job, Membership, MembershipStudy, ValidationRun
+from app.models.enums import ExecutionState, Outcome, ValidationInputKind
+from tests.conftest import (
+    CREATOR_A_NAME,
+    AuthHeaders,
+    SeededTenant,
+    World,
+    _session,
+    owner_session,
+)
 
 CREATIVES = "/v1/marketing/creatives"
 
@@ -441,6 +448,193 @@ async def test_asset_id_never_shows_another_tenants_image(
 
     assert my_view.json()["asset_id"] is None
     assert their_view.json()["asset_id"] == their_asset
+
+
+async def _store_run(
+    connection: AsyncConnection,
+    tenant: SeededTenant,
+    creative_id: str,
+    kind: ValidationInputKind,
+    created_at: datetime,
+    *,
+    version: int = 1,
+    asset_id: str | None = None,
+    policy_version: int = 1,
+    outcome: Outcome = Outcome.PASS,
+) -> str:
+    # A finished run as the validation worker stores it; image runs pin their asset.
+    assert tenant.policy_bundle_id is not None
+    run_id = uuid4()
+    async with owner_session(connection, tenant.tenant_id) as db:
+        db.add(
+            ValidationRun(
+                id=run_id,
+                tenant_id=tenant.tenant_id,
+                creative_id=UUID(creative_id),
+                creative_version=version,
+                input_kind=kind,
+                state=ExecutionState.SUCCEEDED,
+                outcome=outcome,
+                input_hash="1" * 64,
+                asset_id=None if asset_id is None else UUID(asset_id),
+                asset_checksum_sha256=None if asset_id is None else "0" * 64,
+                policy_bundle_id=tenant.policy_bundle_id,
+                policy_bundle_version=policy_version,
+                study_snapshot_version=1,
+                result={"gates": [], "rule_results": [], "findings": [], "coverage_gaps": []},
+                created_by="creator-a",
+                evaluated_at=created_at,
+                created_at=created_at,
+            )
+        )
+    return str(run_id)
+
+
+async def test_detail_returns_the_newest_run_of_each_check_of_the_current_version(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    created = await _create(client, auth, world)
+    asset_id = await _store_asset(connection, world.a, created["id"], 1, datetime.now(UTC))
+    now = datetime.now(UTC)
+    # Stored out of order, so insertion order cannot be what picks the newest.
+    image = await _store_run(
+        connection, world.a, created["id"], ValidationInputKind.IMAGE, now, asset_id=asset_id
+    )
+    caption = await _store_run(connection, world.a, created["id"], ValidationInputKind.TEXT, now)
+    brief = await _store_run(connection, world.a, created["id"], ValidationInputKind.BRIEF, now)
+    await _store_run(
+        connection,
+        world.a,
+        created["id"],
+        ValidationInputKind.BRIEF,
+        now - timedelta(minutes=5),
+        outcome=Outcome.FAIL,
+    )
+
+    response = await client.get(
+        f"{CREATIVES}/{created['id']}", headers=auth("creator-a", world.a.tenant_id)
+    )
+
+    assert response.status_code == 200
+    runs = response.json()["validation_runs"]
+    assert [(run["validation_run_id"], run["input_kind"]) for run in runs] == [
+        (brief, "brief"),
+        (caption, "text"),
+        (image, "image"),
+    ]
+    assert all(run["creative_version"] == 1 for run in runs)
+    assert all(run["state"] == "SUCCEEDED" and run["outcome"] == "PASS" for run in runs)
+    assert all(run["is_current"] for run in runs)
+    assert [run["asset_id"] for run in runs] == [None, None, asset_id]
+
+
+async def test_detail_leaves_out_runs_of_older_versions(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    created = await _create(client, auth, world)
+    url = f"{CREATIVES}/{created['id']}"
+    await _store_run(
+        connection, world.a, created["id"], ValidationInputKind.BRIEF, datetime.now(UTC)
+    )
+
+    edited = await client.patch(
+        url,
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": '"1"'}),
+        json={"caption": "A new caption."},
+    )
+    caption = await _store_run(
+        connection, world.a, created["id"], ValidationInputKind.TEXT, datetime.now(UTC), version=2
+    )
+    current = await client.get(url, headers=auth("creator-a", world.a.tenant_id))
+
+    assert edited.status_code == 200
+    assert edited.json()["validation_runs"] == []
+    assert [run["validation_run_id"] for run in current.json()["validation_runs"]] == [caption]
+
+
+async def test_detail_run_checked_under_an_older_policy_is_not_current(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    created = await _create(client, auth, world)
+    run_id = await _store_run(
+        connection,
+        world.a,
+        created["id"],
+        ValidationInputKind.BRIEF,
+        datetime.now(UTC),
+        policy_version=0,
+    )
+
+    detail = await client.get(
+        f"{CREATIVES}/{created['id']}", headers=auth("creator-a", world.a.tenant_id)
+    )
+    single = await client.get(
+        f"/v1/marketing/validations/{run_id}", headers=auth("creator-a", world.a.tenant_id)
+    )
+
+    assert detail.json()["validation_runs"][0]["is_current"] is False
+    assert single.json()["is_current"] is False
+
+
+async def test_version_history_returns_each_versions_own_image(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    created = await _create(client, auth, world)
+    url = f"{CREATIVES}/{created['id']}"
+    now = datetime.now(UTC)
+    first = await _store_asset(connection, world.a, created["id"], 1, now)
+    await _store_asset(connection, world.a, created["id"], 1, now - timedelta(minutes=5))
+    await client.patch(
+        url,
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": '"1"'}),
+        json={"current_prompt": "Revised prompt."},
+    )
+    await client.patch(
+        url,
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": '"2"'}),
+        json={"caption": "Revised caption."},
+    )
+    third = await _store_asset(connection, world.a, created["id"], 3, now)
+
+    versions = await client.get(f"{url}/versions", headers=auth("creator-a", world.a.tenant_id))
+    detail = await client.get(url, headers=auth("creator-a", world.a.tenant_id))
+
+    assert versions.status_code == 200
+    assert [(item["version"], item["asset_id"]) for item in versions.json()["items"]] == [
+        (3, third),
+        (2, None),
+        (1, first),
+    ]
+    # The current version's entry and the detail name the same image.
+    assert detail.json()["asset_id"] == third
+
+
+async def test_version_history_names_each_versions_own_author(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    async with owner_session(connection, world.a.tenant_id) as db:
+        db.add(Membership(tenant_id=world.a.tenant_id, user_sub="creator-c", roles=["creator"]))
+        await db.flush()
+        db.add(
+            MembershipStudy(
+                tenant_id=world.a.tenant_id, user_sub="creator-c", study_id=world.a.study_id
+            )
+        )
+    created = await _create(client, auth, world)
+    url = f"{CREATIVES}/{created['id']}"
+    edited = await client.patch(
+        url,
+        headers=auth("creator-c", world.a.tenant_id, **{"If-Match": '"1"'}),
+        json={"caption": "Revised caption."},
+    )
+
+    versions = await client.get(f"{url}/versions", headers=auth("creator-a", world.a.tenant_id))
+
+    assert edited.status_code == 200, edited.text
+    assert [
+        (item["version"], item["created_by"], item["created_by_name"])
+        for item in versions.json()["items"]
+    ] == [(2, "creator-c", None), (1, "creator-a", CREATOR_A_NAME)]
 
 
 # Text in the image and the story format (NRC-2)
