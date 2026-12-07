@@ -1,11 +1,21 @@
 # Application settings, loaded from the environment (see .env.example).
 
+import re
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, HttpUrl, SecretStr, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    SecretStr,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.core.media_types import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
@@ -16,6 +26,22 @@ AppEnv = Literal["local", "demo", "staging", "production"]
 MetaAdsAccess = Literal["standard", "in_review", "advanced"]
 # Environments where simulated data and locally signed tokens are allowed.
 NON_PRODUCTION_ENVS: Final[frozenset[str]] = frozenset({"local", "demo"})
+# A DNS host name, lower case (ADS_APPLY_HOSTS).
+_HOSTNAME: Final = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", re.ASCII)
+# NRC-52: off (default, nothing is sent), simulator (labelled, local/demo only) or live.
+AdsMode = Literal["off", "simulator", "live"]
+
+
+class AdSitePreset(BaseModel):
+    """A study site an ad may target by radius (NRC-52 seam; NRC-53 owns the real presets)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    label: str = Field(min_length=1, max_length=120)
+    latitude: Decimal = Field(ge=-90, le=90, max_digits=9, decimal_places=6)
+    longitude: Decimal = Field(ge=-180, le=180, max_digits=10, decimal_places=6)
+
+
 # lease_outbox_events() clamps its lease to the same range in SQL; keep the two in sync.
 LEASE_MIN_SECONDS = 5
 LEASE_MAX_SECONDS = 600
@@ -310,6 +336,31 @@ class Settings(RetrievalSettings):
     # How often the worker's schedule reconciler repairs lost dispatch events.
     publication_reconcile_interval_seconds: float = Field(default=30, gt=0, le=3600)
 
+    # Running a published Page post as a Meta ad (NRC-52). See docs/ads.md.
+    # off: creating and changing ads answers 501 and nothing is sent. simulator: a labelled fake
+    # Marketing API in memory (APP_ENV=local or demo only). live: the Marketing API on the social
+    # set's bound ad account.
+    ads_mode: AdsMode = "off"
+    # Site presets by key (JSON object): {"doral": {"label": "...", "latitude": .., "longitude":
+    # ..}}. Empty means no ad can be targeted. NRC-53 replaces this with checked presets.
+    ads_site_presets: dict[str, AdSitePreset] = Field(default_factory=dict)
+    # Hosts an ad's apply link may point to (NRC-63 seam), comma separated, e.g.
+    # apply.example.org. Empty: no apply link and no campaign code is accepted.
+    ads_apply_hosts: Annotated[tuple[str, ...], NoDecode] = ()
+    # Query parameter that carries the campaign code on clicks (Meta url_tags). Agree it with
+    # the apply page (NRC-63) before changing.
+    ads_campaign_code_param: str = Field(default="nrc_cc", pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    # Budget bounds in the ad account currency's basic unit (cents for USD), and run length.
+    ads_min_daily_budget: int = Field(default=500, ge=100, le=1_000_000)
+    ads_max_daily_budget: int = Field(default=50_000, ge=100, le=10_000_000)
+    ads_max_lifetime_budget: int = Field(default=500_000, ge=100, le=100_000_000)
+    ads_max_run_days: int = Field(default=92, ge=2, le=366)
+    # A Meta call recorded as in flight this recently may still be running: reconciling waits.
+    ads_in_flight_grace_seconds: int = Field(default=120, ge=10, le=3600)
+    # How often the connector worker pauses ads of studies that stopped recruiting, and ads
+    # still running in a tenant that pressed the emergency stop.
+    ads_sweep_interval_seconds: float = Field(default=300, gt=0, le=86_400)
+
     # Text judge for policy validation (NRC-7). "off" uses no model judge, "simulator" returns
     # labelled SIMULATED answers (local and demo only), "live" calls Amazon Bedrock and never
     # falls back to the simulator. The Bedrock region is AWS_REGION and the client retries are
@@ -484,6 +535,7 @@ class Settings(RetrievalSettings):
     @field_validator(
         "cognito_client_ids",
         "cors_origins",
+        "ads_apply_hosts",
         "higgsfield_output_hosts",
         "higgsfield_models",
         "upload_image_types",
@@ -617,6 +669,7 @@ class Settings(RetrievalSettings):
                 ("DEV_JWKS_FILE", self.dev_jwks_file),
                 ("MALWARE_SCAN_MODE=simulator", self.malware_scan_mode == "simulator"),
                 ("PUBLISHING_MODE=simulator", self.publishing_mode == "simulator"),
+                ("ADS_MODE=simulator", self.ads_mode == "simulator"),
                 ("APPROVAL_REQUIRE_SEPARATION=false", not self.approval_require_separation),
             )
             if on
@@ -626,6 +679,21 @@ class Settings(RetrievalSettings):
                 f"{', '.join(enabled)} cannot be used when APP_ENV={self.app_env!r}; "
                 "set APP_ENV=local (or demo) for development"
             )
+        return self
+
+    @field_validator("ads_apply_hosts")
+    @classmethod
+    def _apply_hosts_are_hostnames(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        hosts = tuple(host.lower() for host in value)
+        for host in hosts:
+            if not _HOSTNAME.fullmatch(host):
+                raise ValueError(f"ADS_APPLY_HOSTS: {host!r} is not a host name")
+        return hosts
+
+    @model_validator(mode="after")
+    def _ad_budget_bounds_in_order(self) -> Self:
+        if self.ads_min_daily_budget > self.ads_max_daily_budget:
+            raise ValueError("ADS_MIN_DAILY_BUDGET must not exceed ADS_MAX_DAILY_BUDGET")
         return self
 
     @model_validator(mode="after")

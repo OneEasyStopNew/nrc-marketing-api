@@ -1879,9 +1879,12 @@ async def test_a_report_with_too_many_pages_is_refused(monkeypatch: pytest.Monke
 
 def test_no_meta_pixel_or_conversions_api_in_the_service() -> None:
     # Nothing about patients or leads is sent to Meta: no Pixel snippet and no Conversions API
-    # events endpoint anywhere in the app.
+    # events endpoint anywhere in the app. NRC-52's audit route /ad-runs/{ad_run_id}/events reads
+    # our own table, not Meta, so it is not counted.
     sources = Path(__file__).resolve().parents[1] / "app"
-    pattern = re.compile(r"fbq\(|fbevents|connect\.facebook\.net|/events\b|conversions_api", re.I)
+    pattern = re.compile(
+        r"fbq\(|fbevents|connect\.facebook\.net|(?<!\{ad_run_id\})/events\b|conversions_api", re.I
+    )
     offenders = [
         str(path)
         for path in sources.rglob("*.py")

@@ -1,6 +1,7 @@
 # Database models. Importing this package registers every table on Base.metadata.
 
 from app.models.ad_accounts import SocialSetAdAccount
+from app.models.ad_runs import AdRun, AdRunEvent, StudyAdSettings, TenantAdControl
 from app.models.ad_spend import AdCampaign, AdCampaignAd, AdDailyMetric, AdSpendSync
 from app.models.approvals import Approval, ApprovalInvalidation
 from app.models.assets import Asset, AssetArchiveEvent
@@ -62,6 +63,8 @@ __all__ = [
     "AdCampaign",
     "AdCampaignAd",
     "AdDailyMetric",
+    "AdRun",
+    "AdRunEvent",
     "AdSpendSync",
     "Approval",
     "ApprovalInvalidation",
@@ -108,8 +111,10 @@ __all__ = [
     "StorageCleanupCursor",
     "StorageCleanupIntent",
     "Study",
+    "StudyAdSettings",
     "StudySnapshot",
     "Tenant",
+    "TenantAdControl",
     "TenantPublishingPause",
     "TextSuggestion",
     "TextValidationSet",

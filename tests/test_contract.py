@@ -17,6 +17,13 @@ from app.schemas.ad_accounts import (
     MetaAdsConnectionRead,
     SocialSetAdAccountRead,
 )
+from app.schemas.ad_runs import (
+    AdControlsRead,
+    AdRunEventList,
+    AdRunPage,
+    AdRunRead,
+    StudyAdSettingsRead,
+)
 from app.schemas.ad_spend import AdCampaignPage, AdPage, AdSpendSummaryRead, AdSpendSyncRequestRead
 from app.schemas.analytics import GenerationAnalytics, SocialAnalytics, ValidationAnalytics
 from app.schemas.approvals import ApprovalHistory, ApprovalManifestRead, ApprovalRead
@@ -109,7 +116,11 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AccountCapabilityRead,
         AdAccountHealthRead,
         AdCampaignPage,
+        AdControlsRead,
         AdPage,
+        AdRunEventList,
+        AdRunPage,
+        AdRunRead,
         AdSpendSummaryRead,
         AdSpendSyncRequestRead,
         ApprovalHistory,
@@ -166,6 +177,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         SocialSetPage,
         SocialSetRead,
         SocialSetAdAccountRead,
+        StudyAdSettingsRead,
         StudyPage,
         StudyRead,
         StudySnapshotPage,

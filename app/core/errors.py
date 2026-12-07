@@ -418,3 +418,54 @@ class PolicySourceStorageUnavailableError(DependencyUnavailableError):
 class FeatureNotAvailableError(AppError):
     code = "NOT_IMPLEMENTED"
     default_message = "This endpoint is part of the agreed contract but is not implemented yet."
+
+
+class AdNotAllowedError(ConflictError):
+    # NRC-52: a check refused creating or activating an ad. details.reason says which one (e.g.
+    # POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, STUDY_NOT_RECRUITING, IRB_NUMBER_MISSING,
+    # AD_ACCOUNT_NOT_READY, AUDIENCE_NOT_ALLOWED); the rest of details is its evidence.
+    code = "AD_NOT_ALLOWED"
+    default_message = "This ad cannot be run."
+
+
+class AdRunExistsError(ConflictError):
+    # One ad run per publication; details.ad_run_id is the existing one.
+    code = "AD_RUN_EXISTS"
+    default_message = "This post already has an ad run."
+
+
+class AdRunStateError(ConflictError):
+    # details.state, and details.pending_operation when a Meta change is still in flight.
+    code = "AD_RUN_STATE_CONFLICT"
+    default_message = "The ad run is not in a state that allows this."
+
+
+class AdsStoppedError(ConflictError):
+    code = "ADS_STOPPED"
+    default_message = "Ads are stopped for this tenant (emergency stop)."
+
+
+class SpendCapExceededError(ConflictError):
+    # details: month, cap, committed, requested, currency (basic units).
+    code = "SPEND_CAP_EXCEEDED"
+    default_message = "This budget could take the study over its monthly ad spend cap."
+
+
+class SecondPersonRequiredError(PermissionDeniedError):
+    # Two-person rule for ads: whoever created the run or asked for the budget change cannot
+    # also activate or approve it.
+    code = "SECOND_PERSON_REQUIRED"
+    default_message = "A second person must approve this: you created or requested it."
+
+
+class AdInputError(AppError):
+    # A budget, date or audience value outside what is allowed. details.field and details.limit.
+    code = "AD_INPUT_INVALID"
+    default_message = "The ad settings are outside the allowed limits."
+
+
+class MetaAdsRefusedError(AppError):
+    # Meta refused a change to a live ad (pause, activate, budget). details.meta_code,
+    # details.meta_subcode. Nothing changed in Marketing; retrying may help when retryable.
+    code = "META_REFUSED"
+    default_message = "Meta refused the change; nothing changed."
