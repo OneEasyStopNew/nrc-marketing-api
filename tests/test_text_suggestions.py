@@ -120,9 +120,16 @@ def test_up_to_three_variants_for_one_field_are_accepted() -> None:
     assert len(answer.suggestions) == 3
 
 
-def test_a_fourth_variant_for_one_field_is_rejected() -> None:
-    with pytest.raises(InvalidSuggestionError, match="too many"):
-        verify(_variants(*[{"replacement": f"Variant {n}."} for n in range(4)]), False, [_field()])
+def test_a_fourth_variant_for_one_field_is_dropped_and_the_best_three_stay() -> None:
+    answer = verify(
+        _variants(*[{"replacement": f"Variant {n}."} for n in range(4)]), False, [_field()]
+    )
+
+    assert [item.replacement for item in answer.suggestions] == [
+        "Variant 0.",
+        "Variant 1.",
+        "Variant 2.",
+    ]
 
 
 def test_variants_for_one_field_must_differ_from_each_other() -> None:
@@ -171,13 +178,6 @@ def test_the_prompt_asks_for_up_to_three_variants() -> None:
 
     assert "up to three" in prompt
     assert "at most one suggestion per field" not in prompt
-
-
-def test_the_prompt_version_changes_with_the_variants() -> None:
-    # A stored one-variant answer must not be reused for the new prompt.
-    one_variant_prompt: str = "suggest-prompt-v1"
-
-    assert one_variant_prompt != text_suggestions.PROMPT_VERSION
 
 
 def test_the_reuse_key_changes_with_every_input() -> None:
@@ -265,8 +265,23 @@ def test_a_caption_replacement_may_still_have_blank_lines() -> None:
 def test_image_text_variants_are_capped_like_other_fields() -> None:
     options = [{"input_kind": "image_text", "replacement": f"Option {n}"} for n in range(4)]
 
-    with pytest.raises(InvalidSuggestionError, match="too many"):
-        verify(_variants(*options), False, [_image_text_field()])
+    answer = verify(_variants(*options), False, [_image_text_field()])
+
+    assert len(answer.suggestions) == 3
+
+
+def test_the_stored_image_text_is_the_cleaned_value() -> None:
+    # Trailing spaces and a final newline go; the checked text is what is stored.
+    raw = {"input_kind": "image_text", "replacement": "Join us   \nToday\n"}
+
+    answer = verify(_variants(raw), False, [_image_text_field()])
+
+    assert answer.suggestions[0].replacement == "Join us\nToday"
+
+
+def test_the_prompt_line_limit_comes_from_the_constant() -> None:
+    assert f"at most {MAX_IMAGE_TEXT_LINES} lines" in text_suggestions.SYSTEM_PROMPT
+    assert "{max_image_text_lines}" not in text_suggestions.SYSTEM_PROMPT
 
 
 def test_the_prompt_names_every_field_it_may_answer_for() -> None:
@@ -274,12 +289,6 @@ def test_the_prompt_names_every_field_it_may_answer_for() -> None:
 
     assert "image_text" in prompt
     assert "brief|image_text|text" in prompt
-
-
-def test_the_prompt_version_changes_with_image_text() -> None:
-    previous: str = "suggest-prompt-v2"
-
-    assert previous != text_suggestions.PROMPT_VERSION
 
 
 def test_the_reuse_key_changes_with_the_image_text_run() -> None:

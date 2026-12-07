@@ -397,7 +397,7 @@ def _image_answer(request: JudgeRequest, scenario: SimulatedJudgeScenario) -> Im
 
 def _suggest(request: JudgeRequest, scenario: SimulatedJudgeScenario) -> SuggestAnswer:
     # Removes each flagged excerpt; a field failed for something missing gets a labelled note
-    # instead (it still fails the code checks, so the verifier drops it).
+    # instead (it still fails the code checks, so the verifier drops it). Two options per field.
     items = []
     for field in request.suggest_fields:
         text = field.text
@@ -413,6 +413,15 @@ def _suggest(request: JudgeRequest, scenario: SimulatedJudgeScenario) -> Suggest
                 scope=SuggestionScope.FLAGGED_PART,
                 rule_ids=list(field.failed_rule_ids),
                 rationale=f"{_SIMULATED_PREFIX}removed the flagged wording",
+            )
+        )
+        # A second, different option, so a local run shows the "pick one of several" view.
+        items.append(
+            items[-1].model_copy(
+                update={
+                    "replacement": f"{text} [SIMULATED: second option]",
+                    "rationale": f"{_SIMULATED_PREFIX}the same fix with a note",
+                }
             )
         )
     if scenario is SimulatedJudgeScenario.FAKE_CITATION and items:

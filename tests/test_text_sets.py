@@ -3,6 +3,7 @@
 # Tenant A's graph is checked by code alone (conftest default), so fields need no model call and
 # the simulator scenario only drives the suggestion step.
 
+import json
 from collections.abc import Iterator
 from typing import Any
 from uuid import UUID, uuid4
@@ -27,7 +28,7 @@ from app.services.validations import (
     VALIDATION_RUN_EVENT,
 )
 from app.workers.connector import JobRunHandler, ValidationJobHandler, run_once
-from tests.conftest import APP_ROLE, WORKER_ROLE, AuthHeaders, Sessions, World, as_role
+from tests.conftest import APP_ROLE, WORKER_ROLE, AuthHeaders, Sessions, World, as_role, owner_sql
 
 API = "/v1/marketing"
 CLEAN_PROMPT = "Adults with high blood pressure talk with a nurse in a bright clinic waiting room."
@@ -208,13 +209,16 @@ async def test_each_field_is_flagged_and_a_failed_field_gets_a_checked_suggestio
     suggestions = done["suggestions"]
     assert (suggestions["result"], suggestions["is_simulated"]) == ("READY", True)
     assert suggestions["prompt_version"] == text_suggestions.PROMPT_VERSION
-    # The caption's simulated fix still lacks the disclosure, so the code checks drop it.
-    (item,) = suggestions["items"]
+    # The caption's simulated fix still lacks the disclosure, so the code checks drop it. The
+    # brief gets the simulator's two options, in the order stored.
+    item, second = suggestions["items"]
     assert (item["input_kind"], item["rule_ids"], item["scope"]) == (
         "brief",
         ["REC-04"],
         "FLAGGED_PART",
     )
+    assert second["input_kind"] == "brief"
+    assert second["replacement"] == f"{item['replacement']} [SIMULATED: second option]"
     assert "Guaranteed" not in item["replacement"]
     assert item["rationale"].startswith("SIMULATED: ")
 
@@ -560,9 +564,9 @@ async def test_a_wrong_age_range_in_image_text_flags_that_field_only(
     assert by_kind["brief"]["outcome"] == by_kind["text"]["outcome"] == "PASS"
     assert by_kind["image_text"]["outcome"] == "FAIL"
     assert [x["rule_id"] for x in by_kind["image_text"]["findings"]] == ["REC-08"]
-    (item,) = done["suggestions"]["items"]
-    assert (item["input_kind"], item["rule_ids"]) == ("image_text", ["REC-08"])
-    assert "18-65" not in item["replacement"]
+    items = done["suggestions"]["items"]
+    assert [(i["input_kind"], i["rule_ids"]) for i in items] == [("image_text", ["REC-08"])] * 2
+    assert "18-65" not in items[0]["replacement"]
 
 
 async def test_a_promise_and_a_payment_in_image_text_are_both_flagged(
@@ -575,9 +579,14 @@ async def test_a_promise_and_a_payment_in_image_text_are_both_flagged(
     done = await _read(client, auth, world, accepted["text_set_id"])
 
     by_kind = {f["input_kind"]: f for f in done["fields"]}
-    flagged = {x["rule_id"] for x in by_kind["image_text"]["findings"]}
-    assert {"REC-04", "REC-08"} <= flagged
+    failed = {r["rule_id"] for r in by_kind["image_text"]["rule_results"] if r["result"] == "FAIL"}
+    # REC-06 (payment emphasis) is a model-judged rule in this fixture graph; with the model off
+    # it fails only in the synthetic graph (tests/test_rules.py asserts all three there).
+    assert failed == {"REC-04", "REC-08"}
     assert "REC-07" not in {r["rule_id"] for r in by_kind["image_text"]["rule_results"]}
+    # The part that follows: the field gets an option and it reaches the GET (best first).
+    kinds = {i["input_kind"] for i in done["suggestions"]["items"]}
+    assert "image_text" in kinds
 
 
 async def test_unchanged_image_text_keeps_its_result_when_a_caption_is_added(
@@ -618,3 +627,73 @@ async def test_image_text_over_the_draft_limit_is_refused_before_validation(
     )
 
     assert response.status_code == 422
+
+
+class ThreeOptionJudge(SimulatedTextJudge):
+    # Answers the suggestion step with three options for the first failed field: the first one
+    # still breaks a code rule (it keeps "Guaranteed"), so only the other two may come back.
+    async def judge(self, request: JudgeRequest) -> JudgeReply:
+        if request.purpose != "suggest":
+            return await super().judge(request)
+        field = request.suggest_fields[0]
+        options = [
+            f"{field.text} Guaranteed.",
+            "A clean option about the study.",
+            "Another clean option about the study.",
+        ]
+        answer = {
+            "suggestions": [
+                {
+                    "input_kind": field.input_kind,
+                    "replacement": text,
+                    "scope": "WHOLE_FIELD",
+                    "rule_ids": list(field.failed_rule_ids),
+                    "rationale": "Stub option.",
+                }
+                for text in options
+            ]
+        }
+        return self._reply(json.dumps(answer), "end_turn")
+
+
+async def test_three_options_are_stored_and_read_back_best_first_without_the_rule_breaker(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    creative = await _creative(client, auth, world, RISKY_PROMPT, CLEAN_CAPTION)
+    accepted = await _accepted(client, auth, world, creative)
+
+    await _work(sessions, judge=ThreeOptionJudge())
+    done = await _read(client, auth, world, accepted["text_set_id"])
+
+    items = done["suggestions"]["items"]
+    assert [i["replacement"] for i in items] == [
+        "A clean option about the study.",
+        "Another clean option about the study.",
+    ]
+    assert {i["input_kind"] for i in items} == {"brief"}
+
+
+async def test_a_text_set_made_before_image_text_does_not_read_as_not_provided(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    # An older set has no image_text run, but its version now holds image text: that text was never
+    # checked, so it is not "not provided" and the set cannot read as a clean PASS.
+    creative = await _creative(client, auth, world, image_text=S02_IMAGE_TEXT)
+    accepted = await _accepted(client, auth, world, creative)
+    await _work(sessions)
+    await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "UPDATE text_validation_sets SET field_runs = field_runs - 'image_text' WHERE id = :id",
+        {"id": accepted["text_set_id"]},
+    )
+
+    done = await _read(client, auth, world, accepted["text_set_id"])
+
+    assert "image_text" not in done["not_provided"]
+    assert [f["input_kind"] for f in done["fields"]] == ["brief"]
+    assert (done["outcome"], done["is_current"]) == ("NEEDS_REVIEW", False)

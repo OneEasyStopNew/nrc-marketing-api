@@ -128,6 +128,14 @@ async def test_the_runtime_rules_become_a_proposed_graph(
     assert reviews == {(ReviewState.PROPOSED, ProposalOrigin.IMPORT)}
     image_only = next(node for node in nodes if node.node_key == "IMG-01")
     assert image_only.input_kinds == ["image"]
+    # A rule on the caption also runs on the words inside the image (api#56); the claim and
+    # payment rules would otherwise never run on image text.
+    on_text = [node for node in nodes if "text" in node.input_kinds]
+    assert on_text
+    assert all("image_text" in node.input_kinds for node in on_text)
+    assert not any(
+        "image_text" in node.input_kinds for node in nodes if "text" not in node.input_kinds
+    )
     assert not {"CH-01", "FED-01", "FED-10", "ORG-01"} & {node.node_key for node in nodes}
 
 

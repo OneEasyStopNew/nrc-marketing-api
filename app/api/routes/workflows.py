@@ -53,8 +53,9 @@ _VALIDATIONS: dict[int | str, dict[str, Any]] = {
     "/validations",
     tags=["validations"],
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Validate a brief, caption or image",
-    description="Briefs and captions are queued as a job (state QUEUED) and checked against the "
+    summary="Validate a brief, caption, image text or image",
+    description="Briefs, captions and image text (input_kind image_text, the words inside the "
+    "image) are queued as a job (state QUEUED) and checked against the "
     "active policy and the study facts by the worker: poll GET /validations/{validation_run_id} "
     "until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); "
     "without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, "
@@ -110,9 +111,10 @@ async def create_validation(
     "reused exactly as POST /validations does, and queues a suggestion step that runs once every "
     "field is checked. Poll GET /validations/text-sets/{text_set_id} until state is SUCCEEDED. "
     "The set's outcome is the strictest of its fields' outcomes: PASS only when every field with "
-    "text passed. For each field with a failed rule the model proposes a replacement, using all "
-    "the fields together; suggestions are never applied and are not validated: edit the "
-    "creative and validate the new version. Every job the set queues needs a slot under the "
+    "text passed. For each field with a failed rule the model proposes up to three replacement "
+    "options (items, best first), using all the fields together; suggestions are never applied "
+    "and are not validated: edit the creative and validate the new version. Every job the set "
+    "queues needs a slot under the "
     "tenant's validation limit; if they don't all fit, nothing is queued (429). A retry with the "
     "same Idempotency-Key and body returns the original set. A field whose equal run is already "
     "queued or running for this version (an earlier click, or POST /validations) points at "
