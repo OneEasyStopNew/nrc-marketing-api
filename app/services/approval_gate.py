@@ -42,6 +42,7 @@ from sqlalchemy import ColumnElement, and_, case, false, func, or_, select, tupl
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.errors import AppError
 from app.models import (
     Asset,
     Creative,
@@ -838,7 +839,11 @@ def _content_hash(
         return checksum
     if kind is ValidationInputKind.TEXT:
         return None if caption is None else input_hash(kind, caption)
-    return input_hash(kind, prompt)
+    if kind is ValidationInputKind.BRIEF:
+        return input_hash(kind, prompt)
+    # Image text is advice, not an approval input (api#56): a kind that gets here by mistake must
+    # not be checked against the brief's hash.
+    raise AppError(f"No approval content hash for input kind {kind.value}.")
 
 
 def _image_pin(asset: ManifestAsset | None) -> ImageRunPin | None:

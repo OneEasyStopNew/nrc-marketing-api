@@ -12,6 +12,7 @@ from app.api.deps import (
     DemoStubsDep,
     IdempotencyKey,
     IfMatch,
+    RequestTime,
     SettingsDep,
     StorageDep,
 )
@@ -28,7 +29,8 @@ from app.schemas.creatives import (
     MediaAttach,
 )
 from app.schemas.policies import GenerationEligibility
-from app.services import creative_media, creatives, eligibility
+from app.schemas.workspace_search import DraftPage, DraftQuery
+from app.services import creative_media, creatives, draft_search, eligibility
 
 router = APIRouter(prefix="/creatives", tags=["creatives"])
 
@@ -57,6 +59,22 @@ async def create_creative(
     if replayed:
         response.headers["Idempotent-Replayed"] = "true"
     return creative
+
+
+@router.post(
+    "/search",
+    summary="Search the drafts, one numbered page at a time",
+    description="Read-only, so no Idempotency-Key: a POST only so the search words (which can "
+    "hold words of a prompt) stay out of URLs and access logs (OR-102). Lists the current "
+    "version of every draft in the studies the caller may use. counts holds the drafts that "
+    "match every filter except validation, per check result. Days are whole UTC days, both "
+    "ends included; a page past the end returns the last page. Ties sort by id.",
+    responses={422: {"model": ErrorBody, "description": "Unknown field, sort or page size."}},
+)
+async def search_creatives(
+    body: DraftQuery, ctx: CreativeReader, db: DbSession, now: RequestTime
+) -> DraftPage:
+    return await draft_search.search_drafts(db, ctx, body, now)
 
 
 @router.get(

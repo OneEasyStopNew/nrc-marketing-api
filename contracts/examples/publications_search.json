@@ -1,0 +1,141 @@
+{
+  "_note": "Sample answers of POST /v1/marketing/publications/search, the Publications page (web PR #17, workspace.ts PublicationPageSchema). Read only: no Idempotency-Key. All data is synthetic; ids and permalinks are made up. A backend publication goes to one account, so channels always has one entry. publish_at is the local wall time in timezone (null and timezone UTC for a publish-now post). Validated against the API schema by tests/test_contract.py and against the UI's zod rules by tests/test_publication_search.py. Field and state mapping: docs/publications-search.md.",
+  "publications_search_calendar": {
+    "request": "POST /v1/marketing/publications/search  (publisher, X-Tenant-Id: 7b0e6a52-...)  {\"sort\": \"publish_at\", \"direction\": \"asc\", \"page\": 1, \"page_size\": 20, \"publish_from\": \"2026-12-01\", \"publish_to\": \"2026-12-31\"}",
+    "status": 200,
+    "schema": "PublicationSearchPage",
+    "body": {
+      "items": [
+        {
+          "publication_id": "8d1f3a5c-7e9b-4c2d-8f1a-3b5c7d9e1f2a",
+          "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
+          "creative_version": 2,
+          "study_title": "[SYNTHETIC] Hypertension Study",
+          "caption": "Adults with high blood pressure may be able to join a research study near you.",
+          "publish_at": "2026-12-03T10:00:00",
+          "timezone": "America/New_York",
+          "state": "PUBLISHED",
+          "state_reason": null,
+          "created_by": "publisher-sub-6f1d",
+          "created_at": "2026-12-01T16:20:00Z",
+          "channels": [
+            {
+              "account_id": "2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e",
+              "channel": "facebook",
+              "account_name": "Synthetic Clinic North",
+              "format": "Feed image",
+              "state": "PUBLISHED",
+              "permalink": "https://www.facebook.com/104729384756201_122110938475610",
+              "error": null
+            }
+          ]
+        },
+        {
+          "publication_id": "3f6a9c2e-1b4d-4e7f-8a0b-2c5d8e1f4a7b",
+          "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
+          "creative_version": 3,
+          "study_title": "[SYNTHETIC] Hypertension Study",
+          "caption": "Adults with high blood pressure may be able to join a research study near you.",
+          "publish_at": "2026-12-10T09:30:00",
+          "timezone": "America/New_York",
+          "state": "SCHEDULED",
+          "state_reason": null,
+          "created_by": "publisher-sub-6f1d",
+          "created_at": "2026-12-02T10:15:00Z",
+          "channels": [
+            {
+              "account_id": "2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e",
+              "channel": "facebook",
+              "account_name": "Synthetic Clinic North",
+              "format": "Feed image",
+              "state": "SCHEDULED",
+              "permalink": null,
+              "error": null
+            }
+          ]
+        },
+        {
+          "publication_id": "c4e6a8b0-2d4f-4a6b-8c0d-2e4f6a8b0c2d",
+          "creative_id": "9b1d3f5a-7c9e-4b2d-8f4a-6c8e0a2b4d6f",
+          "creative_version": 1,
+          "study_title": "[SYNTHETIC] Sleep Apnea Study",
+          "caption": "Do you snore or wake up tired? Learn about a sleep research study.",
+          "publish_at": "2026-12-11T08:00:00",
+          "timezone": "Europe/London",
+          "state": "FAILED",
+          "state_reason": "Meta rejected the post: the image is smaller than the minimum size.",
+          "created_by": "publisher-sub-6f1d",
+          "created_at": "2026-12-04T09:05:00Z",
+          "channels": [
+            {
+              "account_id": "6a8c0e2f-4b6d-4f8a-9c1e-3f5b7d9a1c3e",
+              "channel": "facebook",
+              "account_name": "Synthetic Clinic South",
+              "format": "Feed image",
+              "state": "FAILED",
+              "permalink": null,
+              "error": "Meta rejected the post: the image is smaller than the minimum size."
+            }
+          ]
+        }
+      ],
+      "total": 3,
+      "page": 1,
+      "page_size": 20,
+      "counts": {
+        "upcoming": 1,
+        "attention": 1,
+        "history": 1
+      },
+      "by_day": {
+        "2026-12-03": 1,
+        "2026-12-10": 1,
+        "2026-12-11": 1
+      }
+    }
+  },
+  "publications_search_upcoming": {
+    "request": "POST /v1/marketing/publications/search  (publisher, X-Tenant-Id: 7b0e6a52-...)  {\"view\": \"upcoming\", \"q\": \"sleep\", \"sort\": \"publish_at\", \"direction\": \"asc\", \"page\": 1, \"page_size\": 10}",
+    "status": 200,
+    "schema": "PublicationSearchPage",
+    "body": {
+      "items": [
+        {
+          "publication_id": "e2a4c6e8-0b2d-4f6a-8c0e-4a6c8e0b2d4f",
+          "creative_id": "9b1d3f5a-7c9e-4b2d-8f4a-6c8e0a2b4d6f",
+          "creative_version": 2,
+          "study_title": "[SYNTHETIC] Sleep Apnea Study",
+          "caption": "Do you snore or wake up tired? Learn about a sleep research study.",
+          "publish_at": null,
+          "timezone": "UTC",
+          "state": "PROCESSING",
+          "state_reason": "Running the last checks before sending.",
+          "created_by": "publisher-sub-6f1d",
+          "created_at": "2026-12-06T14:02:11.482913Z",
+          "channels": [
+            {
+              "account_id": "6a8c0e2f-4b6d-4f8a-9c1e-3f5b7d9a1c3e",
+              "channel": "facebook",
+              "account_name": "Synthetic Clinic South",
+              "format": "Feed image",
+              "state": "PROCESSING",
+              "permalink": null,
+              "error": null
+            }
+          ]
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 10,
+      "counts": {
+        "upcoming": 1,
+        "attention": 1,
+        "history": 0
+      },
+      "by_day": {
+        "2026-12-11": 1
+      }
+    }
+  }
+}
