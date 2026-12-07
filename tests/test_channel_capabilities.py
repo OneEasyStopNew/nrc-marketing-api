@@ -31,7 +31,8 @@ DOCS = Path(__file__).resolve().parents[1] / "docs" / "social-accounts.md"
 KNOWN = {
     # Bumped by NRC-14: Facebook text and short video (Page Reel) are built.
     Network.FACEBOOK: ("meta-v26.0-2026-12-01", "a04ed5168ceeafeb"),
-    Network.INSTAGRAM: ("meta-v26.0-2026-12-01", "cab8bdd2b4f70a74"),
+    # Bumped by NRC-15: Instagram image and short video (Reel) are built; its own version.
+    Network.INSTAGRAM: ("instagram-v26.0-2026-12-01", "684e0f5ce6ad4bba"),
     Network.THREADS: ("threads-v1.0-2026-12-01", "02f60ab31ad27ebe"),
     Network.TIKTOK: ("tiktok-v2-2026-12-01", "222f08d419028d7f"),
     Network.LINKEDIN: ("linkedin-202611-2026-12-01", "fc741aef3f8e0d91"),
@@ -95,8 +96,11 @@ def test_meta_records_agree_with_what_nrc13_shows_on_accounts() -> None:
         assert record is not None
         image = format_rule(record, ContentType.IMAGE)
         assert image is not None
-        assert record.version == channel_accounts.CAPABILITY_VERSION == shown.version
+        assert record.version == channel_accounts.CAPABILITY_VERSIONS[channel] == shown.version
         assert image.enabled is (PostFormat.FEED_IMAGE in shown.formats)
+        short_video = format_rule(record, ContentType.SHORT_VIDEO)
+        assert short_video is not None
+        assert short_video.enabled is shown.video
         assert list(image.mime_types) == shown.image_mime_types
         assert record.text_max_chars == shown.caption_max_chars
         text = format_rule(record, ContentType.TEXT)

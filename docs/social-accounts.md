@@ -118,7 +118,7 @@ the registry; `tests/test_channel_capabilities.py` checks this table matches it.
 | Network | text | image | multi_image | video | short_video | story | link |
 |---|---|---|---|---|---|---|---|
 | facebook | supported, built | supported, built | supported | supported | supported, built | supported | supported |
-| instagram | unsupported | supported | supported | supported | supported | supported | unsupported |
+| instagram | unsupported | supported, built | supported | supported | supported, built | supported | unsupported |
 | threads | supported | supported | supported | supported | supported | unsupported | supported |
 | tiktok | unsupported | supported | supported | supported | supported | unsupported | unsupported |
 | linkedin | supported | supported | supported | supported | supported | unsupported | supported |
@@ -136,9 +136,10 @@ length, YouTube Analytics API details.
 ## Pending (not done here)
 
 - Real publishing and the scheduler: NRC-14 (Facebook, see `docs/publications.md`) enables
-  Facebook text, image and short video (Page Reel); NRC-15 / NRC-32 (Instagram, Stories,
-  carousels) and the connector tickets above follow. Until they ship, only Facebook Page
-  accounts can pass the gate.
+  Facebook text, image and short video (Page Reel); NRC-15 (`docs/instagram-publishing.md`)
+  enables Instagram single image and Reels (record version `instagram-v26.0-2026-12-01`).
+  NRC-32 (Stories, carousels, long video) and the connector tickets above follow. Until they
+  ship, only Facebook Page and Instagram accounts can pass the gate.
 - Invalidating unsent approvals when capabilities change: NRC-12 / NRC-14 act on
   `CAPABILITY_CHANGED`. This ticket provides the version and the block, not the approval records.
 - Provider app review, audits and allowlists (Meta App Review, TikTok audit, LinkedIn Community

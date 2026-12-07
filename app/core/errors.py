@@ -287,6 +287,21 @@ class AssetArchivedError(ConflictError):
     default_message = "This file was removed from the library. Restore it to use it again."
 
 
+class MediaAttachNotSupportedError(ConflictError):
+    # Attaching an upload is built for Instagram feed images only (NRC-15). details: channel,
+    # post_format.
+    code = "MEDIA_ATTACH_NOT_SUPPORTED"
+    default_message = "Uploaded images can be attached to Instagram feed posts only."
+
+
+class MediaNotConvertibleError(AppError):
+    # The upload cannot be made into an image Instagram takes. details.reason: MEDIA_TOO_SMALL,
+    # MEDIA_TOO_LARGE, MEDIA_CORRUPT, MEDIA_UNSUPPORTED_TYPE or MEDIA_CHANGED (the stored file no
+    # longer matches its recorded hash).
+    code = "MEDIA_NOT_CONVERTIBLE"
+    default_message = "This image cannot be prepared for this post."
+
+
 class AssetInUseError(ConflictError):
     # details.creatives: the drafts showing this file as their current image.
     code = "ASSET_IN_USE"

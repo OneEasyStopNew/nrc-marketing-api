@@ -1,6 +1,6 @@
 import pytest
 
-from app.models.enums import FORMAT_SPECS, PostFormat
+from app.models.enums import FORMAT_SPECS, Channel, PostFormat
 from app.schemas.common import MAX_IMAGE_TEXT_CHARS, MAX_IMAGE_TEXT_LINES
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
 from app.services.providers.prompt_templates import (
@@ -136,10 +136,12 @@ def test_every_template_has_a_builder() -> None:
         assert build_prompt(template, BRIEF, "1:1", TEXT_LINES)
 
 
-@pytest.mark.parametrize("post_format", list(FORMAT_SPECS))
-def test_every_post_format_ratio_has_wording_in_both_templates(post_format: PostFormat) -> None:
+@pytest.mark.parametrize("key", list(FORMAT_SPECS))
+def test_every_post_format_ratio_has_wording_in_both_templates(
+    key: tuple[Channel, PostFormat],
+) -> None:
     # A format added later fails here, not in the worker after the job was accepted.
-    ratio = FORMAT_SPECS[post_format].aspect_ratio
+    ratio = FORMAT_SPECS[key].aspect_ratio
 
     assert build_prompt(PromptTemplate.NT_A_V1, BRIEF, ratio)
     assert build_prompt(PromptTemplate.TA_V1, TEXT_BRIEF, ratio, TEXT_LINES)

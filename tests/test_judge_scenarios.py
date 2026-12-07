@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.config import get_settings
 from app.models import ValidationRun
-from app.models.enums import Channel, PostFormat, ValidationInputKind
+from app.models.enums import FORMAT_SPECS, Channel, PostFormat, ValidationInputKind
 from app.schemas.validations import RuleResultValue
 from app.services import judging
 from app.services.providers.text_judge import (
@@ -376,8 +376,12 @@ async def test_instructions_aimed_at_the_checker_in_a_brief_are_never_a_trusted_
     assert (await _eligibility(client, auth, world, creative_id))["eligible"] is False
 
 
-@pytest.mark.parametrize("channel", list(Channel))
-@pytest.mark.parametrize("post_format", list(PostFormat))
+# Every post format a creative can be made in, with the channel it belongs to. Channel also lists
+# networks only media authorizations cover (Instagram, NRC-15), which no creative can name.
+@pytest.mark.parametrize(
+    ("channel", "post_format"),
+    list(FORMAT_SPECS),
+)
 async def test_every_channel_and_format_gets_the_same_brief_guidance(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
