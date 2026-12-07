@@ -20,6 +20,7 @@ from app.auth.access import TenantContext
 from app.core.config import MetaAdsAccess, Settings
 from app.core.crypto import TokenCipher, TokenDecryptError
 from app.core.errors import (
+    AccountChannelMismatchError,
     AccountNotOfferedError,
     ConnectSessionClosedError,
     DependencyUnavailableError,
@@ -48,6 +49,7 @@ from app.schemas.channel_accounts import (
     MetaConnectStarted,
 )
 from app.services import account_access
+from app.services.channel_capabilities import threads as threads_record
 from app.services.meta_graph import (
     ADS_REQUESTED_SCOPES,
     FACEBOOK_SCOPES,
@@ -105,6 +107,23 @@ CAPABILITIES: Final = MappingProxyType(
             min_aspect_ratio="4:5",
             max_aspect_ratio="1.91:1",
             caption_max_chars=2200,
+            schedule=False,
+            delete=False,
+        ),
+        # NRC-34. The full record (formats, limits, evidence) is channel_capabilities/threads.py.
+        AccountChannel.THREADS: ChannelCapabilities(
+            version=threads_record.RECORD.version,
+            text_only=True,
+            requires_media=False,
+            image=True,
+            video=True,
+            # No creative post format targets Threads yet (creatives are Facebook-only today).
+            formats=[],
+            image_mime_types=list(threads_record.IMAGE_MIME_TYPES),
+            max_image_bytes=8 * 1024 * 1024,
+            min_aspect_ratio=None,
+            max_aspect_ratio="10:1",
+            caption_max_chars=threads_record.TEXT_MAX_CHARS,
             schedule=False,
             delete=False,
         ),
@@ -322,6 +341,12 @@ async def _account(
     return account
 
 
+def _require_meta(account: ChannelAccount) -> None:
+    # Threads accounts (NRC-34) share the list but have their own check and reconnect.
+    if account.channel not in SCOPES_BY_CHANNEL:
+        raise AccountChannelMismatchError(details={"channel": account.channel.value})
+
+
 async def start_connect(
     db: AsyncSession,
     ctx: TenantContext,
@@ -335,7 +360,7 @@ async def start_connect(
     if reconnect_account_id is not None:
         # Held until the commit: a disconnect running now either finishes first (and this
         # reconnect starts after it) or waits and then closes this session with the others.
-        await _account(db, ctx, reconnect_account_id, share=True)
+        _require_meta(await _account(db, ctx, reconnect_account_id, share=True))
     secret = secrets.token_urlsafe(32)
     session = MetaConnectSession(
         tenant_id=ctx.tenant_id,
@@ -771,6 +796,7 @@ async def check_account(
 ) -> ChannelAccountRead:
     """Ask Meta whether the stored token still works and has the permissions publishing needs."""
     account = await _account(db, ctx, account_id, lock=True)
+    _require_meta(account)
     if account.state is AccountState.DISCONNECTED or account.token_encrypted is None:
         # Read it before the rollback: rollback expires the instance, and reloading an expired
         # attribute would need I/O that an AsyncSession can't do implicitly.

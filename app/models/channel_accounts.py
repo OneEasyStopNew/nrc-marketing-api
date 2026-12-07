@@ -24,6 +24,7 @@ from app.models.enums import enum_column
 class AccountChannel(StrEnum):
     FACEBOOK = "facebook"
     INSTAGRAM = "instagram"
+    THREADS = "threads"
 
 
 class AccountState(StrEnum):
@@ -103,9 +104,10 @@ class ChannelAccount(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
     channel: Mapped[AccountChannel] = mapped_column(enum_column(AccountChannel))
-    # Page id for Facebook, Instagram user id for Instagram.
+    # Page id for Facebook, Instagram user id for Instagram, Threads user id for Threads.
     provider_account_id: Mapped[str] = mapped_column(String(64))
     # The Facebook Page whose token publishes for this account (the linked Page for Instagram).
+    # Threads accounts publish with their own token: the Threads user id again.
     page_id: Mapped[str] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(300))
     handle: Mapped[str | None] = mapped_column(String(300))

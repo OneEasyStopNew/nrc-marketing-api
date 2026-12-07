@@ -33,7 +33,7 @@ KNOWN = {
     Network.FACEBOOK: ("meta-v26.0-2026-12-01", "a04ed5168ceeafeb"),
     # Bumped by NRC-15: Instagram image and short video (Reel) are built; its own version.
     Network.INSTAGRAM: ("instagram-v26.0-2026-12-01", "684e0f5ce6ad4bba"),
-    Network.THREADS: ("threads-v1.0-2026-12-01", "02f60ab31ad27ebe"),
+    Network.THREADS: ("threads-v1.0-2026-12-01-nrc34", "e36f57f2c4d2810f"),
     Network.TIKTOK: ("tiktok-v2-2026-12-01", "222f08d419028d7f"),
     Network.LINKEDIN: ("linkedin-202611-2026-12-01", "fc741aef3f8e0d91"),
     Network.YOUTUBE: ("youtube-v3-2026-12-01", "5552df9d6070b277"),
@@ -132,11 +132,17 @@ def test_each_account_state_has_its_own_availability(
 
 
 def test_a_network_without_a_built_content_type_never_publishes() -> None:
-    # A Threads icon on screen does not make a connected Threads account publishable.
-    threads = RECORDS[Network.THREADS]
+    # A channel icon on screen does not make a connected account publishable. Built from a real
+    # record with nothing enabled, so it holds whichever connectors have shipped.
+    record = RECORDS[Network.THREADS]
+    unbuilt = record.model_copy(
+        update={
+            "formats": tuple(rule.model_copy(update={"enabled": False}) for rule in record.formats)
+        }
+    )
 
-    assert availability(AccountState.CONNECTED, threads) is Availability.NOT_BUILT
-    assert publishable_types(AccountState.CONNECTED, threads) == []
+    assert availability(AccountState.CONNECTED, unbuilt) is Availability.NOT_BUILT
+    assert publishable_types(AccountState.CONNECTED, unbuilt) == []
     assert availability(AccountState.CONNECTED, None) is Availability.NOT_BUILT
 
 

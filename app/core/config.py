@@ -335,6 +335,22 @@ class Settings(RetrievalSettings):
     publication_submit_timeout_seconds: float = Field(default=45, gt=0, le=600)
     # How often the worker's schedule reconciler repairs lost dispatch events.
     publication_reconcile_interval_seconds: float = Field(default=30, gt=0, le=3600)
+    # Threads (NRC-34). Its own app id and secret (App Dashboard > Threads use case > Settings),
+    # not the Meta ones. Connecting answers 501 until id, secret, callback URL, WEB_APP_URL and
+    # TOKEN_ENCRYPTION_KEY are all set.
+    threads_app_id: str | None = Field(default=None, pattern=r"^[0-9]{5,32}$")
+    threads_app_secret: SecretStr | None = None
+    # Pinned API version; graph.threads.com and graph.threads.net serve the same API.
+    threads_api_version: str = Field(default="v1.0", pattern=r"^v[0-9]{1,2}\.[0-9]$")
+    threads_api_base_url: HttpUrl = HttpUrl("https://graph.threads.com")
+    threads_authorize_url: HttpUrl = HttpUrl("https://threads.com/oauth/authorize")
+    # This API's /webhooks/threads/oauth/callback, exactly as in the app's redirect URIs.
+    threads_oauth_redirect_uri: HttpUrl | None = None
+    # development: only Threads testers of the app can connect and publish (TEST_ONLY).
+    # in_review: threads_content_publish is in App Review, publishing stays blocked.
+    # live: Advanced Access granted.
+    threads_app_mode: Literal["development", "in_review", "live"] = "development"
+    threads_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
 
     # Running a published Page post as a Meta ad (NRC-52). See docs/ads.md.
     # off: creating and changing ads answers 501 and nothing is sent. simulator: a labelled fake
@@ -620,14 +636,17 @@ class Settings(RetrievalSettings):
         "meta_oauth_redirect_uri",
         "web_app_url",
         "token_encryption_key",
+        "threads_app_id",
+        "threads_app_secret",
+        "threads_oauth_redirect_uri",
         mode="before",
     )
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
         # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
-        # `HIGGSFIELD_MODEL=` means no default model, not a model named ""; an empty Meta value
-        # means "Meta not configured", not an invalid one; `OTEL_EXPORTER_OTLP_ENDPOINT=` means
-        # tracing off.
+        # `HIGGSFIELD_MODEL=` means no default model, not a model named ""; an empty Meta or
+        # Threads value means "not configured", not an invalid one; `OTEL_EXPORTER_OTLP_ENDPOINT=`
+        # means tracing off.
         if isinstance(value, str) and not value.strip():
             return None
         return value

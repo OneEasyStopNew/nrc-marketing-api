@@ -32,6 +32,7 @@ from app.api.routes import (
     publications,
     social_access,
     studies,
+    threads,
     workflows,
 )
 from app.auth.tokens import JwksClient, LocalJwks, SigningKeyProvider
@@ -52,6 +53,8 @@ from app.services.meta_graph import HttpMetaGraph
 from app.services.providers.meta_ads_api import build_meta_ads_api
 from app.services.publication_approval import build_approval_guard
 from app.services.storage import ObjectStorage
+from app.services.threads_accounts import threads_config
+from app.services.threads_api import HttpThreadsApi
 
 API_PREFIX = "/v1/marketing"
 API_VERSION = "0.1.0"
@@ -105,6 +108,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 if settings.meta_app_id and settings.meta_app_secret
                 else None
             )
+            # Same for Threads (NRC-34): its own app id and secret.
+            app.state.threads_config = threads_config(settings)
+            app.state.threads_api = (
+                HttpThreadsApi(
+                    http,
+                    base_url=str(settings.threads_api_base_url),
+                    version=settings.threads_api_version,
+                    app_id=settings.threads_app_id,
+                    app_secret=settings.threads_app_secret,
+                )
+                if settings.threads_app_id and settings.threads_app_secret
+                else None
+            )
             yield
     finally:
         await engine.dispose()
@@ -151,12 +167,14 @@ def create_app() -> FastAPI:
         publications.router,
         policy_uploads.router,
         policy_admin.router,
+        threads.router,
         analytics.router,
         client_creatives.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
     app.include_router(health.router)
     app.include_router(channel_accounts.callback_router)
+    app.include_router(threads.callback_router)
     app.include_router(demo_files.router)
 
     # The last middleware added runs first: CORS stays outermost so error responses carry it.

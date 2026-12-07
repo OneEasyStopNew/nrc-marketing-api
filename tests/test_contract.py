@@ -72,6 +72,7 @@ from app.schemas.studies import (
     StudySnapshotPage,
 )
 from app.schemas.tenancy import ContextRead, MeRead
+from app.schemas.threads import ThreadsConnectionRead, ThreadsConnectStarted
 from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
 from app.schemas.validation_only import (
     ClientCreativeRead,
@@ -183,6 +184,8 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         StudySnapshotPage,
         TextSetAccepted,
         TextSetRead,
+        ThreadsConnectionRead,
+        ThreadsConnectStarted,
         UploadLimits,
         UploadPage,
         UploadRead,
