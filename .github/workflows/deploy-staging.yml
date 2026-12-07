@@ -42,7 +42,7 @@ jobs:
       always() && needs.checks.result == 'success'
       && (needs.rehearsal.result == 'success' || needs.rehearsal.result == 'skipped')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     # The OIDC role trusts only this repository's "staging" environment, which also holds
     # AWS_REGION, AWS_ROLE_ARN, ECR_REGISTRY and EKS_CLUSTER (set by infra).
     environment: staging

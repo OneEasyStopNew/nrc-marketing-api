@@ -7,6 +7,11 @@ import pytest
 from pydantic import BaseModel
 
 from app.models.enums import JobStage
+from app.schemas.ad_accounts import (
+    AdAccountHealthRead,
+    MetaAdsConnectionRead,
+    SocialSetAdAccountRead,
+)
 from app.schemas.approvals import ApprovalHistory, ApprovalManifestRead, ApprovalRead
 from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.channel_accounts import (
@@ -72,6 +77,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AccessGroupPage,
         AccessGroupRead,
         AccountCapabilityRead,
+        AdAccountHealthRead,
         ApprovalHistory,
         ApprovalManifestRead,
         ApprovalRead,
@@ -95,6 +101,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         MeRead,
         MetaConnectStarted,
         MetaConnectionRead,
+        MetaAdsConnectionRead,
         PlatformCapabilities,
         PolicyAuditPage,
         PolicyBundleChecks,
@@ -113,6 +120,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         SocialLimitsRead,
         SocialSetPage,
         SocialSetRead,
+        SocialSetAdAccountRead,
         StudyPage,
         StudyRead,
         StudySnapshotPage,
