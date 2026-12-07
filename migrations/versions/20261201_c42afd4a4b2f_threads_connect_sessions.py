@@ -7,7 +7,7 @@ DELETE for the app role. A reconnect session references its account through (ten
 it can never point at another tenant's account.
 
 Revision ID: c42afd4a4b2f
-Revises: c52d8a7e9f14
+Revises: c4e8a2f61d37
 Create Date: 2026-12-01 12:00:00.000000
 """
 
@@ -18,7 +18,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "c42afd4a4b2f"
-down_revision: str | None = "c52d8a7e9f14"
+down_revision: str | None = "c4e8a2f61d37"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

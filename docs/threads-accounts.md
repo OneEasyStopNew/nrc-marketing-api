@@ -132,6 +132,6 @@ reaches Threads. Ids, tokens, profiles and URLs are synthetic.
 
 ## Rollback
 
-`alembic downgrade` to `c52d8a7e9f14` drops `threads_connect_sessions` (unfinished logins). Threads
+`alembic downgrade` to `c4e8a2f61d37` drops `threads_connect_sessions` (unfinished logins). Threads
 rows stay in `channel_accounts`; code without NRC-34 cannot read the `threads` channel value, so
 disconnect and archive them before rolling the code back.
