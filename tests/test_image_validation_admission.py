@@ -304,6 +304,51 @@ async def test_an_asset_the_creative_cannot_use_is_not_found(
     assert await _image_jobs(connection, world.a) == []
 
 
+async def _instagram_copy(connection: AsyncConnection, tenant: SeededTenant, creative: str) -> str:
+    # An upload's Instagram copy for the creative's version 1, as POST /creatives/{id}/media
+    # stores it (NRC-15).
+    upload = UUID(await seed_uploaded_asset(connection, tenant))
+    copy_id = uuid4()
+    async with owner_session(connection, tenant.tenant_id) as db:
+        db.add(
+            Asset(
+                id=copy_id,
+                tenant_id=tenant.tenant_id,
+                creative_id=UUID(creative),
+                creative_version=1,
+                study_id=tenant.study_id,
+                upload_id=upload,
+                origin="converted",
+                bucket="synthetic-bucket",
+                s3_key=f"generated-images/{copy_id}.jpg",
+                s3_version_id="v1",
+                mime_type="image/jpeg",
+                width_px=1080,
+                height_px=1350,
+                size_bytes=2048,
+                checksum_sha256=OTHER_CHECKSUM,
+                created_by="creator-a",
+            )
+        )
+    return str(copy_id)
+
+
+async def test_an_uploads_instagram_copy_is_validated_for_its_own_creative_only(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
+) -> None:
+    creative = await _creative(client, auth, world.a)
+    other = await _creative(client, auth, world.a)
+    copy_id = await _instagram_copy(connection, world.a, creative)
+
+    elsewhere = await _post(client, auth, world.a, other, copy_id)
+    queued = await _post(client, auth, world.a, creative, copy_id)
+
+    assert elsewhere.status_code == 404, elsewhere.text
+    assert queued.status_code == 202, queued.text
+    [job] = await _image_jobs(connection, world.a)
+    assert (str(job.asset_id), job.asset_checksum_sha256) == (copy_id, OTHER_CHECKSUM)
+
+
 # ---- an equal request: joined while in flight, reused once finished, never across an edit
 
 

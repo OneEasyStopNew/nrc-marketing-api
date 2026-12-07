@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from app.core.config import Settings, get_settings
-from app.models.enums import FORMAT_SPECS, PostFormat
+from app.models.enums import FORMAT_SPECS, Channel, PostFormat
 from app.services import media
 from app.services.media import MediaRejectedError
 from app.services.providers.base import (
@@ -215,7 +215,7 @@ async def _generate(
         print(f"Output host {host} is not in HIGGSFIELD_OUTPUT_HOSTS; nothing downloaded.")
         return FAILED
     image = await provider.fetch_output(result)
-    spec = FORMAT_SPECS[PostFormat.FEED_IMAGE]
+    spec = FORMAT_SPECS[(Channel.FACEBOOK, PostFormat.FEED_IMAGE)]
     try:
         fitted = await asyncio.to_thread(
             media.fit_to_format,
@@ -223,6 +223,7 @@ async def _generate(
             width_px=spec.width_px,
             height_px=spec.height_px,
             max_pixels=settings.max_image_pixels,
+            mime_type=spec.mime_type,
         )
     except MediaRejectedError as error:
         print(f"error={error.code}: {error}")

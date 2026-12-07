@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
-from app.models.enums import FORMAT_SPECS, Channel, ExecutionState, Language, Outcome, PostFormat
+from app.models.enums import Channel, ExecutionState, Language, Outcome, PostFormat, format_spec
 from app.models.validation_only import (
     NOTE_MAX_CHARS,
     ComponentKind,
@@ -83,7 +83,7 @@ class ClientCreativeCreate(RequestModel):
 
     @model_validator(mode="after")
     def _has_content(self) -> Self:
-        if FORMAT_SPECS[self.post_format].channel is not self.channel:
+        if format_spec(self.channel, self.post_format) is None:
             raise ValueError(
                 f"post_format {self.post_format.value!r} is not offered on {self.channel.value!r}"
             )

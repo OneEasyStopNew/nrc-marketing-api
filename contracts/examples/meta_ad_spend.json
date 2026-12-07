@@ -1,0 +1,867 @@
+{
+  "_note": "NRC-54 sample responses for ad spend and results per campaign and ad. Every id, name and figure is synthetic (no real sandbox or staging spend has been synced yet: that needs NRC's ad account bound through NRC-51 and access to it). Validated against the API schemas by tests/test_contract.py. Money is a decimal string in the ad account currency (major units). Days are in the ad account's time zone. Admin only (membership:manage).",
+  "ad_spend_summary_with_a_pacing_alert": {
+    "request": "GET /v1/marketing/social-sets/3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c/ad-spend?from_date=2026-11-28&to_date=2026-12-04",
+    "status": 200,
+    "schema": "AdSpendSummaryRead",
+    "body": {
+      "social_set_id": "3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c",
+      "ad_account_id": "900000000000001",
+      "currency": "USD",
+      "window": {
+        "from_date": "2026-11-28",
+        "to_date": "2026-12-04",
+        "time_zone": "America/New_York"
+      },
+      "freshness": {
+        "source": "meta_ads_insights",
+        "status": "FRESH",
+        "as_of": "2026-12-04T14:20:00Z",
+        "last_synced_at": "2026-12-04T14:00:05Z",
+        "last_attempt_at": "2026-12-04T14:00:05Z",
+        "last_outcome": "SUCCEEDED",
+        "last_trigger": "SCHEDULED",
+        "last_error_code": null,
+        "last_error_message": null,
+        "next_sync_after": "2026-12-04T15:00:05Z",
+        "stale_after_seconds": 10800,
+        "synced_from_date": "2026-09-06",
+        "synced_to_date": "2026-12-04",
+        "covers_window": true,
+        "complete": false,
+        "sync_paused_reason": null
+      },
+      "totals": {
+        "spend": "212.35",
+        "impressions": 16396,
+        "clicks": 406,
+        "results": 12,
+        "cost_per_result": "17.70"
+      },
+      "daily": [
+        {
+          "date": "2026-11-28",
+          "synced": true,
+          "metrics": {
+            "spend": "31.20",
+            "impressions": 2410,
+            "clicks": 61,
+            "results": 2,
+            "cost_per_result": "15.60"
+          }
+        },
+        {
+          "date": "2026-11-29",
+          "synced": true,
+          "metrics": {
+            "spend": "29.85",
+            "impressions": 2302,
+            "clicks": 55,
+            "results": 1,
+            "cost_per_result": "29.85"
+          }
+        },
+        {
+          "date": "2026-11-30",
+          "synced": true,
+          "metrics": {
+            "spend": "32.10",
+            "impressions": 2498,
+            "clicks": 70,
+            "results": 3,
+            "cost_per_result": "10.70"
+          }
+        },
+        {
+          "date": "2026-12-01",
+          "synced": true,
+          "metrics": {
+            "spend": "30.44",
+            "impressions": 2350,
+            "clicks": 58,
+            "results": 2,
+            "cost_per_result": "15.22"
+          }
+        },
+        {
+          "date": "2026-12-02",
+          "synced": true,
+          "metrics": {
+            "spend": "33.02",
+            "impressions": 2611,
+            "clicks": 66,
+            "results": 2,
+            "cost_per_result": "16.51"
+          }
+        },
+        {
+          "date": "2026-12-03",
+          "synced": true,
+          "metrics": {
+            "spend": "29.11",
+            "impressions": 2240,
+            "clicks": 52,
+            "results": 1,
+            "cost_per_result": "29.11"
+          }
+        },
+        {
+          "date": "2026-12-04",
+          "synced": true,
+          "metrics": {
+            "spend": "26.63",
+            "impressions": 1985,
+            "clicks": 44,
+            "results": 1,
+            "cost_per_result": "26.63"
+          }
+        }
+      ],
+      "campaigns": 2,
+      "pacing_alert_count": 1,
+      "pacing_alerts": [
+        {
+          "meta_campaign_id": "120214500000000101",
+          "name": "Knee OA study - awareness - Dec",
+          "pacing": {
+            "state": "AHEAD",
+            "alert": true,
+            "ratio": "1.4200",
+            "expected_spend": "18.75",
+            "actual_spend": "26.63",
+            "tolerance_pct": 20,
+            "evaluated_at": "2026-12-04T14:00:05Z"
+          }
+        }
+      ],
+      "pending": [
+        {
+          "figure": "cost_per_enrolled",
+          "status": "unavailable",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
+          "depends_on": [
+            "NRC-54"
+          ]
+        },
+        {
+          "figure": "screened_per_campaign",
+          "status": "unavailable",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
+          "depends_on": [
+            "NRC-54"
+          ]
+        },
+        {
+          "figure": "enrolled_per_campaign",
+          "status": "unavailable",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
+          "depends_on": [
+            "NRC-54"
+          ]
+        }
+      ]
+    }
+  },
+  "ad_spend_summary_stale_after_a_failed_sync": {
+    "request": "GET /v1/marketing/social-sets/3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c/ad-spend?from_date=2026-11-28&to_date=2026-12-04  (the token stopped working; the last good figures stay)",
+    "status": 200,
+    "schema": "AdSpendSummaryRead",
+    "body": {
+      "social_set_id": "3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c",
+      "ad_account_id": "900000000000001",
+      "currency": "USD",
+      "window": {
+        "from_date": "2026-11-28",
+        "to_date": "2026-12-04",
+        "time_zone": "America/New_York"
+      },
+      "freshness": {
+        "source": "meta_ads_insights",
+        "status": "STALE",
+        "as_of": "2026-12-04T20:00:00Z",
+        "last_synced_at": "2026-12-04T14:00:05Z",
+        "last_attempt_at": "2026-12-04T19:40:00Z",
+        "last_outcome": "FAILED",
+        "last_trigger": "SCHEDULED",
+        "last_error_code": "TOKEN_INVALID",
+        "last_error_message": "Error validating access token: The session has been invalidated because the user changed their password.",
+        "next_sync_after": "2026-12-04T20:30:00Z",
+        "stale_after_seconds": 10800,
+        "synced_from_date": "2026-09-06",
+        "synced_to_date": "2026-12-04",
+        "covers_window": true,
+        "complete": false,
+        "sync_paused_reason": null
+      },
+      "totals": {
+        "spend": "212.35",
+        "impressions": 16396,
+        "clicks": 406,
+        "results": 12,
+        "cost_per_result": "17.70"
+      },
+      "daily": [
+        {
+          "date": "2026-11-28",
+          "synced": true,
+          "metrics": {
+            "spend": "31.20",
+            "impressions": 2410,
+            "clicks": 61,
+            "results": 2,
+            "cost_per_result": "15.60"
+          }
+        },
+        {
+          "date": "2026-11-29",
+          "synced": true,
+          "metrics": {
+            "spend": "29.85",
+            "impressions": 2302,
+            "clicks": 55,
+            "results": 1,
+            "cost_per_result": "29.85"
+          }
+        },
+        {
+          "date": "2026-11-30",
+          "synced": true,
+          "metrics": {
+            "spend": "32.10",
+            "impressions": 2498,
+            "clicks": 70,
+            "results": 3,
+            "cost_per_result": "10.70"
+          }
+        },
+        {
+          "date": "2026-12-01",
+          "synced": true,
+          "metrics": {
+            "spend": "30.44",
+            "impressions": 2350,
+            "clicks": 58,
+            "results": 2,
+            "cost_per_result": "15.22"
+          }
+        },
+        {
+          "date": "2026-12-02",
+          "synced": true,
+          "metrics": {
+            "spend": "33.02",
+            "impressions": 2611,
+            "clicks": 66,
+            "results": 2,
+            "cost_per_result": "16.51"
+          }
+        },
+        {
+          "date": "2026-12-03",
+          "synced": true,
+          "metrics": {
+            "spend": "29.11",
+            "impressions": 2240,
+            "clicks": 52,
+            "results": 1,
+            "cost_per_result": "29.11"
+          }
+        },
+        {
+          "date": "2026-12-04",
+          "synced": true,
+          "metrics": {
+            "spend": "26.63",
+            "impressions": 1985,
+            "clicks": 44,
+            "results": 1,
+            "cost_per_result": "26.63"
+          }
+        }
+      ],
+      "campaigns": 2,
+      "pacing_alert_count": 1,
+      "pacing_alerts": [
+        {
+          "meta_campaign_id": "120214500000000101",
+          "name": "Knee OA study - awareness - Dec",
+          "pacing": {
+            "state": "AHEAD",
+            "alert": true,
+            "ratio": "1.4200",
+            "expected_spend": "18.75",
+            "actual_spend": "26.63",
+            "tolerance_pct": 20,
+            "evaluated_at": "2026-12-04T14:00:05Z"
+          }
+        }
+      ],
+      "pending": [
+        {
+          "figure": "cost_per_enrolled",
+          "status": "unavailable",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
+          "depends_on": [
+            "NRC-54"
+          ]
+        },
+        {
+          "figure": "screened_per_campaign",
+          "status": "unavailable",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
+          "depends_on": [
+            "NRC-54"
+          ]
+        },
+        {
+          "figure": "enrolled_per_campaign",
+          "status": "unavailable",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
+          "depends_on": [
+            "NRC-54"
+          ]
+        }
+      ]
+    }
+  },
+  "ad_campaigns_page": {
+    "request": "GET /v1/marketing/social-sets/3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c/ad-campaigns?from_date=2026-11-28&to_date=2026-12-04&limit=50",
+    "status": 200,
+    "schema": "AdCampaignPage",
+    "body": {
+      "window": {
+        "from_date": "2026-11-28",
+        "to_date": "2026-12-04",
+        "time_zone": "America/New_York"
+      },
+      "freshness": {
+        "source": "meta_ads_insights",
+        "status": "FRESH",
+        "as_of": "2026-12-04T14:20:00Z",
+        "last_synced_at": "2026-12-04T14:00:05Z",
+        "last_attempt_at": "2026-12-04T14:00:05Z",
+        "last_outcome": "SUCCEEDED",
+        "last_trigger": "SCHEDULED",
+        "last_error_code": null,
+        "last_error_message": null,
+        "next_sync_after": "2026-12-04T15:00:05Z",
+        "stale_after_seconds": 10800,
+        "synced_from_date": "2026-09-06",
+        "synced_to_date": "2026-12-04",
+        "covers_window": true,
+        "complete": false,
+        "sync_paused_reason": null
+      },
+      "items": [
+        {
+          "meta_campaign_id": "120214500000000101",
+          "name": "Knee OA study - awareness - Dec",
+          "objective": "OUTCOME_AWARENESS",
+          "configured_status": "ACTIVE",
+          "effective_status": "ACTIVE",
+          "currency": "USD",
+          "budget": {
+            "type": "DAILY",
+            "level": "CAMPAIGN",
+            "amount": "50.00",
+            "start_time": "2026-11-20T05:00:00Z",
+            "stop_time": null
+          },
+          "lifetime_spend": "452.18",
+          "pacing": {
+            "state": "AHEAD",
+            "alert": true,
+            "ratio": "1.4200",
+            "expected_spend": "18.75",
+            "actual_spend": "26.63",
+            "tolerance_pct": 20,
+            "evaluated_at": "2026-12-04T14:00:05Z"
+          },
+          "metrics": {
+            "spend": "212.35",
+            "impressions": 16396,
+            "clicks": 406,
+            "results": 12,
+            "cost_per_result": "17.70"
+          },
+          "last_seen_at": "2026-12-04T14:00:05Z"
+        },
+        {
+          "meta_campaign_id": "120214500000000102",
+          "name": "Knee OA study - pre-screener leads",
+          "objective": "OUTCOME_LEADS",
+          "configured_status": "PAUSED",
+          "effective_status": "PAUSED",
+          "currency": "USD",
+          "budget": {
+            "type": "LIFETIME",
+            "level": "AD_SET",
+            "amount": "1500.00",
+            "start_time": "2026-12-08T05:00:00Z",
+            "stop_time": "2027-01-15T05:00:00Z"
+          },
+          "lifetime_spend": "0.00",
+          "pacing": {
+            "state": "NOT_RUNNING",
+            "alert": false,
+            "ratio": null,
+            "expected_spend": null,
+            "actual_spend": null,
+            "tolerance_pct": 20,
+            "evaluated_at": "2026-12-04T14:00:05Z"
+          },
+          "metrics": {
+            "spend": "0.00",
+            "impressions": 0,
+            "clicks": 0,
+            "results": null,
+            "cost_per_result": null
+          },
+          "last_seen_at": "2026-12-04T14:00:05Z"
+        }
+      ],
+      "next_cursor": null
+    }
+  },
+  "ads_of_a_campaign": {
+    "request": "GET /v1/marketing/social-sets/3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c/ad-campaigns/120214500000000101/ads?from_date=2026-11-28&to_date=2026-12-04",
+    "status": 200,
+    "schema": "AdPage",
+    "body": {
+      "window": {
+        "from_date": "2026-11-28",
+        "to_date": "2026-12-04",
+        "time_zone": "America/New_York"
+      },
+      "freshness": {
+        "source": "meta_ads_insights",
+        "status": "FRESH",
+        "as_of": "2026-12-04T14:20:00Z",
+        "last_synced_at": "2026-12-04T14:00:05Z",
+        "last_attempt_at": "2026-12-04T14:00:05Z",
+        "last_outcome": "SUCCEEDED",
+        "last_trigger": "SCHEDULED",
+        "last_error_code": null,
+        "last_error_message": null,
+        "next_sync_after": "2026-12-04T15:00:05Z",
+        "stale_after_seconds": 10800,
+        "synced_from_date": "2026-09-06",
+        "synced_to_date": "2026-12-04",
+        "covers_window": true,
+        "complete": false,
+        "sync_paused_reason": null
+      },
+      "items": [
+        {
+          "meta_ad_id": "120214500000000301",
+          "meta_campaign_id": "120214500000000101",
+          "meta_adset_id": "120214500000000201",
+          "name": "Feed image - knee pain, 45+",
+          "configured_status": "ACTIVE",
+          "effective_status": "ACTIVE",
+          "metrics": {
+            "spend": "151.20",
+            "impressions": 11630,
+            "clicks": 301,
+            "results": 9,
+            "cost_per_result": "16.80"
+          },
+          "last_seen_at": "2026-12-04T14:00:05Z"
+        },
+        {
+          "meta_ad_id": "120214500000000302",
+          "meta_campaign_id": "120214500000000101",
+          "meta_adset_id": "120214500000000201",
+          "name": "Story video - study visit walkthrough",
+          "configured_status": "ACTIVE",
+          "effective_status": "WITH_ISSUES",
+          "metrics": {
+            "spend": "61.15",
+            "impressions": 4766,
+            "clicks": 105,
+            "results": 3,
+            "cost_per_result": "20.38"
+          },
+          "last_seen_at": "2026-12-04T14:00:05Z"
+        }
+      ],
+      "next_cursor": null
+    }
+  },
+  "sync_asked_for": {
+    "request": "POST /v1/marketing/social-sets/3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c/ad-spend/sync  (the scheduled job reads Meta on its next run)",
+    "status": 202,
+    "schema": "AdSpendSyncRequestRead",
+    "body": {
+      "requested_at": "2026-12-04T14:20:03Z",
+      "freshness": {
+        "source": "meta_ads_insights",
+        "status": "FRESH",
+        "as_of": "2026-12-04T14:20:03Z",
+        "last_synced_at": "2026-12-04T14:00:05Z",
+        "last_attempt_at": "2026-12-04T14:00:05Z",
+        "last_outcome": "SUCCEEDED",
+        "last_trigger": "SCHEDULED",
+        "last_error_code": null,
+        "last_error_message": null,
+        "next_sync_after": "2026-12-04T14:20:03Z",
+        "stale_after_seconds": 10800,
+        "synced_from_date": "2026-09-06",
+        "synced_to_date": "2026-12-04",
+        "covers_window": true,
+        "complete": false,
+        "sync_paused_reason": null
+      }
+    }
+  },
+  "ad_spend_after_the_asked_for_sync": {
+    "request": "GET /v1/marketing/social-sets/3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c/ad-spend?from_date=2026-11-28&to_date=2026-12-04  (polled until last_synced_at is after requested_at)",
+    "status": 200,
+    "schema": "AdSpendSummaryRead",
+    "body": {
+      "social_set_id": "3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c",
+      "ad_account_id": "900000000000001",
+      "currency": "USD",
+      "window": {
+        "from_date": "2026-11-28",
+        "to_date": "2026-12-04",
+        "time_zone": "America/New_York"
+      },
+      "freshness": {
+        "source": "meta_ads_insights",
+        "status": "FRESH",
+        "as_of": "2026-12-04T14:31:00Z",
+        "last_synced_at": "2026-12-04T14:30:07Z",
+        "last_attempt_at": "2026-12-04T14:30:07Z",
+        "last_outcome": "SUCCEEDED",
+        "last_trigger": "MANUAL",
+        "last_error_code": null,
+        "last_error_message": null,
+        "next_sync_after": "2026-12-04T15:30:07Z",
+        "stale_after_seconds": 10800,
+        "synced_from_date": "2026-09-06",
+        "synced_to_date": "2026-12-04",
+        "covers_window": true,
+        "complete": false,
+        "sync_paused_reason": null
+      },
+      "totals": {
+        "spend": "212.35",
+        "impressions": 16396,
+        "clicks": 406,
+        "results": 12,
+        "cost_per_result": "17.70"
+      },
+      "daily": [
+        {
+          "date": "2026-11-28",
+          "synced": true,
+          "metrics": {
+            "spend": "31.20",
+            "impressions": 2410,
+            "clicks": 61,
+            "results": 2,
+            "cost_per_result": "15.60"
+          }
+        },
+        {
+          "date": "2026-11-29",
+          "synced": true,
+          "metrics": {
+            "spend": "29.85",
+            "impressions": 2302,
+            "clicks": 55,
+            "results": 1,
+            "cost_per_result": "29.85"
+          }
+        },
+        {
+          "date": "2026-11-30",
+          "synced": true,
+          "metrics": {
+            "spend": "32.10",
+            "impressions": 2498,
+            "clicks": 70,
+            "results": 3,
+            "cost_per_result": "10.70"
+          }
+        },
+        {
+          "date": "2026-12-01",
+          "synced": true,
+          "metrics": {
+            "spend": "30.44",
+            "impressions": 2350,
+            "clicks": 58,
+            "results": 2,
+            "cost_per_result": "15.22"
+          }
+        },
+        {
+          "date": "2026-12-02",
+          "synced": true,
+          "metrics": {
+            "spend": "33.02",
+            "impressions": 2611,
+            "clicks": 66,
+            "results": 2,
+            "cost_per_result": "16.51"
+          }
+        },
+        {
+          "date": "2026-12-03",
+          "synced": true,
+          "metrics": {
+            "spend": "29.11",
+            "impressions": 2240,
+            "clicks": 52,
+            "results": 1,
+            "cost_per_result": "29.11"
+          }
+        },
+        {
+          "date": "2026-12-04",
+          "synced": true,
+          "metrics": {
+            "spend": "26.63",
+            "impressions": 1985,
+            "clicks": 44,
+            "results": 1,
+            "cost_per_result": "26.63"
+          }
+        }
+      ],
+      "campaigns": 2,
+      "pacing_alert_count": 1,
+      "pacing_alerts": [
+        {
+          "meta_campaign_id": "120214500000000101",
+          "name": "Knee OA study - awareness - Dec",
+          "pacing": {
+            "state": "AHEAD",
+            "alert": true,
+            "ratio": "1.4200",
+            "expected_spend": "18.75",
+            "actual_spend": "26.63",
+            "tolerance_pct": 20,
+            "evaluated_at": "2026-12-04T14:00:05Z"
+          }
+        }
+      ],
+      "pending": [
+        {
+          "figure": "cost_per_enrolled",
+          "status": "unavailable",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
+          "depends_on": [
+            "NRC-54"
+          ]
+        },
+        {
+          "figure": "screened_per_campaign",
+          "status": "unavailable",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
+          "depends_on": [
+            "NRC-54"
+          ]
+        },
+        {
+          "figure": "enrolled_per_campaign",
+          "status": "unavailable",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
+          "depends_on": [
+            "NRC-54"
+          ]
+        }
+      ]
+    }
+  },
+  "ad_spend_after_meta_throttled_the_sync": {
+    "request": "GET /v1/marketing/social-sets/3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c/ad-spend?from_date=2026-11-28&to_date=2026-12-04  (Meta's rate limit; the last good figures stay)",
+    "status": 200,
+    "schema": "AdSpendSummaryRead",
+    "body": {
+      "social_set_id": "3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c",
+      "ad_account_id": "900000000000001",
+      "currency": "USD",
+      "window": {
+        "from_date": "2026-11-28",
+        "to_date": "2026-12-04",
+        "time_zone": "America/New_York"
+      },
+      "freshness": {
+        "source": "meta_ads_insights",
+        "status": "FRESH",
+        "as_of": "2026-12-04T14:31:00Z",
+        "last_synced_at": "2026-12-04T14:00:05Z",
+        "last_attempt_at": "2026-12-04T14:30:02Z",
+        "last_outcome": "THROTTLED",
+        "last_trigger": "MANUAL",
+        "last_error_code": "THROTTLED",
+        "last_error_message": "(#80004) There have been too many calls to this ad-account.",
+        "next_sync_after": "2026-12-04T15:00:02Z",
+        "stale_after_seconds": 10800,
+        "synced_from_date": "2026-09-06",
+        "synced_to_date": "2026-12-04",
+        "covers_window": true,
+        "complete": false,
+        "sync_paused_reason": null
+      },
+      "totals": {
+        "spend": "212.35",
+        "impressions": 16396,
+        "clicks": 406,
+        "results": 12,
+        "cost_per_result": "17.70"
+      },
+      "daily": [
+        {
+          "date": "2026-11-28",
+          "synced": true,
+          "metrics": {
+            "spend": "31.20",
+            "impressions": 2410,
+            "clicks": 61,
+            "results": 2,
+            "cost_per_result": "15.60"
+          }
+        },
+        {
+          "date": "2026-11-29",
+          "synced": true,
+          "metrics": {
+            "spend": "29.85",
+            "impressions": 2302,
+            "clicks": 55,
+            "results": 1,
+            "cost_per_result": "29.85"
+          }
+        },
+        {
+          "date": "2026-11-30",
+          "synced": true,
+          "metrics": {
+            "spend": "32.10",
+            "impressions": 2498,
+            "clicks": 70,
+            "results": 3,
+            "cost_per_result": "10.70"
+          }
+        },
+        {
+          "date": "2026-12-01",
+          "synced": true,
+          "metrics": {
+            "spend": "30.44",
+            "impressions": 2350,
+            "clicks": 58,
+            "results": 2,
+            "cost_per_result": "15.22"
+          }
+        },
+        {
+          "date": "2026-12-02",
+          "synced": true,
+          "metrics": {
+            "spend": "33.02",
+            "impressions": 2611,
+            "clicks": 66,
+            "results": 2,
+            "cost_per_result": "16.51"
+          }
+        },
+        {
+          "date": "2026-12-03",
+          "synced": true,
+          "metrics": {
+            "spend": "29.11",
+            "impressions": 2240,
+            "clicks": 52,
+            "results": 1,
+            "cost_per_result": "29.11"
+          }
+        },
+        {
+          "date": "2026-12-04",
+          "synced": true,
+          "metrics": {
+            "spend": "26.63",
+            "impressions": 1985,
+            "clicks": 44,
+            "results": 1,
+            "cost_per_result": "26.63"
+          }
+        }
+      ],
+      "campaigns": 2,
+      "pacing_alert_count": 1,
+      "pacing_alerts": [
+        {
+          "meta_campaign_id": "120214500000000101",
+          "name": "Knee OA study - awareness - Dec",
+          "pacing": {
+            "state": "AHEAD",
+            "alert": true,
+            "ratio": "1.4200",
+            "expected_spend": "18.75",
+            "actual_spend": "26.63",
+            "tolerance_pct": 20,
+            "evaluated_at": "2026-12-04T14:00:05Z"
+          }
+        }
+      ],
+      "pending": [
+        {
+          "figure": "cost_per_enrolled",
+          "status": "unavailable",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
+          "depends_on": [
+            "NRC-54"
+          ]
+        },
+        {
+          "figure": "screened_per_campaign",
+          "status": "unavailable",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
+          "depends_on": [
+            "NRC-54"
+          ]
+        },
+        {
+          "figure": "enrolled_per_campaign",
+          "status": "unavailable",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts per campaign.",
+          "depends_on": [
+            "NRC-54"
+          ]
+        }
+      ]
+    }
+  },
+  "sync_asked_for_too_soon": {
+    "request": "POST /v1/marketing/social-sets/3c9f1e2a-7b4d-4c8e-9a1f-2d3e4f5a6b7c/ad-spend/sync  (again within AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS)",
+    "status": 429,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "AD_SPEND_SYNC_TOO_SOON",
+      "message": "This ad account was synced or asked for moments ago; try again later.",
+      "request_id": "7a2e3d4c-5b6f-4071-9c8b-0d1e2f3a4b5c",
+      "details": {
+        "retry_after_at": "2026-12-04T14:25:00+00:00"
+      },
+      "retryable": true
+    }
+  }
+}

@@ -24,12 +24,13 @@ from app.core.errors import (
 from app.db.session import bind_tenant
 from app.models import Creative, CreativeVersion, CreditReservation, Job, OutboxEvent, Tenant
 from app.models.enums import (
-    FORMAT_SPECS,
+    Channel,
     ExecutionState,
     FormatSpec,
     GenerationRequestReason,
     JobStage,
     PostFormat,
+    format_spec,
 )
 from app.models.jobs import ReservationState
 from app.schemas.jobs import (
@@ -197,7 +198,10 @@ async def job_content(db: AsyncSession, job: Job) -> JobContent:
     row = (
         await db.execute(
             select(
-                CreativeVersion.prompt, CreativeVersion.post_format, CreativeVersion.image_text
+                CreativeVersion.prompt,
+                CreativeVersion.channel,
+                CreativeVersion.post_format,
+                CreativeVersion.image_text,
             ).where(
                 CreativeVersion.tenant_id == job.tenant_id,
                 CreativeVersion.creative_id == job.creative_id,
@@ -207,9 +211,12 @@ async def job_content(db: AsyncSession, job: Job) -> JobContent:
     ).one_or_none()
     if row is None:
         raise JobContentMissingError("The job's creative version could not be found.")
+    spec = format_spec(row.channel, row.post_format)
+    if spec is None:
+        raise JobContentMissingError("The job's channel does not offer its post format.")
     return JobContent(
         prompt=row.prompt,
-        spec=FORMAT_SPECS[row.post_format],
+        spec=spec,
         image_text=() if row.image_text is None else tuple(row.image_text.split("\n")),
     )
 
@@ -513,7 +520,10 @@ async def _check_request_fits(
     row = (
         await db.execute(
             select(
-                CreativeVersion.prompt, CreativeVersion.post_format, CreativeVersion.image_text
+                CreativeVersion.prompt,
+                CreativeVersion.channel,
+                CreativeVersion.post_format,
+                CreativeVersion.image_text,
             ).where(
                 CreativeVersion.tenant_id == tenant_id,
                 CreativeVersion.creative_id == data.creative_id,
@@ -530,7 +540,9 @@ async def _check_request_fits(
                 details={"reason": GenerationRequestReason.IMAGE_TEXT_REQUIRED},
             )
     else:
-        _check_image_text_fits(model, settings, prompt, row.post_format, row.image_text)
+        _check_image_text_fits(
+            model, settings, prompt, row.channel, row.post_format, row.image_text
+        )
     limit = max_brief_chars(model)
     if prompt is not None and len(prompt) > limit:
         raise GenerationRequestError(
@@ -543,6 +555,7 @@ def _check_image_text_fits(
     model: str,
     settings: Settings,
     prompt: str | None,
+    channel: Channel | None,
     post_format: PostFormat | None,
     image_text: str,
 ) -> None:
@@ -564,14 +577,13 @@ def _check_image_text_fits(
             "The image text has a line this model cannot show exactly; edit it first.",
             details={"reason": GenerationRequestReason.IMAGE_TEXT_INVALID},
         ) from error
-    if prompt is None or post_format is None:
+    spec = None if channel is None or post_format is None else format_spec(channel, post_format)
+    if prompt is None or spec is None:
         return
     # The real prompt, not an assumed template room: it also needs wording for the draft's
     # aspect ratio, and the text may have grown when it was normalised.
     try:
-        built = build_prompt(
-            pinned.prompt_template, prompt, FORMAT_SPECS[post_format].aspect_ratio, lines
-        )
+        built = build_prompt(pinned.prompt_template, prompt, spec.aspect_ratio, lines)
     except PromptTemplateError as error:
         raise GenerationRequestError(
             "This model's style template has no layout for this post format.",

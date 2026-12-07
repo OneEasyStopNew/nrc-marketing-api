@@ -19,7 +19,8 @@ class ChannelCapabilities(ApiModel):
     requires_media: bool
     image: bool
     video: bool = Field(
-        description="Video can be published here now (Facebook Page Reel, Threads video)."
+        description="Video can be published here now (a Facebook Page Reel, an Instagram Reel, "
+        "Threads video)."
     )
     formats: list[PostFormat] = Field(description="Post formats this app can publish here now.")
     image_mime_types: list[str]
