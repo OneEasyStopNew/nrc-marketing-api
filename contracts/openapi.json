@@ -6226,6 +6226,610 @@
         }
       }
     },
+    "/v1/marketing/integrations/meta/ads/connect": {
+      "post": {
+        "tags": [
+          "ad-accounts"
+        ],
+        "summary": "Start a Meta login that asks for the ads permissions",
+        "description": "Opt-in and separate from the Pages/Instagram connect: it asks only for business_management, ads_read and ads_management. Same browser flow; Meta returns to return_path with ?meta_connection=<id>&meta_connect=select_accounts (or failed).",
+        "operationId": "start_meta_ads_connect",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MetaConnectStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetaConnectStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Meta is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/meta/ads/connections/{connection_id}": {
+      "get": {
+        "tags": [
+          "ad-accounts"
+        ],
+        "summary": "Ad accounts a finished ads login can bind",
+        "description": "Ad accounts the person reaches directly or through a Business portfolio. Only the admin who started the login can read it.",
+        "operationId": "get_meta_ads_connection",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetaAdsConnectionRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/social-sets/{set_id}/ad-account": {
+      "put": {
+        "tags": [
+          "ad-accounts"
+        ],
+        "summary": "Bind an ad account from an ads login to this social set",
+        "description": "One ad account per social set; binding again replaces it. The login binds once. Nothing is created or spent on Meta.",
+        "operationId": "bind_social_set_ad_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdAccountBindRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSetAdAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Login closed, or ad account not offered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Meta is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Meta did not answer; nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "ad-accounts"
+        ],
+        "summary": "The social set's ad account, its state and capabilities",
+        "description": "As stored at the last bind or check; POST .../check asks Meta again.",
+        "operationId": "get_social_set_ad_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSetAdAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/social-sets/{set_id}/ad-account/check": {
+      "post": {
+        "tags": [
+          "ad-accounts"
+        ],
+        "summary": "Health check: ask Meta for access, account status and rejected ads",
+        "description": "Refreshes the token state, account_status, disable_reason, spend cap and amount spent, and lists recently disapproved ads with Meta's review feedback.",
+        "operationId": "check_social_set_ad_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdAccountHealthRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "501": {
+            "description": "Meta is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Meta did not answer; nothing changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/social-sets/{set_id}/ad-account/disconnect": {
+      "post": {
+        "tags": [
+          "ad-accounts"
+        ],
+        "summary": "Unbind the ad account and forget its token",
+        "description": "Stays listed as DISCONNECTED. Ads on Meta are not touched.",
+        "operationId": "disconnect_social_set_ad_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSetAdAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
     "/v1/marketing/creatives/{creative_id}/approval-manifest": {
       "get": {
         "tags": [
@@ -10798,6 +11402,9 @@
           "ACCOUNT_RECONNECTED",
           "ACCOUNT_STATE_CHANGED",
           "ACCOUNT_DISCONNECTED",
+          "AD_ACCOUNT_BOUND",
+          "AD_ACCOUNT_UNBOUND",
+          "AD_ACCOUNT_STATE_CHANGED",
           "DISPATCH_ALLOWED",
           "DISPATCH_BLOCKED"
         ],
@@ -11283,6 +11890,192 @@
           "DISCONNECTED"
         ],
         "title": "AccountState"
+      },
+      "AdAccountBindRequest": {
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Connection Id",
+            "description": "A finished ads login started by the same admin."
+          },
+          "ad_account_id": {
+            "type": "string",
+            "pattern": "^[0-9]{1,64}$",
+            "title": "Ad Account Id",
+            "description": "One of the login's ad_accounts."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "connection_id",
+          "ad_account_id"
+        ],
+        "title": "AdAccountBindRequest"
+      },
+      "AdAccountCapabilities": {
+        "properties": {
+          "read_ads": {
+            "type": "boolean",
+            "title": "Read Ads",
+            "description": "Ads, statuses and review feedback can be read."
+          },
+          "manage_ads": {
+            "type": "boolean",
+            "title": "Manage Ads",
+            "description": "ads_management is granted and the account is usable."
+          },
+          "can_deliver": {
+            "type": "boolean",
+            "title": "Can Deliver",
+            "description": "manage_ads, and Meta reports the account ACTIVE."
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons",
+            "description": "Why a capability is false, in plain words."
+          }
+        },
+        "type": "object",
+        "required": [
+          "read_ads",
+          "manage_ads",
+          "can_deliver",
+          "reasons"
+        ],
+        "title": "AdAccountCapabilities",
+        "description": "What this app may do with the ad account now. Nothing here creates or spends."
+      },
+      "AdAccountFacts": {
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "title": "Ad Account Id",
+            "description": "Meta's account_id, without the act_ prefix."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "description": "ISO 4217 code, e.g. USD."
+          },
+          "timezone_name": {
+            "type": "string",
+            "title": "Timezone Name",
+            "description": "IANA time zone of the account, e.g. America/New_York."
+          },
+          "account_status": {
+            "type": "integer",
+            "title": "Account Status",
+            "description": "Meta's account_status: 1 ACTIVE, 2 DISABLED, ..."
+          },
+          "account_status_name": {
+            "type": "string",
+            "title": "Account Status Name",
+            "description": "account_status as a name, or UNKNOWN."
+          },
+          "disable_reason": {
+            "type": "integer",
+            "title": "Disable Reason",
+            "description": "Meta's disable_reason; 0 when not disabled."
+          },
+          "disable_reason_name": {
+            "type": "string",
+            "title": "Disable Reason Name",
+            "description": "disable_reason as a name, or UNKNOWN."
+          },
+          "spend_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spend Cap",
+            "description": "Spend cap in the basic unit; null for no cap."
+          },
+          "amount_spent": {
+            "type": "integer",
+            "title": "Amount Spent",
+            "description": "Amount spent in the basic unit."
+          },
+          "business_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Id",
+            "description": "Business portfolio that owns it, if any."
+          },
+          "business_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ad_account_id",
+          "name",
+          "currency",
+          "timezone_name",
+          "account_status",
+          "account_status_name",
+          "disable_reason",
+          "disable_reason_name",
+          "spend_cap",
+          "amount_spent",
+          "business_id",
+          "business_name"
+        ],
+        "title": "AdAccountFacts",
+        "description": "What Meta says about an ad account. Money is in the currency's basic unit (cents for USD)."
+      },
+      "AdAccountHealthRead": {
+        "properties": {
+          "ad_account": {
+            "$ref": "#/components/schemas/SocialSetAdAccountRead"
+          },
+          "checked": {
+            "type": "boolean",
+            "title": "Checked",
+            "description": "False when nothing was asked (account disconnected)."
+          },
+          "recent_rejections": {
+            "items": {
+              "$ref": "#/components/schemas/RejectedAdRead"
+            },
+            "type": "array",
+            "title": "Recent Rejections",
+            "description": "Up to 25 recently disapproved ads; empty when ads_read is missing."
+          }
+        },
+        "type": "object",
+        "required": [
+          "ad_account",
+          "checked",
+          "recent_rejections"
+        ],
+        "title": "AdAccountHealthRead"
       },
       "Adjudication": {
         "properties": {
@@ -15752,6 +16545,70 @@
         ],
         "title": "MediaPage"
       },
+      "MetaAdsConnectionRead": {
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Connection Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ConnectStatus"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code",
+            "description": "Set when status is FAILED: login_cancelled, state_expired, meta_error or no_ad_accounts."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permissions",
+            "description": "Ads permissions Meta granted to this login."
+          },
+          "missing_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Permissions",
+            "description": "Ads permissions the person declined."
+          },
+          "ad_accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AdAccountFacts"
+            },
+            "type": "array",
+            "title": "Ad Accounts",
+            "description": "Ad accounts the person can use, directly or through a Business portfolio."
+          }
+        },
+        "type": "object",
+        "required": [
+          "connection_id",
+          "status",
+          "error_code",
+          "expires_at",
+          "permissions",
+          "missing_permissions",
+          "ad_accounts"
+        ],
+        "title": "MetaAdsConnectionRead"
+      },
       "MetaBindRequest": {
         "properties": {
           "accounts": {
@@ -19518,6 +20375,39 @@
         "title": "RegionSource",
         "description": "Where a finding's image_region came from. The frontend branches on it."
       },
+      "RejectedAdRead": {
+        "properties": {
+          "ad_id": {
+            "type": "string",
+            "title": "Ad Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "effective_status": {
+            "type": "string",
+            "title": "Effective Status",
+            "description": "DISAPPROVED for every ad listed here."
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons",
+            "description": "Meta's ad_review_feedback, as policy: text."
+          }
+        },
+        "type": "object",
+        "required": [
+          "ad_id",
+          "name",
+          "effective_status",
+          "reasons"
+        ],
+        "title": "RejectedAdRead"
+      },
       "RequiredAdjudication": {
         "properties": {
           "validation_run_id": {
@@ -20279,6 +21169,206 @@
         ],
         "title": "SocialNetwork",
         "description": "Networks the UI can filter on (workspace.ts SocialChannel). Only Facebook and Instagram\naccounts exist today; the others are accepted and match nothing."
+      },
+      "SocialSetAdAccountRead": {
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "title": "Ad Account Id",
+            "description": "Meta's account_id, without the act_ prefix."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "description": "ISO 4217 code, e.g. USD."
+          },
+          "timezone_name": {
+            "type": "string",
+            "title": "Timezone Name",
+            "description": "IANA time zone of the account, e.g. America/New_York."
+          },
+          "account_status": {
+            "type": "integer",
+            "title": "Account Status",
+            "description": "Meta's account_status: 1 ACTIVE, 2 DISABLED, ..."
+          },
+          "account_status_name": {
+            "type": "string",
+            "title": "Account Status Name",
+            "description": "account_status as a name, or UNKNOWN."
+          },
+          "disable_reason": {
+            "type": "integer",
+            "title": "Disable Reason",
+            "description": "Meta's disable_reason; 0 when not disabled."
+          },
+          "disable_reason_name": {
+            "type": "string",
+            "title": "Disable Reason Name",
+            "description": "disable_reason as a name, or UNKNOWN."
+          },
+          "spend_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spend Cap",
+            "description": "Spend cap in the basic unit; null for no cap."
+          },
+          "amount_spent": {
+            "type": "integer",
+            "title": "Amount Spent",
+            "description": "Amount spent in the basic unit."
+          },
+          "business_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Id",
+            "description": "Business portfolio that owns it, if any."
+          },
+          "business_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Name"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "social_set_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Social Set Id"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AccountState"
+          },
+          "state_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Reason",
+            "description": "What to do next, for states other than ready."
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permissions",
+            "description": "Ads permissions granted for this account."
+          },
+          "missing_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Permissions"
+          },
+          "connected_by": {
+            "type": "string",
+            "title": "Connected By"
+          },
+          "connected_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Connected At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "When the token stops working, if Meta says."
+          },
+          "last_checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Checked At"
+          },
+          "disconnected_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disconnected At"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/AdAccountCapabilities"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ad_account_id",
+          "name",
+          "currency",
+          "timezone_name",
+          "account_status",
+          "account_status_name",
+          "disable_reason",
+          "disable_reason_name",
+          "spend_cap",
+          "amount_spent",
+          "business_id",
+          "business_name",
+          "id",
+          "social_set_id",
+          "state",
+          "state_reason",
+          "permissions",
+          "missing_permissions",
+          "connected_by",
+          "connected_at",
+          "expires_at",
+          "last_checked_at",
+          "disconnected_at",
+          "capabilities"
+        ],
+        "title": "SocialSetAdAccountRead"
       },
       "SocialSetCreate": {
         "properties": {
