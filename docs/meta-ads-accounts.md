@@ -63,7 +63,8 @@ account status, disable reason or missing permissions is written to `social_acce
 ## No spending
 
 Every call this feature makes is a GET: it never creates, edits, pauses or deletes ads, campaigns
-or budgets. Tests use a fake Meta (`meta_graph` fixture) with a synthetic sandbox account and
+or budgets. Running ads is NRC-52 (`docs/ads.md`), which reuses the bound account and its token;
+its worker sweep is the only worker reader of `social_set_ad_accounts`. Tests use a fake Meta (`meta_graph` fixture) with a synthetic sandbox account and
 never call the network; a unit test checks every Marketing API request is a GET. On staging the
 ad account is a sandbox with no payment method and every ad paused.
 
