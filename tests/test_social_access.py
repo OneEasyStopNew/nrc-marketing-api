@@ -413,9 +413,11 @@ async def test_capabilities_flag_an_account_connected_under_an_older_record(
 
     assert body["capability_stale"] is True
     assert body["connected_under_version"] == "meta-v25.0-old"
-    # Instagram publishing is not built yet (NRC-15): connected, but nothing to publish.
-    assert instagram.json()["availability"] == "not_built"
-    assert instagram.json()["can_publish"] is False
+    # Instagram publishing is built since NRC-15: single image and Reels, never text.
+    assert instagram.json()["availability"] == "available"
+    assert instagram.json()["can_publish"] is True
+    assert instagram.json()["publishable_content_types"] == ["image", "short_video"]
+    assert instagram.json()["capability_stale"] is False
 
 
 async def test_registry_lists_all_eight_networks(

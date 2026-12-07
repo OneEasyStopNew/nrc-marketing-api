@@ -129,8 +129,8 @@ def assert_ui_page(page: Mapping[str, Any]) -> None:
 
 @dataclass
 class Catalog:
-    """Tenant A's publications, by name. publisher-a sees the Brand North Pages (a_fb, a_fb2)
-    and the Instagram account (in no set); not the hidden study's creative nor Brand South."""
+    """Tenant A's publications, by name. publisher-a sees Brand North: the Pages (a_fb, a_fb2)
+    and the Instagram account (a_ig); not the hidden study's creative nor Brand South."""
 
     scene: Scene
     ids: dict[str, str]
@@ -583,7 +583,8 @@ async def test_visibility_follows_get_publications(
     catalog: Catalog, auth: AuthHeaders, world: World
 ) -> None:
     client = catalog.scene.client
-    # publisher-a2's group sees only Brand South; the Instagram account is in no set.
+    # publisher-a2's group sees only Brand South; the Instagram account is in Brand North with
+    # the Facebook Pages (NRC-15 publishes to it), so only publisher-a's group sees it.
     other_group = await catalog.names(sub="publisher-a2")
     # creator-a may read but is in no access group.
     creator = await catalog.names(sub="creator-a")
@@ -593,11 +594,11 @@ async def test_visibility_follows_get_publications(
     )
     no_token = await client.post(SEARCH, json=BASE, headers={"X-Tenant-Id": str(world.a.tenant_id)})
 
-    assert other_group == ["validating_ig", "submitting", "hidden_account"]
+    assert other_group == ["hidden_account"]
     assert {catalog.name_of(str(p["publication_id"])) for p in listed.json()["items"]} == set(
         other_group
     )
-    assert creator == ["validating_ig", "submitting"]
+    assert creator == []
     assert other_tenant.status_code == 200
     assert other_tenant.json()["items"] == []
     assert other_tenant.json()["counts"] == {"upcoming": 0, "attention": 0, "history": 0}

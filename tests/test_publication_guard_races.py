@@ -266,7 +266,13 @@ async def test_an_approval_expiring_while_dispatch_waits_for_the_creative_lock_b
     # The dispatcher's clock: before expiry when the dispatch starts.
     guard = ClockedGuard(reading=datetime.now(UTC))
     handler = PublicationDispatchHandler(
-        Publishing(publisher=meta, guard=guard, cipher=CIPHER, media=FakeMedia(bucket=IMAGE_BUCKET))
+        Publishing(
+            publisher=meta,
+            instagram=None,
+            guard=guard,
+            cipher=CIPHER,
+            media=FakeMedia(bucket=IMAGE_BUCKET),
+        )
     )
 
     async with owner_engine.connect() as blocker:

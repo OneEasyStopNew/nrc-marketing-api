@@ -168,6 +168,14 @@ class PostFormatOption(ApiModel):
         description="A post with a link fills all of these, or none. Not enforced on save; "
         "missing ones show in the creative's brief_issues."
     )
+    refused_fields: list[BriefField] = Field(
+        description="Brief fields this channel has no place for; saving one is refused "
+        "(422, type not_on_channel). Instagram posts carry no link."
+    )
+    mime_type: str = Field(
+        description="The type generated images are stored as: image/png, or image/jpeg on "
+        "Instagram (it takes JPEG only)."
+    )
 
 
 class ContextRead(ApiModel):
