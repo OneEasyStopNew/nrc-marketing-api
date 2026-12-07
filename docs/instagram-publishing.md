@@ -45,7 +45,7 @@ Instagram post formats (`GET /context` and `GET /capabilities`, `post_formats`):
 | channel, post_format | size | stored as | notes |
 |---|---|---|---|
 | `instagram`, `feed_image` | 1:1, 1080x1080 | JPEG | published as the single image post |
-| `instagram`, `story_image` | 9:16, 1080x1920 | JPEG | drafts and generation only; Stories are NRC-32 |
+| `instagram`, `story_image` | 9:16, 1080x1920 | JPEG | published as a Story (`content_type: "story"`, NRC-32) |
 
 - 1:1 and not 4:5: every pinned image model takes 1:1, only Ideogram takes 4:5. 1080x1080 is
   inside Instagram's limits (JPEG, 8 MB, 4:5 to 1.91:1, 320 to 1440 px wide).

@@ -52,7 +52,8 @@ reference (developers.facebook.com/docs/graph-api/reference/page/photos/) says F
 photos for display and says nothing about cropping them to the first one.
 
 The approval must cover the items in the same order: the clearance's `asset_ids` must equal the
-publication's (`APPROVAL_MISMATCH` otherwise). NRC-12 approves one asset today, see pending.
+publication's (`APPROVAL_MISMATCH` otherwise). NRC-12's guard is wired, but its manifest approves
+one asset, so a carousel or multi-photo post is BLOCKED `APPROVAL_MISMATCH` for now, see pending.
 
 The approval guard runs twice per send: with the other checks, and again on a fresh clock after
 the preparatory calls (item containers, carousel container, quota, unpublished photo uploads,
@@ -151,12 +152,20 @@ posts already live stay live. `PUBLISHING_MODE=simulator` simulates the new call
   photo/video Page Story on test accounts, with redacted traces; confirming the
   `GET /{page}/stories` fields and that a story `post_id` matches, and the carousel video item
   limits (the reference states none).
-- **Pending, NRC-12:** its approval manifest holds one asset. Wiring needs `asset_ids` (every
-  approved item in order) on its DispatchClearance, so a carousel can be approved as a whole
-  (`app/services/publication_approval.py`). Until NRC-12 is wired everything is BLOCKED
-  `APPROVAL_GUARD_UNAVAILABLE`, as before.
+- **Pending, NRC-12:** its guard is wired (NRC-49) and its DispatchClearance carries
+  `asset_ids`, but the approval manifest holds one asset, so `asset_ids` has at most one item.
+  Until the manifest approves an ordered list, carousels and multi-photo posts are BLOCKED
+  `APPROVAL_MISMATCH` (fail closed, nothing sent); single-media Stories go through. The tests use
+  a fake guard that clears several items.
 - **Separate story, not in NRC-32:** removing an already-live post (agreed in review). Instagram
   would need `instagram_manage_contents`, which we do not request.
-- **Not built:** Facebook long video, converting PNG to JPEG for Instagram, video uploads in NRC-3
-  (video assets come from other paths for now), approving Instagram's final crops (mixed framing
-  is refused instead, see Checks).
+- **Not built:** Facebook long video, approving Instagram's final crops (mixed framing is refused
+  instead, see Checks).
+
+## Instagram images (NRC-15)
+
+Every Instagram image, a carousel item or a Story too, must be one this service encoded: a
+generated image or an upload's Instagram copy from `POST /creatives/{id}/media` (a baseline JPEG
+attached to the version). An upload as uploaded is refused `MEDIA_NOT_INSTAGRAM_READY` with its
+`position`. Videos are sent as uploaded. An Instagram `story_image` creative (9:16 JPEG) is
+published with `content_type: "story"`, like a Facebook `story_image` creative.

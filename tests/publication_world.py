@@ -512,14 +512,20 @@ class Scene:
         self.guard.allow(approval_id, creative_id, version, asset_id, asset_ids=asset_ids)
         return approval_id
 
-    async def creative(self, *, caption: str | None = CAPTION) -> UUID:
+    async def creative(
+        self,
+        *,
+        caption: str | None = CAPTION,
+        channel: str = "facebook",
+        post_format: str = "feed_image",
+    ) -> UUID:
         # Written by creator-a, brief validated against the active policy (the NRC-7 gate).
         body: dict[str, object] = {
             "study_id": str(self.world.a.study_id),
             "prompt": "Invite adults with high blood pressure to learn about the study.",
             "language": "en",
-            "channel": "facebook",
-            "post_format": "feed_image",
+            "channel": channel,
+            "post_format": post_format,
         }
         if caption is not None:
             body["caption"] = caption
