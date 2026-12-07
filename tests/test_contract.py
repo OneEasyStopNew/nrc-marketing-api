@@ -25,7 +25,7 @@ from app.schemas.channel_accounts import (
 )
 from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRegistryRead
 from app.schemas.common import ErrorBody
-from app.schemas.creatives import CreativeRead, CreativeVersionPage
+from app.schemas.creatives import AttachedMedia, CreativeRead, CreativeVersionPage
 from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
 from app.schemas.policies import GenerationEligibility, PolicyBundleRead
 from app.schemas.policy_admin import (
@@ -109,6 +109,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         ApprovalRead,
         ArchiveState,
         AssetRead,
+        AttachedMedia,
         CapabilityRegistryRead,
         ChannelAccountList,
         ChannelAccountPage,

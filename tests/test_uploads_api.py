@@ -1431,16 +1431,27 @@ async def test_more_channels_than_exist_are_refused(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World
 ) -> None:
     # The list is capped at the number of known channels, so a repeated channel cannot fit.
+    # Instagram is a channel a release can cover since NRC-15.
+    both = await _create(
+        client,
+        auth,
+        world,
+        authorization={
+            "identifiable_person": "no",
+            "permitted_channels": ["facebook", "instagram"],
+        },
+    )
     response = await _create(
         client,
         auth,
         world,
         authorization={
             "identifiable_person": "no",
-            "permitted_channels": ["facebook", "facebook"],
+            "permitted_channels": ["facebook", "instagram", "facebook"],
         },
     )
 
+    assert both.status_code == 201, both.text
     assert response.status_code == 422
     assert response.json()["code"] == "VALIDATION_FAILED"
 
