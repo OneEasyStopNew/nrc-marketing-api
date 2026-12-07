@@ -239,9 +239,9 @@ async def seed_tenant(
         ]
     )
     await db.flush()
-    for study, status, snap_id in (
-        (study_id, RecruitmentStatus.RECRUITING, snapshot_id),
-        (closed_study_id, RecruitmentStatus.CLOSED, uuid4()),
+    for study, title, status, snap_id in (
+        (study_id, "[SYNTHETIC] Open study", RecruitmentStatus.RECRUITING, snapshot_id),
+        (closed_study_id, "[SYNTHETIC] Closed study", RecruitmentStatus.CLOSED, uuid4()),
     ):
         db.add(
             StudySnapshot(
@@ -249,6 +249,7 @@ async def seed_tenant(
                 tenant_id=tenant_id,
                 study_id=study,
                 version=1,
+                title=title,
                 recruitment_status=status,
                 language=Language.EN,
                 facts=SYNTHETIC_FACTS,
@@ -527,8 +528,7 @@ async def add_policy_upload(
     return upload_id
 
 
-@pytest.fixture
-def sessions(connection: AsyncConnection) -> Sessions:
+def worker_sessions(connection: AsyncConnection) -> Sessions:
     # The worker's sessions: marketing_worker on the test's connection.
     return async_sessionmaker(
         bind=connection,
@@ -537,6 +537,11 @@ def sessions(connection: AsyncConnection) -> Sessions:
         sync_session_class=RoleSession,
         info={"role": WORKER_ROLE},
     )
+
+
+@pytest.fixture
+def sessions(connection: AsyncConnection) -> Sessions:
+    return worker_sessions(connection)
 
 
 @pytest.fixture
@@ -711,19 +716,25 @@ async def _creative(
     worker: Sessions,
     *,
     prompt: str = "Invite adults with high blood pressure to learn about the study.",
+    image_text: str | None = None,
+    validate_image_text: bool = True,
 ) -> str:
-    # Creates a draft and validates its brief, running the validation job on the worker's
-    # sessions: generation needs a stored run (NRC-7 gate).
+    # Creates a draft and validates its brief (and its image text, when it has some and
+    # validate_image_text is left on), running the validation jobs on the worker's sessions:
+    # generation needs a stored run for each (NRC-7 gate).
+    body = {
+        "study_id": str(tenant.study_id),
+        "prompt": prompt,
+        "language": "en",
+        "channel": "facebook",
+        "post_format": "feed_image",
+    }
+    if image_text is not None:
+        body["image_text"] = image_text
     response = await client.post(
         "/v1/marketing/creatives",
         headers=auth("creator-a", tenant.tenant_id, **{"Idempotency-Key": uuid4().hex}),
-        json={
-            "study_id": str(tenant.study_id),
-            "prompt": prompt,
-            "language": "en",
-            "channel": "facebook",
-            "post_format": "feed_image",
-        },
+        json=body,
     )
     assert response.status_code == 201, response.text
     creative_id: str = response.json()["id"]
@@ -733,6 +744,13 @@ async def _creative(
         json={"creative_id": creative_id, "creative_version": 1, "input_kind": "brief"},
     )
     assert validation.status_code == 202, validation.text
+    if image_text is not None and validate_image_text:
+        text_validation = await client.post(
+            "/v1/marketing/validations",
+            headers=auth("creator-a", tenant.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+            json={"creative_id": creative_id, "creative_version": 1, "input_kind": "image_text"},
+        )
+        assert text_validation.status_code == 202, text_validation.text
     await store_validations(worker)
     return creative_id
 
@@ -1007,3 +1025,69 @@ def policy_bucket() -> str:
             Bucket=POLICY_BUCKET, VersioningConfiguration={"Status": "Enabled"}
         )
     return POLICY_BUCKET
+
+
+async def seed_uploaded_asset(
+    connection: AsyncConnection,
+    tenant: SeededTenant,
+    *,
+    study_id: UUID | None = None,
+    checksum: str = "ab" * 32,
+    size_bytes: int = 1024,
+    key: str | None = None,
+    person: str = "no",
+    auth_ref: str | None = None,
+    auth_expires_at: datetime | None = None,
+    channels: tuple[str, ...] = (),
+    version: str | None = "v1",
+    mime: str = "image/png",
+) -> str:
+    # An upload that passed inspection and its asset row, as the media worker leaves them (in the
+    # bucket "synthetic-bucket", under uploads/<id>.png unless a key is given).
+    asset_id = uuid4()
+    study = study_id or tenant.study_id
+    async with as_tenant_owner(connection, tenant.tenant_id):
+        await connection.execute(
+            text(
+                "INSERT INTO media_uploads (id, tenant_id, study_id, purpose, state, name,"
+                " declared_mime_type, declared_size_bytes, declared_checksum_sha256, bucket,"
+                " s3_key, upload_url_expires_at, identifiable_person, usage_authorization_ref,"
+                " authorization_expires_at, permitted_channels, created_by)"
+                " VALUES (:id, :tenant, :study, 'creative_media', 'READY', 'synthetic.png',"
+                " :mime, 1024, :checksum, 'synthetic-bucket', :key,"
+                " now() + interval '10 minutes', :person, :ref, :expires,"
+                " CAST(:channels AS varchar[]), 'creator-a')"
+            ),
+            {
+                "id": asset_id,
+                "tenant": tenant.tenant_id,
+                "study": study,
+                "mime": mime,
+                "checksum": checksum,
+                "key": key or f"uploads/{asset_id}.png",
+                "person": person,
+                "ref": auth_ref,
+                "expires": auth_expires_at,
+                "channels": list(channels),
+            },
+        )
+        await connection.execute(
+            text(
+                "INSERT INTO assets (id, tenant_id, origin, upload_id, study_id, name, bucket,"
+                " s3_key, s3_version_id, mime_type, width_px, height_px, size_bytes,"
+                " checksum_sha256, created_by) VALUES (:id, :tenant, 'uploaded', :id, :study,"
+                " 'synthetic.png', 'synthetic-bucket', :key, :version, :mime, 10, 10, :size,"
+                " :checksum, 'creator-a')"
+            ),
+            {
+                "id": asset_id,
+                "tenant": tenant.tenant_id,
+                "study": study,
+                "key": key or f"uploads/{asset_id}.png",
+                "version": version,
+                "mime": mime,
+                "checksum": checksum,
+                "size": size_bytes,
+            },
+        )
+    return str(asset_id)

@@ -1,0 +1,617 @@
+{
+  "_note": "NRC-8 image validation sample responses for frontend mocks. All data is synthetic. POST /validations with input_kind image and an asset_id answers 202 like any validation; poll GET /validations/{id} until state is SUCCEEDED (or FAILED). Boxes are fractions (0..1) of the stored image's ORIGINAL width and height, top-left origin: an image shown rotated or scaled keeps the same fractions. region_source says where a box came from: 'ocr' (the words' own boxes, exact for the words read) or 'model_estimate' (a vision model's guess at a picture or layout problem: draw it as approximate, never as a pixel-exact box). text_span is always null for an image: its text is only what OCR read. Validated against the API schemas by tests/test_contract.py.",
+  "image_validation_accepted_queued": {
+    "schema": "ValidationAccepted",
+    "body": {
+      "job_id": "5d2e8a14-6c93-4b07-9e51-a0f7c3d81b26",
+      "validation_run_id": "5d2e8a14-6c93-4b07-9e51-a0f7c3d81b26",
+      "state": "QUEUED"
+    }
+  },
+  "image_validation_run_queued": {
+    "schema": "ValidationRunRead",
+    "body": {
+      "validation_run_id": "5d2e8a14-6c93-4b07-9e51-a0f7c3d81b26",
+      "job_id": "5d2e8a14-6c93-4b07-9e51-a0f7c3d81b26",
+      "input_kind": "image",
+      "creative_version": 1,
+      "state": "QUEUED",
+      "outcome": null,
+      "is_current": true,
+      "evaluated_at": null,
+      "input_hash": "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12",
+      "asset_id": "3b8f2c61-9d47-4a0e-b5c3-71e6a9d04f28",
+      "study_snapshot_version": 1,
+      "policy_bundle_version": 1,
+      "gates": [],
+      "rule_results": [],
+      "findings": [],
+      "coverage_gaps": []
+    }
+  },
+  "image_validation_run_pass": {
+    "schema": "ValidationRunRead",
+    "body": {
+      "validation_run_id": "c41d7e90-2b58-4f63-8a17-5e9b0d3f62a4",
+      "job_id": "c41d7e90-2b58-4f63-8a17-5e9b0d3f62a4",
+      "input_kind": "image",
+      "creative_version": 1,
+      "state": "SUCCEEDED",
+      "outcome": "PASS",
+      "is_current": true,
+      "evaluated_at": "2026-12-01T09:15:30Z",
+      "input_hash": "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12",
+      "asset_id": "3b8f2c61-9d47-4a0e-b5c3-71e6a9d04f28",
+      "study_snapshot_version": 1,
+      "policy_bundle_version": 1,
+      "gates": [
+        {
+          "gate": "completeness",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "media",
+          "outcome": "PASS"
+        }
+      ],
+      "rule_results": [
+        {
+          "rule_id": "REC-01",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-04",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-06",
+          "rule_version": 1,
+          "mandatory": false,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-07",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-08",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-09",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        }
+      ],
+      "findings": [],
+      "coverage_gaps": []
+    }
+  },
+  "image_validation_run_fail_text_and_imagery": {
+    "schema": "ValidationRunRead",
+    "body": {
+      "validation_run_id": "7a90e3b5-14c8-4d26-b8f1-6c2d5a07e913",
+      "job_id": "7a90e3b5-14c8-4d26-b8f1-6c2d5a07e913",
+      "input_kind": "image",
+      "creative_version": 1,
+      "state": "SUCCEEDED",
+      "outcome": "FAIL",
+      "is_current": true,
+      "evaluated_at": "2026-12-01T09:15:30Z",
+      "input_hash": "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12",
+      "asset_id": "3b8f2c61-9d47-4a0e-b5c3-71e6a9d04f28",
+      "study_snapshot_version": 1,
+      "policy_bundle_version": 1,
+      "gates": [
+        {
+          "gate": "completeness",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "FAIL"
+        },
+        {
+          "gate": "media",
+          "outcome": "FAIL"
+        }
+      ],
+      "rule_results": [
+        {
+          "rule_id": "REC-01",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "FAIL",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-04",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-06",
+          "rule_version": 1,
+          "mandatory": false,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-07",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-08",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-09",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "FAIL",
+          "reason": null
+        }
+      ],
+      "findings": [
+        {
+          "rule_id": "REC-01",
+          "rule_version": 1,
+          "severity": "critical",
+          "explanation": "[SYNTHETIC] The image says the treatment cures the condition, which states an effectiveness outcome the study cannot support.",
+          "source": {
+            "source_id": "[SYNTHETIC] FDA guidance",
+            "clause": "FDA-1",
+            "excerpt": null
+          },
+          "text_span": null,
+          "image_region": {
+            "x": 0.2,
+            "y": 0.12,
+            "width": 0.08,
+            "height": 0.05
+          },
+          "region_source": "ocr",
+          "offending_excerpt": "cure",
+          "suggested_correction": null,
+          "needs_human_decision": false
+        },
+        {
+          "rule_id": "REC-09",
+          "rule_version": 1,
+          "severity": "major",
+          "explanation": "[SYNTHETIC] The picture shows a crossed-out condition and a green tick, which implies a cure.",
+          "source": {
+            "source_id": "[SYNTHETIC] FDA guidance",
+            "clause": "FDA-1",
+            "excerpt": null
+          },
+          "text_span": null,
+          "image_region": {
+            "x": 0.2,
+            "y": 0.3,
+            "width": 0.4,
+            "height": 0.6
+          },
+          "region_source": "model_estimate",
+          "offending_excerpt": null,
+          "suggested_correction": null,
+          "needs_human_decision": false
+        }
+      ],
+      "coverage_gaps": []
+    }
+  },
+  "image_validation_run_fail_missing_disclosure": {
+    "schema": "ValidationRunRead",
+    "body": {
+      "validation_run_id": "e6f1a2c8-90d3-4b75-a428-1d7b3c5e0f96",
+      "job_id": "e6f1a2c8-90d3-4b75-a428-1d7b3c5e0f96",
+      "input_kind": "image",
+      "creative_version": 1,
+      "state": "SUCCEEDED",
+      "outcome": "FAIL",
+      "is_current": true,
+      "evaluated_at": "2026-12-01T09:15:30Z",
+      "input_hash": "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12",
+      "asset_id": "3b8f2c61-9d47-4a0e-b5c3-71e6a9d04f28",
+      "study_snapshot_version": 1,
+      "policy_bundle_version": 1,
+      "gates": [
+        {
+          "gate": "completeness",
+          "outcome": "FAIL"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "media",
+          "outcome": "PASS"
+        }
+      ],
+      "rule_results": [
+        {
+          "rule_id": "REC-01",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-04",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-06",
+          "rule_version": 1,
+          "mandatory": false,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-07",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "FAIL",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-08",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-09",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        }
+      ],
+      "findings": [
+        {
+          "rule_id": "REC-07",
+          "rule_version": 1,
+          "severity": "critical",
+          "explanation": "Does not say that this is a research study and that taking part is voluntary.",
+          "source": {
+            "source_id": "[SYNTHETIC] FDA guidance",
+            "clause": "FDA-1",
+            "excerpt": null
+          },
+          "text_span": null,
+          "image_region": null,
+          "region_source": null,
+          "offending_excerpt": null,
+          "suggested_correction": "This is a research study. Taking part is voluntary.",
+          "needs_human_decision": false
+        }
+      ],
+      "coverage_gaps": []
+    }
+  },
+  "image_validation_run_needs_review_authorization_expired": {
+    "schema": "ValidationRunRead",
+    "body": {
+      "validation_run_id": "0b7d4f32-8e19-4c60-9a35-d2f8e1c6a574",
+      "job_id": "0b7d4f32-8e19-4c60-9a35-d2f8e1c6a574",
+      "input_kind": "image",
+      "creative_version": 1,
+      "state": "SUCCEEDED",
+      "outcome": "NEEDS_REVIEW",
+      "is_current": true,
+      "evaluated_at": "2026-12-01T09:15:30Z",
+      "input_hash": "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12",
+      "asset_id": "3b8f2c61-9d47-4a0e-b5c3-71e6a9d04f28",
+      "study_snapshot_version": 1,
+      "policy_bundle_version": 1,
+      "gates": [
+        {
+          "gate": "completeness",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "media",
+          "outcome": "NEEDS_REVIEW"
+        }
+      ],
+      "rule_results": [
+        {
+          "rule_id": "REC-01",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-04",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-06",
+          "rule_version": 1,
+          "mandatory": false,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-07",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-08",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-09",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        }
+      ],
+      "findings": [],
+      "coverage_gaps": [
+        {
+          "rule_id": null,
+          "reason": "The image's usage authorization is EXPIRED, so the media gate needs a person's review before this image can be used."
+        }
+      ]
+    }
+  },
+  "image_validation_run_needs_review_low_ocr_confidence": {
+    "schema": "ValidationRunRead",
+    "body": {
+      "validation_run_id": "9c3a5e17-d604-4f82-b1a9-7e0d2c8f4b35",
+      "job_id": "9c3a5e17-d604-4f82-b1a9-7e0d2c8f4b35",
+      "input_kind": "image",
+      "creative_version": 1,
+      "state": "SUCCEEDED",
+      "outcome": "NEEDS_REVIEW",
+      "is_current": true,
+      "evaluated_at": "2026-12-01T09:15:30Z",
+      "input_hash": "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12",
+      "asset_id": "3b8f2c61-9d47-4a0e-b5c3-71e6a9d04f28",
+      "study_snapshot_version": 1,
+      "policy_bundle_version": 1,
+      "gates": [
+        {
+          "gate": "completeness",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "media",
+          "outcome": "PASS"
+        }
+      ],
+      "rule_results": [
+        {
+          "rule_id": "REC-01",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-04",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-06",
+          "rule_version": 1,
+          "mandatory": false,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-07",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-08",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-09",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        }
+      ],
+      "findings": [],
+      "coverage_gaps": [
+        {
+          "rule_id": null,
+          "reason": "2 word(s) were read below the minimum OCR confidence, so the text may be wrong; a person must review the image."
+        }
+      ]
+    }
+  },
+  "image_validation_run_failed": {
+    "schema": "ValidationRunRead",
+    "body": {
+      "validation_run_id": "a2c6f0d9-3e51-4b87-9d14-8f7e1b4a6c03",
+      "job_id": "a2c6f0d9-3e51-4b87-9d14-8f7e1b4a6c03",
+      "input_kind": "image",
+      "creative_version": 1,
+      "state": "FAILED",
+      "outcome": null,
+      "is_current": true,
+      "evaluated_at": null,
+      "input_hash": "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12",
+      "asset_id": "3b8f2c61-9d47-4a0e-b5c3-71e6a9d04f28",
+      "study_snapshot_version": 1,
+      "policy_bundle_version": 1,
+      "gates": [],
+      "rule_results": [],
+      "findings": [],
+      "coverage_gaps": []
+    }
+  },
+  "image_validation_run_needs_review_vision_check_failed": {
+    "schema": "ValidationRunRead",
+    "body": {
+      "validation_run_id": "4e8b1d60-a273-4c95-8f06-3b9d7a2e5c18",
+      "job_id": "4e8b1d60-a273-4c95-8f06-3b9d7a2e5c18",
+      "input_kind": "image",
+      "creative_version": 1,
+      "state": "SUCCEEDED",
+      "outcome": "NEEDS_REVIEW",
+      "is_current": true,
+      "evaluated_at": "2026-12-01T09:15:30Z",
+      "input_hash": "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12",
+      "asset_id": "3b8f2c61-9d47-4a0e-b5c3-71e6a9d04f28",
+      "study_snapshot_version": 1,
+      "policy_bundle_version": 1,
+      "gates": [
+        {
+          "gate": "completeness",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "media",
+          "outcome": "NEEDS_REVIEW"
+        }
+      ],
+      "rule_results": [
+        {
+          "rule_id": "REC-01",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-04",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-06",
+          "rule_version": 1,
+          "mandatory": false,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-07",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-08",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-09",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "UNABLE_TO_ASSESS",
+          "reason": "The model check failed (MALFORMED); a person must review this rule."
+        }
+      ],
+      "findings": [],
+      "coverage_gaps": [
+        {
+          "rule_id": "REC-09",
+          "reason": "The model check failed (MALFORMED); a person must review this rule."
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,59 @@
+{{- if .Values.mediaWorker.enabled }}
+{{- $media := .Values.mediaWorker }}
+{{- $selector := include "nrc.selector" (dict "root" . "component" "media-worker") }}
+# Media worker (NRC-3, NRC-4): inspects completed uploads (size, hash, real type, video probe and
+# decode, malware scan) and turns clean ones into assets. Sizing reasons are in values.yaml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "nrc.mediaWorkerName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: media-worker
+spec:
+  replicas: {{ $media.replicas }}
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nrc.labels" . | nindent 8 }}
+        {{- $selector | nindent 8 }}
+      annotations:
+        checksum/env: {{ toYaml .Values.env | sha256sum }}
+    spec:
+      serviceAccountName: {{ $media.serviceAccount.name }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ $media.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- with $media.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $media.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: media-worker
+          image: {{ include "nrc.mediaWorkerImage" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Leases uploads from the database, like the connector worker: no HTTP port, so no
+          # probes. A crash restarts the container and the expired lease is picked up again. It
+          # exits at start (and restarts) when ffprobe, ffmpeg, the bucket or the scanner is missing.
+          command: ["python", "-m", "app.workers.media"]
+          envFrom:
+            {{- include "nrc.envFrom" (dict "root" . "secrets" .Values.secrets.mediaWorker) | nindent 12 }}
+          resources:
+            {{- toYaml $media.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: {{ $media.tmpSizeLimit }}}
+{{- end }}

@@ -1,0 +1,93 @@
+# What staging runs before the first Helm deploy, as the rehearsal assumes it: plain manifests
+# from nrc-platform-infra k8s/app (not visible from this repo), applied with kubectl apply. Same
+# names as the chart (Deployments marketing-api and connector-worker, Service marketing-api:8000,
+# a binding on the staging target group) but their own selectors, which a Deployment can't change.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: marketing-api
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: connector-worker
+---
+# Made by infra with its Pod Identity association; nothing ran under it before Helm. The chart's
+# policy worker uses it (create: false), and the Plan step checks that it exists.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: policy-worker
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: marketing-api
+  labels: {app: marketing-api}
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: marketing-api}
+  template:
+    metadata:
+      labels: {app: marketing-api}
+    spec:
+      serviceAccountName: marketing-api
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: api
+          image: nrc-standin:old
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8000}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: connector-worker
+  labels: {app: connector-worker}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: connector-worker}
+  template:
+    metadata:
+      labels: {app: connector-worker}
+    spec:
+      serviceAccountName: connector-worker
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: worker
+          image: nrc-standin:old
+          imagePullPolicy: Never
+          command: ["python", "-m", "app.workers.connector"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: marketing-api
+  labels: {app: marketing-api}
+spec:
+  selector: {app: marketing-api}
+  ports:
+    - port: 8000
+      targetPort: 8000
+---
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata:
+  name: marketing-api
+  labels: {app: marketing-api}
+spec:
+  targetGroupARN: arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-stg-api/cafb35b577afe242
+  targetType: ip
+  serviceRef:
+    name: marketing-api
+    port: 8000

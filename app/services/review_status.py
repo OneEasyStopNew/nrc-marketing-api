@@ -1,0 +1,414 @@
+"""Check and review status of many creatives at once, in SQL, for the workspace list searches.
+
+The approval gate (app.services.approval_gate) judges one version from loaded rows; a list of
+thousands of drafts must filter, count and sort on these statuses in the database instead. The
+statements here read the same tables the gate reads and follow its rules as closely as SQL can
+(docs/workspace-search.md lists the differences). Nothing here writes.
+
+Per creative version, "checks" are the newest succeeded run of each input kind with an outcome,
+preferring one against the active policy, as the gate picks them. A version is ready for review
+when no validation job of it is still open, its required kinds (brief; caption text when it has
+a caption; image for an image format) each have a run against the active policy, none FAILED,
+and its study is recruiting with the snapshot the version was written against.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Final
+from uuid import UUID
+
+from sqlalchemy import (
+    CTE,
+    ColumnElement,
+    Integer,
+    String,
+    and_,
+    case,
+    cast,
+    exists,
+    false,
+    func,
+    or_,
+    select,
+)
+from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.orm import InstrumentedAttribute, aliased
+
+from app.auth.access import TenantContext
+from app.models import (
+    Approval,
+    ApprovalInvalidation,
+    Asset,
+    Creative,
+    CreativeVersion,
+    Job,
+    StudySnapshot,
+    ValidationRun,
+)
+from app.models.enums import (
+    ApprovalDecision,
+    ExecutionState,
+    Outcome,
+    RecruitmentStatus,
+    ValidationInputKind,
+)
+from app.schemas.policies import PolicySummary
+from app.schemas.workspace_search import ApprovalCheck, DraftValidation, ReviewStatus
+from app.services.approval_gate import IMAGE_POST_FORMATS
+from app.services.creatives import visible_to
+from app.services.validations import IMAGE_JOB_KIND, INPUT_BY_JOB_KIND
+
+# A validation job in one of these states has not stored its run yet.
+OPEN_JOB_STATES: Final = (
+    ExecutionState.QUEUED,
+    ExecutionState.RUNNING,
+    ExecutionState.WAITING_PROVIDER,
+    ExecutionState.CANCEL_REQUESTED,
+)
+VALIDATION_JOB_KINDS: Final = (*INPUT_BY_JOB_KIND, IMAGE_JOB_KIND)
+# Outcome strictness, so the strictest of a version's runs is a max().
+_PASS, _NEEDS_REVIEW, _FAIL = 1, 2, 3
+
+# A column of a model or of a subquery.
+type Column[T] = ColumnElement[T] | InstrumentedAttribute[T]
+
+
+@dataclass(frozen=True, slots=True)
+class StatusScope:
+    """Who asks and against what: the caller's visible creatives, the active policy, the time."""
+
+    ctx: TenantContext
+    policy: PolicySummary | None
+    now: datetime
+
+
+def strictness(outcome: Column[Outcome | None]) -> ColumnElement[int]:
+    return case(
+        (outcome == Outcome.FAIL, _FAIL),
+        (outcome == Outcome.NEEDS_REVIEW, _NEEDS_REVIEW),
+        else_=_PASS,
+    )
+
+
+def outcome_of(level: ColumnElement[int]) -> ColumnElement[str]:
+    return case(
+        (level == _FAIL, Outcome.FAIL.value),
+        (level == _NEEDS_REVIEW, Outcome.NEEDS_REVIEW.value),
+        else_=Outcome.PASS.value,
+    )
+
+
+def _on_policy(
+    bundle_id: Column[UUID],
+    version: Column[int],
+    policy: PolicySummary | None,
+) -> ColumnElement[bool]:
+    if policy is None:
+        return false()
+    return and_(bundle_id == policy.policy_bundle_id, version == policy.version)
+
+
+def latest_runs(scope: StatusScope) -> CTE:
+    """Per visible creative version and input kind, the run the gate would pick: the newest
+    succeeded one with an outcome, preferring one against the active policy."""
+    on_policy = _on_policy(
+        ValidationRun.policy_bundle_id, ValidationRun.policy_bundle_version, scope.policy
+    )
+    return (
+        select(
+            ValidationRun.creative_id,
+            ValidationRun.creative_version,
+            ValidationRun.input_kind,
+            cast(ValidationRun.id, String).label("run_id"),
+            strictness(ValidationRun.outcome).label("level"),
+            on_policy.label("on_policy"),
+            func.coalesce(func.jsonb_array_length(ValidationRun.result["findings"]), 0).label(
+                "findings"
+            ),
+        )
+        .join(
+            Creative,
+            and_(
+                Creative.tenant_id == ValidationRun.tenant_id,
+                Creative.id == ValidationRun.creative_id,
+            ),
+        )
+        .where(
+            *visible_to(scope.ctx),
+            ValidationRun.state == ExecutionState.SUCCEEDED,
+            ValidationRun.outcome.is_not(None),
+        )
+        .ext(
+            distinct_on(
+                ValidationRun.creative_id, ValidationRun.creative_version, ValidationRun.input_kind
+            )
+        )
+        .order_by(
+            ValidationRun.creative_id,
+            ValidationRun.creative_version,
+            ValidationRun.input_kind,
+            case((on_policy, 0), else_=1),
+            ValidationRun.created_at.desc(),
+            ValidationRun.id.desc(),
+        )
+        .cte("latest_runs")
+    )
+
+
+def version_checks(latest: CTE) -> CTE:
+    """Per visible creative version with at least one finished run (latest: latest_runs): the
+    strictest outcome, whether every chosen run is against the active policy, which kinds have a
+    run, the findings and the run to show (the brief's, else any)."""
+    kind = latest.c.input_kind
+    return (
+        select(
+            latest.c.creative_id,
+            latest.c.creative_version,
+            func.max(latest.c.level).label("level"),
+            func.bool_and(latest.c.on_policy).label("on_policy"),
+            func.bool_or(kind == ValidationInputKind.BRIEF).label("has_brief"),
+            func.bool_or(kind == ValidationInputKind.TEXT).label("has_text"),
+            func.bool_or(kind == ValidationInputKind.IMAGE).label("has_image"),
+            cast(func.sum(latest.c.findings), Integer).label("open_findings"),
+            func.coalesce(
+                func.min(latest.c.run_id).filter(kind == ValidationInputKind.BRIEF),
+                func.min(latest.c.run_id),
+            ).label("run_id"),
+        )
+        .group_by(latest.c.creative_id, latest.c.creative_version)
+        .cte("version_checks")
+    )
+
+
+def study_now(scope: StatusScope) -> CTE:
+    """The latest snapshot of each study the caller may use, and whether it recruits now (NRC-2's
+    recruitment_phase is ACTIVE: not closed, the start not ahead, the end not passed)."""
+    now = scope.now
+    recruiting = and_(
+        StudySnapshot.recruitment_status == RecruitmentStatus.RECRUITING,
+        or_(
+            StudySnapshot.recruitment_starts_at.is_(None),
+            StudySnapshot.recruitment_starts_at <= now,
+        ),
+        or_(StudySnapshot.recruitment_ends_at.is_(None), StudySnapshot.recruitment_ends_at > now),
+    )
+    return (
+        select(
+            StudySnapshot.study_id,
+            StudySnapshot.id.label("snapshot_id"),
+            recruiting.label("recruiting"),
+        )
+        .where(
+            StudySnapshot.tenant_id == scope.ctx.tenant_id,
+            StudySnapshot.study_id.in_(scope.ctx.study_ids),
+        )
+        .ext(distinct_on(StudySnapshot.study_id))
+        .order_by(StudySnapshot.study_id, StudySnapshot.version.desc())
+        .cte("study_now")
+    )
+
+
+def open_validation(
+    creative_id: Column[UUID], version: Column[int], scope: StatusScope
+) -> ColumnElement[bool]:
+    """A validation job of this version has not stored its run yet."""
+    return exists().where(
+        Job.tenant_id == scope.ctx.tenant_id,
+        Job.creative_id == creative_id,
+        Job.creative_version == version,
+        Job.kind.in_(VALIDATION_JOB_KINDS),
+        Job.state.in_(OPEN_JOB_STATES),
+    )
+
+
+def ready_for_review(
+    checks: CTE, studies: CTE, scope: StatusScope, *, running: ColumnElement[bool]
+) -> ColumnElement[bool]:
+    """The current version (joined as CreativeVersion) waits for a reviewer by itself."""
+    if scope.policy is None:
+        return false()
+    return func.coalesce(
+        and_(
+            ~running,
+            checks.c.on_policy,
+            checks.c.level < _FAIL,
+            checks.c.has_brief,
+            or_(CreativeVersion.caption.is_(None), checks.c.has_text),
+            or_(CreativeVersion.post_format.not_in(IMAGE_POST_FORMATS), checks.c.has_image),
+            studies.c.recruiting,
+            studies.c.snapshot_id == CreativeVersion.study_snapshot_id,
+        ),
+        false(),
+    )
+
+
+def draft_validation(
+    checks: CTE, *, running: ColumnElement[bool], older_run: ColumnElement[bool]
+) -> ColumnElement[str]:
+    return case(
+        (running, DraftValidation.RUNNING.value),
+        (
+            checks.c.creative_id.is_(None),
+            case((older_run, DraftValidation.STALE.value), else_=DraftValidation.NOT_RUN.value),
+        ),
+        (~checks.c.on_policy, DraftValidation.STALE.value),
+        else_=outcome_of(checks.c.level),
+    )
+
+
+def approval_check(checks: CTE, is_current: ColumnElement[bool]) -> ColumnElement[str]:
+    return case((is_current, outcome_of(checks.c.level)), else_=ApprovalCheck.STALE.value)
+
+
+def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
+    """The latest decision on each decided version, and its state now (latest: latest_runs).
+
+    An approval is APPROVED while nothing in stale_findings would mark it: it is the creative's
+    latest decision, of its current version, not expired, with no recorded invalidation, under the
+    active policy, with the study still recruiting on the approved snapshot, the version's newest
+    image the approved one, and every run the gate would pick now one the approval recorded.
+    """
+    ranked = (
+        select(
+            Approval.id,
+            Approval.creative_id,
+            Approval.creative_version,
+            Approval.sequence,
+            Approval.decision,
+            Approval.approver_sub,
+            Approval.reason,
+            Approval.created_at,
+            Approval.expires_at,
+            Approval.manifest["policy"]["policy_bundle_id"].astext.label("policy_bundle_id"),
+            Approval.manifest["policy"]["version"].astext.label("policy_version"),
+            Approval.manifest["study"]["snapshot_id"].astext.label("snapshot_id"),
+            Approval.manifest["asset"]["asset_id"].astext.label("asset_id"),
+            Approval.manifest["validation_runs"].label("approved_runs"),
+            func.max(Approval.sequence)
+            .over(partition_by=Approval.creative_id)
+            .label("latest_sequence"),
+        )
+        .join(
+            Creative,
+            and_(Creative.tenant_id == Approval.tenant_id, Creative.id == Approval.creative_id),
+        )
+        .where(*visible_to(scope.ctx))
+        .ext(distinct_on(Approval.creative_id, Approval.creative_version))
+        .order_by(Approval.creative_id, Approval.creative_version, Approval.sequence.desc())
+        .cte("ranked_decisions")
+    )
+    tenant_id = scope.ctx.tenant_id
+    policy = scope.policy
+    same_policy: ColumnElement[bool] = (
+        false()
+        if policy is None
+        else and_(
+            ranked.c.policy_bundle_id == str(policy.policy_bundle_id),
+            ranked.c.policy_version == str(policy.version),
+        )
+    )
+    newest_image = (
+        select(cast(Asset.id, String))
+        .where(
+            Asset.tenant_id == tenant_id,
+            Asset.creative_id == ranked.c.creative_id,
+            Asset.creative_version == ranked.c.creative_version,
+        )
+        .order_by(Asset.created_at.desc(), Asset.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    fresh = func.coalesce(
+        and_(
+            ranked.c.decision == ApprovalDecision.APPROVE,
+            ranked.c.sequence == ranked.c.latest_sequence,
+            ranked.c.creative_version == Creative.current_version,
+            ranked.c.expires_at > scope.now,
+            same_policy,
+            studies.c.recruiting,
+            ranked.c.snapshot_id == cast(studies.c.snapshot_id, String),
+            ~exists().where(
+                ApprovalInvalidation.tenant_id == tenant_id,
+                ApprovalInvalidation.approval_id == ranked.c.id,
+            ),
+            ranked.c.asset_id.is_not_distinct_from(newest_image),
+            ~exists().where(
+                latest.c.creative_id == ranked.c.creative_id,
+                latest.c.creative_version == ranked.c.creative_version,
+                ~ranked.c.approved_runs.contains(
+                    func.jsonb_build_array(
+                        func.jsonb_build_object("validation_run_id", latest.c.run_id)
+                    )
+                ),
+            ),
+        ),
+        false(),
+    )
+    state = case(
+        (ranked.c.decision == ApprovalDecision.REJECT, ReviewStatus.REJECTED.value),
+        (
+            ranked.c.decision == ApprovalDecision.REQUEST_CHANGES,
+            ReviewStatus.CHANGES_REQUESTED.value,
+        ),
+        (fresh, ReviewStatus.APPROVED.value),
+        else_=ReviewStatus.STALE.value,
+    )
+    return (
+        select(
+            cast(ranked.c.id, String).label("approval_id"),
+            ranked.c.creative_id,
+            ranked.c.creative_version,
+            ranked.c.decision,
+            (ranked.c.sequence == ranked.c.latest_sequence).label("is_latest"),
+            state.label("state"),
+            ranked.c.approver_sub,
+            ranked.c.reason,
+            ranked.c.created_at,
+        )
+        .join(
+            Creative,
+            and_(Creative.tenant_id == tenant_id, Creative.id == ranked.c.creative_id),
+        )
+        .outerjoin(studies, studies.c.study_id == Creative.study_id)
+        .cte("version_decisions")
+    )
+
+
+def draft_review(latest: CTE, *, ready: ColumnElement[bool]) -> ColumnElement[str]:
+    """The drafts list's review state from the creative's latest decision (joined as `latest`)
+    and whether its current version waits for review."""
+    return case(
+        (
+            latest.c.approval_id.is_(None),
+            case((ready, ReviewStatus.PENDING.value), else_=ReviewStatus.NOT_SUBMITTED.value),
+        ),
+        (latest.c.creative_version == Creative.current_version, latest.c.state),
+        (ready, ReviewStatus.PENDING.value),
+        (
+            latest.c.decision == ApprovalDecision.REQUEST_CHANGES,
+            ReviewStatus.CHANGES_REQUESTED.value,
+        ),
+        else_=ReviewStatus.STALE.value,
+    )
+
+
+def authored_by(
+    sub: str, creative_id: Column[UUID], version: Column[int], scope: StatusScope
+) -> ColumnElement[bool]:
+    """sub wrote a version up to this one or generated an image of it: the approval gate's
+    authors, whom separation of duties keeps from approving it."""
+    # Its own alias: the caller's query already selects from creative_versions.
+    written = aliased(CreativeVersion, name="authored_versions")
+    wrote = exists().where(
+        written.tenant_id == scope.ctx.tenant_id,
+        written.creative_id == creative_id,
+        written.version <= version,
+        written.created_by == sub,
+    )
+    generated = exists().where(
+        Asset.tenant_id == scope.ctx.tenant_id,
+        Asset.creative_id == creative_id,
+        Asset.creative_version == version,
+        Asset.created_by == sub,
+    )
+    return or_(wrote, generated)

@@ -1,0 +1,17 @@
+#!/bin/sh
+# The python commands the chart runs on the API image: the DB role job, the connector worker and
+# the policy worker.
+case "$*" in
+  "-m scripts.ensure_db_roles"*)
+    echo "stand-in ($VARIANT): database roles in place"
+    ;;
+  "-m app.workers.connector" | "-m app.workers.policy")
+    echo "stand-in ($VARIANT): worker running ($*)"
+    trap 'echo "stand-in ($VARIANT): worker stopping"; exit 0' TERM INT
+    while :; do sleep 1; done
+    ;;
+  *)
+    echo "stand-in: unexpected python $*" >&2
+    exit 2
+    ;;
+esac

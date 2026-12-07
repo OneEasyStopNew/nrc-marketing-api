@@ -18,7 +18,7 @@ class ChannelCapabilities(ApiModel):
     text_only: bool = Field(description="A post with no media is allowed (Facebook Pages only).")
     requires_media: bool
     image: bool
-    video: bool = Field(description="Video publishing is not supported yet on any channel.")
+    video: bool = Field(description="Short video (a Page Reel) can be published here now.")
     formats: list[PostFormat] = Field(description="Post formats this app can publish here now.")
     image_mime_types: list[str]
     max_image_bytes: int | None
@@ -98,7 +98,8 @@ class MetaConnectionRead(ApiModel):
     status: ConnectStatus
     error_code: str | None = Field(
         description="Set when status is FAILED: login_cancelled, state_expired, "
-        "meta_error, no_pages, account_not_offered or account_limit_reached."
+        "meta_error, no_pages, account_not_offered (reconnect), account_disconnected "
+        "(reconnect closed by a disconnect) or account_limit_reached."
     )
     expires_at: datetime
     candidates: list[ConnectCandidate]

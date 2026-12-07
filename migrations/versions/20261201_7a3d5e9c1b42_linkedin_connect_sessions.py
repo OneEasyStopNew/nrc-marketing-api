@@ -6,7 +6,7 @@ pattern as the other tables (RLS on app.tenant_id); tokens are stored encrypted 
 The app role may not delete sessions; the worker never reads them.
 
 Revision ID: 7a3d5e9c1b42
-Revises: b7d1e4a9c352
+Revises: c52d8a7e9f14
 Create Date: 2026-12-01 10:00:00.000000
 """
 
@@ -17,7 +17,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "7a3d5e9c1b42"
-down_revision: str | None = "b7d1e4a9c352"
+down_revision: str | None = "c52d8a7e9f14"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

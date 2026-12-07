@@ -2,9 +2,10 @@
 
 The text_suggestion job waits until every field run of its set is stored (or its job ended), up
 to the job's deadline. Then, only when some field has a FAIL rule result, it makes one model call
-that sees every field together (the brief is the scene for the image generator, the caption
-carries the study facts and disclosures) and proposes a replacement for each failed field. Fields
-that are only UNABLE_TO_ASSESS get none: a rewrite can't supply a missing policy source.
+that sees every field together (the brief is the scene for the image generator, image text the
+words in the image, the caption carries the study facts and disclosures) and proposes a
+replacement for each failed field. Fields that are only UNABLE_TO_ASSESS get none: a rewrite
+can't supply a missing policy source.
 
 The answer is untrusted. It is accepted only as the exact JSON asked for, for failed fields
 only, naming only rules that field failed, within the field's length limit, and changed. Each
@@ -19,13 +20,14 @@ validly, the suggestions are UNAVAILABLE and the validation stands.
 import hashlib
 import json
 import logging
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Final
 from uuid import UUID
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -46,7 +48,13 @@ from app.models.enums import (
     SuggestionState,
     ValidationInputKind,
 )
-from app.schemas.common import MAX_CAPTION_CHARS, MAX_PROMPT_CHARS
+from app.schemas.common import (
+    MAX_CAPTION_CHARS,
+    MAX_IMAGE_TEXT_CHARS,
+    MAX_IMAGE_TEXT_LINES,
+    MAX_PROMPT_CHARS,
+    ImageText,
+)
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import Finding, RuleResult, RuleResultValue, TextSuggestionItem
@@ -55,6 +63,8 @@ from app.services.jobs import transition
 from app.services.policy_context.manifest import ContextManifest
 from app.services.providers.base import ProviderError
 from app.services.providers.text_judge import (
+    MAX_VARIANTS_PER_FIELD,
+    FallbackTextJudge,
     JudgeRequest,
     SuggestAnswer,
     SuggestAnswerItem,
@@ -65,19 +75,23 @@ from app.services.text_sets import FieldRuns, StoredSuggestions
 from app.services.validations import Judged
 
 # Recorded on each stored suggestion; change it whenever SYSTEM_PROMPT or the payload changes.
-PROMPT_VERSION: Final = "suggest-prompt-v1"
+PROMPT_VERSION: Final = "suggest-prompt-v3"
 # How long the job waits before looking at its fields again.
 WAIT_SECONDS: Final = 2.0
 MAX_CHARS: Final[Mapping[ValidationInputKind, int]] = {
     ValidationInputKind.BRIEF: MAX_PROMPT_CHARS,
     ValidationInputKind.TEXT: MAX_CAPTION_CHARS,
+    ValidationInputKind.IMAGE_TEXT: MAX_IMAGE_TEXT_CHARS,
 }
 ROLES: Final[Mapping[ValidationInputKind, str]] = {
     ValidationInputKind.BRIEF: "brief: the scene description sent to the image generator",
     ValidationInputKind.TEXT: "caption: the posted text, which carries the study facts and "
     "required disclosures",
+    ValidationInputKind.IMAGE_TEXT: "image_text: the words rendered inside the image, one line per "
+    "line; short, and the caption carries the disclosures",
 }
 _ACTIVE: Final = frozenset({ExecutionState.QUEUED, ExecutionState.RUNNING})
+_IMAGE_TEXT: Final = TypeAdapter(ImageText)
 
 SYSTEM_PROMPT: Final = """You propose compliant rewrites of marketing text for a clinical \
 research study. You are given JSON with "fields" and "study_facts".
@@ -89,10 +103,14 @@ Each field has "input_kind", "role" and "text". A field that failed checks also 
 "failed_rules" (rule_id and requirement) and "findings" (rule_id, explanation and the excerpt \
 that broke the rule; no excerpt means something is missing).
 
-For every field with "failed_rules", propose one replacement text that satisfies those rules \
-and keeps the field's role:
+For every field with "failed_rules", propose up to three replacement options that satisfy those \
+rules and keep the field's role. Make the options genuinely different. Each option names the \
+failed rules it fixes in "rule_ids"; prefer options that fix all of the field's failed rules:
 - brief: stays a visual scene for the image generator. Study details, disclosures and claims \
 belong in the caption, not here.
+- image_text: the words rendered inside the image, one line per \
+line (at most {max_image_text_lines} lines, no blank line). Keep it \
+short; disclosures belong in the caption, not here.
 - text (caption): the post itself; it carries the study facts and required disclosures.
 Read all fields together so they stay consistent. Use only facts from "study_facts": never \
 invent ages, amounts, dates, places, outcomes or benefits. Keep the language of the text. Change \
@@ -100,13 +118,16 @@ only what the failed rules need when you can (scope FLAGGED_PART); rewrite the f
 WHOLE_FIELD) only when a small change can't fix it.
 
 Answer with only this JSON, no other text:
-{"suggestions": [{"input_kind": "brief|text", "replacement": "the whole new field text", \
-"scope": "FLAGGED_PART|WHOLE_FIELD", "rule_ids": ["..."], "rationale": "one sentence"}]}
+{"suggestions": [{"input_kind": "brief|image_text|text", "replacement": "the whole new field \
+text", "scope": "FLAGGED_PART|WHOLE_FIELD", "rule_ids": ["..."], "rationale": "one sentence"}]}
 
 Rules for the answer:
-- At most one suggestion per field, only for fields with "failed_rules".
+- Up to three suggestions per field, only for fields with "failed_rules". Each option has a
+  different replacement.
 - rule_ids: only rule_id values from that field's "failed_rules".
-- If you can't fix a field, leave it out."""
+- If you can't fix a field, leave it out.""".replace(
+    "{max_image_text_lines}", str(MAX_IMAGE_TEXT_LINES)
+)
 
 logger = logging.getLogger(__name__)
 
@@ -249,7 +270,7 @@ async def _suggest(
         return _Outcome(SuggestionState.NOT_NEEDED, StoredSuggestions(items=[]))
     if judge is None:
         return _unavailable(SuggestionFailure.MODEL_OFF)
-    key = reuse_key(fields, judge.model_id)
+    key = reuse_key(fields, _configured_models(judge))
     if key is not None:
         prior = await db.scalar(
             select(TextSuggestion)
@@ -280,7 +301,7 @@ async def _suggest(
         fields, checked, target.facts, settings.validation_model_max_output_tokens
     )
     try:
-        answer, attempts = await ask(
+        answer, attempts, answered_by = await ask(
             judge,
             request,
             flagged,
@@ -289,7 +310,7 @@ async def _suggest(
         )
     except ProviderError as error:
         return await _retry_or_give_up(db, job, error, judged, retry_delay)
-    judged = Judged(model_id=judge.model_id, prompt_version=PROMPT_VERSION, attempts=attempts)
+    judged = Judged(model_id=answered_by, prompt_version=PROMPT_VERSION, attempts=attempts)
     if answer is None:
         return _unavailable(SuggestionFailure.INVALID_ANSWER, judged)
     items = [
@@ -355,6 +376,14 @@ async def _field_rules(
         return None
     manifest = ContextManifest.model_validate(record.manifest)
     return await validations.graph_rules(db, tenant_id, manifest, policy)
+
+
+def _configured_models(judge: TextJudge) -> str:
+    # The models a result may come from: part of the reuse key, so moving a model (or its
+    # fallback) never reuses another's suggestions.
+    if isinstance(judge, FallbackTextJudge):
+        return f"{judge.primary.model_id}|{judge.fallback.model_id}"
+    return judge.model_id
 
 
 def reuse_key(fields: Sequence[_Field], model_id: str) -> str | None:
@@ -430,24 +459,37 @@ async def ask(
     *,
     max_attempts: int,
     before_call: Callable[[], Awaitable[None]] | None = None,
-) -> tuple[SuggestAnswer | None, int]:
-    """The verified answer and the calls made, retrying only an invalid answer. Provider errors
-    propagate, so the job decides when to try again."""
-    for attempt in range(1, max_attempts + 1):
+) -> tuple[SuggestAnswer | None, int, str]:
+    """The verified answer, the calls made and the model that gave it (or the model last asked),
+    retrying only an invalid answer; a fallback model gets one more try after the first model's
+    attempts. Provider errors propagate, so the job decides when to try again."""
+    fallback = judge.fallback if isinstance(judge, FallbackTextJudge) else None
+    total = max_attempts + (1 if fallback is not None else 0)
+    answered_by = judge.model_id
+    calls = 0
+    for attempt in range(1, total + 1):
         if before_call is not None:
             await before_call()
-        reply = await judge.judge(request)
+        if attempt > max_attempts:
+            # The extra try exists only with a fallback that hasn't answered yet.
+            if fallback is None or answered_by == fallback.model_id:
+                break
+            reply = await fallback.judge(request)
+        else:
+            reply = await judge.judge(request)
+        calls += 1
+        answered_by = reply.model_id
         try:
-            return verify(reply.raw, judging.truncated(reply), flagged), attempt
+            return verify(reply.raw, judging.truncated(reply), flagged), calls, answered_by
         except InvalidSuggestionError as error:
             # Ids and the reason only: never the prompt, the text or the reply.
             logger.warning(
                 "suggestion answer rejected model=%s attempt=%d reason=%s",
-                judge.model_id,
+                answered_by,
                 attempt,
                 error,
             )
-    return None, max_attempts
+    return None, calls, answered_by
 
 
 def verify(raw: str, cut_off: bool, flagged: Sequence[_Field]) -> SuggestAnswer:
@@ -460,20 +502,54 @@ def verify(raw: str, cut_off: bool, flagged: Sequence[_Field]) -> SuggestAnswer:
         raise InvalidSuggestionError("malformed") from None
     by_kind = {field.kind: field for field in flagged}
     kinds = [item.input_kind for item in answer.suggestions]
-    if len(kinds) != len(set(kinds)) or not set(kinds) <= by_kind.keys():
+    if not set(kinds) <= by_kind.keys():
         raise InvalidSuggestionError("wrong fields")
-    for item in answer.suggestions:
-        _check_item(item, by_kind[item.input_kind])
-    return answer
+    # The checked (normalised) text is what gets stored, never the raw model output.
+    items = [
+        item.model_copy(update={"replacement": _check_item(item, by_kind[item.input_kind])})
+        for item in answer.suggestions
+    ]
+    seen = {(item.input_kind, " ".join(item.replacement.split())) for item in items}
+    if len(seen) != len(items):
+        raise InvalidSuggestionError("duplicate")
+    # The options that fix more of the field's failed rules come first; the model's order is kept
+    # among equals, and fields keep the order they came in.
+    field_order = {kind: index for index, kind in enumerate(dict.fromkeys(kinds))}
+
+    def fixed(item: SuggestAnswerItem) -> int:
+        return len(set(item.rule_ids) & set(by_kind[item.input_kind].failed_rule_ids))
+
+    ranked = sorted(items, key=lambda item: (field_order[item.input_kind], -fixed(item)))
+    # A fourth option for one field is dropped (the best three stay), not the whole answer.
+    kept: list[SuggestAnswerItem] = []
+    taken: Counter[ValidationInputKind] = Counter()
+    for item in ranked:
+        if taken[item.input_kind] < MAX_VARIANTS_PER_FIELD:
+            kept.append(item)
+            taken[item.input_kind] += 1
+    if len(kept) < len(ranked):
+        logger.warning(
+            "suggestion options dropped over the limit count=%d", len(ranked) - len(kept)
+        )
+    return answer.model_copy(update={"suggestions": kept})
 
 
-def _check_item(item: SuggestAnswerItem, field: _Field) -> None:
+def _check_item(item: SuggestAnswerItem, field: _Field) -> str:
+    """The option's text as it will be stored, or InvalidSuggestionError."""
     if not set(item.rule_ids) <= set(field.failed_rule_ids):
         raise InvalidSuggestionError("rule not failed")
-    if len(item.replacement) > MAX_CHARS[field.kind]:
+    replacement = item.replacement
+    if len(replacement) > MAX_CHARS[field.kind]:
         raise InvalidSuggestionError("too long")
-    if " ".join(item.replacement.split()) == " ".join(field.text.split()):
+    if field.kind is ValidationInputKind.IMAGE_TEXT:
+        # The draft field's own rules (lines, blank lines), so an option can be saved as it is.
+        try:
+            replacement = _IMAGE_TEXT.validate_python(replacement)
+        except ValidationError:
+            raise InvalidSuggestionError("invalid image text") from None
+    if " ".join(replacement.split()) == " ".join(field.text.split()):
         raise InvalidSuggestionError("unchanged")
+    return replacement
 
 
 def passes_code_checks(

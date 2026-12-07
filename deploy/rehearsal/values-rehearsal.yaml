@@ -1,0 +1,40 @@
+# Layered over values-staging.yaml in the cutover rehearsal (kind): the stand-in image, small
+# requests and short grace periods. Names, Secrets, service accounts and the target group binding
+# stay as staging has them.
+image:
+  repository: nrc-standin
+  pullPolicy: Never
+
+api:
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 64Mi}
+  preStopSleepSeconds: 1
+  terminationGracePeriodSeconds: 5
+
+worker:
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 64Mi}
+  terminationGracePeriodSeconds: 5
+
+# Staging keeps the media worker at 0 replicas (no live malware scanner yet), so its Deployment is
+# rendered and installed here with no pod; the stand-in has no media worker. A tag of its own: the
+# chart refuses the API image for it.
+mediaWorker:
+  image:
+    repository: nrc-standin
+    tag: media-worker
+
+# The policy worker runs the API image, so it plays each release like the connector worker.
+policyWorker:
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 64Mi}
+  terminationGracePeriodSeconds: 5
+
+migrations:
+  activeDeadlineSeconds: 120
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 64Mi}
