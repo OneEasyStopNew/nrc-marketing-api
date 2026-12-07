@@ -12,10 +12,12 @@ Four tables, all with the tenant pattern (RLS on app.tenant_id, FORCE):
 The connector worker pauses ads of studies that stopped recruiting and ads still running in a
 stopped tenant. It finds them across tenants with ad_runs_to_pause() (SECURITY DEFINER, ids
 only), then acts per tenant under RLS with: SELECT, UPDATE on ad_runs, INSERT on
-ad_run_events, SELECT on tenant_ad_controls and on social_set_ad_accounts (the encrypted token).
+ad_run_events, SELECT on tenant_ad_controls, and the SELECT on social_set_ad_accounts (the
+encrypted token) that NRC-54's 7f19e5eae716 already grants, so this migration neither grants nor
+revokes it.
 
 Revision ID: cffa90ce0c04
-Revises: c4e8a2f61d37
+Revises: 7f19e5eae716
 Create Date: 2026-12-07 12:27:30.171551
 """
 
@@ -26,7 +28,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "cffa90ce0c04"
-down_revision: str | None = "c4e8a2f61d37"
+down_revision: str | None = "7f19e5eae716"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -44,7 +46,6 @@ WORKER_GRANTS = {
     "ad_runs": "SELECT, UPDATE",
     "ad_run_events": "INSERT",
     "tenant_ad_controls": "SELECT",
-    "social_set_ad_accounts": "SELECT",
 }
 FUNCTION = "ad_runs_to_pause(integer)"
 # Runs that may be delivering (ACTIVE, or UNKNOWN with a campaign on Meta) and must be paused:
@@ -355,7 +356,6 @@ def downgrade() -> None:
     # Forgets every ad run, its Meta ids and its audit. Campaigns already on Meta stay there
     # (paused or not): pause them in Ads Manager first (docs/ads.md, rollback).
     op.execute(f"DROP FUNCTION {FUNCTION}")
-    op.execute("REVOKE SELECT ON social_set_ad_accounts FROM marketing_worker")
     op.drop_index("ix_ad_run_events_tenant_id_ad_run_id", table_name="ad_run_events")
     op.drop_table("ad_run_events")
     op.drop_index(

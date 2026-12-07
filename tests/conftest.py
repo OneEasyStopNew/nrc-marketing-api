@@ -716,6 +716,8 @@ async def _creative(
     worker: Sessions,
     *,
     prompt: str = "Invite adults with high blood pressure to learn about the study.",
+    channel: str = "facebook",
+    post_format: str = "feed_image",
     image_text: str | None = None,
     validate_image_text: bool = True,
 ) -> str:
@@ -726,8 +728,8 @@ async def _creative(
         "study_id": str(tenant.study_id),
         "prompt": prompt,
         "language": "en",
-        "channel": "facebook",
-        "post_format": "feed_image",
+        "channel": channel,
+        "post_format": post_format,
     }
     if image_text is not None:
         body["image_text"] = image_text

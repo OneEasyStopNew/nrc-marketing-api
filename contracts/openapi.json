@@ -938,6 +938,179 @@
         }
       }
     },
+    "/v1/marketing/creatives/{creative_id}/media": {
+      "post": {
+        "tags": [
+          "creatives"
+        ],
+        "summary": "Use an uploaded image on an Instagram post",
+        "description": "Requires If-Match: \"<current version>\" and an Idempotency-Key. Instagram takes baseline JPEG only, sRGB, 4:5 to 1.91:1, 320 to 1440 px wide and up to 8 MB, so the upload is re-encoded once into a new image (white bars where the ratio is outside the range, never a crop) that becomes this version's image. Validate and approve that image; it is what Instagram receives. The upload itself is unchanged. Instagram feed versions only.",
+        "operationId": "attach_media",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Quoted version you edited, e.g. \"3\".",
+              "title": "If-Match"
+            },
+            "description": "Quoted version you edited, e.g. \"3\"."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaAttach"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachedMedia"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "MEDIA_NOT_CONVERTIBLE: details.reason MEDIA_TOO_SMALL (under 80 px wide), MEDIA_TOO_LARGE, MEDIA_CORRUPT or MEDIA_CHANGED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Creative or uploaded image not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MEDIA_ATTACH_NOT_SUPPORTED (not an Instagram feed version), ASSET_ARCHIVED, or Idempotency-Key reused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The version is no longer the current one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match missing or malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Image storage is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/creatives/{creative_id}/versions": {
       "get": {
         "tags": [
@@ -8982,6 +9155,545 @@
         }
       }
     },
+    "/v1/marketing/social-sets/{set_id}/ad-spend": {
+      "get": {
+        "tags": [
+          "ad-spend"
+        ],
+        "summary": "Spend, results and pacing alerts of the set's ad account for a date range",
+        "description": "Totals and a daily series of the synced Meta figures, freshness of the last sync, campaigns whose spend runs ahead of budget, and the figures that come after 15 Dec. Days are in the ad account's time zone. Nothing here calls Meta.",
+        "operationId": "get_social_set_ad_spend",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "First day counted, e.g. 2026-12-01.",
+              "title": "From Date"
+            },
+            "description": "First day counted, e.g. 2026-12-01."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Last day counted (inclusive).",
+              "title": "To Date"
+            },
+            "description": "Last day counted (inclusive)."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdSpendSummaryRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown set or campaign, or no ad account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/social-sets/{set_id}/ad-campaigns": {
+      "get": {
+        "tags": [
+          "ad-spend"
+        ],
+        "summary": "Campaigns of the set's ad account with spend, results, budget and pacing",
+        "description": "As Meta reported them at the last sync, ordered by Meta campaign id.",
+        "operationId": "list_social_set_ad_campaigns",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "First day counted, e.g. 2026-12-01.",
+              "title": "From Date"
+            },
+            "description": "First day counted, e.g. 2026-12-01."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Last day counted (inclusive).",
+              "title": "To Date"
+            },
+            "description": "Last day counted (inclusive)."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdCampaignPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown set or campaign, or no ad account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/social-sets/{set_id}/ad-campaigns/{campaign_id}/ads": {
+      "get": {
+        "tags": [
+          "ad-spend"
+        ],
+        "summary": "Ads of one campaign with their status, spend and results",
+        "operationId": "list_social_set_campaign_ads",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          },
+          {
+            "name": "campaign_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,64}$",
+              "description": "Meta's campaign id.",
+              "title": "Campaign Id"
+            },
+            "description": "Meta's campaign id."
+          },
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "First day counted, e.g. 2026-12-01.",
+              "title": "From Date"
+            },
+            "description": "First day counted, e.g. 2026-12-01."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Last day counted (inclusive).",
+              "title": "To Date"
+            },
+            "description": "Last day counted (inclusive)."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown set or campaign, or no ad account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/social-sets/{set_id}/ad-spend/sync": {
+      "post": {
+        "tags": [
+          "ad-spend"
+        ],
+        "summary": "Ask for a sync of the set's ad spend from Meta now",
+        "description": "Marks the set due now; the scheduled sync job reads Meta on its next run (it takes sets asked for first). Nothing calls Meta in this request. At most once per AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS per set. Poll GET .../ad-spend: freshness shows the outcome (last_synced_at, or last_error_code after a failure); the last synced figures stay until a sync succeeds.",
+        "operationId": "request_social_set_ad_spend_sync",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "set_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Set Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdSpendSyncRequestRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown set or campaign, or no ad account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ad account not readable, or a sync is running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Asked for or synced moments ago, or Meta's rate limit is cooling down; see retry_after_at.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Meta or the ad spend sync is not set up here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/creatives/{creative_id}/approval-manifest": {
       "get": {
         "tags": [
@@ -15700,6 +16412,8 @@
           "AD_ACCOUNT_BOUND",
           "AD_ACCOUNT_UNBOUND",
           "AD_ACCOUNT_STATE_CHANGED",
+          "AD_PACING_ALERT",
+          "AD_PACING_CLEARED",
           "DISPATCH_ALLOWED",
           "DISPATCH_BLOCKED"
         ],
@@ -16472,6 +17186,119 @@
         ],
         "title": "AdBudgetChangeCreate"
       },
+      "AdCampaignPage": {
+        "properties": {
+          "window": {
+            "$ref": "#/components/schemas/SpendWindow"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/AdSpendFreshness"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdCampaignRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "window",
+          "freshness",
+          "items",
+          "next_cursor"
+        ],
+        "title": "AdCampaignPage"
+      },
+      "AdCampaignRead": {
+        "properties": {
+          "meta_campaign_id": {
+            "type": "string",
+            "title": "Meta Campaign Id",
+            "description": "Meta's campaign id; NRC-52 campaigns link by it."
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "objective": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Objective"
+          },
+          "configured_status": {
+            "type": "string",
+            "title": "Configured Status",
+            "description": "Meta's status: ACTIVE, PAUSED, ..."
+          },
+          "effective_status": {
+            "type": "string",
+            "title": "Effective Status",
+            "description": "Meta's effective_status, e.g. ACTIVE, PAUSED."
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/BudgetRead"
+          },
+          "lifetime_spend": {
+            "type": "string",
+            "title": "Lifetime Spend",
+            "description": "Amount in the ad account currency, as a decimal string, e.g. \"12.34\".",
+            "examples": [
+              "12.34"
+            ]
+          },
+          "pacing": {
+            "$ref": "#/components/schemas/PacingRead"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/SpendMetrics",
+            "description": "Totals of the window's synced days."
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Seen At",
+            "description": "When Meta last listed this campaign."
+          }
+        },
+        "type": "object",
+        "required": [
+          "meta_campaign_id",
+          "name",
+          "objective",
+          "configured_status",
+          "effective_status",
+          "currency",
+          "budget",
+          "lifetime_spend",
+          "pacing",
+          "metrics",
+          "last_seen_at"
+        ],
+        "title": "AdCampaignRead"
+      },
       "AdControlsRead": {
         "properties": {
           "ads_mode": {
@@ -16553,6 +17380,42 @@
         "title": "AdOperation",
         "description": "A change sent to Meta. Recorded (committed) before the call, cleared on its outcome."
       },
+      "AdPage": {
+        "properties": {
+          "window": {
+            "$ref": "#/components/schemas/SpendWindow"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/AdSpendFreshness"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AdRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "window",
+          "freshness",
+          "items",
+          "next_cursor"
+        ],
+        "title": "AdPage"
+      },
       "AdPauseOutcome": {
         "properties": {
           "ad_run_id": {
@@ -16583,6 +17446,61 @@
           "error_code"
         ],
         "title": "AdPauseOutcome"
+      },
+      "AdRead": {
+        "properties": {
+          "meta_ad_id": {
+            "type": "string",
+            "title": "Meta Ad Id"
+          },
+          "meta_campaign_id": {
+            "type": "string",
+            "title": "Meta Campaign Id"
+          },
+          "meta_adset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta Adset Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "configured_status": {
+            "type": "string",
+            "title": "Configured Status"
+          },
+          "effective_status": {
+            "type": "string",
+            "title": "Effective Status"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/SpendMetrics"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Seen At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "meta_ad_id",
+          "meta_campaign_id",
+          "meta_adset_id",
+          "name",
+          "configured_status",
+          "effective_status",
+          "metrics",
+          "last_seen_at"
+        ],
+        "title": "AdRead"
       },
       "AdRunAction": {
         "type": "string",
@@ -16617,7 +17535,7 @@
             "$ref": "#/components/schemas/AdAudienceInput"
           },
           "budget_type": {
-            "$ref": "#/components/schemas/BudgetType"
+            "$ref": "#/components/schemas/BudgetType-Input"
           },
           "budget_amount": {
             "type": "integer",
@@ -16845,7 +17763,7 @@
             "$ref": "#/components/schemas/AdAudienceRead"
           },
           "budget_type": {
-            "$ref": "#/components/schemas/BudgetType"
+            "$ref": "#/components/schemas/app__models__ad_runs__BudgetType"
           },
           "budget_amount": {
             "type": "integer",
@@ -17015,6 +17933,273 @@
         ],
         "title": "AdRunState",
         "description": "Where an ad run is. Shown to the UI, so the values are part of the API.\n\nCREATING: the Meta objects are being created (all PAUSED). UNKNOWN: a Meta call may have\nreached Meta and its answer was lost: reconcile looks it up, nothing is sent again blindly.\nFAILED: Meta refused a step; retry continues from the step that failed. PAUSED: everything\nexists on Meta and nothing delivers. ACTIVE: a second person activated it."
+      },
+      "AdSpendFreshness": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "const": "meta_ads_insights",
+            "title": "Source",
+            "default": "meta_ads_insights"
+          },
+          "status": {
+            "$ref": "#/components/schemas/FreshnessStatus"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "When this response was read."
+          },
+          "last_synced_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Synced At",
+            "description": "Last successful sync from Meta; the figures are Meta's as of then."
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_trigger": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncTrigger"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the last attempt failed; null after a success. The figures shown are the last good ones."
+          },
+          "last_error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Message"
+          },
+          "next_sync_after": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Sync After",
+            "description": "The scheduled sync reads this ad account again from then on."
+          },
+          "stale_after_seconds": {
+            "type": "integer",
+            "title": "Stale After Seconds"
+          },
+          "synced_from_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced From Date",
+            "description": "First day the stored figures cover."
+          },
+          "synced_to_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced To Date",
+            "description": "Last day the stored figures cover."
+          },
+          "covers_window": {
+            "type": "boolean",
+            "title": "Covers Window",
+            "description": "Every day of the window has been synced."
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "description": "True only when the window is covered and ended more than the lookback period before the last sync, so Meta will not revise these figures again."
+          },
+          "sync_paused_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync Paused Reason",
+            "description": "Set when nothing is being synced now (sync off, or ad account unusable)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "as_of",
+          "last_synced_at",
+          "last_attempt_at",
+          "last_outcome",
+          "last_trigger",
+          "last_error_code",
+          "last_error_message",
+          "next_sync_after",
+          "stale_after_seconds",
+          "synced_from_date",
+          "synced_to_date",
+          "covers_window",
+          "complete",
+          "sync_paused_reason"
+        ],
+        "title": "AdSpendFreshness",
+        "description": "How current the figures are. Field names follow NRC-45's source freshness."
+      },
+      "AdSpendSummaryRead": {
+        "properties": {
+          "social_set_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Social Set Id"
+          },
+          "ad_account_id": {
+            "type": "string",
+            "title": "Ad Account Id"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "window": {
+            "$ref": "#/components/schemas/SpendWindow"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/AdSpendFreshness"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/SpendMetrics"
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/SpendDay"
+            },
+            "type": "array",
+            "title": "Daily",
+            "description": "Every day of the window, oldest first."
+          },
+          "campaigns": {
+            "type": "integer",
+            "title": "Campaigns",
+            "description": "Campaigns Meta listed for the ad account at the last successful sync."
+          },
+          "pacing_alert_count": {
+            "type": "integer",
+            "title": "Pacing Alert Count",
+            "description": "Campaigns AHEAD or OVER_BUDGET now."
+          },
+          "pacing_alerts": {
+            "items": {
+              "$ref": "#/components/schemas/PacingAlertRead"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Pacing Alerts",
+            "description": "Campaigns AHEAD or OVER_BUDGET, by Meta campaign id, at most 50; pacing_alert_count has the total."
+          },
+          "pending": {
+            "items": {
+              "$ref": "#/components/schemas/PendingFigure"
+            },
+            "type": "array",
+            "title": "Pending",
+            "description": "Figures that come after 15 Dec."
+          }
+        },
+        "type": "object",
+        "required": [
+          "social_set_id",
+          "ad_account_id",
+          "currency",
+          "window",
+          "freshness",
+          "totals",
+          "daily",
+          "campaigns",
+          "pacing_alert_count",
+          "pacing_alerts",
+          "pending"
+        ],
+        "title": "AdSpendSummaryRead"
+      },
+      "AdSpendSyncRequestRead": {
+        "properties": {
+          "requested_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Requested At"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/AdSpendFreshness",
+            "description": "The figures as they are now; poll GET .../ad-spend until last_synced_at (or last_attempt_at, after a failure) is later than requested_at."
+          }
+        },
+        "type": "object",
+        "required": [
+          "requested_at",
+          "freshness"
+        ],
+        "title": "AdSpendSyncRequestRead",
+        "description": "A sync asked for: the scheduled job reads Meta on its next run (202 Accepted)."
       },
       "AdStep": {
         "type": "string",
@@ -17486,7 +18671,7 @@
             },
             "type": "array",
             "title": "Media Authorizations",
-            "description": "Usage authorizations of uploaded media in the version. Empty in v1: an uploaded image cannot be attached to a creative version yet."
+            "description": "Usage authorizations of uploaded media in the version: the upload behind an attached image (POST /creatives/{id}/media). Empty for a generated image."
           }
         },
         "type": "object",
@@ -18192,7 +19377,8 @@
         "type": "string",
         "enum": [
           "generated",
-          "uploaded"
+          "uploaded",
+          "converted"
         ],
         "title": "AssetOrigin"
       },
@@ -18230,7 +19416,7 @@
               }
             ],
             "title": "Study Id",
-            "description": "Set for uploads; null for generated images."
+            "description": "Set for uploads and their Instagram copies; null for generated images."
           },
           "name": {
             "anyOf": [
@@ -18242,7 +19428,7 @@
               }
             ],
             "title": "Name",
-            "description": "Set for uploads; null for generated images."
+            "description": "Set for uploads and their Instagram copies; null for generated images."
           },
           "authorization": {
             "anyOf": [
@@ -18253,7 +19439,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set for uploads; null for generated images."
+            "description": "Set for uploads and their Instagram copies; null for generated images."
           },
           "mime_type": {
             "type": "string",
@@ -18373,6 +19559,96 @@
         "title": "AssetRead",
         "description": "Immutable stored bytes: any change produces a new asset_id and needs new validation.\n\nUploads appear here only once they passed inspection (READY)."
       },
+      "AttachedMedia": {
+        "properties": {
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id",
+            "description": "The copy: GET /assets/{asset_id} serves it."
+          },
+          "source_asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Asset Id",
+            "description": "The upload it was made from."
+          },
+          "mime_type": {
+            "type": "string",
+            "title": "Mime Type",
+            "description": "Always image/jpeg (baseline, one frame, sRGB)."
+          },
+          "width_px": {
+            "type": "integer",
+            "title": "Width Px"
+          },
+          "height_px": {
+            "type": "integer",
+            "title": "Height Px"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          },
+          "source_mime_type": {
+            "type": "string",
+            "title": "Source Mime Type"
+          },
+          "source_width_px": {
+            "type": "integer",
+            "title": "Source Width Px"
+          },
+          "source_height_px": {
+            "type": "integer",
+            "title": "Source Height Px"
+          },
+          "jpeg_quality": {
+            "type": "integer",
+            "title": "Jpeg Quality",
+            "description": "90 unless it was lowered to fit 8 MB."
+          },
+          "adjustments": {
+            "items": {
+              "$ref": "#/components/schemas/ImageAdjustment"
+            },
+            "type": "array",
+            "title": "Adjustments",
+            "description": "What changed besides the re-encode, e.g. padded (white bars to reach 4:5 or 1.91:1; nothing is cropped), downscaled, converted_to_srgb, first_frame_only."
+          }
+        },
+        "type": "object",
+        "required": [
+          "creative_id",
+          "creative_version",
+          "asset_id",
+          "source_asset_id",
+          "mime_type",
+          "width_px",
+          "height_px",
+          "size_bytes",
+          "checksum_sha256",
+          "source_mime_type",
+          "source_width_px",
+          "source_height_px",
+          "jpeg_quality",
+          "adjustments"
+        ],
+        "title": "AttachedMedia",
+        "description": "The Instagram-ready copy of an upload, now the version's image.\n\nThis copy is what image validation checks, what the reviewer approves and what is posted,\nbyte for byte. The upload itself is unchanged."
+      },
       "AuthorizationStatus": {
         "type": "string",
         "enum": [
@@ -18456,7 +19732,75 @@
         ],
         "title": "BriefIssueCode"
       },
-      "BudgetType": {
+      "BudgetLevel": {
+        "type": "string",
+        "enum": [
+          "CAMPAIGN",
+          "AD_SET",
+          "NONE"
+        ],
+        "title": "BudgetLevel"
+      },
+      "BudgetRead": {
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/app__models__ad_spend__BudgetType"
+          },
+          "level": {
+            "$ref": "#/components/schemas/BudgetLevel",
+            "description": "CAMPAIGN (campaign budget) or AD_SET (sum of the ad sets' budgets: every ad set for lifetime budgets, the ones running or spending today for daily budgets)."
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Amount in the ad account currency, as a decimal string, e.g. \"12.34\".",
+                "examples": [
+                  "12.34"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount"
+          },
+          "start_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Time"
+          },
+          "stop_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "level",
+          "amount",
+          "start_time",
+          "stop_time"
+        ],
+        "title": "BudgetRead"
+      },
+      "BudgetType-Input": {
         "type": "string",
         "enum": [
           "DAILY",
@@ -18824,7 +20168,8 @@
       "Channel": {
         "type": "string",
         "enum": [
-          "facebook"
+          "facebook",
+          "instagram"
         ],
         "title": "Channel"
       },
@@ -19034,7 +20379,7 @@
           "video": {
             "type": "boolean",
             "title": "Video",
-            "description": "Short video (a Page Reel) can be published here now."
+            "description": "Short video (a Facebook Page Reel or an Instagram Reel) can be published here now."
           },
           "formats": {
             "items": {
@@ -20724,7 +22069,7 @@
               }
             ],
             "title": "Asset Id",
-            "description": "Newest generated image for the current version; null until one is stored and again after an edit creates a new version."
+            "description": "Newest image of the current version: generated, or an upload attached with POST /creatives/{id}/media (the Instagram-ready copy). Null until one is stored and again after an edit creates a new version."
           },
           "created_by": {
             "type": "string",
@@ -20745,7 +22090,8 @@
               "$ref": "#/components/schemas/ValidationRunSummary"
             },
             "type": "array",
-            "title": "Validation Runs"
+            "title": "Validation Runs",
+            "description": "The newest stored run of each check (brief, text, image, image_text) of the current version, in that order; a check that has not run, or is still queued, is left out. Same is_current as GET /validations/{validation_run_id}."
           },
           "brief_issues": {
             "items": {
@@ -21049,6 +22395,19 @@
           "post_format": {
             "$ref": "#/components/schemas/PostFormat"
           },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id",
+            "description": "Newest image generated for this version (what asset_id on the creative showed while it was current); null when none was. An edit starts a version without one."
+          },
           "created_by": {
             "type": "string",
             "title": "Created By"
@@ -21063,7 +22422,7 @@
               }
             ],
             "title": "Created By Name",
-            "description": "The author's display name in this tenant; null when none is set."
+            "description": "The author's display name in this tenant; null when none is set, then show created_by (as approvals and the media library do)."
           },
           "created_at": {
             "type": "string",
@@ -21087,6 +22446,7 @@
           "language",
           "channel",
           "post_format",
+          "asset_id",
           "created_by",
           "created_by_name",
           "created_at"
@@ -22099,6 +23459,15 @@
         ],
         "title": "FormatRule"
       },
+      "FreshnessStatus": {
+        "type": "string",
+        "enum": [
+          "FRESH",
+          "STALE",
+          "NEVER_SYNCED"
+        ],
+        "title": "FreshnessStatus"
+      },
       "Gate": {
         "type": "string",
         "enum": [
@@ -22668,6 +24037,22 @@
           "unknown"
         ],
         "title": "IdentifiablePerson"
+      },
+      "ImageAdjustment": {
+        "type": "string",
+        "enum": [
+          "first_frame_only",
+          "rotated_upright",
+          "converted_to_srgb",
+          "converted_to_rgb",
+          "alpha_flattened",
+          "downscaled",
+          "upscaled",
+          "padded",
+          "quality_reduced"
+        ],
+        "title": "ImageAdjustment",
+        "description": "What making an uploaded image ready for Instagram changed, beyond the re-encode itself\n(always a new baseline JPEG with no metadata). The reviewer approves the result."
       },
       "ImageRegion": {
         "properties": {
@@ -23422,6 +24807,22 @@
         ],
         "title": "MeRead"
       },
+      "MediaAttach": {
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id",
+            "description": "An uploaded image of the creative's study that passed inspection (an asset_id from GET /media)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "asset_id"
+        ],
+        "title": "MediaAttach"
+      },
       "MediaAuthorization": {
         "properties": {
           "identifiable_person": {
@@ -23501,7 +24902,7 @@
               "$ref": "#/components/schemas/Channel"
             },
             "type": "array",
-            "maxItems": 1,
+            "maxItems": 2,
             "title": "Permitted Channels",
             "description": "Channels the authorization covers; empty means none recorded."
           },
@@ -23572,7 +24973,7 @@
               }
             ],
             "title": "Study Id",
-            "description": "Set for uploads; null for generated images."
+            "description": "Set for uploads and their Instagram copies; null for generated images."
           },
           "name": {
             "anyOf": [
@@ -23584,7 +24985,7 @@
               }
             ],
             "title": "Name",
-            "description": "Set for uploads; null for generated images."
+            "description": "Set for uploads and their Instagram copies; null for generated images."
           },
           "authorization": {
             "anyOf": [
@@ -23595,7 +24996,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set for uploads; null for generated images."
+            "description": "Set for uploads and their Instagram copies; null for generated images."
           },
           "mime_type": {
             "type": "string",
@@ -24673,6 +26074,115 @@
         "title": "Overage",
         "description": "Usage above a configured limit. Nothing is deleted; only new additions are refused."
       },
+      "PacingAlertRead": {
+        "properties": {
+          "meta_campaign_id": {
+            "type": "string",
+            "title": "Meta Campaign Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "pacing": {
+            "$ref": "#/components/schemas/PacingRead"
+          }
+        },
+        "type": "object",
+        "required": [
+          "meta_campaign_id",
+          "name",
+          "pacing"
+        ],
+        "title": "PacingAlertRead"
+      },
+      "PacingRead": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/PacingState"
+          },
+          "alert": {
+            "type": "boolean",
+            "title": "Alert",
+            "description": "True for AHEAD and OVER_BUDGET."
+          },
+          "ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ratio",
+            "description": "actual_spend / expected_spend, e.g. 1.35 is 35% ahead; null without a budget or while not running."
+          },
+          "expected_spend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Amount in the ad account currency, as a decimal string, e.g. \"12.34\".",
+                "examples": [
+                  "12.34"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Spend",
+            "description": "The budget prorated to evaluated_at."
+          },
+          "actual_spend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Amount in the ad account currency, as a decimal string, e.g. \"12.34\".",
+                "examples": [
+                  "12.34"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Spend",
+            "description": "Today's spend (daily budget) or spend since start (lifetime budget)."
+          },
+          "tolerance_pct": {
+            "type": "integer",
+            "title": "Tolerance Pct"
+          },
+          "evaluated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Evaluated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "alert",
+          "ratio",
+          "expected_spend",
+          "actual_spend",
+          "tolerance_pct",
+          "evaluated_at"
+        ],
+        "title": "PacingRead"
+      },
+      "PacingState": {
+        "type": "string",
+        "enum": [
+          "ON_TRACK",
+          "AHEAD",
+          "OVER_BUDGET",
+          "NO_BUDGET",
+          "NOT_RUNNING"
+        ],
+        "title": "PacingState"
+      },
       "PauseReason": {
         "type": "string",
         "enum": [
@@ -24705,6 +26215,50 @@
           "requested_at"
         ],
         "title": "PendingBudgetRead"
+      },
+      "PendingFigure": {
+        "properties": {
+          "figure": {
+            "type": "string",
+            "enum": [
+              "cost_per_enrolled",
+              "screened_per_campaign",
+              "enrolled_per_campaign"
+            ],
+            "title": "Figure"
+          },
+          "status": {
+            "type": "string",
+            "const": "unavailable",
+            "title": "Status",
+            "default": "unavailable"
+          },
+          "reason": {
+            "type": "string",
+            "const": "DEPENDENCY_NOT_BUILT",
+            "title": "Reason",
+            "default": "DEPENDENCY_NOT_BUILT"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Depends On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "figure",
+          "message",
+          "depends_on"
+        ],
+        "title": "PendingFigure",
+        "description": "A figure the API can't give yet (after 15 Dec). Show the message, never a zero."
       },
       "PermissionPolicy": {
         "properties": {
@@ -26367,6 +27921,19 @@
             "type": "array",
             "title": "Link Fields",
             "description": "A post with a link fills all of these, or none. Not enforced on save; missing ones show in the creative's brief_issues."
+          },
+          "refused_fields": {
+            "items": {
+              "$ref": "#/components/schemas/BriefField"
+            },
+            "type": "array",
+            "title": "Refused Fields",
+            "description": "Brief fields this channel has no place for; saving one is refused (422, type not_on_channel). Instagram posts carry no link."
+          },
+          "mime_type": {
+            "type": "string",
+            "title": "Mime Type",
+            "description": "The type generated images are stored as: image/png, or image/jpeg on Instagram (it takes JPEG only)."
           }
         },
         "type": "object",
@@ -26376,7 +27943,9 @@
           "aspect_ratio",
           "width_px",
           "height_px",
-          "link_fields"
+          "link_fields",
+          "refused_fields",
+          "mime_type"
         ],
         "title": "PostFormatOption"
       },
@@ -26494,7 +28063,8 @@
                 "type": "null"
               }
             ],
-            "title": "Provider Post Id"
+            "title": "Provider Post Id",
+            "description": "Facebook post id, or the Instagram media id once Instagram published it."
           },
           "provider_media_id": {
             "anyOf": [
@@ -26505,7 +28075,33 @@
                 "type": "null"
               }
             ],
-            "title": "Provider Media Id"
+            "title": "Provider Media Id",
+            "description": "Facebook photo or video id."
+          },
+          "provider_container_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Container Id",
+            "description": "Instagram media container, recorded before it is polled or published."
+          },
+          "publish_requested_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publish Requested At",
+            "description": "Instagram: when media_publish was sent. Set means the post may be live."
           },
           "provider_trace_id": {
             "anyOf": [
@@ -26522,7 +28118,7 @@
           "simulated": {
             "type": "boolean",
             "title": "Simulated",
-            "description": "Sent to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback), not to Facebook."
+            "description": "Sent to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback), not to Facebook or Instagram."
           },
           "failure_code": {
             "anyOf": [
@@ -26599,6 +28195,8 @@
           "due_to_submit_ms",
           "provider_post_id",
           "provider_media_id",
+          "provider_container_id",
+          "publish_requested_at",
           "provider_trace_id",
           "simulated",
           "failure_code",
@@ -26618,7 +28216,7 @@
           "short_video"
         ],
         "title": "PublicationContentType",
-        "description": "What this app can publish to a Facebook Page now (values of NRC-31's ContentType)."
+        "description": "What this app can publish now (values of NRC-31's ContentType). Which ones a given account\ntakes is in its capabilities: Facebook Pages text, image and short video; Instagram image\nand short video (a Reel)."
       },
       "PublicationCreate": {
         "properties": {
@@ -26994,12 +28592,12 @@
               }
             ],
             "title": "Permalink Url",
-            "description": "Set only once Meta confirmed the post."
+            "description": "Set only once Meta confirmed the post. An Instagram post confirmed only by its container status (lost publish answer) has none."
           },
           "simulated": {
             "type": "boolean",
             "title": "Simulated",
-            "description": "The last send went to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback): nothing was posted to Facebook, and the post id and permalink are not real. A simulated PUBLISHED publication also has state_code SIMULATED."
+            "description": "The last send went to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback): nothing was posted to Facebook or Instagram, and the post id and permalink are not real. A simulated PUBLISHED publication also has state_code SIMULATED."
           },
           "published_at": {
             "anyOf": [
@@ -27530,12 +29128,12 @@
               }
             ],
             "title": "Permalink Url",
-            "description": "Set only once Meta confirmed the post."
+            "description": "Set only once Meta confirmed the post. An Instagram post confirmed only by its container status (lost publish answer) has none."
           },
           "simulated": {
             "type": "boolean",
             "title": "Simulated",
-            "description": "The last send went to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback): nothing was posted to Facebook, and the post id and permalink are not real. A simulated PUBLISHED publication also has state_code SIMULATED."
+            "description": "The last send went to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback): nothing was posted to Facebook or Instagram, and the post id and permalink are not real. A simulated PUBLISHED publication also has state_code SIMULATED."
           },
           "published_at": {
             "anyOf": [
@@ -27797,7 +29395,7 @@
               "live"
             ],
             "title": "Publishing Mode",
-            "description": "Operator setting PUBLISHING_MODE. off: nothing is sent. simulator: the demo fallback, posts are SIMULATED and never reach Facebook (show it on screen). live: the Graph API."
+            "description": "Operator setting PUBLISHING_MODE. off: nothing is sent. simulator: the demo fallback, posts are SIMULATED and never reach Facebook or Instagram (show it on screen). live: the Graph API."
           },
           "global_paused": {
             "type": "boolean",
@@ -29467,6 +31065,120 @@
         ],
         "title": "SpendByModel"
       },
+      "SpendDay": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "synced": {
+            "type": "boolean",
+            "title": "Synced",
+            "description": "False for days not synced yet: metrics are then null."
+          },
+          "metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpendMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "date",
+          "synced",
+          "metrics"
+        ],
+        "title": "SpendDay"
+      },
+      "SpendMetrics": {
+        "properties": {
+          "spend": {
+            "type": "string",
+            "title": "Spend",
+            "description": "Amount in the ad account currency, as a decimal string, e.g. \"12.34\".",
+            "examples": [
+              "12.34"
+            ]
+          },
+          "impressions": {
+            "type": "integer",
+            "title": "Impressions"
+          },
+          "clicks": {
+            "type": "integer",
+            "title": "Clicks"
+          },
+          "results": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Results",
+            "description": "Meta's results for the objective; null when Meta reported none."
+          },
+          "cost_per_result": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Amount in the ad account currency, as a decimal string, e.g. \"12.34\".",
+                "examples": [
+                  "12.34"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Per Result",
+            "description": "spend / results; null without results."
+          }
+        },
+        "type": "object",
+        "required": [
+          "spend",
+          "impressions",
+          "clicks",
+          "results",
+          "cost_per_result"
+        ],
+        "title": "SpendMetrics"
+      },
+      "SpendWindow": {
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date",
+            "title": "To Date"
+          },
+          "time_zone": {
+            "type": "string",
+            "title": "Time Zone",
+            "description": "The ad account's IANA time zone; days are in it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "from_date",
+          "to_date",
+          "time_zone"
+        ],
+        "title": "SpendWindow"
+      },
       "StaleReason": {
         "type": "string",
         "enum": [
@@ -29979,6 +31691,37 @@
           "unsupported"
         ],
         "title": "Support"
+      },
+      "SyncErrorCode": {
+        "type": "string",
+        "enum": [
+          "META_ERROR",
+          "THROTTLED",
+          "TOKEN_INVALID",
+          "REPORT_TOO_LARGE",
+          "TOKEN_UNREADABLE",
+          "INTERNAL_ERROR",
+          "CANCELLED"
+        ],
+        "title": "SyncErrorCode",
+        "description": "Why the last sync attempt failed. The stored figures are the last good ones."
+      },
+      "SyncOutcome": {
+        "type": "string",
+        "enum": [
+          "SUCCEEDED",
+          "FAILED",
+          "THROTTLED"
+        ],
+        "title": "SyncOutcome"
+      },
+      "SyncTrigger": {
+        "type": "string",
+        "enum": [
+          "SCHEDULED",
+          "MANUAL"
+        ],
+        "title": "SyncTrigger"
       },
       "TenantMembershipRead": {
         "properties": {
@@ -31612,15 +33355,6 @@
             ],
             "title": "Evaluated At"
           },
-          "job_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Job Id"
-          },
-          "input_hash": {
-            "type": "string",
-            "title": "Input Hash"
-          },
           "asset_id": {
             "anyOf": [
               {
@@ -31632,6 +33366,15 @@
               }
             ],
             "title": "Asset Id"
+          },
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "input_hash": {
+            "type": "string",
+            "title": "Input Hash"
           },
           "study_snapshot_version": {
             "type": "integer",
@@ -31686,9 +33429,9 @@
           "outcome",
           "is_current",
           "evaluated_at",
+          "asset_id",
           "job_id",
           "input_hash",
-          "asset_id",
           "study_snapshot_version",
           "policy_bundle_version",
           "gates",
@@ -31742,6 +33485,19 @@
               }
             ],
             "title": "Evaluated At"
+          },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id",
+            "description": "Image runs: the image that was checked. Null for text runs."
           }
         },
         "type": "object",
@@ -31909,6 +33665,23 @@
           "VALIDATION_ONLY"
         ],
         "title": "WorkflowMode"
+      },
+      "app__models__ad_runs__BudgetType": {
+        "type": "string",
+        "enum": [
+          "DAILY",
+          "LIFETIME"
+        ],
+        "title": "BudgetType"
+      },
+      "app__models__ad_spend__BudgetType": {
+        "type": "string",
+        "enum": [
+          "DAILY",
+          "LIFETIME",
+          "NONE"
+        ],
+        "title": "BudgetType"
       }
     },
     "securitySchemes": {

@@ -82,7 +82,7 @@ The connector worker, every `ADS_SWEEP_INTERVAL_SECONDS` (live mode only), pause
 delivering when the study's latest snapshot is closed or past its end date, or the tenant is
 stopped. Audited with `actor` null and `reason` `RECRUITMENT_ENDED` or `EMERGENCY_STOP`. The worker
 gets `SELECT, UPDATE` on `ad_runs`, `INSERT` on `ad_run_events`, `SELECT` on `tenant_ad_controls`
-and `social_set_ad_accounts`, and `EXECUTE` on `ad_runs_to_pause(batch)`.
+and `social_set_ad_accounts` (that one granted by NRC-54's migration), and `EXECUTE` on `ad_runs_to_pause(batch)`.
 
 ## Audience (NRC-53 seam)
 
@@ -170,5 +170,6 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
 
 Set `ADS_MODE=off` (commands answer 501; the worker stops sweeping). Before that, press the
 emergency stop so every campaign is paused on Meta. The migration `cffa90ce0c04` downgrades to
-`c4e8a2f61d37` and drops the four tables and the function; the ads stay paused on Meta and can be
-deleted in Ads Manager.
+`7f19e5eae716` (NRC-54) and drops the four tables and the function; the ads stay paused on Meta
+and can be deleted in Ads Manager. The worker keeps `SELECT` on `social_set_ad_accounts`, which
+NRC-54's migration owns.

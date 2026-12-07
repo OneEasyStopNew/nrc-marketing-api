@@ -15,6 +15,7 @@ from app.api.errors import COMMON_ERROR_RESPONSES, register_exception_handlers
 from app.api.routes import (
     ad_accounts,
     ad_runs,
+    ad_spend,
     analytics,
     approvals,
     assets,
@@ -145,6 +146,7 @@ def create_app() -> FastAPI:
         social_access.router,
         ad_accounts.router,
         ad_runs.router,
+        ad_spend.router,
         approvals.router,
         publications.router,
         policy_uploads.router,

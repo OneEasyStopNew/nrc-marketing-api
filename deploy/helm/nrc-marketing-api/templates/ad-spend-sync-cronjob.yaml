@@ -1,0 +1,76 @@
+{{- if .Values.adSpendSync.enabled }}
+{{- $sync := .Values.adSpendSync }}
+{{- $selector := include "nrc.selector" (dict "root" . "component" "ad-spend-sync") }}
+{{- if not .Values.secrets.adSpend }}
+{{- fail "secrets.adSpend is required when adSpendSync.enabled: the worker database Secret and the Meta Secret (META_APP_ID, META_APP_SECRET, TOKEN_ENCRYPTION_KEY)" }}
+{{- end }}
+# Ad spend sync (NRC-54): one pass of `python -m app.workers.ad_spend` per schedule, as
+# marketing_worker. The job reads every due ad account once and exits; with
+# AD_SPEND_SYNC_ENABLED unset or false it exits 0 at once without calling Meta. Runs never overlap
+# (the sync's lease would keep two runs off one set, but they would share Meta's rate limit). A
+# failed run is not retried in place: failures are recorded per set with a backoff, and the next
+# run picks the set up when it is due again.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "nrc.adSpendSyncName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ad-spend-sync
+spec:
+  schedule: {{ $sync.schedule | quote }}
+  timeZone: {{ $sync.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ $sync.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ $sync.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $sync.failedJobsHistoryLimit }}
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "nrc.labels" . | nindent 8 }}
+        app.kubernetes.io/component: ad-spend-sync
+    spec:
+      backoffLimit: {{ $sync.backoffLimit }}
+      activeDeadlineSeconds: {{ $sync.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "nrc.labels" . | nindent 12 }}
+            {{- $selector | nindent 12 }}
+          annotations:
+            checksum/env: {{ toYaml .Values.env | sha256sum }}
+        spec:
+          restartPolicy: Never
+          # The connector worker's account unless set: same database role and Meta Secret.
+          serviceAccountName: {{ $sync.serviceAccount.name | default .Values.worker.serviceAccount.name }}
+          automountServiceAccountToken: false
+          # On SIGTERM (also at activeDeadlineSeconds) the job takes no further set and gives the
+          # running one AD_SPEND_STOP_GRACE_SECONDS before cancelling it; values.yaml sizes this.
+          terminationGracePeriodSeconds: {{ $sync.terminationGracePeriodSeconds }}
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          {{- with $sync.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $sync.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: ad-spend-sync
+              image: {{ include "nrc.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["python", "-m", "app.workers.ad_spend"]
+              envFrom:
+                {{- include "nrc.envFrom" (dict "root" . "secrets" .Values.secrets.adSpend) | nindent 16 }}
+              resources:
+                {{- toYaml $sync.resources | nindent 16 }}
+              securityContext:
+                {{- toYaml .Values.containerSecurityContext | nindent 16 }}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 64Mi}
+{{- end }}

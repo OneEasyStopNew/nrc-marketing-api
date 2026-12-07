@@ -265,6 +265,31 @@ class Settings(RetrievalSettings):
     # ads_read/ads_management is submitted (ad accounts show PENDING_APP_REVIEW). advanced:
     # granted. META_APP_MODE=development still makes every ad account TEST_ONLY.
     meta_ads_access: MetaAdsAccess = "standard"
+    # Ad spend sync (NRC-54). Off unless set: the scheduled job (python -m app.workers.ad_spend)
+    # then exits without calling Meta, and asking for a sync (POST .../ad-spend/sync) answers 501.
+    ad_spend_sync_enabled: bool = False
+    # A set's ad account is synced again this long after its last successful sync.
+    ad_spend_sync_interval_seconds: int = Field(default=3600, ge=300, le=86_400)
+    # Days read again on every sync (Meta revises recent days as attribution settles), and days
+    # read on the first sync of an ad account.
+    ad_spend_sync_lookback_days: int = Field(default=28, ge=1, le=90)
+    ad_spend_sync_backfill_days: int = Field(default=90, ge=1, le=1095)
+    # Ad accounts one scheduled run syncs, one after another.
+    ad_spend_sync_batch_size: int = Field(default=50, ge=1, le=500)
+    # A sync stops (THROTTLED) when Meta's usage headers report this share of a limit used.
+    ad_spend_usage_ceiling_pct: int = Field(default=75, ge=10, le=100)
+    # Backoff after a failed sync: doubles from the base up to the max, with jitter.
+    ad_spend_retry_base_seconds: int = Field(default=300, ge=30, le=3600)
+    ad_spend_retry_max_seconds: int = Field(default=21_600, ge=60, le=86_400)
+    # Figures older than this are flagged stale in the API.
+    ad_spend_stale_after_seconds: int = Field(default=10_800, ge=600, le=604_800)
+    # The least time between two syncs an admin asks for, per set (each costs Meta rate limit).
+    ad_spend_manual_min_interval_seconds: int = Field(default=300, ge=0, le=86_400)
+    # On SIGTERM the job lets the running sync finish this long, then cancels it (the cancelled
+    # sync frees its set). Keep it well under the pod's terminationGracePeriodSeconds.
+    ad_spend_stop_grace_seconds: float = Field(default=20, ge=0, le=300)
+    # Pacing alert: spend at least this many percent above the prorated budget.
+    ad_pacing_tolerance_pct: int = Field(default=20, ge=0, le=500)
     # The web app's address; after the callback the browser lands on its accounts page.
     web_app_url: HttpUrl | None = None
     # 32-byte AES key, base64, prefixed with a key id: "<key-id>:<base64>". Encrypts provider
@@ -678,6 +703,17 @@ class Settings(RetrievalSettings):
             raise ValueError(
                 "UPLOAD_CLEANUP_MODE=delete cannot be used when APP_ENV='production' until NRC "
                 "confirms the retention policy; leave it unset (dry_run)"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _ad_spend_timings_consistent(self) -> Self:
+        if self.ad_spend_retry_max_seconds < self.ad_spend_retry_base_seconds:
+            raise ValueError("AD_SPEND_RETRY_MAX_SECONDS must not be below the base")
+        if self.ad_spend_stale_after_seconds < self.ad_spend_sync_interval_seconds:
+            # Otherwise every set would show stale between two on-time syncs.
+            raise ValueError(
+                "AD_SPEND_STALE_AFTER_SECONDS must not be below AD_SPEND_SYNC_INTERVAL_SECONDS"
             )
         return self
 

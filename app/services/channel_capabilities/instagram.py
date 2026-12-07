@@ -1,4 +1,5 @@
-# Instagram professional accounts. Connector: NRC-13 (connect), NRC-15 / NRC-32 (publish).
+# Instagram professional accounts. Connector: NRC-13 (connect), NRC-15 (single image and Reels),
+# NRC-32 (carousels, Stories, anything else).
 
 from datetime import date
 from typing import Final
@@ -12,21 +13,36 @@ from app.schemas.channel_capabilities import (
     PkceSupport,
     Support,
 )
-from app.services.channel_capabilities.facebook import MB, META_CAPABILITY_VERSION
+from app.services.channel_capabilities.facebook import MB
 from app.services.meta_graph import INSTAGRAM_SCOPES
+
+# Its own version (NRC-15 enabled image and short video); Instagram accounts store it when they
+# connect (app.services.channel_accounts.CAPABILITY_VERSIONS).
+INSTAGRAM_CAPABILITY_VERSION: Final = "instagram-v26.0-2026-12-01"
+CAPTION_MAX_CHARS: Final = 2200
+# IG User Media reference, caption: at most 30 hashtags and 20 @ mentions.
+CAPTION_MAX_HASHTAGS: Final = 30
+CAPTION_MAX_MENTIONS: Final = 20
+# IG User Media reference, image specifications: 320 to 1440 px wide (Meta rescales outside
+# that; uploads are rescaled before approval instead, app.services.creative_media).
+IMAGE_MIN_WIDTH_PX: Final = 320
+IMAGE_MAX_WIDTH_PX: Final = 1440
+# The content_publishing_limit reference shows quota_total 50 per 86400 s; the content
+# publishing guide says 100. The worker reads the account's real quota before every publish.
+DAILY_PUBLISH_CAP: Final = 50
 
 RECORD: Final = CapabilityRecord(
     network=Network.INSTAGRAM,
     display_name="Instagram professional account",
-    version=META_CAPABILITY_VERSION,
+    version=INSTAGRAM_CAPABILITY_VERSION,
     api_version="Graph API v26.0 (Instagram API with Facebook Login)",
     verified_on=date(2026, 12, 1),
     account_types=("instagram_business", "instagram_creator"),
     scopes=INSTAGRAM_SCOPES,
     pkce=PkceSupport.NOT_DOCUMENTED,
     access_expiry="Publishes with the linked Facebook Page's token (see facebook).",
-    text_max_chars=2200,
-    daily_post_cap=100,
+    text_max_chars=CAPTION_MAX_CHARS,
+    daily_post_cap=DAILY_PUBLISH_CAP,
     formats=(
         FormatRule(
             content_type=ContentType.TEXT,
@@ -37,8 +53,9 @@ RECORD: Final = CapabilityRecord(
         FormatRule(
             content_type=ContentType.IMAGE,
             support=Support.SUPPORTED,
-            enabled=False,
-            note="Feed image. Built by NRC-15.",
+            enabled=True,
+            note="Feed image: container (image_url), status FINISHED, media_publish. Caption up "
+            "to 2,200 characters, 30 hashtags, 20 @mentions. Built by NRC-15.",
             max_items=1,
             mime_types=("image/jpeg",),
             max_bytes=8 * MB,
@@ -68,8 +85,10 @@ RECORD: Final = CapabilityRecord(
         FormatRule(
             content_type=ContentType.SHORT_VIDEO,
             support=Support.SUPPORTED,
-            enabled=False,
-            note="Reels: 9:16 recommended, 23-60 fps. NRC-32.",
+            enabled=True,
+            note="Reel: container (media_type REELS, video_url, share_to_feed), status FINISHED, "
+            "media_publish. 9:16 recommended, 23-60 fps, H.264/HEVC, AAC; duration and codecs "
+            "are checked by Instagram (container ERROR). Built by NRC-15.",
             max_items=1,
             mime_types=("video/mp4", "video/quicktime"),
             max_bytes=300 * MB,
@@ -103,9 +122,12 @@ RECORD: Final = CapabilityRecord(
     ),
     restrictions=(
         "Meta App Review and Advanced Access, as for Facebook Pages.",
-        "Account must be a professional (business or creator) account linked to a Page.",
-        "Cap: 100 API-published posts per 24 h (the carousel section of the same page says 50; "
-        "read content_publishing_limit per account before publishing).",
+        "Account must be a professional (business or creator) account linked to a Page; the "
+        "person needs the Page's MANAGE or CREATE_CONTENT task.",
+        "Cap: the content_publishing_limit reference shows 50 API-published posts per 24 h, the "
+        "content publishing guide 100; the worker reads the account's quota before each publish.",
+        "Media must be reachable by Instagram at a public URL (a short-lived signed S3 URL); "
+        "containers expire after 24 h.",
         "No native scheduling: the NRC-14 scheduler holds the post. Update covers only "
         "comment_enabled. Delete needs instagram_manage_contents (not requested yet).",
     ),
@@ -113,6 +135,10 @@ RECORD: Final = CapabilityRecord(
     evidence=(
         "https://developers.facebook.com/docs/instagram-platform/content-publishing/",
         "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media",
+        "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media_publish",
+        "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-container",
+        "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/content_publishing_limit",
+        "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/error-codes",
         "https://developers.facebook.com/docs/instagram-platform/reference/instagram-media",
         "https://developers.facebook.com/blog/post/2025/12/03/instragram-api-updates/",
     ),

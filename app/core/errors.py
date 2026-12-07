@@ -183,6 +183,33 @@ class ConnectSessionClosedError(ConflictError):
     default_message = "This Meta login can no longer bind accounts; start a new one."
 
 
+class AdAccountNotReadableError(ConflictError):
+    # NRC-54: the set's ad account can't be synced (details.state, or ads_read not granted).
+    code = "AD_ACCOUNT_NOT_READABLE"
+    default_message = "This ad account can't be read now; connect it again or run its check."
+
+
+class AdSpendSyncRunningError(ConflictError):
+    # NRC-54: another sync of this social set (scheduled or manual) is running.
+    code = "AD_SPEND_SYNC_RUNNING"
+    default_message = "A sync of this ad account is already running; try again in a minute."
+    retryable = True
+
+
+class AdSpendSyncNotDueError(ConflictError):
+    # NRC-54, worker only: the set was listed as due, but another run synced it or put it in
+    # backoff since; this run leaves it alone.
+    code = "AD_SPEND_SYNC_NOT_DUE"
+    default_message = "This ad account is not due for a sync any more."
+
+
+class AdSpendSyncLeaseLostError(AdSpendSyncRunningError):
+    # NRC-54, worker only: a sync outlived its lease and another sync took the set over; the late
+    # one writes nothing, so it never puts older figures over newer ones.
+    code = "AD_SPEND_SYNC_LEASE_LOST"
+    default_message = "Another sync took this ad account over; this one wrote nothing."
+
+
 class SocialLimitReachedError(ConflictError):
     # A configured social limit (NRC-31) refuses this addition. Nothing existing is removed.
     # details: limit, configured, used, requested, remedy (and social_set_id for per-set limits).
@@ -260,6 +287,21 @@ class AssetArchivedError(ConflictError):
     default_message = "This file was removed from the library. Restore it to use it again."
 
 
+class MediaAttachNotSupportedError(ConflictError):
+    # Attaching an upload is built for Instagram feed images only (NRC-15). details: channel,
+    # post_format.
+    code = "MEDIA_ATTACH_NOT_SUPPORTED"
+    default_message = "Uploaded images can be attached to Instagram feed posts only."
+
+
+class MediaNotConvertibleError(AppError):
+    # The upload cannot be made into an image Instagram takes. details.reason: MEDIA_TOO_SMALL,
+    # MEDIA_TOO_LARGE, MEDIA_CORRUPT, MEDIA_UNSUPPORTED_TYPE or MEDIA_CHANGED (the stored file no
+    # longer matches its recorded hash).
+    code = "MEDIA_NOT_CONVERTIBLE"
+    default_message = "This image cannot be prepared for this post."
+
+
 class AssetInUseError(ConflictError):
     # details.creatives: the drafts showing this file as their current image.
     code = "ASSET_IN_USE"
@@ -332,6 +374,14 @@ class ValidationLimitError(AppError):
     # Too many validations queued or running for the tenant (VALIDATION_MAX_ACTIVE_JOBS_PER_TENANT).
     code = "VALIDATION_LIMIT_REACHED"
     default_message = "Too many validations are running. Try again when one finishes."
+    retryable = True
+
+
+class AdSpendSyncTooSoonError(AppError):
+    # NRC-54: a sync asked for within AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS of the last attempt or
+    # request, or while Meta's rate limit is cooling down. details.retry_after_at: when it may.
+    code = "AD_SPEND_SYNC_TOO_SOON"
+    default_message = "This ad account was synced or asked for moments ago; try again later."
     retryable = True
 
 
