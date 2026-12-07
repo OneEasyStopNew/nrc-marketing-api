@@ -59,8 +59,10 @@ class TextLimits(ApiModel):
     visual_instructions_max_chars: int
     destination_url_max_chars: int
     generation_text_max_chars: int = Field(
-        description="Prompt plus image text together. Checked when generation starts, not on "
-        "save, because drafts that are only validated never generate."
+        description="Ideogram's limit on the whole prompt it receives: the style template, the "
+        "brief and the image text. Not checked as such: generation enforces the room left for "
+        "the brief, `max_brief_chars` of `GET /generation-models`, when `POST /creative-jobs` is "
+        "called, not on save, because drafts that are only validated never generate."
     )
 
 
