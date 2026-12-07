@@ -14,6 +14,7 @@ from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 from app.api.errors import COMMON_ERROR_RESPONSES, register_exception_handlers
 from app.api.routes import (
     ad_accounts,
+    ad_spend,
     analytics,
     approvals,
     assets,
@@ -140,6 +141,7 @@ def create_app() -> FastAPI:
         channel_accounts.router,
         social_access.router,
         ad_accounts.router,
+        ad_spend.router,
         approvals.router,
         publications.router,
         policy_uploads.router,

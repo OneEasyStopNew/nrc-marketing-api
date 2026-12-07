@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ExceptionHandler
 
 from app.core.errors import (
+    AdSpendSyncTooSoonError,
     AppError,
     AuthenticationError,
     ConflictError,
@@ -55,6 +56,7 @@ STATUS_BY_ERROR: Final[Mapping[type, int]] = MappingProxyType(
         GenerationLimitError: 429,
         ValidationLimitError: 429,
         UploadLimitError: 429,
+        AdSpendSyncTooSoonError: 429,
         FeatureNotAvailableError: 501,
         DependencyUnavailableError: 503,
         PolicySourceStorageUnavailableError: 503,

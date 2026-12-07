@@ -4,7 +4,6 @@
 import dataclasses
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
@@ -22,10 +21,8 @@ from app.models import Membership, MetaConnectSession, SocialAccessEvent, Social
 from app.models.social_access import AccessEventAction
 from app.services.channel_accounts import MetaConfig, require_config
 from app.services.meta_graph import (
-    ADS_REQUESTED_SCOPES,
     REQUESTED_SCOPES,
     HttpMetaGraph,
-    MetaAdAccount,
     MetaGraphError,
     RejectedAd,
     TokenInfo,
@@ -33,10 +30,12 @@ from app.services.meta_graph import (
 from tests.conftest import AuthHeaders, World, _session
 from tests.meta_world import (
     CALLBACK,
+    CLIENT_ACCOUNT,
     KEY,
     PAGE_TOKEN,
+    SANDBOX,
     USER_TOKEN,
-    FakeGraph,
+    FakeAdsGraph,
     _as_owner,
     _callback,
     _config,
@@ -45,67 +44,6 @@ from tests.meta_world import (
 )
 
 API = "/v1/marketing"
-ADS_GRANTED = frozenset(ADS_REQUESTED_SCOPES)
-# Synthetic stand-ins for the staging sandbox (an ad account with no payment method).
-SANDBOX = MetaAdAccount(
-    account_id="900000000000001",
-    name="Synthetic NRC Sandbox",
-    currency="USD",
-    timezone_name="America/New_York",
-    account_status=1,
-    disable_reason=0,
-    spend_cap=None,
-    amount_spent=0,
-    business_id="800000000000001",
-    business_name="Synthetic NRC Portfolio",
-)
-CLIENT_ACCOUNT = MetaAdAccount(
-    account_id="900000000000002",
-    name="Synthetic Client Account",
-    currency="EUR",
-    timezone_name="Europe/Dublin",
-    account_status=1,
-    disable_reason=0,
-    spend_cap=50000,
-    amount_spent=1250,
-    business_id="800000000000002",
-    business_name="Synthetic Agency",
-)
-
-
-@dataclass
-class FakeAdsGraph(FakeGraph):
-    # Extends NRC-13's fake: same login calls, plus the read-only Marketing API calls.
-    ad_accounts_list: list[MetaAdAccount] = field(default_factory=lambda: [SANDBOX, CLIENT_ACCOUNT])
-    rejected: list[RejectedAd] = field(default_factory=list)
-    ad_error: MetaGraphError | None = None
-    ad_calls: list[str] = field(default_factory=list)
-
-    def __post_init__(self) -> None:
-        self.granted = ADS_GRANTED
-        self.token_info = TokenInfo(is_valid=True, expires_at=_EXPIRY, scopes=ADS_GRANTED)
-
-    async def ad_accounts(self, token: SecretStr) -> list[MetaAdAccount]:
-        assert token.get_secret_value() == USER_TOKEN
-        self.ad_calls.append("list")
-        return self.ad_accounts_list
-
-    async def ad_account(self, token: SecretStr, account_id: str) -> MetaAdAccount:
-        assert token.get_secret_value() == USER_TOKEN
-        self.ad_calls.append(f"account:{account_id}")
-        if self.ad_error is not None:
-            raise self.ad_error
-        found = next((a for a in self.ad_accounts_list if a.account_id == account_id), None)
-        if found is None:
-            raise MetaGraphError("Unsupported get request", code=100)
-        return found
-
-    async def rejected_ads(self, token: SecretStr, account_id: str) -> list[RejectedAd]:
-        self.ad_calls.append(f"rejected:{account_id}")
-        return self.rejected
-
-
-_EXPIRY = datetime(2027, 2, 1, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -713,7 +651,8 @@ async def test_the_ad_account_table_is_tenant_isolated_with_least_privilege(
     )
 
     assert (row.relrowsecurity, row.relforcerowsecurity, row.policies) == (True, True, 1)
-    # No deletes (unbinding keeps the row); the worker reads nothing yet.
+    # No deletes (unbinding keeps the row). Read as marketing_app, so the worker's SELECT for
+    # the ad spend sync (NRC-54) is not listed here; tests/test_ad_spend.py checks it.
     assert set(grants.all()) == {
         "marketing_app:SELECT",
         "marketing_app:INSERT",

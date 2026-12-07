@@ -1,6 +1,6 @@
 # Deploying the backend (NRC-26)
 
-Two images, five workloads, one Helm chart: `deploy/helm/nrc-marketing-api`.
+Two images, six workloads, one Helm chart: `deploy/helm/nrc-marketing-api`.
 
 | Workload (staging name) | Image | Runs | Notes |
 |---|---|---|---|
@@ -8,6 +8,7 @@ Two images, five workloads, one Helm chart: `deploy/helm/nrc-marketing-api`.
 | `connector-worker` | API | `python -m app.workers.connector` | leases outbox events from the DB; no HTTP port |
 | `media-worker` | worker | `python -m app.workers.media` | inspects uploads (NRC-3, NRC-4); **0 replicas in staging** until the live malware scanner exists (below) |
 | `policy-worker` | API | `python -m app.workers.policy` | extracts policy sources and builds bundles (NRC-4); 1 replica, no HTTP port (below) |
+| `ad-spend-sync` | API | `python -m app.workers.ad_spend` | CronJob every 15 minutes: reads ad spend from Meta (NRC-54); one run at a time (below) |
 | `nrc-marketing-api-migrations` | API | `scripts.ensure_db_roles --set-passwords`, then `alembic upgrade head` | Helm pre-install/pre-upgrade hook, before any new pod |
 
 The API image is a plain `docker build .` (the Dockerfile's last stage). The worker image is
@@ -116,9 +117,9 @@ Manager login secrets with `username` and `password`; every URL goes through RDS
 | Secret | Keys | Read by | Built from |
 |---|---|---|---|
 | `marketing-db-app` | `DATABASE_URL` | API | `nrc/stg/db-app` |
-| `marketing-db-worker` | `DATABASE_URL`, `WORKER_DATABASE_URL`, `KEDA_DATABASE_URL` | connector worker, media worker | `nrc/stg/db-worker` (the workers connect only with `WORKER_DATABASE_URL`) |
+| `marketing-db-worker` | `DATABASE_URL`, `WORKER_DATABASE_URL`, `KEDA_DATABASE_URL` | connector, media and policy workers, ad spend sync job | `nrc/stg/db-worker` (the workers connect only with `WORKER_DATABASE_URL`) |
 | `marketing-db-admin` | `MIGRATION_DATABASE_URL`, `APP_DB_PASSWORD`, `WORKER_DB_PASSWORD` | migration job | the RDS-managed nrc_admin secret, plus the two passwords above |
-| `marketing-meta` | `META_APP_ID`, `META_APP_SECRET`, `TOKEN_ENCRYPTION_KEY` | API (connect flow, sealing tokens), connector worker (publishing with them) | `nrc/stg/meta` keys `app_id`, `app_secret`, `token_encryption_key` |
+| `marketing-meta` | `META_APP_ID`, `META_APP_SECRET`, `TOKEN_ENCRYPTION_KEY` | API (connect flow, sealing tokens), connector worker (publishing with them), ad spend sync job (reading spend with them) | `nrc/stg/meta` keys `app_id`, `app_secret`, `token_encryption_key` |
 
 Every value must be non-empty and on one line, or the step stops and names the secret and key
 (never the value). The deploy role needs `secretsmanager:GetSecretValue` on `nrc/stg/meta` as
@@ -243,6 +244,25 @@ Sizing (`values.yaml`, `policyWorker`):
 | `/tmp` emptyDir | 256Mi | The worker writes no files (the source is held in memory); `/tmp` is there for libraries that expect one. |
 | ephemeral storage | request 128Mi, limit 512Mi | The emptyDir plus logs (read-only root filesystem). |
 | grace period | 90 s | On SIGTERM it takes no new lease; the current extraction ends within its 30 s timeout and an index build writes in one transaction. A pod killed mid-item costs it one of `POLICY_WORKER_MAX_ATTEMPTS`. |
+
+## Ad spend sync job (on in staging)
+
+`adSpendSync.enabled` adds a CronJob that runs `python -m app.workers.ad_spend` (NRC-54) at :07,
+:22, :37 and :52 UTC from the API image, as `marketing_worker`. Each run reads the ad accounts
+that are due (each one hourly) from Meta's Graph API and exits; `docs/meta-ads-spend.md`
+("Scheduling") explains the schedule and the job settings. One run at a time
+(`concurrencyPolicy: Forbid`), no retry in place (`backoffLimit: 0`), stopped after 30 minutes,
+60 s grace on SIGTERM. Off by default; the app also needs `env.AD_SPEND_SYNC_ENABLED: "true"`, or
+each run exits at once without calling Meta.
+
+It runs under the connector worker's ServiceAccount (`connector-worker` in staging) with
+`secrets.adSpend`: `marketing-db-worker` and `marketing-meta`, both already built by the deploy.
+It calls no AWS service, so the Pod Identity role needs nothing new. With network policies on it
+gets DNS, Postgres and HTTPS out, and no ingress.
+
+Staging has it on. `helm upgrade --wait` doesn't wait for CronJobs, and until an ad account is
+bound to a social set each run finds nothing due and exits 0. Check runs with
+`kubectl -n nrc-marketing get jobs -l app.kubernetes.io/component=ad-spend-sync`.
 
 ## Infra answers (Prabhu, 4 Dec)
 

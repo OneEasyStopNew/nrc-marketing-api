@@ -441,6 +441,21 @@ those two folders are never deleted; an operator can keep a rejected upload's by
   tries it again (once per pass when a page limit applies). `stray_scan_truncated=True` in the summary
   means this run paused a folder; raise the limit or run more often to finish passes sooner.
 
+### Ad spend sync (NRC-54)
+
+Reads spend, impressions, clicks, results and status per campaign and ad of each bound Meta ad
+account (NRC-51), and raises a pacing alert when spend runs ahead of budget. Off unless
+`AD_SPEND_SYNC_ENABLED=true`. One run syncs the due ad accounts and exits; schedule it (every
+15 minutes is enough). It connects as `marketing_worker` (`WORKER_DATABASE_URL`) and needs
+`META_APP_ID`, `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`:
+
+```powershell
+uv run python -m app.workers.ad_spend
+```
+
+Endpoints, freshness, the pacing formula, throttling and what is still pending:
+`docs/meta-ads-spend.md`.
+
 ### Policy source extraction (NRC-4)
 
 A policy source is registered from a `READY` policy upload. The policy worker then reads the file
@@ -540,6 +555,9 @@ Sign-off before activating a real (non-synthetic) bundle:
   to `uploads/` and `generated-images/`, and `s3:DeleteObjectVersion` on those two folders only.
   Without the delete permission a `delete` run logs failures and retries; `dry_run` needs only the
   first two.
+- Ad spend sync (NRC-54): a schedule for `python -m app.workers.ad_spend` with
+  `WORKER_DATABASE_URL`, the Meta app settings and `TOKEN_ENCRYPTION_KEY`, and
+  `AD_SPEND_SYNC_ENABLED=true`; NRC's ad account bound through NRC-51.
 
 ## Not done yet
 
