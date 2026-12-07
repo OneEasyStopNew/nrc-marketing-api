@@ -10,7 +10,8 @@ API=https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/v1/marketing
 H='-H "Authorization: Bearer <cognito access token>" -H "X-Tenant-Id: <tenant>"'
 ```
 
-Every POST that creates something also needs `-H "Idempotency-Key: <new uuid>"`.
+`POST /creatives`, `/validations`, `/creative-jobs`, `/approvals` and `/publications` also need
+`-H "Idempotency-Key: <new uuid>"`.
 
 ## People (four Cognito users, one tenant)
 
