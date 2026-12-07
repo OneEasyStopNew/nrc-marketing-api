@@ -18,6 +18,7 @@ from app.api.routes import (
     approvals,
     assets,
     channel_accounts,
+    client_creatives,
     creatives,
     demo_files,
     health,
@@ -147,6 +148,7 @@ def create_app() -> FastAPI:
         publications.router,
         policy_uploads.router,
         policy_admin.router,
+        client_creatives.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
     app.include_router(health.router)

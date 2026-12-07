@@ -584,7 +584,9 @@ async def _replayed(db: AsyncSession, tenant_id: UUID, key: str, fingerprint: st
 
 async def _publication(db: AsyncSession, ctx: TenantContext, publication_id: UUID) -> Publication:
     publication = await db.scalar(
-        select(Publication).where(*publications.visible(ctx), Publication.id == publication_id)
+        select(Publication).where(
+            *publications.visible_filters(ctx), Publication.id == publication_id
+        )
     )
     if publication is None:
         raise NotFoundError("Publication not found.")

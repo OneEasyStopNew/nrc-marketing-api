@@ -77,11 +77,12 @@ SCHEMA_VERSION: Final = "nrc.policy-bundle/0.2"
 RUNTIME_STAGES: Final = frozenset({"context", "validation", "correction"})
 # check.inputs → what the validation request carries. Inputs that are context (study_snapshot,
 # post.language, correction) don't restrict the input kind.
-_INPUT_KINDS: Final[dict[str, ValidationInputKind]] = {
-    "brief": ValidationInputKind.BRIEF,
-    "text": ValidationInputKind.TEXT,
-    "image": ValidationInputKind.IMAGE,
-    "image_ocr": ValidationInputKind.IMAGE,
+# A rule on "text" also runs on the words inside the image (the same words, a different place).
+_INPUT_KINDS: Final[dict[str, tuple[ValidationInputKind, ...]]] = {
+    "brief": (ValidationInputKind.BRIEF,),
+    "text": (ValidationInputKind.TEXT, ValidationInputKind.IMAGE_TEXT),
+    "image": (ValidationInputKind.IMAGE,),
+    "image_ocr": (ValidationInputKind.IMAGE,),
 }
 # Media validation can't take yet (NRC-9): a rule only for these must not turn into "every input".
 _UNSUPPORTED_INPUTS: Final = frozenset({"video", "video_captions"})
@@ -221,7 +222,11 @@ def _check_type(rule: _Rule) -> CheckType:
 
 
 def _input_kinds(rule: _Rule) -> list[ValidationInputKind]:
-    kinds = list(dict.fromkeys(_INPUT_KINDS[i] for i in rule.check.inputs if i in _INPUT_KINDS))
+    kinds = list(
+        dict.fromkeys(
+            kind for i in rule.check.inputs if i in _INPUT_KINDS for kind in _INPUT_KINDS[i]
+        )
+    )
     if not kinds and _UNSUPPORTED_INPUTS & set(rule.check.inputs):
         raise PolicyGraphImportError(f"{rule.rule_id}: applies only to inputs not supported yet.")
     return kinds

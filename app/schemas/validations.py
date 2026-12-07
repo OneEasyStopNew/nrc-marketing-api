@@ -174,8 +174,8 @@ class TextSuggestions(ApiModel):
     model_id: str | None = None
     prompt_version: str | None = None
     items: list[TextSuggestionItem] = Field(
-        description="Proposals only: edit the creative (new version) and validate again; a "
-        "suggestion is not validated itself."
+        description="Up to three options per failed field, the best first. Proposals only: edit "
+        "the creative (new version) and validate again; a suggestion is not validated itself."
     )
 
 

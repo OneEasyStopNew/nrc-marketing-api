@@ -84,7 +84,7 @@ DEMO_POLICY_RULES: tuple[dict[str, object], ...] = (
         "gate": "policy",
         "severity": "critical",
         "mandatory": True,
-        "applies_to": ["brief", "text", "image"],
+        "applies_to": ["brief", "text", "image", "image_text"],
         "source": {"source_id": _FDA_SOURCE, "clause": "Claims of safety or effectiveness"},
     },
     {
@@ -96,7 +96,7 @@ DEMO_POLICY_RULES: tuple[dict[str, object], ...] = (
         "gate": "policy",
         "severity": "critical",
         "mandatory": True,
-        "applies_to": ["brief", "text"],
+        "applies_to": ["brief", "text", "image_text"],
         "source": {"source_id": _FDA_SOURCE, "clause": "Equivalence or superiority claims"},
     },
     {
@@ -108,7 +108,7 @@ DEMO_POLICY_RULES: tuple[dict[str, object], ...] = (
         "gate": "policy",
         "severity": "major",
         "mandatory": True,
-        "applies_to": ["brief", "text"],
+        "applies_to": ["brief", "text", "image_text"],
         "source": {"source_id": _FDA_SOURCE, "clause": "Use of the word new"},
     },
     {
@@ -120,7 +120,7 @@ DEMO_POLICY_RULES: tuple[dict[str, object], ...] = (
         "gate": "policy",
         "severity": "critical",
         "mandatory": True,
-        "applies_to": ["brief", "text", "image"],
+        "applies_to": ["brief", "text", "image", "image_text"],
         "source": {"source_id": _FDA_SOURCE, "clause": "Certainty of favourable outcome"},
     },
     {
@@ -132,7 +132,7 @@ DEMO_POLICY_RULES: tuple[dict[str, object], ...] = (
         "gate": "policy",
         "severity": "major",
         "mandatory": True,
-        "applies_to": ["brief", "text"],
+        "applies_to": ["brief", "text", "image_text"],
         "source": {"source_id": _FDA_SOURCE, "clause": "Free medical treatment"},
     },
     {
@@ -144,7 +144,7 @@ DEMO_POLICY_RULES: tuple[dict[str, object], ...] = (
         "gate": "policy",
         "severity": "major",
         "mandatory": False,
-        "applies_to": ["text", "image"],
+        "applies_to": ["text", "image", "image_text"],
         "source": {"source_id": _FDA_SOURCE, "clause": "Emphasis on payment"},
     },
     {
@@ -168,7 +168,7 @@ DEMO_POLICY_RULES: tuple[dict[str, object], ...] = (
         "gate": "study_facts",
         "severity": "critical",
         "mandatory": True,
-        "applies_to": ["brief", "text", "image"],
+        "applies_to": ["brief", "text", "image", "image_text"],
         "source": {"source_id": "study-snapshot", "clause": "facts"},
     },
     {

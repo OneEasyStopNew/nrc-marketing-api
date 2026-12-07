@@ -232,8 +232,17 @@ class HttpMetaPublisher:
         version: str,
         app_secret: SecretStr,
         rupload_base_url: str = RUPLOAD_BASE_URL,
+        submit_timeout: float | None = None,
     ) -> None:
         self._http = http
+        # Creates and uploads wait longer than lookups: Meta fetches and processes the media
+        # before it answers, and a timeout after sending is an unknown outcome. Connecting keeps
+        # the client's short timeout, so an unreachable Meta is still a quick, safe retry.
+        self._submit_timeout = (
+            http.timeout
+            if submit_timeout is None
+            else httpx.Timeout(submit_timeout, connect=http.timeout.connect)
+        )
         self._version = version
         self._base = f"{graph_base_url.rstrip('/')}/{version}"
         self._rupload = rupload_base_url.rstrip("/")
@@ -265,7 +274,12 @@ class HttpMetaPublisher:
         query = {**(params or {}), "appsecret_proof": self._proof(token)}
         try:
             response = await self._http.request(
-                method, url, params=query, data=data, headers=request_headers
+                method,
+                url,
+                params=query,
+                data=data,
+                headers=request_headers,
+                timeout=self._submit_timeout if method == "POST" else self._http.timeout,
             )
         except httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout:
             # Nothing reached Meta.
