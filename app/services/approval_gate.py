@@ -363,9 +363,9 @@ class StateLoader:
 
     async def _images(self, keys: Sequence[VersionKey]) -> dict[VersionKey, _Image]:
         # The newest image stored for each version (as GET /creatives shows it), the usage
-        # authorization of its upload if it is one, and who generated it. In main only generated
-        # images belong to a version (assets CHECK lineage_matches_origin), so the authorization
-        # list stays empty until uploads can be attached.
+        # authorization of its upload if it came from one, and who generated or attached it.
+        # Generated images and uploads' Instagram copies (NRC-15) belong to a version; an
+        # upload's copy carries the upload's authorization through upload_id.
         result = await self._db.execute(
             select(Asset, MediaUpload)
             .outerjoin(

@@ -91,16 +91,11 @@ async def _read(scene: Scene, publication_id: str) -> dict[str, Any]:
     return body
 
 
-async def _photo(scene: Scene, **changes: Any) -> UUID:
-    # A 4:5 JPEG whose release covers Facebook and Instagram.
-    values: dict[str, Any] = {
-        "mime_type": "image/jpeg",
-        "channels": BOTH,
-        "width": 1080,
-        "height": 1350,
-        **changes,
-    }
-    return await scene.add_upload(**values)
+async def _photo(scene: Scene, creative: UUID, **changes: Any) -> UUID:
+    # The Instagram copy (a 4:5 JPEG) of an upload whose release covers Facebook and Instagram,
+    # attached to the creative's version 1.
+    values: dict[str, Any] = {"mime_type": "image/jpeg", "channels": BOTH, **changes}
+    return await scene.add_instagram_copy(creative, **values)
 
 
 async def _reel(scene: Scene) -> UUID:
@@ -108,9 +103,12 @@ async def _reel(scene: Scene) -> UUID:
 
 
 async def _ig_post(scene: Scene, *, content_type: str = "image", **changes: Any) -> dict[str, Any]:
-    asset = await (_reel(scene) if content_type == "short_video" else _photo(scene, **changes))
+    creative = await scene.creative()
+    asset = await (
+        _reel(scene) if content_type == "short_video" else _photo(scene, creative, **changes)
+    )
     published = await scene.publish(
-        content_type=content_type, asset_id=asset, account=scene.ig_account
+        content_type=content_type, asset_id=asset, account=scene.ig_account, creative_id=creative
     )
     # Due by the database clock too (the API stamps dispatch_at with the app clock).
     await due_now(scene.connection, scene.world)
@@ -146,7 +144,7 @@ async def test_an_instagram_image_is_published_with_the_media_id_and_metas_perma
     ]
     assert scene.instagram.seen_kinds == [ContainerKind.IMAGE]
     assert scene.instagram.seen_captions == [CAPTION]
-    assert scene.instagram.seen_urls[0].startswith("https://media.example.test/uploads/")
+    assert scene.instagram.seen_urls[0].startswith("https://media.example.test/generated-images/")
     assert scene.meta.calls == []
 
 
@@ -428,17 +426,24 @@ async def test_an_expired_container_is_replaced_before_anything_is_published(
 async def test_instagram_media_and_caption_limits_are_refused_with_a_reason(
     scene: Scene,
 ) -> None:
-    cases: dict[str, UUID] = {
-        "png": await _photo(scene, mime_type="image/png"),
-        "too large": await _photo(scene, size_bytes=8 * 1024 * 1024 + 1),
-        "too tall": await _photo(scene, width=1080, height=1920),
-        "too wide": await _photo(scene, width=1920, height=1000),
-        "facebook-only release": await _photo(scene, channels=["facebook"]),
-        "expired release": await _photo(scene, expires_at=datetime.now(UTC) - timedelta(days=1)),
+    # Copies too large or out of shape can only be old or hand-made rows (the attach makes them
+    # fit); an upload as uploaded is never sent to Instagram.
+    cases: dict[str, tuple[UUID, UUID]] = {}
+    shapes: dict[str, dict[str, Any]] = {
+        "too large": {"size_bytes": 8 * 1024 * 1024 + 1},
+        "too tall": {"width": 1080, "height": 1920},
+        "too wide": {"width": 1920, "height": 1000},
+        "facebook-only release": {"channels": ["facebook"]},
+        "expired release": {"expires_at": datetime.now(UTC) - timedelta(days=1)},
     }
-    reasons: dict[str, str] = {}
-    for name, asset in cases.items():
+    for name, changes in shapes.items():
         creative = await scene.creative()
+        cases[name] = (creative, await _photo(scene, creative, **changes))
+    for name, mime_type in (("uploaded png", "image/png"), ("uploaded jpeg", "image/jpeg")):
+        upload = await scene.add_upload(mime_type=mime_type, channels=BOTH, height=1350)
+        cases[name] = (await scene.creative(), upload)
+    reasons: dict[str, str] = {}
+    for name, (creative, asset) in cases.items():
         response = await scene.post(
             scene.body(
                 creative,
@@ -453,8 +458,8 @@ async def test_instagram_media_and_caption_limits_are_refused_with_a_reason(
     hashtags = " ".join(f"#study{i}" for i in range(31))
     mentions = " ".join(f"@clinic.{i}" for i in range(21))
     for name, caption in (("hashtags", hashtags), ("mentions", mentions)):
-        asset = await _photo(scene)
         creative = await scene.creative(caption=f"Join the study. {caption}")
+        asset = await _photo(scene, creative)
         response = await scene.post(
             scene.body(
                 creative,
@@ -468,7 +473,8 @@ async def test_instagram_media_and_caption_limits_are_refused_with_a_reason(
         assert response.json()["details"]["max"] == (30 if name == "hashtags" else 20)
 
     assert reasons == {
-        "png": "MEDIA_TYPE_MISMATCH",
+        "uploaded png": "MEDIA_NOT_INSTAGRAM_READY",
+        "uploaded jpeg": "MEDIA_NOT_INSTAGRAM_READY",
         "too large": "MEDIA_TOO_LARGE",
         "too tall": "MEDIA_ASPECT_RATIO",
         "too wide": "MEDIA_ASPECT_RATIO",
@@ -489,6 +495,21 @@ async def test_the_same_media_and_caption_still_go_to_facebook(scene: Scene) -> 
     published = await scene.publish(content_type="image", asset_id=asset, creative_id=creative)
 
     assert published["state"] == "QUEUED"
+
+
+async def test_an_upload_still_goes_to_facebook_as_it_was_uploaded(scene: Scene) -> None:
+    # NRC-15 changes nothing for a Page: the upload's own object is sent, no copy is made.
+    asset = await scene.add_upload(mime_type="image/png", channels=BOTH)
+    published = await scene.publish(content_type="image", asset_id=asset)
+    await due_now(scene.connection, scene.world)
+
+    await scene.run()
+
+    body = await _read(scene, published["publication_id"])
+    assert (body["channel"], body["state"]) == ("facebook", "PUBLISHED")
+    assert scene.media.signed == [f"uploads/2026/12/{asset}.png"]
+    assert scene.meta.calls[0] == "publish_photo"
+    assert scene.instagram.calls == []
 
 
 @pytest.mark.parametrize(
@@ -561,8 +582,8 @@ async def test_missing_instagram_permissions_block_at_scheduling_and_at_dispatch
         )
 
     await scene.owner(missing)
-    asset = await _photo(scene)
     creative = await scene.creative()
+    asset = await _photo(scene, creative)
     scheduled = await scene.post(
         scene.body(
             creative,
@@ -622,8 +643,8 @@ async def test_a_refused_caption_at_instagram_fails_with_the_subcode(scene: Scen
 async def test_a_failed_instagram_attempt_never_touches_the_facebook_post_of_the_same_version(
     scene: Scene, connection: AsyncConnection, world: World
 ) -> None:
-    asset = await _photo(scene)
     creative = await scene.creative()
+    asset = await _photo(scene, creative)
     approval = await scene.approve(creative, 1, asset)
     facebook = await scene.post(
         scene.body(creative, approval, content_type="image", asset_id=asset)
@@ -672,8 +693,8 @@ async def test_a_failed_instagram_attempt_never_touches_the_facebook_post_of_the
 
 
 async def test_one_publication_per_account_even_across_channels(scene: Scene) -> None:
-    asset = await _photo(scene)
     creative = await scene.creative()
+    asset = await _photo(scene, creative)
     approval = await scene.approve(creative, 1, asset)
     body = scene.body(
         creative, approval, content_type="image", asset_id=asset, account=scene.ig_account

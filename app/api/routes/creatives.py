@@ -12,14 +12,23 @@ from app.api.deps import (
     DemoStubsDep,
     IdempotencyKey,
     IfMatch,
+    SettingsDep,
+    StorageDep,
 )
 from app.api.etags import etag, expected_version
 from app.core.errors import FeatureNotAvailableError
 from app.schemas.assets import ExportManifest
 from app.schemas.common import ErrorBody
-from app.schemas.creatives import CreativeCreate, CreativeRead, CreativeUpdate, CreativeVersionPage
+from app.schemas.creatives import (
+    AttachedMedia,
+    CreativeCreate,
+    CreativeRead,
+    CreativeUpdate,
+    CreativeVersionPage,
+    MediaAttach,
+)
 from app.schemas.policies import GenerationEligibility
-from app.services import creatives, eligibility
+from app.services import creative_media, creatives, eligibility
 
 router = APIRouter(prefix="/creatives", tags=["creatives"])
 
@@ -86,6 +95,54 @@ async def update_creative(
     creative = await creatives.update_creative(db, ctx, creative_id, expected, body)
     response.headers["ETag"] = etag(creative.version)
     return creative
+
+
+@router.post(
+    "/{creative_id}/media",
+    status_code=status.HTTP_201_CREATED,
+    summary="Use an uploaded image on an Instagram post",
+    description='Requires If-Match: "<current version>" and an Idempotency-Key. Instagram '
+    "takes baseline JPEG only, sRGB, 4:5 to 1.91:1, 320 to 1440 px wide and up to 8 MB, so the "
+    "upload is re-encoded once into a new image (white bars where the ratio is outside the "
+    "range, never a crop) that becomes this version's image. Validate and approve that image; "
+    "it is what Instagram receives. The upload itself is unchanged. Instagram feed versions "
+    "only.",
+    responses={
+        404: {"model": ErrorBody, "description": "Creative or uploaded image not found."},
+        409: {
+            "model": ErrorBody,
+            "description": "MEDIA_ATTACH_NOT_SUPPORTED (not an Instagram feed version), "
+            "ASSET_ARCHIVED, or Idempotency-Key reused.",
+        },
+        412: {"model": ErrorBody, "description": "The version is no longer the current one."},
+        422: {
+            "model": ErrorBody,
+            "description": "MEDIA_NOT_CONVERTIBLE: details.reason MEDIA_TOO_SMALL (under 80 px "
+            "wide), MEDIA_TOO_LARGE, MEDIA_CORRUPT or MEDIA_CHANGED.",
+        },
+        428: {"model": ErrorBody, "description": "If-Match missing or malformed."},
+        503: {"model": ErrorBody, "description": "Image storage is unavailable."},
+    },
+)
+async def attach_media(
+    creative_id: UUID,
+    body: MediaAttach,
+    ctx: CreativeWriter,
+    db: DbSession,
+    storage: StorageDep,
+    settings: SettingsDep,
+    idempotency_key: IdempotencyKey,
+    response: Response,
+    if_match: IfMatch = None,
+) -> AttachedMedia:
+    expected = expected_version(if_match)
+    attached, replayed = await creative_media.attach_media(
+        db, ctx, creative_id, expected, body, idempotency_key, storage, settings
+    )
+    response.headers["Location"] = f"/v1/marketing/assets/{attached.asset_id}"
+    if replayed:
+        response.headers["Idempotent-Replayed"] = "true"
+    return attached
 
 
 @router.get(

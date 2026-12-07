@@ -4,13 +4,17 @@
 # is not stored by the API yet, so the image's validation run is inserted exactly as NRC-8 will
 # store it (tests/approval_flow.py).
 
+import hashlib
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from typing import Any
 from uuid import UUID
 
 import httpx
 import pytest
+from PIL import Image
 from pydantic import SecretStr
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
@@ -18,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from app.api.routes.publications import get_approval_guard
 from app.core.config import get_settings
 from app.db.session import bind_tenant
-from app.models import ApprovalInvalidation, OutboxEvent, Publication, StudySnapshot
+from app.models import ApprovalInvalidation, Asset, OutboxEvent, Publication, StudySnapshot
 from app.models.channel_accounts import AccountChannel
 from app.models.enums import FORMAT_SPECS, Channel, PostFormat
 from app.services.providers.meta_publisher_simulator import SimulatedMetaPublisher
@@ -35,9 +39,15 @@ from tests.approval_flow import (
     image_run,
     validate,
 )
-from tests.conftest import AuthHeaders, Sessions, World, owner_session
+from tests.conftest import BUCKET, AuthHeaders, Sessions, World, needs_seaweedfs, owner_session
 from tests.publication_world import KEY, PUBLICATIONS, FakeGuard, FakeMedia, FakeMeta, Scene
 from tests.social_world import Api
+from tests.test_instagram_uploads import (
+    add_stored_upload,
+    assert_instagram_ready,
+    attach,
+    stored_bytes,
+)
 
 # add_image stores generated images in this bucket; the worker signs URLs only for its own one.
 IMAGE_BUCKET = "synthetic-test"
@@ -324,8 +334,9 @@ async def test_an_instagram_version_cannot_be_approved_for_the_page(scene: Scene
 
 
 async def test_a_png_on_an_instagram_version_is_refused_at_scheduling(scene: Scene) -> None:
-    # Generation stores Instagram images as JPEG. A PNG (an image stored before, or by hand) is
-    # refused when the post is scheduled, before anything is sent to Instagram.
+    # Generation stores Instagram images as JPEG and an attached upload's copy is JPEG too, so a
+    # PNG can only be an image stored before NRC-15 or by hand: refused when the post is
+    # scheduled, before anything is sent to Instagram.
     assert scene.social is not None
     instagram = scene.social.a_ig
     approved = await _approved_image(scene, instagram, channel="instagram", mime_type="image/png")
@@ -459,4 +470,89 @@ async def test_the_demo_fallback_publishes_to_a_simulated_page_and_says_so(scene
         True,
     )
     assert body["permalink_url"].startswith("https://simulated-facebook.invalid/posts/9000")
+    assert scene.guard.calls == []
+
+
+# NRC-15: an uploaded image goes to Instagram as the JPEG copy made when it was attached; that
+# copy is validated, approved and sent byte for byte.
+
+
+@dataclass
+class _VersionedMedia(FakeMedia):
+    # Also records the stored object version each signed URL is for.
+    objects: list[tuple[str, str | None]] = field(default_factory=list)
+
+    async def presigned_get(
+        self, key: str, *, version_id: str | None = None, expires_in: int
+    ) -> str:
+        self.objects.append((key, version_id))
+        return await super().presigned_get(key, version_id=version_id, expires_in=expires_in)
+
+
+@needs_seaweedfs
+async def test_an_uploaded_phone_photo_is_attached_approved_and_published_on_instagram(
+    scene: Scene,
+) -> None:
+    assert scene.social is not None
+    tenant, instagram = scene.world.a, scene.social.a_ig
+    # A phone photo saved as MPO (two pictures), 3:4, which Instagram would refuse as it is.
+    first = Image.new("RGB", (1536, 2048), (40, 120, 200))
+    phone = BytesIO()
+    first.save(phone, format="MPO", save_all=True, append_images=[first.rotate(90)])
+    upload = await add_stored_upload(
+        scene.connection, tenant, phone.getvalue(), mime_type="image/jpeg"
+    )
+    creative = await create_creative(scene.client, scene.auth, tenant, channel="instagram")
+    for kind in ("brief", "text"):
+        await validate(
+            scene.client, scene.auth, tenant.tenant_id, creative["id"], 1, kind, scene.sessions
+        )
+
+    attached = await attach(scene.client, scene.auth, tenant.tenant_id, creative["id"], upload)
+    assert attached.status_code == 201, attached.text
+    copy_id = UUID(attached.json()["asset_id"])
+    # 3:4 is narrower than 4:5, so white bars are added left and right.
+    assert attached.json()["adjustments"] == ["first_frame_only", "downscaled", "padded"]
+    # Image validation (NRC-8) checks the copy: its run is stored as NRC-8 stores it.
+    async with owner_session(scene.connection, tenant.tenant_id) as db:
+        copy = await db.get(Asset, copy_id)
+        assert copy is not None
+        db.add(
+            image_run(
+                tenant, creative["id"], 1, copy.checksum_sha256, pin=await image_pin(db, copy_id)
+            )
+        )
+    view = await get_manifest(
+        scene.client, scene.auth, tenant.tenant_id, creative["id"], account=instagram
+    )
+    assert view["approvable"], view["blockers"]
+    manifest = view["manifest"]
+    assert manifest["asset"]["asset_id"] == str(copy_id)
+    assert manifest["asset"]["mime_type"] == "image/jpeg"
+    assert [item["upload_id"] for item in manifest["media_authorizations"]] == [str(upload)]
+    decided = await decide(scene.client, scene.auth, tenant.tenant_id, view)
+    assert decided.status_code == 201, decided.text
+    approved = {
+        "creative_id": UUID(creative["id"]),
+        "asset_id": copy_id,
+        "approval_id": UUID(decided.json()["approval_id"]),
+        "manifest_sha256": view["manifest_sha256"],
+    }
+
+    created = await scene.post(_publication(scene, approved, instagram))
+    assert created.status_code == 202, created.text
+    media = _VersionedMedia(bucket=BUCKET)
+    guard = build_approval_guard()
+    assert guard is not None
+    assert await scene.run(publishing=scene.publishing(guard=guard, media=media)) == 1
+
+    body = await _read(scene, created.json()["publication_id"])
+    assert (body["state"], body["channel"]) == ("PUBLISHED", "instagram")
+    # Instagram was given exactly the approved object version, and its bytes are the approved
+    # bytes: one baseline JPEG frame.
+    assert media.objects == [(copy.s3_key, copy.s3_version_id)]
+    sent = stored_bytes(copy.s3_key, copy.s3_version_id)
+    assert hashlib.sha256(sent).hexdigest() == manifest["asset"]["checksum_sha256"]
+    assert_instagram_ready(sent)
+    assert scene.instagram.sends() == 1
     assert scene.guard.calls == []

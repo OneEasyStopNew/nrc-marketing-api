@@ -610,6 +610,45 @@ class Scene:
             )
         return upload_id
 
+    async def add_instagram_copy(
+        self,
+        creative_id: UUID,
+        *,
+        version: int = 1,
+        size_bytes: int = 2048,
+        width: int = 1080,
+        height: int = 1350,
+        **upload: Any,
+    ) -> UUID:
+        """A READY upload and its Instagram copy for the creative version, as POST
+        /creatives/{id}/media leaves them (a JPEG under generated-images/). upload goes to
+        add_upload (its media authorization)."""
+        upload_id = await self.add_upload(**upload)
+        copy_id = uuid4()
+        async with owner_session(self.connection, self.tenant) as db:
+            db.add(
+                Asset(
+                    id=copy_id,
+                    tenant_id=self.tenant,
+                    creative_id=creative_id,
+                    creative_version=version,
+                    study_id=self.world.a.study_id,
+                    upload_id=upload_id,
+                    name="clinic upload",
+                    origin=AssetOrigin.CONVERTED.value,
+                    bucket=BUCKET,
+                    s3_key=f"generated-images/2026/12/{copy_id}.jpg",
+                    s3_version_id="v1",
+                    mime_type="image/jpeg",
+                    width_px=width,
+                    height_px=height,
+                    size_bytes=size_bytes,
+                    checksum_sha256="c" * 64,
+                    created_by="creator-a",
+                )
+            )
+        return copy_id
+
 
 async def due_now(connection: AsyncConnection, world: World) -> None:
     """As if every pending dispatch event's time had come (the lease uses the database clock)."""

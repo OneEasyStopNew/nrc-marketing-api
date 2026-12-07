@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ValidationNotPassedError
 from app.models import Asset, Creative, CreativeVersion, MediaUpload, StudySnapshot
-from app.models.enums import IdentifiablePerson, RecruitmentStatus
+from app.models.enums import IdentifiablePerson, MediaKind, RecruitmentStatus, media_kind
 from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import ContentType, FormatRule, Network
 from app.schemas.uploads import AuthorizationStatus
@@ -57,6 +57,9 @@ class BlockReason(StrEnum):
     CAPTION_TOO_MANY_MENTIONS = "CAPTION_TOO_MANY_MENTIONS"
     MEDIA_NOT_FOUND = "MEDIA_NOT_FOUND"
     MEDIA_TYPE_MISMATCH = "MEDIA_TYPE_MISMATCH"
+    # An Instagram image that is not one this service encoded (a generated image, or an upload's
+    # Instagram copy): only those are known to be single-frame baseline JPEGs.
+    MEDIA_NOT_INSTAGRAM_READY = "MEDIA_NOT_INSTAGRAM_READY"
     MEDIA_TOO_LARGE = "MEDIA_TOO_LARGE"
     MEDIA_ASPECT_RATIO = "MEDIA_ASPECT_RATIO"
     MEDIA_NOT_FOR_VERSION = "MEDIA_NOT_FOR_VERSION"
@@ -96,6 +99,8 @@ MESSAGES: Final = {
     BlockReason.MEDIA_NOT_FOUND: "The media file is not in this tenant's library.",
     BlockReason.MEDIA_TYPE_MISMATCH: "The media file is not a type this network accepts for "
     "this post (Instagram takes JPEG images and MP4/MOV video).",
+    BlockReason.MEDIA_NOT_INSTAGRAM_READY: "Instagram takes a single-frame baseline JPEG. Attach "
+    "the upload to the Instagram version to make that copy, then validate and approve it.",
     BlockReason.MEDIA_TOO_LARGE: "The media file is larger than this network accepts for this "
     "post.",
     BlockReason.MEDIA_ASPECT_RATIO: "The media's width:height is outside what this network "
@@ -114,6 +119,8 @@ MESSAGES: Final = {
     BlockReason.SCHEDULE_MISSED: "The post was not sent near its scheduled time (worker outage, "
     "pause or restore). Retry it to send it now.",
 }
+# Origins whose Instagram images this service encoded itself (see _check_instagram_image).
+_INSTAGRAM_ENCODED: Final = frozenset({AssetOrigin.GENERATED.value, AssetOrigin.CONVERTED.value})
 _USABLE_AUTHORIZATION: Final = frozenset(
     {AuthorizationStatus.NO_PERSON_DECLARED, AuthorizationStatus.RECORDED}
 )
@@ -233,6 +240,7 @@ async def _check_media(
     asset, upload = found
     # Type, size and shape come from the network's record in NRC-31's registry, the one source
     # of truth. Video duration and codecs are not known here; the provider checks them.
+    _check_instagram_image(target.network, asset)
     record = capability_record(target.network.value)
     rule = None if record is None else format_rule(record, target.content_type)
     if rule is None or asset.mime_type not in rule.mime_types:
@@ -240,7 +248,16 @@ async def _check_media(
     if rule.max_bytes is not None and asset.size_bytes > rule.max_bytes:
         raise blocked(BlockReason.MEDIA_TOO_LARGE, max_bytes=rule.max_bytes)
     _check_shape(rule, asset.width_px, asset.height_px)
-    if asset.origin == AssetOrigin.GENERATED.value:
+    if asset.origin == AssetOrigin.CONVERTED.value:
+        # An upload's Instagram copy: it belongs to one version and carries the upload's
+        # authorization.
+        if upload is None or (asset.creative_id, asset.creative_version) != (
+            target.creative_id,
+            target.creative_version,
+        ):
+            raise blocked(BlockReason.MEDIA_NOT_FOR_VERSION)
+        _check_authorization(upload, target.network, now)
+    elif asset.origin == AssetOrigin.GENERATED.value:
         if (asset.creative_id, asset.creative_version) != (
             target.creative_id,
             target.creative_version,
@@ -275,6 +292,23 @@ def _check_authorization(upload: MediaUpload, network: Network, now: datetime) -
         raise blocked(BlockReason.MEDIA_NOT_AUTHORIZED, status=status.value, channel=network.value)
 
 
+def _check_instagram_image(network: Network, asset: Asset) -> None:
+    """Defence in depth for images on Instagram (rows stored before NRC-15, or by hand).
+
+    Scheduling reads rows, not bytes, so the encoder is the proof: a generated Instagram image
+    (app.services.media.fit_to_format) and an upload's Instagram copy (to_baseline_jpeg) are
+    written as one baseline frame with no metadata. An upload as it was uploaded may be an MPO,
+    a progressive JPEG or a PNG, so it is refused. Videos are checked by Instagram itself.
+    """
+    if network is not Network.INSTAGRAM or media_kind(asset.mime_type) is not MediaKind.IMAGE:
+        return
+    # The type itself is the format rule's check (MEDIA_TYPE_MISMATCH for an old PNG).
+    if asset.origin not in _INSTAGRAM_ENCODED:
+        raise blocked(
+            BlockReason.MEDIA_NOT_INSTAGRAM_READY, origin=asset.origin, mime_type=asset.mime_type
+        )
+
+
 def check_caption(network: Network, caption: str | None) -> None:
     """Check the network's caption limits: length, hashtags and @mentions.
 
@@ -302,7 +336,7 @@ def check_caption(network: Network, caption: str | None) -> None:
         raise blocked(BlockReason.CAPTION_TOO_MANY_MENTIONS, count=mentions, max=max_mentions)
 
 
-def _ratio(value: str) -> Fraction:
+def parse_aspect_ratio(value: str) -> Fraction:
     # "4:5", "1.91:1", "0.01:1" as exact fractions. Registry values, so a bad one is a bug.
     try:
         width, height = (Decimal(part) for part in value.split(":"))
@@ -316,8 +350,12 @@ def _check_shape(rule: FormatRule, width: int, height: int) -> None:
         return
     unusable = width <= 0 or height <= 0
     shape = Fraction(max(width, 1), max(height, 1))
-    too_narrow = rule.min_aspect_ratio is not None and shape < _ratio(rule.min_aspect_ratio)
-    too_wide = rule.max_aspect_ratio is not None and shape > _ratio(rule.max_aspect_ratio)
+    too_narrow = rule.min_aspect_ratio is not None and shape < parse_aspect_ratio(
+        rule.min_aspect_ratio
+    )
+    too_wide = rule.max_aspect_ratio is not None and shape > parse_aspect_ratio(
+        rule.max_aspect_ratio
+    )
     if unusable or too_narrow or too_wide:
         raise blocked(
             BlockReason.MEDIA_ASPECT_RATIO,

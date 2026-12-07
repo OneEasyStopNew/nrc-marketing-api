@@ -1,5 +1,5 @@
 {
-  "_note": "NRC-15 sample responses for Instagram publishing (single image and Reels) next to Facebook. All data is synthetic; ids and permalinks are made up. Validated against the API schemas by tests/test_contract.py; account_capabilities_instagram.record is the registry's Instagram record (tests/test_instagram_publishing.py). Flow: the same POST /publications with an Instagram channel_account_id; SUBMITTING with state_code INSTAGRAM_CONTAINER_IN_PROGRESS while Instagram processes the media (not published); PUBLISHED only after Instagram returns the media id and its permalink. A post to Facebook and Instagram is two publications: one can fail and be retried without touching the other. An Instagram post starts as a creative made for Instagram (channel instagram, post_format feed_image: 1080x1080 JPEG, no link fields) and approved for the Instagram account; a Facebook approval never covers it.",
+  "_note": "NRC-15 sample responses for Instagram publishing (single image and Reels) next to Facebook. All data is synthetic; ids and permalinks are made up. Validated against the API schemas by tests/test_contract.py; account_capabilities_instagram.record is the registry's Instagram record (tests/test_instagram_publishing.py). Flow: the same POST /publications with an Instagram channel_account_id; SUBMITTING with state_code INSTAGRAM_CONTAINER_IN_PROGRESS while Instagram processes the media (not published); PUBLISHED only after Instagram returns the media id and its permalink. A post to Facebook and Instagram is two publications: one can fail and be retried without touching the other. An Instagram post starts as a creative made for Instagram (channel instagram, post_format feed_image: 1080x1080 JPEG, no link fields) and approved for the Instagram account; a Facebook approval never covers it. An uploaded image is used on Instagram through POST /creatives/{id}/media, which stores its Instagram copy (one baseline sRGB JPEG, 320 to 1440 px wide, 4:5 to 1.91:1 with white bars instead of a crop, at most 8 MB) as the version's image; that copy is validated, approved and posted, and the upload stays as it was.",
   "account_capabilities_instagram": {
     "request": "GET /v1/marketing/channel-accounts/6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f/capabilities",
     "status": 200,
@@ -606,6 +606,80 @@
           "channel",
           "channel_account_id"
         ]
+      },
+      "retryable": false
+    }
+  },
+  "media_attached_phone_photo": {
+    "request": "POST /v1/marketing/creatives/2d4f6a8c-0e1b-4c3d-9f5a-7b9d1f3a5c11/media  (If-Match: \"1\", Idempotency-Key: 4e6a8c0b2d4f6a81)  {\"asset_id\": \"9a7c5e3b-1d2f-4a6c-8e0b-2c4e6a8c0d21\"}: a phone photo (MPO, Display P3, 3024x4032)",
+    "status": 201,
+    "headers": {
+      "Location": "/v1/marketing/assets/5b3d7f9a-2c4e-4b6d-8f1a-3c5e7a9b1d22"
+    },
+    "schema": "AttachedMedia",
+    "body": {
+      "creative_id": "2d4f6a8c-0e1b-4c3d-9f5a-7b9d1f3a5c11",
+      "creative_version": 1,
+      "asset_id": "5b3d7f9a-2c4e-4b6d-8f1a-3c5e7a9b1d22",
+      "source_asset_id": "9a7c5e3b-1d2f-4a6c-8e0b-2c4e6a8c0d21",
+      "mime_type": "image/jpeg",
+      "width_px": 1440,
+      "height_px": 1800,
+      "size_bytes": 412883,
+      "checksum_sha256": "3f8a1c5e7b9d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a2c4e6b8d0f1a",
+      "source_mime_type": "image/jpeg",
+      "source_width_px": 3024,
+      "source_height_px": 4032,
+      "jpeg_quality": 90,
+      "adjustments": [
+        "first_frame_only",
+        "converted_to_srgb",
+        "downscaled",
+        "padded"
+      ]
+    }
+  },
+  "error_attach_to_facebook_version": {
+    "request": "POST /v1/marketing/creatives/{id}/media  on a creative made for Facebook",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "MEDIA_ATTACH_NOT_SUPPORTED",
+      "message": "Uploaded images can be attached to Instagram feed posts only.",
+      "request_id": "req-2b4d6f8a0c1e",
+      "details": {
+        "channel": "facebook",
+        "post_format": "feed_image"
+      },
+      "retryable": false
+    }
+  },
+  "error_attach_tiny_image": {
+    "request": "POST /v1/marketing/creatives/{id}/media  with a 48x48 icon",
+    "status": 422,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "MEDIA_NOT_CONVERTIBLE",
+      "message": "The image is too small to enlarge for this post: it needs to be at least 80 px wide",
+      "request_id": "req-6d8f0a2c4e1b",
+      "details": {
+        "reason": "MEDIA_TOO_SMALL"
+      },
+      "retryable": false
+    }
+  },
+  "error_instagram_upload_not_attached": {
+    "request": "POST /v1/marketing/publications  (Instagram, asset_id of the upload itself, an approval stored before NRC-15)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_NOT_ALLOWED",
+      "message": "Instagram takes a single-frame baseline JPEG. Attach the upload to the Instagram version to make that copy, then validate and approve it.",
+      "request_id": "req-0a2c4e6b8d1f",
+      "details": {
+        "reason": "MEDIA_NOT_INSTAGRAM_READY",
+        "origin": "uploaded",
+        "mime_type": "image/png"
       },
       "retryable": false
     }

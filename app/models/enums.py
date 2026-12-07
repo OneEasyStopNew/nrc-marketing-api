@@ -61,6 +61,28 @@ class PostFormat(StrEnum):
     STORY_IMAGE = "story_image"
 
 
+class ImageAdjustment(StrEnum):
+    """What making an uploaded image ready for Instagram changed, beyond the re-encode itself
+    (always a new baseline JPEG with no metadata). The reviewer approves the result."""
+
+    # A multi-picture (MPO) or multi-frame file: only the first picture is kept.
+    FIRST_FRAME_ONLY = "first_frame_only"
+    # The EXIF orientation was applied to the pixels before the EXIF data was dropped.
+    ROTATED_UPRIGHT = "rotated_upright"
+    # Colours converted from the embedded ICC profile (for example Display P3) to sRGB.
+    CONVERTED_TO_SRGB = "converted_to_srgb"
+    # CMYK, greyscale or palette pixels converted to RGB.
+    CONVERTED_TO_RGB = "converted_to_rgb"
+    # Transparent pixels laid on white (JPEG has no transparency).
+    ALPHA_FLATTENED = "alpha_flattened"
+    DOWNSCALED = "downscaled"
+    UPSCALED = "upscaled"
+    # White bars added to bring the width:height into Instagram's range; nothing is cropped.
+    PADDED = "padded"
+    # Saved below quality 90 to stay under Instagram's file size limit.
+    QUALITY_REDUCED = "quality_reduced"
+
+
 class CallToAction(StrEnum):
     # The link button of a post. Fixed values, so they map straight to Meta's CTA types later.
     LEARN_MORE = "learn_more"

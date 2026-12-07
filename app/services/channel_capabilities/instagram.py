@@ -23,6 +23,10 @@ CAPTION_MAX_CHARS: Final = 2200
 # IG User Media reference, caption: at most 30 hashtags and 20 @ mentions.
 CAPTION_MAX_HASHTAGS: Final = 30
 CAPTION_MAX_MENTIONS: Final = 20
+# IG User Media reference, image specifications: 320 to 1440 px wide (Meta rescales outside
+# that; uploads are rescaled before approval instead, app.services.creative_media).
+IMAGE_MIN_WIDTH_PX: Final = 320
+IMAGE_MAX_WIDTH_PX: Final = 1440
 # The content_publishing_limit reference shows quota_total 50 per 86400 s; the content
 # publishing guide says 100. The worker reads the account's real quota before every publish.
 DAILY_PUBLISH_CAP: Final = 50
