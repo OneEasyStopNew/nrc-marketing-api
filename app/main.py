@@ -14,6 +14,7 @@ from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 from app.api.errors import COMMON_ERROR_RESPONSES, register_exception_handlers
 from app.api.routes import (
     ad_accounts,
+    ad_runs,
     approvals,
     assets,
     channel_accounts,
@@ -45,6 +46,7 @@ from app.services.channel_accounts import meta_config
 from app.services.demo_stubs import DemoStubs
 from app.services.media import configure_pillow
 from app.services.meta_graph import HttpMetaGraph
+from app.services.providers.meta_ads_api import build_meta_ads_api
 from app.services.publication_approval import build_approval_guard
 from app.services.storage import ObjectStorage
 
@@ -87,6 +89,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # NRC-12's dispatch guard (None only in a build without it: publications fail closed).
             app.state.approval_guard = build_approval_guard()
             app.state.meta_config = meta_config(settings)
+            # NRC-52: None unless ADS_MODE is simulator or live (ad commands answer 501).
+            app.state.meta_ads_api = build_meta_ads_api(settings, http)
             app.state.meta_graph = (
                 HttpMetaGraph(
                     http,
@@ -138,6 +142,7 @@ def create_app() -> FastAPI:
         channel_accounts.router,
         social_access.router,
         ad_accounts.router,
+        ad_runs.router,
         approvals.router,
         publications.router,
         policy_uploads.router,

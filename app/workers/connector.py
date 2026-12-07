@@ -49,6 +49,7 @@ from app.models.enums import ExecutionState, JobStage
 from app.models.jobs import FAILURE_MESSAGE_MAX_CHARS, ReservationState
 from app.schemas.jobs import JobKind
 from app.services import (
+    ad_runs,
     generation_checks,
     image_validation_jobs,
     spend,
@@ -1442,7 +1443,8 @@ async def _serve(
                 **EVENT_HANDLERS,
                 PUBLICATION_EVENT: PublicationDispatchHandler(build_publishing(settings, http)),
             }
-            await _loop(sessions, providers, sink, settings, handlers, stop)
+            ads = ad_runs.worker_runtime(settings, http)
+            await _loop(sessions, providers, sink, settings, handlers, stop, ads)
     finally:
         await engine.dispose()
 
@@ -1454,15 +1456,24 @@ async def _loop(
     settings: Settings,
     handlers: Mapping[str, EventHandler],
     stop: asyncio.Event,
+    ads: ad_runs.AdsRuntime | None = None,
 ) -> None:
-    # The schedule reconciler runs between leases on a monotonic clock (PY-123).
+    # The schedule reconciler and the ads sweep run between leases on a monotonic clock (PY-123).
     repaired_at = float("-inf")
+    swept_at = float("-inf")
     while not stop.is_set():
         try:
             leased = await run_once(sessions, providers, sink, settings, event_handlers=handlers)
             if time.monotonic() - repaired_at >= settings.publication_reconcile_interval_seconds:
                 repaired_at = time.monotonic()
                 await repair_schedules(sessions)
+            # NRC-52: pause ads of studies that stopped recruiting or of a stopped tenant.
+            if (
+                ads is not None
+                and time.monotonic() - swept_at >= settings.ads_sweep_interval_seconds
+            ):
+                swept_at = time.monotonic()
+                await ad_runs.pause_due_runs(sessions, ads)
         except Exception:
             logger.exception("connector iteration failed")
             leased = 0

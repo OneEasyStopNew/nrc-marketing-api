@@ -20,6 +20,7 @@ Authorization header with appsecret_proof; no exception or log line carries it.
 import hashlib
 import hmac
 import json
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -30,7 +31,10 @@ from typing import Any, Final, Literal, Protocol
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
+from app.core.config import Settings
 from app.models.ad_runs import AdStep, BudgetType
+
+logger = logging.getLogger(__name__)
 
 MetaStatus = Literal["ACTIVE", "PAUSED"]
 
@@ -483,3 +487,19 @@ class SimulatedMetaAds:
 
     def count(self, step: AdStep) -> int:
         return sum(1 for item in self.objects.values() if item.step is step)
+
+
+def build_meta_ads_api(settings: Settings, http: httpx.AsyncClient) -> MetaAdsApi | None:
+    """The Marketing API for ADS_MODE: None when off (or live without META_APP_SECRET), the
+    labelled simulator (settings refuse it outside local/demo), or the live API."""
+    if settings.ads_mode == "simulator":
+        logger.warning("ADS_MODE=simulator: ads are SIMULATED, nothing is sent to Meta")
+        return SimulatedMetaAds()
+    if settings.ads_mode == "live" and settings.meta_app_secret is not None:
+        return HttpMetaAdsApi(
+            http,
+            graph_base_url=str(settings.meta_graph_base_url),
+            version=settings.meta_graph_version,
+            app_secret=settings.meta_app_secret,
+        )
+    return None

@@ -20,6 +20,7 @@ from typing import Final
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID, uuid4
 
+import httpx
 from pydantic import SecretStr
 from sqlalchemy import ColumnElement, Select, exists, func, insert, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -87,7 +88,7 @@ from app.schemas.ad_runs import (
     StudyAdSettingsWrite,
 )
 from app.services import account_access, idempotency, meta_ads, publications
-from app.services.ad_audience import AudiencePolicy, AudienceRequest
+from app.services.ad_audience import AudiencePolicy, AudienceRequest, build_audience_policy
 from app.services.ad_budget import RunBudget, cap_breach
 from app.services.paging import newest_first_page
 from app.services.providers.meta_ads_api import (
@@ -98,6 +99,7 @@ from app.services.providers.meta_ads_api import (
     MetaAdsApi,
     MetaAdsError,
     MetaStatus,
+    build_meta_ads_api,
 )
 from app.services.publication_approval import ApprovalGuard
 from app.services.publication_checks import PublicationBlockedError
@@ -1696,6 +1698,26 @@ async def lift_stop(db: AsyncSession, ctx: TenantContext, settings: Settings) ->
 
 
 # ---- Worker: auto-pause
+
+
+def worker_runtime(settings: Settings, http: httpx.AsyncClient) -> AdsRuntime | None:
+    """What the connector worker's auto-pause needs, or None when it has nothing to do.
+
+    Only for ADS_MODE=live: the simulator keeps its objects in the API process's memory, so a
+    worker could not pause them.
+    """
+    if settings.ads_mode != "live" or settings.token_encryption_key is None:
+        return None
+    api = build_meta_ads_api(settings, http)
+    if api is None:
+        return None
+    return AdsRuntime(
+        api=api,
+        cipher=TokenCipher(settings.token_encryption_key),
+        settings=settings,
+        audience=build_audience_policy(settings),
+        guard=None,
+    )
 
 
 async def pause_due_runs(
