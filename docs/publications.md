@@ -152,8 +152,10 @@ approved media in order (`asset_ids`): a `feed_image` approval covers the image 
 caption-only text post of the same version.
 
 Consequences to know for the demo:
-- Every creative is `feed_image` today, so an approval always includes its image and the
-  publication must be an `image` post of that image. A `text` post of an approved creative is
+- Published creatives are `feed_image` (Facebook or Instagram), so an approval always includes
+  its image and the publication must be an `image` post of that image. The approval is for one
+  account on the version's channel: a Facebook approval never covers Instagram and the other way
+  round (`APPROVAL_PLACEMENT_MISMATCH`, `fields: ["channel", "channel_account_id"]`). A `text` post of an approved creative is
   refused (`APPROVAL_MISMATCH`) until a text post format exists (NRC-32).
 - A version with a `destination_url` is refused (`APPROVAL_PLACEMENT_MISMATCH`, `fields:
   ["destination_url"]`) because the post would go out without the approved link. Leave the link

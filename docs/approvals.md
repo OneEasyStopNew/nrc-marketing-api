@@ -71,8 +71,9 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
   `recruitment_phase`): an end date that has passed (the end instant counts as passed) or a start
   date still ahead blocks with `STUDY_CLOSED` even while the stored status says `recruiting`. A
   bound the source did not give does not limit the window (open-ended or unknown).
-- Brief always, caption when there is one, image for `feed_image`: each needs a stored succeeded
-  run of this version against the active policy version, with `input_hash` equal to the text now
+- Brief always, caption when there is one, image for `feed_image` (Facebook or Instagram): each
+  needs a stored succeeded run of this version against the active policy version, with
+  `input_hash` equal to the text now
   (`sha256("kind:text")`) or, for the image, the asset's `checksum_sha256` and the same asset id
   and stored version (`s3_version_id`): equal bytes in another asset, or another stored version
   of the asset, do not count, and an image without a stored version is never cleared. No run:
@@ -96,6 +97,10 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
 - Placement: an approval covers one channel account. APPROVE without `channel_account_id`:
   `PLACEMENT_MISSING`. The account is part of the hashed manifest, so approving for another
   account needs a new decision (which supersedes the old one).
+- The account must be on the version's channel. A version made for Instagram (`channel`
+  `instagram`, NRC-15) is approved for an Instagram account, a Facebook version for a Page. One
+  approval never covers both: posting the same idea on both needs one creative per channel, each
+  approved for its own account.
 
 Settings: `APPROVAL_VALIDITY_DAYS` (default 30) and `APPROVAL_REQUIRE_SEPARATION` (default true;
 false only in local and demo, other environments refuse to start).

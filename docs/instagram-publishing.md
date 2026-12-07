@@ -31,18 +31,47 @@ Instagram posts go through the same checks as Facebook (NRC-49 wiring in main):
 - Dispatch: the guard again, then the gate (`check_dispatch`), then content, media and token.
 - Right before the publish mark (step 5 below) the guard runs a third time on a fresh clock.
 
-An approval covers one placement, and a creative version today can only be made for Facebook
-(`feed_image`), so a reviewer can only approve it for a Facebook Page. Such an approval does not
-cover an Instagram account: the post is refused with `APPROVAL_PLACEMENT_MISMATCH`
-(`fields: ["channel", "channel_account_id"]`). Instagram posts can only clear the real guard once
-a creative can be made and approved for Instagram (see "Pending").
+An approval covers one placement (NRC-12). To post on Instagram, make the creative for
+Instagram: `POST /creatives` with `channel` `instagram` and `post_format` `feed_image`. The
+reviewer then approves that version for the Instagram account
+(`GET /creatives/{id}/approval-manifest?channel_account_id=<instagram account>`, then
+`POST /approvals`), the same way as a Page. A Facebook approval does not cover Instagram, and an
+Instagram approval does not cover the Page: both are refused with `APPROVAL_PLACEMENT_MISMATCH`
+(`fields: ["channel", "channel_account_id"]`). The same post on both networks is two creatives,
+two approvals and two publications.
 
-Tests: `test_every_approval_check_of_an_instagram_post_is_for_the_instagram_account`,
+Instagram post formats (`GET /context` and `GET /capabilities`, `post_formats`):
+
+| channel, post_format | size | stored as | notes |
+|---|---|---|---|
+| `instagram`, `feed_image` | 1:1, 1080x1080 | JPEG | published as the single image post |
+| `instagram`, `story_image` | 9:16, 1080x1920 | JPEG | drafts and generation only; Stories are NRC-32 |
+
+- 1:1 and not 4:5: every pinned image model takes 1:1, only Ideogram takes 4:5. 1080x1080 is
+  inside Instagram's limits (JPEG, 8 MB, 4:5 to 1.91:1, 320 to 1440 px wide).
+- Generation re-encodes the provider's image as baseline JPEG (quality 90, sRGB, no metadata,
+  transparent pixels on white), so the approved and published file is the JPEG Instagram takes.
+- An Instagram creative has no link: `headline`, `call_to_action` and `destination_url` are
+  refused on create and edit (422, `type` `not_on_channel`; `refused_fields` in `post_formats`).
+  Instagram has no link field and caption links are not clickable.
+- A PNG or wrongly shaped image on an Instagram post (an upload, or an image stored by hand) is
+  refused at scheduling with `MEDIA_TYPE_MISMATCH` / `MEDIA_ASPECT_RATIO`, before any call to
+  Instagram.
+
+Tests (`tests/test_publication_approval_e2e.py`, real guard):
+`test_an_instagram_creative_approved_for_the_instagram_account_is_published`,
+`test_an_approval_for_the_page_does_not_cover_the_brands_instagram_account`,
+`test_an_approval_for_the_instagram_account_does_not_cover_the_page`,
+`test_an_instagram_version_cannot_be_approved_for_the_page`,
+`test_a_png_on_an_instagram_version_is_refused_at_scheduling`,
+`test_a_dispatch_redirected_to_instagram_is_blocked_before_any_container`. Formats:
+`test_the_instagram_feed_format_is_inside_instagrams_image_limits` and the other format tests in
+`tests/test_instagram_publishing.py`, `test_an_instagram_image_is_stored_as_jpeg_at_its_format_size`
+(`tests/test_assets.py`), the JPEG tests in `tests/test_media.py`, and the Instagram brief tests in
+`tests/test_creative_brief.py`. With the fake guard:
+`test_every_approval_check_of_an_instagram_post_is_for_the_instagram_account`,
 `test_an_instagram_account_moved_out_of_the_set_after_scheduling_is_blocked_by_the_gate`
-(`tests/test_instagram_publishing.py`),
-`test_an_approval_for_the_page_does_not_cover_the_brands_instagram_account` and
-`test_a_dispatch_redirected_to_instagram_is_blocked_before_any_container`
-(`tests/test_publication_approval_e2e.py`, real guard).
+(`tests/test_instagram_publishing.py`).
 
 ## Flow (connector worker)
 
@@ -116,7 +145,10 @@ If the person's role on the Page comes through Business Manager, Meta also wants
 or `ads_read`; organic connect does not ask for those, so give the test account a direct Page role.
 
 Checked 1 Dec 2026 and again 7 Dec 2026 (nothing changed for these calls; the examples now use
-v27.0, and the reference still says 50 per 24 hours where the guide says 100):
+v27.0, and the reference still says 50 per 24 hours where the guide says 100). On 7 Dec the image
+specs were checked again for the Instagram post formats: IG User Media says feed images are JPEG,
+8 MB, 4:5 to 1.91:1, 320 to 1440 px wide, sRGB; Story images JPEG, 8 MB, 9:16 recommended. The
+content publishing guide says JPEG is the only image format and MPO/JPS are not supported:
 developers.facebook.com/docs/instagram-platform/content-publishing/,
 .../instagram-graph-api/reference/ig-user/media, .../ig-user/media_publish, .../ig-container,
 .../ig-user/content_publishing_limit, .../instagram-graph-api/reference/error-codes,
@@ -142,8 +174,8 @@ developers.facebook.com/docs/instagram-platform/content-publishing/,
   tester, `instagram_content_publish` granted), with redacted traces of container, status, quota,
   publish and permalink calls; confirming the `status` text format on ERROR and the real
   `quota_total`; Meta reaching our signed S3 URL for images and video.
-- **Pending, other work:** a creative made and approved for Instagram (a post format whose
-  channel is `instagram`, NRC-2 and NRC-12); until then the real guard refuses every Instagram
-  post with `APPROVAL_PLACEMENT_MISMATCH`. Stored images can be PNG or JPEG; Instagram takes
-  JPEG only and nothing converts yet, so a PNG is refused (`MEDIA_TYPE_MISMATCH`). Removing a live
-  post, carousels and Stories (NRC-32). Frontend screens (Praneeth).
+- **Pending, other work:** uploaded images are not converted: an uploaded PNG stays PNG and is
+  refused for Instagram at scheduling (`MEDIA_TYPE_MISMATCH`). A phone JPEG that Pillow reads as
+  MPO is stored as `image/jpeg`, but Instagram does not take MPO, so Instagram would refuse it
+  (`PROVIDER_REJECTED`, 2207005). Removing a live post, carousels and Stories (NRC-32). Frontend
+  screens: the channel picker and the hidden link fields on Instagram creatives (Praneeth).
