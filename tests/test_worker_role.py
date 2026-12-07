@@ -248,6 +248,12 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # columns, a column grant not listed here), and saves where each folder's scan stopped.
         "storage_cleanup_intents": {"SELECT", "INSERT"},
         "storage_cleanup_cursors": {"SELECT", "INSERT", "UPDATE"},
+        # The ads auto-pause (NRC-52) settles runs, writes their audit without reading it, sees
+        # the tenant's emergency stop and decrypts the ad account's token to pause on Meta.
+        "ad_runs": {"SELECT", "UPDATE"},
+        "ad_run_events": {"INSERT"},
+        "tenant_ad_controls": {"SELECT"},
+        "social_set_ad_accounts": {"SELECT"},
     }
     rows = (
         await connection.execute(

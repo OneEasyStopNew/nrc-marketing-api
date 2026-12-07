@@ -708,17 +708,27 @@ async def test_the_ad_account_table_is_tenant_isolated_with_least_privilege(
         text(
             "SELECT grantee || ':' || privilege_type FROM information_schema.role_table_grants"
             " WHERE table_name = 'social_set_ad_accounts'"
-            " AND grantee IN ('marketing_app', 'marketing_worker')"
+            " AND grantee = 'marketing_app'"
         )
     )
 
     assert (row.relrowsecurity, row.relforcerowsecurity, row.policies) == (True, True, 1)
-    # No deletes (unbinding keeps the row); the worker reads nothing yet.
+    # No deletes (unbinding keeps the row).
     assert set(grants.all()) == {
         "marketing_app:SELECT",
         "marketing_app:INSERT",
         "marketing_app:UPDATE",
     }
+    # The worker only reads it, to pause ads (NRC-52). has_table_privilege, because
+    # role_table_grants hides grants to roles the session is not a member of.
+    worker = await connection.execute(
+        text(
+            "SELECT has_table_privilege('marketing_worker', 'social_set_ad_accounts', 'SELECT')"
+            " AS reads, has_table_privilege('marketing_worker', 'social_set_ad_accounts',"
+            " 'INSERT, UPDATE, DELETE') AS writes"
+        )
+    )
+    assert tuple(worker.one()) == (True, False)
 
 
 # ---- Units: the Marketing API client
