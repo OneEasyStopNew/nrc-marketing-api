@@ -328,7 +328,7 @@ async def test_a_sync_shows_spend_results_status_and_freshness_per_campaign_and_
     assert fresh["last_synced_at"] is not None
     assert fresh["last_error_code"] is None
     assert fresh["sync_paused_reason"] is None
-    assert (data["campaigns"], data["pacing_alert_count"]) == (2, 0)
+    assert data["campaigns"] == 2
     assert [p["figure"] for p in data["pending"]] == [
         "cost_per_enrolled",
         "screened_per_campaign",
@@ -345,7 +345,12 @@ async def test_a_sync_shows_spend_results_status_and_freshness_per_campaign_and_
     assert (awareness["budget"]["level"], awareness["budget"]["amount"]) == ("CAMPAIGN", "50.00")
     assert awareness["lifetime_spend"] == "400.00"
     assert awareness["metrics"]["spend"] == "87.50"
+    # This sync runs on the real clock: $12.50 against a $50.00 daily budget is AHEAD (an alert)
+    # in the first five hours of the account's day and ON_TRACK after. Pacing at fixed times is
+    # tested below with a chosen `now`.
+    ahead = awareness["pacing"]["state"] == "AHEAD"
     assert awareness["pacing"]["state"] in ("ON_TRACK", "AHEAD")
+    assert (awareness["pacing"]["alert"], data["pacing_alert_count"]) == (ahead, int(ahead))
     # The paused campaign's lifetime budget is on its ad set: $1,500.00.
     assert (leads["effective_status"], leads["budget"]["type"], leads["budget"]["level"]) == (
         "PAUSED",
