@@ -60,6 +60,14 @@ from app.schemas.studies import (
 )
 from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
+from app.schemas.validation_only import (
+    ClientCreativeRead,
+    ClientCreativeVersionRead,
+    CorrectionAccepted,
+    CorrectionProposalPage,
+    RegenerationEstimate,
+    ValidationReportRead,
+)
 from app.schemas.validations import (
     TextSetAccepted,
     TextSetRead,
@@ -105,7 +113,11 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         ChannelAccountList,
         ChannelAccountPage,
         ChannelAccountRead,
+        ClientCreativeRead,
+        ClientCreativeVersionRead,
         ContextRead,
+        CorrectionAccepted,
+        CorrectionProposalPage,
         CreativeRead,
         CreativeVersionPage,
         DraftPage,
@@ -136,6 +148,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PublicationSearchPage,
         PublishCheckRead,
         PublishingControlsRead,
+        RegenerationEstimate,
         SetAccountBinding,
         SocialLimitsRead,
         SocialSetPage,
@@ -151,6 +164,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         UploadRead,
         ValidationAccepted,
         ValidationContextRead,
+        ValidationReportRead,
         ValidationRunRead,
     )
 }
