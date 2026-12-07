@@ -7,6 +7,7 @@ from typing import Any, Final
 from uuid import UUID, uuid4
 
 from sqlalchemy import ColumnElement, ScalarSelect, and_, func, select, update
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import TenantContext
@@ -17,8 +18,15 @@ from app.core.errors import (
     StudySnapshotMissingError,
     VersionConflictError,
 )
-from app.models import Asset, Creative, CreativeVersion, Membership, StudySnapshot
-from app.models.enums import BriefField, RecruitmentPhase
+from app.models import (
+    Asset,
+    Creative,
+    CreativeVersion,
+    Membership,
+    StudySnapshot,
+    ValidationRun,
+)
+from app.models.enums import BriefField, RecruitmentPhase, ValidationInputKind
 from app.models.studies import RECRUITMENT_OVER
 from app.schemas.creatives import (
     CreativeCreate,
@@ -27,7 +35,8 @@ from app.schemas.creatives import (
     CreativeVersionPage,
     CreativeVersionRead,
 )
-from app.services import approval_invalidations, briefs, idempotency
+from app.schemas.validations import ValidationRunSummary
+from app.services import approval_invalidations, briefs, idempotency, policies
 
 CREATE_ROUTE: Final = "POST /creatives"
 # Columns of creative_versions that hold the brief fields, named like the API fields.
@@ -133,6 +142,7 @@ async def get_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) 
     creative = CreativeRead.model_validate(row)
     values = {field: getattr(creative, field.value) for field in BriefField}
     creative.brief_issues = briefs.brief_issues(creative.post_format, values)
+    creative.validation_runs = await _latest_runs(db, ctx.tenant_id, creative_id, creative.version)
     return creative
 
 
@@ -236,6 +246,7 @@ async def list_versions(
             CreativeVersion.language,
             CreativeVersion.channel,
             CreativeVersion.post_format,
+            version_asset_id().label("asset_id"),
             CreativeVersion.created_by,
             Membership.display_name.label("created_by_name"),
             CreativeVersion.created_at,
@@ -277,6 +288,23 @@ def current_asset_id() -> ScalarSelect[UUID]:
     )
 
 
+def version_asset_id() -> ScalarSelect[UUID]:
+    # The same rule as current_asset_id, per version row: the newest image generated for it.
+    # Assets never change, so the id also pins the stored object version and checksum.
+    return (
+        select(Asset.id)
+        .where(
+            Asset.tenant_id == CreativeVersion.tenant_id,
+            Asset.creative_id == CreativeVersion.creative_id,
+            Asset.creative_version == CreativeVersion.version,
+        )
+        .order_by(Asset.created_at.desc(), Asset.id.desc())
+        .limit(1)
+        .correlate(CreativeVersion)
+        .scalar_subquery()
+    )
+
+
 def visible_to(ctx: TenantContext) -> tuple[ColumnElement[bool], ...]:
     # RLS already hides other tenants; filtering here too keeps the query correct without it.
     return (Creative.tenant_id == ctx.tenant_id, Creative.study_id.in_(ctx.study_ids))
@@ -314,6 +342,61 @@ _RECRUITMENT_OVER_MESSAGES: Final = MappingProxyType(
 
 
 _BRIEF_NAMES: Final = frozenset(field.value for field in BriefField)
+_KIND_ORDER: Final = MappingProxyType(
+    {kind: index for index, kind in enumerate(ValidationInputKind)}
+)
+
+
+async def _latest_runs(
+    db: AsyncSession, tenant_id: UUID, creative_id: UUID, version: int
+) -> list[ValidationRunSummary]:
+    # The newest stored run of each check of this version (one row per input kind, read through
+    # ix_validation_runs_latest). Queued checks have no run yet. The caller has already checked
+    # that the creative is visible.
+    rows = (
+        await db.execute(
+            select(
+                ValidationRun.id.label("validation_run_id"),
+                ValidationRun.input_kind,
+                ValidationRun.creative_version,
+                ValidationRun.state,
+                ValidationRun.outcome,
+                ValidationRun.policy_bundle_version,
+                ValidationRun.evaluated_at,
+                ValidationRun.asset_id,
+            )
+            .where(
+                ValidationRun.tenant_id == tenant_id,
+                ValidationRun.creative_id == creative_id,
+                ValidationRun.creative_version == version,
+            )
+            .ext(distinct_on(ValidationRun.input_kind))
+            .order_by(
+                ValidationRun.input_kind,
+                ValidationRun.created_at.desc(),
+                ValidationRun.id.desc(),
+            )
+        )
+    ).all()
+    if not rows:
+        return []
+    active = await policies.get_active_policy_summary(db, tenant_id)
+    active_version = None if active is None else active.version
+    runs = [
+        ValidationRunSummary(
+            validation_run_id=row.validation_run_id,
+            input_kind=row.input_kind,
+            creative_version=row.creative_version,
+            state=row.state,
+            outcome=row.outcome,
+            # As GET /validations/{id} decides it: this version (always, here) and active policy.
+            is_current=row.policy_bundle_version == active_version,
+            evaluated_at=row.evaluated_at,
+            asset_id=row.asset_id,
+        )
+        for row in rows
+    ]
+    return sorted(runs, key=lambda run: _KIND_ORDER[run.input_kind])
 
 
 def _brief_values(values: Mapping[str, Any]) -> dict[str, Any]:
