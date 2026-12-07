@@ -232,9 +232,9 @@ developers.facebook.com/docs/instagram-platform/content-publishing/,
 - `PUBLISHING_MODE=simulator` also simulates Instagram (ids start with 9100, permalinks on
   `simulated-instagram.invalid`). `live` uses the same Meta app secret and token key as Facebook.
 - Migration `044192598ab8` (after `061e11e0fa9d`): converted assets (see above).
-- Migration `061e11e0fa9d` (after `4c1e9b7a2f60`): `provider_container_id` and
+- Migration `061e11e0fa9d` (after `c4e8a2f61d37`): `provider_container_id` and
   `publish_requested_at` on `publication_attempts`. No new grants. Rollback:
-  `alembic downgrade 4c1e9b7a2f60` drops them; posts already on Instagram stay.
+  `alembic downgrade c4e8a2f61d37` drops them; posts already on Instagram stay.
 - Media releases: `permitted_channels` now accepts `instagram`; a file showing a person needs it
   to go to Instagram.
 
