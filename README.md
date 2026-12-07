@@ -339,8 +339,9 @@ machine that ran `init`.
 Uploads go straight from the browser to the bucket through a short-lived presigned PUT; the API
 never proxies file bytes. `POST /assets/{id}/complete` puts an upload in quarantine, and the media
 worker inspects it (size and SHA-256, the decoded image type and pixel cap or, for a video, its
-container, codecs, duration, resolution and frame rate, then a malware scan) before it becomes
-`READY` and an asset. In a third terminal:
+container, codecs, duration, resolution and frame rate) before it becomes `READY` and an asset.
+The malware verdict comes first: no parser reads a file that has no clean verdict. In a third
+terminal:
 
 ```powershell
 uv run python -m app.workers.media
@@ -348,8 +349,21 @@ uv run python -m app.workers.media
 
 Locally set `MALWARE_SCAN_MODE=simulator` (as in the example environment file): every verdict is
 then labelled SIMULATED, in the API (`scan.simulated: true`) and in the logs. The default, `live`,
-refuses to start because no real scanner is chosen yet, and `simulator` is refused outside local
-and demo. The flow for the frontend and the examples are in `contracts/examples/uploads.md`.
+uses GuardDuty Malware Protection for S3, and `simulator` is refused outside local and demo. The
+flow for the frontend and the examples are in `contracts/examples/uploads.md`.
+
+In live mode GuardDuty scans every new object version under `uploads/` (media bucket and policy
+source bucket) on its own. The media worker reads its verdict from the `GuardDutyMalwareScanStatus`
+tag of the exact version the upload was pinned to, in the upload's own bucket. Only
+`NO_THREATS_FOUND` makes an upload `READY`.
+
+| GuardDuty result | Upload |
+|---|---|
+| `NO_THREATS_FOUND` | clean; the file checks run, then `READY` |
+| `THREATS_FOUND` | `REJECTED` `MALWARE_DETECTED` (the cleanup job deletes the bytes) |
+| `UNSUPPORTED` | `REJECTED` `INSPECTION_FAILED` at once (logged at ERROR) |
+| `ACCESS_DENIED`, `FAILED` | waits as `QUARANTINED` `SCAN_UNAVAILABLE` (logged at ERROR); `INSPECTION_FAILED` when `MEDIA_INSPECTION_RETRY_WINDOW_SECONDS` ends |
+| no tag yet, an unknown value, a tag on another version | waits like the line above; WARNING after `MALWARE_SCAN_STALE_AFTER_SECONDS` |
 
 Videos (MP4) are read by `ffprobe`, which the media worker runs as a child process that is killed
 at `VIDEO_INSPECT_TIMEOUT_SECONDS`; install ffmpeg locally (`winget install --id Gyan.FFmpeg -e`
@@ -490,8 +504,13 @@ Sign-off before activating a real (non-synthetic) bundle:
   and complete returns 503 instead of the retryable 409); the media
   worker's role needs `s3:GetObject` and `s3:GetObjectVersion` there; for videos the worker pod
   also needs the image with ffprobe and ephemeral storage of at least twice
-  `UPLOAD_VIDEO_MAX_BYTES`; a real malware scanner (until then the media worker refuses
-  to start there, so uploads stay `QUARANTINED`).
+  `UPLOAD_VIDEO_MAX_BYTES`.
+- Malware scan (NRC-3): GuardDuty Malware Protection for S3 on `uploads/` in the media bucket and
+  the policy source bucket, with object tagging on. The media worker's role needs
+  `s3:GetObjectVersionTagging` on `uploads/*` in both buckets (the tag of the pinned version).
+  The API role can write tags on `uploads/`, so a bucket policy on each bucket should deny
+  `s3:PutObjectTagging` and `s3:PutObjectVersionTagging` of the `GuardDutyMalwareScanStatus` tag
+  to everyone but GuardDuty's service role; otherwise an upload could set its own clean verdict.
 - Upload cleanup (NRC-3): a versioned bucket; a schedule for `python -m app.workers.cleanup` with
   `WORKER_DATABASE_URL`; its role needs `s3:GetBucketVersioning`, `s3:ListBucketVersions` limited
   to `uploads/` and `generated-images/`, and `s3:DeleteObjectVersion` on those two folders only.

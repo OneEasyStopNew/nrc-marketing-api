@@ -65,6 +65,8 @@ class ValidationRun(Base):
             "reuse_key",
             postgresql_where=text("reuse_key IS NOT NULL"),
         ),
+        # Analytics (NRC-45) reads one tenant's runs over a created_at range.
+        Index("ix_validation_runs_tenant_id_created_at", "tenant_id", "created_at"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)

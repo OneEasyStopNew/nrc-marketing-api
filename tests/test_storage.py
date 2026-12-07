@@ -8,7 +8,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -592,3 +592,54 @@ def test_new_upload_key_carries_the_policy_source_extension(
     assert re.fullmatch(
         rf"uploads/\d{{4}}/\d{{2}}/[0-9a-f-]{{36}}\.{extension}", new_upload_key(content_type)
     )
+
+
+# ---- Tags of one object version (the GuardDuty scan verdict)
+
+
+@needs_seaweedfs
+async def test_version_tags_reads_the_tags_of_exactly_that_version(
+    storage: ObjectStorage,
+) -> None:
+    key = f"uploads/tags-test/{uuid4()}.png"
+    raw = _raw_client()
+    first = raw.put_object(
+        Bucket=BUCKET, Key=key, Body=b"one", Tagging="GuardDutyMalwareScanStatus=NO_THREATS_FOUND"
+    )["VersionId"]
+    second = raw.put_object(
+        Bucket=BUCKET, Key=key, Body=b"two", Tagging="GuardDutyMalwareScanStatus=THREATS_FOUND"
+    )["VersionId"]
+    untagged = raw.put_object(Bucket=BUCKET, Key=key, Body=b"three")["VersionId"]
+
+    assert await storage.version_tags(key, version_id=first) == {
+        "GuardDutyMalwareScanStatus": "NO_THREATS_FOUND"
+    }
+    assert await storage.version_tags(key, version_id=second) == {
+        "GuardDutyMalwareScanStatus": "THREATS_FOUND"
+    }
+    # The newest version has no tag: an older version's tag is not read in its place.
+    assert await storage.version_tags(key, version_id=untagged) == {}
+
+
+def test_the_tag_read_has_its_own_client_with_botocore_retries_off(settings: Settings) -> None:
+    # The worker's backoff owns the retries of the scan tag read; the shared client keeps its
+    # retries for uploads and downloads.
+    storage = ObjectStorage(settings.model_copy(update={"s3_max_retries": 3}))
+
+    tag_retries: dict[str, Any] = cast(Any, storage._tag_client).meta.config.retries
+    shared_retries: dict[str, Any] = cast(Any, storage._client).meta.config.retries
+    assert storage._tag_client is not storage._client
+    assert tag_retries["total_max_attempts"] == 1
+    # botocore counts the first attempt: 3 retries are 4 attempts.
+    assert shared_retries["total_max_attempts"] == 4
+
+
+@needs_seaweedfs
+async def test_version_tags_of_a_missing_version_is_a_storage_error(
+    storage: ObjectStorage,
+) -> None:
+    key = f"uploads/tags-test/{uuid4()}.png"
+    _raw_client().put_object(Bucket=BUCKET, Key=key, Body=b"one")
+
+    with pytest.raises(StorageError, match="Object storage request failed"):
+        await storage.version_tags(key, version_id="no-such-version")

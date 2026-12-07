@@ -1,0 +1,1848 @@
+{
+  "_note": "NRC-45 sample responses for the analytics endpoints (NRC-46 dashboards). All data is synthetic. Money is a USD decimal string with six places. Validated against the API schemas by tests/test_contract.py.",
+  "generation_admin": {
+    "request": "GET /v1/marketing/analytics/generation?from_date=2026-11-01&to_date=2026-11-30&time_zone=Asia/Kolkata  (an admin: has spend:read)",
+    "status": 200,
+    "schema": "GenerationAnalytics",
+    "body": {
+      "window": {
+        "from_date": "2026-11-01",
+        "to_date": "2026-11-30",
+        "time_zone": "Asia/Kolkata",
+        "start_at": "2026-10-31T18:30:00Z",
+        "end_at": "2026-11-30T18:30:00Z",
+        "as_of": "2026-12-01T06:15:42.318204Z",
+        "period_closed": true
+      },
+      "sources": [
+        {
+          "status": "live",
+          "source": "jobs",
+          "as_of": "2026-12-01T06:15:42.318204Z",
+          "latest_record_at": "2026-11-30T12:41:07.552901Z",
+          "unsettled_records": 3,
+          "complete": false
+        },
+        {
+          "status": "live",
+          "source": "credit_reservations",
+          "as_of": "2026-12-01T06:15:42.318204Z",
+          "latest_record_at": "2026-11-30T12:41:07.552901Z",
+          "unsettled_records": 3,
+          "complete": false
+        },
+        {
+          "status": "live",
+          "source": "assets",
+          "as_of": "2026-12-01T06:15:42.318204Z",
+          "latest_record_at": "2026-11-30T12:39:58.104377Z",
+          "unsettled_records": 0,
+          "complete": true
+        }
+      ],
+      "totals": {
+        "jobs": 42,
+        "succeeded": 34,
+        "failed": 4,
+        "cancelled": 1,
+        "unknown": 1,
+        "needs_review": 0,
+        "in_progress": 2,
+        "failed_attempts": 9,
+        "jobs_with_failed_attempts": 6,
+        "success_rate": 0.8947,
+        "assets_generated": 34
+      },
+      "by_state": [
+        {
+          "state": "QUEUED",
+          "jobs": 1
+        },
+        {
+          "state": "RUNNING",
+          "jobs": 0
+        },
+        {
+          "state": "WAITING_PROVIDER",
+          "jobs": 1
+        },
+        {
+          "state": "NEEDS_REVIEW",
+          "jobs": 0
+        },
+        {
+          "state": "SUCCEEDED",
+          "jobs": 34
+        },
+        {
+          "state": "FAILED",
+          "jobs": 4
+        },
+        {
+          "state": "CANCEL_REQUESTED",
+          "jobs": 0
+        },
+        {
+          "state": "CANCELLED",
+          "jobs": 1
+        },
+        {
+          "state": "UNKNOWN",
+          "jobs": 1
+        }
+      ],
+      "durations": {
+        "sample_jobs": 34,
+        "mean_ms": 41250,
+        "p50_ms": 36800,
+        "p95_ms": 88400,
+        "max_ms": 121500
+      },
+      "top_failure_codes": [
+        {
+          "failure_code": "PROVIDER_REJECTED",
+          "jobs": 2
+        },
+        {
+          "failure_code": "CANCELLED",
+          "jobs": 1
+        },
+        {
+          "failure_code": "DEADLINE_EXCEEDED",
+          "jobs": 1
+        },
+        {
+          "failure_code": "OUTPUT_EXPIRED",
+          "jobs": 1
+        }
+      ],
+      "by_model": [
+        {
+          "provider": "higgsfield",
+          "model": "higgsfield-ai/soul/v2/standard",
+          "jobs": 42,
+          "succeeded": 34,
+          "failed": 4,
+          "unknown": 1
+        }
+      ],
+      "daily": [
+        {
+          "day": "2026-11-01",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-02",
+          "jobs": 6,
+          "succeeded": 5,
+          "failed": 1
+        },
+        {
+          "day": "2026-11-03",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-04",
+          "jobs": 1,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-05",
+          "jobs": 6,
+          "succeeded": 5,
+          "failed": 1
+        },
+        {
+          "day": "2026-11-06",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-07",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-08",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-09",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-10",
+          "jobs": 6,
+          "succeeded": 5,
+          "failed": 1
+        },
+        {
+          "day": "2026-11-11",
+          "jobs": 1,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-12",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-13",
+          "jobs": 6,
+          "succeeded": 5,
+          "failed": 1
+        },
+        {
+          "day": "2026-11-14",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-15",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-16",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-17",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-18",
+          "jobs": 6,
+          "succeeded": 5,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-19",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-20",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-21",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-22",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-23",
+          "jobs": 5,
+          "succeeded": 5,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-24",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-25",
+          "jobs": 1,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-26",
+          "jobs": 4,
+          "succeeded": 4,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-27",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-28",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-29",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-30",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        }
+      ],
+      "credits": {
+        "reservations": 42,
+        "reserved": 2,
+        "held": 1,
+        "committed": 35,
+        "released": 4,
+        "units_reserved": 42,
+        "units_committed": 35,
+        "units_outstanding": 3
+      },
+      "spend": {
+        "status": "available",
+        "currency": "USD",
+        "ledger_committed_usd": "3.252000",
+        "ledger_committed_jobs": 35,
+        "provider_reported_usd": "2.310000",
+        "provider_reported_jobs": 25,
+        "estimate_only_usd": "0.942000",
+        "estimate_only_jobs": 10,
+        "reserved_usd": "0.282000",
+        "reserved_jobs": 3,
+        "released_jobs": 4,
+        "unreserved_jobs": 0,
+        "by_model": [
+          {
+            "provider": "higgsfield",
+            "model": "higgsfield-ai/soul/v2/standard",
+            "ledger_committed_usd": "3.252000",
+            "provider_reported_usd": "2.310000",
+            "estimate_only_usd": "0.942000",
+            "reserved_usd": "0.282000"
+          }
+        ],
+        "confirmed_billed": {
+          "status": "unavailable",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Confirmed billed amounts come from the usage ledger and provider reconciliation.",
+          "depends_on": [
+            "NRC-42"
+          ]
+        },
+        "cost_per_usable_output": {
+          "status": "unavailable",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Needs image validation evidence tied to each generated asset; until then no output counts as usable.",
+          "depends_on": [
+            "NRC-8"
+          ]
+        }
+      }
+    }
+  },
+  "generation_reviewer": {
+    "request": "The same request as a reviewer, publisher or policy admin (no spend:read): every figure but spend is the same.",
+    "status": 200,
+    "schema": "GenerationAnalytics",
+    "body": {
+      "window": {
+        "from_date": "2026-11-01",
+        "to_date": "2026-11-30",
+        "time_zone": "Asia/Kolkata",
+        "start_at": "2026-10-31T18:30:00Z",
+        "end_at": "2026-11-30T18:30:00Z",
+        "as_of": "2026-12-01T06:15:42.318204Z",
+        "period_closed": true
+      },
+      "sources": [
+        {
+          "status": "live",
+          "source": "jobs",
+          "as_of": "2026-12-01T06:15:42.318204Z",
+          "latest_record_at": "2026-11-30T12:41:07.552901Z",
+          "unsettled_records": 3,
+          "complete": false
+        },
+        {
+          "status": "live",
+          "source": "credit_reservations",
+          "as_of": "2026-12-01T06:15:42.318204Z",
+          "latest_record_at": "2026-11-30T12:41:07.552901Z",
+          "unsettled_records": 3,
+          "complete": false
+        },
+        {
+          "status": "live",
+          "source": "assets",
+          "as_of": "2026-12-01T06:15:42.318204Z",
+          "latest_record_at": "2026-11-30T12:39:58.104377Z",
+          "unsettled_records": 0,
+          "complete": true
+        }
+      ],
+      "totals": {
+        "jobs": 42,
+        "succeeded": 34,
+        "failed": 4,
+        "cancelled": 1,
+        "unknown": 1,
+        "needs_review": 0,
+        "in_progress": 2,
+        "failed_attempts": 9,
+        "jobs_with_failed_attempts": 6,
+        "success_rate": 0.8947,
+        "assets_generated": 34
+      },
+      "by_state": [
+        {
+          "state": "QUEUED",
+          "jobs": 1
+        },
+        {
+          "state": "RUNNING",
+          "jobs": 0
+        },
+        {
+          "state": "WAITING_PROVIDER",
+          "jobs": 1
+        },
+        {
+          "state": "NEEDS_REVIEW",
+          "jobs": 0
+        },
+        {
+          "state": "SUCCEEDED",
+          "jobs": 34
+        },
+        {
+          "state": "FAILED",
+          "jobs": 4
+        },
+        {
+          "state": "CANCEL_REQUESTED",
+          "jobs": 0
+        },
+        {
+          "state": "CANCELLED",
+          "jobs": 1
+        },
+        {
+          "state": "UNKNOWN",
+          "jobs": 1
+        }
+      ],
+      "durations": {
+        "sample_jobs": 34,
+        "mean_ms": 41250,
+        "p50_ms": 36800,
+        "p95_ms": 88400,
+        "max_ms": 121500
+      },
+      "top_failure_codes": [
+        {
+          "failure_code": "PROVIDER_REJECTED",
+          "jobs": 2
+        },
+        {
+          "failure_code": "CANCELLED",
+          "jobs": 1
+        },
+        {
+          "failure_code": "DEADLINE_EXCEEDED",
+          "jobs": 1
+        },
+        {
+          "failure_code": "OUTPUT_EXPIRED",
+          "jobs": 1
+        }
+      ],
+      "by_model": [
+        {
+          "provider": "higgsfield",
+          "model": "higgsfield-ai/soul/v2/standard",
+          "jobs": 42,
+          "succeeded": 34,
+          "failed": 4,
+          "unknown": 1
+        }
+      ],
+      "daily": [
+        {
+          "day": "2026-11-01",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-02",
+          "jobs": 6,
+          "succeeded": 5,
+          "failed": 1
+        },
+        {
+          "day": "2026-11-03",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-04",
+          "jobs": 1,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-05",
+          "jobs": 6,
+          "succeeded": 5,
+          "failed": 1
+        },
+        {
+          "day": "2026-11-06",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-07",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-08",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-09",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-10",
+          "jobs": 6,
+          "succeeded": 5,
+          "failed": 1
+        },
+        {
+          "day": "2026-11-11",
+          "jobs": 1,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-12",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-13",
+          "jobs": 6,
+          "succeeded": 5,
+          "failed": 1
+        },
+        {
+          "day": "2026-11-14",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-15",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-16",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-17",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-18",
+          "jobs": 6,
+          "succeeded": 5,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-19",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-20",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-21",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-22",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-23",
+          "jobs": 5,
+          "succeeded": 5,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-24",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-25",
+          "jobs": 1,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-26",
+          "jobs": 4,
+          "succeeded": 4,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-27",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-28",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-29",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        },
+        {
+          "day": "2026-11-30",
+          "jobs": 0,
+          "succeeded": 0,
+          "failed": 0
+        }
+      ],
+      "credits": {
+        "reservations": 42,
+        "reserved": 2,
+        "held": 1,
+        "committed": 35,
+        "released": 4,
+        "units_reserved": 42,
+        "units_committed": 35,
+        "units_outstanding": 3
+      },
+      "spend": {
+        "status": "unavailable",
+        "reason": "NOT_PERMITTED",
+        "message": "Provider spend is shown to tenant admins only.",
+        "depends_on": []
+      }
+    }
+  },
+  "validation": {
+    "request": "GET /v1/marketing/analytics/validation?from_date=2026-11-01&to_date=2026-11-30&time_zone=Asia/Kolkata",
+    "status": 200,
+    "schema": "ValidationAnalytics",
+    "body": {
+      "window": {
+        "from_date": "2026-11-01",
+        "to_date": "2026-11-30",
+        "time_zone": "Asia/Kolkata",
+        "start_at": "2026-10-31T18:30:00Z",
+        "end_at": "2026-11-30T18:30:00Z",
+        "as_of": "2026-12-01T06:15:42.318204Z",
+        "period_closed": true
+      },
+      "sources": [
+        {
+          "status": "live",
+          "source": "validation_runs",
+          "as_of": "2026-12-01T06:15:42.318204Z",
+          "latest_record_at": "2026-11-30T12:37:21.903114Z",
+          "unsettled_records": 0,
+          "complete": true
+        }
+      ],
+      "totals": {
+        "runs": 96,
+        "finished": 96,
+        "passed": 61,
+        "failed": 23,
+        "needs_review": 12,
+        "pass_rate": 0.6354,
+        "fail_rate": 0.2396,
+        "needs_review_rate": 0.125
+      },
+      "by_input_kind": [
+        {
+          "runs": 58,
+          "finished": 58,
+          "passed": 39,
+          "failed": 14,
+          "needs_review": 5,
+          "pass_rate": 0.6724,
+          "fail_rate": 0.2414,
+          "needs_review_rate": 0.0862,
+          "status": "available",
+          "input_kind": "brief"
+        },
+        {
+          "runs": 38,
+          "finished": 38,
+          "passed": 22,
+          "failed": 9,
+          "needs_review": 7,
+          "pass_rate": 0.5789,
+          "fail_rate": 0.2368,
+          "needs_review_rate": 0.1842,
+          "status": "available",
+          "input_kind": "text"
+        }
+      ],
+      "image": {
+        "status": "unavailable",
+        "reason": "DEPENDENCY_NOT_BUILT",
+        "message": "Image validation does not store runs yet, so there are no image outcomes to count.",
+        "depends_on": [
+          "NRC-8"
+        ]
+      },
+      "rule_issues": [
+        {
+          "rule_id": "IPB-CURE-CLAIM",
+          "mandatory": true,
+          "failed": 14,
+          "needs_review": 2,
+          "unable_to_assess": 0
+        },
+        {
+          "rule_id": "IPB-PAYMENT-EMPHASIS",
+          "mandatory": true,
+          "failed": 6,
+          "needs_review": 1,
+          "unable_to_assess": 0
+        },
+        {
+          "rule_id": "IPB-STUDY-STATUS",
+          "mandatory": true,
+          "failed": 3,
+          "needs_review": 0,
+          "unable_to_assess": 2
+        },
+        {
+          "rule_id": "IPB-PLAIN-LANGUAGE",
+          "mandatory": false,
+          "failed": 0,
+          "needs_review": 4,
+          "unable_to_assess": 0
+        }
+      ],
+      "rules_with_issues": 4,
+      "coverage": {
+        "runs_with_gaps": 9,
+        "gaps_total": 11,
+        "runs_without_policy_context": 2,
+        "by_rule": [
+          {
+            "rule_id": "IPB-STUDY-STATUS",
+            "gaps": 5
+          },
+          {
+            "rule_id": "IPB-PLAIN-LANGUAGE",
+            "gaps": 4
+          },
+          {
+            "rule_id": null,
+            "gaps": 2
+          }
+        ]
+      },
+      "corrections": {
+        "items_checked": 71,
+        "passed_first_run": 48,
+        "passed_after_correction": 13,
+        "not_passed": 10,
+        "revalidation_runs": 25
+      },
+      "daily": [
+        {
+          "day": "2026-11-01",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-02",
+          "runs": 33,
+          "passed": 21,
+          "failed": 8,
+          "needs_review": 4
+        },
+        {
+          "day": "2026-11-03",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-04",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-05",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-06",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-07",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-08",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-09",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-10",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-11",
+          "runs": 32,
+          "passed": 20,
+          "failed": 8,
+          "needs_review": 4
+        },
+        {
+          "day": "2026-11-12",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-13",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-14",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-15",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-16",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-17",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-18",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-19",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-20",
+          "runs": 31,
+          "passed": 20,
+          "failed": 7,
+          "needs_review": 4
+        },
+        {
+          "day": "2026-11-21",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-22",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-23",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-24",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-25",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-26",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-27",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-28",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-29",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        },
+        {
+          "day": "2026-11-30",
+          "runs": 0,
+          "passed": 0,
+          "failed": 0,
+          "needs_review": 0
+        }
+      ]
+    }
+  },
+  "social": {
+    "request": "GET /v1/marketing/analytics/social?from_date=2026-12-01&to_date=2026-12-01&time_zone=America/New_York  (today, so period_closed is false)",
+    "status": 200,
+    "schema": "SocialAnalytics",
+    "body": {
+      "window": {
+        "from_date": "2026-12-01",
+        "to_date": "2026-12-01",
+        "time_zone": "America/New_York",
+        "start_at": "2026-12-01T05:00:00Z",
+        "end_at": "2026-12-02T05:00:00Z",
+        "as_of": "2026-12-01T06:15:42.318204Z",
+        "period_closed": false
+      },
+      "sources": [
+        {
+          "status": "unavailable",
+          "source": "approvals",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Approvals are not stored yet.",
+          "depends_on": [
+            "NRC-12"
+          ]
+        },
+        {
+          "status": "unavailable",
+          "source": "publications",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Publications are not stored yet.",
+          "depends_on": [
+            "NRC-14",
+            "NRC-15"
+          ]
+        },
+        {
+          "status": "unavailable",
+          "source": "social_insights",
+          "reason": "PROVIDER_ACCESS_PENDING",
+          "message": "No connector collects post insights yet.",
+          "depends_on": [
+            "NRC-14",
+            "NRC-15",
+            "NRC-33",
+            "NRC-34",
+            "NRC-35",
+            "NRC-36",
+            "NRC-37",
+            "NRC-38"
+          ]
+        },
+        {
+          "status": "unavailable",
+          "source": "usage_ledger",
+          "reason": "DEPENDENCY_NOT_BUILT",
+          "message": "Per-post usage needs the usage ledger.",
+          "depends_on": [
+            "NRC-42"
+          ]
+        }
+      ],
+      "approvals": {
+        "status": "unavailable",
+        "reason": "DEPENDENCY_NOT_BUILT",
+        "message": "Approved counts come from version-bound approvals.",
+        "depends_on": [
+          "NRC-12"
+        ]
+      },
+      "publications": {
+        "status": "unavailable",
+        "reason": "DEPENDENCY_NOT_BUILT",
+        "message": "Published, failed and unknown publication counts come from the publishing framework. Scheduled, processing, manual-handoff and unknown posts will not count as published.",
+        "depends_on": [
+          "NRC-14",
+          "NRC-15"
+        ]
+      },
+      "engagement": {
+        "status": "unavailable",
+        "reason": "PROVIDER_ACCESS_PENDING",
+        "message": "Post insights need a connected account with insights permission on each network; see channel_capabilities for what each network can provide.",
+        "depends_on": [
+          "NRC-14",
+          "NRC-15",
+          "NRC-14",
+          "NRC-15",
+          "NRC-33",
+          "NRC-34",
+          "NRC-35",
+          "NRC-36",
+          "NRC-37",
+          "NRC-38"
+        ]
+      },
+      "per_post_usage": {
+        "status": "unavailable",
+        "reason": "DEPENDENCY_NOT_BUILT",
+        "message": "Generation usage and confirmed charges per post come from the usage ledger.",
+        "depends_on": [
+          "NRC-42"
+        ]
+      },
+      "cost_per_published_post": {
+        "status": "unavailable",
+        "reason": "DEPENDENCY_NOT_BUILT",
+        "message": "Needs confirmed publications and per-post usage, with a reused asset charged once.",
+        "depends_on": [
+          "NRC-42",
+          "NRC-14",
+          "NRC-15"
+        ]
+      },
+      "channel_capabilities": [
+        {
+          "network": "facebook",
+          "api": "Graph API Page/Post insights",
+          "api_version": "v27.0",
+          "checked_on": "2026-12-01",
+          "connector_ticket": "NRC-14",
+          "collecting": false,
+          "metrics": [
+            {
+              "metric": "views",
+              "support": "supported",
+              "provider_metrics": [
+                "post_media_view"
+              ],
+              "note": "Counts every play or display; not a 3s view."
+            },
+            {
+              "metric": "impressions",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": "post_impressions* deprecated 15 Nov 2025 (use views)."
+            },
+            {
+              "metric": "reach",
+              "support": "supported",
+              "provider_metrics": [
+                "post_total_media_view_unique"
+              ],
+              "note": null
+            },
+            {
+              "metric": "reactions",
+              "support": "supported",
+              "provider_metrics": [
+                "post_reactions_by_type_total"
+              ],
+              "note": null
+            },
+            {
+              "metric": "comments",
+              "support": "unverified",
+              "provider_metrics": [],
+              "note": "Not an insights metric; likely a Post field, not checked."
+            },
+            {
+              "metric": "shares",
+              "support": "unverified",
+              "provider_metrics": [],
+              "note": "Not an insights metric; likely a Post field, not checked."
+            },
+            {
+              "metric": "saves",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": null
+            },
+            {
+              "metric": "clicks",
+              "support": "supported",
+              "provider_metrics": [
+                "post_clicks",
+                "post_clicks_by_type"
+              ],
+              "note": null
+            },
+            {
+              "metric": "watch_time",
+              "support": "restricted",
+              "provider_metrics": [
+                "post_video_view_time",
+                "post_video_avg_time_watched"
+              ],
+              "note": "Video posts only."
+            }
+          ],
+          "notes": [
+            "Needs read_insights and pages_read_engagement with a Page token (ANALYZE task).",
+            "Most metrics refresh every 24 hours; since/until spans at most 90 days; 2-year history."
+          ],
+          "docs": [
+            "https://developers.facebook.com/docs/graph-api/reference/v24.0/insights",
+            "https://developers.facebook.com/documentation/pages-api/platforminsights/page/deprecated-metrics",
+            "https://developers.facebook.com/docs/graph-api/changelog"
+          ]
+        },
+        {
+          "network": "instagram",
+          "api": "Instagram Graph API media insights",
+          "api_version": "v27.0",
+          "checked_on": "2026-12-01",
+          "connector_ticket": "NRC-15",
+          "collecting": false,
+          "metrics": [
+            {
+              "metric": "views",
+              "support": "supported",
+              "provider_metrics": [
+                "views"
+              ],
+              "note": "Plays and displays including replays; not unique."
+            },
+            {
+              "metric": "impressions",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": "impressions deprecated in v22 (21 Apr 2025)."
+            },
+            {
+              "metric": "reach",
+              "support": "supported",
+              "provider_metrics": [
+                "reach"
+              ],
+              "note": null
+            },
+            {
+              "metric": "reactions",
+              "support": "supported",
+              "provider_metrics": [
+                "likes"
+              ],
+              "note": null
+            },
+            {
+              "metric": "comments",
+              "support": "supported",
+              "provider_metrics": [
+                "comments"
+              ],
+              "note": null
+            },
+            {
+              "metric": "shares",
+              "support": "supported",
+              "provider_metrics": [
+                "shares"
+              ],
+              "note": null
+            },
+            {
+              "metric": "saves",
+              "support": "supported",
+              "provider_metrics": [
+                "saved"
+              ],
+              "note": null
+            },
+            {
+              "metric": "clicks",
+              "support": "restricted",
+              "provider_metrics": [
+                "link_clicks"
+              ],
+              "note": "Stories only."
+            },
+            {
+              "metric": "watch_time",
+              "support": "restricted",
+              "provider_metrics": [
+                "ig_reels_avg_watch_time",
+                "ig_reels_video_view_total_time"
+              ],
+              "note": "Reels only."
+            }
+          ],
+          "notes": [
+            "Scopes: instagram_business_basic + instagram_business_manage_insights (Instagram Login) or instagram_basic + instagram_manage_insights + pages_read_engagement.",
+            "Up to 48 hours delay; Story metrics live 24 hours only; albums have no insights."
+          ],
+          "docs": [
+            "https://developers.facebook.com/docs/instagram-platform/reference/instagram-media/insights"
+          ]
+        },
+        {
+          "network": "threads",
+          "api": "Threads API media insights",
+          "api_version": "v1.0",
+          "checked_on": "2026-12-01",
+          "connector_ticket": "NRC-34",
+          "collecting": false,
+          "metrics": [
+            {
+              "metric": "views",
+              "support": "supported",
+              "provider_metrics": [
+                "views"
+              ],
+              "note": "Marked in development by Meta."
+            },
+            {
+              "metric": "impressions",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": null
+            },
+            {
+              "metric": "reach",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": null
+            },
+            {
+              "metric": "reactions",
+              "support": "supported",
+              "provider_metrics": [
+                "likes"
+              ],
+              "note": null
+            },
+            {
+              "metric": "comments",
+              "support": "supported",
+              "provider_metrics": [
+                "replies"
+              ],
+              "note": "Nested replies are not counted."
+            },
+            {
+              "metric": "shares",
+              "support": "supported",
+              "provider_metrics": [
+                "shares",
+                "reposts",
+                "quotes"
+              ],
+              "note": "shares is marked in development."
+            },
+            {
+              "metric": "saves",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": null
+            },
+            {
+              "metric": "clicks",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": "clicks exists at user level only."
+            },
+            {
+              "metric": "watch_time",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": null
+            }
+          ],
+          "notes": [
+            "Scopes: threads_basic + threads_manage_insights.",
+            "No data before 13 Apr 2024."
+          ],
+          "docs": [
+            "https://developers.facebook.com/docs/threads/insights"
+          ]
+        },
+        {
+          "network": "tiktok",
+          "api": "Display API video fields",
+          "api_version": "v2",
+          "checked_on": "2026-12-01",
+          "connector_ticket": "NRC-35",
+          "collecting": false,
+          "metrics": [
+            {
+              "metric": "views",
+              "support": "supported",
+              "provider_metrics": [
+                "view_count"
+              ],
+              "note": "Lifetime counter of public videos; no time series."
+            },
+            {
+              "metric": "impressions",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": null
+            },
+            {
+              "metric": "reach",
+              "support": "unverified",
+              "provider_metrics": [],
+              "note": "Business Organic API may offer it; its docs were not reachable."
+            },
+            {
+              "metric": "reactions",
+              "support": "supported",
+              "provider_metrics": [
+                "like_count"
+              ],
+              "note": null
+            },
+            {
+              "metric": "comments",
+              "support": "supported",
+              "provider_metrics": [
+                "comment_count"
+              ],
+              "note": null
+            },
+            {
+              "metric": "shares",
+              "support": "supported",
+              "provider_metrics": [
+                "share_count"
+              ],
+              "note": null
+            },
+            {
+              "metric": "saves",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": null
+            },
+            {
+              "metric": "clicks",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": null
+            },
+            {
+              "metric": "watch_time",
+              "support": "unverified",
+              "provider_metrics": [],
+              "note": "Business Organic API may offer it; its docs were not reachable."
+            }
+          ],
+          "notes": [
+            "Scope video.list; public videos only; 20 per page; lifetime totals only.",
+            "The Content Posting API publishes but exposes no metrics."
+          ],
+          "docs": [
+            "https://developers.tiktok.com/doc/tiktok-api-v2-video-object",
+            "https://developers.tiktok.com/doc/tiktok-api-v2-video-list",
+            "https://developers.tiktok.com/doc/tiktok-api-scopes"
+          ]
+        },
+        {
+          "network": "linkedin",
+          "api": "Community Management API organizationalEntityShareStatistics / videoAnalytics",
+          "api_version": "202611",
+          "checked_on": "2026-12-01",
+          "connector_ticket": "NRC-36",
+          "collecting": false,
+          "metrics": [
+            {
+              "metric": "views",
+              "support": "restricted",
+              "provider_metrics": [
+                "VIDEO_VIEW"
+              ],
+              "note": "Video posts only (3-second views)."
+            },
+            {
+              "metric": "impressions",
+              "support": "supported",
+              "provider_metrics": [
+                "impressionCount"
+              ],
+              "note": null
+            },
+            {
+              "metric": "reach",
+              "support": "supported",
+              "provider_metrics": [
+                "uniqueImpressionsCount"
+              ],
+              "note": "Per-post samples omit it; confirm live."
+            },
+            {
+              "metric": "reactions",
+              "support": "supported",
+              "provider_metrics": [
+                "likeCount"
+              ],
+              "note": null
+            },
+            {
+              "metric": "comments",
+              "support": "supported",
+              "provider_metrics": [
+                "commentCount"
+              ],
+              "note": null
+            },
+            {
+              "metric": "shares",
+              "support": "supported",
+              "provider_metrics": [
+                "shareCount"
+              ],
+              "note": null
+            },
+            {
+              "metric": "saves",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": null
+            },
+            {
+              "metric": "clicks",
+              "support": "supported",
+              "provider_metrics": [
+                "clickCount"
+              ],
+              "note": null
+            },
+            {
+              "metric": "watch_time",
+              "support": "restricted",
+              "provider_metrics": [
+                "TIME_WATCHED"
+              ],
+              "note": "Video posts only, milliseconds."
+            }
+          ],
+          "notes": [
+            "Organization posts: rw_organization_admin (ADMINISTRATOR); video: r_organization_social.",
+            "Per-post queries return lifetime totals; rolling 12-month window; video data 6 months.",
+            "LinkedIn-Version 202601 sunsets 15 Jan 2027."
+          ],
+          "docs": [
+            "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/organizations/share-statistics",
+            "https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/video-analytics-api"
+          ]
+        },
+        {
+          "network": "youtube",
+          "api": "YouTube Analytics API (and Data API statistics)",
+          "api_version": "Analytics v2, Data v3",
+          "checked_on": "2026-12-01",
+          "connector_ticket": "NRC-37",
+          "collecting": false,
+          "metrics": [
+            {
+              "metric": "views",
+              "support": "supported",
+              "provider_metrics": [
+                "views",
+                "engagedViews"
+              ],
+              "note": "views counts Shorts replays and autoplay since 2025-2026; engagedViews keeps the older meaning."
+            },
+            {
+              "metric": "impressions",
+              "support": "restricted",
+              "provider_metrics": [
+                "video_thumbnail_impressions"
+              ],
+              "note": "Reporting API reports only."
+            },
+            {
+              "metric": "reach",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": null
+            },
+            {
+              "metric": "reactions",
+              "support": "supported",
+              "provider_metrics": [
+                "likes"
+              ],
+              "note": null
+            },
+            {
+              "metric": "comments",
+              "support": "supported",
+              "provider_metrics": [
+                "comments"
+              ],
+              "note": null
+            },
+            {
+              "metric": "shares",
+              "support": "supported",
+              "provider_metrics": [
+                "shares"
+              ],
+              "note": null
+            },
+            {
+              "metric": "saves",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": null
+            },
+            {
+              "metric": "clicks",
+              "support": "restricted",
+              "provider_metrics": [
+                "cardClicks"
+              ],
+              "note": "Card clicks only."
+            },
+            {
+              "metric": "watch_time",
+              "support": "supported",
+              "provider_metrics": [
+                "estimatedMinutesWatched",
+                "averageViewDuration"
+              ],
+              "note": null
+            }
+          ],
+          "notes": [
+            "Analytics data lags 48-72 hours; scopes yt-analytics.readonly / youtube.readonly."
+          ],
+          "docs": [
+            "https://developers.google.com/youtube/analytics/metrics",
+            "https://developers.google.com/youtube/analytics/revision_history",
+            "https://developers.google.com/youtube/v3/docs/videos"
+          ]
+        },
+        {
+          "network": "pinterest",
+          "api": "Pinterest API pin analytics",
+          "api_version": "v5 (OpenAPI 5.32.0)",
+          "checked_on": "2026-12-01",
+          "connector_ticket": "NRC-33",
+          "collecting": false,
+          "metrics": [
+            {
+              "metric": "views",
+              "support": "restricted",
+              "provider_metrics": [
+                "VIDEO_MRC_VIEW"
+              ],
+              "note": "Video Pins only."
+            },
+            {
+              "metric": "impressions",
+              "support": "supported",
+              "provider_metrics": [
+                "IMPRESSION"
+              ],
+              "note": null
+            },
+            {
+              "metric": "reach",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": null
+            },
+            {
+              "metric": "reactions",
+              "support": "restricted",
+              "provider_metrics": [
+                "TOTAL_REACTIONS"
+              ],
+              "note": "Lifetime pin_metrics only."
+            },
+            {
+              "metric": "comments",
+              "support": "restricted",
+              "provider_metrics": [
+                "TOTAL_COMMENTS"
+              ],
+              "note": "Lifetime pin_metrics only."
+            },
+            {
+              "metric": "shares",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": null
+            },
+            {
+              "metric": "saves",
+              "support": "supported",
+              "provider_metrics": [
+                "SAVE"
+              ],
+              "note": null
+            },
+            {
+              "metric": "clicks",
+              "support": "supported",
+              "provider_metrics": [
+                "PIN_CLICK",
+                "OUTBOUND_CLICK"
+              ],
+              "note": null
+            },
+            {
+              "metric": "watch_time",
+              "support": "restricted",
+              "provider_metrics": [
+                "VIDEO_V50_WATCH_TIME",
+                "VIDEO_AVG_WATCH_TIME"
+              ],
+              "note": "Video Pins only."
+            }
+          ],
+          "notes": [
+            "Scopes boards:read + pins:read; start_date at most 90 days back, range at most 90 days.",
+            "Data delay not stated in the docs read."
+          ],
+          "docs": [
+            "https://developers.pinterest.com/docs/analytics-and-reports/organic-reporting/",
+            "https://raw.githubusercontent.com/pinterest/api-description/main/v5/openapi.yaml"
+          ]
+        },
+        {
+          "network": "snapchat",
+          "api": "Public Profile API stats",
+          "api_version": "v1",
+          "checked_on": "2026-12-01",
+          "connector_ticket": "NRC-38",
+          "collecting": false,
+          "metrics": [
+            {
+              "metric": "views",
+              "support": "supported",
+              "provider_metrics": [
+                "VIEWS",
+                "SPOTLIGHT_VIEWS"
+              ],
+              "note": null
+            },
+            {
+              "metric": "impressions",
+              "support": "restricted",
+              "provider_metrics": [
+                "LONG_IMPRESSIONS"
+              ],
+              "note": "Snaps only."
+            },
+            {
+              "metric": "reach",
+              "support": "supported",
+              "provider_metrics": [
+                "VIEWERS",
+                "STORY_UNIQUES"
+              ],
+              "note": null
+            },
+            {
+              "metric": "reactions",
+              "support": "supported",
+              "provider_metrics": [
+                "FAVORITES",
+                "SPOTLIGHT_FAVORITES"
+              ],
+              "note": null
+            },
+            {
+              "metric": "comments",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": "REPLIES are private replies, not public comments."
+            },
+            {
+              "metric": "shares",
+              "support": "supported",
+              "provider_metrics": [
+                "SHARES",
+                "SPOTLIGHT_SHARES"
+              ],
+              "note": null
+            },
+            {
+              "metric": "saves",
+              "support": "unsupported",
+              "provider_metrics": [],
+              "note": null
+            },
+            {
+              "metric": "clicks",
+              "support": "restricted",
+              "provider_metrics": [
+                "SWIPE_UPS"
+              ],
+              "note": "Swipe-ups only."
+            },
+            {
+              "metric": "watch_time",
+              "support": "supported",
+              "provider_metrics": [
+                "VIEW_TIME_MILLIS",
+                "AVG_VIEW_TIME_MILLIS"
+              ],
+              "note": null
+            }
+          ],
+          "notes": [
+            "Only SPOTLIGHT_VIEWS, SPOTLIGHT_SHARES and SUBSCRIBERS are public; the rest need the creator's share_insights consent.",
+            "Non-lifetime queries cover the last 90 days. OAuth scope name and delay not verified."
+          ],
+          "docs": [
+            "https://developers.snap.com/marketing-api/Public-Profile-API/Metrics"
+          ]
+        }
+      ]
+    }
+  },
+  "unknown_time_zone": {
+    "request": "GET /v1/marketing/analytics/generation?from_date=2026-11-01&to_date=2026-11-30&time_zone=India/Delhi  (422)",
+    "status": 422,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "UNKNOWN_TIME_ZONE",
+      "message": "time_zone must be an IANA time zone name, e.g. Asia/Kolkata or UTC.",
+      "request_id": "req-synthetic-0045",
+      "details": {
+        "field": "time_zone"
+      },
+      "retryable": false
+    }
+  }
+}
