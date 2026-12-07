@@ -44,6 +44,15 @@ from app.models.uploads import (
     StorageCleanupCursor,
     StorageCleanupIntent,
 )
+from app.models.validation_only import (
+    ClientCreative,
+    ClientCreativeMedia,
+    ClientCreativeReplay,
+    ClientCreativeVersion,
+    CorrectionProposal,
+    UsageEvent,
+    ValidationReport,
+)
 from app.models.validations import TextSuggestion, TextValidationSet, ValidationRun
 
 __all__ = [
@@ -55,7 +64,12 @@ __all__ = [
     "Asset",
     "AssetArchiveEvent",
     "ChannelAccount",
+    "ClientCreative",
+    "ClientCreativeMedia",
+    "ClientCreativeReplay",
+    "ClientCreativeVersion",
     "ContextManifestRecord",
+    "CorrectionProposal",
     "Creative",
     "CreativeVersion",
     "CreditReservation",
@@ -97,5 +111,7 @@ __all__ = [
     "TextValidationSet",
     "TikTokAccountProfile",
     "TikTokConnectSession",
+    "UsageEvent",
+    "ValidationReport",
     "ValidationRun",
 ]
