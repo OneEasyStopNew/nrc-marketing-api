@@ -183,8 +183,8 @@ Job states, cancel, replay, settle and the provider limits:
 The same worker sends scheduled Facebook posts (NRC-14) and Instagram images and Reels
 (NRC-15, [docs/instagram-publishing.md](docs/instagram-publishing.md)). `PUBLISHING_MODE`
 defaults to `off`; `simulator` publishes to an in-memory, clearly simulated Page and
-Instagram account. Until NRC-12 approvals are wired
-every publication is BLOCKED (`APPROVAL_GUARD_UNAVAILABLE`). Flow, states and settings:
+Instagram account. Every post passes NRC-12's approval guard and NRC-31's publish gate when it
+is scheduled and again when it is sent. Flow, states and settings:
 [docs/publications.md](docs/publications.md); UNKNOWN outcomes:
 [docs/runbooks/publication-unknown.md](docs/runbooks/publication-unknown.md).
 

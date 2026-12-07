@@ -21,6 +21,29 @@ are NRC-32. Frontend samples: `contracts/examples/instagram_publications.json`.
 - Attempts carry `provider_container_id` and `publish_requested_at`. Set
   `publish_requested_at` means the post may be live (cancel is refused, as for Facebook).
 
+## Approval and publish gate
+
+Instagram posts go through the same checks as Facebook (NRC-49 wiring in main):
+
+- Scheduling, reschedule and retry: NRC-12's approval guard for the Instagram placement (channel
+  `instagram`, the Instagram account, the version's audience and site, no link), then NRC-31's
+  publish gate for the scheduling user.
+- Dispatch: the guard again, then the gate (`check_dispatch`), then content, media and token.
+- Right before the publish mark (step 5 below) the guard runs a third time on a fresh clock.
+
+An approval covers one placement, and a creative version today can only be made for Facebook
+(`feed_image`), so a reviewer can only approve it for a Facebook Page. Such an approval does not
+cover an Instagram account: the post is refused with `APPROVAL_PLACEMENT_MISMATCH`
+(`fields: ["channel", "channel_account_id"]`). Instagram posts can only clear the real guard once
+a creative can be made and approved for Instagram (see "Pending").
+
+Tests: `test_every_approval_check_of_an_instagram_post_is_for_the_instagram_account`,
+`test_an_instagram_account_moved_out_of_the_set_after_scheduling_is_blocked_by_the_gate`
+(`tests/test_instagram_publishing.py`),
+`test_an_approval_for_the_page_does_not_cover_the_brands_instagram_account` and
+`test_a_dispatch_redirected_to_instagram_is_blocked_before_any_container`
+(`tests/test_publication_approval_e2e.py`, real guard).
+
 ## Flow (connector worker)
 
 1. Scheduling and the dispatch checks are NRC-14's, now per network: media type, size and
@@ -89,7 +112,11 @@ MP4/MOV, H.264 or HEVC, AAC, 23-60 fps, 3 s to 15 min, 300 MB, 0.01:1 to 10:1 (9
 Containers expire after 24 hours. Quota: the reference example shows 50 per 24 hours, the guide
 says 100; we read it per account. v27.0 is current; these endpoints did not change.
 
-Checked 1 Dec 2026:
+If the person's role on the Page comes through Business Manager, Meta also wants `ads_management`
+or `ads_read`; organic connect does not ask for those, so give the test account a direct Page role.
+
+Checked 1 Dec 2026 and again 7 Dec 2026 (nothing changed for these calls; the examples now use
+v27.0, and the reference still says 50 per 24 hours where the guide says 100):
 developers.facebook.com/docs/instagram-platform/content-publishing/,
 .../instagram-graph-api/reference/ig-user/media, .../ig-user/media_publish, .../ig-container,
 .../ig-user/content_publishing_limit, .../instagram-graph-api/reference/error-codes,
@@ -99,9 +126,9 @@ developers.facebook.com/docs/instagram-platform/content-publishing/,
 
 - `PUBLISHING_MODE=simulator` also simulates Instagram (ids start with 9100, permalinks on
   `simulated-instagram.invalid`). `live` uses the same Meta app secret and token key as Facebook.
-- Migration `061e11e0fa9d` (after `2f8f82d7391c`): `provider_container_id` and
+- Migration `061e11e0fa9d` (after `3fead7c51ed6`): `provider_container_id` and
   `publish_requested_at` on `publication_attempts`. No new grants. Rollback:
-  `alembic downgrade 2f8f82d7391c` drops them; posts already on Instagram stay.
+  `alembic downgrade 3fead7c51ed6` drops them; posts already on Instagram stay.
 - Media releases: `permitted_channels` now accepts `instagram`; a file showing a person needs it
   to go to Instagram.
 
@@ -115,8 +142,8 @@ developers.facebook.com/docs/instagram-platform/content-publishing/,
   tester, `instagram_content_publish` granted), with redacted traces of container, status, quota,
   publish and permalink calls; confirming the `status` text format on ERROR and the real
   `quota_total`; Meta reaching our signed S3 URL for images and video.
-- **Pending, other work:** NRC-12 approval wiring (everything is BLOCKED
-  `APPROVAL_GUARD_UNAVAILABLE` until then). Stored images can be PNG or JPEG; Instagram takes
-  JPEG only and nothing converts yet, so a PNG is refused (`MEDIA_TYPE_MISMATCH`).
-  Video uploads (NRC-3 takes images only). Removing a live post, carousels and Stories (NRC-32).
-  Frontend screens (Praneeth).
+- **Pending, other work:** a creative made and approved for Instagram (a post format whose
+  channel is `instagram`, NRC-2 and NRC-12); until then the real guard refuses every Instagram
+  post with `APPROVAL_PLACEMENT_MISMATCH`. Stored images can be PNG or JPEG; Instagram takes
+  JPEG only and nothing converts yet, so a PNG is refused (`MEDIA_TYPE_MISMATCH`). Removing a live
+  post, carousels and Stories (NRC-32). Frontend screens (Praneeth).
