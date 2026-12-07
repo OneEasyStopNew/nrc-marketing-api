@@ -4,6 +4,7 @@
 
 import base64
 import importlib.util
+import itertools
 import re
 from typing import Final
 from urllib.parse import urlsplit
@@ -19,6 +20,7 @@ from app.services.channel_accounts import CALLBACK_PATH, meta_config
 from app.services.providers.meta_publisher import HttpMetaPublisher
 from app.services.providers.ocr import TEXTRACT_ENGINE_VERSION, engine_version_for
 from app.services.providers.text_judge import image_judge_model_id
+from app.workers.ad_spend import check_settings as check_ad_spend_settings
 from app.workers.publications import build_publishing, check_publishing_settings
 from tests.conftest import ROOT
 
@@ -180,3 +182,89 @@ def test_media_worker_runs_the_media_worker_module() -> None:
     assert match is not None
     assert match.group(1) == "app.workers.media"
     assert importlib.util.find_spec(match.group(1)) is not None
+
+
+# The ad spend sync CronJob (NRC-54).
+AD_SPEND_TEMPLATE: Final = CHART / "templates" / "ad-spend-sync-cronjob.yaml"
+# What the stopping sync needs after its grace: cancel, free its set, close the engine.
+AD_SPEND_CLEANUP_SECONDS: Final = 10
+MINUTES_PER_HOUR: Final = 60
+
+
+def _ad_spend_value(path_name: str, key: str) -> str:
+    match = re.search(rf"^  {key}: (.+)$", _section(path_name, "adSpendSync"), re.MULTILINE)
+    assert match is not None, f"{path_name} adSpendSync has no {key}"
+    return match.group(1).strip().strip('"')
+
+
+def _staging_secrets(key: str) -> list[str]:
+    match = re.search(rf"^  {key}: \[(.*)\]$", _section("values-staging.yaml", "secrets"), re.M)
+    assert match is not None, f"values-staging.yaml secrets has no {key}"
+    return [name.strip() for name in match.group(1).split(",")]
+
+
+def test_ad_spend_sync_runs_the_ad_spend_module() -> None:
+    template = AD_SPEND_TEMPLATE.read_text(encoding="utf-8")
+    match = re.search(r'command: \["python", "-m", "([a-z_.]+)"\]', template)
+
+    assert match is not None
+    assert match.group(1) == "app.workers.ad_spend"
+    assert importlib.util.find_spec(match.group(1)) is not None
+
+
+def test_ad_spend_sync_runs_once_per_schedule_without_overlap() -> None:
+    # The worker makes one pass and exits; the CronJob must not run two passes at once or
+    # restart a failed pass in place.
+    template = AD_SPEND_TEMPLATE.read_text(encoding="utf-8")
+
+    assert "kind: CronJob" in template
+    assert "concurrencyPolicy: Forbid" in template
+    assert "restartPolicy: Never" in template
+    assert _ad_spend_value("values.yaml", "backoffLimit") == "0"
+
+
+def test_ad_spend_sync_is_off_by_default_and_on_in_staging() -> None:
+    assert _ad_spend_value("values.yaml", "enabled") == "false"
+    assert _ad_spend_value("values-staging.yaml", "enabled") == "true"
+    assert _staging_env()["AD_SPEND_SYNC_ENABLED"] == "true"
+    # The worker database role, and the Meta app and key that open the sealed tokens.
+    assert _staging_secrets("adSpend") == ["marketing-db-worker", "marketing-meta"]
+
+
+def test_ad_spend_sync_runs_more_often_than_a_set_falls_due() -> None:
+    # A set is due AD_SPEND_SYNC_INTERVAL_SECONDS after its last sync started, and a run lists the
+    # due sets when it starts: runs exactly one interval apart would find most sets not yet due
+    # and sync them only every other run.
+    minute, hour, *rest = _ad_spend_value("values.yaml", "schedule").split()
+    assert hour == "*"
+    assert rest == ["*", "*", "*"]
+    minutes = sorted(int(value) for value in minute.split(","))
+    gaps = [b - a for a, b in itertools.pairwise(minutes)]
+    gaps.append(minutes[0] + MINUTES_PER_HOUR - minutes[-1])
+    interval = int(Settings.model_fields["ad_spend_sync_interval_seconds"].default)
+
+    assert max(gaps) * 60 < interval
+
+
+def test_ad_spend_sync_grace_period_covers_the_stop_grace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # On SIGTERM the running sync gets AD_SPEND_STOP_GRACE_SECONDS, then is cancelled and frees
+    # its set; the pod must live that long, or the set stays held until its lease runs out.
+    grace = int(_ad_spend_value("values.yaml", "terminationGracePeriodSeconds"))
+    stop_grace = _staging_settings(monkeypatch).ad_spend_stop_grace_seconds
+
+    assert grace >= stop_grace + AD_SPEND_CLEANUP_SECONDS
+
+
+def test_staging_ad_spend_settings_start_the_sync(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The staging AD_SPEND_ keys are settings the app accepts, and with the Meta Secret's keys the
+    # job starts instead of refusing (check_settings) or exiting as off.
+    staging_keys = {key for key in _staging_env() if key.startswith("AD_SPEND_")}
+    fields = {name.upper() for name in Settings.model_fields}
+    settings = _staging_settings(monkeypatch)
+
+    assert staging_keys
+    assert staging_keys <= fields
+    assert settings.ad_spend_sync_enabled is True
+    check_ad_spend_settings(settings)

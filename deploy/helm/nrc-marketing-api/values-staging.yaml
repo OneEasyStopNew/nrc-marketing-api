@@ -66,6 +66,11 @@ env:
   # version stays the one pinned in the code (META_GRAPH_VERSION).
   META_OAUTH_REDIRECT_URI: https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/meta/oauth/callback
   META_APP_MODE: development
+  # Ad spend sync (NRC-54, adSpendSync below): on, so the CronJob reads spend and results of the
+  # ad accounts bound to social sets, and admins can ask for a sync. Until an ad account is bound
+  # the job finds nothing due and exits 0. NRC's sandbox ad account has no payment method, so its
+  # spend stays 0.00 (with real freshness) until a funded ad account is bound (NRC-50).
+  AD_SPEND_SYNC_ENABLED: "true"
 
 # Built by the deploy workflow from Secrets Manager before each upgrade (see docs/deploy.md):
 #   marketing-db-app     DATABASE_URL                       from nrc/stg/db-app
@@ -75,13 +80,16 @@ env:
 #                        from the RDS-managed nrc_admin secret (rotated) and the two above
 #   marketing-meta       META_APP_ID, META_APP_SECRET, TOKEN_ENCRYPTION_KEY from nrc/stg/meta
 #                        (app_id, app_secret, token_encryption_key). The API runs the connect
-#                        flow and seals the tokens; the connector worker publishes with them.
+#                        flow and seals the tokens; the connector worker publishes with them and
+#                        the ad spend sync job reads spend with them.
 secrets:
   api: [marketing-db-app, marketing-meta]
   worker: [marketing-db-worker, marketing-meta]
   # The media and policy workers need no provider credentials.
   mediaWorker: [marketing-db-worker]
   policyWorker: [marketing-db-worker]
+  # The ad spend sync job connects as marketing_worker and opens the sealed Meta tokens.
+  adSpend: [marketing-db-worker, marketing-meta]
   migrations: [marketing-db-admin]
 
 api:
@@ -143,6 +151,14 @@ policyWorker:
     # three buckets, Bedrock, Textract).
     create: false
     name: policy-worker
+
+# Ad spend sync (NRC-54): on. Safe for `helm upgrade --wait`, which waits for no CronJob or its
+# jobs; the release's migration hook creates the tables before the first run. Each run uses the
+# existing connector-worker account (no AWS access needed) and both Secrets above, which the
+# deploy already builds. With no ad account bound yet a run finds nothing due and exits 0.
+adSpendSync:
+  enabled: true
+  name: ad-spend-sync
 
 # Off: the VPC CNI network policy agent is off in nrc-stg (Prabhu, 3 Dec), so policies would be
 # accepted and silently ignored. The CIDRs are set, so turning the agent on is the only step

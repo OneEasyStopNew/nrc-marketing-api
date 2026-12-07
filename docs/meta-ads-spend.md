@@ -93,7 +93,7 @@ scheduled run is the retry, after the backoff.
 ## Scheduling
 
 `uv run python -m app.workers.ad_spend` is a one-shot run, like the upload cleanup job (NRC-3):
-run it from a cron schedule (every 15 minutes is enough; each set is only due once per
+run it from a cron schedule (every 15 minutes; each set is only due once per
 `AD_SPEND_SYNC_INTERVAL_SECONDS`, default 1 h). It connects as `marketing_worker`
 (`WORKER_DATABASE_URL`) and needs `META_APP_ID`, `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`
 (the same key the API uses). It asks `ad_spend_sync_due(batch)` (SECURITY DEFINER, ids only)
@@ -103,18 +103,35 @@ It syncs each under its own tenant (RLS), one after another. One set's failure i
 the run moves on. On SIGTERM it takes no further set, gives the running sync
 `AD_SPEND_STOP_GRACE_SECONDS` (20) to finish, then cancels it; the cancelled sync frees its set
 (`CANCELLED`, figures kept) before the process exits. Keep the grace under the pod's
-`terminationGracePeriodSeconds` (30 by default).
+`terminationGracePeriodSeconds` (60 in the chart).
 
 **Off unless configured:** `AD_SPEND_SYNC_ENABLED=false` (default) makes the job exit at once
 without calling Meta and asking for a sync answer 501. The reads still serve stored figures, with
 `sync_paused_reason` saying the sync is off.
 
-No Helm CronJob is added yet. NRC-26's chart is now on main
-(`deploy/helm/nrc-marketing-api`); the schedule still needs a CronJob next to
-`templates/upload-cleanup-cronjob.yaml` running `python -m app.workers.ad_spend` with the worker
-image, service account and secrets of the connector worker, and `concurrencyPolicy: Forbid` so
-runs never overlap (the claim would still keep two runs off one set, but they would compete for Meta's
-limit).
+**Helm CronJob** (`deploy/helm/nrc-marketing-api/templates/ad-spend-sync-cronjob.yaml`,
+values `adSpendSync`, off by default): one run of `python -m app.workers.ad_spend` from the API
+image at :07, :22, :37 and :52 UTC, under the connector worker's ServiceAccount, with
+`secrets.adSpend` (the worker database Secret and the Meta Secret; the render fails without it).
+
+- `concurrencyPolicy: Forbid`: runs never overlap. The claim would still keep two runs off one
+  set, but they would compete for Meta's limit.
+- `backoffLimit: 0`: a failed run isn't retried in place. Each set's failure is already recorded
+  with its own backoff, and the next run comes within 15 minutes.
+- `startingDeadlineSeconds: 300`, `activeDeadlineSeconds: 1800`. At the deadline the pod gets
+  SIGTERM, so the running set is cancelled cleanly and the rest wait for the next run.
+- `terminationGracePeriodSeconds: 60`, above `AD_SPEND_STOP_GRACE_SECONDS` (20) plus the
+  cancelled sync freeing its set.
+- 3 finished and 3 failed jobs are kept for their logs.
+
+Why every 15 minutes and not hourly: a set is due again one interval after its last sync
+*started*, and a run lists due sets when it starts. With runs exactly an hour apart, a set synced
+a few seconds into one run isn't due yet when the next run starts, so most sets would sync only
+every 2 h. `tests/test_chart_values.py` keeps the gap between runs below the interval. A run with
+nothing due makes one query and exits.
+
+`AD_SPEND_SYNC_ENABLED` goes in the chart's `env`, the ConfigMap the API shares, so turning it on
+also lets admins ask for a sync through the API.
 
 ## Freshness
 
@@ -226,7 +243,7 @@ synthetic sandbox account, synthetic campaigns and figures; the HTTP client is t
 `httpx.MockTransport` answers shaped like Meta's. No test calls Meta. Every example in
 `contracts/examples/meta_ad_spend.json` is synthetic.
 
-## Staging (not done; needs access)
+## Staging (CronJob on; spend evidence needs access)
 
 "Done when sandbox and staging spend shows in the API with freshness" is pending:
 
@@ -234,10 +251,16 @@ synthetic sandbox account, synthetic campaigns and figures; the HTTP client is t
   (`2235656277295249`, see `docs/meta-ads-accounts.md`) bound to a social set by an admin with a
   role on the staging Meta app. `ads_read` is used with standard access through app roles;
   Advanced Access through App Review is only needed for ad accounts of people without a role.
-- On staging: `AD_SPEND_SYNC_ENABLED=true`, then `POST /social-sets/{set}/ad-spend/sync` and
+- `values-staging.yaml` turns the CronJob on (`adSpendSync.enabled`, name `ad-spend-sync`) with
+  `AD_SPEND_SYNC_ENABLED: "true"`. It is safe before an ad account is bound: `helm upgrade
+  --wait` doesn't wait for CronJobs, the migration hook creates the tables before the first run,
+  the ServiceAccount (`connector-worker`) and both Secrets already exist, and a run with nothing
+  due exits 0.
+- Once bound: `POST /social-sets/{set}/ad-spend/sync` (or wait for the next run) and
   `GET .../ad-spend`, and keep the responses as evidence. The sandbox has no payment method, so
   its spend is 0.00 with real freshness; non-zero spend needs a funded NRC ad account (NRC-50).
-- The schedule needs a CronJob in the Helm chart (above), set up with whoever owns the deploy.
+- Check a run: `kubectl -n nrc-marketing get jobs -l app.kubernetes.io/component=ad-spend-sync`,
+  then the job's log line `ad spend sync finished synced=... failed=... throttled=...`.
 - Check on staging what this code reads leniently: the `results` shape
   (`[{"indicator", "values": [{"value"}]}]`), time formats, and whether deleted campaigns' days
   still come back from Insights.
