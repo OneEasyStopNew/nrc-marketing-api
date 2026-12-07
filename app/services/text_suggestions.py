@@ -48,7 +48,13 @@ from app.models.enums import (
     SuggestionState,
     ValidationInputKind,
 )
-from app.schemas.common import MAX_CAPTION_CHARS, MAX_IMAGE_TEXT_CHARS, MAX_PROMPT_CHARS, ImageText
+from app.schemas.common import (
+    MAX_CAPTION_CHARS,
+    MAX_IMAGE_TEXT_CHARS,
+    MAX_IMAGE_TEXT_LINES,
+    MAX_PROMPT_CHARS,
+    ImageText,
+)
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import Finding, RuleResult, RuleResultValue, TextSuggestionItem
@@ -102,8 +108,9 @@ rules and keep the field's role. Make the options genuinely different. Each opti
 failed rules it fixes in "rule_ids"; prefer options that fix all of the field's failed rules:
 - brief: stays a visual scene for the image generator. Study details, disclosures and claims \
 belong in the caption, not here.
-- image_text: the words rendered inside the image, one line per line (at most six lines, no \
-blank line). Keep it short; disclosures belong in the caption, not here.
+- image_text: the words rendered inside the image, one line per \
+line (at most {max_image_text_lines} lines, no blank line). Keep it \
+short; disclosures belong in the caption, not here.
 - text (caption): the post itself; it carries the study facts and required disclosures.
 Read all fields together so they stay consistent. Use only facts from "study_facts": never \
 invent ages, amounts, dates, places, outcomes or benefits. Keep the language of the text. Change \
@@ -118,7 +125,9 @@ Rules for the answer:
 - Up to three suggestions per field, only for fields with "failed_rules". Each option has a
   different replacement.
 - rule_ids: only rule_id values from that field's "failed_rules".
-- If you can't fix a field, leave it out."""
+- If you can't fix a field, leave it out.""".replace(
+    "{max_image_text_lines}", str(MAX_IMAGE_TEXT_LINES)
+)
 
 logger = logging.getLogger(__name__)
 
@@ -495,12 +504,13 @@ def verify(raw: str, cut_off: bool, flagged: Sequence[_Field]) -> SuggestAnswer:
     kinds = [item.input_kind for item in answer.suggestions]
     if not set(kinds) <= by_kind.keys():
         raise InvalidSuggestionError("wrong fields")
-    if any(count > MAX_VARIANTS_PER_FIELD for count in Counter(kinds).values()):
-        raise InvalidSuggestionError("too many")
-    for item in answer.suggestions:
-        _check_item(item, by_kind[item.input_kind])
-    seen = {(item.input_kind, " ".join(item.replacement.split())) for item in answer.suggestions}
-    if len(seen) != len(answer.suggestions):
+    # The checked (normalised) text is what gets stored, never the raw model output.
+    items = [
+        item.model_copy(update={"replacement": _check_item(item, by_kind[item.input_kind])})
+        for item in answer.suggestions
+    ]
+    seen = {(item.input_kind, " ".join(item.replacement.split())) for item in items}
+    if len(seen) != len(items):
         raise InvalidSuggestionError("duplicate")
     # The options that fix more of the field's failed rules come first; the model's order is kept
     # among equals, and fields keep the order they came in.
@@ -509,25 +519,37 @@ def verify(raw: str, cut_off: bool, flagged: Sequence[_Field]) -> SuggestAnswer:
     def fixed(item: SuggestAnswerItem) -> int:
         return len(set(item.rule_ids) & set(by_kind[item.input_kind].failed_rule_ids))
 
-    ranked = sorted(
-        answer.suggestions, key=lambda item: (field_order[item.input_kind], -fixed(item))
-    )
-    return answer.model_copy(update={"suggestions": ranked})
+    ranked = sorted(items, key=lambda item: (field_order[item.input_kind], -fixed(item)))
+    # A fourth option for one field is dropped (the best three stay), not the whole answer.
+    kept: list[SuggestAnswerItem] = []
+    taken: Counter[ValidationInputKind] = Counter()
+    for item in ranked:
+        if taken[item.input_kind] < MAX_VARIANTS_PER_FIELD:
+            kept.append(item)
+            taken[item.input_kind] += 1
+    if len(kept) < len(ranked):
+        logger.warning(
+            "suggestion options dropped over the limit count=%d", len(ranked) - len(kept)
+        )
+    return answer.model_copy(update={"suggestions": kept})
 
 
-def _check_item(item: SuggestAnswerItem, field: _Field) -> None:
+def _check_item(item: SuggestAnswerItem, field: _Field) -> str:
+    """The option's text as it will be stored, or InvalidSuggestionError."""
     if not set(item.rule_ids) <= set(field.failed_rule_ids):
         raise InvalidSuggestionError("rule not failed")
-    if len(item.replacement) > MAX_CHARS[field.kind]:
+    replacement = item.replacement
+    if len(replacement) > MAX_CHARS[field.kind]:
         raise InvalidSuggestionError("too long")
     if field.kind is ValidationInputKind.IMAGE_TEXT:
         # The draft field's own rules (lines, blank lines), so an option can be saved as it is.
         try:
-            _IMAGE_TEXT.validate_python(item.replacement)
+            replacement = _IMAGE_TEXT.validate_python(replacement)
         except ValidationError:
             raise InvalidSuggestionError("invalid image text") from None
-    if " ".join(item.replacement.split()) == " ".join(field.text.split()):
+    if " ".join(replacement.split()) == " ".join(field.text.split()):
         raise InvalidSuggestionError("unchanged")
+    return replacement
 
 
 def passes_code_checks(

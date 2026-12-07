@@ -277,6 +277,11 @@ class Settings(RetrievalSettings):
     # PROCESSING.
     publication_pause_recheck_seconds: float = Field(default=30, gt=0, le=3600)
     publication_poll_seconds: float = Field(default=10, gt=0, le=600)
+    # Read timeout of a Graph call that creates or uploads (photo, reel steps). Meta fetches the
+    # image from the signed URL and processes it before it answers, which can take well over
+    # HTTP_TIMEOUT_SECONDS; a timeout there is an unknown outcome, never a resend. Must stay
+    # below WORKER_LEASE_SECONDS (checked at worker start).
+    publication_submit_timeout_seconds: float = Field(default=45, gt=0, le=600)
     # How often the worker's schedule reconciler repairs lost dispatch events.
     publication_reconcile_interval_seconds: float = Field(default=30, gt=0, le=3600)
 
