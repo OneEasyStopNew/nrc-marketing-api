@@ -49,6 +49,7 @@ from tests.conftest import (
 )
 
 MODEL = "higgsfield-ai/soul/v2/standard"
+STUDIO_MODEL = "marketing-studio/image"
 ESTIMATE_USD = "0.05"
 OUTPUT_HOST = "images.higgsfield.example"
 # What the mock resolver returns for OUTPUT_HOST (a public address, example.com's).
@@ -71,6 +72,7 @@ class FakeHiggsfield:
         self.accepted: dict[str, str] = {}
         self.estimate_body: dict[str, Any] = {"usd": ESTIMATE_USD}
         self.estimates = 0
+        self.model = MODEL
         self.status_body: Callable[[str], dict[str, Any]] = lambda request_id: {
             "status": "in_progress",
             "request_id": request_id,
@@ -85,10 +87,10 @@ class FakeHiggsfield:
         assert request.url.scheme == "https"
         assert request.headers["Authorization"] == "Key kid-test:ksecret-test"
         path = request.url.path
-        if request.method == "POST" and path == f"/estimate/{MODEL}":
+        if request.method == "POST" and path == f"/estimate/{self.model}":
             self.estimates += 1
             return httpx.Response(200, json=self.estimate_body)
-        if request.method == "POST" and path == f"/{MODEL}":
+        if request.method == "POST" and path == f"/{self.model}":
             self.submit_keys.append(request.headers["Idempotency-Key"])
             if self.submit_answers:
                 return self.submit_answers.pop(0)(self, request)
@@ -253,6 +255,30 @@ async def test_an_unpriced_estimate_fails_the_job_at_once(
     assert (job.state, job.failure_code) == (ExecutionState.FAILED, "ESTIMATE_NOT_PRICED")
     assert reservation is ReservationState.RELEASED
     assert (fake.estimates, fake.submit_keys) == (1, [])
+
+
+async def test_an_unpriced_token_priced_model_is_priced_at_the_reserve(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    # Marketing Studio answers /estimate with a pricing description and no price. It is
+    # token-priced, so the job is priced at the configured reserve and still submitted.
+    fake = FakeHiggsfield()
+    fake.estimate_body = {"type": "description", "pricing_description": "Per 1M tokens: ..."}
+    fake.model = STUDIO_MODEL
+    await connection.execute(
+        text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(world.a.tenant_id)}
+    )
+    await connection.execute(text("UPDATE jobs SET model = :model"), {"model": STUDIO_MODEL})
+    provider = higgsfield(fake)
+    provider.model = STUDIO_MODEL
+
+    await run(sessions, provider)
+
+    job, _ = await _load(sessions, world, job_id)
+    reserve = get_settings().generation_unpriced_reserve_usd_per_image
+    assert job.provider_cost_estimate_usd_micros == int(reserve * 1_000_000)
+    assert job.failure_code is None
+    assert (fake.estimates, len(fake.submit_keys)) == (1, 1)
 
 
 async def test_transient_submit_errors_retry_with_the_same_key(

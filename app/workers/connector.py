@@ -86,6 +86,7 @@ from app.services.providers.base import (
 )
 from app.services.providers.embeddings import embedding_provider_from_settings
 from app.services.providers.higgsfield import (
+    HiggsfieldEstimateNotPricedError,
     ProviderSecretError,
     create_providers,
     missing_live_settings,
@@ -339,7 +340,7 @@ class ImageGenerationHandler:
         if job.provider_cost_estimate_usd_micros is None:
             await step.heartbeat(db)
             try:
-                micros = await _estimate_usd_micros(provider, request)
+                micros = await _estimate_usd_micros(provider, request, step.settings)
             except ProviderError as error:
                 return await _retry_or_fail(db, job, error, step.settings)
             _log_call("estimate", job, provider, None, micros)
@@ -1191,8 +1192,18 @@ async def _image_request(
     )
 
 
-async def _estimate_usd_micros(provider: ImageProvider, request: ImageRequest) -> int:
-    usd = await provider.estimate_cost_usd(request)
+async def _estimate_usd_micros(
+    provider: ImageProvider, request: ImageRequest, settings: Settings
+) -> int:
+    try:
+        usd = await provider.estimate_cost_usd(request)
+    except HiggsfieldEstimateNotPricedError:
+        pinned = PINNED_MODELS.get(provider.model)
+        if pinned is None or pinned.price_is_fixed:
+            raise
+        # Token-priced: Higgsfield reconciles the real charge on completion, so the job is
+        # priced at the configured worst case (still checked against the per-image cap).
+        return _usd_micros(settings.generation_unpriced_reserve_usd_per_image)
     if usd is None:
         # Never submit without a price: a missing estimate is a non-retryable provider error.
         raise ProviderError("The provider returned no cost estimate.")
