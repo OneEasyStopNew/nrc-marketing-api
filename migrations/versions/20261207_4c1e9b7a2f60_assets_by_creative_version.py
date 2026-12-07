@@ -8,7 +8,7 @@ Built CONCURRENTLY outside the migration transaction so inserts of new images ar
 while it builds. No new table or column, so no RLS or grant changes.
 
 Revision ID: 4c1e9b7a2f60
-Revises: 6c2f8e4a9d31
+Revises: c4e8a2f61d37
 Create Date: 2026-12-07 12:00:00.000000
 """
 
@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "4c1e9b7a2f60"
-down_revision: str | None = "6c2f8e4a9d31"
+down_revision: str | None = "c4e8a2f61d37"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
