@@ -1,18 +1,30 @@
 # The published contract files must match the code.
 
 import json
+from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Final
 
 import pytest
 from pydantic import BaseModel
 
+from app.api.errors import status_for
+from app.core.errors import AppError
 from app.models.enums import JobStage
 from app.schemas.ad_accounts import (
     AdAccountHealthRead,
     MetaAdsConnectionRead,
     SocialSetAdAccountRead,
 )
+from app.schemas.ad_runs import (
+    AdControlsRead,
+    AdRunEventList,
+    AdRunPage,
+    AdRunRead,
+    StudyAdSettingsRead,
+)
+from app.schemas.ad_spend import AdCampaignPage, AdPage, AdSpendSummaryRead, AdSpendSyncRequestRead
 from app.schemas.analytics import GenerationAnalytics, SocialAnalytics, ValidationAnalytics
 from app.schemas.approvals import ApprovalHistory, ApprovalManifestRead, ApprovalRead
 from app.schemas.assets import ArchiveState, AssetRead, MediaPage
@@ -27,6 +39,11 @@ from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRe
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import AttachedMedia, CreativeRead, CreativeVersionPage
 from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
+from app.schemas.linkedin import (
+    LinkedInAccountRead,
+    LinkedInConnectionRead,
+    LinkedInConnectStarted,
+)
 from app.schemas.policies import GenerationEligibility, PolicyBundleRead
 from app.schemas.policy_admin import (
     PolicyAuditPage,
@@ -60,6 +77,8 @@ from app.schemas.studies import (
     StudySnapshotPage,
 )
 from app.schemas.tenancy import ContextRead, MeRead
+from app.schemas.threads import ThreadsConnectionRead, ThreadsConnectStarted
+from app.schemas.tiktok import TikTokAccountRead, TikTokConnectionRead, TikTokConnectStarted
 from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
 from app.schemas.validation_only import (
     ClientCreativeRead,
@@ -76,6 +95,7 @@ from app.schemas.validations import (
     ValidationRunRead,
 )
 from app.schemas.workspace_search import ApprovalPage, DraftPage
+from app.schemas.youtube import YouTubeConnectionRead, YouTubeConnectStarted
 from scripts.export_openapi import CONTRACT_PATH, render
 from tests.web_zod import (
     APPROVAL_REQUEST,
@@ -103,6 +123,14 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AccessGroupRead,
         AccountCapabilityRead,
         AdAccountHealthRead,
+        AdCampaignPage,
+        AdControlsRead,
+        AdPage,
+        AdRunEventList,
+        AdRunPage,
+        AdRunRead,
+        AdSpendSummaryRead,
+        AdSpendSyncRequestRead,
         ApprovalHistory,
         ApprovalManifestRead,
         ApprovalPage,
@@ -130,6 +158,9 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         GroupMemberRead,
         JobAccepted,
         JobRead,
+        LinkedInAccountRead,
+        LinkedInConnectionRead,
+        LinkedInConnectStarted,
         MediaPage,
         MeRead,
         MetaConnectStarted,
@@ -157,11 +188,17 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         SocialSetPage,
         SocialSetRead,
         SocialSetAdAccountRead,
+        StudyAdSettingsRead,
         StudyPage,
         StudyRead,
         StudySnapshotPage,
         TextSetAccepted,
         TextSetRead,
+        ThreadsConnectionRead,
+        ThreadsConnectStarted,
+        TikTokAccountRead,
+        TikTokConnectionRead,
+        TikTokConnectStarted,
         UploadLimits,
         UploadPage,
         UploadRead,
@@ -170,8 +207,14 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         ValidationContextRead,
         ValidationReportRead,
         ValidationRunRead,
+        YouTubeConnectionRead,
+        YouTubeConnectStarted,
     )
 }
+# NRC-25: the fixtures must show the frontend each of these responses.
+REQUIRED_STATUSES: Final = frozenset({401, 403, 409, 412, 422, 429, 503})
+# Codes built by the request-validation handler rather than raised as an AppError.
+HANDLER_CODES: Final[Mapping[str, int]] = MappingProxyType({"VALIDATION_FAILED": 422})
 
 
 def test_published_openapi_is_current() -> None:
@@ -233,10 +276,34 @@ def _examples() -> list[tuple[str, str]]:
     ]
 
 
+def _example(file: str, name: str) -> dict[str, Any]:
+    path = next(path for path in EXAMPLE_FILES if path.name == file)
+    example: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))[name]
+    return example
+
+
+def _error_examples() -> list[tuple[str, str]]:
+    return [(f, n) for f, n in _examples() if _example(f, n)["schema"] == "ErrorBody"]
+
+
+def _subclasses(cls: type[AppError]) -> Iterator[type[AppError]]:
+    for sub in cls.__subclasses__():
+        yield sub
+        yield from _subclasses(sub)
+
+
+def _error_types_by_code() -> dict[str, type[AppError]]:
+    by_code: dict[str, type[AppError]] = {}
+    for error_type in _subclasses(AppError):
+        # Subclasses that only add a default message share their parent's code and status.
+        known = by_code.setdefault(error_type.code, error_type)
+        assert status_for(known) == status_for(error_type), error_type.code
+    return by_code
+
+
 @pytest.mark.parametrize(("file", "name"), _examples())
 def test_example_matches_schema(file: str, name: str) -> None:
-    path = next(path for path in EXAMPLE_FILES if path.name == file)
-    example = json.loads(path.read_text(encoding="utf-8"))[name]
+    example = _example(file, name)
 
     model = SCHEMAS[example["schema"]].model_validate(example["body"])
 
@@ -248,16 +315,55 @@ def test_example_matches_schema(file: str, name: str) -> None:
             assert run.job_id == run.validation_run_id
 
 
+def test_tiktok_limits_and_operator_actions_are_in_the_contract() -> None:
+    # NRC-35: what the UI must show for TikTok is published, not only described in the docs.
+    schemas = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))["components"]["schemas"]
+
+    assert schemas["TikTokModeStatus"]["enum"] == [
+        "AVAILABLE",
+        "PRIVATE_ONLY",
+        "NOT_GRANTED",
+        "BLOCKED",
+    ]
+    assert schemas["PrivacyLevel"]["enum"] == [
+        "PUBLIC_TO_EVERYONE",
+        "MUTUAL_FOLLOW_FRIENDS",
+        "FOLLOWER_OF_CREATOR",
+        "SELF_ONLY",
+    ]
+    assert "Music Usage Confirmation" in schemas["TikTokCreatorOptions"]["description"]
+    assert (
+        "ACTION_REQUIRED" in schemas["TikTokCreatorOptions"]["properties"]["upload"]["description"]
+    )
+
+
+def test_examples_cover_every_required_status() -> None:
+    # Some examples (NRC-7's validation runs and text sets) show a body without its status.
+    examples = [_example(file, name) for file, name in _examples()]
+    statuses = {example["status"] for example in examples if "status" in example}
+
+    assert REQUIRED_STATUSES - statuses == set()
+    assert any(200 <= status < 300 for status in statuses)
+
+
+@pytest.mark.parametrize(("file", "name"), _error_examples())
+def test_error_example_uses_the_status_the_api_sends(file: str, name: str) -> None:
+    example = _example(file, name)
+    code = example["body"]["code"]
+    error_type = _error_types_by_code().get(code)
+
+    if error_type is None:
+        assert example["status"] == HANDLER_CODES[code]
+        assert example["body"]["retryable"] is False
+    else:
+        assert example["status"] == status_for(error_type)
+        assert example["body"]["retryable"] is error_type.retryable
+
+
 def _web_examples() -> list[tuple[str, str]]:
     return [
         (file, name) for file, name in _examples() if _example(file, name)["schema"] in WEB_SCHEMAS
     ]
-
-
-def _example(file: str, name: str) -> dict[str, Any]:
-    path = next(path for path in EXAMPLE_FILES if path.name == file)
-    example: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))[name]
-    return example
 
 
 @pytest.mark.parametrize(("file", "name"), _web_examples())

@@ -34,10 +34,10 @@ KNOWN = {
     # Bumped by NRC-15 (image, Reel; its own version) and NRC-32 (carousels, Stories,
     # mixed framing refused).
     Network.INSTAGRAM: ("instagram-v26.0-2026-12-03", "1af7b93eb7fbe2d2"),
-    Network.THREADS: ("threads-v1.0-2026-12-01", "02f60ab31ad27ebe"),
-    Network.TIKTOK: ("tiktok-v2-2026-12-01", "222f08d419028d7f"),
-    Network.LINKEDIN: ("linkedin-202611-2026-12-01", "fc741aef3f8e0d91"),
-    Network.YOUTUBE: ("youtube-v3-2026-12-01", "5552df9d6070b277"),
+    Network.THREADS: ("threads-v1.0-2026-12-01-nrc34", "e36f57f2c4d2810f"),
+    Network.TIKTOK: ("tiktok-v2-2026-12-01-nrc35", "f85b47ea029418cc"),
+    Network.LINKEDIN: ("linkedin-202611-nrc36-2026-12-01", "b5ded92636b83254"),
+    Network.YOUTUBE: ("youtube-v3-2026-12-01-nrc37", "ef22d4d6240f48a1"),
     Network.PINTEREST: ("pinterest-v5-2026-12-01", "a018fb72d3d9aa4d"),
     Network.SNAPCHAT: ("snapchat-ppapi-v1-2026-12-01", "055949ee15df808f"),
 }
@@ -139,11 +139,17 @@ def test_each_account_state_has_its_own_availability(
 
 
 def test_a_network_without_a_built_content_type_never_publishes() -> None:
-    # A Threads icon on screen does not make a connected Threads account publishable.
-    threads = RECORDS[Network.THREADS]
+    # A channel icon on screen does not make a connected account publishable. Built from a real
+    # record with nothing enabled, so it holds whichever connectors have shipped.
+    record = RECORDS[Network.THREADS]
+    unbuilt = record.model_copy(
+        update={
+            "formats": tuple(rule.model_copy(update={"enabled": False}) for rule in record.formats)
+        }
+    )
 
-    assert availability(AccountState.CONNECTED, threads) is Availability.NOT_BUILT
-    assert publishable_types(AccountState.CONNECTED, threads) == []
+    assert availability(AccountState.CONNECTED, unbuilt) is Availability.NOT_BUILT
+    assert publishable_types(AccountState.CONNECTED, unbuilt) == []
     assert availability(AccountState.CONNECTED, None) is Availability.NOT_BUILT
 
 

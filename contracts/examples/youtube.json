@@ -1,0 +1,218 @@
+{
+  "_note": "NRC-37 sample responses for connecting a YouTube channel. All data is synthetic. Validated against the API schemas by tests/test_contract.py. Flow: POST /integrations/youtube/connect -> send the browser to authorization_url -> Google -> GET /webhooks/youtube/oauth/callback (this API) -> 303 to <web>/accounts?youtube_connection=<id>&youtube_connect=select_channel (or reconnected, or failed&reason=...) -> GET the connection -> admin picks the channel -> POST .../channel. Listing, capabilities and disconnect use the shared /channel-accounts endpoints. Tokens never reach the browser. Uploads are driven by the NRC-14 scheduler (no endpoint here).",
+  "youtube_connect_started": {
+    "request": "POST /v1/marketing/integrations/youtube/connect  (X-Tenant-Id: 7b0e6a52-...)  {\"return_path\": \"/accounts\"}",
+    "status": 201,
+    "schema": "YouTubeConnectStarted",
+    "body": {
+      "connection_id": "5e2d7c1a-9b3f-4c8e-a1d2-6f7e8a9b0c13",
+      "authorization_url": "https://accounts.google.com/o/oauth2/v2/auth?client_id=123456789012-abcdefghijklmnop.apps.googleusercontent.com&redirect_uri=https%3A%2F%2Fapi.example.org%2Fwebhooks%2Fyoutube%2Foauth%2Fcallback&response_type=code&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fyoutube.upload+https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fyoutube.readonly&access_type=offline&prompt=consent&state=7b0e6a52....<secret>&code_challenge=<S256 of the verifier>&code_challenge_method=S256",
+      "expires_at": "2026-12-01T09:40:00Z"
+    }
+  },
+  "youtube_connection_awaiting_selection": {
+    "request": "GET /v1/marketing/integrations/youtube/connections/5e2d7c1a-9b3f-4c8e-a1d2-6f7e8a9b0c13  (only the admin who started it)",
+    "status": 200,
+    "schema": "YouTubeConnectionRead",
+    "body": {
+      "connection_id": "5e2d7c1a-9b3f-4c8e-a1d2-6f7e8a9b0c13",
+      "status": "AWAITING_SELECTION",
+      "error_code": null,
+      "expires_at": "2026-12-01T09:40:41Z",
+      "candidates": [
+        {
+          "channel_id": "UCsyntheticClinicChan001",
+          "title": "Synthetic Research Clinic",
+          "handle": "@syntheticclinic",
+          "can_publish": true,
+          "missing_permissions": [],
+          "already_connected": false
+        }
+      ]
+    }
+  },
+  "youtube_connection_scope_unticked": {
+    "request": "GET /v1/marketing/integrations/youtube/connections/5e2d7c1a-9b3f-4c8e-a1d2-6f7e8a9b0c13  after the admin unticked 'View your YouTube account' on Google's screen",
+    "status": 200,
+    "schema": "YouTubeConnectionRead",
+    "body": {
+      "connection_id": "5e2d7c1a-9b3f-4c8e-a1d2-6f7e8a9b0c13",
+      "status": "AWAITING_SELECTION",
+      "error_code": null,
+      "expires_at": "2026-12-01T09:40:41Z",
+      "candidates": [
+        {
+          "channel_id": "UCsyntheticClinicChan001",
+          "title": "Synthetic Research Clinic",
+          "handle": "@syntheticclinic",
+          "can_publish": false,
+          "missing_permissions": [
+            "https://www.googleapis.com/auth/youtube.readonly"
+          ],
+          "already_connected": false
+        }
+      ]
+    }
+  },
+  "youtube_connection_failed": {
+    "request": "GET /v1/marketing/integrations/youtube/connections/5e2d7c1a-9b3f-4c8e-a1d2-6f7e8a9b0c13  after the admin cancelled on Google",
+    "status": 200,
+    "schema": "YouTubeConnectionRead",
+    "body": {
+      "connection_id": "5e2d7c1a-9b3f-4c8e-a1d2-6f7e8a9b0c13",
+      "status": "FAILED",
+      "error_code": "login_cancelled",
+      "expires_at": "2026-12-01T09:40:00Z",
+      "candidates": []
+    }
+  },
+  "youtube_channel_bound": {
+    "request": "POST /v1/marketing/integrations/youtube/connections/5e2d7c1a-9b3f-4c8e-a1d2-6f7e8a9b0c13/channel  {\"channel_id\": \"UCsyntheticClinicChan001\"}  (YOUTUBE_APP_MODE=testing)",
+    "status": 200,
+    "schema": "ChannelAccountRead",
+    "body": {
+      "id": "8a1c3e5f-7b9d-4f2a-8c6e-0d1f2a3b4c55",
+      "channel": "youtube",
+      "provider_account_id": "UCsyntheticClinicChan001",
+      "name": "Synthetic Research Clinic",
+      "handle": "@syntheticclinic",
+      "state": "TEST_ONLY",
+      "state_reason": "The Google sign-in is in Testing: only its listed test users can connect, Google ends access after 7 days, and uploads are private.",
+      "can_publish": true,
+      "permissions": [
+        "https://www.googleapis.com/auth/youtube.readonly",
+        "https://www.googleapis.com/auth/youtube.upload"
+      ],
+      "missing_permissions": [],
+      "connected_by": "7c4e1a2b-admin-sub",
+      "connected_at": "2026-12-01T09:31:12Z",
+      "expires_at": "2026-12-08T09:31:12Z",
+      "last_checked_at": "2026-12-01T09:31:12Z",
+      "disconnected_at": null,
+      "capabilities": {
+        "version": "youtube-v3-2026-12-01-nrc37",
+        "text_only": false,
+        "requires_media": true,
+        "image": false,
+        "video": true,
+        "formats": [],
+        "image_mime_types": [],
+        "max_image_bytes": null,
+        "min_aspect_ratio": null,
+        "max_aspect_ratio": null,
+        "caption_max_chars": null,
+        "schedule": false,
+        "delete": false
+      }
+    }
+  },
+  "youtube_channel_unaudited": {
+    "request": "POST /v1/marketing/integrations/youtube/channels/8a1c3e5f-7b9d-4f2a-8c6e-0d1f2a3b4c55/check  (YOUTUBE_APP_MODE=unaudited: anyone can connect, uploads stay private)",
+    "status": 200,
+    "schema": "ChannelAccountRead",
+    "body": {
+      "id": "8a1c3e5f-7b9d-4f2a-8c6e-0d1f2a3b4c55",
+      "channel": "youtube",
+      "provider_account_id": "UCsyntheticClinicChan001",
+      "name": "Synthetic Research Clinic",
+      "handle": "@syntheticclinic",
+      "state": "CONNECTED",
+      "state_reason": "Uploads are private until the Google project passes YouTube's API compliance audit.",
+      "can_publish": true,
+      "permissions": [
+        "https://www.googleapis.com/auth/youtube.readonly",
+        "https://www.googleapis.com/auth/youtube.upload"
+      ],
+      "missing_permissions": [],
+      "connected_by": "7c4e1a2b-admin-sub",
+      "connected_at": "2026-12-01T09:31:12Z",
+      "expires_at": null,
+      "last_checked_at": "2026-12-02T08:00:00Z",
+      "disconnected_at": null,
+      "capabilities": {
+        "version": "youtube-v3-2026-12-01-nrc37",
+        "text_only": false,
+        "requires_media": true,
+        "image": false,
+        "video": true,
+        "formats": [],
+        "image_mime_types": [],
+        "max_image_bytes": null,
+        "min_aspect_ratio": null,
+        "max_aspect_ratio": null,
+        "caption_max_chars": null,
+        "schedule": false,
+        "delete": false
+      }
+    }
+  },
+  "youtube_channel_revoked": {
+    "request": "POST /v1/marketing/integrations/youtube/channels/8a1c3e5f-7b9d-4f2a-8c6e-0d1f2a3b4c55/check  after the owner removed the app in their Google account",
+    "status": 200,
+    "schema": "ChannelAccountRead",
+    "body": {
+      "id": "8a1c3e5f-7b9d-4f2a-8c6e-0d1f2a3b4c55",
+      "channel": "youtube",
+      "provider_account_id": "UCsyntheticClinicChan001",
+      "name": "Synthetic Research Clinic",
+      "handle": "@syntheticclinic",
+      "state": "REVOKED",
+      "state_reason": "Google no longer accepts this channel's access (removed in the Google account or password changed). Reconnect the channel.",
+      "can_publish": false,
+      "permissions": [
+        "https://www.googleapis.com/auth/youtube.readonly",
+        "https://www.googleapis.com/auth/youtube.upload"
+      ],
+      "missing_permissions": [],
+      "connected_by": "7c4e1a2b-admin-sub",
+      "connected_at": "2026-12-01T09:31:12Z",
+      "expires_at": "2026-12-08T09:31:12Z",
+      "last_checked_at": "2026-12-03T10:15:00Z",
+      "disconnected_at": null,
+      "capabilities": {
+        "version": "youtube-v3-2026-12-01-nrc37",
+        "text_only": false,
+        "requires_media": true,
+        "image": false,
+        "video": true,
+        "formats": [],
+        "image_mime_types": [],
+        "max_image_bytes": null,
+        "min_aspect_ratio": null,
+        "max_aspect_ratio": null,
+        "caption_max_chars": null,
+        "schedule": false,
+        "delete": false
+      }
+    }
+  },
+  "youtube_channel_in_use_elsewhere": {
+    "request": "POST /v1/marketing/integrations/youtube/connections/5e2d7c1a-9b3f-4c8e-a1d2-6f7e8a9b0c13/channel  for a channel another workspace has connected",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "ACCOUNT_IN_USE_ELSEWHERE",
+      "message": "This account is already connected to another workspace. Disconnect it there first.",
+      "request_id": "3f9a1c2e-5b7d-4e8f-9a0b-1c2d3e4f5a6b",
+      "details": {
+        "channel": "youtube",
+        "account": "UCsyntheticClinicChan001"
+      },
+      "retryable": false
+    }
+  },
+  "youtube_channel_on_meta_endpoint": {
+    "request": "POST /v1/marketing/channel-accounts/8a1c3e5f-7b9d-4f2a-8c6e-0d1f2a3b4c55/check  (Meta's check, for a YouTube channel)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "ACCOUNT_CHANNEL_MISMATCH",
+      "message": "This account is managed through another provider's endpoints.",
+      "request_id": "3f9a1c2e-5b7d-4e8f-9a0b-1c2d3e4f5a6c",
+      "details": {
+        "channel": "youtube"
+      },
+      "retryable": false
+    }
+  }
+}

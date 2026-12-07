@@ -22,7 +22,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import TenantContext
-from app.core.crypto import TokenDecryptError
+from app.core.crypto import TokenCipher, TokenDecryptError
 from app.core.errors import (
     AccountNotOfferedError,
     ConnectSessionClosedError,
@@ -109,6 +109,19 @@ def _now() -> datetime:
 
 def _token_context(tenant_id: UUID, row_id: UUID) -> str:
     return f"meta-ad-account:{tenant_id}:{row_id}"
+
+
+def ad_account_token(cipher: TokenCipher, row: SocialSetAdAccount) -> SecretStr:
+    """The bound admin's token, for Marketing API calls on this ad account (NRC-52).
+
+    Raises:
+        TokenDecryptError: no token is stored (disconnected) or it does not open with this key.
+    """
+    if row.token_encrypted is None:
+        raise TokenDecryptError("no token is stored for this ad account")
+    return SecretStr(
+        cipher.decrypt(row.token_encrypted, context=_token_context(row.tenant_id, row.id))
+    )
 
 
 def derive_state(missing: list[str], config: MetaConfig) -> tuple[AccountState, str | None]:

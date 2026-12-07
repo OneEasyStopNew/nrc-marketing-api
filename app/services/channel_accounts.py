@@ -1,9 +1,10 @@
 # Connecting Facebook Pages and Instagram professional accounts through Meta login (NRC-13).
+# The account list, capabilities and disconnect are shared with YouTube channels (NRC-37).
 
 import hashlib
 import logging
 import secrets
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -20,11 +21,14 @@ from app.auth.access import TenantContext
 from app.core.config import MetaAdsAccess, Settings
 from app.core.crypto import TokenCipher, TokenDecryptError
 from app.core.errors import (
+    AccountChannelMismatchError,
     AccountNotOfferedError,
+    AccountProviderMismatchError,
     ConnectSessionClosedError,
     DependencyUnavailableError,
     FeatureNotAvailableError,
     NotFoundError,
+    WrongChannelError,
 )
 from app.db.session import bind_tenant
 from app.models import ChannelAccount, MetaConnectSession
@@ -48,6 +52,10 @@ from app.schemas.channel_accounts import (
     MetaConnectStarted,
 )
 from app.services import account_access
+from app.services.channel_capabilities import threads as threads_record
+from app.services.channel_capabilities import tiktok as tiktok_record
+from app.services.channel_capabilities import youtube as youtube_record
+from app.services.linkedin_capabilities import CAPABILITIES as LINKEDIN_CAPABILITIES
 from app.services.meta_graph import (
     ADS_REQUESTED_SCOPES,
     FACEBOOK_SCOPES,
@@ -108,12 +116,73 @@ CAPABILITIES: Final = MappingProxyType(
             schedule=False,
             delete=False,
         ),
+        # NRC-34. The full record (formats, limits, evidence) is channel_capabilities/threads.py.
+        AccountChannel.THREADS: ChannelCapabilities(
+            version=threads_record.RECORD.version,
+            text_only=True,
+            requires_media=False,
+            image=True,
+            video=True,
+            # No creative post format targets Threads yet (creatives are Facebook-only today).
+            formats=[],
+            image_mime_types=list(threads_record.IMAGE_MIME_TYPES),
+            max_image_bytes=8 * 1024 * 1024,
+            min_aspect_ratio=None,
+            max_aspect_ratio="10:1",
+            caption_max_chars=threads_record.TEXT_MAX_CHARS,
+            schedule=False,
+            delete=False,
+        ),
+        # NRC-35. The full record is channel_capabilities/tiktok.py; per-creator options
+        # (privacy levels, interactions, longest video) come from
+        # POST /integrations/tiktok/accounts/{id}/check.
+        AccountChannel.TIKTOK: ChannelCapabilities(
+            version=tiktok_record.RECORD.version,
+            text_only=False,
+            requires_media=True,
+            image=True,
+            video=True,
+            # No creative format targets TikTok yet; NRC-14 maps creatives to it.
+            formats=[],
+            image_mime_types=list(tiktok_record.PHOTO_MIME_TYPES),
+            max_image_bytes=tiktok_record.MAX_PHOTO_BYTES,
+            min_aspect_ratio=None,
+            max_aspect_ratio=None,
+            caption_max_chars=tiktok_record.VIDEO_TITLE_MAX_CHARS,
+            schedule=False,
+            delete=False,
+        ),
+        # NRC-36.
+        **LINKEDIN_CAPABILITIES,
+        # NRC-37. The full record (formats, limits, quota, evidence) is
+        # channel_capabilities/youtube.py; publishing is app.services.youtube_publishing.
+        AccountChannel.YOUTUBE: ChannelCapabilities(
+            version=youtube_record.RECORD.version,
+            text_only=False,
+            requires_media=True,
+            image=False,
+            video=True,
+            # No creative post format targets YouTube yet (creatives are Facebook-only today).
+            formats=[],
+            image_mime_types=[],
+            max_image_bytes=None,
+            min_aspect_ratio=None,
+            max_aspect_ratio=None,
+            # YouTube limits the description in bytes (5,000), not characters: see the record.
+            caption_max_chars=None,
+            # publishAt is not used; the NRC-14 scheduler decides when to upload.
+            schedule=False,
+            delete=False,
+        ),
     }
 )
+META_CHANNELS: Final = frozenset({AccountChannel.FACEBOOK, AccountChannel.INSTAGRAM})
 SCOPES_BY_CHANNEL: Final = MappingProxyType(
     {AccountChannel.FACEBOOK: FACEBOOK_SCOPES, AccountChannel.INSTAGRAM: INSTAGRAM_SCOPES}
 )
 PUBLISHABLE: Final = frozenset({AccountState.CONNECTED, AccountState.TEST_ONLY})
+# Runs before disconnect() forgets an account's token (YouTube revokes the Google grant).
+BeforeWipe = Callable[[ChannelAccount], Awaitable[None]]
 TASK_MISSING: Final = "page_task:CREATE_CONTENT"
 CALLBACK_PATH: Final = "/webhooks/meta/oauth/callback"
 SCOPES_BY_PURPOSE: Final = MappingProxyType(
@@ -322,6 +391,30 @@ async def _account(
     return account
 
 
+def _require_meta(account: ChannelAccount, action: str) -> ChannelAccount:
+    # Meta's check and reconnect would send another provider's token to Meta. Each provider
+    # keeps the answer its own ticket published: Threads (NRC-34) and YouTube (NRC-37)
+    # ACCOUNT_CHANNEL_MISMATCH, LinkedIn (NRC-36) ACCOUNT_PROVIDER_MISMATCH, others such as
+    # TikTok (NRC-35) WRONG_CHANNEL.
+    if account.channel in META_CHANNELS:
+        return account
+    if account.channel in (AccountChannel.THREADS, AccountChannel.YOUTUBE):
+        raise AccountChannelMismatchError(details={"channel": account.channel.value})
+    if account.channel is AccountChannel.LINKEDIN:
+        raise AccountProviderMismatchError(
+            details={
+                "channel": account.channel.value,
+                "use": f"/v1/marketing/integrations/linkedin/accounts/{account.id}",
+            }
+        )
+    raise WrongChannelError(
+        details={
+            "channel": account.channel.value,
+            "use": f"/integrations/{account.channel.value}/accounts/{account.id}/{action}",
+        }
+    )
+
+
 async def start_connect(
     db: AsyncSession,
     ctx: TenantContext,
@@ -335,7 +428,7 @@ async def start_connect(
     if reconnect_account_id is not None:
         # Held until the commit: a disconnect running now either finishes first (and this
         # reconnect starts after it) or waits and then closes this session with the others.
-        await _account(db, ctx, reconnect_account_id, share=True)
+        _require_meta(await _account(db, ctx, reconnect_account_id, share=True), "reconnect")
     secret = secrets.token_urlsafe(32)
     session = MetaConnectSession(
         tenant_id=ctx.tenant_id,
@@ -729,11 +822,14 @@ def _page_for(pages: dict[str, MetaPage], pick: AccountSelection) -> MetaPage | 
     )
 
 
-async def disconnect(db: AsyncSession, ctx: TenantContext, account_id: UUID) -> ChannelAccountRead:
+async def disconnect(
+    db: AsyncSession, ctx: TenantContext, account_id: UUID, *, before_wipe: BeforeWipe | None = None
+) -> ChannelAccountRead:
     """Stop all new publishing to the account and forget its token. Idempotent.
 
     Posts already live stay live; this does not and cannot remove them. Publications that are
-    queued but not sent will be paused by the dispatcher's state check (NRC-14).
+    queued but not sent will be paused by the dispatcher's state check (NRC-14). before_wipe runs
+    with the row locked while the token is still stored.
 
     Reconnects of this account still waiting for Meta are closed, so a callback that arrives
     later cannot undo the disconnect; a reconnect started afterwards works as usual.
@@ -755,6 +851,8 @@ async def disconnect(db: AsyncSession, ctx: TenantContext, account_id: UUID) -> 
         .execution_options(synchronize_session=False)
     )
     if account.state is not AccountState.DISCONNECTED:
+        if before_wipe is not None:
+            await before_wipe(account)
         account.state = AccountState.DISCONNECTED
         account.state_reason = "Disconnected in Marketing. Connect it again to publish."
         account.token_encrypted = None
@@ -770,7 +868,7 @@ async def check_account(
     db: AsyncSession, ctx: TenantContext, config: MetaConfig, graph: MetaGraph, account_id: UUID
 ) -> ChannelAccountRead:
     """Ask Meta whether the stored token still works and has the permissions publishing needs."""
-    account = await _account(db, ctx, account_id, lock=True)
+    account = _require_meta(await _account(db, ctx, account_id, lock=True), "check")
     if account.state is AccountState.DISCONNECTED or account.token_encrypted is None:
         # Read it before the rollback: rollback expires the instance, and reloading an expired
         # attribute would need I/O that an AsyncSession can't do implicitly.

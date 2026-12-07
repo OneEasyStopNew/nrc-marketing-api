@@ -215,9 +215,17 @@ jobs:
           expect "API trusts forwarded headers from the ALB subnets only" \
             '[select(.kind == "Deployment" and .metadata.name == "marketing-api") | .spec.template.spec.containers[0].env[] | select(.name == "FORWARDED_ALLOW_IPS") | .value] | join(",")' \
             "10.40.64.0/19,10.40.96.0/19,10.40.128.0/19"
-          # The upload cleanup job (NRC-3) stays off until its bucket and AWS role exist.
-          expect "no upload cleanup CronJob in staging yet" \
-            '[select(.kind == "CronJob") | .metadata.name] | join(",")' ""
+          # The upload cleanup job (NRC-3) stays off until its bucket and AWS role exist; the ad
+          # spend sync (NRC-54) is the only CronJob in staging.
+          expect "staging's only CronJob is the ad spend sync" \
+            '[select(.kind == "CronJob") | .metadata.name] | join(",")' ad-spend-sync
+          # One pass per run, never overlapping or retried in place, under the connector worker's
+          # account with its two Secrets, and a grace above AD_SPEND_STOP_GRACE_SECONDS (20).
+          expect "the ad spend sync runs one pass at a time as the connector worker" \
+            '[select(.kind == "CronJob" and .metadata.name == "ad-spend-sync") | .spec.concurrencyPolicy + " " + (.spec.jobTemplate.spec.backoffLimit | tostring) + " " + (.spec.jobTemplate.spec.template.spec | .serviceAccountName + " " + (.terminationGracePeriodSeconds | tostring) + " " + .containers[0].image + " " + (.containers[0].command | join(" ")) + " " + ([.containers[0].envFrom[] | select(has("secretRef")) | .secretRef.name] | join("+")))] | join(",")' \
+            "Forbid 0 connector-worker 60 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/marketing-api:ci python -m app.workers.ad_spend marketing-db-worker+marketing-meta"
+          expect "the ad spend sync is on in the ConfigMap" \
+            '[select(.kind == "ConfigMap") | .data.AD_SPEND_SYNC_ENABLED] | join(",")' true
           # The media worker (NRC-3): its own image and existing service account, the workers'
           # security context, a bounded /tmp, and no pods until the live malware scanner exists.
           # The full image, so infra can match the digest the deploy records to the pod spec.
@@ -306,7 +314,7 @@ jobs:
             '[select(.kind == "Deployment" and .metadata.name == "connector-worker") | .spec | has("replicas")] | join(",")' false
           expect "one network policy per workload plus the default deny" \
             '[select(.kind == "NetworkPolicy") | .metadata.name] | sort | join(",")' \
-            connector-worker,marketing-api,media-worker,nrc-marketing-api-default-deny,nrc-marketing-api-migrations,nrc-marketing-api-upload-cleanup,policy-worker
+            ad-spend-sync,connector-worker,marketing-api,media-worker,nrc-marketing-api-default-deny,nrc-marketing-api-migrations,nrc-marketing-api-upload-cleanup,policy-worker
           # The webhooks target group (API Gateway's /webhooks/... route) on the same Service, kept
           # by Helm like the API's own binding, and told apart by deploy/helm-deploy.sh's label.
           expect "two bindings on Service marketing-api:8000, both kept" \
@@ -314,7 +322,7 @@ jobs:
             "marketing-api api marketing-api:8000 keep,marketing-api-webhooks webhooks marketing-api:8000 keep"
           # One cleanup run at a time, never retried in place, under its own service account.
           expect "the upload cleanup CronJob runs the cleanup job one run at a time" \
-            '[select(.kind == "CronJob") | .metadata.name + " " + .spec.concurrencyPolicy + " " + (.spec.jobTemplate.spec.backoffLimit | tostring) + " " + .spec.jobTemplate.spec.template.spec.serviceAccountName + " " + (.spec.jobTemplate.spec.template.spec.containers[0].command | join(" "))] | join(",")' \
+            '[select(.kind == "CronJob" and .metadata.name == "nrc-marketing-api-upload-cleanup") | .metadata.name + " " + .spec.concurrencyPolicy + " " + (.spec.jobTemplate.spec.backoffLimit | tostring) + " " + .spec.jobTemplate.spec.template.spec.serviceAccountName + " " + (.spec.jobTemplate.spec.template.spec.containers[0].command | join(" "))] | join(",")' \
             "nrc-marketing-api-upload-cleanup Forbid 0 nrc-marketing-upload-cleanup python -m app.workers.cleanup"
           # Staging already has its CIDRs (Prabhu, 2 Dec): turning the policies on needs nothing
           # else in the values once infra enables the network policy agent.
@@ -343,3 +351,6 @@ jobs:
           refuses "it must be the webhooks target group" \
             -f "$chart/values-staging.yaml" "${images[@]}" --set api.webhookTargetGroupBinding.enabled=true \
             --set api.webhookTargetGroupBinding.targetGroupARN=arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-stg-api/cafb35b577afe242
+          # The ad spend sync can't start without the worker database and Meta Secrets.
+          refuses "secrets.adSpend is required" \
+            -f "$chart/values-staging.yaml" "${images[@]}" --set 'secrets.adSpend=null'

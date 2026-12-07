@@ -13,7 +13,7 @@ Same tenant pattern as the other tables: RLS ENABLE + FORCE with the tenant_isol
 The new table is empty and the column is nullable without a default, so nothing is rewritten.
 
 Revision ID: 46b9077ad6c3
-Revises: 044192598ab8
+Revises: abf5b951f8f1
 Create Date: 2026-12-02 10:00:00.000000
 """
 
@@ -24,7 +24,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "46b9077ad6c3"
-down_revision: str | None = "044192598ab8"
+down_revision: str | None = "abf5b951f8f1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

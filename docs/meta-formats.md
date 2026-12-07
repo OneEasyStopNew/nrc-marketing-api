@@ -138,9 +138,9 @@ documents resizing for display, not cropping.
 
 ## Setup
 
-Migration `46b9077ad6c3` (after `044192598ab8`): table `publication_items` (RLS ENABLE + FORCE,
-`tenant_isolation`; `marketing_app` SELECT, INSERT; `marketing_worker` SELECT) and
-`publication_attempts.provider_child_ids`. Rollback: `alembic downgrade 044192598ab8` drops both;
+Migration `46b9077ad6c3` (after NRC-37's `abf5b951f8f1`): table `publication_items` (RLS
+ENABLE + FORCE, `tenant_isolation`; `marketing_app` SELECT, INSERT; `marketing_worker` SELECT) and
+`publication_attempts.provider_child_ids`. Rollback: `alembic downgrade abf5b951f8f1` drops both;
 posts already live stay live. `PUBLISHING_MODE=simulator` simulates the new calls too.
 
 ## Simulated and pending
