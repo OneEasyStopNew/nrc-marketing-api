@@ -13,12 +13,15 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.engine import Connection
+from sqlalchemy.orm import Mapped, Mapper, mapped_column
 
+from app.core.trace_context import with_trace_context
 from app.db.base import Base
 from app.models.enums import ExecutionState, JobStage, enum_column
 
@@ -81,7 +84,16 @@ class Job(Base):
             ["assets.tenant_id", "assets.id"],
             use_alter=True,
         ),
+        # Named: the default name is taken by the result_asset_id key above.
+        ForeignKeyConstraint(
+            ["tenant_id", "asset_id"],
+            ["assets.tenant_id", "assets.id"],
+            use_alter=True,
+            name="fk_jobs_asset_id_assets",
+        ),
         Index("ix_jobs_tenant_id_state", "tenant_id", "state"),
+        # The asset's foreign key is checked on every asset delete; never a full scan.
+        Index("ix_jobs_tenant_id_asset_id", "tenant_id", "asset_id"),
         # provider_in_flight() runs under a lock every submit waits on: never a full scan.
         Index(
             "ix_jobs_provider_in_flight",
@@ -129,6 +141,12 @@ class Job(Base):
     failure_code: Mapped[str | None] = mapped_column(String(64))
     failure_message: Mapped[str | None] = mapped_column(String(FAILURE_MESSAGE_MAX_CHARS))
     result_asset_id: Mapped[UUID | None]
+    # Image validation jobs (NRC-8): the exact asset version checked, pinned at accept so a later
+    # edit or overlay (a new asset row) never changes what this job reads. NULL for other jobs.
+    asset_id: Mapped[UUID | None]
+    asset_checksum_sha256: Mapped[str | None] = mapped_column(String(64))
+    asset_s3_version_id: Mapped[str | None] = mapped_column(String(1024))
+    ocr_engine_version: Mapped[str | None] = mapped_column(String(64))
     created_by: Mapped[str] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -162,7 +180,8 @@ class OutboxEvent(Base):
     # NULL only for domain change events (CHECK job_id_unless_domain_event).
     job_id: Mapped[UUID | None]
     event_type: Mapped[str] = mapped_column(String(64))
-    # Ids only: never prompts, URLs or provider responses.
+    # Ids only: never prompts, URLs or provider responses. With tracing on, also the writer's W3C
+    # traceparent (ids too), added on insert by _add_trace_context below.
     payload: Mapped[dict[str, object]] = mapped_column(JSONB)
     available_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
@@ -177,6 +196,18 @@ class OutboxEvent(Base):
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error_code: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+@event.listens_for(OutboxEvent, "before_insert")
+def _add_trace_context(
+    mapper: Mapper[OutboxEvent], connection: Connection, target: OutboxEvent
+) -> None:
+    # Every ORM insert of an event (job accept, cancel, replay, asset hand-off) carries the trace
+    # of the request or worker step that wrote it, so the worker continues that trace. Nothing
+    # is added when no span is active (tracing off, operator scripts).
+    payload = with_trace_context(target.payload)
+    if payload != target.payload:
+        target.payload = payload
 
 
 class CreditReservation(Base):

@@ -2,6 +2,7 @@
 
 from app.models.ad_accounts import SocialSetAdAccount
 from app.models.ad_spend import AdCampaign, AdCampaignAd, AdDailyMetric, AdSpendSync
+from app.models.approvals import Approval, ApprovalInvalidation
 from app.models.assets import Asset, AssetArchiveEvent
 from app.models.channel_accounts import ChannelAccount, MetaConnectSession
 from app.models.context_manifests import ContextManifestRecord
@@ -19,6 +20,12 @@ from app.models.policy_graph import (
     PolicyRuleWording,
     PolicySource,
     PolicySourceClause,
+)
+from app.models.publications import (
+    Publication,
+    PublicationAccountBackoff,
+    PublicationAttempt,
+    TenantPublishingPause,
 )
 from app.models.social_access import (
     AccessGroup,
@@ -47,6 +54,8 @@ __all__ = [
     "AdCampaignAd",
     "AdDailyMetric",
     "AdSpendSync",
+    "Approval",
+    "ApprovalInvalidation",
     "Asset",
     "AssetArchiveEvent",
     "ChannelAccount",
@@ -73,6 +82,9 @@ __all__ = [
     "PolicySource",
     "PolicySourceClause",
     "ProviderSpend",
+    "Publication",
+    "PublicationAccountBackoff",
+    "PublicationAttempt",
     "SocialAccessEvent",
     "SocialEntitlement",
     "SocialSet",
@@ -84,6 +96,7 @@ __all__ = [
     "Study",
     "StudySnapshot",
     "Tenant",
+    "TenantPublishingPause",
     "TextSuggestion",
     "TextValidationSet",
     "ValidationRun",

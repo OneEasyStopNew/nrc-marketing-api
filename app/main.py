@@ -1,5 +1,6 @@
 # Application factory. Run with: uvicorn app.main:create_app --factory
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -14,6 +15,7 @@ from app.api.errors import COMMON_ERROR_RESPONSES, register_exception_handlers
 from app.api.routes import (
     ad_accounts,
     ad_spend,
+    approvals,
     assets,
     channel_accounts,
     creatives,
@@ -24,18 +26,27 @@ from app.api.routes import (
     policies,
     policy_admin,
     policy_uploads,
+    publications,
     social_access,
+    studies,
     workflows,
 )
 from app.auth.tokens import JwksClient, LocalJwks, SigningKeyProvider
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.core.request_context import REQUEST_ID_HEADER, RequestContextMiddleware
+from app.core.tracing import (
+    API_SERVICE_NAME,
+    configure_tracing,
+    instrument_app,
+    instrument_engine,
+)
 from app.db.session import create_engine, create_sessionmaker
 from app.services.channel_accounts import meta_config
 from app.services.demo_stubs import DemoStubs
 from app.services.media import configure_pillow
 from app.services.meta_graph import HttpMetaGraph
+from app.services.publication_approval import build_approval_guard
 from app.services.storage import ObjectStorage
 
 API_PREFIX = "/v1/marketing"
@@ -49,6 +60,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_pillow(settings)
     engine = create_engine(settings)
+    tracer_provider = app.state.tracer_provider
+    if tracer_provider is not None:
+        instrument_engine(engine, tracer_provider)
     try:
         async with httpx.AsyncClient(timeout=settings.http_timeout_seconds) as http:
             app.state.sessionmaker = create_sessionmaker(engine)
@@ -71,6 +85,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 else None
             )
             # Without every Meta setting, connecting accounts answers 501; listing still works.
+            # NRC-12's dispatch guard (None only in a build without it: publications fail closed).
+            app.state.approval_guard = build_approval_guard()
             app.state.meta_config = meta_config(settings)
             app.state.meta_graph = (
                 HttpMetaGraph(
@@ -86,6 +102,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             yield
     finally:
         await engine.dispose()
+        if tracer_provider is not None:
+            # Flushes the last spans to the collector: network I/O, so off the event loop.
+            await asyncio.to_thread(tracer_provider.shutdown)
 
 
 def _operation_id(route: APIRoute) -> str:
@@ -96,6 +115,8 @@ def _operation_id(route: APIRoute) -> str:
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
+    # Before the lifespan creates any HTTP client, so httpx and botocore calls are traced.
+    tracer_provider = configure_tracing(settings, API_SERVICE_NAME)
     app = FastAPI(
         title="NRC Marketing API",
         version=API_VERSION,
@@ -105,20 +126,24 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if settings.enable_docs else None,
         generate_unique_id_function=_operation_id,
     )
+    app.state.tracer_provider = tracer_provider
     register_exception_handlers(app)
     for router in (
         me.router,
+        studies.router,
         creatives.router,
         policies.router,
         workflows.router,
         jobs.router,
         assets.router,
-        policy_uploads.router,
-        policy_admin.router,
         channel_accounts.router,
         social_access.router,
         ad_accounts.router,
         ad_spend.router,
+        approvals.router,
+        publications.router,
+        policy_uploads.router,
+        policy_admin.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
     app.include_router(health.router)
@@ -143,4 +168,6 @@ def create_app() -> FastAPI:
             ],
             expose_headers=["ETag", "Location", "Idempotent-Replayed", REQUEST_ID_HEADER],
         )
+    if tracer_provider is not None:
+        instrument_app(app, tracer_provider)
     return app

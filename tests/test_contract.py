@@ -13,6 +13,7 @@ from app.schemas.ad_accounts import (
     SocialSetAdAccountRead,
 )
 from app.schemas.ad_spend import AdCampaignPage, AdPage, AdSpendSummaryRead, AdSpendSyncRequestRead
+from app.schemas.approvals import ApprovalHistory, ApprovalManifestRead, ApprovalRead
 from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.channel_accounts import (
     ChannelAccountList,
@@ -35,6 +36,7 @@ from app.schemas.policy_admin import (
     PolicySourceRead,
 )
 from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
+from app.schemas.publications import PublicationPage, PublicationRead, PublishingControlsRead
 from app.schemas.social_access import (
     AccessEventPage,
     AccessGroupDetail,
@@ -47,6 +49,13 @@ from app.schemas.social_access import (
     SocialLimitsRead,
     SocialSetPage,
     SocialSetRead,
+)
+from app.schemas.studies import (
+    PlatformCapabilities,
+    StudyAvailability,
+    StudyPage,
+    StudyRead,
+    StudySnapshotPage,
 )
 from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
@@ -74,6 +83,9 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AdPage,
         AdSpendSummaryRead,
         AdSpendSyncRequestRead,
+        ApprovalHistory,
+        ApprovalManifestRead,
+        ApprovalRead,
         ArchiveState,
         AssetRead,
         CapabilityRegistryRead,
@@ -95,6 +107,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         MetaConnectStarted,
         MetaConnectionRead,
         MetaAdsConnectionRead,
+        PlatformCapabilities,
         PolicyAuditPage,
         PolicyBundleChecks,
         PolicyBundleDetail,
@@ -104,12 +117,18 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PolicyRuleList,
         PolicySourceRead,
         PolicyUploadRead,
+        PublicationPage,
+        PublicationRead,
         PublishCheckRead,
+        PublishingControlsRead,
         SetAccountBinding,
         SocialLimitsRead,
         SocialSetPage,
         SocialSetRead,
         SocialSetAdAccountRead,
+        StudyPage,
+        StudyRead,
+        StudySnapshotPage,
         TextSetAccepted,
         TextSetRead,
         UploadLimits,
@@ -145,6 +164,30 @@ def test_job_stage_is_a_published_enum() -> None:
         "output_ready",
         "fetching_output",
         "stored",
+    ]
+
+
+def test_study_snapshots_publish_their_approved_title_and_recruitment_dates() -> None:
+    # The effective-date decision is part of the contract: per-snapshot title, nullable source
+    # dates (null = unknown, never filled in) and the availability values the UI switches on.
+    schemas = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))["components"]["schemas"]
+    snapshot = schemas["StudySnapshotRead"]
+
+    for name in ("recruitment_starts_at", "recruitment_ends_at"):
+        assert name in snapshot["required"]
+        assert snapshot["properties"][name]["anyOf"] == [
+            {"type": "string", "format": "date-time"},
+            {"type": "null"},
+        ]
+        assert "Null when the source gave" in snapshot["properties"][name]["description"]
+    assert "later rename does not change it" in snapshot["properties"]["study_title"]["description"]
+    assert schemas["StudyAvailability"]["enum"] == [value.value for value in StudyAvailability]
+    assert [value.value for value in StudyAvailability] == [
+        "recruiting",
+        "not_yet_recruiting",
+        "recruitment_ended",
+        "closed",
+        "no_approved_snapshot",
     ]
 
 

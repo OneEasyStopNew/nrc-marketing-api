@@ -15,6 +15,7 @@ repeated step is harmless (guarded transitions, the stored provider idempotency 
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
@@ -23,6 +24,10 @@ from types import MappingProxyType
 from typing import Final, Protocol, runtime_checkable
 from uuid import UUID
 
+import httpx
+from opentelemetry import trace
+from opentelemetry.instrumentation.utils import suppress_instrumentation
+from opentelemetry.trace import SpanKind, Tracer
 from pydantic import SecretStr
 from sqlalchemy import ARRAY, Row, Text, Update, bindparam, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -31,12 +36,25 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app.core.config import Settings, get_settings
 from app.core.errors import ValidationJobError
 from app.core.logging import configure_logging
+from app.core.trace_context import parent_context
+from app.core.tracing import (
+    WORKER_SERVICE_NAME,
+    configure_tracing,
+    instrument_engine,
+    tracing_enabled,
+)
 from app.db.session import bind_tenant, create_engine, create_sessionmaker
 from app.models import Job, OutboxEvent
 from app.models.enums import ExecutionState, JobStage
 from app.models.jobs import FAILURE_MESSAGE_MAX_CHARS, ReservationState
 from app.schemas.jobs import JobKind
-from app.services import generation_checks, spend, text_suggestions, validation_jobs
+from app.services import (
+    generation_checks,
+    image_validation_jobs,
+    spend,
+    text_suggestions,
+    validation_jobs,
+)
 from app.services.assets import StoredImageSink, emit_asset_generated
 from app.services.jobs import (
     NON_TERMINAL_STATES,
@@ -72,17 +90,23 @@ from app.services.providers.higgsfield import (
     missing_live_settings,
     with_higgsfield_key,
 )
+from app.services.providers.ocr import OcrProvider, ocr_from_settings
 from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.providers.simulator import SIMULATOR_NAME, SimulatedImageProvider
 from app.services.providers.text_judge import (
     TextJudge,
+    image_judge_from_settings,
     judge_call_budget_seconds,
+    missing_live_image_settings,
     missing_live_judge_settings,
+    suggestion_judge_from_settings,
     text_judge_from_settings,
 )
+from app.services.publications import PUBLICATION_EVENT
 from app.services.spend import usd_micros as _usd_micros
 from app.services.storage import ObjectStorage
 from app.services.validations import (
+    IMAGE_JOB_KIND,
     TEXT_SUGGESTION_JOB_KIND,
     VALIDATION_JOB_KINDS,
     VALIDATION_RUN_EVENT,
@@ -97,6 +121,12 @@ from app.workers.common import (
     worker_database_url,
 )
 from app.workers.limits import guard_providers, submit_slot_free
+from app.workers.publications import (
+    PublicationDispatchHandler,
+    build_publishing,
+    check_publishing_settings,
+    repair_schedules,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -611,19 +641,24 @@ class ValidationJobHandler:
         self,
         judge: TextJudge | None = None,
         context_provider: PolicyContextProvider | None = None,
+        suggestion_judge: TextJudge | None = None,
     ) -> None:
         self._judge = judge
+        # A test's judge stands in for both steps unless it names one for suggestions.
+        self._suggestion_judge = suggestion_judge if suggestion_judge is not None else judge
         self._context_provider = context_provider
-        self._built: tuple[Settings, TextJudge | None, PolicyContextProvider] | None = None
+        self._built: (
+            tuple[Settings, TextJudge | None, TextJudge | None, PolicyContextProvider] | None
+        ) = None
 
     async def handle(self, db: AsyncSession, job: Job, step: Step) -> float | None:
-        judge, provider = self._dependencies(step.settings)
+        judge, suggestion_judge, provider = self._dependencies(step.settings)
         try:
             if job.kind == TEXT_SUGGESTION_JOB_KIND:
                 return await text_suggestions.run(
                     db,
                     job,
-                    judge=judge,
+                    judge=suggestion_judge,
                     settings=step.settings,
                     now=step.now,
                     heartbeat=step.heartbeat,
@@ -646,17 +681,103 @@ class ValidationJobHandler:
     def prepare(self, settings: Settings) -> None:
         self._dependencies(settings)
 
-    def _dependencies(self, settings: Settings) -> tuple[TextJudge | None, PolicyContextProvider]:
+    def _dependencies(
+        self, settings: Settings
+    ) -> tuple[TextJudge | None, TextJudge | None, PolicyContextProvider]:
         # Built here only when prepare wasn't called with these settings (tests calling run_once).
         if self._built is None or self._built[0] is not settings:
             judge = self._judge if self._judge is not None else text_judge_from_settings(settings)
+            suggestion_judge = (
+                self._suggestion_judge
+                if self._suggestion_judge is not None
+                else suggestion_judge_from_settings(settings)
+            )
             # With an embedder (EMBEDDING_MODE simulator or live) statements are also searched by
             # vector; the API never has one.
             provider = self._context_provider or AuroraPolicyContextProvider(
                 settings, embedding_provider_from_settings(settings)
             )
-            self._built = (settings, judge, provider)
-        return self._built[1], self._built[2]
+            self._built = (settings, judge, suggestion_judge, provider)
+        return self._built[1], self._built[2], self._built[3]
+
+
+class ImageValidationHandler:
+    """Runs an image validation job (app.services.image_validation_jobs): OCR, the text rules on
+    its text, the vision judge, and the stored run.
+
+    OCR, the judges and storage come from the settings unless a test passes its own. The worker
+    builds them at start (prepare, in a thread: creating a boto3 client blocks), so a config error
+    stops start-up instead of the first job.
+    """
+
+    def __init__(
+        self,
+        ocr: OcrProvider | None = None,
+        text_judge: TextJudge | None = None,
+        image_judge: TextJudge | None = None,
+        storage: image_validation_jobs.AssetReader | None = None,
+        context_provider: PolicyContextProvider | None = None,
+    ) -> None:
+        self._injected = (ocr, text_judge, image_judge, storage, context_provider)
+        self._built: tuple[Settings, ImageValidationDependencies] | None = None
+
+    async def handle(self, db: AsyncSession, job: Job, step: Step) -> float | None:
+        deps = self._dependencies(step.settings)
+        try:
+            return await image_validation_jobs.run(
+                db,
+                job,
+                ocr=deps.ocr,
+                text_judge=deps.text_judge,
+                image_judge=deps.image_judge,
+                storage=deps.storage,
+                context_provider=deps.context_provider,
+                settings=step.settings,
+                now=step.now,
+                heartbeat=step.heartbeat,
+                retry_delay=lambda attempt: backoff_seconds(attempt, step.settings),
+            )
+        except ValidationJobError as error:
+            await _fail_with(db, job.id, error.code, error.message, billed=False)
+            return None
+
+    def prepare(self, settings: Settings) -> None:
+        self._dependencies(settings)
+
+    def _dependencies(self, settings: Settings) -> ImageValidationDependencies:
+        if self._built is None or self._built[0] is not settings:
+            ocr, text_judge, image_judge, storage, provider = self._injected
+            if storage is None:
+                if not settings.aws_s3_bucket:
+                    raise ProviderConfigError("Image validation needs AWS_S3_BUCKET to read images")
+                storage = ObjectStorage(settings)
+            self._built = (
+                settings,
+                ImageValidationDependencies(
+                    ocr=ocr if ocr is not None else ocr_from_settings(settings),
+                    text_judge=text_judge
+                    if text_judge is not None
+                    else text_judge_from_settings(settings),
+                    image_judge=image_judge
+                    if image_judge is not None
+                    else image_judge_from_settings(settings),
+                    storage=storage,
+                    context_provider=provider
+                    or AuroraPolicyContextProvider(
+                        settings, embedding_provider_from_settings(settings)
+                    ),
+                ),
+            )
+        return self._built[1]
+
+
+@dataclass(frozen=True, slots=True)
+class ImageValidationDependencies:
+    ocr: OcrProvider | None
+    text_judge: TextJudge | None
+    image_judge: TextJudge | None
+    storage: image_validation_jobs.AssetReader
+    context_provider: PolicyContextProvider
 
 
 # Keyed by jobs.kind. Each event type has its own map, so a "job.run" event can't run a
@@ -665,8 +786,12 @@ JOB_HANDLERS: Final[Mapping[str, JobHandler]] = MappingProxyType(
     {JobKind.IMAGE_GENERATION: ImageGenerationHandler()}
 )
 VALIDATION_JOB_HANDLER: Final = ValidationJobHandler()
+IMAGE_VALIDATION_HANDLER: Final = ImageValidationHandler()
 VALIDATION_JOB_HANDLERS: Final[Mapping[str, JobHandler]] = MappingProxyType(
-    dict.fromkeys(VALIDATION_JOB_KINDS, VALIDATION_JOB_HANDLER)
+    {
+        **dict.fromkeys(VALIDATION_JOB_KINDS, VALIDATION_JOB_HANDLER),
+        IMAGE_JOB_KIND: IMAGE_VALIDATION_HANDLER,
+    }
 )
 
 
@@ -739,6 +864,7 @@ class _Run:
     lease_seconds: int
     event_handlers: Mapping[str, EventHandler]
     now: datetime | None
+    tracer: Tracer
 
 
 async def run_once(
@@ -751,28 +877,30 @@ async def run_once(
     owner: str = DEFAULT_OWNER,
     event_handlers: Mapping[str, EventHandler] = EVENT_HANDLERS,
     max_events: int | None = None,
+    tracer: Tracer | None = None,
 ) -> int:
     # Lease and run up to max_events (default WORKER_MAX_EVENTS_PER_RUN) due events, one lease
-    # per event. Returns how many ran.
+    # per event. Returns how many ran. tracer: the global one (a no-op while tracing is off)
+    # unless a test passes its own.
     if max_events is None:
         max_events = settings.worker_max_events_per_run
     run = _Run(
-        sessions, providers, sink, settings, owner, lease_seconds(settings), event_handlers, now
+        sessions,
+        providers,
+        sink,
+        settings,
+        owner,
+        lease_seconds(settings),
+        event_handlers,
+        now,
+        tracer or trace.get_tracer(__name__),
     )
     leased = 0
     while leased < max_events:
-        async with sessions() as db:
-            event = (
-                await db.execute(
-                    _LEASE,
-                    {
-                        "owner": owner,
-                        "lease": run.lease_seconds,
-                        "event_types": list(event_handlers),
-                    },
-                )
-            ).one_or_none()
-            await db.commit()
+        # An idle worker polls every WORKER_POLL_INTERVAL_SECONDS; a trace per poll would bury
+        # the real ones, so the lease statement is not traced.
+        with suppress_instrumentation():
+            event = await _lease(run)
         if event is None:
             break
         leased += 1
@@ -796,11 +924,30 @@ async def run_once(
     return leased
 
 
+async def _lease(run: _Run) -> Row[tuple[UUID, UUID, UUID, str]] | None:
+    async with run.sessions() as db:
+        event = (
+            await db.execute(
+                _LEASE,
+                {
+                    "owner": run.owner,
+                    "lease": run.lease_seconds,
+                    "event_types": list(run.event_handlers),
+                },
+            )
+        ).one_or_none()
+        await db.commit()
+    return event
+
+
 async def _process(run: _Run, event: Row[tuple[UUID, UUID, UUID, str]]) -> None:
     lock_key = func.hashtextextended(f"job:{event.job_id}", 0)
     # Session-level lock on its own connection, so it spans the handler's mid-step commits.
     async with run.sessions() as lock_db:
-        if not await lock_db.scalar(select(func.pg_try_advisory_lock(lock_key))):
+        with suppress_instrumentation():
+            # Bookkeeping outside the event's span (its trace context is read only below).
+            locked = await lock_db.scalar(select(func.pg_try_advisory_lock(lock_key)))
+        if not locked:
             # Another worker is still on this job: hand the event back for a later try.
             async with run.sessions() as db:
                 await bind_tenant(db, event.tenant_id)
@@ -810,8 +957,9 @@ async def _process(run: _Run, event: Row[tuple[UUID, UUID, UUID, str]]) -> None:
         try:
             await _run_handler(run, event)
         finally:
-            await lock_db.scalar(select(func.pg_advisory_unlock(lock_key)))
-            await lock_db.commit()
+            with suppress_instrumentation():
+                await lock_db.scalar(select(func.pg_advisory_unlock(lock_key)))
+                await lock_db.commit()
 
 
 async def _run_handler(run: _Run, event: Row[tuple[UUID, UUID, UUID, str]]) -> None:
@@ -852,28 +1000,53 @@ async def _run_handler(run: _Run, event: Row[tuple[UUID, UUID, UUID, str]]) -> N
             row.failed_attempts,
             row.max_attempts,
         )
-        handler = run.event_handlers.get(leased.event_type)
-        if handler is not None and leased.failed_attempts >= leased.max_failed_attempts:
-            await handler.give_up(db, leased, ATTEMPTS_EXHAUSTED)
-            await _finish_event(db, run, leased.id, None, error_code=ATTEMPTS_EXHAUSTED)
-        else:
-            step = Step(
-                run.providers,
-                run.sink,
-                run.settings,
-                run.now or datetime.now(UTC),
-                leased.attempts,
-                heartbeat,
-            )
-            try:
-                if handler is None:
-                    raise NoHandlerError
-                retry = await handler.handle(db, leased, step)
-            except NoHandlerError:
-                await _no_handler(db, run, leased, handler)
-            else:
-                await _finish_event(db, run, leased.id, retry)
-        await db.commit()
+        # Continues the trace of whoever queued the event (the API request, or the worker step
+        # that emitted it); a new trace when the payload carries none. Ids and counts only.
+        with run.tracer.start_as_current_span(
+            f"process {leased.event_type}",
+            context=parent_context(leased.payload),
+            kind=SpanKind.CONSUMER,
+            attributes={
+                "messaging.operation.type": "process",
+                "messaging.destination.name": leased.event_type,
+                "messaging.message.id": str(leased.id),
+                "nrc.tenant.id": str(leased.tenant_id),
+                "nrc.job.id": str(leased.job_id),
+                "nrc.outbox.attempts": leased.attempts,
+                "nrc.outbox.failed_attempts": leased.failed_attempts,
+            },
+        ):
+            await _handle_event(db, run, leased, heartbeat)
+            await db.commit()
+
+
+async def _handle_event(
+    db: AsyncSession,
+    run: _Run,
+    leased: LeasedEvent,
+    heartbeat: Callable[[AsyncSession], Awaitable[None]],
+) -> None:
+    handler = run.event_handlers.get(leased.event_type)
+    if handler is not None and leased.failed_attempts >= leased.max_failed_attempts:
+        await handler.give_up(db, leased, ATTEMPTS_EXHAUSTED)
+        await _finish_event(db, run, leased.id, None, error_code=ATTEMPTS_EXHAUSTED)
+        return
+    step = Step(
+        run.providers,
+        run.sink,
+        run.settings,
+        run.now or datetime.now(UTC),
+        leased.attempts,
+        heartbeat,
+    )
+    try:
+        if handler is None:
+            raise NoHandlerError
+        retry = await handler.handle(db, leased, step)
+    except NoHandlerError:
+        await _no_handler(db, run, leased, handler)
+    else:
+        await _finish_event(db, run, leased.id, retry)
 
 
 async def _no_handler(
@@ -1152,10 +1325,21 @@ def check_worker_settings(settings: Settings) -> None:
         raise WorkerConfigError(
             "VALIDATION_MODEL_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS."
         )
-    problems = missing_live_judge_settings(settings)
+    problems = [*missing_live_judge_settings(settings), *missing_live_image_settings(settings)]
+    if settings.image_validation_mode != "off" and not settings.aws_s3_bucket:
+        problems.append("IMAGE_VALIDATION_MODE needs AWS_S3_BUCKET (the worker reads the images)")
+    if settings.image_validation_mode == "live" and settings.ocr_timeout_seconds >= lease_seconds(
+        settings
+    ):
+        # A job renews its lease before each OCR and model call, so a call must end inside it.
+        problems.append("OCR_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS")
+    if settings.image_validation_mode != "off" and (
+        settings.image_read_timeout_seconds >= lease_seconds(settings)
+    ):
+        problems.append("IMAGE_READ_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS")
     if problems:
         # Refused at start, never per job; live never falls back to the simulator.
-        raise WorkerConfigError(f"VALIDATION_MODEL_MODE=live refused: {'; '.join(problems)}")
+        raise WorkerConfigError(f"Live model settings refused: {'; '.join(problems)}")
 
 
 def check_live_mode(settings: Settings) -> None:
@@ -1203,9 +1387,12 @@ def _provider_for_job(providers: Mapping[str, ImageProvider], job: Job) -> Image
 
 
 def prepare_validation(settings: Settings) -> None:
-    # The judge client and context provider, built once at start with the settings _serve uses.
+    # The judge clients, OCR client and context provider, built once at start with the settings
+    # _serve uses.
     try:
         VALIDATION_JOB_HANDLER.prepare(settings)
+        if settings.image_validation_mode != "off":
+            IMAGE_VALIDATION_HANDLER.prepare(settings)
     except ProviderConfigError as error:
         raise WorkerConfigError(str(error)) from None
 
@@ -1222,6 +1409,7 @@ async def run_forever(settings: Settings) -> None:
     database_url = worker_database_url()
     settings = await asyncio.to_thread(load_provider_secrets, settings)
     providers = build_providers(settings)
+    check_publishing_settings(settings)
     await asyncio.to_thread(prepare_validation, settings)
     try:
         # The originals are closed below; the guarded ones only add the circuit breaker.
@@ -1235,24 +1423,52 @@ async def _serve(
     settings: Settings, providers: Mapping[str, ImageProvider], database_url: SecretStr
 ) -> None:
     engine = create_engine(settings, database_url)
+    if tracing_enabled(settings):
+        # The provider main() set as global; one engine per worker process.
+        instrument_engine(engine)
     sessions = create_sessionmaker(engine)
     stop = asyncio.Event()
     stop_on_signals(stop)
     # Simulator mode may run without storage: completed jobs then park at the provider result.
     sink = StoredImageSink(ObjectStorage(settings), settings) if settings.aws_s3_bucket else None
-    logger.info("connector worker started mode=%s", settings.generation_mode)
+    logger.info(
+        "connector worker started mode=%s publishing=%s",
+        settings.generation_mode,
+        settings.publishing_mode,
+    )
     try:
-        while not stop.is_set():
-            try:
-                leased = await run_once(sessions, providers, sink, settings)
-            except Exception:
-                logger.exception("connector iteration failed")
-                leased = 0
-            if leased == 0:
-                with suppress(TimeoutError):
-                    await asyncio.wait_for(stop.wait(), settings.worker_poll_interval_seconds)
+        async with httpx.AsyncClient(timeout=settings.http_timeout_seconds) as http:
+            handlers = {
+                **EVENT_HANDLERS,
+                PUBLICATION_EVENT: PublicationDispatchHandler(build_publishing(settings, http)),
+            }
+            await _loop(sessions, providers, sink, settings, handlers, stop)
     finally:
         await engine.dispose()
+
+
+async def _loop(
+    sessions: async_sessionmaker[AsyncSession],
+    providers: Mapping[str, ImageProvider],
+    sink: GeneratedImageSink | None,
+    settings: Settings,
+    handlers: Mapping[str, EventHandler],
+    stop: asyncio.Event,
+) -> None:
+    # The schedule reconciler runs between leases on a monotonic clock (PY-123).
+    repaired_at = float("-inf")
+    while not stop.is_set():
+        try:
+            leased = await run_once(sessions, providers, sink, settings, event_handlers=handlers)
+            if time.monotonic() - repaired_at >= settings.publication_reconcile_interval_seconds:
+                repaired_at = time.monotonic()
+                await repair_schedules(sessions)
+        except Exception:
+            logger.exception("connector iteration failed")
+            leased = 0
+        if leased == 0:
+            with suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), settings.worker_poll_interval_seconds)
 
 
 async def close_providers(providers: Mapping[str, ImageProvider]) -> None:
@@ -1265,11 +1481,17 @@ def main() -> None:
     settings = get_settings()
     configure_logging(settings.log_level)
     configure_pillow(settings)
+    # Before the providers create their HTTP clients and the S3/Secrets Manager clients exist.
+    tracer_provider = configure_tracing(settings, WORKER_SERVICE_NAME)
     try:
         asyncio.run(run_forever(settings))
     except WorkerConfigError as error:
         logger.error("connector worker refused to start: %s", error)
         raise SystemExit(1) from error
+    finally:
+        if tracer_provider is not None:
+            # Flush the last spans; the event loop has ended, so blocking here is fine.
+            tracer_provider.shutdown()
 
 
 if __name__ == "__main__":

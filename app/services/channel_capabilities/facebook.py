@@ -16,7 +16,7 @@ from app.services.meta_graph import FACEBOOK_SCOPES
 
 # Equal to app.services.channel_accounts.CAPABILITY_VERSION (tests/test_channel_capabilities.py
 # checks it): accounts store that value when they connect, so the two move together.
-META_CAPABILITY_VERSION: Final = "meta-v26.0-2026-11-25"
+META_CAPABILITY_VERSION: Final = "meta-v26.0-2026-12-01"
 MB: Final = 1024 * 1024
 
 RECORD: Final = CapabilityRecord(
@@ -36,7 +36,7 @@ RECORD: Final = CapabilityRecord(
         FormatRule(
             content_type=ContentType.TEXT,
             support=Support.SUPPORTED,
-            enabled=False,
+            enabled=True,
             note="message on /{page}/feed. Built by NRC-14.",
         ),
         FormatRule(
@@ -65,8 +65,9 @@ RECORD: Final = CapabilityRecord(
         FormatRule(
             content_type=ContentType.SHORT_VIDEO,
             support=Support.SUPPORTED,
-            enabled=False,
-            note="Reels via /{page}/video_reels; 30 API-published Reels per Page per 24 h. NRC-32.",
+            enabled=True,
+            note="Page Reel via /{page}/video_reels (start, hosted-file upload, finish); 30 "
+            "API-published Reels per Page per 24 h. Built by NRC-14; Stories, long video NRC-32.",
             max_items=1,
             mime_types=("video/mp4",),
             min_duration_seconds=3,

@@ -97,7 +97,7 @@ async def run(
         open_rules = rules.rules_for_model(text, selected, target.facts)
         review = None
         if open_rules and judge is not None:
-            outcome = await _review(
+            outcome = await review_text(
                 db,
                 job,
                 judge,
@@ -158,7 +158,7 @@ async def run(
     return None
 
 
-async def _review(
+async def review_text(
     db: AsyncSession,
     job: Job,
     judge: TextJudge,
@@ -192,31 +192,10 @@ async def _review(
             before_call=lambda: heartbeat(db),
         )
     except ProviderError as error:
-        attempts = job.attempt_count + 1
-        if error.retryable and attempts < job.max_attempts:
-            if not await transition(
-                db,
-                job.id,
-                allowed_from={ExecutionState.RUNNING},
-                to=ExecutionState.RUNNING,
-                stage=JobStage.RETRY_WAIT,
-                attempt_count=attempts,
-            ):
-                return None
-            logger.warning(
-                "judge unavailable, retrying job=%s attempt=%d code=%s",
-                job.id,
-                attempts,
-                error.code,
-            )
-            return max(error.retry_after_seconds or 0.0, retry_delay(attempts))
-        logger.warning("judge failed job=%s code=%s", job.id, error.code)
-        failure = (
-            ModelCheckFailure.MODEL_UNAVAILABLE
-            if error.retryable
-            else ModelCheckFailure.MODEL_REJECTED
-        )
-        return _failed(judge, failure), judged
+        outcome = await retry_or_give_up(db, job, error, retry_delay)
+        if outcome is None or isinstance(outcome, float):
+            return outcome
+        return _failed(judge, outcome), judged
     answers = judgement.answers or {}
     review = rules.ModelReview(
         answers=answers,
@@ -227,6 +206,36 @@ async def _review(
         model_id=judgement.model_id,
         prompt_version=judgement.prompt_version,
         attempts=judgement.attempts,
+    )
+
+
+async def retry_or_give_up(
+    db: AsyncSession, job: Job, error: ProviderError, retry_delay: Callable[[int], float]
+) -> float | ModelCheckFailure | None:
+    """What a provider error (the judge, or OCR) means for the job: the seconds before it should
+    run again (a retryable error with tries left), why to give up and store the run as needing
+    review, or None when another path finished the job meanwhile."""
+    attempts = job.attempt_count + 1
+    if error.retryable and attempts < job.max_attempts:
+        if not await transition(
+            db,
+            job.id,
+            allowed_from={ExecutionState.RUNNING},
+            to=ExecutionState.RUNNING,
+            stage=JobStage.RETRY_WAIT,
+            attempt_count=attempts,
+        ):
+            return None
+        logger.warning(
+            "provider unavailable, retrying job=%s attempt=%d code=%s",
+            job.id,
+            attempts,
+            error.code,
+        )
+        return max(error.retry_after_seconds or 0.0, retry_delay(attempts))
+    logger.warning("provider failed job=%s code=%s", job.id, error.code)
+    return (
+        ModelCheckFailure.MODEL_UNAVAILABLE if error.retryable else ModelCheckFailure.MODEL_REJECTED
     )
 
 
