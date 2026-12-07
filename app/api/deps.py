@@ -176,6 +176,7 @@ PublicationManager = Annotated[
     TenantContext, Depends(require_capability(Capability.PUBLICATION_MANAGE))
 ]
 ApprovalDecider = Annotated[TenantContext, Depends(require_capability(Capability.APPROVAL_DECIDE))]
+AnalyticsReader = Annotated[TenantContext, Depends(require_capability(Capability.ANALYTICS_READ))]
 MediaArchiver = Annotated[TenantContext, Depends(require_capability(Capability.MEDIA_ARCHIVE))]
 
 

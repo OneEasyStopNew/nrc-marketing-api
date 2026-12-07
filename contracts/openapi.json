@@ -11543,6 +11543,423 @@
         }
       }
     },
+    "/v1/marketing/analytics/generation": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Image generation: jobs, outcomes, durations, credits and provider spend",
+        "description": "Counts every image job created inside the window, in your studies. spend is unavailable (NOT_PERMITTED) without spend:read. Estimates are never reported as actual cost.",
+        "operationId": "get_generation_analytics",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "First local day counted, e.g. 2026-11-01.",
+              "title": "From Date"
+            },
+            "description": "First local day counted, e.g. 2026-11-01."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Last local day counted (inclusive).",
+              "title": "To Date"
+            },
+            "description": "Last local day counted (inclusive)."
+          },
+          {
+            "name": "time_zone",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_+\\-/]{0,63}$",
+              "description": "IANA time zone the days are in, e.g. Asia/Kolkata, America/New_York or UTC. Required: the API never guesses the viewer's zone.",
+              "examples": [
+                "Asia/Kolkata"
+              ],
+              "title": "Time Zone"
+            },
+            "description": "IANA time zone the days are in, e.g. Asia/Kolkata, America/New_York or UTC. Required: the API never guesses the viewer's zone."
+          },
+          {
+            "name": "study_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this study. Without it, every study you can access.",
+              "title": "Study Id"
+            },
+            "description": "Only this study. Without it, every study you can access."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GenerationAnalytics"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters (VALIDATION_FAILED), or UNKNOWN_TIME_ZONE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "study_id is not one of your studies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/analytics/validation": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Validation: outcomes, rule issues, coverage gaps and correction cycles",
+        "description": "Counts every validation run created inside the window, in your studies. Image figures are unavailable until image validation stores runs (NRC-8).",
+        "operationId": "get_validation_analytics",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "First local day counted, e.g. 2026-11-01.",
+              "title": "From Date"
+            },
+            "description": "First local day counted, e.g. 2026-11-01."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Last local day counted (inclusive).",
+              "title": "To Date"
+            },
+            "description": "Last local day counted (inclusive)."
+          },
+          {
+            "name": "time_zone",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_+\\-/]{0,63}$",
+              "description": "IANA time zone the days are in, e.g. Asia/Kolkata, America/New_York or UTC. Required: the API never guesses the viewer's zone.",
+              "examples": [
+                "Asia/Kolkata"
+              ],
+              "title": "Time Zone"
+            },
+            "description": "IANA time zone the days are in, e.g. Asia/Kolkata, America/New_York or UTC. Required: the API never guesses the viewer's zone."
+          },
+          {
+            "name": "study_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this study. Without it, every study you can access.",
+              "title": "Study Id"
+            },
+            "description": "Only this study. Without it, every study you can access."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationAnalytics"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters (VALIDATION_FAILED), or UNKNOWN_TIME_ZONE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "study_id is not one of your studies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/analytics/social": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Social posts: publications, engagement and per-post usage (not available yet)",
+        "description": "Every section is unavailable with the tickets it waits on; channel_capabilities lists which metrics each network's official API provides.",
+        "operationId": "get_social_analytics",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "First local day counted, e.g. 2026-11-01.",
+              "title": "From Date"
+            },
+            "description": "First local day counted, e.g. 2026-11-01."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Last local day counted (inclusive).",
+              "title": "To Date"
+            },
+            "description": "Last local day counted (inclusive)."
+          },
+          {
+            "name": "time_zone",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_+\\-/]{0,63}$",
+              "description": "IANA time zone the days are in, e.g. Asia/Kolkata, America/New_York or UTC. Required: the API never guesses the viewer's zone.",
+              "examples": [
+                "Asia/Kolkata"
+              ],
+              "title": "Time Zone"
+            },
+            "description": "IANA time zone the days are in, e.g. Asia/Kolkata, America/New_York or UTC. Required: the API never guesses the viewer's zone."
+          },
+          {
+            "name": "study_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this study. Without it, every study you can access.",
+              "title": "Study Id"
+            },
+            "description": "Only this study. Without it, every study you can access."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialAnalytics"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters (VALIDATION_FAILED), or UNKNOWN_TIME_ZONE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "study_id is not one of your studies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/client-creatives": {
       "post": {
         "tags": [
@@ -13976,6 +14393,86 @@
         ],
         "title": "AdjudicationCreate"
       },
+      "AnalyticsNetwork": {
+        "type": "string",
+        "enum": [
+          "facebook",
+          "instagram",
+          "threads",
+          "tiktok",
+          "linkedin",
+          "youtube",
+          "pinterest",
+          "snapchat"
+        ],
+        "title": "AnalyticsNetwork"
+      },
+      "AnalyticsSource": {
+        "type": "string",
+        "enum": [
+          "jobs",
+          "credit_reservations",
+          "assets",
+          "validation_runs",
+          "approvals",
+          "publications",
+          "social_insights",
+          "usage_ledger"
+        ],
+        "title": "AnalyticsSource"
+      },
+      "AnalyticsWindow": {
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date",
+            "title": "To Date"
+          },
+          "time_zone": {
+            "type": "string",
+            "title": "Time Zone"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start At",
+            "description": "from_date 00:00 in time_zone, as UTC (inclusive)."
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "End At",
+            "description": "The day after to_date, 00:00 in time_zone (exclusive)."
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "When the figures were read. Everything committed before it is counted."
+          },
+          "period_closed": {
+            "type": "boolean",
+            "title": "Period Closed",
+            "description": "False while end_at is still in the future."
+          }
+        },
+        "type": "object",
+        "required": [
+          "from_date",
+          "to_date",
+          "time_zone",
+          "start_at",
+          "end_at",
+          "as_of",
+          "period_closed"
+        ],
+        "title": "AnalyticsWindow"
+      },
       "Applicability": {
         "type": "string",
         "enum": [
@@ -15398,6 +15895,21 @@
         ],
         "title": "CallToAction"
       },
+      "CanonicalMetric": {
+        "type": "string",
+        "enum": [
+          "views",
+          "impressions",
+          "reach",
+          "reactions",
+          "comments",
+          "shares",
+          "saves",
+          "clicks",
+          "watch_time"
+        ],
+        "title": "CanonicalMetric"
+      },
       "Capability": {
         "type": "string",
         "enum": [
@@ -15411,6 +15923,8 @@
           "policy:activate",
           "publication:manage",
           "membership:manage",
+          "analytics:read",
+          "spend:read",
           "media:archive"
         ],
         "title": "Capability"
@@ -15862,6 +16376,69 @@
         ],
         "title": "ChannelCapabilities",
         "description": "What this account can publish now. Checked again at dispatch; not a promise."
+      },
+      "ChannelCapability": {
+        "properties": {
+          "network": {
+            "$ref": "#/components/schemas/AnalyticsNetwork"
+          },
+          "api": {
+            "type": "string",
+            "title": "Api"
+          },
+          "api_version": {
+            "type": "string",
+            "title": "Api Version"
+          },
+          "checked_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Checked On"
+          },
+          "connector_ticket": {
+            "type": "string",
+            "title": "Connector Ticket"
+          },
+          "collecting": {
+            "type": "boolean",
+            "title": "Collecting",
+            "description": "False until the connector and its insights poll ship."
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MetricCapability"
+            },
+            "type": "array",
+            "title": "Metrics"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes"
+          },
+          "docs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Docs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "network",
+          "api",
+          "api_version",
+          "checked_on",
+          "connector_ticket",
+          "collecting",
+          "metrics",
+          "notes",
+          "docs"
+        ],
+        "title": "ChannelCapability"
       },
       "CheckCode": {
         "type": "string",
@@ -16703,6 +17280,41 @@
         ],
         "title": "CorrectionAccepted"
       },
+      "CorrectionCycles": {
+        "properties": {
+          "items_checked": {
+            "type": "integer",
+            "title": "Items Checked"
+          },
+          "passed_first_run": {
+            "type": "integer",
+            "title": "Passed First Run"
+          },
+          "passed_after_correction": {
+            "type": "integer",
+            "title": "Passed After Correction"
+          },
+          "not_passed": {
+            "type": "integer",
+            "title": "Not Passed"
+          },
+          "revalidation_runs": {
+            "type": "integer",
+            "title": "Revalidation Runs",
+            "description": "Runs after an item's first run."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items_checked",
+          "passed_first_run",
+          "passed_after_correction",
+          "not_passed",
+          "revalidation_runs"
+        ],
+        "title": "CorrectionCycles",
+        "description": "Per checked item (one creative's brief or text): how it got to PASS inside the window."
+      },
       "CorrectionDecision": {
         "properties": {
           "note": {
@@ -16973,6 +17585,64 @@
           "reason"
         ],
         "title": "CoverageGap"
+      },
+      "CoverageGapCount": {
+        "properties": {
+          "rule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Id",
+            "description": "Null for gaps that cover the whole run."
+          },
+          "gaps": {
+            "type": "integer",
+            "title": "Gaps"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule_id",
+          "gaps"
+        ],
+        "title": "CoverageGapCount"
+      },
+      "CoverageSummary": {
+        "properties": {
+          "runs_with_gaps": {
+            "type": "integer",
+            "title": "Runs With Gaps"
+          },
+          "gaps_total": {
+            "type": "integer",
+            "title": "Gaps Total"
+          },
+          "runs_without_policy_context": {
+            "type": "integer",
+            "title": "Runs Without Policy Context"
+          },
+          "by_rule": {
+            "items": {
+              "$ref": "#/components/schemas/CoverageGapCount"
+            },
+            "type": "array",
+            "title": "By Rule",
+            "description": "At most 10, most frequent."
+          }
+        },
+        "type": "object",
+        "required": [
+          "runs_with_gaps",
+          "gaps_total",
+          "runs_without_policy_context",
+          "by_rule"
+        ],
+        "title": "CoverageSummary"
       },
       "CreativeCreate": {
         "properties": {
@@ -17688,6 +18358,57 @@
         ],
         "title": "CreativeVersionRead"
       },
+      "CreditTotals": {
+        "properties": {
+          "reservations": {
+            "type": "integer",
+            "title": "Reservations"
+          },
+          "reserved": {
+            "type": "integer",
+            "title": "Reserved"
+          },
+          "held": {
+            "type": "integer",
+            "title": "Held",
+            "description": "Kept after an unknown outcome until settled."
+          },
+          "committed": {
+            "type": "integer",
+            "title": "Committed"
+          },
+          "released": {
+            "type": "integer",
+            "title": "Released"
+          },
+          "units_reserved": {
+            "type": "integer",
+            "title": "Units Reserved"
+          },
+          "units_committed": {
+            "type": "integer",
+            "title": "Units Committed"
+          },
+          "units_outstanding": {
+            "type": "integer",
+            "title": "Units Outstanding",
+            "description": "Units still reserved or held."
+          }
+        },
+        "type": "object",
+        "required": [
+          "reservations",
+          "reserved",
+          "held",
+          "committed",
+          "released",
+          "units_reserved",
+          "units_committed",
+          "units_outstanding"
+        ],
+        "title": "CreditTotals",
+        "description": "Generation credits (integer units, not money) held for the jobs in scope."
+      },
       "DiffOp": {
         "properties": {
           "op": {
@@ -18058,6 +18779,68 @@
         "title": "DraftValidation",
         "description": "The latest check of a draft's current version, as the drafts list shows it."
       },
+      "DurationStats": {
+        "properties": {
+          "sample_jobs": {
+            "type": "integer",
+            "title": "Sample Jobs"
+          },
+          "mean_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Ms"
+          },
+          "p50_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50 Ms"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          },
+          "max_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sample_jobs",
+          "mean_ms",
+          "p50_ms",
+          "p95_ms",
+          "max_ms"
+        ],
+        "title": "DurationStats",
+        "description": "Created to completed, for succeeded jobs only. Null when there were none."
+      },
       "EdgeCreate": {
         "properties": {
           "edge_type": {
@@ -18352,6 +19135,24 @@
         ],
         "title": "ExtractionCode"
       },
+      "FailureCodeCount": {
+        "properties": {
+          "failure_code": {
+            "type": "string",
+            "title": "Failure Code"
+          },
+          "jobs": {
+            "type": "integer",
+            "title": "Jobs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "failure_code",
+          "jobs"
+        ],
+        "title": "FailureCodeCount"
+      },
       "Finding": {
         "properties": {
           "rule_id": {
@@ -18591,6 +19392,136 @@
         ],
         "title": "GateResult"
       },
+      "GenerationAnalytics": {
+        "properties": {
+          "window": {
+            "$ref": "#/components/schemas/AnalyticsWindow"
+          },
+          "sources": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/LiveSource"
+                },
+                {
+                  "$ref": "#/components/schemas/UnavailableSource"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "status",
+                "mapping": {
+                  "live": "#/components/schemas/LiveSource",
+                  "unavailable": "#/components/schemas/UnavailableSource"
+                }
+              }
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/GenerationTotals"
+          },
+          "by_state": {
+            "items": {
+              "$ref": "#/components/schemas/StateCount"
+            },
+            "type": "array",
+            "title": "By State"
+          },
+          "durations": {
+            "$ref": "#/components/schemas/DurationStats"
+          },
+          "top_failure_codes": {
+            "items": {
+              "$ref": "#/components/schemas/FailureCodeCount"
+            },
+            "type": "array",
+            "title": "Top Failure Codes",
+            "description": "At most 10, most frequent."
+          },
+          "by_model": {
+            "items": {
+              "$ref": "#/components/schemas/ModelUsage"
+            },
+            "type": "array",
+            "title": "By Model",
+            "description": "At most 20, most used."
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/GenerationDay"
+            },
+            "type": "array",
+            "title": "Daily",
+            "description": "Every day of the window, zero days included."
+          },
+          "credits": {
+            "$ref": "#/components/schemas/CreditTotals"
+          },
+          "spend": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GenerationSpend"
+              },
+              {
+                "$ref": "#/components/schemas/Unavailable"
+              }
+            ],
+            "title": "Spend",
+            "discriminator": {
+              "propertyName": "status",
+              "mapping": {
+                "available": "#/components/schemas/GenerationSpend",
+                "unavailable": "#/components/schemas/Unavailable"
+              }
+            }
+          }
+        },
+        "type": "object",
+        "required": [
+          "window",
+          "sources",
+          "totals",
+          "by_state",
+          "durations",
+          "top_failure_codes",
+          "by_model",
+          "daily",
+          "credits",
+          "spend"
+        ],
+        "title": "GenerationAnalytics"
+      },
+      "GenerationDay": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day",
+            "description": "Local day in the window's time_zone."
+          },
+          "jobs": {
+            "type": "integer",
+            "title": "Jobs"
+          },
+          "succeeded": {
+            "type": "integer",
+            "title": "Succeeded"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "jobs",
+          "succeeded",
+          "failed"
+        ],
+        "title": "GenerationDay"
+      },
       "GenerationEligibility": {
         "properties": {
           "creative_id": {
@@ -18731,6 +19662,186 @@
         ],
         "title": "GenerationModelList"
       },
+      "GenerationSpend": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "available",
+            "title": "Status",
+            "default": "available"
+          },
+          "currency": {
+            "type": "string",
+            "const": "USD",
+            "title": "Currency",
+            "default": "USD"
+          },
+          "ledger_committed_usd": {
+            "type": "string",
+            "title": "Ledger Committed Usd",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "ledger_committed_jobs": {
+            "type": "integer",
+            "title": "Ledger Committed Jobs"
+          },
+          "provider_reported_usd": {
+            "type": "string",
+            "title": "Provider Reported Usd",
+            "description": "Committed jobs whose provider status stated the cost.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "provider_reported_jobs": {
+            "type": "integer",
+            "title": "Provider Reported Jobs"
+          },
+          "estimate_only_usd": {
+            "type": "string",
+            "title": "Estimate Only Usd",
+            "description": "Committed jobs with no stated cost: their pre-submit estimate, not actual.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "estimate_only_jobs": {
+            "type": "integer",
+            "title": "Estimate Only Jobs"
+          },
+          "reserved_usd": {
+            "type": "string",
+            "title": "Reserved Usd",
+            "description": "Estimates still reserved: in flight, or outcome unknown.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "reserved_jobs": {
+            "type": "integer",
+            "title": "Reserved Jobs"
+          },
+          "released_jobs": {
+            "type": "integer",
+            "title": "Released Jobs",
+            "description": "Reservations released: the provider billed nothing."
+          },
+          "unreserved_jobs": {
+            "type": "integer",
+            "title": "Unreserved Jobs",
+            "description": "Jobs that never reserved spend (not submitted yet, or stopped before)."
+          },
+          "by_model": {
+            "items": {
+              "$ref": "#/components/schemas/SpendByModel"
+            },
+            "type": "array",
+            "title": "By Model"
+          },
+          "confirmed_billed": {
+            "$ref": "#/components/schemas/Unavailable"
+          },
+          "cost_per_usable_output": {
+            "$ref": "#/components/schemas/Unavailable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ledger_committed_usd",
+          "ledger_committed_jobs",
+          "provider_reported_usd",
+          "provider_reported_jobs",
+          "estimate_only_usd",
+          "estimate_only_jobs",
+          "reserved_usd",
+          "reserved_jobs",
+          "released_jobs",
+          "unreserved_jobs",
+          "by_model",
+          "confirmed_billed",
+          "cost_per_usable_output"
+        ],
+        "title": "GenerationSpend",
+        "description": "Provider spend from the NRC-6 spend ledger (jobs.provider_spend_state), as USD decimals.\n\nThe ledger keeps integer micro-USD; each amount here is that value divided by 1,000,000\nexactly. ledger_committed = provider_reported + estimate_only, and summed over every tenant\nit equals provider_spend.committed_usd_micros. An estimate is never reported as actual cost."
+      },
+      "GenerationTotals": {
+        "properties": {
+          "jobs": {
+            "type": "integer",
+            "title": "Jobs"
+          },
+          "succeeded": {
+            "type": "integer",
+            "title": "Succeeded"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "cancelled": {
+            "type": "integer",
+            "title": "Cancelled"
+          },
+          "unknown": {
+            "type": "integer",
+            "title": "Unknown",
+            "description": "Outcome unknown at the provider; credits stay held."
+          },
+          "needs_review": {
+            "type": "integer",
+            "title": "Needs Review"
+          },
+          "in_progress": {
+            "type": "integer",
+            "title": "In Progress",
+            "description": "Queued, running, waiting or cancel requested."
+          },
+          "failed_attempts": {
+            "type": "integer",
+            "title": "Failed Attempts",
+            "description": "Provider calls that were refused or failed before the provider accepted the request (jobs.attempt_count): retried ones and the one that failed a job."
+          },
+          "jobs_with_failed_attempts": {
+            "type": "integer",
+            "title": "Jobs With Failed Attempts"
+          },
+          "success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Success Rate",
+            "description": "succeeded / (succeeded + failed); null when neither happened."
+          },
+          "assets_generated": {
+            "type": "integer",
+            "title": "Assets Generated",
+            "description": "Stored images produced by these jobs."
+          }
+        },
+        "type": "object",
+        "required": [
+          "jobs",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "unknown",
+          "needs_review",
+          "in_progress",
+          "failed_attempts",
+          "jobs_with_failed_attempts",
+          "success_rate",
+          "assets_generated"
+        ],
+        "title": "GenerationTotals"
+      },
       "GrantRequest": {
         "properties": {
           "permission": {
@@ -18859,6 +19970,87 @@
         ],
         "title": "ImageRegion",
         "description": "Fractions (0..1) of the stored image's original width and height, top-left origin."
+      },
+      "InputKindOutcomes": {
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "finished": {
+            "type": "integer",
+            "title": "Finished",
+            "description": "Runs with an outcome."
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "needs_review": {
+            "type": "integer",
+            "title": "Needs Review"
+          },
+          "pass_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pass Rate",
+            "description": "passed / finished; null when finished is 0."
+          },
+          "fail_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fail Rate"
+          },
+          "needs_review_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs Review Rate"
+          },
+          "status": {
+            "type": "string",
+            "const": "available",
+            "title": "Status",
+            "default": "available"
+          },
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "runs",
+          "finished",
+          "passed",
+          "failed",
+          "needs_review",
+          "pass_rate",
+          "fail_rate",
+          "needs_review_rate",
+          "input_kind"
+        ],
+        "title": "InputKindOutcomes"
       },
       "InvalidationSource": {
         "type": "string",
@@ -19042,6 +20234,57 @@
           "max_accounts_per_set"
         ],
         "title": "LimitName"
+      },
+      "LiveSource": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "live",
+            "title": "Status",
+            "default": "live"
+          },
+          "source": {
+            "$ref": "#/components/schemas/AnalyticsSource"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "latest_record_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Record At",
+            "description": "Newest change in this source inside the window and scope; null when none."
+          },
+          "unsettled_records": {
+            "type": "integer",
+            "title": "Unsettled Records",
+            "description": "Records in the window whose state can still change (e.g. running jobs)."
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "description": "True only when the period is closed and nothing is unsettled, so the figures for this window will not change."
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "as_of",
+          "latest_record_at",
+          "unsettled_records",
+          "complete"
+        ],
+        "title": "LiveSource",
+        "description": "A source read directly when the request ran: its figures are current as of as_of."
       },
       "ManifestAsset": {
         "properties": {
@@ -19967,6 +21210,51 @@
         ],
         "title": "MetaConnectionRead"
       },
+      "MetricCapability": {
+        "properties": {
+          "metric": {
+            "$ref": "#/components/schemas/CanonicalMetric"
+          },
+          "support": {
+            "$ref": "#/components/schemas/MetricSupport"
+          },
+          "provider_metrics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Provider Metrics"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "metric",
+          "support",
+          "provider_metrics"
+        ],
+        "title": "MetricCapability"
+      },
+      "MetricSupport": {
+        "type": "string",
+        "enum": [
+          "supported",
+          "restricted",
+          "unsupported",
+          "unverified"
+        ],
+        "title": "MetricSupport"
+      },
       "MissingContextCode": {
         "type": "string",
         "enum": [
@@ -20015,6 +21303,58 @@
           "detail"
         ],
         "title": "MissingContextRead"
+      },
+      "ModelUsage": {
+        "properties": {
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "jobs": {
+            "type": "integer",
+            "title": "Jobs"
+          },
+          "succeeded": {
+            "type": "integer",
+            "title": "Succeeded"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "unknown": {
+            "type": "integer",
+            "title": "Unknown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "model",
+          "jobs",
+          "succeeded",
+          "failed",
+          "unknown"
+        ],
+        "title": "ModelUsage"
       },
       "Network": {
         "type": "string",
@@ -20412,6 +21752,77 @@
         ],
         "title": "Outcome",
         "description": "Overall result. PASS is not approval and does not make content ready to publish."
+      },
+      "OutcomeCounts": {
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "finished": {
+            "type": "integer",
+            "title": "Finished",
+            "description": "Runs with an outcome."
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "needs_review": {
+            "type": "integer",
+            "title": "Needs Review"
+          },
+          "pass_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pass Rate",
+            "description": "passed / finished; null when finished is 0."
+          },
+          "fail_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fail Rate"
+          },
+          "needs_review_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs Review Rate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "runs",
+          "finished",
+          "passed",
+          "failed",
+          "needs_review",
+          "pass_rate",
+          "fail_rate",
+          "needs_review_rate"
+        ],
+        "title": "OutcomeCounts"
       },
       "Overage": {
         "properties": {
@@ -24293,6 +25704,40 @@
         ],
         "title": "RuleExceptionRead"
       },
+      "RuleIssue": {
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "title": "Rule Id"
+          },
+          "mandatory": {
+            "type": "boolean",
+            "title": "Mandatory",
+            "description": "Mandatory in at least one counted run."
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "needs_review": {
+            "type": "integer",
+            "title": "Needs Review"
+          },
+          "unable_to_assess": {
+            "type": "integer",
+            "title": "Unable To Assess"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule_id",
+          "mandatory",
+          "failed",
+          "needs_review",
+          "unable_to_assess"
+        ],
+        "title": "RuleIssue"
+      },
       "RuleResult": {
         "properties": {
           "rule_id": {
@@ -24552,6 +25997,68 @@
           "minor"
         ],
         "title": "Severity"
+      },
+      "SocialAnalytics": {
+        "properties": {
+          "window": {
+            "$ref": "#/components/schemas/AnalyticsWindow"
+          },
+          "sources": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/LiveSource"
+                },
+                {
+                  "$ref": "#/components/schemas/UnavailableSource"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "status",
+                "mapping": {
+                  "live": "#/components/schemas/LiveSource",
+                  "unavailable": "#/components/schemas/UnavailableSource"
+                }
+              }
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "approvals": {
+            "$ref": "#/components/schemas/Unavailable"
+          },
+          "publications": {
+            "$ref": "#/components/schemas/Unavailable"
+          },
+          "engagement": {
+            "$ref": "#/components/schemas/Unavailable"
+          },
+          "per_post_usage": {
+            "$ref": "#/components/schemas/Unavailable"
+          },
+          "cost_per_published_post": {
+            "$ref": "#/components/schemas/Unavailable"
+          },
+          "channel_capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/ChannelCapability"
+            },
+            "type": "array",
+            "title": "Channel Capabilities"
+          }
+        },
+        "type": "object",
+        "required": [
+          "window",
+          "sources",
+          "approvals",
+          "publications",
+          "engagement",
+          "per_post_usage",
+          "cost_per_published_post",
+          "channel_capabilities"
+        ],
+        "title": "SocialAnalytics"
       },
       "SocialLimits": {
         "properties": {
@@ -25057,6 +26564,74 @@
         ],
         "title": "SourceReference"
       },
+      "SpendByModel": {
+        "properties": {
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "ledger_committed_usd": {
+            "type": "string",
+            "title": "Ledger Committed Usd",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "provider_reported_usd": {
+            "type": "string",
+            "title": "Provider Reported Usd",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "estimate_only_usd": {
+            "type": "string",
+            "title": "Estimate Only Usd",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "reserved_usd": {
+            "type": "string",
+            "title": "Reserved Usd",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "model",
+          "ledger_committed_usd",
+          "provider_reported_usd",
+          "estimate_only_usd",
+          "reserved_usd"
+        ],
+        "title": "SpendByModel"
+      },
       "StaleReason": {
         "type": "string",
         "enum": [
@@ -25072,6 +26647,23 @@
         ],
         "title": "StaleReason",
         "description": "Why an approval no longer covers what would be published. Once one of these is recorded\nfor an approval, the approval stays stale."
+      },
+      "StateCount": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/ExecutionState"
+          },
+          "jobs": {
+            "type": "integer",
+            "title": "Jobs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "jobs"
+        ],
+        "title": "StateCount"
       },
       "StudyAvailability": {
         "type": "string",
@@ -25887,6 +27479,83 @@
         ],
         "title": "TransitionCommandRequest"
       },
+      "Unavailable": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "unavailable",
+            "title": "Status",
+            "default": "unavailable"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/UnavailableReason"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Depends On",
+            "description": "Jira keys that make this figure available."
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason",
+          "message",
+          "depends_on"
+        ],
+        "title": "Unavailable",
+        "description": "A figure the API cannot give. Show the message; never render it as zero."
+      },
+      "UnavailableReason": {
+        "type": "string",
+        "enum": [
+          "DEPENDENCY_NOT_BUILT",
+          "NOT_PERMITTED",
+          "PROVIDER_ACCESS_PENDING"
+        ],
+        "title": "UnavailableReason"
+      },
+      "UnavailableSource": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "unavailable",
+            "title": "Status",
+            "default": "unavailable"
+          },
+          "source": {
+            "$ref": "#/components/schemas/AnalyticsSource"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/UnavailableReason"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Depends On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "reason",
+          "message",
+          "depends_on"
+        ],
+        "title": "UnavailableSource"
+      },
       "UploadCreate": {
         "properties": {
           "study_id": {
@@ -26404,6 +28073,103 @@
         ],
         "title": "ValidationAccepted"
       },
+      "ValidationAnalytics": {
+        "properties": {
+          "window": {
+            "$ref": "#/components/schemas/AnalyticsWindow"
+          },
+          "sources": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/LiveSource"
+                },
+                {
+                  "$ref": "#/components/schemas/UnavailableSource"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "status",
+                "mapping": {
+                  "live": "#/components/schemas/LiveSource",
+                  "unavailable": "#/components/schemas/UnavailableSource"
+                }
+              }
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/OutcomeCounts"
+          },
+          "by_input_kind": {
+            "items": {
+              "$ref": "#/components/schemas/InputKindOutcomes"
+            },
+            "type": "array",
+            "title": "By Input Kind",
+            "description": "brief and text."
+          },
+          "image": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/InputKindOutcomes"
+              },
+              {
+                "$ref": "#/components/schemas/Unavailable"
+              }
+            ],
+            "title": "Image",
+            "discriminator": {
+              "propertyName": "status",
+              "mapping": {
+                "available": "#/components/schemas/InputKindOutcomes",
+                "unavailable": "#/components/schemas/Unavailable"
+              }
+            }
+          },
+          "rule_issues": {
+            "items": {
+              "$ref": "#/components/schemas/RuleIssue"
+            },
+            "type": "array",
+            "title": "Rule Issues",
+            "description": "At most 20, most failures first."
+          },
+          "rules_with_issues": {
+            "type": "integer",
+            "title": "Rules With Issues",
+            "description": "All rules with an issue, beyond the 20 shown."
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/CoverageSummary"
+          },
+          "corrections": {
+            "$ref": "#/components/schemas/CorrectionCycles"
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationDay"
+            },
+            "type": "array",
+            "title": "Daily"
+          }
+        },
+        "type": "object",
+        "required": [
+          "window",
+          "sources",
+          "totals",
+          "by_input_kind",
+          "image",
+          "rule_issues",
+          "rules_with_issues",
+          "coverage",
+          "corrections",
+          "daily"
+        ],
+        "title": "ValidationAnalytics"
+      },
       "ValidationContextRead": {
         "properties": {
           "validation_run_id": {
@@ -26622,6 +28388,40 @@
           "input_kind"
         ],
         "title": "ValidationCreate"
+      },
+      "ValidationDay": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day"
+          },
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "needs_review": {
+            "type": "integer",
+            "title": "Needs Review"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "runs",
+          "passed",
+          "failed",
+          "needs_review"
+        ],
+        "title": "ValidationDay"
       },
       "ValidationInputKind": {
         "type": "string",
