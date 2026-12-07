@@ -618,6 +618,14 @@ def _object_story_id(publication: Publication, rt: AdsRuntime) -> str:
     return post_id
 
 
+async def _require_no_run(db: AsyncSession, tenant_id: UUID, publication_id: UUID) -> None:
+    existing = await db.scalar(
+        select(AdRun.id).where(AdRun.tenant_id == tenant_id, AdRun.publication_id == publication_id)
+    )
+    if existing is not None:
+        raise AdRunExistsError(details={"ad_run_id": str(existing)})
+
+
 async def create_run(
     db: AsyncSession,
     ctx: TenantContext,
@@ -645,13 +653,7 @@ async def create_run(
     # Reads only before the guard: on a stale approval it commits its own evidence.
     publication = await _publication(db, ctx, data.publication_id)
     object_story_id = _object_story_id(publication, rt)
-    existing = await db.scalar(
-        select(AdRun.id).where(
-            AdRun.tenant_id == ctx.tenant_id, AdRun.publication_id == publication.id
-        )
-    )
-    if existing is not None:
-        raise AdRunExistsError(details={"ad_run_id": str(existing)})
+    await _require_no_run(db, ctx.tenant_id, publication.id)
     await _require_not_stopped(db, ctx.tenant_id)
     await _guard(db, rt, publication)
 
@@ -712,8 +714,11 @@ async def create_run(
             age_max=data.audience.age_max,
         ),
     )
-    # Locked until commit: two runs of one study cannot both pass the cap.
+    # Locked until commit: two runs of one study cannot both pass the cap. It also serialises
+    # two creates for the same post, so the second sees the first here instead of hitting the
+    # unique constraint.
     study_settings = await _study_settings(db, ctx.tenant_id, study_id, lock=True)
+    await _require_no_run(db, ctx.tenant_id, publication.id)
     await _check_cap(
         db,
         study_settings,
