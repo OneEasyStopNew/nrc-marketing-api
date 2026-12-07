@@ -29,8 +29,9 @@ DOCS = Path(__file__).resolve().parents[1] / "docs" / "social-accounts.md"
 # (version, fingerprint of the whole record). Changing a record without bumping its version
 # fails here. After bumping, put the new pair here (print it with _fingerprint).
 KNOWN = {
-    Network.FACEBOOK: ("meta-v26.0-2026-11-25", "bea609b18639ca86"),
-    Network.INSTAGRAM: ("meta-v26.0-2026-11-25", "b4bd8281bf8d2a26"),
+    # Bumped by NRC-14: Facebook text and short video (Page Reel) are built.
+    Network.FACEBOOK: ("meta-v26.0-2026-12-01", "a04ed5168ceeafeb"),
+    Network.INSTAGRAM: ("meta-v26.0-2026-12-01", "cab8bdd2b4f70a74"),
     Network.THREADS: ("threads-v1.0-2026-12-01", "02f60ab31ad27ebe"),
     Network.TIKTOK: ("tiktok-v2-2026-12-01-nrc35", "f85b47ea029418cc"),
     Network.LINKEDIN: ("linkedin-202611-2026-12-01", "fc741aef3f8e0d91"),
@@ -122,7 +123,8 @@ def test_each_account_state_has_its_own_availability(
 
     assert availability(state, facebook) is expected
     publishable = expected in {Availability.AVAILABLE, Availability.TEST_ONLY}
-    assert publishable_types(state, facebook) == ([ContentType.IMAGE] if publishable else [])
+    built = [ContentType.TEXT, ContentType.IMAGE, ContentType.SHORT_VIDEO]
+    assert publishable_types(state, facebook) == (built if publishable else [])
 
 
 def test_a_network_without_a_built_content_type_never_publishes() -> None:

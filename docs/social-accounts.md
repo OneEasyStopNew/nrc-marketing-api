@@ -17,6 +17,8 @@ provider: no real provider access is needed, and tests use fakes only.
 
 Admins are members with `membership:manage` (role `admin`); all writes above need it.
 
+Each set can also have one Meta ad account (NRC-51, `docs/meta-ads-accounts.md`).
+
 ## Who can do what
 
 | Caller | Sees accounts | Can publish |
@@ -115,7 +117,7 @@ the registry; `tests/test_channel_capabilities.py` checks this table matches it.
 <!-- matrix:start -->
 | Network | text | image | multi_image | video | short_video | story | link |
 |---|---|---|---|---|---|---|---|
-| facebook | supported | supported, built | supported | supported | supported | supported | supported |
+| facebook | supported, built | supported, built | supported | supported | supported, built | supported | supported |
 | instagram | unsupported | supported | supported | supported | supported | supported | unsupported |
 | threads | supported | supported | supported | supported | supported | unsupported | supported |
 | tiktok | unsupported | supported, built | supported, built | supported, built | supported, built | unsupported | unsupported |
@@ -133,10 +135,12 @@ length, YouTube Analytics API details.
 
 ## Pending (not done here)
 
-- Real publishing and the scheduler: NRC-14 (Facebook), NRC-15 / NRC-32 (Instagram, Reels,
-  Stories, carousels), connector tickets above. Facebook image and TikTok (NRC-35: photo,
-  multi-photo and video, see docs/tiktok-accounts.md) are `enabled`; TikTok sends still wait
-  for NRC-14 to call the TikTok publisher.
+- Real publishing and the scheduler: NRC-14 (Facebook, see `docs/publications.md`) enables
+  Facebook text, image and short video (Page Reel); NRC-15 / NRC-32 (Instagram, Stories,
+  carousels) and the connector tickets above follow. TikTok (NRC-35: photo, multi-photo and
+  video, see docs/tiktok-accounts.md) is `enabled` in the matrix, but TikTok sends still wait
+  for the scheduler to call the TikTok publisher. Until they ship, only Facebook Page accounts
+  can pass the gate.
 - Invalidating unsent approvals when capabilities change: NRC-12 / NRC-14 act on
   `CAPABILITY_CHANGED`. This ticket provides the version and the block, not the approval records.
 - Provider app review, audits and allowlists (Meta App Review, TikTok audit, LinkedIn Community

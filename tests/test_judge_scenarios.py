@@ -291,7 +291,7 @@ async def test_a_scene_brief_with_nothing_relevant_passes_and_opens_the_gate(
             ValidationRun.id == UUID(run["validation_run_id"])
         )
     )
-    assert stored == judging.PROMPT_TEMPLATE_VERSION == "judge-prompt-v2"
+    assert stored == judging.PROMPT_TEMPLATE_VERSION == "judge-prompt-v3"
 
 
 async def test_a_scene_that_implies_a_violation_fails_with_the_brief_quote(

@@ -7,7 +7,7 @@ API. The app role may not delete either table. marketing_worker gets nothing yet
 publication dispatcher (NRC-14) grants what it uses when it starts calling the TikTok publisher.
 
 Revision ID: 7c3a9e5d2f14
-Revises: b7d1e4a9c352
+Revises: c52d8a7e9f14
 Create Date: 2026-12-01 12:00:00.000000
 """
 
@@ -18,7 +18,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "7c3a9e5d2f14"
-down_revision: str | None = "b7d1e4a9c352"
+down_revision: str | None = "c52d8a7e9f14"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

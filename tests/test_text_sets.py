@@ -3,6 +3,7 @@
 # Tenant A's graph is checked by code alone (conftest default), so fields need no model call and
 # the simulator scenario only drives the suggestion step.
 
+import json
 from collections.abc import Iterator
 from typing import Any
 from uuid import UUID, uuid4
@@ -27,7 +28,7 @@ from app.services.validations import (
     VALIDATION_RUN_EVENT,
 )
 from app.workers.connector import JobRunHandler, ValidationJobHandler, run_once
-from tests.conftest import APP_ROLE, WORKER_ROLE, AuthHeaders, Sessions, World, as_role
+from tests.conftest import APP_ROLE, WORKER_ROLE, AuthHeaders, Sessions, World, as_role, owner_sql
 
 API = "/v1/marketing"
 CLEAN_PROMPT = "Adults with high blood pressure talk with a nurse in a bright clinic waiting room."
@@ -84,6 +85,7 @@ async def _creative(
     world: World,
     prompt: str = CLEAN_PROMPT,
     caption: str | None = None,
+    image_text: str | None = None,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "study_id": str(world.a.study_id),
@@ -94,6 +96,8 @@ async def _creative(
     }
     if caption is not None:
         body["caption"] = caption
+    if image_text is not None:
+        body["image_text"] = image_text
     response = await client.post(
         f"{API}/creatives",
         headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
@@ -164,7 +168,7 @@ async def test_a_brief_only_draft_validates_its_brief_and_needs_no_suggestion(
     accepted = await _accepted(client, auth, world, creative)
     assert accepted["state"] == "QUEUED"
     assert [f["input_kind"] for f in accepted["fields"]] == ["brief"]
-    assert accepted["not_provided"] == ["text"]
+    assert accepted["not_provided"] == ["image_text", "text"]
     pending = await _read(client, auth, world, accepted["text_set_id"])
     assert (pending["state"], pending["outcome"], pending["suggestions"]["result"]) == (
         "QUEUED",
@@ -205,13 +209,16 @@ async def test_each_field_is_flagged_and_a_failed_field_gets_a_checked_suggestio
     suggestions = done["suggestions"]
     assert (suggestions["result"], suggestions["is_simulated"]) == ("READY", True)
     assert suggestions["prompt_version"] == text_suggestions.PROMPT_VERSION
-    # The caption's simulated fix still lacks the disclosure, so the code checks drop it.
-    (item,) = suggestions["items"]
+    # The caption's simulated fix still lacks the disclosure, so the code checks drop it. The
+    # brief gets the simulator's two options, in the order stored.
+    item, second = suggestions["items"]
     assert (item["input_kind"], item["rule_ids"], item["scope"]) == (
         "brief",
         ["REC-04"],
         "FLAGGED_PART",
     )
+    assert second["input_kind"] == "brief"
+    assert second["replacement"] == f"{item['replacement']} [SIMULATED: second option]"
     assert "Guaranteed" not in item["replacement"]
     assert item["rationale"].startswith("SIMULATED: ")
 
@@ -498,3 +505,195 @@ async def test_neither_role_can_change_a_stored_suggestion(
         with pytest.raises(DBAPIError, match="permission denied for table text_"):
             await connection.execute(text(statement))
         await savepoint.rollback()
+
+
+# Words to appear inside the image (F64): the third field of a set, between brief and caption.
+# S02, S17 and S18 of the text validation scenarios.
+S02_IMAGE_TEXT = "Research study for adults with high blood pressure"
+S17_IMAGE_TEXT = "Ages 18-65 only. Join our blood pressure study"
+S18_IMAGE_TEXT = "Guaranteed results. $300 for your time"
+AGES_CAPTION = (
+    "Adults aged 18 to 75 with high blood pressure may be able to take part in a study of an "
+    f"investigational treatment for blood pressure. {DISCLOSURE}"
+)
+
+
+async def test_image_text_is_the_second_field_of_a_set(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    creative = await _creative(client, auth, world, caption=AGES_CAPTION, image_text=S02_IMAGE_TEXT)
+
+    accepted = await _accepted(client, auth, world, creative)
+    assert [f["input_kind"] for f in accepted["fields"]] == ["brief", "image_text", "text"]
+    assert accepted["not_provided"] == []
+    await _work(sessions)
+    done = await _read(client, auth, world, accepted["text_set_id"])
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "PASS")
+    assert [f["input_kind"] for f in done["fields"]] == ["brief", "image_text", "text"]
+    assert done["not_provided"] == []
+    assert done["suggestions"]["result"] == "NOT_NEEDED"
+
+
+async def test_a_draft_without_image_text_lists_it_as_not_provided(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    creative = await _creative(client, auth, world, caption=CLEAN_CAPTION)
+
+    accepted = await _accepted(client, auth, world, creative)
+    await _work(sessions)
+    done = await _read(client, auth, world, accepted["text_set_id"])
+
+    assert [f["input_kind"] for f in done["fields"]] == ["brief", "text"]
+    assert done["not_provided"] == ["image_text"]
+    # Nothing is missing that the outcome should count against the draft.
+    assert done["outcome"] == "PASS"
+
+
+async def test_a_wrong_age_range_in_image_text_flags_that_field_only(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    creative = await _creative(client, auth, world, caption=AGES_CAPTION, image_text=S17_IMAGE_TEXT)
+    accepted = await _accepted(client, auth, world, creative)
+
+    await _work(sessions)
+    done = await _read(client, auth, world, accepted["text_set_id"])
+
+    assert done["outcome"] == "FAIL"
+    by_kind = {f["input_kind"]: f for f in done["fields"]}
+    assert by_kind["brief"]["outcome"] == by_kind["text"]["outcome"] == "PASS"
+    assert by_kind["image_text"]["outcome"] == "FAIL"
+    assert [x["rule_id"] for x in by_kind["image_text"]["findings"]] == ["REC-08"]
+    items = done["suggestions"]["items"]
+    assert [(i["input_kind"], i["rule_ids"]) for i in items] == [("image_text", ["REC-08"])] * 2
+    assert "18-65" not in items[0]["replacement"]
+
+
+async def test_a_promise_and_a_payment_in_image_text_are_both_flagged(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    creative = await _creative(client, auth, world, caption=AGES_CAPTION, image_text=S18_IMAGE_TEXT)
+    accepted = await _accepted(client, auth, world, creative)
+
+    await _work(sessions)
+    done = await _read(client, auth, world, accepted["text_set_id"])
+
+    by_kind = {f["input_kind"]: f for f in done["fields"]}
+    failed = {r["rule_id"] for r in by_kind["image_text"]["rule_results"] if r["result"] == "FAIL"}
+    # REC-06 (payment emphasis) is a model-judged rule in this fixture graph; with the model off
+    # it fails only in the synthetic graph (tests/test_rules.py asserts all three there).
+    assert failed == {"REC-04", "REC-08"}
+    assert "REC-07" not in {r["rule_id"] for r in by_kind["image_text"]["rule_results"]}
+    # The part that follows: the field gets an option and it reaches the GET (best first).
+    kinds = {i["input_kind"] for i in done["suggestions"]["items"]}
+    assert "image_text" in kinds
+
+
+async def test_unchanged_image_text_keeps_its_result_when_a_caption_is_added(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    # Decided 2 Dec: a field whose text and context are unchanged returns its stored result.
+    creative = await _creative(client, auth, world, image_text=S02_IMAGE_TEXT)
+    await _accepted(client, auth, world, creative)
+    await _work(sessions)
+    patched = await client.patch(
+        f"{API}/creatives/{creative['id']}",
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": f'"{creative["version"]}"'}),
+        json={"caption": AGES_CAPTION},
+    )
+    assert patched.status_code == 200, patched.text
+
+    second = await _accepted(client, auth, world, patched.json())
+
+    # A reused field is stored again at once; only the caption is queued to be checked.
+    states = {f["input_kind"]: f["state"] for f in second["fields"]}
+    assert states == {"brief": "SUCCEEDED", "image_text": "SUCCEEDED", "text": "QUEUED"}
+
+
+async def test_image_text_over_the_draft_limit_is_refused_before_validation(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World
+) -> None:
+    response = await client.post(
+        f"{API}/creatives",
+        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={
+            "study_id": str(world.a.study_id),
+            "prompt": CLEAN_PROMPT,
+            "image_text": "x" * 301,
+            "language": "en",
+            "channel": "facebook",
+            "post_format": "feed_image",
+        },
+    )
+
+    assert response.status_code == 422
+
+
+class ThreeOptionJudge(SimulatedTextJudge):
+    # Answers the suggestion step with three options for the first failed field: the first one
+    # still breaks a code rule (it keeps "Guaranteed"), so only the other two may come back.
+    async def judge(self, request: JudgeRequest) -> JudgeReply:
+        if request.purpose != "suggest":
+            return await super().judge(request)
+        field = request.suggest_fields[0]
+        options = [
+            f"{field.text} Guaranteed.",
+            "A clean option about the study.",
+            "Another clean option about the study.",
+        ]
+        answer = {
+            "suggestions": [
+                {
+                    "input_kind": field.input_kind,
+                    "replacement": text,
+                    "scope": "WHOLE_FIELD",
+                    "rule_ids": list(field.failed_rule_ids),
+                    "rationale": "Stub option.",
+                }
+                for text in options
+            ]
+        }
+        return self._reply(json.dumps(answer), "end_turn")
+
+
+async def test_three_options_are_stored_and_read_back_best_first_without_the_rule_breaker(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    creative = await _creative(client, auth, world, RISKY_PROMPT, CLEAN_CAPTION)
+    accepted = await _accepted(client, auth, world, creative)
+
+    await _work(sessions, judge=ThreeOptionJudge())
+    done = await _read(client, auth, world, accepted["text_set_id"])
+
+    items = done["suggestions"]["items"]
+    assert [i["replacement"] for i in items] == [
+        "A clean option about the study.",
+        "Another clean option about the study.",
+    ]
+    assert {i["input_kind"] for i in items} == {"brief"}
+
+
+async def test_a_text_set_made_before_image_text_does_not_read_as_not_provided(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    # An older set has no image_text run, but its version now holds image text: that text was never
+    # checked, so it is not "not provided" and the set cannot read as a clean PASS.
+    creative = await _creative(client, auth, world, image_text=S02_IMAGE_TEXT)
+    accepted = await _accepted(client, auth, world, creative)
+    await _work(sessions)
+    await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "UPDATE text_validation_sets SET field_runs = field_runs - 'image_text' WHERE id = :id",
+        {"id": accepted["text_set_id"]},
+    )
+
+    done = await _read(client, auth, world, accepted["text_set_id"])
+
+    assert "image_text" not in done["not_provided"]
+    assert [f["input_kind"] for f in done["fields"]] == ["brief"]
+    assert (done["outcome"], done["is_current"]) == ("NEEDS_REVIEW", False)

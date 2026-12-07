@@ -9,7 +9,13 @@ from pydantic import Field, model_validator
 
 # Gate, Outcome, Severity and ValidationInputKind live with the models because validation runs
 # and policy rules store them; they are re-exported here for the API schemas.
-from app.models.enums import ExecutionState, SuggestionFailure, SuggestionScope, SuggestionState
+from app.models.enums import (
+    ExecutionState,
+    RegionSource,
+    SuggestionFailure,
+    SuggestionScope,
+    SuggestionState,
+)
 from app.models.enums import Gate as Gate
 from app.models.enums import Outcome as Outcome
 from app.models.enums import Severity as Severity
@@ -82,6 +88,9 @@ class Finding(ApiModel):
     source: SourceReference
     text_span: TextSpan | None = None
     image_region: ImageRegion | None = None
+    region_source: RegionSource | None = Field(
+        default=None, description="Set with image_region: ocr, or a vision model's estimate."
+    )
     offending_excerpt: str | None = None
     suggested_correction: str | None = None
     needs_human_decision: bool
@@ -165,8 +174,8 @@ class TextSuggestions(ApiModel):
     model_id: str | None = None
     prompt_version: str | None = None
     items: list[TextSuggestionItem] = Field(
-        description="Proposals only: edit the creative (new version) and validate again; a "
-        "suggestion is not validated itself."
+        description="Up to three options per failed field, the best first. Proposals only: edit "
+        "the creative (new version) and validate again; a suggestion is not validated itself."
     )
 
 
