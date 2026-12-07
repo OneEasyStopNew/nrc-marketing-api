@@ -114,8 +114,11 @@ def test_rehearsed_pass_caption() -> None:
     assert evaluation.findings == []
 
 
-@pytest.mark.parametrize("stated", ["aged 21 to 65", "ages 21-65", "aged 21\u201365"])
+@pytest.mark.parametrize(
+    "stated", ["aged 16 to 80", "ages 16-80", "aged 16\u201380", "aged 21 to 80", "aged 15 to 65"]
+)
 def test_age_range_outside_the_approved_facts_fails(stated: str) -> None:
+    # Any part of the range beyond 18 to 75 claims people eligible who are not.
     text = f"Adults {stated} may join this research study. Taking part is voluntary."
 
     evaluation = rules.evaluate_text(TEXT, text, _policy(), FACTS)
@@ -125,20 +128,63 @@ def test_age_range_outside_the_approved_facts_fails(stated: str) -> None:
     assert finding.rule_id == "REC-08"
     assert finding.offending_excerpt == stated
     assert finding.suggested_correction == "aged 18 to 75"
+    assert finding.needs_human_decision is False
+
+
+@pytest.mark.parametrize(
+    "stated", ["aged 21 to 65", "ages 21-65", "aged 21\u201365", "aged 18 to 70"]
+)
+def test_age_range_inside_the_approved_facts_needs_review(stated: str) -> None:
+    # Narrower than 18 to 75 is not false, but it tells eligible people they can't join: a
+    # person decides (NRC to confirm), so it is neither a pass nor a fail.
+    text = f"Adults {stated} may join this research study. Taking part is voluntary."
+
+    evaluation = rules.evaluate_text(TEXT, text, _policy(), FACTS)
+
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+    (finding,) = evaluation.findings
+    assert finding.rule_id == "REC-08"
+    assert finding.offending_excerpt == stated
+    assert finding.needs_human_decision is True
+    assert finding.suggested_correction == "aged 18 to 75"
+    assert "narrower" in finding.explanation
+    results = {r.rule_id: r.result for r in evaluation.rule_results}
+    assert results["REC-08"] is RuleResultValue.NEEDS_REVIEW
+
+
+def test_a_range_inside_and_a_range_outside_in_one_text_still_fails() -> None:
+    text = f"Adults aged 21 to 65 or aged 16 to 80 may join. {DISCLOSURE}"
+
+    evaluation = rules.evaluate_text(TEXT, text, _policy(), FACTS)
+
+    assert evaluation.outcome is Outcome.FAIL
+    assert [f.needs_human_decision for f in evaluation.findings] == [True, False]
+    results = {r.rule_id: r.result for r in evaluation.rule_results}
+    assert results["REC-08"] is RuleResultValue.FAIL
+
+
+def test_a_reversed_range_fails_even_when_both_ends_are_inside() -> None:
+    text = "Adults aged 65 to 21 may join this research study. Taking part is voluntary."
+
+    evaluation = rules.evaluate_text(TEXT, text, _policy(), FACTS)
+
+    assert evaluation.outcome is Outcome.FAIL
+
+
+def test_any_range_fails_when_the_study_facts_give_no_ages() -> None:
+    facts = FACTS.model_copy(update={"min_age": None, "max_age": None})
+    text = "Adults aged 21 to 65 may join this research study. Taking part is voluntary."
+
+    evaluation = rules.evaluate_text(TEXT, text, _policy(), facts)
+
+    assert evaluation.outcome is Outcome.FAIL
 
 
 @pytest.mark.parametrize(
     "stated",
-    [
-        "between the ages of 18 and 65",
-        "between the age of 18 and 65",
-        "18 to 80 years old",
-        "18-80 years old",
-        "21 to 65 years of age",
-        "aged 18 to 80 years old",
-    ],
+    ["18 to 80 years old", "18-80 years old", "aged 18 to 80 years old", "17 to 75 years of age"],
 )
-def test_other_wordings_of_a_wrong_age_range_fail(stated: str) -> None:
+def test_other_wordings_of_an_outside_age_range_fail(stated: str) -> None:
     text = f"Adults {stated} may join this research study. Taking part is voluntary."
 
     evaluation = rules.evaluate_text(TEXT, text, _policy(), FACTS)
@@ -148,6 +194,27 @@ def test_other_wordings_of_a_wrong_age_range_fail(stated: str) -> None:
     (finding,) = evaluation.findings
     assert finding.rule_id == "REC-08"
     assert finding.suggested_correction == "aged 18 to 75"
+
+
+@pytest.mark.parametrize(
+    "stated",
+    [
+        "between the ages of 18 and 65",
+        "between the age of 18 and 65",
+        "21 to 65 years of age",
+        "aged 21 to 65 years old",
+    ],
+)
+def test_other_wordings_of_an_inside_age_range_need_review(stated: str) -> None:
+    text = f"Adults {stated} may join this research study. Taking part is voluntary."
+
+    evaluation = rules.evaluate_text(TEXT, text, _policy(), FACTS)
+
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+    # One finding per stated range, even when two wordings match the same numbers.
+    (finding,) = evaluation.findings
+    assert finding.rule_id == "REC-08"
+    assert finding.needs_human_decision is True
 
 
 @pytest.mark.parametrize(
@@ -232,7 +299,7 @@ def test_unknown_rule_is_unable_to_assess_and_needs_review() -> None:
 
 
 def test_gates_follow_their_rules() -> None:
-    evaluation = rules.evaluate_text(TEXT, f"Adults aged 30 to 40. {DISCLOSURE}", _policy(), FACTS)
+    evaluation = rules.evaluate_text(TEXT, f"Adults aged 30 to 90. {DISCLOSURE}", _policy(), FACTS)
 
     gates = {gate.gate.value: gate.outcome for gate in evaluation.gates}
     assert gates == {
@@ -240,6 +307,14 @@ def test_gates_follow_their_rules() -> None:
         "study_facts": Outcome.FAIL,
         "policy": Outcome.PASS,
     }
+
+
+def test_a_narrower_age_range_leaves_the_study_facts_gate_to_a_person() -> None:
+    evaluation = rules.evaluate_text(TEXT, f"Adults aged 30 to 40. {DISCLOSURE}", _policy(), FACTS)
+
+    gates = {gate.gate.value: gate.outcome for gate in evaluation.gates}
+    assert gates["study_facts"] is Outcome.NEEDS_REVIEW
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
 
 
 # Graph rules (evaluate_graph_rules): the rules a context manifest selected, checked from their
@@ -373,7 +448,7 @@ def test_graph_study_fact_rules_use_the_registry() -> None:
     facts = _graph_rule("REC-08", check_type=CheckType.DETERMINISTIC, gate=Gate.STUDY_FACTS)
 
     clean = rules.evaluate_graph_rules(PASSING_CAPTION, [disclosure, facts], FACTS)
-    wrong = rules.evaluate_graph_rules("Adults aged 30 to 40.", [disclosure, facts], FACTS)
+    wrong = rules.evaluate_graph_rules("Adults aged 30 to 90.", [disclosure, facts], FACTS)
 
     assert clean.outcome is Outcome.PASS
     assert {r.rule_id: r.result for r in wrong.rule_results} == {
@@ -579,8 +654,19 @@ def _code_fails(text: str) -> set[str]:
 
 
 def test_a_wrong_age_range_in_image_text_fails_the_study_facts_rule() -> None:
-    # S17: the image says 18 to 65, the approved range is 18 to 75.
-    assert _code_fails("Ages 18-65 only. Join our blood pressure study") == {"REC-08"}
+    # S17: the image says 16 to 80, the approved range is 18 to 75.
+    assert _code_fails("Ages 16-80 only. Join our blood pressure study") == {"REC-08"}
+
+
+def test_a_narrower_age_range_in_image_text_needs_review_not_a_fail() -> None:
+    # 18 to 65 sits inside 18 to 75: a person decides, and generation waits for that.
+    text = "Ages 18-65 only. Join our blood pressure study"
+    evaluation = rules.evaluate_text(IMAGE_TEXT, text, _policy(), FACTS)
+
+    assert _code_fails(text) == set()
+    assert evaluation.outcome is Outcome.NEEDS_REVIEW
+    results = {r.rule_id: r.result for r in evaluation.rule_results}
+    assert results["REC-08"] is RuleResultValue.NEEDS_REVIEW
 
 
 def test_a_promise_and_an_unapproved_payment_in_image_text_fail() -> None:
