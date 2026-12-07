@@ -1,0 +1,181 @@
+{
+  "_note": "NRC-34 sample responses for connecting a Threads profile. All data is synthetic. Validated against the API schemas by tests/test_contract.py. Flow: POST /integrations/threads/connect -> send the browser to authorization_url -> Threads -> GET /webhooks/threads/oauth/callback (this API) -> 303 to <web>/accounts?threads_connection=<id>&threads_connect=confirm_account (or reconnected, or failed&reason=...) -> GET the connection -> admin confirms the profile shown -> POST .../confirm. Listing and disconnecting use the shared /channel-accounts endpoints. Tokens never reach the browser.",
+  "threads_connect_started": {
+    "request": "POST /v1/marketing/integrations/threads/connect  (X-Tenant-Id: 7b0e6a52-...)  {\"return_path\": \"/accounts\"}",
+    "status": 201,
+    "schema": "ThreadsConnectStarted",
+    "body": {
+      "connection_id": "d4a2b8e1-6c3f-4a7b-9e5d-2f1a0b3c4d51",
+      "authorization_url": "https://threads.com/oauth/authorize?client_id=987654321&redirect_uri=https%3A%2F%2Fapi.example.org%2Fwebhooks%2Fthreads%2Foauth%2Fcallback&scope=threads_basic%2Cthreads_content_publish&response_type=code&state=7b0e6a523c1d4f8e9a2b5d6c7e8f9a01.<secret>",
+      "expires_at": "2026-12-01T09:10:00Z"
+    }
+  },
+  "threads_connection_awaiting_confirmation": {
+    "request": "GET /v1/marketing/integrations/threads/connections/d4a2b8e1-6c3f-4a7b-9e5d-2f1a0b3c4d51  (only the admin who started it)",
+    "status": 200,
+    "schema": "ThreadsConnectionRead",
+    "body": {
+      "connection_id": "d4a2b8e1-6c3f-4a7b-9e5d-2f1a0b3c4d51",
+      "status": "AWAITING_SELECTION",
+      "error_code": null,
+      "expires_at": "2026-12-01T09:13:05Z",
+      "profile": {
+        "threads_user_id": "17841401234567890",
+        "username": "synthetic.clinic",
+        "name": "Synthetic Clinic",
+        "can_publish": true,
+        "missing_permissions": [],
+        "already_connected": false
+      }
+    }
+  },
+  "threads_connection_failed": {
+    "request": "GET /v1/marketing/integrations/threads/connections/d4a2b8e1-6c3f-4a7b-9e5d-2f1a0b3c4d51  after the person cancelled on Threads",
+    "status": 200,
+    "schema": "ThreadsConnectionRead",
+    "body": {
+      "connection_id": "d4a2b8e1-6c3f-4a7b-9e5d-2f1a0b3c4d51",
+      "status": "FAILED",
+      "error_code": "login_cancelled",
+      "expires_at": "2026-12-01T09:10:00Z",
+      "profile": null
+    }
+  },
+  "threads_account_confirmed": {
+    "request": "POST /v1/marketing/integrations/threads/connections/d4a2b8e1-6c3f-4a7b-9e5d-2f1a0b3c4d51/confirm  {\"threads_user_id\": \"17841401234567890\"}",
+    "status": 200,
+    "schema": "ChannelAccountRead",
+    "body": {
+      "id": "5e9c1f2a-8b7d-4c6e-a3f1-0d2e4b6a8c90",
+      "channel": "threads",
+      "provider_account_id": "17841401234567890",
+      "name": "Synthetic Clinic",
+      "handle": "synthetic.clinic",
+      "state": "TEST_ONLY",
+      "state_reason": "The Threads app has no Advanced Access yet: only its Threads testers can publish.",
+      "can_publish": true,
+      "permissions": [
+        "threads_basic",
+        "threads_content_publish"
+      ],
+      "missing_permissions": [],
+      "connected_by": "admin-sub-1",
+      "connected_at": "2026-12-01T09:04:10Z",
+      "expires_at": "2027-01-30T09:04:09Z",
+      "last_checked_at": "2026-12-01T09:04:10Z",
+      "disconnected_at": null,
+      "capabilities": {
+        "version": "threads-v1.0-2026-12-01-nrc34",
+        "text_only": true,
+        "requires_media": false,
+        "image": true,
+        "video": true,
+        "formats": [],
+        "image_mime_types": [
+          "image/jpeg",
+          "image/png"
+        ],
+        "max_image_bytes": 8388608,
+        "min_aspect_ratio": null,
+        "max_aspect_ratio": "10:1",
+        "caption_max_chars": 500,
+        "schedule": false,
+        "delete": false
+      }
+    }
+  },
+  "threads_account_checked_revoked": {
+    "request": "POST /v1/marketing/integrations/threads/accounts/5e9c1f2a-8b7d-4c6e-a3f1-0d2e4b6a8c90/check  after the person removed the app in Threads settings",
+    "status": 200,
+    "schema": "ChannelAccountRead",
+    "body": {
+      "id": "5e9c1f2a-8b7d-4c6e-a3f1-0d2e4b6a8c90",
+      "channel": "threads",
+      "provider_account_id": "17841401234567890",
+      "name": "Synthetic Clinic",
+      "handle": "synthetic.clinic",
+      "state": "REVOKED",
+      "state_reason": "Threads no longer accepts this account's access (removed in Threads settings or the grant ended). Reconnect the account.",
+      "can_publish": false,
+      "permissions": [
+        "threads_basic",
+        "threads_content_publish"
+      ],
+      "missing_permissions": [],
+      "connected_by": "admin-sub-1",
+      "connected_at": "2026-12-01T09:04:10Z",
+      "expires_at": "2027-01-30T09:04:09Z",
+      "last_checked_at": "2026-12-20T08:00:00Z",
+      "disconnected_at": null,
+      "capabilities": {
+        "version": "threads-v1.0-2026-12-01-nrc34",
+        "text_only": true,
+        "requires_media": false,
+        "image": true,
+        "video": true,
+        "formats": [],
+        "image_mime_types": [
+          "image/jpeg",
+          "image/png"
+        ],
+        "max_image_bytes": 8388608,
+        "min_aspect_ratio": null,
+        "max_aspect_ratio": "10:1",
+        "caption_max_chars": 500,
+        "schedule": false,
+        "delete": false
+      }
+    }
+  },
+  "threads_reconnect_started": {
+    "request": "POST /v1/marketing/integrations/threads/accounts/5e9c1f2a-8b7d-4c6e-a3f1-0d2e4b6a8c90/reconnect  {\"return_path\": \"/accounts\"}",
+    "status": 201,
+    "schema": "ThreadsConnectStarted",
+    "body": {
+      "connection_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a52",
+      "authorization_url": "https://threads.com/oauth/authorize?client_id=987654321&redirect_uri=https%3A%2F%2Fapi.example.org%2Fwebhooks%2Fthreads%2Foauth%2Fcallback&scope=threads_basic%2Cthreads_content_publish&response_type=code&state=7b0e6a523c1d4f8e9a2b5d6c7e8f9a01.<secret>",
+      "expires_at": "2026-12-20T08:12:00Z"
+    }
+  },
+  "error_409_profile_not_returned": {
+    "request": "POST /v1/marketing/integrations/threads/connections/d4a2b8e1-6c3f-4a7b-9e5d-2f1a0b3c4d51/confirm  {\"threads_user_id\": \"17841409999999999\"}",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "ACCOUNT_NOT_OFFERED",
+      "message": "That Threads profile was not returned by this login.",
+      "request_id": "0f6b2c1e-8d4a-4e3b-9c7f-1a2b3c4d5e6f",
+      "details": {
+        "channel": "threads",
+        "account": "17841409999999999"
+      },
+      "retryable": false
+    }
+  },
+  "error_409_meta_check_on_threads": {
+    "request": "POST /v1/marketing/channel-accounts/5e9c1f2a-8b7d-4c6e-a3f1-0d2e4b6a8c90/check  (the Meta check, on a Threads account)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "ACCOUNT_CHANNEL_MISMATCH",
+      "message": "This account is managed through another provider's endpoints.",
+      "request_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      "details": {
+        "channel": "threads"
+      },
+      "retryable": false
+    }
+  },
+  "error_501_threads_not_configured": {
+    "request": "POST /v1/marketing/integrations/threads/connect  (THREADS_* settings not set)",
+    "status": 501,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "NOT_IMPLEMENTED",
+      "message": "Connecting Threads accounts is not configured here yet.",
+      "request_id": "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e",
+      "details": null,
+      "retryable": false
+    }
+  }
+}

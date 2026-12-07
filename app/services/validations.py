@@ -510,6 +510,7 @@ async def latest_summary(
             active_version=None if active is None else active.version,
         ),
         evaluated_at=run.evaluated_at,
+        asset_id=run.asset_id,
     )
 
 

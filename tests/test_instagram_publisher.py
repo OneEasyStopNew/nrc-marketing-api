@@ -313,3 +313,116 @@ async def test_the_simulator_is_labelled_and_never_publishes_an_unfinished_conta
     assert media.permalink_url is not None
     assert media.permalink_url.startswith(SIMULATED_PERMALINK_BASE)
     assert ".invalid/" in media.permalink_url
+
+
+# NRC-32: carousel items, the carousel container and Stories (IG User Media reference, checked
+# 2 Dec 2026).
+
+
+@pytest.mark.parametrize(
+    ("kind", "url", "form"),
+    [
+        (
+            ContainerKind.CAROUSEL_IMAGE,
+            "https://media.example.test/a.jpg?sig=x",
+            {"image_url": "https://media.example.test/a.jpg?sig=x", "is_carousel_item": "true"},
+        ),
+        (
+            ContainerKind.CAROUSEL_VIDEO,
+            "https://media.example.test/v.mp4?sig=x",
+            {
+                "media_type": "VIDEO",
+                "video_url": "https://media.example.test/v.mp4?sig=x",
+                "is_carousel_item": "true",
+            },
+        ),
+        (
+            ContainerKind.STORY_IMAGE,
+            "https://media.example.test/s.jpg?sig=x",
+            {"media_type": "STORIES", "image_url": "https://media.example.test/s.jpg?sig=x"},
+        ),
+        (
+            ContainerKind.STORY_VIDEO,
+            "https://media.example.test/s.mp4?sig=x",
+            {"media_type": "STORIES", "video_url": "https://media.example.test/s.mp4?sig=x"},
+        ),
+    ],
+)
+async def test_carousel_items_and_stories_are_made_without_a_caption(
+    kind: ContainerKind, url: str, form: dict[str, str]
+) -> None:
+    seen: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == f"/v26.0/{IG_USER}/media"
+        seen.append(_form(request))
+        return httpx.Response(200, json={"id": CONTAINER})
+
+    publisher, http = _publisher(handler)
+    async with http:
+        # A caption passed by mistake is still not sent: these kinds take none.
+        container = await publisher.create_container(IG_USER, TOKEN, kind, url, "Join")
+
+    assert container == CONTAINER
+    assert seen == [form]
+
+
+async def test_the_carousel_container_lists_its_items_in_order_with_the_caption() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path == f"/v26.0/{IG_USER}/media"
+        assert _form(request) == {
+            "media_type": "CAROUSEL",
+            "children": "17889600000000011,17889600000000012,17889600000000013",
+            "caption": "Join the study",
+        }
+        return httpx.Response(200, json={"id": CONTAINER})
+
+    publisher, http = _publisher(handler)
+    async with http:
+        container = await publisher.create_carousel(
+            IG_USER,
+            TOKEN,
+            ["17889600000000011", "17889600000000012", "17889600000000013"],
+            "Join the study",
+        )
+
+    assert container == CONTAINER
+
+
+async def test_a_lost_carousel_container_answer_is_safe_to_retry() -> None:
+    # Creating a container publishes nothing, so a timeout is retryable, not an unknown outcome.
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=request)
+
+    publisher, http = _publisher(handler)
+    async with http:
+        with pytest.raises(MetaPublishError) as caught:
+            await publisher.create_carousel(IG_USER, TOKEN, ["1", "2"], None)
+
+    assert caught.value.kind is FailureKind.RETRYABLE
+
+
+async def test_the_simulator_publishes_a_carousel_only_through_its_finished_items() -> None:
+    simulator = SimulatedInstagramPublisher()
+    image = await simulator.create_container(
+        IG_USER, TOKEN, ContainerKind.CAROUSEL_IMAGE, "https://media.example.test/a.jpg", None
+    )
+    video = await simulator.create_container(
+        IG_USER, TOKEN, ContainerKind.CAROUSEL_VIDEO, "https://media.example.test/v.mp4", None
+    )
+
+    with pytest.raises(MetaPublishError, match="Unusable"):
+        await simulator.create_carousel(IG_USER, TOKEN, [image, video], None)
+    await simulator.container_status(image, TOKEN)
+    await simulator.container_status(video, TOKEN)
+    await simulator.container_status(video, TOKEN)
+    carousel = await simulator.create_carousel(IG_USER, TOKEN, [image, video], "Join")
+    with pytest.raises(MetaPublishError, match="alone"):
+        await simulator.publish_container(IG_USER, TOKEN, image)
+    ready = await simulator.container_status(carousel, TOKEN)
+    receipt = await simulator.publish_container(IG_USER, TOKEN, carousel)
+
+    assert ready.phase is ContainerPhase.FINISHED
+    assert receipt.media_id.startswith("9100")
+    assert (await simulator.publishing_quota(IG_USER, TOKEN)).used == 1

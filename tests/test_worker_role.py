@@ -236,6 +236,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # validation_runs) is already readable for the validation and policy workers above.
         "publications": {"SELECT", "UPDATE"},
         "publication_attempts": {"SELECT", "UPDATE"},
+        # NRC-32: dispatch re-reads every item of a carousel or multi-photo post.
+        "publication_items": {"SELECT"},
         "tenant_publishing_pauses": {"SELECT"},
         "publication_account_backoff": {"SELECT", "INSERT", "UPDATE"},
         # NRC-12's dispatch guard (NRC-49): reads approvals and records why one went stale.
@@ -248,6 +250,20 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # columns, a column grant not listed here), and saves where each folder's scan stopped.
         "storage_cleanup_intents": {"SELECT", "INSERT"},
         "storage_cleanup_cursors": {"SELECT", "INSERT", "UPDATE"},
+        # The ad spend sync (NRC-54) reads the bound ad account (to decrypt its token), keeps its
+        # own sync row, upserts campaigns and ads, and replaces the synced days' figures (deleted
+        # and inserted again, never updated).
+        "social_set_ad_accounts": {"SELECT"},
+        "ad_spend_syncs": {"SELECT", "INSERT", "UPDATE"},
+        "ad_campaigns": {"SELECT", "INSERT", "UPDATE"},
+        "ad_campaign_ads": {"SELECT", "INSERT", "UPDATE"},
+        "ad_daily_metrics": {"SELECT", "INSERT", "DELETE"},
+        # The ads auto-pause (NRC-52) settles runs, writes their audit without reading it, sees
+        # the tenant's emergency stop and decrypts the ad account's token to pause on Meta (the
+        # SELECT on social_set_ad_accounts above, granted by NRC-54's migration).
+        "ad_runs": {"SELECT", "UPDATE"},
+        "ad_run_events": {"INSERT"},
+        "tenant_ad_controls": {"SELECT"},
         # GuardDuty scan results taken off the media queue; the status and report time are a
         # column grant not listed here, and there is no delete.
     }
@@ -264,6 +280,43 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         granted.setdefault(row.table_name, set()).add(row.privilege_type)
 
     assert granted == expected
+
+
+async def test_worker_may_update_only_the_linkedin_dispatch_check_columns(
+    connection: AsyncConnection,
+) -> None:
+    # NRC-36: publish_target() stores a refreshed token and the state LinkedIn reports.
+    rows = await connection.execute(
+        text(
+            "SELECT table_name, column_name FROM information_schema.column_privileges"
+            " WHERE grantee = 'marketing_worker' AND privilege_type = 'UPDATE'"
+            " AND table_name = 'channel_accounts'"
+        )
+    )
+
+    assert {row.column_name for row in rows} == {
+        "token_encrypted",
+        "token_expires_at",
+        "state",
+        "state_reason",
+        "missing_permissions",
+        "last_checked_at",
+        "updated_at",
+    }
+
+
+async def test_worker_cannot_update_other_channel_account_columns(
+    connection: AsyncConnection,
+) -> None:
+    # NRC-37: the same columns cover YouTube's pre-upload check; nothing else is writable, so a
+    # worker cannot rebind an account to another channel, tenant or owner.
+    await as_role(connection, WORKER_ROLE)
+    for column in ("provider_account_id", "tenant_id", "granted_scopes", "connected_by"):
+        statement = text(f"UPDATE channel_accounts SET {column} = {column}")  # noqa: S608  # fixed names
+        # The savepoint rolls back the refused statement so the next one can run.
+        with pytest.raises(DBAPIError, match="permission denied for table channel_accounts"):
+            async with connection.begin_nested():
+                await connection.execute(statement)
 
 
 async def test_worker_may_lock_creatives_but_update_only_their_timestamp(

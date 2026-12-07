@@ -7,12 +7,14 @@ APP_ENV=local or demo.
 """
 
 import itertools
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Final
 
 from pydantic import SecretStr
 
 from app.services.providers.instagram_publisher import (
+    VIDEO_KINDS,
     ContainerKind,
     ContainerPhase,
     ContainerStatus,
@@ -22,8 +24,11 @@ from app.services.providers.instagram_publisher import (
 from app.services.providers.meta_publisher import FailureKind, MetaPublishError, PostStatus
 
 SIMULATED_PERMALINK_BASE: Final = "https://simulated-instagram.invalid/p"
-# Status polls a simulated Reel container reports IN_PROGRESS before FINISHED (images: none).
-_REEL_POLLS: Final = 1
+# Status polls a simulated video container (Reel, carousel video, video Story) reports
+# IN_PROGRESS before FINISHED (images and carousels: none).
+_VIDEO_POLLS: Final = 1
+_CAROUSEL_ITEMS: Final = frozenset({ContainerKind.CAROUSEL_IMAGE, ContainerKind.CAROUSEL_VIDEO})
+_MAX_CAROUSEL_ITEMS: Final = 20
 _QUOTA_TOTAL: Final = 50
 _QUOTA_WINDOW_SECONDS: Final = 86_400
 
@@ -31,10 +36,12 @@ _QUOTA_WINDOW_SECONDS: Final = 86_400
 @dataclass
 class _Container:
     ig_user_id: str
-    kind: ContainerKind
+    # None for a carousel container.
+    kind: ContainerKind | None
     polls_left: int
     phase: ContainerPhase = ContainerPhase.IN_PROGRESS
     media_id: str | None = None
+    children: tuple[str, ...] = ()
 
 
 @dataclass
@@ -64,8 +71,32 @@ class SimulatedInstagramPublisher:
         caption: str | None,
     ) -> str:
         container_id = self._next_id()
-        polls = _REEL_POLLS if kind is ContainerKind.REELS else 0
+        polls = _VIDEO_POLLS if kind in VIDEO_KINDS else 0
         self.containers[container_id] = _Container(ig_user_id, kind, polls)
+        return container_id
+
+    async def create_carousel(
+        self,
+        ig_user_id: str,
+        token: SecretStr,
+        children: Sequence[str],
+        caption: str | None,
+    ) -> str:
+        # Like Instagram: every child must be this account's finished carousel item.
+        items = [self.containers.get(child) for child in children]
+        usable = all(
+            item is not None
+            and item.ig_user_id == ig_user_id
+            and item.kind in _CAROUSEL_ITEMS
+            and item.phase is ContainerPhase.FINISHED
+            for item in items
+        )
+        if not usable or not 0 < len(items) <= _MAX_CAROUSEL_ITEMS:
+            raise MetaPublishError(
+                FailureKind.REJECTED, "Unusable simulated carousel items.", code=100
+            )
+        container_id = self._next_id()
+        self.containers[container_id] = _Container(ig_user_id, None, 0, children=tuple(children))
         return container_id
 
     async def container_status(self, container_id: str, token: SecretStr) -> ContainerStatus:
@@ -96,6 +127,11 @@ class SimulatedInstagramPublisher:
         if container is None or container.ig_user_id != ig_user_id:
             raise MetaPublishError(
                 FailureKind.REJECTED, "Unknown simulated container.", code=24, subcode=2207008
+            )
+        if container.kind in _CAROUSEL_ITEMS:
+            # An item is published only through its carousel.
+            raise MetaPublishError(
+                FailureKind.REJECTED, "A carousel item cannot be published alone.", code=100
             )
         if container.phase is not ContainerPhase.FINISHED:
             raise MetaPublishError(

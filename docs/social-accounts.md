@@ -117,12 +117,12 @@ the registry; `tests/test_channel_capabilities.py` checks this table matches it.
 <!-- matrix:start -->
 | Network | text | image | multi_image | video | short_video | story | link |
 |---|---|---|---|---|---|---|---|
-| facebook | supported, built | supported, built | supported | supported | supported, built | supported | supported |
-| instagram | unsupported | supported, built | supported | supported | supported, built | supported | unsupported |
-| threads | supported | supported | supported | supported | supported | unsupported | supported |
-| tiktok | unsupported | supported | supported | supported | supported | unsupported | unsupported |
-| linkedin | supported | supported | supported | supported | supported | unsupported | supported |
-| youtube | restricted | restricted | unsupported | supported | supported | unsupported | unsupported |
+| facebook | supported, built | supported, built | supported, built | supported | supported, built | supported, built | supported |
+| instagram | unsupported | supported, built | supported, built | supported | supported, built | supported, built | unsupported |
+| threads | supported, built | supported, built | supported, built | supported, built | supported | unsupported | supported, built |
+| tiktok | unsupported | supported, built | supported, built | supported, built | supported, built | unsupported | unsupported |
+| linkedin | supported, built | supported, built | supported, built | supported | supported | unsupported | supported |
+| youtube | restricted | restricted | unsupported | supported, built | supported, built | unsupported | unsupported |
 | pinterest | unsupported | supported | supported | supported | supported | unsupported | supported |
 | snapchat | unsupported | restricted | unsupported | restricted | restricted | restricted | restricted |
 <!-- matrix:end -->
@@ -131,15 +131,22 @@ Sources and API versions (checked 1 Dec 2026) are in each record's `evidence`, `
 `verified_on` (`GET /channel-capabilities`). Meta: Graph API v27.0 is current; the app still pins
 v26.0 (`META_GRAPH_VERSION`). Values the docs do not state are null. Unverified items: Facebook
 text and video limits, LinkedIn post text limit, Pinterest media limits, TikTok minimum video
-length, YouTube Analytics API details.
+length, YouTube Analytics API details. YouTube (NRC-37): see docs/youtube.md.
 
 ## Pending (not done here)
 
 - Real publishing and the scheduler: NRC-14 (Facebook, see `docs/publications.md`) enables
   Facebook text, image and short video (Page Reel); NRC-15 (`docs/instagram-publishing.md`)
-  enables Instagram single image and Reels (record version `instagram-v26.0-2026-12-01`).
-  NRC-32 (Stories, carousels, long video) and the connector tickets above follow. Until they
-  ship, only Facebook Page and Instagram accounts can pass the gate.
+  enables Instagram single image and Reels. NRC-32 (`docs/meta-formats.md`) enables Instagram
+  carousels and Stories and Facebook multi-photo posts and Page Stories (record versions
+  `meta-v26.0-2026-12-02`, `instagram-v26.0-2026-12-03`). Facebook long video and the connector
+  tickets above follow. Threads text, image, carousel, video and link are enabled by NRC-34's
+  publish client (see `docs/threads-accounts.md`). YouTube video and Shorts (NRC-37's upload
+  client, driven by the NRC-14 scheduler) are also `enabled`. TikTok (NRC-35: photo,
+  multi-photo and video, see docs/tiktok-accounts.md) and LinkedIn text, image and multi-image
+  (NRC-36, `docs/linkedin-accounts.md`) are `enabled` in the matrix, but their sends still wait
+  for the scheduler to call their publishers. Until they ship, only Facebook Page, Instagram and
+  YouTube accounts can pass the gate.
 - Invalidating unsent approvals when capabilities change: NRC-12 / NRC-14 act on
   `CAPABILITY_CHANGED`. This ticket provides the version and the block, not the approval records.
 - Provider app review, audits and allowlists (Meta App Review, TikTok audit, LinkedIn Community

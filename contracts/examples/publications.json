@@ -14,6 +14,9 @@
       "channel": "facebook",
       "content_type": "image",
       "asset_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+      "asset_ids": [
+        "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+      ],
       "state": "SCHEDULED",
       "state_code": null,
       "state_message": null,
@@ -46,6 +49,7 @@
           "provider_post_id": null,
           "provider_media_id": null,
           "provider_container_id": null,
+          "provider_child_ids": [],
           "publish_requested_at": null,
           "provider_trace_id": null,
           "simulated": false,
@@ -73,6 +77,9 @@
       "channel": "facebook",
       "content_type": "image",
       "asset_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+      "asset_ids": [
+        "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+      ],
       "state": "PUBLISHED",
       "state_code": null,
       "state_message": null,
@@ -105,6 +112,7 @@
           "provider_post_id": "104567890123456_789012345678901",
           "provider_media_id": "789012345678900",
           "provider_container_id": null,
+          "provider_child_ids": [],
           "publish_requested_at": null,
           "provider_trace_id": "AbCdEf123GhIjK",
           "simulated": false,
@@ -132,6 +140,9 @@
       "channel": "facebook",
       "content_type": "image",
       "asset_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+      "asset_ids": [
+        "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+      ],
       "state": "PUBLISHED",
       "state_code": "SIMULATED",
       "state_message": "SIMULATED: PUBLISHING_MODE=simulator (demo fallback). Nothing was posted to Facebook or Instagram; the post id and link are not real.",
@@ -164,6 +175,7 @@
           "provider_post_id": "104567890123456_9000000000000001",
           "provider_media_id": "9000000000000002",
           "provider_container_id": null,
+          "provider_child_ids": [],
           "publish_requested_at": null,
           "provider_trace_id": "simulated",
           "simulated": true,
@@ -191,6 +203,7 @@
       "channel": "facebook",
       "content_type": "text",
       "asset_id": null,
+      "asset_ids": [],
       "state": "UNKNOWN",
       "state_code": "PROVIDER_OUTCOME_UNKNOWN",
       "state_message": "No answer from Meta (ReadTimeout).",
@@ -223,6 +236,7 @@
           "provider_post_id": null,
           "provider_media_id": null,
           "provider_container_id": null,
+          "provider_child_ids": [],
           "publish_requested_at": null,
           "provider_trace_id": null,
           "simulated": false,
@@ -252,6 +266,9 @@
           "channel": "facebook",
           "content_type": "image",
           "asset_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+          "asset_ids": [
+            "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+          ],
           "state": "PUBLISHED",
           "state_code": null,
           "state_message": null,
@@ -280,6 +297,9 @@
           "channel": "facebook",
           "content_type": "image",
           "asset_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+          "asset_ids": [
+            "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+          ],
           "state": "SCHEDULED",
           "state_code": null,
           "state_message": null,

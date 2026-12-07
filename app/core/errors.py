@@ -184,6 +184,33 @@ class ConnectSessionClosedError(ConflictError):
     default_message = "This Meta login can no longer bind accounts; start a new one."
 
 
+class AdAccountNotReadableError(ConflictError):
+    # NRC-54: the set's ad account can't be synced (details.state, or ads_read not granted).
+    code = "AD_ACCOUNT_NOT_READABLE"
+    default_message = "This ad account can't be read now; connect it again or run its check."
+
+
+class AdSpendSyncRunningError(ConflictError):
+    # NRC-54: another sync of this social set (scheduled or manual) is running.
+    code = "AD_SPEND_SYNC_RUNNING"
+    default_message = "A sync of this ad account is already running; try again in a minute."
+    retryable = True
+
+
+class AdSpendSyncNotDueError(ConflictError):
+    # NRC-54, worker only: the set was listed as due, but another run synced it or put it in
+    # backoff since; this run leaves it alone.
+    code = "AD_SPEND_SYNC_NOT_DUE"
+    default_message = "This ad account is not due for a sync any more."
+
+
+class AdSpendSyncLeaseLostError(AdSpendSyncRunningError):
+    # NRC-54, worker only: a sync outlived its lease and another sync took the set over; the late
+    # one writes nothing, so it never puts older figures over newer ones.
+    code = "AD_SPEND_SYNC_LEASE_LOST"
+    default_message = "Another sync took this ad account over; this one wrote nothing."
+
+
 class SocialLimitReachedError(ConflictError):
     # A configured social limit (NRC-31) refuses this addition. Nothing existing is removed.
     # details: limit, configured, used, requested, remedy (and social_set_id for per-set limits).
@@ -195,6 +222,42 @@ class NameTakenError(ConflictError):
     # details.name: the name another social set or access group already uses (case-insensitive).
     code = "NAME_TAKEN"
     default_message = "That name is already used in this tenant."
+
+
+class AccountProviderMismatchError(ConflictError):
+    # A provider-specific action on another provider's account (e.g. a Meta check on a LinkedIn
+    # account). details: channel of the account and the endpoint to use instead.
+    code = "ACCOUNT_PROVIDER_MISMATCH"
+    default_message = "This action belongs to another provider's accounts."
+
+
+class AccountChannelMismatchError(ConflictError):
+    # The account belongs to another provider's flow. details: channel of the account.
+    code = "ACCOUNT_CHANNEL_MISMATCH"
+    default_message = "This account is managed through another provider's endpoints."
+
+
+class WrongChannelError(ConflictError):
+    # A provider-specific action on another provider's account (e.g. a Meta check on a TikTok
+    # account). details: channel (the account's) and use (the path that handles it).
+    code = "WRONG_CHANNEL"
+    default_message = "This action is for another kind of account."
+
+
+class AccountNotPublishableError(ConflictError):
+    # Checked again right before dispatch (NRC-35, NRC-36). details: reason (the account state,
+    # e.g. REVOKED, or permission_missing, token_expired, token_unreadable, no_token) and why.
+    code = "ACCOUNT_NOT_PUBLISHABLE"
+    default_message = "This account cannot publish now. Check or reconnect it."
+
+
+class AccountInUseElsewhereError(ConflictError):
+    # The provider account is connected (not DISCONNECTED) in another tenant. Says nothing about
+    # which tenant. details: channel and account (the provider account id).
+    code = "ACCOUNT_IN_USE_ELSEWHERE"
+    default_message = (
+        "This account is already connected to another workspace. Disconnect it there first."
+    )
 
 
 class JobNotCancellableError(ConflictError):
@@ -351,6 +414,14 @@ class ValidationLimitError(AppError):
     retryable = True
 
 
+class AdSpendSyncTooSoonError(AppError):
+    # NRC-54: a sync asked for within AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS of the last attempt or
+    # request, or while Meta's rate limit is cooling down. details.retry_after_at: when it may.
+    code = "AD_SPEND_SYNC_TOO_SOON"
+    default_message = "This ad account was synced or asked for moments ago; try again later."
+    retryable = True
+
+
 class GenerationRequestError(AppError):
     # details.reason is a GenerationRequestReason.
     code = "GENERATION_REQUEST_INVALID"
@@ -384,3 +455,54 @@ class PolicySourceStorageUnavailableError(DependencyUnavailableError):
 class FeatureNotAvailableError(AppError):
     code = "NOT_IMPLEMENTED"
     default_message = "This endpoint is part of the agreed contract but is not implemented yet."
+
+
+class AdNotAllowedError(ConflictError):
+    # NRC-52: a check refused creating or activating an ad. details.reason says which one (e.g.
+    # POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, STUDY_NOT_RECRUITING, IRB_NUMBER_MISSING,
+    # AD_ACCOUNT_NOT_READY, AUDIENCE_NOT_ALLOWED); the rest of details is its evidence.
+    code = "AD_NOT_ALLOWED"
+    default_message = "This ad cannot be run."
+
+
+class AdRunExistsError(ConflictError):
+    # One ad run per publication; details.ad_run_id is the existing one.
+    code = "AD_RUN_EXISTS"
+    default_message = "This post already has an ad run."
+
+
+class AdRunStateError(ConflictError):
+    # details.state, and details.pending_operation when a Meta change is still in flight.
+    code = "AD_RUN_STATE_CONFLICT"
+    default_message = "The ad run is not in a state that allows this."
+
+
+class AdsStoppedError(ConflictError):
+    code = "ADS_STOPPED"
+    default_message = "Ads are stopped for this tenant (emergency stop)."
+
+
+class SpendCapExceededError(ConflictError):
+    # details: month, cap, committed, requested, currency (basic units).
+    code = "SPEND_CAP_EXCEEDED"
+    default_message = "This budget could take the study over its monthly ad spend cap."
+
+
+class SecondPersonRequiredError(PermissionDeniedError):
+    # Two-person rule for ads: whoever created the run or asked for the budget change cannot
+    # also activate or approve it.
+    code = "SECOND_PERSON_REQUIRED"
+    default_message = "A second person must approve this: you created or requested it."
+
+
+class AdInputError(AppError):
+    # A budget, date or audience value outside what is allowed. details.field and details.limit.
+    code = "AD_INPUT_INVALID"
+    default_message = "The ad settings are outside the allowed limits."
+
+
+class MetaAdsRefusedError(AppError):
+    # Meta refused a change to a live ad (pause, activate, budget). details.meta_code,
+    # details.meta_subcode. Nothing changed in Marketing; retrying may help when retryable.
+    code = "META_REFUSED"
+    default_message = "Meta refused the change; nothing changed."

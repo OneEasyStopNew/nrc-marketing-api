@@ -13,6 +13,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ExceptionHandler
 
 from app.core.errors import (
+    AdInputError,
+    AdSpendSyncTooSoonError,
     AppError,
     AuthenticationError,
     ConflictError,
@@ -22,6 +24,7 @@ from app.core.errors import (
     GenerationLimitError,
     GenerationRequestError,
     MediaNotConvertibleError,
+    MetaAdsRefusedError,
     NotFoundError,
     PermissionDeniedError,
     PolicySourceStorageUnavailableError,
@@ -51,10 +54,13 @@ STATUS_BY_ERROR: Final[Mapping[type, int]] = MappingProxyType(
         UploadNotAcceptedError: 422,
         MediaNotConvertibleError: 422,
         ScheduleTimeInvalidError: 422,
+        AdInputError: 422,
+        MetaAdsRefusedError: 502,
         UnknownTimeZoneError: 422,
         GenerationLimitError: 429,
         ValidationLimitError: 429,
         UploadLimitError: 429,
+        AdSpendSyncTooSoonError: 429,
         FeatureNotAvailableError: 501,
         DependencyUnavailableError: 503,
         PolicySourceStorageUnavailableError: 503,
