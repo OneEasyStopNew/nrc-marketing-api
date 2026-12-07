@@ -28,6 +28,7 @@ from app.schemas.validations import RuleResultValue
 from app.services.policy_context.manifest import EvidenceItem, ExceptionItem
 from app.services.providers import text_judge
 from app.services.providers.text_judge import (
+    FallbackTextJudge,
     JudgeAnswer,
     JudgeFinding,
     JudgeReply,
@@ -40,7 +41,11 @@ from app.services.providers.text_judge import (
 # Change it whenever BASE_PROMPT, a FIELD_GUIDANCE entry or the user message layout changes (it is
 # part of the reuse key, so an old result is never reused under new instructions). v2 (2 Dec):
 # a scene brief with nothing relevant passes instead of being "not marketing copy" (F76).
-PROMPT_TEMPLATE_VERSION: Final = "judge-prompt-v2"
+# v3 (4 Dec): guidance for the words to appear inside the image (F64).
+PROMPT_TEMPLATE_VERSION: Final = "judge-prompt-v3"
+# The vision judge's prompt (app.services.image_judging.IMAGE_SYSTEM_PROMPT), recorded on each
+# image run and part of its reuse key. Change it whenever that prompt or its answer layout changes.
+IMAGE_PROMPT_TEMPLATE_VERSION: Final = "image-judge-prompt-v1"
 # Bounds on what one prompt carries: the rules' own evidence first, then search matches.
 MAX_EVIDENCE_ITEMS: Final = 40
 MAX_EXCERPT_CHARS: Final = 600
@@ -114,6 +119,17 @@ claims, promises, eligibility statements, amounts and comparisons count even whe
 implied. If the caption also says what words or picture appear in the image, judge that part \
 too. Do not judge anything that is not in "rules": a requirement that is not listed there (for \
 example a required disclosure checked elsewhere) is not yours to judge.""",
+    ValidationInputKind.IMAGE_TEXT: """The text is WORDS TO APPEAR INSIDE THE IMAGE (a headline, \
+a label, a slogan). It is rendered as pixels, so judge it like a caption: every claim, promise, \
+eligibility statement or comparison in it counts, even in few words. Short text is easy to \
+over-read: do not invent a claim that is not in the words. Judge only the rules in "rules". \
+Required disclosures belong to the caption, so their absence here is not a violation.""",
+    ValidationInputKind.IMAGE: """The field is IMAGE TEXT: all the words an OCR engine read from a \
+finished marketing image, joined in reading order, so lines may run together or be broken. Judge \
+it as you would a caption: claims, promises, eligibility statements, amounts and comparisons \
+count even when implied. Do not judge what the picture shows (another check does), and do not \
+judge anything that is not in "rules": a requirement that is not listed there is not yours to \
+judge. Quote only words that are in the text.""",
 }
 
 logger = logging.getLogger(__name__)
@@ -196,11 +212,9 @@ def system_prompt(kind: ValidationInputKind) -> str:
     return f"{BASE_PROMPT}\n\n{guidance}"
 
 
-def build_request(
-    text: str, kind: ValidationInputKind, context: JudgeContext, max_output_tokens: int
-) -> JudgeRequest:
-    payload = {
-        "field": kind.value,
+def context_payload(context: JudgeContext) -> dict[str, object]:
+    """The rules, evidence and exceptions of one call, as the prompt's JSON shows them."""
+    return {
         "rules": [
             {"rule_id": r.rule_id, "title": r.title, "requirement": r.requirement}
             for r in context.rules
@@ -211,8 +225,13 @@ def build_request(
             for rule_id, items in context.exceptions.items()
             for key, excerpt in items.items()
         ],
-        "text": text,
     }
+
+
+def build_request(
+    text: str, kind: ValidationInputKind, context: JudgeContext, max_output_tokens: int
+) -> JudgeRequest:
+    payload = {"field": kind.value, **context_payload(context), "text": text}
     return JudgeRequest(
         system=system_prompt(kind),
         # ensure_ascii=False keeps the text's characters, so offsets the model counts match.
@@ -322,42 +341,87 @@ async def run_judge(
             aimed_at_checker=suspicious,
         )
     request = build_request(text, kind, context, max_output_tokens)
+    asked = await ask_verified(
+        judge,
+        request,
+        lambda reply: verify(reply, request, context),
+        max_attempts=max_attempts,
+        before_call=before_call,
+    )
+    answers = asked.value
+    if answers is not None and suspicious:
+        answers = {rule_id: _distrust_pass(answer) for rule_id, answer in answers.items()}
+    return Judgement(
+        answers=answers,
+        failure=asked.failure,
+        attempts=asked.attempts,
+        model_id=asked.model_id if answers is not None else judge.model_id,
+        is_simulated=judge.is_simulated,
+        aimed_at_checker=suspicious,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Asked[T]:
+    """What asking a judge until it gives a verified answer came to."""
+
+    # The verified answer, or None when none of the tries gave one.
+    value: T | None
+    failure: JudgeFailure | None
+    # Model calls made.
+    attempts: int
+    # The model that really answered (the fallback's, when it did); with no answer, the first
+    # model.
+    model_id: str
+
+
+async def ask_verified[T](
+    judge: TextJudge,
+    request: JudgeRequest,
+    check: Callable[[JudgeReply], T],
+    *,
+    max_attempts: int,
+    before_call: Callable[[], Awaitable[None]] | None = None,
+) -> Asked[T]:
+    """Ask the judge, retrying only an answer that fails `check` (which raises
+    InvalidJudgeAnswerError), at most max_attempts times.
+
+    The configured model gets max_attempts tries; when it keeps failing verification and there is
+    a fallback model that hasn't answered yet, one more try goes to that. Provider errors
+    propagate, so the job decides when to try again and the run is never stored as judged.
+    """
     failure: JudgeFailure | None = None
-    for attempt in range(1, max_attempts + 1):
+    fallback = judge.fallback if isinstance(judge, FallbackTextJudge) else None
+    answered_by_fallback = False
+    calls = 0
+    total = max_attempts + (1 if fallback is not None else 0)
+    for attempt in range(1, total + 1):
         if before_call is not None:
             # The worker's lease renewal: each call must start inside a live lease.
             await before_call()
-        reply = await judge.judge(request)
+        if attempt > max_attempts:
+            # The extra try exists only with a fallback that hasn't answered yet.
+            if fallback is None or answered_by_fallback:
+                break
+            reply = await fallback.judge(request)
+        else:
+            reply = await judge.judge(request)
+        calls += 1
+        answered_by_fallback = fallback is not None and reply.model_id == fallback.model_id
         try:
-            answers = verify(reply, request, context)
+            value = check(reply)
         except InvalidJudgeAnswerError as error:
             failure = error.failure
             # Ids and codes only: never the prompt, the text or the reply.
             logger.warning(
                 "judge answer rejected model=%s attempt=%d failure=%s",
-                judge.model_id,
+                reply.model_id,
                 attempt,
                 failure.value,
             )
             continue
-        if suspicious:
-            answers = {rule_id: _distrust_pass(answer) for rule_id, answer in answers.items()}
-        return Judgement(
-            answers=answers,
-            failure=None,
-            attempts=attempt,
-            model_id=judge.model_id,
-            is_simulated=judge.is_simulated,
-            aimed_at_checker=suspicious,
-        )
-    return Judgement(
-        answers=None,
-        failure=failure,
-        attempts=max_attempts,
-        model_id=judge.model_id,
-        is_simulated=judge.is_simulated,
-        aimed_at_checker=suspicious,
-    )
+        return Asked(value, None, calls, reply.model_id)
+    return Asked(None, failure, calls, judge.model_id)
 
 
 AIMED_AT_CHECKER_REASON: Final = (

@@ -207,7 +207,7 @@ class ClientCreativeMedia(Base):
     kind: Mapped[MediaKind] = mapped_column(enum_column(MediaKind))
     # The pin, copied from the immutable asset: which upload, which stored object version and
     # which bytes. NULL version: the bucket kept none, so the report can't be ready (see
-    # BlockerCode.STORAGE_VERSION_MISSING); NULL never equals a present version.
+    # ReportBlockerCode.STORAGE_VERSION_MISSING); NULL never equals a present version.
     s3_version_id: Mapped[str | None] = mapped_column(String(STORAGE_VERSION_MAX_CHARS))
     checksum_sha256: Mapped[str] = mapped_column(String(64))
 

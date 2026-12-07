@@ -39,7 +39,13 @@ STUDY_CONTEXT_GAP: Final = CoverageGap(
 )
 # Stand-in facts when the study has none: only phrase checks run, never study-fact checks.
 _NO_FACTS: Final = StudyFacts(
-    condition="", eligibility_summary="", sites=[], approved_claims=[], required_disclosures=[]
+    condition="",
+    eligibility_summary="",
+    sites=[],
+    approved_claims=[],
+    required_disclosures=[],
+    approved_claim_records=[],
+    required_disclosure_records=[],
 )
 _EXTRACTORS: Final = (ComponentKind.CAPTION, ComponentKind.IMAGE, ComponentKind.VIDEO)
 # Which unread component the disclosure check reports first: a pending one makes it wait.

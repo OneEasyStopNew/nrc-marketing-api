@@ -1,7 +1,7 @@
 """One-click validation of all the text on a creative version (NRC-7).
 
-A text set is one click. It gives each field that has text (the brief and the caption; image
-text joins with F64) an ordinary validation run, queued or reused exactly as POST /validations
+A text set is one click. It gives each field that has text (the brief, the words in the image
+and the caption) an ordinary validation run, queued or reused exactly as POST /validations
 does, so the generation gate, GET /validations/{id} and its context stay per field. It also
 queues one text_suggestion job (app.services.text_suggestions) that waits for the fields and then
 proposes rewrites for the ones that failed. Everything is admitted, under one Idempotency-Key and
@@ -46,9 +46,12 @@ from app.services import idempotency, rules, validations
 from app.services.creatives import visible_to
 
 TEXT_SET_ROUTE: Final = "POST /validations/text-sets"
-# The text fields a set validates, in display order. Image text joins here with F64 (NRC-2):
-# a new ValidationInputKind, its Target.text mapping and its job kind.
-TEXT_FIELDS: Final = (ValidationInputKind.BRIEF, ValidationInputKind.TEXT)
+# The text fields a set validates, in display order: brief, the words in the image (F64), caption.
+TEXT_FIELDS: Final = (
+    ValidationInputKind.BRIEF,
+    ValidationInputKind.IMAGE_TEXT,
+    ValidationInputKind.TEXT,
+)
 _ACTIVE: Final = frozenset({ExecutionState.QUEUED, ExecutionState.RUNNING})
 
 logger = logging.getLogger(__name__)
@@ -210,6 +213,13 @@ async def get_text_set(db: AsyncSession, ctx: TenantContext, text_set_id: UUID) 
         select(Job.state).where(Job.tenant_id == ctx.tenant_id, Job.id == text_set_id)
     )
     state = job_state or ExecutionState.QUEUED
+    # Derived from what this exact version holds, not from TEXT_FIELDS: a set made before a field
+    # existed must not read "not provided" for text that was never checked (api#56).
+    target = await validations.load_target(
+        db, visible_to(ctx), text_set.creative_id, text_set.creative_version
+    )
+    empty = [kind for kind in TEXT_FIELDS if kind not in runs and not target.text(kind)]
+    unchecked = any(kind not in runs and kind not in empty for kind in TEXT_FIELDS)
     if stored is not None:
         # Suggestions stored past the deadline while a field still runs: not finished yet.
         pending = any(field.state in _ACTIVE for field in fields)
@@ -219,13 +229,20 @@ async def get_text_set(db: AsyncSession, ctx: TenantContext, text_set_id: UUID) 
         creative_id=text_set.creative_id,
         creative_version=text_set.creative_version,
         state=state,
-        outcome=roll_up(fields),
-        is_current=all(field.is_current for field in fields),
+        outcome=_with_unchecked(roll_up(fields), unchecked),
+        is_current=all(field.is_current for field in fields) and not unchecked,
         gates=_gates(fields),
         fields=fields,
-        not_provided=[kind for kind in TEXT_FIELDS if kind not in runs],
+        not_provided=empty,
         suggestions=_suggestions(stored, state),
     )
+
+
+def _with_unchecked(outcome: Outcome | None, unchecked: bool) -> Outcome | None:
+    # Text the version holds but this set never ran: a PASS on the rest can't stand for it.
+    if outcome is None or not unchecked:
+        return outcome
+    return rules.strictest([outcome, Outcome.NEEDS_REVIEW])
 
 
 def roll_up(fields: list[ValidationRunRead]) -> Outcome | None:

@@ -16,7 +16,7 @@ from app.models.enums import Channel, ExecutionState, Language, Outcome, PostFor
 from app.models.validation_only import ComponentKind, ComponentStatus, MediaKind
 from app.schemas.policies import PolicyBundleRead, PolicyRule
 from app.schemas.tenancy import StudyFacts
-from app.schemas.validation_only import BlockerCode
+from app.schemas.validation_only import ReportBlockerCode
 from app.services.validation_only import orchestration
 from app.services.validation_only.components import DisclosureCoverageValidator
 from app.services.validation_only.ports import (
@@ -160,13 +160,13 @@ def test_all_mandatory_components_passing_is_ready_but_not_approved() -> None:
 @pytest.mark.parametrize(
     ("status", "code"),
     [
-        (ComponentStatus.NOT_AVAILABLE, BlockerCode.COMPONENT_NOT_AVAILABLE),
-        (ComponentStatus.EXTRACTION_FAILED, BlockerCode.EXTRACTION_FAILED),
-        (ComponentStatus.RULES_MISSING, BlockerCode.RULES_MISSING),
+        (ComponentStatus.NOT_AVAILABLE, ReportBlockerCode.COMPONENT_NOT_AVAILABLE),
+        (ComponentStatus.EXTRACTION_FAILED, ReportBlockerCode.EXTRACTION_FAILED),
+        (ComponentStatus.RULES_MISSING, ReportBlockerCode.RULES_MISSING),
     ],
 )
 def test_an_unsettled_mandatory_component_can_never_pass(
-    status: ComponentStatus, code: BlockerCode
+    status: ComponentStatus, code: ReportBlockerCode
 ) -> None:
     subject = _subject(media=1)
     results = _with(_all_pass(subject), _status(ComponentKind.IMAGE, status))
@@ -197,7 +197,7 @@ def test_a_failure_wins_over_a_missing_component() -> None:
     combined = orchestration.combine(subject, results)
 
     assert combined.outcome is Outcome.FAIL
-    assert BlockerCode.OUTCOME_FAIL in {blocker.code for blocker in combined.blockers}
+    assert ReportBlockerCode.OUTCOME_FAIL in {blocker.code for blocker in combined.blockers}
 
 
 def test_missing_study_context_needs_review_even_when_components_pass() -> None:
@@ -206,7 +206,8 @@ def test_missing_study_context_needs_review_even_when_components_pass() -> None:
     combined = orchestration.combine(subject, _all_pass(subject))
 
     assert combined.outcome is Outcome.NEEDS_REVIEW
-    assert BlockerCode.STUDY_CONTEXT_MISSING in {blocker.code for blocker in combined.blockers}
+    codes = {blocker.code for blocker in combined.blockers}
+    assert ReportBlockerCode.STUDY_CONTEXT_MISSING in codes
 
 
 def test_media_without_a_storage_version_is_never_ready() -> None:
@@ -216,7 +217,7 @@ def test_media_without_a_storage_version_is_never_ready() -> None:
 
     assert combined.outcome is Outcome.NEEDS_REVIEW
     assert combined.ready_for_approval is False
-    assert (BlockerCode.STORAGE_VERSION_MISSING, ComponentKind.IMAGE) in {
+    assert (ReportBlockerCode.STORAGE_VERSION_MISSING, ComponentKind.IMAGE) in {
         (blocker.code, blocker.component) for blocker in combined.blockers
     }
 

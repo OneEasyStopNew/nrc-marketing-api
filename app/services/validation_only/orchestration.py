@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import ExecutionState, Outcome
 from app.models.validation_only import ComponentKind, ComponentStatus, MediaKind
-from app.schemas.validation_only import BlockerCode, ComponentReport, ReportBlocker
+from app.schemas.validation_only import ComponentReport, ReportBlocker, ReportBlockerCode
 from app.services.validation_only.ports import (
     ComponentResult,
     ComponentValidator,
@@ -31,17 +31,17 @@ ORDER: Final = (
     ComponentKind.DISCLOSURES,
     ComponentKind.CROSS_MEDIA,
 )
-_BLOCKING: Final[Mapping[ComponentStatus, BlockerCode]] = {
-    ComponentStatus.PENDING: BlockerCode.COMPONENT_PENDING,
-    ComponentStatus.NOT_AVAILABLE: BlockerCode.COMPONENT_NOT_AVAILABLE,
-    ComponentStatus.EXTRACTION_FAILED: BlockerCode.EXTRACTION_FAILED,
-    ComponentStatus.RULES_MISSING: BlockerCode.RULES_MISSING,
+_BLOCKING: Final[Mapping[ComponentStatus, ReportBlockerCode]] = {
+    ComponentStatus.PENDING: ReportBlockerCode.COMPONENT_PENDING,
+    ComponentStatus.NOT_AVAILABLE: ReportBlockerCode.COMPONENT_NOT_AVAILABLE,
+    ComponentStatus.EXTRACTION_FAILED: ReportBlockerCode.EXTRACTION_FAILED,
+    ComponentStatus.RULES_MISSING: ReportBlockerCode.RULES_MISSING,
 }
-_BLOCKER_TEXT: Final[Mapping[BlockerCode, str]] = {
-    BlockerCode.COMPONENT_PENDING: "The {component} check is still running.",
-    BlockerCode.COMPONENT_NOT_AVAILABLE: "The {component} check is not available yet.",
-    BlockerCode.EXTRACTION_FAILED: "The {component} content could not be read.",
-    BlockerCode.RULES_MISSING: "No policy rules cover the {component} check.",
+_BLOCKER_TEXT: Final[Mapping[ReportBlockerCode, str]] = {
+    ReportBlockerCode.COMPONENT_PENDING: "The {component} check is still running.",
+    ReportBlockerCode.COMPONENT_NOT_AVAILABLE: "The {component} check is not available yet.",
+    ReportBlockerCode.EXTRACTION_FAILED: "The {component} content could not be read.",
+    ReportBlockerCode.RULES_MISSING: "No policy rules cover the {component} check.",
 }
 
 
@@ -125,7 +125,7 @@ def combine(subject: ValidationSubject, results: Sequence[ComponentResult]) -> C
     if subject.study_snapshot_id is None:
         blockers.append(
             ReportBlocker(
-                code=BlockerCode.STUDY_CONTEXT_MISSING,
+                code=ReportBlockerCode.STUDY_CONTEXT_MISSING,
                 message="The study has no approved snapshot; study-fact checks need review.",
             )
         )
@@ -141,12 +141,12 @@ def combine(subject: ValidationSubject, results: Sequence[ComponentResult]) -> C
         outcome = Outcome.PASS
     if outcome is Outcome.FAIL:
         blockers.append(
-            ReportBlocker(code=BlockerCode.OUTCOME_FAIL, message="A mandatory check failed.")
+            ReportBlocker(code=ReportBlockerCode.OUTCOME_FAIL, message="A mandatory check failed.")
         )
     elif outcome is Outcome.NEEDS_REVIEW:
         blockers.append(
             ReportBlocker(
-                code=BlockerCode.OUTCOME_NEEDS_REVIEW,
+                code=ReportBlockerCode.OUTCOME_NEEDS_REVIEW,
                 message="A person must review open or unassessed checks.",
             )
         )
@@ -159,7 +159,7 @@ def _unpinned(subject: ValidationSubject) -> list[ReportBlocker]:
     # never make the content ready for approval.
     return [
         ReportBlocker(
-            code=BlockerCode.STORAGE_VERSION_MISSING,
+            code=ReportBlockerCode.STORAGE_VERSION_MISSING,
             component=ComponentKind.VIDEO if item.kind is MediaKind.VIDEO else ComponentKind.IMAGE,
             message=f"Media item {item.position} has no storage version, so the checked bytes "
             "can't be pinned. Upload it again to versioned storage.",

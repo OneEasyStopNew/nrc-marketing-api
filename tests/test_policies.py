@@ -2,7 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -325,6 +325,7 @@ async def test_study_closed_after_drafting_blocks_generation(
                 tenant_id=world.a.tenant_id,
                 study_id=world.a.study_id,
                 version=2,
+                title="[SYNTHETIC] Open study",
                 recruitment_status=RecruitmentStatus.CLOSED,
                 language=Language.EN,
                 facts=SYNTHETIC_FACTS,
@@ -338,6 +339,37 @@ async def test_study_closed_after_drafting_blocks_generation(
     response = await _eligibility(client, auth, "creator-a", world.a.tenant_id, creative["id"])
 
     assert response.json()["reason"] == "STUDY_CLOSED"
+
+
+async def test_study_whose_approved_end_passed_after_drafting_blocks_generation(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, connection: AsyncConnection
+) -> None:
+    creative = await _create_creative(client, auth, "creator-a", world.a)
+    async with as_owner(connection):
+        await connection.execute(
+            insert(StudySnapshot).values(
+                id=uuid4(),
+                tenant_id=world.a.tenant_id,
+                study_id=world.a.study_id,
+                version=2,
+                title="[SYNTHETIC] Open study",
+                # Still "recruiting" at the source, but its approved end date has passed.
+                recruitment_status=RecruitmentStatus.RECRUITING,
+                recruitment_starts_at=datetime(2026, 11, 1, tzinfo=UTC),
+                recruitment_ends_at=datetime.now(UTC) - timedelta(minutes=1),
+                language=Language.EN,
+                facts=SYNTHETIC_FACTS,
+                source_ref="synthetic:test-fixture:v2",
+                approved_by="synthetic-fixture",
+                approved_at=datetime(2026, 11, 2, tzinfo=UTC),
+                is_synthetic=True,
+            )
+        )
+
+    response = await _eligibility(client, auth, "creator-a", world.a.tenant_id, creative["id"])
+
+    assert response.json()["reason"] == "STUDY_CLOSED"
+    assert response.json()["eligible"] is False
 
 
 async def test_tenant_without_policy_is_not_eligible(

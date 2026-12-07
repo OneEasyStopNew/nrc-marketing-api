@@ -148,6 +148,7 @@
               },
               "text_span": null,
               "image_region": null,
+              "region_source": null,
               "offending_excerpt": null,
               "suggested_correction": "This is a research study. Taking part is voluntary.",
               "needs_human_decision": false
@@ -503,6 +504,7 @@
               },
               "text_span": null,
               "image_region": null,
+              "region_source": null,
               "offending_excerpt": null,
               "suggested_correction": "This is a research study. Taking part is voluntary.",
               "needs_human_decision": false

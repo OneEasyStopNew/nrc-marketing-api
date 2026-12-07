@@ -43,7 +43,7 @@ class ApprovalStatus(StrEnum):
     NOT_REQUESTED = "NOT_REQUESTED"
 
 
-class BlockerCode(StrEnum):
+class ReportBlockerCode(StrEnum):
     """Why a report is not ready for approval. The UI branches on these values."""
 
     COMPONENT_PENDING = "COMPONENT_PENDING"
@@ -203,7 +203,7 @@ class ComponentReport(ApiModel):
 
 
 class ReportBlocker(ApiModel):
-    code: BlockerCode
+    code: ReportBlockerCode
     component: ComponentKind | None = None
     message: str
 
