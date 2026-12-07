@@ -818,7 +818,7 @@ def test_a_judge_config_error_stops_the_worker_at_start(monkeypatch: pytest.Monk
 
 def _embedder_of(settings: Settings) -> object:
     handler = ValidationJobHandler(judge=SimulatedTextJudge())
-    _, provider = handler._dependencies(settings)
+    _, _, provider = handler._dependencies(settings)
     return provider._embedder  # type: ignore[attr-defined]  # not part of the Protocol
 
 

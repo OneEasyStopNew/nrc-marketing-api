@@ -348,6 +348,7 @@
                 "end": 24
               },
               "image_region": null,
+              "region_source": null,
               "offending_excerpt": "Guaranteed",
               "suggested_correction": null,
               "needs_human_decision": false

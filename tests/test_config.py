@@ -95,6 +95,105 @@ def test_upload_image_types_cannot_be_empty(empty: object) -> None:
         _settings(upload_image_types=empty)
 
 
+def test_video_upload_defaults_are_separate_from_the_image_limits() -> None:
+    settings = _settings()
+
+    assert settings.upload_video_types == ("video/mp4",)
+    assert settings.upload_video_max_bytes == 100 * 1024 * 1024
+    assert settings.upload_video_max_bytes != settings.upload_image_max_bytes
+    assert settings.upload_video_max_seconds == 90
+    assert (settings.upload_video_max_long_edge, settings.upload_video_max_short_edge) == (
+        1920,
+        1080,
+    )
+    assert settings.upload_video_max_fps == 60
+    assert settings.upload_video_max_frames == 90 * 60
+    assert settings.video_inspect_timeout_seconds == 30
+    assert settings.video_probe_binary == "ffprobe"
+    assert settings.video_decode_binary == "ffmpeg"
+    assert settings.video_decode_timeout_seconds == 120
+    assert settings.video_tool_memory_bytes == 2 * 1024**3
+    assert settings.media_download_timeout_seconds == 300
+
+
+@pytest.mark.parametrize(
+    ("field", "at_limit", "over"),
+    [
+        ("video_decode_timeout_seconds", 900, 901),
+        ("video_tool_memory_bytes", 16 * 1024**3, 16 * 1024**3 + 1),
+        ("media_download_timeout_seconds", 3_600, 3_601),
+        ("upload_video_max_bytes", 524_288_000, 524_288_001),
+        ("upload_video_max_seconds", 600, 601),
+        ("upload_video_max_long_edge", 7680, 7681),
+        ("upload_video_max_fps", 120, 121),
+        ("upload_video_max_frames", 100_000, 100_001),
+        ("video_inspect_timeout_seconds", 300, 301),
+    ],
+)
+def test_video_limits_are_bounded_at_exactly_the_limit(
+    field: str, at_limit: int, over: int
+) -> None:
+    assert getattr(_settings(**{field: at_limit}), field) == at_limit
+    with pytest.raises(ValidationError, match=field):
+        _settings(**{field: over})
+
+
+@pytest.mark.parametrize(
+    ("field", "too_small"),
+    [
+        ("video_decode_timeout_seconds", 9),
+        ("video_tool_memory_bytes", 256 * 1024**2 - 1),
+        ("media_download_timeout_seconds", 9),
+        ("upload_video_max_bytes", 1023),
+        ("upload_video_max_seconds", 0),
+        ("upload_video_max_long_edge", 0),
+        ("upload_video_max_short_edge", 0),
+        ("upload_video_max_fps", 0),
+        ("upload_video_max_frames", 0),
+        ("video_inspect_timeout_seconds", 4),
+    ],
+)
+def test_video_limits_cannot_be_zero_or_negative(field: str, too_small: int) -> None:
+    with pytest.raises(ValidationError, match=field):
+        _settings(**{field: too_small})
+
+
+def test_the_short_edge_is_bounded_at_exactly_its_limit() -> None:
+    settings = _settings(upload_video_max_long_edge=7680, upload_video_max_short_edge=4320)
+
+    assert settings.upload_video_max_short_edge == 4320
+    with pytest.raises(ValidationError, match="upload_video_max_short_edge"):
+        _settings(upload_video_max_long_edge=7680, upload_video_max_short_edge=4321)
+
+
+def test_the_short_edge_cannot_be_above_the_long_edge() -> None:
+    assert _settings(upload_video_max_long_edge=1000, upload_video_max_short_edge=1000)
+    with pytest.raises(ValidationError, match="max_short_edge must not be above the long edge"):
+        _settings(upload_video_max_long_edge=1000, upload_video_max_short_edge=1001)
+
+
+def test_upload_video_types_are_normalised() -> None:
+    assert _settings(upload_video_types=" VIDEO/MP4 ").upload_video_types == ("video/mp4",)
+
+
+def test_upload_video_types_reject_a_type_the_probe_cannot_check() -> None:
+    with pytest.raises(ValidationError, match=r"unsupported type\(s\): video/webm"):
+        _settings(upload_video_types="video/mp4,video/webm")
+    with pytest.raises(ValidationError, match=r"unsupported type\(s\): image/png"):
+        _settings(upload_video_types="image/png")
+
+
+@pytest.mark.parametrize("empty", ["", " , ", ()])
+def test_upload_video_types_cannot_be_empty(empty: object) -> None:
+    with pytest.raises(ValidationError, match="at least one MIME type"):
+        _settings(upload_video_types=empty)
+
+
+def test_the_probe_binary_cannot_be_blank() -> None:
+    with pytest.raises(ValidationError, match="video_probe_binary"):
+        _settings(video_probe_binary="")
+
+
 @pytest.mark.parametrize("app_env", ["local", "demo"])
 def test_malware_scan_simulator_is_allowed_in_development(app_env: str) -> None:
     settings = _settings(app_env=app_env, malware_scan_mode="simulator")
@@ -106,6 +205,36 @@ def test_malware_scan_simulator_is_allowed_in_development(app_env: str) -> None:
 def test_malware_scan_simulator_is_refused_outside_development(app_env: str) -> None:
     with pytest.raises(ValidationError, match="MALWARE_SCAN_MODE=simulator"):
         _settings(app_env=app_env, malware_scan_mode="simulator")
+
+
+def test_approvals_default_to_thirty_days_and_separation_on() -> None:
+    settings = _settings()
+
+    assert (settings.approval_validity_days, settings.approval_require_separation) == (30, True)
+
+
+@pytest.mark.parametrize("bad_value", [0, 366])
+def test_approval_validity_is_bounded(bad_value: int) -> None:
+    with pytest.raises(ValidationError, match="approval_validity_days"):
+        _settings(approval_validity_days=bad_value)
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("false", False), ("0", False), ("true", True)])
+def test_approval_separation_flag_is_parsed_strictly(raw: str, expected: bool) -> None:
+    settings = _settings(app_env="local", approval_require_separation=raw)
+
+    assert settings.approval_require_separation is expected
+
+
+def test_approval_separation_flag_rejects_other_words() -> None:
+    with pytest.raises(ValidationError, match="approval_require_separation"):
+        _settings(app_env="local", approval_require_separation="sometimes")
+
+
+@pytest.mark.parametrize("app_env", ["staging", "production"])
+def test_approval_separation_cannot_be_switched_off_outside_development(app_env: str) -> None:
+    with pytest.raises(ValidationError, match="APPROVAL_REQUIRE_SEPARATION=false"):
+        _settings(app_env=app_env, approval_require_separation=False)
 
 
 def test_upload_cleanup_defaults_follow_the_agreed_retention() -> None:

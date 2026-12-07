@@ -222,6 +222,25 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # The operator script (NRC-6) appends the audit rows; nothing may change them. The API
         # role only reads them (tests/test_job_operations.py).
         "job_operator_actions": {"SELECT", "INSERT"},
+        # The dispatch gate (NRC-31) re-checks access right before sending and records the
+        # outcome; it writes history but cannot read it back.
+        "channel_accounts": {"SELECT"},
+        "memberships": {"SELECT"},
+        "membership_studies": {"SELECT"},
+        "social_set_accounts": {"SELECT"},
+        "access_group_members": {"SELECT"},
+        "access_group_grants": {"SELECT"},
+        "social_access_events": {"INSERT"},
+        # Publication dispatch (NRC-14): moves publications and attempts on and keeps the
+        # per-account backoff. What dispatch re-reads (creatives, study_snapshots, policy_bundles,
+        # validation_runs) is already readable for the validation and policy workers above.
+        "publications": {"SELECT", "UPDATE"},
+        "publication_attempts": {"SELECT", "UPDATE"},
+        "tenant_publishing_pauses": {"SELECT"},
+        "publication_account_backoff": {"SELECT", "INSERT", "UPDATE"},
+        # NRC-12's dispatch guard (NRC-49): reads approvals and records why one went stale.
+        "approvals": {"SELECT"},
+        "approval_invalidations": {"SELECT", "INSERT"},
         # The upload cleanup job (NRC-3) records each deleted object version; nothing reads or
         # changes those rows through this role.
         "storage_cleanup_audit": {"INSERT"},
@@ -243,6 +262,23 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         granted.setdefault(row.table_name, set()).add(row.privilege_type)
 
     assert granted == expected
+
+
+async def test_worker_may_lock_creatives_but_update_only_their_timestamp(
+    connection: AsyncConnection,
+) -> None:
+    # The guard's SELECT ... FOR UPDATE needs an UPDATE privilege on some column (NRC-49).
+    rows = (
+        await connection.execute(
+            text(
+                "SELECT table_name, column_name FROM information_schema.column_privileges"
+                " WHERE grantee = 'marketing_worker' AND privilege_type = 'UPDATE'"
+                " AND table_name = 'creatives'"
+            )
+        )
+    ).all()
+
+    assert [(row.table_name, row.column_name) for row in rows] == [("creatives", "updated_at")]
 
 
 async def test_worker_updates_only_the_queue_columns_of_bundles_and_sources(

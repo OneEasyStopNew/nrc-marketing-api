@@ -30,6 +30,10 @@ BASELINE_TABLES: Final = (
     "creative_versions",
     "idempotency_records",
 )
+
+# The revision under the approvals migration (20261201_e3b9c41d7a52) in this combined chain:
+# #35's study wording approvals.
+APPROVALS_DOWN_REVISION = "9b3e5d71c2a4"
 WORKER_ROLE = "marketing_worker"
 # NRC-7's revisions, newest first, and the revision under the oldest of them (policy ingestion's
 # last one). Each downgrade of one step must land on the next entry.
@@ -202,7 +206,7 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
             await _assert_forced_row_level_security(owner_url, NOT_OWNED_TABLES)
             await _assert_forced_row_level_security(owner_url, KEPT_NRC_5_TABLES)
 
-        # Rolling forward again restores the same grants: the round trip is idempotent.
+        # Rolling NRC-7 forward again restores the same grants: the round trip is idempotent.
         await asyncio.to_thread(command.upgrade, config, NRC_7_CHAIN[0])
         assert await _version(owner_url) == NRC_7_CHAIN[0]
         assert await _worker_grants(owner_url) == at_nrc_7
@@ -237,6 +241,22 @@ def test_validation_jobs_grants_nothing_on_policy_tables() -> None:
 
     assert granted == {"creatives", "study_snapshots", "context_manifests", "validation_runs"}
     assert not granted & set(POLICY_WORKER_GRANTS)
+
+
+def test_publications_revision_grants_only_on_its_own_tables() -> None:
+    # The worker's reads on creatives, study_snapshots and validation_runs belong to NRC-7
+    # (c4e81d27a9b3): granting them here too would revoke them on this revision's downgrade.
+    path = ROOT / "migrations" / "versions" / "20261201_2f8f82d7391c_publications.py"
+    spec = importlib.util.spec_from_file_location("publications_revision", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    own = set(module.NEW_TABLES)
+
+    assert set(module.APP_GRANTS) <= own
+    assert set(module.WORKER_GRANTS) <= own
 
 
 async def test_due_index_leads_with_the_event_type(connection: AsyncConnection) -> None:
@@ -336,8 +356,13 @@ async def test_upgrade_from_the_baseline_keeps_existing_records(
 
     for table, (old_row,) in before.items():
         (new_row,) = after[table]
+        old, new = dict(old_row), dict(new_row)
+        if table == "study_snapshots":
+            # NRC-2 (9b3e5d71c2a4) adds approved_claim_records and required_disclosure_records
+            # to facts; every key the snapshot already had keeps its value.
+            assert old.pop("facts").items() <= new.pop("facts").items()
         # Upgrades may add columns, but every existing column keeps exactly its old value.
-        assert old_row.items() <= new_row.items(), table
+        assert old.items() <= new.items(), table
     assert after["memberships"][0]["display_name"] is None
 
     # The API's role still reaches the old rows through its grants and row-level security.
@@ -354,3 +379,37 @@ async def test_upgrade_from_the_baseline_keeps_existing_records(
     finally:
         await app.dispose()
     assert prompt == "Baseline prompt"
+
+
+async def test_approval_tables_downgrade_and_upgrade_cleanly(test_env: IntegrationEnv) -> None:
+    # Runs on its own connections (no shared test transaction holds these tables).
+    config = Config(str(ROOT / "alembic.ini"))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(
+            "MIGRATION_DATABASE_URL", test_env.test_migration_database_url.get_secret_value()
+        )
+        # Alembic's env.py starts its own event loop, so it runs in a worker thread.
+        await asyncio.to_thread(command.downgrade, config, APPROVALS_DOWN_REVISION)
+        after_downgrade = await _approval_tables(test_env)
+        await asyncio.to_thread(command.upgrade, config, "head")
+    after_upgrade = await _approval_tables(test_env)
+
+    assert after_downgrade == set()
+    assert after_upgrade == {"approvals", "approval_invalidations"}
+
+
+async def _approval_tables(test_env: IntegrationEnv) -> set[str]:
+    engine = create_async_engine(
+        test_env.test_migration_database_url.get_secret_value(), poolclass=NullPool
+    )
+    try:
+        async with engine.connect() as conn:
+            rows = await conn.execute(
+                text(
+                    "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
+                    " AND tablename IN ('approvals', 'approval_invalidations')"
+                )
+            )
+            return {row.tablename for row in rows}
+    finally:
+        await engine.dispose()

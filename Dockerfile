@@ -10,7 +10,8 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY alembic.ini ./
 COPY migrations ./migrations
 COPY app ./app
-# One-off jobs, as the database owner: `python -m scripts.seed_demo` and `scripts.grant_access`.
+# One-off jobs, as the database owner: `python -m scripts.seed_demo`, `scripts.grant_access`
+# and `scripts.ensure_db_roles` (the deploy's migration job).
 COPY scripts ./scripts
 
 FROM python:3.14-slim@sha256:930e1abba7c4e8f96ed93e8012c35d174d7732752731bbd5e8e757d7ec6f3966 AS runtime
@@ -27,3 +28,16 @@ EXPOSE 8000
 # Set FORWARDED_ALLOW_IPS to the load balancer's subnet range in the deployment.
 CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", \
      "--proxy-headers", "--timeout-keep-alive", "75", "--timeout-graceful-shutdown", "20"]
+
+# The media worker (python -m app.workers.media) inspects videos with ffprobe, which ships in the
+# ffmpeg package; the API image does not need it. Build it with `--target worker`. The probe's
+# version is recorded with every inspected video, and the worker refuses to start without it.
+FROM runtime AS worker
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+USER app
+
+# Last on purpose: a build without --target still produces the API image.
+FROM runtime AS api

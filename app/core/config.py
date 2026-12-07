@@ -8,10 +8,12 @@ from typing import Annotated, Final, Literal, Self
 from pydantic import Field, HttpUrl, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-from app.core.media_types import IMAGE_EXTENSIONS
+from app.core.media_types import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from app.models.enums import PolicyLanguage
 
 AppEnv = Literal["local", "demo", "staging", "production"]
+# NRC-51: how far Meta has granted the ads permissions (see Settings.meta_ads_access).
+MetaAdsAccess = Literal["standard", "in_review", "advanced"]
 # Environments where simulated data and locally signed tokens are allowed.
 NON_PRODUCTION_ENVS: Final[frozenset[str]] = frozenset({"local", "demo"})
 # lease_outbox_events() clamps its lease to the same range in SQL; keep the two in sync.
@@ -19,6 +21,7 @@ LEASE_MIN_SECONDS = 5
 LEASE_MAX_SECONDS = 600
 # The types app.services.media can decode (app.core.media_types).
 SUPPORTED_UPLOAD_IMAGE_TYPES: Final[frozenset[str]] = frozenset(IMAGE_EXTENSIONS)
+SUPPORTED_UPLOAD_VIDEO_TYPES: Final[frozenset[str]] = frozenset(VIDEO_EXTENSIONS)
 
 
 class EmbeddingSettings(BaseSettings):
@@ -86,6 +89,15 @@ class Settings(RetrievalSettings):
     enable_docs: bool = False
     max_request_body_bytes: int = Field(default=1_048_576, ge=1024)
 
+    # OpenTelemetry traces (NRC-26), off unless this is set: the OTLP/HTTP collector's base URL
+    # (e.g. http://otel-collector.observability:4318); spans go to <base>/v1/traces. Spans are
+    # redacted before export (app.core.tracing).
+    otel_exporter_otlp_endpoint: HttpUrl | None = None
+    # Share of new traces kept (parent-based: a worker step follows its API request's choice).
+    otel_traces_sample_ratio: float = Field(default=1.0, ge=0, le=1)
+    # One export call to the collector; exports run on a background thread, never a request.
+    otel_export_timeout_seconds: float = Field(default=10, gt=0, le=60)
+
     database_url: SecretStr
     db_pool_size: int = Field(default=5, ge=1, le=50)
     db_max_overflow: int = Field(default=5, ge=0, le=50)
@@ -119,6 +131,15 @@ class Settings(RetrievalSettings):
     # the agreed image budget per generation (17 Nov 2026; images only, video has none yet). One
     # dollar bounds a typo; a still image costing more is a misconfiguration.
     generation_max_cost_usd_per_image: Decimal = Field(default=Decimal("0.09"), ge=0, le=1)
+    # Rollout switch (Firoz, NRC-10): wraps the brief in the model's approved style template
+    # (app.services.providers.prompt_templates; Soul 2 has none). Off sends the brief as typed.
+    # Read by the API (a draft with image text is admitted only while it is on) and by the worker
+    # (what is sent): both must get the same value, from the same chart env, or text jobs are
+    # accepted and then fail PROMPT_TEMPLATE_UNAVAILABLE. Remove once Vishnu has the repeat-run
+    # results and has decided the default: delete this setting, the gate in
+    # connector._template_version and the check in jobs._check_request_fits, and keep the tests
+    # of the off path.
+    generation_prompt_templates_enabled: bool = False
     # Cap on provider spend across all tenants (reserved estimates plus committed costs), kept per
     # provider in provider_spend. A job that would pass it fails BUDGET_EXHAUSTED before submit.
     # 250 times the default: room to grow, but a typo cannot remove the cap.
@@ -197,6 +218,73 @@ class Settings(RetrievalSettings):
     # The S3 standard caps presigned links at 15 minutes.
     asset_url_ttl_seconds: int = Field(default=900, ge=60, le=900)
 
+    # Meta (Facebook Pages and Instagram professional accounts, NRC-13). Connecting accounts
+    # answers 501 until the app id, secret, callback URL, web URL and token key are all set.
+    meta_app_id: str | None = Field(default=None, pattern=r"^[0-9]{5,32}$")
+    meta_app_secret: SecretStr | None = None
+    # Pinned Graph API version; bump it only after checking Meta's changelog.
+    meta_graph_version: str = Field(default="v26.0", pattern=r"^v[0-9]{2}\.[0-9]$")
+    meta_graph_base_url: HttpUrl = HttpUrl("https://graph.facebook.com")
+    meta_login_base_url: HttpUrl = HttpUrl("https://www.facebook.com")
+    # Where Meta sends the browser back: this API's /webhooks/meta/oauth/callback, as registered
+    # in the Meta app's "Valid OAuth Redirect URIs". https only outside local.
+    meta_oauth_redirect_uri: HttpUrl | None = None
+    # development: only people with a role on the Meta app can connect and publish (TEST_ONLY).
+    # in_review: permissions are submitted for App Review, publishing stays blocked.
+    # live: Advanced Access granted.
+    meta_app_mode: Literal["development", "in_review", "live"] = "development"
+    meta_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # Ads permissions (NRC-51). standard: people with a role on the Meta app can use their own
+    # ad accounts, which is all NRC's own ad account needs. in_review: Advanced Access for
+    # ads_read/ads_management is submitted (ad accounts show PENDING_APP_REVIEW). advanced:
+    # granted. META_APP_MODE=development still makes every ad account TEST_ONLY.
+    meta_ads_access: MetaAdsAccess = "standard"
+    # The web app's address; after the callback the browser lands on its accounts page.
+    web_app_url: HttpUrl | None = None
+    # 32-byte AES key, base64, prefixed with a key id: "<key-id>:<base64>". Encrypts provider
+    # tokens at rest. Staging and production read it from Secrets Manager into the env.
+    token_encryption_key: SecretStr | None = None
+
+    # Publishing to Facebook Pages (NRC-14). See docs/publications.md.
+    # off: nothing is sent; a due publication is BLOCKED (PUBLISHING_DISABLED). simulator: a
+    # labelled simulated Meta, local and demo only (the demo fallback). live: the Graph API, the
+    # operational enablement; the worker refuses it without the approval guard (NRC-12) or the
+    # Meta and storage settings.
+    publishing_mode: Literal["off", "simulator", "live"] = "off"
+    # Global emergency pause: due publications wait (nothing is sent) while it is true. Set it
+    # before workers start after a database restore (restore-time pause): an environment value
+    # survives the restore, a pause stored in the database may not.
+    publishing_paused: bool = False
+    # A scheduled time must be at least this far ahead and at most this many days ahead.
+    publication_min_lead_seconds: int = Field(default=120, ge=0, le=3600)
+    publication_max_schedule_days: int = Field(default=90, ge=1, le=365)
+    # A dispatch this late (worker down, restore, long pause) is BLOCKED (SCHEDULE_MISSED) for a
+    # person to retry, instead of posting at an unexpected time.
+    publication_missed_window_seconds: int = Field(default=3600, ge=60, le=86_400)
+    # Posts submitted per channel account in a rolling 24 hours; more wait. Meta allows 30 API
+    # reels per Page per 24 hours; the default keeps room for posts made by hand.
+    publication_max_per_account_per_day: int = Field(default=25, ge=1, le=1000)
+    # Per-account backoff after throttling or a transient refusal: doubles from base to max.
+    publication_account_backoff_base_seconds: float = Field(default=60, gt=0, le=3600)
+    publication_account_backoff_max_seconds: float = Field(default=3600, gt=0, le=86_400)
+    # Submits refused before acceptance (throttling, connect errors) before the attempt FAILS.
+    publication_max_submit_tries: int = Field(default=5, ge=1, le=20)
+    # Expired leases (worker crashes) per dispatch event before it is given up.
+    publication_max_failed_leases: int = Field(default=3, ge=1, le=10)
+    # Accepted but unconfirmed (video still processing) this long: UNKNOWN, for review.
+    publication_processing_timeout_seconds: int = Field(default=3600, ge=60, le=86_400)
+    # How often a paused or over-quota dispatch looks again, and the status poll while
+    # PROCESSING.
+    publication_pause_recheck_seconds: float = Field(default=30, gt=0, le=3600)
+    publication_poll_seconds: float = Field(default=10, gt=0, le=600)
+    # Read timeout of a Graph call that creates or uploads (photo, reel steps). Meta fetches the
+    # image from the signed URL and processes it before it answers, which can take well over
+    # HTTP_TIMEOUT_SECONDS; a timeout there is an unknown outcome, never a resend. Must stay
+    # below WORKER_LEASE_SECONDS (checked at worker start).
+    publication_submit_timeout_seconds: float = Field(default=45, gt=0, le=600)
+    # How often the worker's schedule reconciler repairs lost dispatch events.
+    publication_reconcile_interval_seconds: float = Field(default=30, gt=0, le=3600)
+
     # Text judge for policy validation (NRC-7). "off" uses no model judge, "simulator" returns
     # labelled SIMULATED answers (local and demo only), "live" calls Amazon Bedrock and never
     # falls back to the simulator. The Bedrock region is AWS_REGION and the client retries are
@@ -204,6 +292,37 @@ class Settings(RetrievalSettings):
     validation_model_mode: Literal["off", "simulator", "live"] = "off"
     # One of app.services.providers.text_judge.SUPPORTED_BEDROCK_JUDGE_MODEL_IDS.
     bedrock_validation_model_id: str | None = None
+    # A second model for the text judge, tried only when the first is retired, refused (access
+    # denied, bad request) or keeps giving answers that fail verification; throttling and timeouts
+    # are retried on the first model. Must differ from it. Its id is part of the reuse key.
+    bedrock_validation_fallback_model_id: str | None = None
+    # The rewrite-suggestion step's own model (NRC-7); unset uses the text judge's, so one model
+    # change doesn't have to move every step. Same fallback rule.
+    bedrock_suggestion_model_id: str | None = None
+    bedrock_suggestion_fallback_model_id: str | None = None
+    # Image validation (NRC-8): Amazon Textract reads the text, the text judge checks it, and this
+    # vision model judges the imagery rules. "off" answers 501; "simulator" (labelled SIMULATED
+    # OCR and judge, local and demo only) and "live" queue a job the connector worker runs. Live
+    # needs VALIDATION_MODEL_MODE=live and AWS_S3_BUCKET.
+    image_validation_mode: Literal["off", "simulator", "live"] = "off"
+    bedrock_image_model_id: str | None = None
+    bedrock_image_fallback_model_id: str | None = None
+    # Amazon Textract call timeout (connect and read, one attempt: the job retries), and the lowest
+    # word confidence (0-100) the run accepts without a person looking: a run with a word below it
+    # can't pass. A diagnostic, not a compliance claim.
+    ocr_timeout_seconds: float = Field(default=30, gt=0, le=120)
+    ocr_min_word_confidence: float = Field(default=80, ge=0, le=100)
+    # Overall time the worker waits for the stored image to download (an image is up to 20 MB, and
+    # the storage client's own read timeout applies per socket read, not to the whole download). A
+    # slower read is retried by the job; in live mode it must be below WORKER_LEASE_SECONDS.
+    image_read_timeout_seconds: float = Field(default=20, gt=0, le=120)
+    # Image validations queued or running at once per tenant (separate from the text limit: each
+    # one costs an OCR page and two model calls).
+    image_validation_max_active_jobs_per_tenant: int = Field(default=5, ge=1, le=50)
+    # Image validations a tenant may queue in 24 hours (reused results don't count): each pays for
+    # an OCR page and up to two model calls, and the active-jobs cap only bounds concurrency.
+    # The default is a placeholder until the product owner sets the real figure.
+    image_validation_max_jobs_per_tenant_per_day: int = Field(default=200, ge=1, le=100000)
     # Connect and read timeout per judge call (one attempt: BEDROCK_MAX_RETRIES doesn't apply,
     # the job retries), and the cap on the answer's tokens.
     validation_model_timeout_seconds: float = Field(default=30, gt=0, le=120)
@@ -224,6 +343,38 @@ class Settings(RetrievalSettings):
     upload_image_max_bytes: int = Field(default=20_971_520, ge=1024, le=52_428_800)
     # Accepted MIME types, comma-separated in the environment.
     upload_image_types: Annotated[tuple[str, ...], NoDecode] = ("image/png", "image/jpeg")
+    # Client videos. The file goes to a temp file on the worker (never into memory), so the
+    # ceiling is disk, not RAM. The defaults are the pilot limits Vishnu agreed on 2 Dec 2026 for
+    # the first NRC-9 demo and staging candidate: configurable, not a production decision.
+    # Temporary (owner Firoz): when NRC confirms the production limits, set the defaults to them
+    # and drop "pilot" from this comment, .env.example and contracts/examples/uploads.md; the
+    # boundary tests in tests/test_video_probe.py then move to the new numbers.
+    upload_video_max_bytes: int = Field(default=104_857_600, ge=1024, le=524_288_000)
+    upload_video_types: Annotated[tuple[str, ...], NoDecode] = ("video/mp4",)
+    # Longest accepted clip, and the guards against files that are small but expand into a
+    # lot of work: picture size, frames per second and frames in total. The picture size is
+    # checked as it is displayed (rotation applied): the long edge up to 1920 and the short edge
+    # up to 1080 accept landscape 1920x1080 and portrait 1080x1920 alike.
+    upload_video_max_seconds: int = Field(default=90, ge=1, le=600)
+    upload_video_max_long_edge: int = Field(default=1920, ge=1, le=7680)
+    upload_video_max_short_edge: int = Field(default=1080, ge=1, le=4320)
+    upload_video_max_fps: int = Field(default=60, ge=1, le=120)
+    upload_video_max_frames: int = Field(default=5_400, ge=1, le=100_000)
+    # The probe runs in a child process that is killed when this runs out.
+    video_inspect_timeout_seconds: int = Field(default=30, ge=5, le=300)
+    # The probe tool the worker runs (ffprobe). A path or a name on PATH.
+    video_probe_binary: str = Field(default="ffprobe", min_length=1, max_length=255)
+    # After the headers pass, the whole clip is decoded once (ffmpeg, to nowhere) so damaged
+    # picture or sound data is refused here and not in a later step. A clip within the limits
+    # above is at most 5,400 frames, so this bounds a normal run; killed at the timeout.
+    video_decode_binary: str = Field(default="ffmpeg", min_length=1, max_length=255)
+    video_decode_timeout_seconds: int = Field(default=120, ge=10, le=900)
+    # Address-space limit for each probe or decode child (POSIX workers; ignored on Windows,
+    # where local development runs). The pod's own limit stays the outer bound.
+    video_tool_memory_bytes: int = Field(default=2_147_483_648, ge=268_435_456, le=17_179_869_184)
+    # Streaming one object to the worker's temp file must finish within this, so a stalled or
+    # trickling connection cannot hold the worker (the upload is retried like any outage).
+    media_download_timeout_seconds: int = Field(default=300, ge=10, le=3_600)
     # Uploads one tenant may have in progress: waiting in quarantine or inspection, or awaiting
     # their file while the upload URL is still valid. Bounds storage growth until the cleanup job
     # (NRC-3 item 8) exists.
@@ -244,6 +395,12 @@ class Settings(RetrievalSettings):
     # How long after completion temporary scanner or storage outages may keep an upload waiting
     # before it is rejected as INSPECTION_FAILED (the uploader can then upload again).
     media_inspection_retry_window_seconds: int = Field(default=86_400, ge=600, le=604_800)
+
+    # Human approvals (NRC-12): days an approval stays valid before it must be given again, and
+    # whether people who wrote or generated a creative may approve it. Separation can be switched
+    # off in local and demo only (a one-person demo); everywhere else it is always on.
+    approval_validity_days: int = Field(default=30, ge=1, le=365)
+    approval_require_separation: bool = True
 
     # Upload cleanup job (NRC-3, app.workers.cleanup). Defaults are the development and staging
     # retention agreed on 25 Nov 2026, not an approved production records policy.
@@ -304,6 +461,7 @@ class Settings(RetrievalSettings):
         "higgsfield_output_hosts",
         "higgsfield_models",
         "upload_image_types",
+        "upload_video_types",
         "policy_supported_languages",
         mode="before",
     )
@@ -343,6 +501,30 @@ class Settings(RetrievalSettings):
             )
         return types
 
+    @field_validator("upload_video_types")
+    @classmethod
+    def _upload_video_types_are_inspectable(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        types = tuple(item.strip().lower() for item in value)
+        if not types:
+            raise ValueError("upload_video_types must list at least one MIME type")
+        unsupported = sorted(set(types) - SUPPORTED_UPLOAD_VIDEO_TYPES)
+        if unsupported:
+            raise ValueError(
+                f"upload_video_types has unsupported type(s): {', '.join(unsupported)}; "
+                f"supported: {', '.join(sorted(SUPPORTED_UPLOAD_VIDEO_TYPES))}"
+            )
+        return types
+
+    @field_validator("upload_video_max_short_edge")
+    @classmethod
+    def _short_edge_is_not_above_the_long_edge(cls, value: int, info: ValidationInfo) -> int:
+        # A field validator, not a model validator: pydantic echoes a model validator's whole
+        # input in its error, which would put secrets in start-up logs.
+        long_edge = info.data.get("upload_video_max_long_edge")
+        if long_edge is not None and value > long_edge:
+            raise ValueError("upload_video_max_short_edge must not be above the long edge")
+        return value
+
     @field_validator("policy_source_bucket", mode="before")
     @classmethod
     def _blank_bucket_means_unset(cls, value: object) -> object:
@@ -351,11 +533,23 @@ class Settings(RetrievalSettings):
             return None
         return value
 
-    @field_validator("dev_jwks_file", "higgsfield_model", mode="before")
+    @field_validator(
+        "dev_jwks_file",
+        "higgsfield_model",
+        "otel_exporter_otlp_endpoint",
+        "meta_app_id",
+        "meta_app_secret",
+        "meta_oauth_redirect_uri",
+        "web_app_url",
+        "token_encryption_key",
+        mode="before",
+    )
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
         # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
-        # `HIGGSFIELD_MODEL=` means no default model, not a model named "".
+        # `HIGGSFIELD_MODEL=` means no default model, not a model named ""; an empty Meta value
+        # means "Meta not configured", not an invalid one; `OTEL_EXPORTER_OTLP_ENDPOINT=` means
+        # tracing off.
         if isinstance(value, str) and not value.strip():
             return None
         return value
@@ -382,6 +576,8 @@ class Settings(RetrievalSettings):
                 ("DEMO_STUBS", self.demo_stubs),
                 ("DEV_JWKS_FILE", self.dev_jwks_file),
                 ("MALWARE_SCAN_MODE=simulator", self.malware_scan_mode == "simulator"),
+                ("PUBLISHING_MODE=simulator", self.publishing_mode == "simulator"),
+                ("APPROVAL_REQUIRE_SEPARATION=false", not self.approval_require_separation),
             )
             if on
         ]
@@ -407,6 +603,11 @@ class Settings(RetrievalSettings):
         if self.validation_model_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
             raise ValueError(
                 f"VALIDATION_MODEL_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
+                "set APP_ENV=local (or demo) for development"
+            )
+        if self.image_validation_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
+            raise ValueError(
+                f"IMAGE_VALIDATION_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
                 "set APP_ENV=local (or demo) for development"
             )
         return self

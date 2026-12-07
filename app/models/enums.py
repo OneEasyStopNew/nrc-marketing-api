@@ -8,10 +8,31 @@ from typing import Final
 
 from sqlalchemy import Enum
 
+from app.core.media_types import VIDEO_EXTENSIONS
+
 
 class RecruitmentStatus(StrEnum):
+    # The source's explicit decision. Closed wins over any dates.
     RECRUITING = "recruiting"
     CLOSED = "closed"
+
+
+class RecruitmentPhase(StrEnum):
+    """Where recruitment stands at a moment: the snapshot's status read against its dates."""
+
+    FUTURE = "future"  # recruiting, but the approved start is still ahead
+    ACTIVE = "active"  # recruiting and inside the approved dates (an unknown bound does not limit)
+    PAST = "past"  # recruiting, but the approved end has passed
+    CLOSED = "closed"  # the source closed recruitment explicitly
+
+
+class TitleSource(StrEnum):
+    """Where a study snapshot's title comes from."""
+
+    SOURCE = "source"  # approved with the snapshot: imported from its source
+    # Filled in by migration 5711036cd794 for snapshots stored before titles were kept per
+    # snapshot: copied from the study's title at that time, not from the snapshot's source.
+    INFERRED = "inferred"
 
 
 class Language(StrEnum):
@@ -31,6 +52,26 @@ class Channel(StrEnum):
 
 class PostFormat(StrEnum):
     FEED_IMAGE = "feed_image"
+    # Drafts and generation only; publishing Stories comes with NRC-32.
+    STORY_IMAGE = "story_image"
+
+
+class CallToAction(StrEnum):
+    # The link button of a post. Fixed values, so they map straight to Meta's CTA types later.
+    LEARN_MORE = "learn_more"
+    SIGN_UP = "sign_up"
+    APPLY_NOW = "apply_now"
+    CONTACT_US = "contact_us"
+
+
+class BriefField(StrEnum):
+    # Brief fields beyond the prompt, caption and image text; named in brief_issues and formats.
+    HEADLINE = "headline"
+    CALL_TO_ACTION = "call_to_action"
+    DESTINATION_URL = "destination_url"
+    SITE = "site"
+    AUDIENCE = "audience"
+    VISUAL_INSTRUCTIONS = "visual_instructions"
 
 
 class ExecutionState(StrEnum):
@@ -51,6 +92,18 @@ class ValidationInputKind(StrEnum):
     BRIEF = "brief"
     TEXT = "text"
     IMAGE = "image"
+    # The words to render inside the image (CreativeVersion.image_text), checked as text. Added
+    # last so the order other code sorts by (approval gate) stays as it was.
+    IMAGE_TEXT = "image_text"
+
+
+class RegionSource(StrEnum):
+    """Where a finding's image_region came from. The frontend branches on it."""
+
+    # Read by OCR (Amazon Textract): exact for the words it boxes.
+    OCR = "ocr"
+    # Estimated by a vision model: shown as approximate, never as a pixel-exact box.
+    MODEL_ESTIMATE = "model_estimate"
 
 
 class Outcome(StrEnum):
@@ -377,6 +430,25 @@ class UploadReasonCode(StrEnum):
     STORAGE_UNAVAILABLE = "STORAGE_UNAVAILABLE"
     # Set by the cleanup job on an upload whose file never arrived.
     UPLOAD_EXPIRED = "UPLOAD_EXPIRED"
+    # Video checks (app.services.video_probe).
+    VIDEO_TOO_LONG = "VIDEO_TOO_LONG"
+    VIDEO_UNSUPPORTED_CODEC = "VIDEO_UNSUPPORTED_CODEC"
+    VIDEO_UNSUPPORTED_CONTAINER = "VIDEO_UNSUPPORTED_CONTAINER"
+    VIDEO_TOO_MANY_FRAMES = "VIDEO_TOO_MANY_FRAMES"
+    VIDEO_CORRUPT = "VIDEO_CORRUPT"
+    # The probe tool failed or timed out; retried like a scanner outage.
+    VIDEO_INSPECTOR_UNAVAILABLE = "VIDEO_INSPECTOR_UNAVAILABLE"
+
+
+class MediaKind(StrEnum):
+    # What a stored file is; derived from its MIME type, never stored on its own.
+    IMAGE = "image"
+    VIDEO = "video"
+
+
+def media_kind(mime_type: str) -> MediaKind:
+    # Unknown types count as images: every stored type before video was one.
+    return MediaKind.VIDEO if mime_type in VIDEO_EXTENSIONS else MediaKind.IMAGE
 
 
 class CleanupReason(StrEnum):
@@ -411,16 +483,76 @@ class IdentifiablePerson(StrEnum):
     UNKNOWN = "unknown"
 
 
+# Human approval (NRC-12): stored on approvals and approval_invalidations, shown by the API.
+
+
+class ApprovalDecision(StrEnum):
+    APPROVE = "APPROVE"
+    REJECT = "REJECT"
+    REQUEST_CHANGES = "REQUEST_CHANGES"
+
+
+class StaleReason(StrEnum):
+    """Why an approval no longer covers what would be published. Once one of these is recorded
+    for an approval, the approval stays stale."""
+
+    # A newer creative version exists (an edit of the text, channel, format or language).
+    CONTENT_CHANGED = "CONTENT_CHANGED"
+    # The version's image is a different stored object than the one approved.
+    ASSET_CHANGED = "ASSET_CHANGED"
+    # A validation run newer than the approved one exists for the version.
+    VALIDATION_CHANGED = "VALIDATION_CHANGED"
+    # Another policy version is active, or none is (activation or retraction).
+    POLICY_CHANGED = "POLICY_CHANGED"
+    # The study has a newer snapshot than the one the version was written against.
+    STUDY_CHANGED = "STUDY_CHANGED"
+    STUDY_CLOSED = "STUDY_CLOSED"
+    MEDIA_AUTHORIZATION_EXPIRED = "MEDIA_AUTHORIZATION_EXPIRED"
+    # The approval's validity period ended.
+    EXPIRED = "EXPIRED"
+    # A later decision on the creative replaced it.
+    SUPERSEDED = "SUPERSEDED"
+
+
+class InvalidationSource(StrEnum):
+    # What recorded an invalidation: the edit itself, the next decision on the creative, the
+    # periodic reconcile, or the dispatch guard.
+    EDIT = "edit"
+    DECISION = "decision"
+    RECONCILE = "reconcile"
+    DISPATCH = "dispatch"
+
+
 @dataclass(frozen=True, slots=True)
 class FormatSpec:
     channel: Channel
     aspect_ratio: str
     width_px: int
     height_px: int
+    # A post with a link fills all of these, or none. Checked for readiness, never on save,
+    # because drafts autosave while the user is still filling them in.
+    link_fields: frozenset[BriefField]
 
 
 FORMAT_SPECS: Final[Mapping[PostFormat, FormatSpec]] = MappingProxyType(
-    {PostFormat.FEED_IMAGE: FormatSpec(Channel.FACEBOOK, "1:1", 1080, 1080)}
+    {
+        # The feed shows the headline as the link headline under the image.
+        PostFormat.FEED_IMAGE: FormatSpec(
+            Channel.FACEBOOK,
+            "1:1",
+            1080,
+            1080,
+            frozenset({BriefField.DESTINATION_URL, BriefField.CALL_TO_ACTION, BriefField.HEADLINE}),
+        ),
+        # A Story link has a button but no headline.
+        PostFormat.STORY_IMAGE: FormatSpec(
+            Channel.FACEBOOK,
+            "9:16",
+            1080,
+            1920,
+            frozenset({BriefField.DESTINATION_URL, BriefField.CALL_TO_ACTION}),
+        ),
+    }
 )
 
 
@@ -472,3 +604,15 @@ class ReviewItemKind(StrEnum):
     NODE = "node"
     EDGE = "edge"
     WORDING = "wording"
+
+
+class GenerationRequestReason(StrEnum):
+    # details.reason of GENERATION_REQUEST_INVALID: the frontend branches on these.
+    MODEL_NOT_ENABLED = "MODEL_NOT_ENABLED"
+    IMAGE_TEXT_REQUIRED = "IMAGE_TEXT_REQUIRED"
+    # The draft has image text and the chosen model, or the switch for style templates, can't
+    # put it in the image.
+    IMAGE_TEXT_NOT_SUPPORTED = "IMAGE_TEXT_NOT_SUPPORTED"
+    # The text can't go in the model's prompt as it is (for example a line with a quote mark).
+    IMAGE_TEXT_INVALID = "IMAGE_TEXT_INVALID"
+    BRIEF_TOO_LONG = "BRIEF_TOO_LONG"

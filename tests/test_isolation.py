@@ -23,8 +23,10 @@ TABLES_WITHOUT_RLS: Final = {
 }
 # Foreign keys between tenant tables that don't carry tenant_id themselves, and why.
 FOREIGN_KEYS_WITHOUT_TENANT: Final = {
-    # Same row also has (tenant_id, creative_id) -> creatives, so the version is the same tenant's.
+    # Each row also has (tenant_id, creative_id) -> creatives, so the version is the same tenant's.
     "fk_jobs_creative_id_creative_versions",
+    "fk_approvals_creative_id_creative_versions",
+    "fk_publications_creative_id_creative_versions",
 }
 INSERT_CREATIVE: Final = text(
     "INSERT INTO creatives (id, tenant_id, study_id, original_prompt, current_version,"
