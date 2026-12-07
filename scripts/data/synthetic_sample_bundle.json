@@ -113,7 +113,8 @@
       "input_kinds": [
         "brief",
         "text",
-        "image"
+        "image",
+        "image_text"
       ],
       "approved": true,
       "clause_ref": "FDA-1"
@@ -124,7 +125,8 @@
       "text": "[SYNTHETIC] Do not claim the investigational treatment is equivalent or superior to any other treatment.",
       "input_kinds": [
         "brief",
-        "text"
+        "text",
+        "image_text"
       ],
       "approved": true,
       "clause_ref": "FDA-2"
@@ -135,7 +137,8 @@
       "text": "[SYNTHETIC] Do not use terms such as 'new treatment', 'new medication' or 'new drug' without explaining that the treatment is investigational.",
       "input_kinds": [
         "brief",
-        "text"
+        "text",
+        "image_text"
       ],
       "approved": true,
       "clause_ref": "FDA-3"
@@ -147,7 +150,8 @@
       "input_kinds": [
         "brief",
         "text",
-        "image"
+        "image",
+        "image_text"
       ],
       "approved": true,
       "clause_ref": "FDA-4"
@@ -158,7 +162,8 @@
       "text": "[SYNTHETIC] Do not promise 'free treatment'. Say instead that taking part costs nothing, if that is true.",
       "input_kinds": [
         "brief",
-        "text"
+        "text",
+        "image_text"
       ],
       "approved": true,
       "clause_ref": "FDA-5"
@@ -169,7 +174,8 @@
       "text": "[SYNTHETIC] Payment may be mentioned but must not be emphasised, for example by large or bold type or by leading with the amount.",
       "input_kinds": [
         "text",
-        "image"
+        "image",
+        "image_text"
       ],
       "approved": true,
       "clause_ref": "FDA-6"
@@ -190,7 +196,8 @@
       "text": "[SYNTHETIC] Statements about the condition, eligibility, sites and compensation must match the approved study snapshot.",
       "input_kinds": [
         "brief",
-        "text"
+        "text",
+        "image_text"
       ],
       "approved": true
     },

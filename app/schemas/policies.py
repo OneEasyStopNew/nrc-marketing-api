@@ -24,7 +24,7 @@ class PolicyRule(ApiModel):
     gate: Gate
     severity: Severity
     mandatory: bool = Field(description="A failed mandatory rule always fails the validation.")
-    applies_to: list[ValidationInputKind] = Field(min_length=1, max_length=3)
+    applies_to: list[ValidationInputKind] = Field(min_length=1, max_length=len(ValidationInputKind))
     source: SourceReference
     # Empty for rules stored before NRC-4 and for rules without study wording.
     study_wording_sources: list[StudyWordingSource] = Field(
