@@ -280,6 +280,29 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
     assert granted == expected
 
 
+async def test_worker_may_update_only_the_linkedin_dispatch_check_columns(
+    connection: AsyncConnection,
+) -> None:
+    # NRC-36: publish_target() stores a refreshed token and the state LinkedIn reports.
+    rows = await connection.execute(
+        text(
+            "SELECT table_name, column_name FROM information_schema.column_privileges"
+            " WHERE grantee = 'marketing_worker' AND privilege_type = 'UPDATE'"
+            " AND table_name = 'channel_accounts'"
+        )
+    )
+
+    assert {row.column_name for row in rows} == {
+        "token_encrypted",
+        "token_expires_at",
+        "state",
+        "state_reason",
+        "missing_permissions",
+        "last_checked_at",
+        "updated_at",
+    }
+
+
 async def test_worker_may_lock_creatives_but_update_only_their_timestamp(
     connection: AsyncConnection,
 ) -> None:

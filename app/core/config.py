@@ -296,6 +296,26 @@ class Settings(RetrievalSettings):
     # tokens at rest. Staging and production read it from Secrets Manager into the env.
     token_encryption_key: SecretStr | None = None
 
+    # LinkedIn organization Pages and member profiles (NRC-36). Connecting answers 501 until the
+    # client id, secret, callback URL, web URL and token key are all set.
+    linkedin_client_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9]{6,64}$")
+    linkedin_client_secret: SecretStr | None = None
+    # Pinned Marketing API version (Linkedin-Version header, YYYYMM). LinkedIn supports each
+    # version for at least a year; bump it only after reading the Marketing changelog.
+    linkedin_api_version: str = Field(default="202611", pattern=r"^20[0-9]{2}(0[1-9]|1[0-2])$")
+    linkedin_api_base_url: HttpUrl = HttpUrl("https://api.linkedin.com")
+    linkedin_oauth_base_url: HttpUrl = HttpUrl("https://www.linkedin.com")
+    # This API's /webhooks/linkedin/oauth/callback, exactly as in the LinkedIn app's Auth tab.
+    linkedin_oauth_redirect_uri: HttpUrl | None = None
+    # development: Community Management Development tier, designated test Pages only.
+    # in_review: Standard tier requested, publishing blocked until LinkedIn approves it.
+    # standard: Standard tier granted.
+    linkedin_app_mode: Literal["development", "in_review", "standard"] = "development"
+    # Member (personal profile) posting is off until the approved product includes it and the
+    # product owner turns it on; only then are member permissions requested.
+    linkedin_member_posting: bool = False
+    linkedin_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+
     # TikTok (NRC-35). Connecting answers 501 until the client key, secret, callback URL, web URL
     # and token key are all set.
     tiktok_client_key: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{4,64}$")
@@ -673,6 +693,9 @@ class Settings(RetrievalSettings):
         "tiktok_client_key",
         "tiktok_client_secret",
         "tiktok_oauth_redirect_uri",
+        "linkedin_client_id",
+        "linkedin_client_secret",
+        "linkedin_oauth_redirect_uri",
         mode="before",
     )
     @classmethod

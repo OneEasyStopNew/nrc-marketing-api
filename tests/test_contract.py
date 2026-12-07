@@ -39,6 +39,11 @@ from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRe
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import AttachedMedia, CreativeRead, CreativeVersionPage
 from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
+from app.schemas.linkedin import (
+    LinkedInAccountRead,
+    LinkedInConnectionRead,
+    LinkedInConnectStarted,
+)
 from app.schemas.policies import GenerationEligibility, PolicyBundleRead
 from app.schemas.policy_admin import (
     PolicyAuditPage,
@@ -152,6 +157,9 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         GroupMemberRead,
         JobAccepted,
         JobRead,
+        LinkedInAccountRead,
+        LinkedInConnectionRead,
+        LinkedInConnectStarted,
         MediaPage,
         MeRead,
         MetaConnectStarted,

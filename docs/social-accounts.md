@@ -121,7 +121,7 @@ the registry; `tests/test_channel_capabilities.py` checks this table matches it.
 | instagram | unsupported | supported, built | supported | supported | supported, built | supported | unsupported |
 | threads | supported, built | supported, built | supported, built | supported, built | supported | unsupported | supported, built |
 | tiktok | unsupported | supported, built | supported, built | supported, built | supported, built | unsupported | unsupported |
-| linkedin | supported | supported | supported | supported | supported | unsupported | supported |
+| linkedin | supported, built | supported, built | supported, built | supported | supported | unsupported | supported |
 | youtube | restricted | restricted | unsupported | supported | supported | unsupported | unsupported |
 | pinterest | unsupported | supported | supported | supported | supported | unsupported | supported |
 | snapchat | unsupported | restricted | unsupported | restricted | restricted | restricted | restricted |
@@ -141,9 +141,10 @@ length, YouTube Analytics API details.
   NRC-32 (Stories, carousels, long video) and the connector tickets above follow. Threads text,
   image, carousel, video and link are enabled by NRC-34's publish client (see
   `docs/threads-accounts.md`). TikTok (NRC-35: photo, multi-photo and video, see
-  docs/tiktok-accounts.md) is `enabled` in the matrix, but TikTok sends still wait for the
-  scheduler to call the TikTok publisher. Until they ship, only Facebook Page and Instagram
-  accounts can pass the gate.
+  docs/tiktok-accounts.md) and LinkedIn text, image and multi-image (NRC-36,
+  `docs/linkedin-accounts.md`) are `enabled` in the matrix, but their sends still wait for the
+  scheduler to call their publishers. Until they ship, only Facebook Page and Instagram accounts
+  can pass the gate.
 - Invalidating unsent approvals when capabilities change: NRC-12 / NRC-14 act on
   `CAPABILITY_CHANGED`. This ticket provides the version and the block, not the approval records.
 - Provider app review, audits and allowlists (Meta App Review, TikTok audit, LinkedIn Community

@@ -10,6 +10,7 @@ from app.models.context_manifests import ContextManifestRecord
 from app.models.creatives import Creative, CreativeVersion
 from app.models.idempotency import IdempotencyRecord
 from app.models.jobs import CreditReservation, Job, JobOperatorAction, OutboxEvent, ProviderSpend
+from app.models.linkedin import LinkedInConnectSession
 from app.models.policies import PolicyBundle
 from app.models.policy_audit import PolicyAuditEvent
 from app.models.policy_graph import (
@@ -85,6 +86,7 @@ __all__ = [
     "IdempotencyRecord",
     "Job",
     "JobOperatorAction",
+    "LinkedInConnectSession",
     "MediaUpload",
     "Membership",
     "MembershipStudy",

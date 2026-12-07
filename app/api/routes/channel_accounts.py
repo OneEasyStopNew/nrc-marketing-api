@@ -46,13 +46,13 @@ _NOT_CONFIGURED: dict[int | str, dict[str, Any]] = {
     501: {"model": ErrorBody, "description": "Meta is not configured here."}
 }
 # Meta's check and reconnect refuse other providers' accounts: Threads accounts (NRC-34) with
-# ACCOUNT_CHANNEL_MISMATCH, others such as TikTok (NRC-35) with WRONG_CHANNEL (details.use names
-# the path that handles them).
+# ACCOUNT_CHANNEL_MISMATCH, LinkedIn accounts (NRC-36) with ACCOUNT_PROVIDER_MISMATCH, others such
+# as TikTok (NRC-35) with WRONG_CHANNEL (details.use names the path that handles them).
 _WRONG_CHANNEL: dict[int | str, dict[str, Any]] = {
     409: {
         "model": ErrorBody,
-        "description": "ACCOUNT_CHANNEL_MISMATCH (Threads) or WRONG_CHANNEL: not a Facebook or "
-        "Instagram account.",
+        "description": "ACCOUNT_CHANNEL_MISMATCH (Threads), ACCOUNT_PROVIDER_MISMATCH (LinkedIn) "
+        "or WRONG_CHANNEL: not a Facebook or Instagram account.",
     }
 }
 

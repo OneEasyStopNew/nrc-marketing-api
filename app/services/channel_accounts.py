@@ -22,6 +22,7 @@ from app.core.crypto import TokenCipher, TokenDecryptError
 from app.core.errors import (
     AccountChannelMismatchError,
     AccountNotOfferedError,
+    AccountProviderMismatchError,
     ConnectSessionClosedError,
     DependencyUnavailableError,
     FeatureNotAvailableError,
@@ -52,6 +53,7 @@ from app.schemas.channel_accounts import (
 from app.services import account_access
 from app.services.channel_capabilities import threads as threads_record
 from app.services.channel_capabilities import tiktok as tiktok_record
+from app.services.linkedin_capabilities import CAPABILITIES as LINKEDIN_CAPABILITIES
 from app.services.meta_graph import (
     ADS_REQUESTED_SCOPES,
     FACEBOOK_SCOPES,
@@ -148,8 +150,11 @@ CAPABILITIES: Final = MappingProxyType(
             schedule=False,
             delete=False,
         ),
+        # NRC-36.
+        **LINKEDIN_CAPABILITIES,
     }
 )
+META_CHANNELS: Final = frozenset({AccountChannel.FACEBOOK, AccountChannel.INSTAGRAM})
 SCOPES_BY_CHANNEL: Final = MappingProxyType(
     {AccountChannel.FACEBOOK: FACEBOOK_SCOPES, AccountChannel.INSTAGRAM: INSTAGRAM_SCOPES}
 )
@@ -363,19 +368,26 @@ async def _account(
 
 
 def _require_meta(account: ChannelAccount, action: str) -> ChannelAccount:
-    # Meta's check and reconnect would send another provider's token to Meta. Threads accounts
-    # (NRC-34) keep their ACCOUNT_CHANNEL_MISMATCH answer; others (TikTok, NRC-35) get
-    # WRONG_CHANNEL with the path that handles them.
+    # Meta's check and reconnect would send another provider's token to Meta. Each provider
+    # keeps the answer its own ticket published: Threads (NRC-34) ACCOUNT_CHANNEL_MISMATCH,
+    # LinkedIn (NRC-36) ACCOUNT_PROVIDER_MISMATCH, others such as TikTok (NRC-35) WRONG_CHANNEL.
+    if account.channel in META_CHANNELS:
+        return account
     if account.channel is AccountChannel.THREADS:
         raise AccountChannelMismatchError(details={"channel": account.channel.value})
-    if account.channel not in SCOPES_BY_CHANNEL:
-        raise WrongChannelError(
+    if account.channel is AccountChannel.LINKEDIN:
+        raise AccountProviderMismatchError(
             details={
                 "channel": account.channel.value,
-                "use": f"/integrations/{account.channel.value}/accounts/{account.id}/{action}",
+                "use": f"/v1/marketing/integrations/linkedin/accounts/{account.id}",
             }
         )
-    return account
+    raise WrongChannelError(
+        details={
+            "channel": account.channel.value,
+            "use": f"/integrations/{account.channel.value}/accounts/{account.id}/{action}",
+        }
+    )
 
 
 async def start_connect(

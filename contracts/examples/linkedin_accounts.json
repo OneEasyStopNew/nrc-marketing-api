@@ -1,0 +1,169 @@
+{
+  "_note": "NRC-36 sample responses for connecting LinkedIn. All data is synthetic. Validated against the API schemas by tests/test_contract.py. Flow: POST /integrations/linkedin/connect -> send the browser to authorization_url -> LinkedIn -> GET /webhooks/linkedin/oauth/callback (this API) -> 303 to <web>/accounts?linkedin_connection=<id>&linkedin_connect=select_accounts (or reconnected, or failed&reason=...) -> GET the connection -> user ticks Pages -> POST .../accounts. Tokens never reach the browser. Availability and content types: GET /channel-accounts/{id}/capabilities (NRC-31).",
+  "linkedin_connect_started": {
+    "request": "POST /v1/marketing/integrations/linkedin/connect  {\"return_path\": \"/accounts\"}",
+    "status": 201,
+    "schema": "LinkedInConnectStarted",
+    "body": {
+      "connection_id": "5d2c8e41-7a9b-4c3e-9f10-2b6a8d4e1c75",
+      "authorization_url": "https://www.linkedin.com/oauth/v2/authorization?response_type=code&client_id=77abcdefgh1234&redirect_uri=https%3A%2F%2Fapi.example.org%2Fwebhooks%2Flinkedin%2Foauth%2Fcallback&state=7b0e6a52....%3Csecret%3E&scope=rw_organization_admin+w_organization_social+r_organization_social",
+      "expires_at": "2026-12-01T09:30:00Z"
+    }
+  },
+  "linkedin_connection_awaiting_selection": {
+    "request": "GET /v1/marketing/integrations/linkedin/connections/5d2c8e41-7a9b-4c3e-9f10-2b6a8d4e1c75  (only the admin who started it)",
+    "status": 200,
+    "schema": "LinkedInConnectionRead",
+    "body": {
+      "connection_id": "5d2c8e41-7a9b-4c3e-9f10-2b6a8d4e1c75",
+      "status": "AWAITING_SELECTION",
+      "error_code": null,
+      "expires_at": "2026-12-01T09:40:00Z",
+      "candidates": [
+        {
+          "kind": "organization",
+          "provider_account_id": "urn:li:organization:2414183",
+          "name": "Synthetic Research Clinic",
+          "handle": "synthetic-clinic",
+          "role": "ADMINISTRATOR",
+          "can_publish": true,
+          "missing_permissions": [],
+          "already_connected": false
+        },
+        {
+          "kind": "organization",
+          "provider_account_id": "urn:li:organization:5515715",
+          "name": "Synthetic Second Page",
+          "handle": null,
+          "role": "ANALYST",
+          "can_publish": false,
+          "missing_permissions": [
+            "org_role:ADMINISTRATOR_OR_CONTENT_ADMINISTRATOR"
+          ],
+          "already_connected": false
+        }
+      ]
+    }
+  },
+  "linkedin_connection_failed": {
+    "request": "GET /v1/marketing/integrations/linkedin/connections/5d2c8e41-7a9b-4c3e-9f10-2b6a8d4e1c75  after the user cancelled on LinkedIn",
+    "status": 200,
+    "schema": "LinkedInConnectionRead",
+    "body": {
+      "connection_id": "5d2c8e41-7a9b-4c3e-9f10-2b6a8d4e1c75",
+      "status": "FAILED",
+      "error_code": "login_cancelled",
+      "expires_at": "2026-12-01T09:30:00Z",
+      "candidates": []
+    }
+  },
+  "linkedin_accounts_bound": {
+    "request": "POST /v1/marketing/integrations/linkedin/connections/5d2c8e41-7a9b-4c3e-9f10-2b6a8d4e1c75/accounts  {\"accounts\": [{\"provider_account_id\": \"urn:li:organization:2414183\"}]}",
+    "status": 200,
+    "schema": "ChannelAccountList",
+    "body": {
+      "items": [
+        {
+          "id": "8f4e2a17-3c5d-4b9e-a6f1-0d7c2e9b4a63",
+          "channel": "linkedin",
+          "provider_account_id": "urn:li:organization:2414183",
+          "name": "Synthetic Research Clinic",
+          "handle": "synthetic-clinic",
+          "state": "TEST_ONLY",
+          "state_reason": "The LinkedIn app has Community Management Development tier only: publish to the designated test Pages, within LinkedIn's development call limits.",
+          "can_publish": true,
+          "permissions": [
+            "r_organization_social",
+            "rw_organization_admin",
+            "w_organization_social"
+          ],
+          "missing_permissions": [],
+          "connected_by": "admin-sub-0001",
+          "connected_at": "2026-12-01T09:20:00Z",
+          "expires_at": "2027-12-01T09:20:00Z",
+          "last_checked_at": "2026-12-01T09:20:00Z",
+          "disconnected_at": null,
+          "capabilities": {
+            "version": "linkedin-202611-nrc36-2026-12-01",
+            "text_only": true,
+            "requires_media": false,
+            "image": true,
+            "video": false,
+            "formats": [
+              "feed_image"
+            ],
+            "image_mime_types": [
+              "image/jpeg",
+              "image/png",
+              "image/gif"
+            ],
+            "max_image_bytes": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null,
+            "caption_max_chars": null,
+            "schedule": false,
+            "delete": false
+          }
+        }
+      ]
+    }
+  },
+  "linkedin_account_detail": {
+    "request": "GET /v1/marketing/integrations/linkedin/accounts/8f4e2a17-3c5d-4b9e-a6f1-0d7c2e9b4a63",
+    "status": 200,
+    "schema": "LinkedInAccountRead",
+    "body": {
+      "account": {
+        "id": "8f4e2a17-3c5d-4b9e-a6f1-0d7c2e9b4a63",
+        "channel": "linkedin",
+        "provider_account_id": "urn:li:organization:2414183",
+        "name": "Synthetic Research Clinic",
+        "handle": "synthetic-clinic",
+        "state": "TEST_ONLY",
+        "state_reason": "The LinkedIn app has Community Management Development tier only: publish to the designated test Pages, within LinkedIn's development call limits.",
+        "can_publish": true,
+        "permissions": [
+          "r_organization_social",
+          "rw_organization_admin",
+          "w_organization_social"
+        ],
+        "missing_permissions": [],
+        "connected_by": "admin-sub-0001",
+        "connected_at": "2026-12-01T09:20:00Z",
+        "expires_at": "2027-12-01T09:20:00Z",
+        "last_checked_at": "2026-12-01T09:20:00Z",
+        "disconnected_at": null,
+        "capabilities": {
+          "version": "linkedin-202611-nrc36-2026-12-01",
+          "text_only": true,
+          "requires_media": false,
+          "image": true,
+          "video": false,
+          "formats": [
+            "feed_image"
+          ],
+          "image_mime_types": [
+            "image/jpeg",
+            "image/png",
+            "image/gif"
+          ],
+          "max_image_bytes": null,
+          "min_aspect_ratio": null,
+          "max_aspect_ratio": null,
+          "caption_max_chars": null,
+          "schedule": false,
+          "delete": false
+        }
+      },
+      "kind": "organization",
+      "author_urn": "urn:li:organization:2414183",
+      "api_version": "202611",
+      "metrics": {
+        "post_ids_available": true,
+        "organization_statistics": true,
+        "member_statistics": false
+      },
+      "reconcilable": true
+    }
+  }
+}

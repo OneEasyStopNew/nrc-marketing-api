@@ -36,20 +36,23 @@ class ChannelAccountRead(ApiModel):
     id: UUID
     channel: AccountChannel
     provider_account_id: str = Field(
-        description="Page id (Facebook), Instagram user id, Threads user id or TikTok open_id."
+        description="Page id (Facebook), Instagram user id, Threads user id, TikTok open_id, or "
+        "LinkedIn organization or person id."
     )
     name: str
     handle: str | None = Field(
-        description="Instagram, Threads or TikTok username; null for Facebook Pages."
+        description="Instagram, Threads or TikTok username, or LinkedIn Page vanity name; null "
+        "otherwise."
     )
     state: AccountState
     state_reason: str | None = Field(description="What to do next, for states other than ready.")
     can_publish: bool = Field(
-        description="True only in CONNECTED, or TEST_ONLY (Meta and Threads: the app's test "
-        "accounts only; TikTok: posts stay private to the creator and never count as published)."
+        description="True only in CONNECTED, or TEST_ONLY (Meta, Threads and LinkedIn: the app's "
+        "test accounts only; TikTok: posts stay private to the creator and never count as "
+        "published)."
     )
     permissions: list[str] = Field(
-        description="Meta or Threads permissions, or TikTok scopes, granted for this account."
+        description="Provider permissions, or TikTok scopes, granted for this account."
     )
     missing_permissions: list[str]
     connected_by: str

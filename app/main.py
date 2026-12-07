@@ -25,6 +25,7 @@ from app.api.routes import (
     demo_files,
     health,
     jobs,
+    linkedin_accounts,
     me,
     policies,
     policy_admin,
@@ -49,6 +50,8 @@ from app.core.tracing import (
 from app.db.session import create_engine, create_sessionmaker
 from app.services.channel_accounts import meta_config
 from app.services.demo_stubs import DemoStubs
+from app.services.linkedin_accounts import linkedin_config
+from app.services.linkedin_api import HttpLinkedInApi
 from app.services.media import configure_pillow
 from app.services.meta_graph import HttpMetaGraph
 from app.services.providers.meta_ads_api import build_meta_ads_api
@@ -109,6 +112,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     app_secret=settings.meta_app_secret,
                 )
                 if settings.meta_app_id and settings.meta_app_secret
+                else None
+            )
+            # LinkedIn (NRC-36): the same rule, 501 until every LinkedIn setting is present.
+            app.state.linkedin_config = linkedin_config(settings)
+            app.state.linkedin_api = (
+                HttpLinkedInApi(
+                    http,
+                    api_base_url=str(settings.linkedin_api_base_url),
+                    oauth_base_url=str(settings.linkedin_oauth_base_url),
+                    version=settings.linkedin_api_version,
+                    client_id=settings.linkedin_client_id,
+                    client_secret=settings.linkedin_client_secret,
+                )
+                if settings.linkedin_client_id and settings.linkedin_client_secret
                 else None
             )
             # Same for Threads (NRC-34): its own app id and secret.
@@ -175,6 +192,7 @@ def create_app() -> FastAPI:
         assets.router,
         channel_accounts.router,
         social_access.router,
+        linkedin_accounts.router,
         tiktok_accounts.router,
         ad_accounts.router,
         ad_runs.router,
@@ -192,6 +210,7 @@ def create_app() -> FastAPI:
     app.include_router(channel_accounts.callback_router)
     app.include_router(threads.callback_router)
     app.include_router(tiktok_accounts.callback_router)
+    app.include_router(linkedin_accounts.callback_router)
     app.include_router(demo_files.router)
 
     # The last middleware added runs first: CORS stays outermost so error responses carry it.

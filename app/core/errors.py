@@ -223,6 +223,13 @@ class NameTakenError(ConflictError):
     default_message = "That name is already used in this tenant."
 
 
+class AccountProviderMismatchError(ConflictError):
+    # A provider-specific action on another provider's account (e.g. a Meta check on a LinkedIn
+    # account). details: channel of the account and the endpoint to use instead.
+    code = "ACCOUNT_PROVIDER_MISMATCH"
+    default_message = "This action belongs to another provider's accounts."
+
+
 class AccountChannelMismatchError(ConflictError):
     # The account belongs to another provider's flow. details: channel of the account.
     code = "ACCOUNT_CHANNEL_MISMATCH"
@@ -237,8 +244,8 @@ class WrongChannelError(ConflictError):
 
 
 class AccountNotPublishableError(ConflictError):
-    # Checked again right before dispatch. details.reason: the account state (e.g. REVOKED),
-    # permission_missing, token_expired, token_unreadable or no_token.
+    # Checked again right before dispatch (NRC-35, NRC-36). details: reason (the account state,
+    # e.g. REVOKED, or permission_missing, token_expired, token_unreadable, no_token) and why.
     code = "ACCOUNT_NOT_PUBLISHABLE"
     default_message = "This account cannot publish now. Check or reconnect it."
 
