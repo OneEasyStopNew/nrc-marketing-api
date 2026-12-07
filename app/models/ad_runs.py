@@ -209,6 +209,11 @@ class AdRun(Base):
     pending_operation: Mapped[AdOperation | None] = mapped_column(enum_column(AdOperation))
     pending_step: Mapped[AdStep | None] = mapped_column(enum_column(AdStep))
     pending_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Identifies the change in flight: whoever finishes it checks the claim is still theirs (a
+    # pause may take over from an activation or a budget change).
+    pending_claim: Mapped[UUID | None]
+    # Who asked for the change in flight (null for the worker's auto-pause).
+    pending_by: Mapped[str | None] = mapped_column(String(128))
     meta_campaign_id: Mapped[str | None] = mapped_column(String(META_ID_MAX_CHARS))
     meta_ad_set_id: Mapped[str | None] = mapped_column(String(META_ID_MAX_CHARS))
     meta_creative_id: Mapped[str | None] = mapped_column(String(META_ID_MAX_CHARS))

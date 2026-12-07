@@ -1,0 +1,1820 @@
+"""Run a published, approved Facebook Page post as a Meta ad (NRC-52).
+
+Flow: create (campaign, ad set, creative, ad, all PAUSED) -> a second person with
+approval:decide activates -> pause / resume / budget change (second person) -> the tenant's
+emergency stop pauses everything; the worker pauses ads of studies that stop recruiting.
+
+Never twice on Meta: every Meta object's name carries the run id, the step in flight is
+committed before each Meta call and its id right after. When an answer is lost the run is
+UNKNOWN and reconcile looks the object up by name (or reads the campaign) instead of sending
+again. Changes to live ads are claimed under the row lock with a claim id, so a pause always
+wins over an activation racing it.
+"""
+
+import logging
+import re
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Final
+from urllib.parse import urlencode, urlsplit
+from uuid import UUID, uuid4
+
+from pydantic import SecretStr
+from sqlalchemy import ColumnElement, Select, exists, func, insert, or_, select, text
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.auth.access import Capability, TenantContext
+from app.core.config import Settings
+from app.core.crypto import TokenCipher, TokenDecryptError
+from app.core.errors import (
+    AdInputError,
+    AdNotAllowedError,
+    AdRunExistsError,
+    AdRunStateError,
+    AdsStoppedError,
+    AppError,
+    ConflictError,
+    IdempotencyKeyReusedError,
+    MetaAdsRefusedError,
+    NotFoundError,
+    PermissionDeniedError,
+    SecondPersonRequiredError,
+    SpendCapExceededError,
+    VersionConflictError,
+    VersionRequiredError,
+)
+from app.db.session import bind_tenant
+from app.models import (
+    AdRun,
+    AdRunEvent,
+    ChannelAccount,
+    Creative,
+    CreativeVersion,
+    IdempotencyRecord,
+    Publication,
+    SocialSetAccount,
+    SocialSetAdAccount,
+    StudyAdSettings,
+    StudySnapshot,
+    TenantAdControl,
+)
+from app.models.ad_runs import (
+    AD_STATE_MESSAGE_MAX_CHARS,
+    AdOperation,
+    AdRunAction,
+    AdRunState,
+    AdStep,
+    BudgetType,
+    PauseReason,
+)
+from app.models.channel_accounts import AccountChannel
+from app.models.enums import RecruitmentPhase
+from app.models.publications import PublicationState
+from app.schemas.ad_runs import (
+    AdAudienceRead,
+    AdControlsRead,
+    AdPauseOutcome,
+    AdRunCreate,
+    AdRunEventList,
+    AdRunEventRead,
+    AdRunPage,
+    AdRunRead,
+    MetaIdsRead,
+    PendingBudgetRead,
+    StudyAdSettingsRead,
+    StudyAdSettingsWrite,
+)
+from app.services import account_access, idempotency, meta_ads, publications
+from app.services.ad_audience import AudiencePolicy, AudienceRequest
+from app.services.ad_budget import RunBudget, cap_breach
+from app.services.paging import newest_first_page
+from app.services.providers.meta_ads_api import (
+    AdSetSpec,
+    AdSpec,
+    CampaignSpec,
+    CreativeSpec,
+    MetaAdsApi,
+    MetaAdsError,
+    MetaStatus,
+)
+from app.services.publication_approval import ApprovalGuard
+from app.services.publication_checks import PublicationBlockedError
+
+logger = logging.getLogger(__name__)
+
+CREATE_ROUTE: Final = "POST /ad-runs"
+OBJECT_STORY_ID: Final = re.compile(r"[0-9]{1,64}_[0-9]{1,64}", re.ASCII)
+_STEP_ORDER: Final = (AdStep.CAMPAIGN, AdStep.AD_SET, AdStep.CREATIVE, AdStep.AD)
+# Objective by what the post carries (docs/ads.md): a post with NRC's apply link sends traffic
+# there; a post without a link can only be promoted for engagement.
+TRAFFIC: Final = ("OUTCOME_TRAFFIC", "LINK_CLICKS")
+ENGAGEMENT: Final = ("OUTCOME_ENGAGEMENT", "POST_ENGAGEMENT")
+# A start this far in the past is a stale form, not a choice.
+_START_SKEW: Final = timedelta(minutes=10)
+_MIN_REMAINING: Final = timedelta(hours=1)
+_DAILY_MIN_RUN: Final = timedelta(hours=24)
+# Runs that can still spend: anything but a FAILED run with no ad set on Meta.
+_CAN_SPEND: Final = or_(AdRun.state != AdRunState.FAILED, AdRun.meta_ad_set_id.is_not(None))
+_DELIVERING: Final = frozenset({AdRunState.ACTIVE, AdRunState.UNKNOWN})
+_TO_PAUSE: Final = text("SELECT ad_run_id, tenant_id, reason FROM ad_runs_to_pause(:batch)")
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass(frozen=True, slots=True)
+class AdsRuntime:
+    """What changing ads needs: the Marketing API (live or the labelled simulator), the token
+    key, the settings, the audience policy (NRC-53 seam) and NRC-12's approval guard."""
+
+    api: MetaAdsApi
+    cipher: TokenCipher
+    settings: Settings
+    audience: AudiencePolicy
+    guard: ApprovalGuard | None
+    clock: Callable[[], datetime] = utc_now
+
+
+# ---- Reading
+
+
+def _visible(ctx: TenantContext) -> tuple[ColumnElement[bool], ...]:
+    # Tenant, the study and the Page's groups (NRC-31): anything else answers 404.
+    account_visible = exists(
+        select(ChannelAccount.id).where(
+            ChannelAccount.tenant_id == AdRun.tenant_id,
+            ChannelAccount.id == AdRun.channel_account_id,
+            account_access.visible_accounts(ctx),
+        )
+    )
+    return (AdRun.tenant_id == ctx.tenant_id, AdRun.study_id.in_(ctx.study_ids), account_visible)
+
+
+async def _find(db: AsyncSession, ctx: TenantContext, run_id: UUID, *, lock: bool = False) -> AdRun:
+    query: Select[AdRun] = (
+        select(AdRun)
+        .where(*_visible(ctx), AdRun.id == run_id)
+        .execution_options(populate_existing=True)
+    )
+    if lock:
+        query = query.with_for_update(of=AdRun)
+    run = await db.scalar(query)
+    if run is None:
+        raise NotFoundError("Ad run not found.")
+    return run
+
+
+async def _locked(db: AsyncSession, tenant_id: UUID, run_id: UUID) -> AdRun:
+    run = await db.scalar(
+        select(AdRun)
+        .where(AdRun.tenant_id == tenant_id, AdRun.id == run_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if run is None:
+        raise NotFoundError("Ad run not found.")
+    return run
+
+
+def to_read(run: AdRun) -> AdRunRead:
+    pending_budget = None
+    if (
+        run.pending_budget_amount is not None
+        and run.budget_requested_by is not None
+        and run.budget_requested_at is not None
+    ):
+        pending_budget = PendingBudgetRead(
+            budget_amount=run.pending_budget_amount,
+            requested_by=run.budget_requested_by,
+            requested_at=run.budget_requested_at,
+        )
+    return AdRunRead(
+        ad_run_id=run.id,
+        publication_id=run.publication_id,
+        study_id=run.study_id,
+        approval_id=run.approval_id,
+        social_set_id=run.social_set_id,
+        state=run.state,
+        state_code=run.state_code,
+        state_message=run.state_message,
+        pause_reason=run.pause_reason,
+        pending_operation=run.pending_operation,
+        pending_step=run.pending_step,
+        version=run.version,
+        objective=run.objective,
+        optimization_goal=run.optimization_goal,
+        audience=AdAudienceRead(
+            site_key=run.site_key,
+            site_label=run.site_label,
+            latitude=run.latitude,
+            longitude=run.longitude,
+            radius_miles=run.radius_miles,
+            age_min=run.age_min,
+            age_max=run.age_max,
+        ),
+        budget_type=run.budget_type,
+        budget_amount=run.budget_amount,
+        currency=run.currency,
+        start_at=run.start_at,
+        end_at=run.end_at,
+        apply_url=run.apply_url,
+        campaign_code=run.campaign_code,
+        pending_budget=pending_budget,
+        meta=MetaIdsRead(
+            ad_account_id=run.meta_ad_account_id,
+            campaign_id=run.meta_campaign_id,
+            ad_set_id=run.meta_ad_set_id,
+            creative_id=run.meta_creative_id,
+            ad_id=run.meta_ad_id,
+            object_story_id=run.object_story_id,
+        ),
+        simulated=run.simulated,
+        created_by=run.created_by,
+        created_at=run.created_at,
+        activated_by=run.activated_by,
+        activated_at=run.activated_at,
+        paused_by=run.paused_by,
+        paused_at=run.paused_at,
+        updated_at=run.updated_at,
+    )
+
+
+async def get_run(db: AsyncSession, ctx: TenantContext, run_id: UUID) -> AdRunRead:
+    return to_read(await _find(db, ctx, run_id))
+
+
+async def list_runs(
+    db: AsyncSession,
+    ctx: TenantContext,
+    *,
+    state: AdRunState | None,
+    study_id: UUID | None,
+    before: datetime | None,
+    limit: int,
+) -> AdRunPage:
+    query = select(AdRun).where(*_visible(ctx))
+    if state is not None:
+        query = query.where(AdRun.state == state)
+    if study_id is not None:
+        query = query.where(AdRun.study_id == study_id)
+    rows, next_before = await newest_first_page(
+        db,
+        query,
+        created_at=AdRun.created_at,
+        row_id=AdRun.id,
+        sort_key=lambda row: (row[0].created_at, row[0].id),
+        before=before,
+        limit=limit,
+    )
+    return AdRunPage(items=[to_read(row[0]) for row in rows], next_before=next_before)
+
+
+async def list_events(db: AsyncSession, ctx: TenantContext, run_id: UUID) -> AdRunEventList:
+    await _find(db, ctx, run_id)
+    events = await db.scalars(
+        select(AdRunEvent)
+        .where(AdRunEvent.tenant_id == ctx.tenant_id, AdRunEvent.ad_run_id == run_id)
+        .order_by(AdRunEvent.occurred_at, AdRunEvent.id)
+        .limit(500)
+    )
+    return AdRunEventList(
+        items=[
+            AdRunEventRead(
+                action=event.action,
+                actor=event.actor,
+                occurred_at=event.occurred_at,
+                details=event.details,
+            )
+            for event in events
+        ]
+    )
+
+
+# ---- Shared steps
+
+
+async def _event(
+    db: AsyncSession,
+    tenant_id: UUID,
+    action: AdRunAction,
+    actor: str | None,
+    *,
+    run_id: UUID | None = None,
+    study_id: UUID | None = None,
+    details: dict[str, object] | None = None,
+) -> None:
+    # A plain INSERT (no RETURNING): the worker role may insert audit rows but not read them.
+    await db.execute(
+        insert(AdRunEvent).values(
+            tenant_id=tenant_id,
+            ad_run_id=run_id,
+            study_id=study_id,
+            action=action,
+            actor=actor,
+            occurred_at=func.clock_timestamp(),
+            details=details or {},
+        )
+    )
+
+
+def _message(text_: str) -> str:
+    return text_[:AD_STATE_MESSAGE_MAX_CHARS]
+
+
+def _not_allowed(reason: str, message: str, **details: object) -> AdNotAllowedError:
+    return AdNotAllowedError(message, details={"reason": reason, **details})
+
+
+def _check_version(run: AdRun, expected: int | None) -> None:
+    if expected is None:
+        raise VersionRequiredError()
+    if run.version != expected:
+        raise VersionConflictError(
+            "The ad run changed since you loaded it. Reload and try again.",
+            details={"current_version": run.version},
+        )
+
+
+def _busy(run: AdRun, action: str) -> AdRunStateError:
+    details: dict[str, object] = {"state": run.state.value, "action": action}
+    if run.pending_operation is not None:
+        details["pending_operation"] = run.pending_operation.value
+    return AdRunStateError(f"A {run.state.value} ad run cannot be {action} now.", details=details)
+
+
+def _require_second_person(ctx: TenantContext, other: str | None) -> None:
+    if Capability.APPROVAL_DECIDE not in ctx.capabilities:
+        raise PermissionDeniedError("Your role does not allow approval:decide.")
+    if other is not None and ctx.principal.sub == other:
+        raise SecondPersonRequiredError()
+
+
+async def tenant_stopped(db: AsyncSession, tenant_id: UUID) -> bool:
+    stopped = await db.scalar(
+        select(TenantAdControl.stopped).where(TenantAdControl.tenant_id == tenant_id)
+    )
+    return bool(stopped)
+
+
+async def _require_not_stopped(db: AsyncSession, tenant_id: UUID) -> None:
+    if await tenant_stopped(db, tenant_id):
+        raise AdsStoppedError()
+
+
+async def _require_recruiting(
+    db: AsyncSession, tenant_id: UUID, study_id: UUID, now: datetime
+) -> None:
+    # The same reading as everywhere else (app.models.studies.recruitment_phase).
+    latest = await db.scalar(
+        select(StudySnapshot)
+        .where(StudySnapshot.tenant_id == tenant_id, StudySnapshot.study_id == study_id)
+        .order_by(StudySnapshot.version.desc())
+        .limit(1)
+    )
+    phase = None if latest is None else latest.recruitment_phase(now)
+    if phase is not RecruitmentPhase.ACTIVE:
+        raise _not_allowed(
+            "STUDY_NOT_RECRUITING",
+            "The study is not recruiting, so it cannot advertise.",
+            recruitment=None if phase is None else phase.value,
+        )
+
+
+async def _study_settings(
+    db: AsyncSession, tenant_id: UUID, study_id: UUID, *, lock: bool = False
+) -> StudyAdSettings:
+    query = select(StudyAdSettings).where(
+        StudyAdSettings.tenant_id == tenant_id, StudyAdSettings.study_id == study_id
+    )
+    found = await db.scalar(query.with_for_update() if lock else query)
+    if found is None:
+        raise _not_allowed(
+            "IRB_NUMBER_MISSING",
+            "Set the study's IRB number and monthly ad spend cap before advertising.",
+            study_id=str(study_id),
+        )
+    return found
+
+
+async def _check_cap(
+    db: AsyncSession,
+    settings: StudyAdSettings,
+    candidate: RunBudget,
+    *,
+    currency: str,
+    exclude: UUID | None,
+) -> None:
+    if settings.currency != currency:
+        raise _not_allowed(
+            "SPEND_CAP_CURRENCY_MISMATCH",
+            "The study's spend cap is in another currency than the ad account.",
+            cap_currency=settings.currency,
+            ad_account_currency=currency,
+        )
+    query = select(AdRun.budget_type, AdRun.budget_amount, AdRun.start_at, AdRun.end_at).where(
+        AdRun.tenant_id == settings.tenant_id, AdRun.study_id == settings.study_id, _CAN_SPEND
+    )
+    if exclude is not None:
+        query = query.where(AdRun.id != exclude)
+    others = [RunBudget(*row) for row in (await db.execute(query)).all()]
+    breach = cap_breach(settings.monthly_spend_cap, others, candidate)
+    if breach is not None:
+        raise SpendCapExceededError(
+            details={
+                "month": breach.month,
+                "cap": breach.cap,
+                "committed": breach.committed,
+                "requested": breach.requested,
+                "currency": settings.currency,
+            }
+        )
+
+
+def _check_budget(
+    settings: Settings, budget_type: BudgetType, amount: int, start: datetime, end: datetime
+) -> None:
+    length = end - start
+    if budget_type is BudgetType.DAILY:
+        if length < _DAILY_MIN_RUN:
+            raise AdInputError(
+                "A daily budget needs a run of at least 24 hours (Meta's rule).",
+                details={"field": "end_at"},
+            )
+        low, high = settings.ads_min_daily_budget, settings.ads_max_daily_budget
+    else:
+        days = -(-int(length / timedelta(seconds=1)) // 86_400)
+        low, high = settings.ads_min_daily_budget * days, settings.ads_max_lifetime_budget
+    if not low <= amount <= high:
+        raise AdInputError(
+            f"The budget must be between {low} and {high} (basic currency unit).",
+            details={"field": "budget_amount", "min": low, "max": high},
+        )
+
+
+def _check_dates(settings: Settings, start: datetime, end: datetime, now: datetime) -> None:
+    if start < now - _START_SKEW:
+        raise AdInputError("The start is in the past.", details={"field": "start_at"})
+    if end < now + _MIN_REMAINING:
+        raise AdInputError(
+            "The end must be at least an hour from now.", details={"field": "end_at"}
+        )
+    if end - start > timedelta(days=settings.ads_max_run_days):
+        raise AdInputError(
+            f"A run may last at most {settings.ads_max_run_days} days.",
+            details={"field": "end_at", "max_days": settings.ads_max_run_days},
+        )
+
+
+def apply_link(settings: Settings, destination_url: str | None) -> str | None:
+    """The post's own link if it may carry an ad (NRC-63 seam): https on an allow-listed host.
+
+    Raises:
+        AdNotAllowedError: APPLY_LINK_NOT_ALLOWED for any other link.
+    """
+    if destination_url is None:
+        return None
+    parts = urlsplit(destination_url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or host not in settings.ads_apply_hosts:
+        raise _not_allowed(
+            "APPLY_LINK_NOT_ALLOWED",
+            "The post links somewhere other than NRC's apply page.",
+            host=host,
+            allowed_hosts=list(settings.ads_apply_hosts),
+        )
+    return destination_url
+
+
+async def _ad_account(db: AsyncSession, run: AdRun) -> SocialSetAdAccount:
+    row = await db.scalar(
+        select(SocialSetAdAccount).where(
+            SocialSetAdAccount.tenant_id == run.tenant_id,
+            SocialSetAdAccount.id == run.ad_account_ref,
+        )
+    )
+    if row is None or row.ad_account_id != run.meta_ad_account_id:
+        raise _not_allowed(
+            "AD_ACCOUNT_CHANGED",
+            "The social set's ad account changed since this ad was made.",
+        )
+    return row
+
+
+def _require_manage(row: SocialSetAdAccount) -> None:
+    capabilities = meta_ads.capabilities(row)
+    if not capabilities.manage_ads:
+        raise _not_allowed(
+            "AD_ACCOUNT_NOT_READY",
+            "The ad account cannot be managed now.",
+            reasons=capabilities.reasons,
+        )
+
+
+async def _token(db: AsyncSession, rt: AdsRuntime, run: AdRun, *, strict: bool) -> SecretStr:
+    """The ad account's token. strict: the account must be usable (create, activate, budget);
+    a pause only needs a token that opens."""
+    row = await _ad_account(db, run)
+    if strict:
+        _require_manage(row)
+    try:
+        return meta_ads.ad_account_token(rt.cipher, row)
+    except TokenDecryptError:
+        raise _not_allowed(
+            "AD_ACCOUNT_NOT_READY", "The ad account's access is gone; connect it again."
+        ) from None
+
+
+def _refusal_code(error: MetaAdsError) -> str:
+    if error.rate_limited:
+        return "META_RATE_LIMITED"
+    if error.token_invalid:
+        return "META_TOKEN_INVALID"
+    return "META_REFUSED"
+
+
+def _meta_details(error: MetaAdsError) -> dict[str, object]:
+    return {"meta_code": error.code, "meta_subcode": error.subcode, "message": str(error)}
+
+
+async def _guard(db: AsyncSession, rt: AdsRuntime, publication: Publication) -> None:
+    """NRC-12's guard for the published version on its Page, as NRC-14 runs it before sending.
+
+    Call before any write in the transaction: on a stale approval the guard commits evidence.
+    """
+    if rt.guard is None:
+        raise _not_allowed("APPROVAL_GUARD_UNAVAILABLE", "The approval check is not available.")
+    try:
+        placement = await publications.publication_placement(
+            db, publication.tenant_id, publication, publication.channel
+        )
+        await publications.check_approval(
+            db, rt.guard, publication.tenant_id, publication, placement, rt.clock()
+        )
+    except PublicationBlockedError as error:
+        raise _not_allowed(error.reason, error.message, **error.details) from None
+
+
+# ---- Create
+
+
+async def _replayed(db: AsyncSession, tenant_id: UUID, key: str, fingerprint: str) -> UUID | None:
+    # Read-only first look, so a replay never runs the guard or calls Meta again.
+    record = await db.scalar(
+        select(IdempotencyRecord).where(
+            IdempotencyRecord.tenant_id == tenant_id,
+            IdempotencyRecord.route == CREATE_ROUTE,
+            IdempotencyRecord.key == key,
+        )
+    )
+    if record is None:
+        return None
+    if record.request_hash != fingerprint:
+        raise IdempotencyKeyReusedError()
+    if record.resource_id is None:
+        raise ConflictError("A request with this Idempotency-Key is still being processed.")
+    return record.resource_id
+
+
+async def _publication(db: AsyncSession, ctx: TenantContext, publication_id: UUID) -> Publication:
+    publication = await db.scalar(
+        select(Publication).where(*publications.visible(ctx), Publication.id == publication_id)
+    )
+    if publication is None:
+        raise NotFoundError("Publication not found.")
+    return publication
+
+
+def _object_story_id(publication: Publication, rt: AdsRuntime) -> str:
+    if publication.state is not PublicationState.PUBLISHED:
+        raise _not_allowed(
+            "POST_NOT_PUBLISHED",
+            "Only a published post can run as an ad.",
+            state=publication.state.value,
+        )
+    if publication.channel is not AccountChannel.FACEBOOK:
+        raise _not_allowed(
+            "CHANNEL_NOT_SUPPORTED",
+            "Only Facebook Page posts can run as ads.",
+            channel=publication.channel.value,
+        )
+    if publication.simulated and not rt.api.simulated:
+        raise _not_allowed(
+            "POST_SIMULATED", "This post was published to the simulator, not to Facebook."
+        )
+    post_id = publication.provider_post_id
+    if post_id is None or not OBJECT_STORY_ID.fullmatch(post_id):
+        raise _not_allowed(
+            "POST_NOT_SUPPORTED",
+            "This post has no Page post id Meta can promote.",
+            provider_post_id=post_id,
+        )
+    return post_id
+
+
+async def create_run(
+    db: AsyncSession,
+    ctx: TenantContext,
+    rt: AdsRuntime,
+    data: AdRunCreate,
+    idempotency_key: str,
+) -> tuple[AdRunRead, bool]:
+    """Record the ad run, then create its campaign, ad set, creative and ad on Meta, PAUSED.
+
+    Returns the run and whether it is a replay of an earlier identical request. A run whose
+    creation failed or whose outcome is unknown is returned too (state FAILED/UNKNOWN).
+
+    Raises:
+        NotFoundError: publication not visible.
+        AdNotAllowedError: a check refused it (details.reason).
+        AdRunExistsError: the post already has an ad run.
+        AdsStoppedError, SpendCapExceededError, AdInputError, IdempotencyKeyReusedError.
+    """
+    now = rt.clock()
+    fingerprint = idempotency.request_hash(ctx.principal.sub, data)
+    replayed = await _replayed(db, ctx.tenant_id, idempotency_key, fingerprint)
+    if replayed is not None:
+        return await get_run(db, ctx, replayed), True
+
+    # Reads only before the guard: on a stale approval it commits its own evidence.
+    publication = await _publication(db, ctx, data.publication_id)
+    object_story_id = _object_story_id(publication, rt)
+    existing = await db.scalar(
+        select(AdRun.id).where(
+            AdRun.tenant_id == ctx.tenant_id, AdRun.publication_id == publication.id
+        )
+    )
+    if existing is not None:
+        raise AdRunExistsError(details={"ad_run_id": str(existing)})
+    await _require_not_stopped(db, ctx.tenant_id)
+    await _guard(db, rt, publication)
+
+    version = (
+        await db.execute(
+            select(Creative.study_id, CreativeVersion.destination_url)
+            .join(
+                CreativeVersion,
+                (CreativeVersion.tenant_id == Creative.tenant_id)
+                & (CreativeVersion.creative_id == Creative.id),
+            )
+            .where(
+                Creative.tenant_id == ctx.tenant_id,
+                Creative.id == publication.creative_id,
+                CreativeVersion.version == publication.creative_version,
+            )
+        )
+    ).one()
+    study_id: UUID = version.study_id
+    await _require_recruiting(db, ctx.tenant_id, study_id, now)
+    link = apply_link(rt.settings, version.destination_url)
+    if data.campaign_code is not None and link is None:
+        raise AdInputError(
+            "A campaign code needs a post that carries NRC's apply link (NRC-63).",
+            details={"field": "campaign_code"},
+        )
+    _check_dates(rt.settings, data.start_at, data.end_at, now)
+    _check_budget(rt.settings, data.budget_type, data.budget_amount, data.start_at, data.end_at)
+
+    set_id = await db.scalar(
+        select(SocialSetAccount.social_set_id).where(
+            SocialSetAccount.tenant_id == ctx.tenant_id,
+            SocialSetAccount.account_id == publication.channel_account_id,
+        )
+    )
+    account = (
+        None
+        if set_id is None
+        else await db.scalar(
+            select(SocialSetAdAccount).where(
+                SocialSetAdAccount.tenant_id == ctx.tenant_id,
+                SocialSetAdAccount.social_set_id == set_id,
+            )
+        )
+    )
+    if set_id is None or account is None:
+        raise _not_allowed(
+            "AD_ACCOUNT_MISSING", "The Page's social set has no ad account (NRC-51)."
+        )
+    _require_manage(account)
+    audience = await rt.audience.check(
+        ctx.tenant_id,
+        study_id,
+        AudienceRequest(
+            site_key=data.audience.site_key,
+            radius_miles=data.audience.radius_miles,
+            age_min=data.audience.age_min,
+            age_max=data.audience.age_max,
+        ),
+    )
+    # Locked until commit: two runs of one study cannot both pass the cap.
+    study_settings = await _study_settings(db, ctx.tenant_id, study_id, lock=True)
+    await _check_cap(
+        db,
+        study_settings,
+        RunBudget(data.budget_type, data.budget_amount, data.start_at, data.end_at),
+        currency=account.currency,
+        exclude=None,
+    )
+
+    claimed = await idempotency.claim(db, ctx.tenant_id, CREATE_ROUTE, idempotency_key, fingerprint)
+    if claimed is not None:
+        return await get_run(db, ctx, claimed), True
+    run_id = uuid4()
+    objective, goal = TRAFFIC if link is not None else ENGAGEMENT
+    db.add(
+        AdRun(
+            id=run_id,
+            tenant_id=ctx.tenant_id,
+            study_id=study_id,
+            publication_id=publication.id,
+            approval_id=publication.approval_id,
+            channel_account_id=publication.channel_account_id,
+            social_set_id=set_id,
+            ad_account_ref=account.id,
+            meta_ad_account_id=account.ad_account_id,
+            currency=account.currency,
+            object_story_id=object_story_id,
+            name=f"NRC-{run_id}",
+            objective=objective,
+            optimization_goal=goal,
+            site_key=audience.site_key,
+            site_label=audience.site_label,
+            latitude=audience.latitude,
+            longitude=audience.longitude,
+            radius_miles=audience.radius_miles,
+            age_min=audience.age_min,
+            age_max=audience.age_max,
+            budget_type=data.budget_type,
+            budget_amount=data.budget_amount,
+            start_at=data.start_at,
+            end_at=data.end_at,
+            apply_url=link,
+            campaign_code=data.campaign_code,
+            state=AdRunState.CREATING,
+            version=1,
+            simulated=rt.api.simulated,
+            created_by=ctx.principal.sub,
+        )
+    )
+    await db.flush()
+    await _event(
+        db,
+        ctx.tenant_id,
+        AdRunAction.CREATE_REQUESTED,
+        ctx.principal.sub,
+        run_id=run_id,
+        study_id=study_id,
+        details={
+            "publication_id": str(publication.id),
+            "object_story_id": object_story_id,
+            "ad_account_id": account.ad_account_id,
+            "objective": objective,
+            "budget_type": data.budget_type.value,
+            "budget_amount": data.budget_amount,
+            "currency": account.currency,
+            "site_key": audience.site_key,
+            "radius_miles": audience.radius_miles,
+            "age_min": audience.age_min,
+            "age_max": audience.age_max,
+            "start_at": data.start_at.isoformat(),
+            "end_at": data.end_at.isoformat(),
+            "irb_number": study_settings.irb_number,
+            "simulated": rt.api.simulated,
+        },
+    )
+    await idempotency.complete(db, ctx.tenant_id, CREATE_ROUTE, idempotency_key, run_id)
+    await db.commit()
+    logger.info(
+        "ad run recorded run=%s tenant=%s publication=%s simulated=%s",
+        run_id,
+        ctx.tenant_id,
+        publication.id,
+        rt.api.simulated,
+    )
+    await _advance(db, rt, ctx.tenant_id, run_id, ctx.principal.sub)
+    return await get_run(db, ctx, run_id), False
+
+
+def _next_step(run: AdRun) -> AdStep | None:
+    ids = {
+        AdStep.CAMPAIGN: run.meta_campaign_id,
+        AdStep.AD_SET: run.meta_ad_set_id,
+        AdStep.CREATIVE: run.meta_creative_id,
+        AdStep.AD: run.meta_ad_id,
+    }
+    return next((step for step in _STEP_ORDER if ids[step] is None), None)
+
+
+def _store_id(run: AdRun, step: AdStep, object_id: str) -> None:
+    match step:
+        case AdStep.CAMPAIGN:
+            run.meta_campaign_id = object_id
+        case AdStep.AD_SET:
+            run.meta_ad_set_id = object_id
+        case AdStep.CREATIVE:
+            run.meta_creative_id = object_id
+        case AdStep.AD:
+            run.meta_ad_id = object_id
+
+
+def _object_name(run: AdRun, step: AdStep) -> str:
+    return f"{run.name} {step.value.lower().replace('_', ' ')}"
+
+
+async def _create_on_meta(
+    rt: AdsRuntime, token: SecretStr, run: AdRun, step: AdStep, param: str
+) -> str:
+    name = _object_name(run, step)
+    account = run.meta_ad_account_id
+    match step:
+        case AdStep.CAMPAIGN:
+            return await rt.api.create_campaign(token, account, CampaignSpec(name, run.objective))
+        case AdStep.AD_SET:
+            return await rt.api.create_ad_set(
+                token,
+                account,
+                AdSetSpec(
+                    name=name,
+                    campaign_id=run.meta_campaign_id or "",
+                    budget_type=run.budget_type,
+                    budget_amount=run.budget_amount,
+                    start_at=run.start_at,
+                    end_at=run.end_at,
+                    optimization_goal=run.optimization_goal,
+                    latitude=run.latitude,
+                    longitude=run.longitude,
+                    radius_miles=run.radius_miles,
+                    age_min=run.age_min,
+                    age_max=run.age_max,
+                ),
+            )
+        case AdStep.CREATIVE:
+            url_tags = None if run.campaign_code is None else urlencode({param: run.campaign_code})
+            return await rt.api.create_creative(
+                token, account, CreativeSpec(name, run.object_story_id, url_tags)
+            )
+        case AdStep.AD:
+            return await rt.api.create_ad(
+                token,
+                account,
+                AdSpec(name, run.meta_ad_set_id or "", run.meta_creative_id or ""),
+            )
+
+
+async def _advance(
+    db: AsyncSession, rt: AdsRuntime, tenant_id: UUID, run_id: UUID, actor: str
+) -> None:
+    """Create the missing Meta objects one step at a time; PAUSED when all exist.
+
+    Each step: claim it (committed), call Meta, store the id (committed). A refusal ends in
+    FAILED (retry continues here); a lost answer in UNKNOWN (reconcile looks it up).
+    """
+    while True:
+        run = await _locked(db, tenant_id, run_id)
+        if run.state is not AdRunState.CREATING or run.pending_operation is not None:
+            await db.rollback()
+            return
+        step = _next_step(run)
+        if step is None:
+            run.state = AdRunState.PAUSED
+            run.state_code = None
+            run.state_message = None
+            run.version += 1
+            run.updated_at = rt.clock()
+            await _event(
+                db,
+                tenant_id,
+                AdRunAction.CREATED_PAUSED,
+                actor,
+                run_id=run_id,
+                details={
+                    "campaign_id": run.meta_campaign_id,
+                    "ad_set_id": run.meta_ad_set_id,
+                    "creative_id": run.meta_creative_id,
+                    "ad_id": run.meta_ad_id,
+                },
+            )
+            await db.commit()
+            return
+        try:
+            token = await _token(db, rt, run, strict=True)
+        except AdNotAllowedError as error:
+            await _fail(db, rt, run, "AD_ACCOUNT_NOT_READY", error.message, actor, {})
+            return
+        run.pending_operation = AdOperation.CREATE
+        run.pending_step = step
+        run.pending_since = rt.clock()
+        run.pending_by = actor
+        run.version += 1
+        run.updated_at = rt.clock()
+        await db.commit()
+        try:
+            object_id = await _create_on_meta(
+                rt, token, run, step, rt.settings.ads_campaign_code_param
+            )
+        except MetaAdsError as error:
+            run = await _locked(db, tenant_id, run_id)
+            if error.maybe_applied:
+                await _unknown(db, rt, run, "OUTCOME_UNKNOWN", str(error), actor)
+            else:
+                await _fail(db, rt, run, _refusal_code(error), str(error), actor, error)
+            return
+        run = await _locked(db, tenant_id, run_id)
+        _store_id(run, step, object_id)
+        _clear_pending(run)
+        run.version += 1
+        run.updated_at = rt.clock()
+        await _event(
+            db,
+            tenant_id,
+            AdRunAction.META_OBJECT_CREATED,
+            actor,
+            run_id=run_id,
+            details={"step": step.value, "meta_id": object_id},
+        )
+        await db.commit()
+
+
+def _clear_pending(run: AdRun) -> None:
+    run.pending_operation = None
+    run.pending_step = None
+    run.pending_claim = None
+    run.pending_since = None
+    run.pending_by = None
+
+
+async def _fail(
+    db: AsyncSession,
+    rt: AdsRuntime,
+    run: AdRun,
+    code: str,
+    message: str,
+    actor: str | None,
+    error: MetaAdsError | dict[str, object],
+) -> None:
+    details = _meta_details(error) if isinstance(error, MetaAdsError) else dict(error)
+    step = run.pending_step or _next_step(run)
+    _clear_pending(run)
+    run.state = AdRunState.FAILED
+    run.state_code = code
+    run.state_message = _message(message)
+    run.version += 1
+    run.updated_at = rt.clock()
+    await _event(
+        db,
+        run.tenant_id,
+        AdRunAction.META_REFUSED,
+        actor,
+        run_id=run.id,
+        details={"code": code, "step": None if step is None else step.value, **details},
+    )
+    await db.commit()
+    logger.warning("ad run step refused run=%s code=%s", run.id, code)
+
+
+async def _unknown(
+    db: AsyncSession, rt: AdsRuntime, run: AdRun, code: str, message: str, actor: str | None
+) -> None:
+    # The pending operation and step stay: reconcile reads them.
+    run.state = AdRunState.UNKNOWN
+    run.state_code = code
+    run.state_message = _message(message)
+    run.version += 1
+    run.updated_at = rt.clock()
+    await _event(
+        db,
+        run.tenant_id,
+        AdRunAction.OUTCOME_UNKNOWN,
+        actor,
+        run_id=run.id,
+        details={
+            "code": code,
+            "operation": None if run.pending_operation is None else run.pending_operation.value,
+            "step": None if run.pending_step is None else run.pending_step.value,
+        },
+    )
+    await db.commit()
+    logger.error("ad run outcome unknown run=%s code=%s", run.id, code)
+
+
+async def retry(
+    db: AsyncSession, ctx: TenantContext, rt: AdsRuntime, run_id: UUID, expected: int | None
+) -> AdRunRead:
+    """Continue creating a FAILED run from the step that failed (ids already stored are kept)."""
+    run = await _find(db, ctx, run_id, lock=True)
+    _check_version(run, expected)
+    if run.state is not AdRunState.FAILED or run.pending_operation is not None:
+        raise _busy(run, "retried")
+    await _require_not_stopped(db, ctx.tenant_id)
+    run.state = AdRunState.CREATING
+    run.state_code = None
+    run.state_message = None
+    run.version += 1
+    run.updated_at = rt.clock()
+    await db.commit()
+    await _advance(db, rt, ctx.tenant_id, run_id, ctx.principal.sub)
+    return await get_run(db, ctx, run_id)
+
+
+# ---- Reconcile
+
+
+def _in_grace(run: AdRun, rt: AdsRuntime) -> bool:
+    if run.pending_since is None:
+        return False
+    return rt.clock() - run.pending_since < timedelta(
+        seconds=rt.settings.ads_in_flight_grace_seconds
+    )
+
+
+async def reconcile(
+    db: AsyncSession, ctx: TenantContext, rt: AdsRuntime, run_id: UUID
+) -> AdRunRead:
+    """Settle a run whose Meta call may or may not have been applied, by asking Meta.
+
+    Creation: look the step's object up by its name; found -> its id is stored, not found ->
+    the step is free to run again; then creation continues. A live change (activate, pause,
+    budget): read the campaign's status and the ad set's budget and record what Meta has.
+
+    Raises:
+        AdRunStateError: nothing to reconcile, or the call may still be running (wait for
+            ADS_IN_FLIGHT_GRACE_SECONDS after it started).
+        DependencyUnavailable-like MetaAdsRefusedError: Meta did not answer the lookup.
+    """
+    run = await _find(db, ctx, run_id, lock=True)
+    if run.pending_operation is None or _in_grace(run, rt):
+        # Within the grace period the call may still be running at Meta: wait, then look.
+        raise _busy(run, "reconciled")
+    operation, step = run.pending_operation, run.pending_step
+    token = await _token(db, rt, run, strict=False)
+    await db.rollback()
+    if operation is AdOperation.CREATE and step is not None:
+        try:
+            found = await rt.api.find_by_name(
+                token, run.meta_ad_account_id, step, _object_name(run, step)
+            )
+        except MetaAdsError as error:
+            raise MetaAdsRefusedError(
+                "Meta did not answer the lookup; nothing changed.", details=_meta_details(error)
+            ) from None
+        run = await _locked(db, ctx.tenant_id, run_id)
+        if run.pending_operation is not operation or run.pending_step is not step:
+            await db.rollback()
+            raise _busy(run, "reconciled")
+        if found is not None:
+            _store_id(run, step, found)
+        _clear_pending(run)
+        run.state = AdRunState.CREATING
+        run.state_code = None
+        run.state_message = None
+        run.version += 1
+        run.updated_at = rt.clock()
+        await _event(
+            db,
+            ctx.tenant_id,
+            AdRunAction.RECONCILED,
+            ctx.principal.sub,
+            run_id=run_id,
+            details={"operation": operation.value, "step": step.value, "found_meta_id": found},
+        )
+        await db.commit()
+        await _advance(db, rt, ctx.tenant_id, run_id, ctx.principal.sub)
+        return await get_run(db, ctx, run_id)
+    await _reconcile_live(db, ctx, rt, run_id, token)
+    return await get_run(db, ctx, run_id)
+
+
+async def _reconcile_live(
+    db: AsyncSession, ctx: TenantContext, rt: AdsRuntime, run_id: UUID, token: SecretStr
+) -> None:
+    run = await _locked(db, ctx.tenant_id, run_id)
+    campaign_id, ad_set_id = run.meta_campaign_id, run.meta_ad_set_id
+    await db.rollback()
+    if campaign_id is None or ad_set_id is None:
+        raise _busy(run, "reconciled")
+    try:
+        campaign = await rt.api.read_object(token, campaign_id)
+        ad_set = await rt.api.read_object(token, ad_set_id)
+    except MetaAdsError as error:
+        raise MetaAdsRefusedError(
+            "Meta did not answer the lookup; nothing changed.", details=_meta_details(error)
+        ) from None
+    run = await _locked(db, ctx.tenant_id, run_id)
+    operation = run.pending_operation
+    now = rt.clock()
+    active = campaign.status == "ACTIVE"
+    if active and operation is AdOperation.ACTIVATE and run.state is not AdRunState.ACTIVE:
+        run.activated_by = run.pending_by
+        run.activated_at = now
+        run.pause_reason = None
+    elif not active and operation is AdOperation.PAUSE:
+        run.paused_by = run.pending_by
+        run.paused_at = now
+    run.state = AdRunState.ACTIVE if active else AdRunState.PAUSED
+    meta_budget = (
+        ad_set.daily_budget if run.budget_type is BudgetType.DAILY else ad_set.lifetime_budget
+    )
+    budget_applied = (
+        run.pending_budget_amount is not None and meta_budget == run.pending_budget_amount
+    )
+    if budget_applied and run.pending_budget_amount is not None:
+        await _budget_changed(db, run, run.pending_budget_amount, run.pending_by)
+    _clear_pending(run)
+    run.state_code = None
+    run.state_message = None
+    run.version += 1
+    run.updated_at = now
+    await _event(
+        db,
+        ctx.tenant_id,
+        AdRunAction.RECONCILED,
+        ctx.principal.sub,
+        run_id=run_id,
+        details={
+            "operation": None if operation is None else operation.value,
+            "campaign_status": campaign.status,
+            "effective_status": campaign.effective_status,
+            "meta_budget": meta_budget,
+            "budget_applied": budget_applied,
+        },
+    )
+    await db.commit()
+
+
+# ---- Live changes: activate, resume, pause, budget
+
+
+@dataclass(frozen=True, slots=True)
+class _Claim:
+    claim_id: UUID
+    token: SecretStr
+
+
+class _SupersededError(Exception):
+    """A pause took the run over while this change was being sent to Meta."""
+
+
+async def _claim_live(
+    db: AsyncSession,
+    rt: AdsRuntime,
+    run: AdRun,
+    operation: AdOperation,
+    actor: str | None,
+) -> _Claim:
+    # Run row locked by the caller; committed before Meta is called.
+    token = await _token(db, rt, run, strict=operation is not AdOperation.PAUSE)
+    claim = _Claim(uuid4(), token)
+    run.pending_operation = operation
+    run.pending_step = None
+    run.pending_claim = claim.claim_id
+    run.pending_since = rt.clock()
+    run.pending_by = actor
+    run.version += 1
+    run.updated_at = rt.clock()
+    await db.commit()
+    return claim
+
+
+async def _send_live(
+    db: AsyncSession,
+    rt: AdsRuntime,
+    tenant_id: UUID,
+    run_id: UUID,
+    claim: _Claim,
+    send: Callable[[], Awaitable[None]],
+    *,
+    unknown_code: str,
+    actor: str | None,
+) -> AdRun | None:
+    """Call Meta for a claimed change.
+
+    Returns the locked run when Meta applied it and the claim is still this one, or None when
+    the answer was lost (the run is then UNKNOWN for reconcile).
+
+    Raises:
+        _SupersededError: a pause took the run over meanwhile (it records its own outcome).
+        MetaAdsRefusedError: Meta refused; the claim is cleared and the state kept.
+    """
+    try:
+        await send()
+    except MetaAdsError as error:
+        run = await _locked(db, tenant_id, run_id)
+        if run.pending_claim != claim.claim_id:
+            await db.rollback()
+            raise _SupersededError from None
+        if error.maybe_applied:
+            await _unknown(db, rt, run, unknown_code, str(error), actor)
+            return None
+        operation = run.pending_operation
+        _clear_pending(run)
+        run.state_code = _refusal_code(error)
+        run.state_message = _message(str(error))
+        run.version += 1
+        run.updated_at = rt.clock()
+        await _event(
+            db,
+            tenant_id,
+            AdRunAction.META_REFUSED,
+            actor,
+            run_id=run_id,
+            details={
+                "operation": None if operation is None else operation.value,
+                **_meta_details(error),
+            },
+        )
+        await db.commit()
+        raise MetaAdsRefusedError(
+            details={"code": _refusal_code(error), **_meta_details(error)}
+        ) from None
+    run = await _locked(db, tenant_id, run_id)
+    if run.pending_claim != claim.claim_id:
+        await db.rollback()
+        raise _SupersededError
+    return run
+
+
+async def activate(
+    db: AsyncSession,
+    ctx: TenantContext,
+    rt: AdsRuntime,
+    run_id: UUID,
+    expected: int | None,
+    *,
+    resume: bool = False,
+) -> AdRunRead:
+    """Turn a PAUSED run on: ad, ad set, then campaign ACTIVE (the campaign is the switch).
+
+    Only a second person with approval:decide, never the run's creator. Re-runs every check
+    that can change after creation: the emergency stop, the approval guard, recruitment, the
+    IRB number and the cap, the ad account and the end date.
+
+    Raises:
+        SecondPersonRequiredError, AdsStoppedError, AdNotAllowedError, SpendCapExceededError,
+        AdRunStateError, VersionConflictError, MetaAdsRefusedError.
+    """
+    action = "resumed" if resume else "activated"
+    run = await _find(db, ctx, run_id)
+    _require_second_person(ctx, run.created_by)
+    _check_version(run, expected)
+    if run.state is not AdRunState.PAUSED or run.pending_operation is not None:
+        raise _busy(run, action)
+    await _require_not_stopped(db, ctx.tenant_id)
+    publication = await _publication(db, ctx, run.publication_id)
+    # The guard first: it may commit evidence of a stale approval before refusing.
+    await _guard(db, rt, publication)
+    now = rt.clock()
+    if run.end_at <= now:
+        raise _not_allowed("RUN_ENDED", "The run's end date has passed.")
+    await _require_recruiting(db, ctx.tenant_id, run.study_id, now)
+    study_settings = await _study_settings(db, ctx.tenant_id, run.study_id, lock=True)
+    await _check_cap(
+        db,
+        study_settings,
+        RunBudget(run.budget_type, run.budget_amount, run.start_at, run.end_at),
+        currency=run.currency,
+        exclude=run.id,
+    )
+    run = await _locked(db, ctx.tenant_id, run_id)
+    _check_version(run, expected)
+    if run.state is not AdRunState.PAUSED or run.pending_operation is not None:
+        raise _busy(run, action)
+    if await tenant_stopped(db, ctx.tenant_id):
+        raise AdsStoppedError()
+    claim = await _claim_live(db, rt, run, AdOperation.ACTIVATE, ctx.principal.sub)
+    campaign_id = run.meta_campaign_id
+    ids = [i for i in (run.meta_ad_id, run.meta_ad_set_id, campaign_id) if i is not None]
+
+    async def send() -> None:
+        for object_id in ids:
+            await rt.api.set_status(claim.token, object_id, "ACTIVE")
+
+    try:
+        done = await _send_live(
+            db,
+            rt,
+            ctx.tenant_id,
+            run_id,
+            claim,
+            send,
+            unknown_code="ACTIVATION_UNCONFIRMED",
+            actor=ctx.principal.sub,
+        )
+    except _SupersededError:
+        # A pause or stop arrived while this was sent; the campaign may have gone ACTIVE after
+        # the pause did. Pause it again so the pause wins.
+        await _set_status_quietly(rt, claim.token, campaign_id, "PAUSED", run_id)
+        raise AdRunStateError(
+            "The ad was paused while it was being activated; it stays paused.",
+            details={"state": AdRunState.PAUSED.value, "action": action},
+        ) from None
+    if done is None:
+        return await get_run(db, ctx, run_id)
+    _clear_pending(done)
+    done.state = AdRunState.ACTIVE
+    done.state_code = None
+    done.state_message = None
+    done.pause_reason = None
+    done.activated_by = ctx.principal.sub
+    done.activated_at = rt.clock()
+    done.version += 1
+    done.updated_at = rt.clock()
+    await _event(
+        db,
+        ctx.tenant_id,
+        AdRunAction.ACTIVATED,
+        ctx.principal.sub,
+        run_id=run_id,
+        details={
+            "resumed": resume,
+            "created_by": done.created_by,
+            "campaign_id": done.meta_campaign_id,
+            "budget_type": done.budget_type.value,
+            "budget_amount": done.budget_amount,
+        },
+    )
+    await db.commit()
+    logger.warning("ad run activated run=%s tenant=%s", run_id, ctx.tenant_id)
+    return to_read(done)
+
+
+async def _set_status_quietly(
+    rt: AdsRuntime, token: SecretStr, object_id: str | None, status: MetaStatus, run_id: UUID
+) -> None:
+    if object_id is None:
+        return
+    try:
+        await rt.api.set_status(token, object_id, status)
+    except MetaAdsError:
+        # The pause that took over keeps the run for the worker's sweep and for reconcile.
+        logger.exception("re-pause after an overtaken activation failed run=%s", run_id)
+
+
+async def pause(
+    db: AsyncSession,
+    ctx: TenantContext,
+    rt: AdsRuntime,
+    run_id: UUID,
+) -> AdRunRead:
+    """Pause the campaign on Meta. Always allowed while something may deliver; wins over an
+    activation in flight. No If-Match: stopping spend must not wait for a reload."""
+    await _find(db, ctx, run_id)
+    await db.rollback()
+    await pause_run(
+        db, rt, ctx.tenant_id, run_id, actor=ctx.principal.sub, reason=PauseReason.MANUAL
+    )
+    return await get_run(db, ctx, run_id)
+
+
+async def pause_run(
+    db: AsyncSession,
+    rt: AdsRuntime,
+    tenant_id: UUID,
+    run_id: UUID,
+    *,
+    actor: str | None,
+    reason: PauseReason,
+) -> bool:
+    """Pause one run's campaign; shared by the API, the emergency stop and the worker.
+
+    Takes over any change in flight. Returns True when Meta confirmed the pause (or nothing on
+    Meta was ever activated), False when its answer was lost (the run is UNKNOWN).
+
+    Raises:
+        MetaAdsRefusedError: Meta refused (the run keeps its state, with a state_code).
+    """
+    run = await _locked(db, tenant_id, run_id)
+    never_live = run.meta_campaign_id is None or (
+        run.state in (AdRunState.CREATING, AdRunState.FAILED) and run.activated_at is None
+    )
+    settled = run.state is AdRunState.PAUSED and run.pending_operation is None
+    if never_live or settled:
+        # Everything on Meta was created PAUSED and never activated, or it is paused already.
+        await db.rollback()
+        return True
+    campaign_id = run.meta_campaign_id
+    claim = await _claim_live(db, rt, run, AdOperation.PAUSE, actor)
+
+    async def send() -> None:
+        if campaign_id is not None:
+            await rt.api.set_status(claim.token, campaign_id, "PAUSED")
+
+    try:
+        done = await _send_live(
+            db, rt, tenant_id, run_id, claim, send, unknown_code="PAUSE_UNCONFIRMED", actor=actor
+        )
+    except _SupersededError:
+        # A later pause took over; it records the outcome. This one reached Meta.
+        return True
+    if done is None:
+        return False
+    _clear_pending(done)
+    done.state = AdRunState.PAUSED
+    done.state_code = None if reason is PauseReason.MANUAL else reason.value
+    done.state_message = None
+    done.pause_reason = reason
+    done.paused_by = actor
+    done.paused_at = rt.clock()
+    done.version += 1
+    done.updated_at = rt.clock()
+    await _event(
+        db,
+        tenant_id,
+        AdRunAction.PAUSED,
+        actor,
+        run_id=run_id,
+        details={"reason": reason.value, "campaign_id": campaign_id},
+    )
+    await db.commit()
+    logger.warning("ad run paused run=%s tenant=%s reason=%s", run_id, tenant_id, reason.value)
+    return True
+
+
+async def request_budget_change(
+    db: AsyncSession,
+    ctx: TenantContext,
+    rt: AdsRuntime,
+    run_id: UUID,
+    amount: int,
+    expected: int | None,
+) -> AdRunRead:
+    """Ask for a new budget (same type). Nothing changes on Meta until a second person
+    approves it. Checked against the bounds and the monthly cap now and again at approval."""
+    run = await _find(db, ctx, run_id, lock=True)
+    _check_version(run, expected)
+    if run.state not in (AdRunState.PAUSED, AdRunState.ACTIVE) or (
+        run.pending_operation is not None
+    ):
+        raise _busy(run, "given a new budget")
+    _check_budget(rt.settings, run.budget_type, amount, run.start_at, run.end_at)
+    study_settings = await _study_settings(db, ctx.tenant_id, run.study_id)
+    await _check_cap(
+        db,
+        study_settings,
+        RunBudget(run.budget_type, amount, run.start_at, run.end_at),
+        currency=run.currency,
+        exclude=run.id,
+    )
+    run.pending_budget_amount = amount
+    run.budget_requested_by = ctx.principal.sub
+    run.budget_requested_at = rt.clock()
+    run.version += 1
+    run.updated_at = rt.clock()
+    await _event(
+        db,
+        ctx.tenant_id,
+        AdRunAction.BUDGET_CHANGE_REQUESTED,
+        ctx.principal.sub,
+        run_id=run_id,
+        details={"from": run.budget_amount, "to": amount, "budget_type": run.budget_type.value},
+    )
+    await db.commit()
+    return to_read(run)
+
+
+async def reject_budget_change(
+    db: AsyncSession, ctx: TenantContext, rt: AdsRuntime, run_id: UUID, expected: int | None
+) -> AdRunRead:
+    """Drop a waiting budget change: an approver declines it, or the requester withdraws it."""
+    run = await _find(db, ctx, run_id, lock=True)
+    _check_version(run, expected)
+    if run.pending_budget_amount is None or run.pending_operation is AdOperation.BUDGET:
+        raise _busy(run, "changed")
+    if (
+        Capability.APPROVAL_DECIDE not in ctx.capabilities
+        and ctx.principal.sub != run.budget_requested_by
+    ):
+        raise PermissionDeniedError("Only an approver or the requester can drop this change.")
+    await _event(
+        db,
+        ctx.tenant_id,
+        AdRunAction.BUDGET_CHANGE_REJECTED,
+        ctx.principal.sub,
+        run_id=run_id,
+        details={"to": run.pending_budget_amount, "requested_by": run.budget_requested_by},
+    )
+    run.pending_budget_amount = None
+    run.budget_requested_by = None
+    run.budget_requested_at = None
+    run.version += 1
+    run.updated_at = rt.clock()
+    await db.commit()
+    return to_read(run)
+
+
+async def _budget_changed(
+    db: AsyncSession, run: AdRun, amount: int, approved_by: str | None
+) -> None:
+    await _event(
+        db,
+        run.tenant_id,
+        AdRunAction.BUDGET_CHANGED,
+        approved_by,
+        run_id=run.id,
+        details={
+            "from": run.budget_amount,
+            "to": amount,
+            "budget_type": run.budget_type.value,
+            "requested_by": run.budget_requested_by,
+            "approved_by": approved_by,
+        },
+    )
+    run.budget_amount = amount
+    run.pending_budget_amount = None
+    run.budget_requested_by = None
+    run.budget_requested_at = None
+
+
+async def approve_budget_change(
+    db: AsyncSession, ctx: TenantContext, rt: AdsRuntime, run_id: UUID, expected: int | None
+) -> AdRunRead:
+    """A second person (approval:decide, not the requester) applies the waiting budget on Meta.
+
+    Raises:
+        SecondPersonRequiredError, SpendCapExceededError, AdRunStateError, MetaAdsRefusedError.
+    """
+    run = await _find(db, ctx, run_id)
+    _require_second_person(ctx, run.budget_requested_by)
+    _check_version(run, expected)
+    amount = run.pending_budget_amount
+    if (
+        amount is None
+        or run.meta_ad_set_id is None
+        or run.pending_operation is not None
+        or run.state not in (AdRunState.PAUSED, AdRunState.ACTIVE)
+    ):
+        raise _busy(run, "given a new budget")
+    await _require_not_stopped(db, ctx.tenant_id)
+    study_settings = await _study_settings(db, ctx.tenant_id, run.study_id, lock=True)
+    await _check_cap(
+        db,
+        study_settings,
+        RunBudget(run.budget_type, amount, run.start_at, run.end_at),
+        currency=run.currency,
+        exclude=run.id,
+    )
+    run = await _locked(db, ctx.tenant_id, run_id)
+    _check_version(run, expected)
+    claim = await _claim_live(db, rt, run, AdOperation.BUDGET, ctx.principal.sub)
+    ad_set_id, budget_type = run.meta_ad_set_id, run.budget_type
+
+    async def send() -> None:
+        if ad_set_id is not None:
+            await rt.api.set_budget(claim.token, ad_set_id, budget_type, amount)
+
+    try:
+        done = await _send_live(
+            db,
+            rt,
+            ctx.tenant_id,
+            run_id,
+            claim,
+            send,
+            unknown_code="BUDGET_UNCONFIRMED",
+            actor=ctx.principal.sub,
+        )
+    except _SupersededError:
+        # Meta took the budget; a pause took over the run meanwhile. Record the budget and
+        # leave the pause's claim alone.
+        done = await _locked(db, ctx.tenant_id, run_id)
+        await _budget_changed(db, done, amount, ctx.principal.sub)
+        done.version += 1
+        done.updated_at = rt.clock()
+        await db.commit()
+        return to_read(done)
+    if done is None:
+        return await get_run(db, ctx, run_id)
+    _clear_pending(done)
+    await _budget_changed(db, done, amount, ctx.principal.sub)
+    done.state_code = None
+    done.state_message = None
+    done.version += 1
+    done.updated_at = rt.clock()
+    await db.commit()
+    return to_read(done)
+
+
+# ---- Tenant emergency stop
+
+
+async def controls(
+    db: AsyncSession,
+    ctx: TenantContext,
+    settings: Settings,
+    results: Sequence[AdPauseOutcome] = (),
+) -> AdControlsRead:
+    control = await db.scalar(
+        select(TenantAdControl).where(TenantAdControl.tenant_id == ctx.tenant_id)
+    )
+    return AdControlsRead(
+        ads_mode=settings.ads_mode,
+        stopped=control is not None and control.stopped,
+        reason=None if control is None else control.reason,
+        changed_by=None if control is None else control.changed_by,
+        changed_at=None if control is None else control.changed_at,
+        pause_results=list(results),
+    )
+
+
+async def _set_stop(
+    db: AsyncSession, ctx: TenantContext, *, stopped: bool, reason: str | None
+) -> None:
+    await db.execute(
+        pg_insert(TenantAdControl)
+        .values(
+            tenant_id=ctx.tenant_id,
+            stopped=stopped,
+            reason=reason,
+            changed_by=ctx.principal.sub,
+            changed_at=func.now(),
+        )
+        .on_conflict_do_update(
+            index_elements=[TenantAdControl.tenant_id],
+            set_={
+                "stopped": stopped,
+                "reason": reason,
+                "changed_by": ctx.principal.sub,
+                "changed_at": func.now(),
+            },
+        )
+    )
+    await _event(
+        db,
+        ctx.tenant_id,
+        AdRunAction.EMERGENCY_STOP if stopped else AdRunAction.EMERGENCY_STOP_LIFTED,
+        ctx.principal.sub,
+        details={"reason": reason},
+    )
+    await db.commit()
+
+
+async def emergency_stop(
+    db: AsyncSession, ctx: TenantContext, rt: AdsRuntime, reason: str
+) -> AdControlsRead:
+    """Stop all ads of the tenant: record the stop (nothing can be activated from now on), then
+    pause every run that may be delivering. Failures are listed and the worker keeps trying."""
+    await _set_stop(db, ctx, stopped=True, reason=reason)
+    logger.warning("ads emergency stop tenant=%s by=%s", ctx.tenant_id, ctx.principal.sub)
+    run_ids = list(
+        await db.scalars(
+            select(AdRun.id).where(
+                AdRun.tenant_id == ctx.tenant_id,
+                AdRun.meta_campaign_id.is_not(None),
+                or_(AdRun.state.in_(_DELIVERING), AdRun.pending_operation.is_not(None)),
+            )
+        )
+    )
+    await db.rollback()
+    results: list[AdPauseOutcome] = []
+    for run_id in run_ids:
+        try:
+            paused = await pause_run(
+                db,
+                rt,
+                ctx.tenant_id,
+                run_id,
+                actor=ctx.principal.sub,
+                reason=PauseReason.EMERGENCY_STOP,
+            )
+        except AppError as error:
+            await db.rollback()
+            results.append(AdPauseOutcome(ad_run_id=run_id, paused=False, error_code=error.code))
+            continue
+        results.append(
+            AdPauseOutcome(
+                ad_run_id=run_id, paused=paused, error_code=None if paused else "UNCONFIRMED"
+            )
+        )
+    return await controls(db, ctx, rt.settings, results)
+
+
+async def lift_stop(db: AsyncSession, ctx: TenantContext, settings: Settings) -> AdControlsRead:
+    """Lift the stop. Nothing is resumed: each run needs a second person to activate it."""
+    await _set_stop(db, ctx, stopped=False, reason=None)
+    return await controls(db, ctx, settings)
+
+
+# ---- Worker: auto-pause
+
+
+async def pause_due_runs(
+    sessions: async_sessionmaker[AsyncSession], rt: AdsRuntime, *, batch: int = 50
+) -> int:
+    """Pause runs whose study stopped recruiting, and runs still delivering in a stopped
+    tenant. Run by the connector worker every ADS_SWEEP_INTERVAL_SECONDS. Returns how many
+    Meta confirmed."""
+    async with sessions() as db:
+        rows = (await db.execute(_TO_PAUSE, {"batch": batch})).all()
+        await db.commit()
+    paused = 0
+    for row in rows:
+        async with sessions() as db:
+            await bind_tenant(db, row.tenant_id)
+            try:
+                if await pause_run(
+                    db, rt, row.tenant_id, row.ad_run_id, actor=None, reason=PauseReason(row.reason)
+                ):
+                    paused += 1
+            except AppError as error:
+                await db.rollback()
+                logger.warning(
+                    "auto-pause failed run=%s tenant=%s code=%s",
+                    row.ad_run_id,
+                    row.tenant_id,
+                    error.code,
+                )
+    return paused
+
+
+# ---- Study ad settings
+
+
+def _settings_read(row: StudyAdSettings) -> StudyAdSettingsRead:
+    return StudyAdSettingsRead(
+        study_id=row.study_id,
+        irb_number=row.irb_number,
+        monthly_spend_cap=row.monthly_spend_cap,
+        currency=row.currency,
+        version=row.version,
+        updated_by=row.updated_by,
+        updated_at=row.updated_at,
+    )
+
+
+def _require_study(ctx: TenantContext, study_id: UUID) -> None:
+    if study_id not in ctx.study_ids:
+        raise NotFoundError("Study not found.")
+
+
+async def get_study_settings(
+    db: AsyncSession, ctx: TenantContext, study_id: UUID
+) -> StudyAdSettingsRead:
+    _require_study(ctx, study_id)
+    row = await db.scalar(
+        select(StudyAdSettings).where(
+            StudyAdSettings.tenant_id == ctx.tenant_id, StudyAdSettings.study_id == study_id
+        )
+    )
+    if row is None:
+        raise NotFoundError("This study has no ad settings yet.")
+    return _settings_read(row)
+
+
+async def put_study_settings(
+    db: AsyncSession,
+    ctx: TenantContext,
+    study_id: UUID,
+    body: StudyAdSettingsWrite,
+    expected: int | None,
+) -> StudyAdSettingsRead:
+    """Set the study's IRB number and monthly cap. Updating needs If-Match. Lowering the cap
+    does not touch running ads; it applies to every later create, activate and budget change."""
+    _require_study(ctx, study_id)
+    row = await db.scalar(
+        select(StudyAdSettings)
+        .where(StudyAdSettings.tenant_id == ctx.tenant_id, StudyAdSettings.study_id == study_id)
+        .with_for_update()
+    )
+    before: dict[str, object] | None = None
+    if row is None:
+        row = StudyAdSettings(
+            tenant_id=ctx.tenant_id,
+            study_id=study_id,
+            irb_number=body.irb_number,
+            monthly_spend_cap=body.monthly_spend_cap,
+            currency=body.currency,
+            version=1,
+            updated_by=ctx.principal.sub,
+        )
+        db.add(row)
+    else:
+        if expected is None:
+            raise VersionRequiredError()
+        if row.version != expected:
+            raise VersionConflictError(
+                "The study's ad settings changed. Reload and try again.",
+                details={"current_version": row.version},
+            )
+        before = {
+            "irb_number": row.irb_number,
+            "monthly_spend_cap": row.monthly_spend_cap,
+            "currency": row.currency,
+        }
+        row.irb_number = body.irb_number
+        row.monthly_spend_cap = body.monthly_spend_cap
+        row.currency = body.currency
+        row.version += 1
+        row.updated_by = ctx.principal.sub
+        row.updated_at = utc_now()
+    await db.flush()
+    await _event(
+        db,
+        ctx.tenant_id,
+        AdRunAction.STUDY_AD_SETTINGS_CHANGED,
+        ctx.principal.sub,
+        study_id=study_id,
+        details={"before": before, "after": body.model_dump(mode="json")},
+    )
+    await db.commit()
+    return _settings_read(row)

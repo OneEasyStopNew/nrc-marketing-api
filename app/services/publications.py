@@ -551,6 +551,11 @@ def _visible(ctx: TenantContext) -> tuple[ColumnElement[bool], ...]:
     return (Publication.tenant_id == ctx.tenant_id, creative_visible, account_visible)
 
 
+def visible(ctx: TenantContext) -> tuple[ColumnElement[bool], ...]:
+    """Filters on Publication rows the caller may see (NRC-52 reads publications with them)."""
+    return _visible(ctx)
+
+
 async def _find(
     db: AsyncSession, ctx: TenantContext, publication_id: UUID, *, lock: bool = False
 ) -> Publication:

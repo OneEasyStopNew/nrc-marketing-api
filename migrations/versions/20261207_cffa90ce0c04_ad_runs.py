@@ -205,6 +205,8 @@ def upgrade() -> None:
             nullable=True,
         ),
         sa.Column("pending_since", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("pending_claim", sa.Uuid(), nullable=True),
+        sa.Column("pending_by", sa.String(length=128), nullable=True),
         sa.Column("meta_campaign_id", sa.String(length=64), nullable=True),
         sa.Column("meta_ad_set_id", sa.String(length=64), nullable=True),
         sa.Column("meta_creative_id", sa.String(length=64), nullable=True),
