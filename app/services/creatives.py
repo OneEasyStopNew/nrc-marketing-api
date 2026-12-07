@@ -70,6 +70,7 @@ async def create_creative(
     snapshot = await _latest_open_snapshot(db, ctx, data.study_id)
     brief = _brief_values(data.model_dump(mode="json", include=set(_BRIEF_NAMES)))
     briefs.check_site(brief["site"], snapshot.facts)
+    briefs.check_channel_fields(data.channel, data.post_format, brief)
     creative_id = uuid4()
     db.add(
         Creative(
@@ -141,7 +142,7 @@ async def get_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) 
         raise NotFoundError("Creative not found.")
     creative = CreativeRead.model_validate(row)
     values = {field: getattr(creative, field.value) for field in BriefField}
-    creative.brief_issues = briefs.brief_issues(creative.post_format, values)
+    creative.brief_issues = briefs.brief_issues(creative.channel, creative.post_format, values)
     creative.validation_runs = await _latest_runs(db, ctx.tenant_id, creative_id, creative.version)
     return creative
 
@@ -202,6 +203,11 @@ async def update_creative(
         except FieldValidationError:
             await db.rollback()  # undo the version bump above
             raise
+    try:
+        briefs.check_channel_fields(base.channel, base.post_format, brief)
+    except FieldValidationError:
+        await db.rollback()  # undo the version bump above
+        raise
     db.add(
         CreativeVersion(
             id=uuid4(),

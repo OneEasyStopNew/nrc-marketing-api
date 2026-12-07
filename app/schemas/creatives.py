@@ -7,7 +7,15 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
-from app.models.enums import FORMAT_SPECS, BriefField, CallToAction, Channel, Language, PostFormat
+from app.models.enums import (
+    BriefField,
+    CallToAction,
+    Channel,
+    ImageAdjustment,
+    Language,
+    PostFormat,
+    format_spec,
+)
 from app.schemas.common import (
     ApiModel,
     AudienceText,
@@ -45,7 +53,7 @@ class CreativeCreate(RequestModel):
 
     @model_validator(mode="after")
     def _format_matches_channel(self) -> Self:
-        if FORMAT_SPECS[self.post_format].channel is not self.channel:
+        if format_spec(self.channel, self.post_format) is None:
             raise ValueError(
                 f"post_format {self.post_format.value!r} is not offered on {self.channel.value!r}"
             )
@@ -111,8 +119,9 @@ class CreativeRead(_BriefFields):
     study_snapshot_version: int
     asset_id: UUID | None = Field(
         default=None,
-        description="Newest generated image for the current version; null until one is stored "
-        "and again after an edit creates a new version.",
+        description="Newest image of the current version: generated, or an upload attached with "
+        "POST /creatives/{id}/media (the Instagram-ready copy). Null until one is stored and "
+        "again after an edit creates a new version.",
     )
     created_by: str
     created_at: datetime
@@ -154,3 +163,36 @@ class CreativeVersionRead(_BriefFields):
 class CreativeVersionPage(ApiModel):
     items: list[CreativeVersionRead]
     next_cursor: int | None = Field(description="Pass as cursor for the next (older) page.")
+
+
+class MediaAttach(RequestModel):
+    asset_id: UUID = Field(
+        description="An uploaded image of the creative's study that passed inspection (an "
+        "asset_id from GET /media)."
+    )
+
+
+class AttachedMedia(ApiModel):
+    """The Instagram-ready copy of an upload, now the version's image.
+
+    This copy is what image validation checks, what the reviewer approves and what is posted,
+    byte for byte. The upload itself is unchanged.
+    """
+
+    creative_id: UUID
+    creative_version: int
+    asset_id: UUID = Field(description="The copy: GET /assets/{asset_id} serves it.")
+    source_asset_id: UUID = Field(description="The upload it was made from.")
+    mime_type: str = Field(description="Always image/jpeg (baseline, one frame, sRGB).")
+    width_px: int
+    height_px: int
+    size_bytes: int
+    checksum_sha256: str
+    source_mime_type: str
+    source_width_px: int
+    source_height_px: int
+    jpeg_quality: int = Field(description="90 unless it was lowered to fit 8 MB.")
+    adjustments: list[ImageAdjustment] = Field(
+        description="What changed besides the re-encode, e.g. padded (white bars to reach 4:5 "
+        "or 1.91:1; nothing is cropped), downscaled, converted_to_srgb, first_frame_only."
+    )

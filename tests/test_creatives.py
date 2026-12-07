@@ -762,7 +762,11 @@ async def test_story_format_is_offered_and_accepted(
         json=_draft(world.a.study_id, post_format="story_image"),
     )
 
-    story = next(f for f in context.json()["post_formats"] if f["post_format"] == "story_image")
+    story = next(
+        f
+        for f in context.json()["post_formats"]
+        if (f["channel"], f["post_format"]) == ("facebook", "story_image")
+    )
     assert story == {
         "channel": "facebook",
         "post_format": "story_image",
@@ -770,6 +774,8 @@ async def test_story_format_is_offered_and_accepted(
         "width_px": 1080,
         "height_px": 1920,
         "link_fields": ["call_to_action", "destination_url"],
+        "refused_fields": [],
+        "mime_type": "image/png",
     }
     assert created.status_code == 201
     assert created.json()["post_format"] == "story_image"

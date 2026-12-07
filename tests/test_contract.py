@@ -1,12 +1,16 @@
 # The published contract files must match the code.
 
 import json
+from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Final
 
 import pytest
 from pydantic import BaseModel
 
+from app.api.errors import status_for
+from app.core.errors import AppError
 from app.models.enums import JobStage
 from app.schemas.ad_accounts import (
     AdAccountHealthRead,
@@ -25,7 +29,7 @@ from app.schemas.channel_accounts import (
 )
 from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRegistryRead
 from app.schemas.common import ErrorBody
-from app.schemas.creatives import CreativeRead, CreativeVersionPage
+from app.schemas.creatives import AttachedMedia, CreativeRead, CreativeVersionPage
 from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
 from app.schemas.policies import GenerationEligibility, PolicyBundleRead
 from app.schemas.policy_admin import (
@@ -109,6 +113,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         ApprovalRead,
         ArchiveState,
         AssetRead,
+        AttachedMedia,
         CapabilityRegistryRead,
         ChannelAccountList,
         ChannelAccountPage,
@@ -171,6 +176,10 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         ValidationRunRead,
     )
 }
+# NRC-25: the fixtures must show the frontend each of these responses.
+REQUIRED_STATUSES: Final = frozenset({401, 403, 409, 412, 422, 429, 503})
+# Codes built by the request-validation handler rather than raised as an AppError.
+HANDLER_CODES: Final[Mapping[str, int]] = MappingProxyType({"VALIDATION_FAILED": 422})
 
 
 def test_published_openapi_is_current() -> None:
@@ -232,10 +241,34 @@ def _examples() -> list[tuple[str, str]]:
     ]
 
 
+def _example(file: str, name: str) -> dict[str, Any]:
+    path = next(path for path in EXAMPLE_FILES if path.name == file)
+    example: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))[name]
+    return example
+
+
+def _error_examples() -> list[tuple[str, str]]:
+    return [(f, n) for f, n in _examples() if _example(f, n)["schema"] == "ErrorBody"]
+
+
+def _subclasses(cls: type[AppError]) -> Iterator[type[AppError]]:
+    for sub in cls.__subclasses__():
+        yield sub
+        yield from _subclasses(sub)
+
+
+def _error_types_by_code() -> dict[str, type[AppError]]:
+    by_code: dict[str, type[AppError]] = {}
+    for error_type in _subclasses(AppError):
+        # Subclasses that only add a default message share their parent's code and status.
+        known = by_code.setdefault(error_type.code, error_type)
+        assert status_for(known) == status_for(error_type), error_type.code
+    return by_code
+
+
 @pytest.mark.parametrize(("file", "name"), _examples())
 def test_example_matches_schema(file: str, name: str) -> None:
-    path = next(path for path in EXAMPLE_FILES if path.name == file)
-    example = json.loads(path.read_text(encoding="utf-8"))[name]
+    example = _example(file, name)
 
     model = SCHEMAS[example["schema"]].model_validate(example["body"])
 
@@ -247,16 +280,33 @@ def test_example_matches_schema(file: str, name: str) -> None:
             assert run.job_id == run.validation_run_id
 
 
+def test_examples_cover_every_required_status() -> None:
+    # Some examples (NRC-7's validation runs and text sets) show a body without its status.
+    examples = [_example(file, name) for file, name in _examples()]
+    statuses = {example["status"] for example in examples if "status" in example}
+
+    assert REQUIRED_STATUSES - statuses == set()
+    assert any(200 <= status < 300 for status in statuses)
+
+
+@pytest.mark.parametrize(("file", "name"), _error_examples())
+def test_error_example_uses_the_status_the_api_sends(file: str, name: str) -> None:
+    example = _example(file, name)
+    code = example["body"]["code"]
+    error_type = _error_types_by_code().get(code)
+
+    if error_type is None:
+        assert example["status"] == HANDLER_CODES[code]
+        assert example["body"]["retryable"] is False
+    else:
+        assert example["status"] == status_for(error_type)
+        assert example["body"]["retryable"] is error_type.retryable
+
+
 def _web_examples() -> list[tuple[str, str]]:
     return [
         (file, name) for file, name in _examples() if _example(file, name)["schema"] in WEB_SCHEMAS
     ]
-
-
-def _example(file: str, name: str) -> dict[str, Any]:
-    path = next(path for path in EXAMPLE_FILES if path.name == file)
-    example: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))[name]
-    return example
 
 
 @pytest.mark.parametrize(("file", "name"), _web_examples())

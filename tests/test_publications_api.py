@@ -440,21 +440,16 @@ async def test_only_publishers_with_publish_access_can_schedule(
     assert unauthenticated.status_code == 401
 
 
-async def test_instagram_accounts_wait_for_their_own_ticket(scene: Scene) -> None:
-    assert scene.social is not None
-    api_team = await scene.client.put(
-        f"/v1/marketing/social-sets/{scene.set_id}/accounts/{scene.social.a_ig}",
-        headers=scene.auth("admin-a", scene.tenant),
-    )
-    assert api_team.status_code == 200, api_team.text
+async def test_instagram_takes_no_text_only_posts(scene: Scene) -> None:
+    # Instagram is a publishing channel since NRC-15, but every Instagram post needs media.
     creative = await scene.creative()
 
     response = await scene.post(
-        scene.body(creative, await scene.approve(creative), account=scene.social.a_ig)
+        scene.body(creative, await scene.approve(creative), account=scene.ig_account)
     )
 
     assert response.status_code == 409
-    assert response.json()["details"]["reason"] == "CHANNEL_NOT_SUPPORTED"
+    assert response.json()["details"]["reason"] == "CONTENT_TYPE_NOT_AVAILABLE"
 
 
 async def test_reads_are_tenant_and_group_scoped(

@@ -46,6 +46,24 @@ async def claim(
     if claimed is not None:
         return None
 
+    found = await find(db, tenant_id, route, key, fingerprint)
+    if found is None:
+        raise LookupError("The claimed idempotency key is not visible in this transaction")
+    return found
+
+
+async def find(
+    db: AsyncSession, tenant_id: UUID, route: str, key: str, fingerprint: str
+) -> UUID | None:
+    """The resource an earlier identical request created, or None when the key is unused.
+
+    Claims nothing: for a command that checks for a replay before slow work it does outside a
+    transaction, and claims the key afterwards.
+
+    Raises:
+        IdempotencyKeyReusedError: the key was used before with a different payload.
+        ConflictError: an identical request is still being processed.
+    """
     existing = (
         await db.execute(
             select(IdempotencyRecord).where(
@@ -54,7 +72,9 @@ async def claim(
                 IdempotencyRecord.key == key,
             )
         )
-    ).scalar_one()
+    ).scalar_one_or_none()
+    if existing is None:
+        return None
     if existing.request_hash != fingerprint:
         raise IdempotencyKeyReusedError()
     if existing.resource_id is None:

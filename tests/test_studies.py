@@ -435,7 +435,12 @@ async def test_capabilities_list_formats_and_text_limits(
     assert response.status_code == 200
     body = response.json()
     assert body["languages"] == ["en"]
-    assert [f["post_format"] for f in body["post_formats"]] == ["feed_image", "story_image"]
+    assert [(f["channel"], f["post_format"], f["mime_type"]) for f in body["post_formats"]] == [
+        ("facebook", "feed_image", "image/png"),
+        ("facebook", "story_image", "image/png"),
+        ("instagram", "feed_image", "image/jpeg"),
+        ("instagram", "story_image", "image/jpeg"),
+    ]
     assert body["text_limits"] == {
         "prompt_max_chars": 4000,
         "caption_max_chars": 2200,

@@ -180,9 +180,11 @@ read-only), and `uv run python -m scripts.job_operations` replays or settles one
 Job states, cancel, replay, settle and the provider limits:
 [docs/runbooks/durable-jobs.md](docs/runbooks/durable-jobs.md).
 
-The same worker sends scheduled Facebook posts (NRC-14). `PUBLISHING_MODE` defaults to `off`;
-`simulator` publishes to an in-memory, clearly simulated Page. Until NRC-12 approvals are wired
-every publication is BLOCKED (`APPROVAL_GUARD_UNAVAILABLE`). Flow, states and settings:
+The same worker sends scheduled Facebook posts (NRC-14) and Instagram images and Reels
+(NRC-15, [docs/instagram-publishing.md](docs/instagram-publishing.md)). `PUBLISHING_MODE`
+defaults to `off`; `simulator` publishes to an in-memory, clearly simulated Page and
+Instagram account. Every post passes NRC-12's approval guard and NRC-31's publish gate when it
+is scheduled and again when it is sent. Flow, states and settings:
 [docs/publications.md](docs/publications.md); UNKNOWN outcomes:
 [docs/runbooks/publication-unknown.md](docs/runbooks/publication-unknown.md).
 
@@ -233,6 +235,13 @@ uv run alembic check
 uv run pytest            # uses the marketing_test database; each test is rolled back
 ```
 
+## Design records
+
+- `docs/adr/0001-marketing-service-foundation.md`: service ownership, contract versions, tenancy
+  rules and how to add a module.
+- `docs/migrations.md`: how to write a migration, roll back a release and repair forward, and what
+  each downgrade would destroy.
+
 ## Contract for the frontend
 
 - `contracts/openapi.json` is the spec. Regenerate it with `uv run python -m scripts.export_openapi`.
@@ -261,10 +270,9 @@ Policy and generation:
   `/context` carries a summary in `active_policy`. The seeded policy is synthetic demo rules
   paraphrased from public FDA recruitment-advertising guidance, not the approved client policy.
 - `GET /creatives/{id}/generation-eligibility[?version=N]` says whether generation may start and why
-  not (`reason`). The generation job calls `app.services.eligibility.check_generation_eligibility`
-  and raises `GenerationNotEligibleError` (409 `GENERATION_NOT_ELIGIBLE`) unless it is eligible.
-  Only the latest stored brief run of that exact version counts, and only if it was checked against
-  the current policy version.
+  not (`reason`). `POST /creative-jobs` runs the same check and answers with the errors listed under
+  "Demo stubs" below. Only the latest stored brief run of that exact version counts, and only if it
+  was checked against the current policy version.
 
 Validation (NRC-7):
 

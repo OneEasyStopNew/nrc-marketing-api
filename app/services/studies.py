@@ -142,8 +142,10 @@ def post_format_options() -> list[PostFormatOption]:
             width_px=spec.width_px,
             height_px=spec.height_px,
             link_fields=[field for field in BriefField if field in spec.link_fields],
+            refused_fields=[field for field in BriefField if field in spec.refused_fields],
+            mime_type=spec.mime_type,
         )
-        for post_format, spec in FORMAT_SPECS.items()
+        for (_, post_format), spec in FORMAT_SPECS.items()
     ]
 
 

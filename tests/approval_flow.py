@@ -16,6 +16,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.media_types import IMAGE_EXTENSIONS
 from app.models import Asset, ChannelAccount, Job, ValidationRun
 from app.models.channel_accounts import AccountChannel, AccountState
 from app.models.enums import Channel, ExecutionState, Outcome, ValidationInputKind
@@ -73,6 +74,7 @@ async def create_creative(
     sub: str = "creator-a",
     prompt: str = CLEAN_PROMPT,
     caption: str | None = CAPTION,
+    channel: str = "facebook",
 ) -> dict[str, Any]:
     response = await http.post(
         f"{API}/creatives",
@@ -82,7 +84,7 @@ async def create_creative(
             "prompt": prompt,
             "caption": caption,
             "language": "en",
-            "channel": "facebook",
+            "channel": channel,
             "post_format": "feed_image",
         },
     )
@@ -211,9 +213,11 @@ async def add_image(
     *,
     generated_by: str = "creator-a",
     content: bytes | None = None,
+    mime_type: str = "image/png",
 ) -> tuple[UUID, str]:
-    """A generated image of the version (job and asset rows, no object). Returns its id and
-    checksum. The caller's session must be bound to the tenant; the caller commits."""
+    """A generated image of the version (job and asset rows, no object), 1080x1080 in mime_type
+    (generation stores Instagram images as JPEG). Returns its id and checksum. The caller's
+    session must be bound to the tenant; the caller commits."""
     created_at = datetime.now(UTC)
     checksum = hashlib.sha256(content or uuid4().bytes).hexdigest()
     job = Job(
@@ -237,9 +241,9 @@ async def add_image(
         job_id=job.id,
         origin="generated",
         bucket="synthetic-test",
-        s3_key=f"synthetic/{uuid4()}.png",
+        s3_key=f"synthetic/{uuid4()}.{IMAGE_EXTENSIONS[mime_type]}",
         s3_version_id=uuid4().hex,
-        mime_type="image/png",
+        mime_type=mime_type,
         width_px=1080,
         height_px=1080,
         size_bytes=2048,
