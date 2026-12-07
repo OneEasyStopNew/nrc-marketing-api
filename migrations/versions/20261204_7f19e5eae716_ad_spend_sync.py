@@ -18,7 +18,7 @@ ids only. Two owner-only SELECT policies (ad_spend_due) let the function owner r
 tenant's ad accounts and sync rows for it.
 
 Revision ID: 7f19e5eae716
-Revises: 3fead7c51ed6
+Revises: c52d8a7e9f14
 Create Date: 2026-12-04 18:00:00.000000
 """
 
@@ -28,7 +28,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "7f19e5eae716"
-down_revision: str | None = "3fead7c51ed6"
+down_revision: str | None = "c52d8a7e9f14"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

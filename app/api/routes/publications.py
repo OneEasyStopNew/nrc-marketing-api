@@ -20,6 +20,7 @@ from app.core.errors import VersionRequiredError
 from app.core.request_context import request_id_var
 from app.models.publications import PublicationState
 from app.schemas.common import ErrorBody
+from app.schemas.publication_search import PublicationSearch, PublicationSearchPage
 from app.schemas.publications import (
     PublicationCreate,
     PublicationPage,
@@ -29,7 +30,7 @@ from app.schemas.publications import (
     PublishingControlsRead,
     PublishingPauseCreate,
 )
-from app.services import publications
+from app.services import publication_search, publications
 from app.services.publication_approval import ApprovalGuard
 
 router = APIRouter(tags=["publications"])
@@ -151,6 +152,20 @@ async def list_publications(
         before=before,
         limit=limit,
     )
+
+
+@router.post(
+    "/publications/search",
+    summary="Search publications: one page, with the tab counts and calendar marks",
+    description="Read only: nothing is written, so no Idempotency-Key is needed and a repeat is "
+    "harmless. A POST and not a GET so the search words stay out of web addresses and access "
+    "logs (OR-102). Same visibility as GET /publications: creatives in your studies, accounts "
+    "your groups can see. A page past the end returns the last page.",
+)
+async def search_publications(
+    body: PublicationSearch, ctx: CreativeReader, db: DbSession
+) -> PublicationSearchPage:
+    return await publication_search.search_publications(db, ctx, body)
 
 
 @router.get(

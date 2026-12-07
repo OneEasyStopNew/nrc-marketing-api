@@ -313,7 +313,7 @@ async def test_a_clean_policy_file_becomes_ready_without_an_asset(
         ),
     ],
 )
-async def test_a_forged_or_mismatched_file_is_rejected_and_never_scanned_as_clean(
+async def test_a_forged_or_mismatched_file_is_rejected_and_never_passed_as_clean(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
     world: World,
@@ -335,7 +335,9 @@ async def test_a_forged_or_mismatched_file_is_rejected_and_never_scanned_as_clea
     row = await _row(connection, world, asset_id)
     assert (row.state, row.reason_code) == ("REJECTED", code)
     assert (row.leased_until, row.lease_owner, row.available_at) == (None, None, None)
-    assert scanner.calls == 0
+    # The scan comes first, so no parser reads a file without a verdict; the file checks then
+    # still reject it.
+    assert scanner.calls == 1
     assert await _asset_count(connection, world) == 0
     body = await _status(client, auth, world, asset_id)
     assert body["status"] == "REJECTED"

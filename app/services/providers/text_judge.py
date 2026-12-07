@@ -65,6 +65,8 @@ _MAX_EXCERPT_CHARS: Final = 500
 # Rules one judge call may cover: the answer schema allows no more, so a larger request could
 # never verify. Callers check it before calling (no batching until a real corpus needs it).
 MAX_RULES_PER_CALL: Final = 50
+# Replacement options per flagged field (decided 3 Dec): the user picks one of them.
+MAX_VARIANTS_PER_FIELD: Final = 3
 
 
 class _AnswerModel(BaseModel):
@@ -149,7 +151,9 @@ class SuggestAnswer(_AnswerModel):
     """The JSON a suggestion call must answer with (one-click text validation, NRC-7); untrusted
     until app.services.text_suggestions verifies it."""
 
-    suggestions: list[SuggestAnswerItem] = Field(max_length=len(ValidationInputKind))
+    suggestions: list[SuggestAnswerItem] = Field(
+        max_length=MAX_VARIANTS_PER_FIELD * len(ValidationInputKind)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -393,7 +397,7 @@ def _image_answer(request: JudgeRequest, scenario: SimulatedJudgeScenario) -> Im
 
 def _suggest(request: JudgeRequest, scenario: SimulatedJudgeScenario) -> SuggestAnswer:
     # Removes each flagged excerpt; a field failed for something missing gets a labelled note
-    # instead (it still fails the code checks, so the verifier drops it).
+    # instead (it still fails the code checks, so the verifier drops it). Two options per field.
     items = []
     for field in request.suggest_fields:
         text = field.text
@@ -409,6 +413,15 @@ def _suggest(request: JudgeRequest, scenario: SimulatedJudgeScenario) -> Suggest
                 scope=SuggestionScope.FLAGGED_PART,
                 rule_ids=list(field.failed_rule_ids),
                 rationale=f"{_SIMULATED_PREFIX}removed the flagged wording",
+            )
+        )
+        # A second, different option, so a local run shows the "pick one of several" view.
+        items.append(
+            items[-1].model_copy(
+                update={
+                    "replacement": f"{text} [SIMULATED: second option]",
+                    "rationale": f"{_SIMULATED_PREFIX}the same fix with a note",
+                }
             )
         )
     if scenario is SimulatedJudgeScenario.FAKE_CITATION and items:

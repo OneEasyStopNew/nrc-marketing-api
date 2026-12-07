@@ -776,6 +776,36 @@ async def test_live_publishing_is_refused_without_a_guard_or_its_secrets() -> No
         check_publishing_settings(_live_settings(token_encryption_key=None))
 
 
+async def test_live_publishing_refuses_a_send_timeout_longer_than_the_lease() -> None:
+    # A send that outlives its lease could be leased again by another worker mid-call.
+    with pytest.raises(WorkerConfigError, match="PUBLICATION_SUBMIT_TIMEOUT_SECONDS"):
+        check_publishing_settings(
+            _live_settings(worker_lease_seconds=60, publication_submit_timeout_seconds=60)
+        )
+    check_publishing_settings(
+        _live_settings(worker_lease_seconds=60, publication_submit_timeout_seconds=45)
+    )
+
+
+async def test_the_live_worker_gives_meta_the_send_timeout() -> None:
+    seen: list[httpx.Request] = []
+
+    def meta(request: httpx.Request) -> httpx.Response:
+        # Fake Graph API, /photos answer shape from Meta's Page Photos reference.
+        seen.append(request)
+        return httpx.Response(200, json={"id": "777", "post_id": "1001_778"})
+
+    settings = _live_settings(publication_submit_timeout_seconds=40)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(meta), timeout=5) as http:
+        live = build_publishing(settings, http)
+        assert live.publisher is not None
+        await live.publisher.publish_photo(
+            "1001", SecretStr("page-token"), "https://media.example.test/a.png", None
+        )
+
+    assert seen[0].extensions["timeout"]["read"] == 40
+
+
 async def test_the_simulator_is_labelled_and_off_publishes_nothing(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

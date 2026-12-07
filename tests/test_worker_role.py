@@ -256,6 +256,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         "ad_campaigns": {"SELECT", "INSERT", "UPDATE"},
         "ad_campaign_ads": {"SELECT", "INSERT", "UPDATE"},
         "ad_daily_metrics": {"SELECT", "INSERT", "DELETE"},
+        # GuardDuty scan results taken off the media queue; the status and report time are a
+        # column grant not listed here, and there is no delete.
     }
     rows = (
         await connection.execute(
