@@ -1,6 +1,7 @@
 # Request dependencies: database session, caller identity, tenant context and command headers.
 
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -19,6 +20,7 @@ from app.core.errors import (
     PolicySourceStorageUnavailableError,
 )
 from app.services import tenancy
+from app.services.approvals import ApprovalRules
 from app.services.demo_stubs import DemoStubs
 from app.services.storage import ObjectStorage
 
@@ -151,8 +153,31 @@ PolicyReader = Annotated[
 ]
 ValidationRunner = Annotated[TenantContext, Depends(require_capability(Capability.VALIDATION_RUN))]
 GenerationRunner = Annotated[TenantContext, Depends(require_capability(Capability.GENERATION_RUN))]
+PublicationManager = Annotated[
+    TenantContext, Depends(require_capability(Capability.PUBLICATION_MANAGE))
+]
+ApprovalDecider = Annotated[TenantContext, Depends(require_capability(Capability.APPROVAL_DECIDE))]
 AnalyticsReader = Annotated[TenantContext, Depends(require_capability(Capability.ANALYTICS_READ))]
 MediaArchiver = Annotated[TenantContext, Depends(require_capability(Capability.MEDIA_ARCHIVE))]
+
+
+async def get_approval_rules(settings: SettingsDep) -> ApprovalRules:
+    return ApprovalRules(
+        validity_days=settings.approval_validity_days,
+        require_separation=settings.approval_require_separation,
+    )
+
+
+ApprovalRulesDep = Annotated[ApprovalRules, Depends(get_approval_rules)]
+
+
+async def get_request_time() -> datetime:
+    # The time a request's decisions are made at (approval expiry); its own dependency so tests
+    # can move the clock.
+    return datetime.now(tz=UTC)
+
+
+RequestTime = Annotated[datetime, Depends(get_request_time)]
 
 IdempotencyKey = Annotated[
     str,

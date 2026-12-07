@@ -102,7 +102,7 @@ def test_the_prompt_still_sends_empty_or_meaningless_text_to_unable_to_assess() 
 
 
 def test_the_prompt_version_is_the_one_that_says_so() -> None:
-    assert judging.PROMPT_TEMPLATE_VERSION == "judge-prompt-v2"
+    assert judging.PROMPT_TEMPLATE_VERSION == "judge-prompt-v3"
 
 
 def test_text_is_a_json_string_that_cannot_break_out_of_its_field() -> None:
@@ -132,9 +132,36 @@ def test_each_field_kind_gets_its_own_guidance() -> None:
     assert caption.system.startswith(judging.BASE_PROMPT)
 
 
-def test_a_kind_without_guidance_is_refused_instead_of_borrowing_another_kinds() -> None:
+def test_image_text_is_judged_as_words_rendered_in_the_image() -> None:
+    request = judging.build_request(SCENE, ValidationInputKind.IMAGE_TEXT, CONTEXT, 1000)
+
+    assert json.loads(request.user)["field"] == "image_text"
+    assert "WORDS TO APPEAR INSIDE THE IMAGE" in request.system
+    # The disclosure belongs to the caption, so its absence is not a violation here.
+    assert "Required disclosures belong to the caption" in request.system
+    for other in (ValidationInputKind.BRIEF, ValidationInputKind.TEXT):
+        assert "WORDS TO APPEAR INSIDE THE IMAGE" not in judging.system_prompt(other)
+
+
+def test_a_kind_without_guidance_is_refused_instead_of_borrowing_another_kinds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    without_image = {
+        kind: text
+        for kind, text in judging.FIELD_GUIDANCE.items()
+        if kind is not ValidationInputKind.IMAGE
+    }
+    monkeypatch.setattr(judging, "FIELD_GUIDANCE", without_image)
     with pytest.raises(ValidationJobError, match="no instructions for image text"):
         judging.build_request(SCENE, ValidationInputKind.IMAGE, CONTEXT, 1000)
+
+
+def test_text_read_from_an_image_has_its_own_guidance() -> None:
+    request = judging.build_request(SCENE, ValidationInputKind.IMAGE, CONTEXT, 1000)
+
+    assert request.system == judging.system_prompt(ValidationInputKind.IMAGE)
+    assert "IMAGE TEXT" in request.system
+    assert '"field": "image"' in request.user
 
 
 def test_every_kind_a_validation_job_runs_has_guidance() -> None:

@@ -4,16 +4,21 @@
 import hashlib
 import json
 from collections.abc import Iterator
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from pydantic import SecretStr, ValidationError
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.config import Settings, get_settings
 from app.core.errors import GenerationRequestError
+from app.models.enums import FORMAT_SPECS, PostFormat
+from app.services import jobs as jobs_service
 from app.services.jobs import _choose_model
 from app.services.providers import higgsfield
 from app.services.providers.base import (
@@ -30,7 +35,15 @@ from app.services.providers.higgsfield import (
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
 from app.workers.common import WorkerConfigError
 from app.workers.connector import build_providers, close_providers, provider_key
-from tests.conftest import JOBS, AuthHeaders, Sessions, World, _creative
+from tests.conftest import (
+    JOBS,
+    AuthHeaders,
+    Sessions,
+    World,
+    _creative,
+    owner_sql,
+    store_validations,
+)
 
 SOUL = "higgsfield-ai/soul/v2/standard"
 STUDIO = "marketing-studio/image"
@@ -451,14 +464,333 @@ def test_an_empty_model_name_never_falls_back_to_the_default() -> None:
 async def test_the_text_model_needs_image_text(
     client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
 ) -> None:
-    # A draft has no image-text field yet (drafts are Dinesh's), so every draft is no-text mode
-    # and the text-in-image model cannot be chosen for it.
+    # A draft without image text is in no-text mode: the text-in-image model has nothing to show.
     creative_id = await _creative(client, auth, world.a, sessions)
 
     response = await _start(client, auth, world, creative_id, IDEOGRAM)
 
     assert response.status_code == 422
     assert response.json()["details"]["reason"] == "IMAGE_TEXT_REQUIRED"
+
+
+@pytest.fixture
+def three_models_with_templates() -> Iterator[None]:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("HIGGSFIELD_MODEL", SOUL)
+        patch.setenv("HIGGSFIELD_MODELS", f"{SOUL},{STUDIO},{IDEOGRAM}")
+        patch.setenv("GENERATION_PROMPT_TEMPLATES_ENABLED", "true")
+        get_settings.cache_clear()
+        yield
+    get_settings.cache_clear()
+
+
+# Passes the sample bundle's image text rules: no age range that differs from the study's, no claim.
+IMAGE_TEXT = "Research study for adults\nwith high blood pressure\nLearn more at nrcstudies.example"
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+@pytest.mark.parametrize("line_count", [1, 6])
+async def test_a_draft_with_image_text_goes_to_the_text_model(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    line_count: int,
+) -> None:
+    text = "\n".join(f"Line number {number}" for number in range(1, line_count + 1))
+    creative_id = await _creative(client, auth, world.a, sessions, image_text=text)
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 202, response.text
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+@pytest.mark.parametrize("model", [SOUL, STUDIO, None], ids=["soul", "studio", "default"])
+async def test_a_model_that_cannot_render_text_refuses_a_draft_with_image_text(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    model: str | None,
+) -> None:
+    # Never silently dropped: an image without the text the creator asked for is a wrong image.
+    creative_id = await _creative(client, auth, world.a, sessions, image_text=IMAGE_TEXT)
+
+    response = await _start(client, auth, world, creative_id, model)
+
+    assert response.status_code == 422
+    assert response.json()["details"]["reason"] == "IMAGE_TEXT_NOT_SUPPORTED"
+
+
+@pytest.mark.usefixtures("three_models")
+async def test_image_text_is_refused_while_the_style_templates_are_off(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    # Without the template the text would never reach the model.
+    creative_id = await _creative(client, auth, world.a, sessions, image_text=IMAGE_TEXT)
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 422
+    assert response.json()["details"]["reason"] == "IMAGE_TEXT_NOT_SUPPORTED"
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_a_quote_mark_in_the_image_text_is_refused_before_the_job(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    # TA quotes each line, so a quote mark could end the quote early.
+    creative_id = await _creative(client, auth, world.a, sessions, image_text='Say "hello"')
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 422
+    assert response.json()["details"]["reason"] == "IMAGE_TEXT_INVALID"
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+@pytest.mark.parametrize(("extra", "status"), [(0, 202), (1, 422)], ids=["at-limit", "one-over"])
+async def test_the_text_model_keeps_the_room_for_its_template_and_text(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    extra: int,
+    status: int,
+) -> None:
+    limit = max_brief_chars(IDEOGRAM)
+    creative_id = await _creative(
+        client, auth, world.a, sessions, prompt="b" * (limit + extra), image_text=IMAGE_TEXT
+    )
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == status, response.text
+    if status == 422:
+        assert response.json()["details"] == {"reason": "BRIEF_TOO_LONG", "max_brief_chars": limit}
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_image_text_without_its_own_validation_blocks_generation(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    # The brief passed; the text rendered into the picture was never validated.
+    creative_id = await _creative(
+        client, auth, world.a, sessions, image_text=IMAGE_TEXT, validate_image_text=False
+    )
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert (details["status"], details["input_kind"]) == ("NOT_VALIDATED", "image_text")
+    assert "image text" in response.json()["message"]
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_image_text_that_failed_validation_blocks_generation(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    # A promise of a result in the picture's text (REC-04 and REC-06 in the sample bundle).
+    creative_id = await _creative(
+        client, auth, world.a, sessions, image_text="Guaranteed cure, paid $500 to join"
+    )
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 409
+    assert response.json()["details"]["status"] == "VALIDATION_FAILED"
+    assert response.json()["details"]["input_kind"] == "image_text"
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_image_text_validated_under_an_older_policy_blocks_generation(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions, image_text=IMAGE_TEXT)
+    # The test runs in one transaction, so every run would get the same created_at and the "latest"
+    # run of the brief would be picked by its random id: age the first runs, as real time would.
+    await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "UPDATE validation_runs SET created_at = created_at - interval '1 hour'"
+        " WHERE tenant_id = :t",
+        {"t": world.a.tenant_id},
+    )
+    # A new policy version replaces v1; the brief is validated again under it, the image text not.
+    await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "UPDATE policy_bundles SET version = version + 1 WHERE tenant_id = :t"
+        " AND lifecycle_state = 'ACTIVE'",
+        {"t": world.a.tenant_id},
+    )
+    again = await client.post(
+        "/v1/marketing/validations",
+        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={"creative_id": creative_id, "creative_version": 1, "input_kind": "brief"},
+    )
+    assert again.status_code == 202, again.text
+    await store_validations(sessions)
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert (details["status"], details["input_kind"]) == ("NOT_VALIDATED", "image_text")
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_image_text_that_needs_review_blocks_generation(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions, image_text=IMAGE_TEXT)
+    # Setup as the owner: the app's role can't change a stored run.
+    await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "UPDATE validation_runs SET outcome = 'NEEDS_REVIEW' WHERE tenant_id = :t"
+        " AND creative_id = :c AND input_kind = 'image_text'",
+        {"t": world.a.tenant_id, "c": UUID(creative_id)},
+    )
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert (details["status"], details["input_kind"]) == ("NEEDS_REVIEW", "image_text")
+    assert "human decision" in response.json()["message"]
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+@pytest.mark.parametrize("model", [SOUL, STUDIO])
+async def test_a_model_that_cannot_render_text_is_named_before_the_validation_block(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions, model: str
+) -> None:
+    # Validating the image text can't help: the creator learns first that the model is wrong.
+    creative_id = await _creative(
+        client, auth, world.a, sessions, image_text=IMAGE_TEXT, validate_image_text=False
+    )
+
+    response = await _start(client, auth, world, creative_id, model)
+
+    assert response.status_code == 422
+    assert response.json()["details"]["reason"] == "IMAGE_TEXT_NOT_SUPPORTED"
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_the_eligibility_answer_names_the_image_text_when_it_blocks(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    creative_id = await _creative(
+        client, auth, world.a, sessions, image_text=IMAGE_TEXT, validate_image_text=False
+    )
+
+    response = await client.get(
+        f"/v1/marketing/creatives/{creative_id}/generation-eligibility",
+        headers=auth("creator-a", world.a.tenant_id),
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["eligible"], body["reason"]) == (False, "NOT_VALIDATED")
+    assert "image text" in body["message"]
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_the_real_prompt_length_decides_not_the_assumed_template_room(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    # NFC turns each U+0958 into two characters: 300 pass the draft's length check, then grow to
+    # 600, which with a brief at its limit is more than the provider takes. The brief is within its
+    # room, so it is the image text that is named.
+    creative_id = await _creative(
+        client,
+        auth,
+        world.a,
+        sessions,
+        prompt="b" * max_brief_chars(IDEOGRAM),
+        image_text="क़" * 300,
+    )
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 422
+    assert response.json()["details"] == {
+        "reason": "IMAGE_TEXT_INVALID",
+        "max_brief_chars": max_brief_chars(IDEOGRAM),
+    }
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_a_brief_over_its_room_is_named_when_image_text_is_present_too(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    # Over the room by its own length, so the brief is what to shorten (it passes the draft limit).
+    creative_id = await _creative(
+        client,
+        auth,
+        world.a,
+        sessions,
+        prompt="b" * (max_brief_chars(IDEOGRAM) + 1),
+        image_text=IMAGE_TEXT,
+    )
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 422
+    assert response.json()["details"]["reason"] == "BRIEF_TOO_LONG"
+
+
+async def test_the_eligibility_message_names_image_text_only_when_there_is_some(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    plain = await _creative(client, auth, world.a, sessions)
+    with_text = await _creative(client, auth, world.a, sessions, image_text=IMAGE_TEXT)
+
+    messages = []
+    for creative_id in (plain, with_text):
+        response = await client.get(
+            f"/v1/marketing/creatives/{creative_id}/generation-eligibility",
+            headers=auth("creator-a", world.a.tenant_id),
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["eligible"] is True
+        messages.append(response.json()["message"])
+
+    assert "image text" not in messages[0]
+    assert "image text" in messages[1]
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_a_format_the_template_has_no_layout_for_is_refused_at_admission(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # TA words 1:1 and 9:16 only; a format with another ratio (4:5) must not become a queued job
+    # that fails later.
+    spec = FORMAT_SPECS[PostFormat.FEED_IMAGE]
+    monkeypatch.setattr(
+        jobs_service, "FORMAT_SPECS", {PostFormat.FEED_IMAGE: replace(spec, aspect_ratio="4:5")}
+    )
+    creative_id = await _creative(client, auth, world.a, sessions, image_text=IMAGE_TEXT)
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 422
+    assert response.json()["details"]["reason"] == "IMAGE_TEXT_NOT_SUPPORTED"
 
 
 @pytest.mark.usefixtures("three_models")
