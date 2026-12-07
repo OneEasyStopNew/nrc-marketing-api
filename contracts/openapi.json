@@ -630,6 +630,87 @@
         }
       }
     },
+    "/v1/marketing/creatives/search": {
+      "post": {
+        "tags": [
+          "creatives"
+        ],
+        "summary": "Search the drafts, one numbered page at a time",
+        "description": "Read-only, so no Idempotency-Key: a POST only so the search words (which can hold words of a prompt) stay out of URLs and access logs (OR-102). Lists the current version of every draft in the studies the caller may use. counts holds the drafts that match every filter except validation, per check result. Days are whole UTC days, both ends included; a page past the end returns the last page. Ties sort by id.",
+        "operationId": "search_creatives",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unknown field, sort or page size.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/creatives/{creative_id}": {
       "get": {
         "tags": [
@@ -6959,6 +7040,87 @@
         }
       }
     },
+    "/v1/marketing/approvals/search": {
+      "post": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Search the review queue, one numbered page at a time",
+        "description": "Read-only, so no Idempotency-Key: a POST only so the search words stay out of URLs and access logs (OR-102). An entry is one creative version: each decided version with its latest decision (approval_id is that decision's id), and each current version that is ready for review with no decision yet (state PENDING, approval_id '<creative_id>:v<version>'). Ready means its checks are done against the active policy and none failed; the approval manifest still lists any blocker. counts holds the entries that match every filter except state, per state. Days are whole UTC days, both ends included; a page past the end returns the last page. Ties sort by approval_id.",
+        "operationId": "search_approvals",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unknown field, sort or page size.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/approvals": {
       "post": {
         "tags": [
@@ -12147,6 +12309,17 @@
         ],
         "title": "ApprovalBlocker"
       },
+      "ApprovalCheck": {
+        "type": "string",
+        "enum": [
+          "PASS",
+          "FAIL",
+          "NEEDS_REVIEW",
+          "STALE"
+        ],
+        "title": "ApprovalCheck",
+        "description": "A queue entry's check: its outcome, or STALE when it is not for the current version and\nactive policy."
+      },
       "ApprovalCreate": {
         "properties": {
           "creative_id": {
@@ -12422,6 +12595,186 @@
         ],
         "title": "ApprovalManifestRead"
       },
+      "ApprovalPage": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "Rows that match every filter."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "The page returned; lower than asked past the end."
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalRequest"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/ReviewStatus"
+            },
+            "type": "object",
+            "title": "Counts",
+            "description": "Entries matching every filter except state, per state. States with no entry are left out."
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "page",
+          "page_size",
+          "items",
+          "counts"
+        ],
+        "title": "ApprovalPage"
+      },
+      "ApprovalQuery": {
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Direction"
+          },
+          "page": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "From 1. A page past the end returns the last."
+          },
+          "page_size": {
+            "type": "integer",
+            "enum": [
+              10,
+              20,
+              30,
+              50
+            ],
+            "title": "Page Size"
+          },
+          "q": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Search words; case does not matter."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q"
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "submitted_at",
+              "due_at",
+              "creative_id"
+            ],
+            "title": "Sort"
+          },
+          "state": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewStatus"
+            },
+            "type": "array",
+            "maxItems": 6,
+            "title": "State"
+          },
+          "validation": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalCheck"
+            },
+            "type": "array",
+            "maxItems": 4,
+            "title": "Validation"
+          },
+          "submitted_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted From"
+          },
+          "submitted_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted To"
+          },
+          "exclude_own": {
+            "type": "boolean",
+            "title": "Exclude Own",
+            "description": "Leave out versions the caller wrote or generated.",
+            "default": false
+          },
+          "due_before": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Before",
+            "description": "Only entries due before this moment. There are no due dates yet, so any value matches nothing."
+          },
+          "decided_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided From"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "direction",
+          "page",
+          "page_size",
+          "sort"
+        ],
+        "title": "ApprovalQuery",
+        "description": "A search of the review queue. Arrays mean any of these; empty or left out means any. Days\nare whole UTC days, both ends included."
+      },
       "ApprovalRead": {
         "properties": {
           "approval_id": {
@@ -12565,6 +12918,163 @@
           "invalidations"
         ],
         "title": "ApprovalRead"
+      },
+      "ApprovalRequest": {
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "title": "Approval Id",
+            "description": "The latest decision's id, or '<creative_id>:v<version>' for a version waiting for its first decision (no decision exists yet)."
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "study_title": {
+            "type": "string",
+            "title": "Study Title"
+          },
+          "caption": {
+            "type": "string",
+            "title": "Caption",
+            "description": "Empty when the version has no caption."
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt"
+          },
+          "channel_label": {
+            "type": "string",
+            "title": "Channel Label"
+          },
+          "submitted_by": {
+            "type": "string",
+            "title": "Submitted By",
+            "description": "Token subject of who wrote this version."
+          },
+          "submitted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Submitted At",
+            "description": "When this version was saved; there is no separate submit step."
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At",
+            "description": "Always null: reviews have no due date yet."
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReviewStatus"
+          },
+          "validation": {
+            "$ref": "#/components/schemas/ApprovalRequestCheck"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By",
+            "description": "Token subject of the latest decision's reviewer."
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "is_own": {
+            "type": "boolean",
+            "title": "Is Own",
+            "description": "The caller wrote a version up to this one or generated its image, so approving it would be refused (SELF_APPROVAL_NOT_ALLOWED)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "approval_id",
+          "creative_id",
+          "creative_version",
+          "study_title",
+          "caption",
+          "prompt",
+          "channel_label",
+          "submitted_by",
+          "submitted_at",
+          "due_at",
+          "state",
+          "validation",
+          "decided_by",
+          "decided_at",
+          "reason",
+          "is_own"
+        ],
+        "title": "ApprovalRequest"
+      },
+      "ApprovalRequestCheck": {
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/CheckOutcome",
+            "description": "The strictest latest outcome of the version."
+          },
+          "is_current": {
+            "type": "boolean",
+            "title": "Is Current",
+            "description": "For the current version and the active policy."
+          },
+          "run_id": {
+            "type": "string",
+            "title": "Run Id",
+            "description": "The version's latest brief run (another kind without one)."
+          },
+          "open_findings": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Open Findings",
+            "description": "Findings in the version's latest runs."
+          }
+        },
+        "type": "object",
+        "required": [
+          "outcome",
+          "is_current",
+          "run_id",
+          "open_findings"
+        ],
+        "title": "ApprovalRequestCheck"
       },
       "ApprovalState": {
         "type": "string",
@@ -13637,6 +14147,15 @@
           "INDEX_STALE"
         ],
         "title": "CheckCode"
+      },
+      "CheckOutcome": {
+        "type": "string",
+        "enum": [
+          "PASS",
+          "FAIL",
+          "NEEDS_REVIEW"
+        ],
+        "title": "CheckOutcome"
       },
       "CheckType": {
         "type": "string",
@@ -14806,6 +15325,285 @@
         ],
         "title": "DispatchBlock",
         "description": "Why a publish check or dispatch was refused. The frontend and NRC-14 branch on these."
+      },
+      "DraftPage": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "Rows that match every filter."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "The page returned; lower than asked past the end."
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DraftSummary"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/DraftValidation"
+            },
+            "type": "object",
+            "title": "Counts",
+            "description": "Drafts matching every filter except validation, per check result. Results with no draft are left out."
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "page",
+          "page_size",
+          "items",
+          "counts"
+        ],
+        "title": "DraftPage"
+      },
+      "DraftQuery": {
+        "properties": {
+          "direction": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Direction"
+          },
+          "page": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "From 1. A page past the end returns the last."
+          },
+          "page_size": {
+            "type": "integer",
+            "enum": [
+              10,
+              20,
+              30,
+              50
+            ],
+            "title": "Page Size"
+          },
+          "q": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Search words; case does not matter."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q"
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "updated_at",
+              "created_at",
+              "prompt_preview"
+            ],
+            "title": "Sort"
+          },
+          "validation": {
+            "items": {
+              "$ref": "#/components/schemas/DraftValidation"
+            },
+            "type": "array",
+            "maxItems": 6,
+            "title": "Validation"
+          },
+          "review": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewStatus"
+            },
+            "type": "array",
+            "maxItems": 6,
+            "title": "Review"
+          },
+          "study_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Id"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "updated_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated From"
+          },
+          "updated_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated To"
+          },
+          "created_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created From"
+          },
+          "created_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created To"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "direction",
+          "page",
+          "page_size",
+          "sort"
+        ],
+        "title": "DraftQuery",
+        "description": "A search of the drafts. Arrays mean any of these; empty or left out means any. Days are\nwhole UTC days, both ends included."
+      },
+      "DraftSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "study_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Study Id"
+          },
+          "study_title": {
+            "type": "string",
+            "title": "Study Title"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "prompt_preview": {
+            "type": "string",
+            "title": "Prompt Preview",
+            "description": "The first 80 characters of the current prompt."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By",
+            "description": "Token subject of who created the draft."
+          },
+          "validation": {
+            "$ref": "#/components/schemas/DraftValidation"
+          },
+          "review": {
+            "$ref": "#/components/schemas/ReviewStatus"
+          },
+          "has_image": {
+            "type": "boolean",
+            "title": "Has Image",
+            "description": "The current version has a generated image."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "study_id",
+          "study_title",
+          "version",
+          "prompt_preview",
+          "updated_at",
+          "created_at",
+          "created_by",
+          "validation",
+          "review",
+          "has_image"
+        ],
+        "title": "DraftSummary"
+      },
+      "DraftValidation": {
+        "type": "string",
+        "enum": [
+          "NOT_RUN",
+          "PASS",
+          "FAIL",
+          "NEEDS_REVIEW",
+          "STALE",
+          "RUNNING"
+        ],
+        "title": "DraftValidation",
+        "description": "The latest check of a draft's current version, as the drafts list shows it."
       },
       "EdgeCreate": {
         "properties": {
@@ -20040,6 +20838,19 @@
         ],
         "title": "ReviewState",
         "description": "Review decision on one node, edge or wording. APPROVED rows are the ones retrieval reads."
+      },
+      "ReviewStatus": {
+        "type": "string",
+        "enum": [
+          "NOT_SUBMITTED",
+          "PENDING",
+          "APPROVED",
+          "CHANGES_REQUESTED",
+          "REJECTED",
+          "STALE"
+        ],
+        "title": "ReviewStatus",
+        "description": "Where a draft, or one version in the review queue, stands with the reviewers."
       },
       "Role": {
         "type": "string",
