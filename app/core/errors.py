@@ -312,6 +312,13 @@ class UploadNotAcceptedError(AppError):
     default_message = "This file cannot be uploaded."
 
 
+class UnknownTimeZoneError(AppError):
+    # An analytics time_zone that is not an IANA zone name the database knows. details.field
+    # names the query parameter.
+    code = "UNKNOWN_TIME_ZONE"
+    default_message = "time_zone must be an IANA time zone name, e.g. Asia/Kolkata or UTC."
+
+
 class PolicyLimitError(ConflictError):
     # POLICY_MAX_OPEN_BUNDLES_PER_TENANT or POLICY_MAX_ITEMS_PER_BUNDLE reached; details.limit.
     # Not retryable: a place frees only when a bundle in review is approved or rejected, or an

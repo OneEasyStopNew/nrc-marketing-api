@@ -11,7 +11,7 @@ UPDATE; marketing_worker SELECT, UPDATE) cover new columns. Adding nullable colu
 default is a catalog-only change, so nothing is rewritten or locked for long.
 
 Revision ID: 061e11e0fa9d
-Revises: 6c2f8e4a9d31
+Revises: c4e8a2f61d37
 Create Date: 2026-12-01 18:00:00.000000
 """
 
@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "061e11e0fa9d"
-down_revision: str | None = "6c2f8e4a9d31"
+down_revision: str | None = "c4e8a2f61d37"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
