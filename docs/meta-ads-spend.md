@@ -109,10 +109,11 @@ the run moves on. On SIGTERM it takes no further set, gives the running sync
 without calling Meta and asking for a sync answer 501. The reads still serve stored figures, with
 `sync_paused_reason` saying the sync is off.
 
-No Helm CronJob is added here: the chart is on NRC-26's branch (not in this base). When it
-lands, add a CronJob running `python -m app.workers.ad_spend` with the worker image, service
-account and secrets of the connector worker, and `concurrencyPolicy: Forbid` so runs never
-overlap (the claim would still keep two runs off one set, but they would compete for Meta's
+No Helm CronJob is added yet. NRC-26's chart is now on main
+(`deploy/helm/nrc-marketing-api`); the schedule still needs a CronJob next to
+`templates/upload-cleanup-cronjob.yaml` running `python -m app.workers.ad_spend` with the worker
+image, service account and secrets of the connector worker, and `concurrencyPolicy: Forbid` so
+runs never overlap (the claim would still keep two runs off one set, but they would compete for Meta's
 limit).
 
 ## Freshness
@@ -229,14 +230,14 @@ synthetic sandbox account, synthetic campaigns and figures; the HTTP client is t
 
 "Done when sandbox and staging spend shows in the API with freshness" is pending:
 
-- NRC-51 (PR #55) merged and deployed to staging, then NRC's sandbox ad account
+- NRC-51 (merged to main in PR #61) deployed to staging, then NRC's sandbox ad account
   (`2235656277295249`, see `docs/meta-ads-accounts.md`) bound to a social set by an admin with a
   role on the staging Meta app. `ads_read` is used with standard access through app roles;
   Advanced Access through App Review is only needed for ad accounts of people without a role.
 - On staging: `AD_SPEND_SYNC_ENABLED=true`, then `POST /social-sets/{set}/ad-spend/sync` and
   `GET .../ad-spend`, and keep the responses as evidence. The sandbox has no payment method, so
   its spend is 0.00 with real freshness; non-zero spend needs a funded NRC ad account (NRC-50).
-- The schedule needs a CronJob in NRC-26's Helm chart (above).
+- The schedule needs a CronJob in the Helm chart (above), set up with whoever owns the deploy.
 - Check on staging what this code reads leniently: the `results` shape
   (`[{"indicator", "values": [{"value"}]}]`), time formats, and whether deleted campaigns' days
   still come back from Insights.
