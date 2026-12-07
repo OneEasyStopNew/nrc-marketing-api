@@ -51,7 +51,7 @@ PHRASE_AND_FACT_GAP: Final = CoverageGap(
 NOT_CHECKED: Final = "No automated check exists for this rule yet."
 # Recorded on each run. Change it whenever the checks or the merge with the model's answers
 # change, so stored results can be traced and are never reused across a change.
-EVALUATION_VERSION: Final = "checks-v1"
+EVALUATION_VERSION: Final = "checks-v2"
 NEEDS_MEANING: Final = "Needs a review of meaning; the model check has not run."
 RULE_NOT_LOADED: Final = "The rule's text is not in the policy graph, so it could not be checked."
 MODEL_CHECK_FAILED: Final = "The model check failed ({failure}); a person must review this rule."
@@ -298,7 +298,7 @@ def _age_hit(match: re.Match[str], facts: StudyFacts) -> Hit:
         explanation = (
             f"States ages {low} to {high}, narrower than the approved range of "
             f"{facts.min_age} to {facts.max_age}: eligible people are left out. "
-            "A person confirms this is intended."
+            "Use the approved range, or a reviewer decides at approval."
         )
         correction = f"aged {facts.min_age} to {facts.max_age}"
         review = True
