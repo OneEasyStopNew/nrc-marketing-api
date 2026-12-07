@@ -33,6 +33,10 @@ env:
   GENERATION_DAILY_CREDIT_CEILING_PER_TENANT: "100"
   # The approved model and Higgsfield's output host (confirmed by Prabhu, 3 Dec).
   HIGGSFIELD_MODEL: higgsfield-ai/soul/v2/standard
+  # The models the picker lists, in this order (each has approved settings in PINNED_MODELS).
+  # Soul 2 stays the default. Ideogram 4.0 is the only one that writes words in the image, so
+  # without it the "With words" list in the web app is empty (Prabhu, 7 Dec).
+  HIGGSFIELD_MODELS: higgsfield-ai/soul/v2/standard,marketing-studio/image,ideogram/v4.0
   HIGGSFIELD_OUTPUT_HOSTS: d3u0tzju9qaucj.cloudfront.net
   # The worker reads the key at startup through its Pod Identity role; the API never needs it.
   HIGGSFIELD_SECRET_ID: nrc/stg/higgsfield

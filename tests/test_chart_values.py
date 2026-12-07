@@ -18,6 +18,7 @@ from app.main import create_app
 from app.services.channel_accounts import CALLBACK_PATH, meta_config
 from app.services.providers.meta_publisher import HttpMetaPublisher
 from app.services.providers.ocr import TEXTRACT_ENGINE_VERSION, engine_version_for
+from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.providers.text_judge import image_judge_model_id
 from app.workers.publications import build_publishing, check_publishing_settings
 from tests.conftest import ROOT
@@ -105,6 +106,23 @@ def test_staging_validates_text_and_images_live_on_the_chosen_model(
     assert settings.image_validation_mode == "live"
     assert image_judge_model_id(settings) == STAGING_MODEL
     assert engine_version_for(settings) == TEXTRACT_ENGINE_VERSION
+
+
+def test_staging_lists_every_approved_image_model_with_soul_as_the_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The picker shows what GET /generation-models lists: without a words-in-image model the
+    # web app's "With words" list is empty (staging, 7 Dec 2026).
+    settings = _staging_settings(monkeypatch)
+
+    assert settings.enabled_image_models == (
+        "higgsfield-ai/soul/v2/standard",
+        "marketing-studio/image",
+        "ideogram/v4.0",
+    )
+    assert settings.higgsfield_model == "higgsfield-ai/soul/v2/standard"
+    assert set(settings.enabled_image_models) <= PINNED_MODELS.keys()
+    assert any(PINNED_MODELS[model].text_in_image for model in settings.enabled_image_models)
 
 
 async def test_staging_approvals_expire_after_one_day_with_a_separate_reviewer(
