@@ -15,7 +15,7 @@ only), then acts per tenant under RLS with: SELECT, UPDATE on ad_runs, INSERT on
 ad_run_events, SELECT on tenant_ad_controls and on social_set_ad_accounts (the encrypted token).
 
 Revision ID: cffa90ce0c04
-Revises: 3fead7c51ed6
+Revises: c52d8a7e9f14
 Create Date: 2026-12-07 12:27:30.171551
 """
 
@@ -26,7 +26,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "cffa90ce0c04"
-down_revision: str | None = "3fead7c51ed6"
+down_revision: str | None = "c52d8a7e9f14"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

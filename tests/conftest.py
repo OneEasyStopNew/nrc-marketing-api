@@ -716,19 +716,25 @@ async def _creative(
     worker: Sessions,
     *,
     prompt: str = "Invite adults with high blood pressure to learn about the study.",
+    image_text: str | None = None,
+    validate_image_text: bool = True,
 ) -> str:
-    # Creates a draft and validates its brief, running the validation job on the worker's
-    # sessions: generation needs a stored run (NRC-7 gate).
+    # Creates a draft and validates its brief (and its image text, when it has some and
+    # validate_image_text is left on), running the validation jobs on the worker's sessions:
+    # generation needs a stored run for each (NRC-7 gate).
+    body = {
+        "study_id": str(tenant.study_id),
+        "prompt": prompt,
+        "language": "en",
+        "channel": "facebook",
+        "post_format": "feed_image",
+    }
+    if image_text is not None:
+        body["image_text"] = image_text
     response = await client.post(
         "/v1/marketing/creatives",
         headers=auth("creator-a", tenant.tenant_id, **{"Idempotency-Key": uuid4().hex}),
-        json={
-            "study_id": str(tenant.study_id),
-            "prompt": prompt,
-            "language": "en",
-            "channel": "facebook",
-            "post_format": "feed_image",
-        },
+        json=body,
     )
     assert response.status_code == 201, response.text
     creative_id: str = response.json()["id"]
@@ -738,6 +744,13 @@ async def _creative(
         json={"creative_id": creative_id, "creative_version": 1, "input_kind": "brief"},
     )
     assert validation.status_code == 202, validation.text
+    if image_text is not None and validate_image_text:
+        text_validation = await client.post(
+            "/v1/marketing/validations",
+            headers=auth("creator-a", tenant.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+            json={"creative_id": creative_id, "creative_version": 1, "input_kind": "image_text"},
+        )
+        assert text_validation.status_code == 202, text_validation.text
     await store_validations(worker)
     return creative_id
 

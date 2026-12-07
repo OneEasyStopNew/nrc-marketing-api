@@ -30,6 +30,7 @@ from app.services.providers.base import (
     HIGGSFIELD_NAME,
     TERMINAL_PROVIDER_STATUSES,
     ImageProvider,
+    ImageRequest,
     ProviderConfigError,
     ProviderJobStatus,
     ProviderOutcomeUnknownError,
@@ -38,9 +39,11 @@ from app.services.providers.base import (
     ProviderOutputUnavailableError,
     ProviderRateLimitedError,
     ProviderUnavailableError,
+    SubmitResult,
 )
 from app.services.providers.higgsfield import HiggsfieldProvider, higgsfield_credentials
 from app.services.providers.pinned_models import PINNED_MODELS
+from app.services.providers.prompt_templates import PromptTemplate, build_prompt
 from app.services.providers.simulator import SimulatedImageProvider, SimulatorScenario
 from app.workers import connector
 from app.workers.common import DEFAULT_OWNER, WorkerConfigError, backoff_seconds, process_owner
@@ -70,6 +73,7 @@ from tests.conftest import (
     app_session,
     as_role,
     live_provider_keys,
+    owner_sql,
 )
 
 
@@ -679,6 +683,281 @@ async def test_a_queued_job_still_runs_after_its_model_is_turned_off(
 def _registered(keys: list[str], fakes: dict[str, _HiggsfieldModel]) -> dict[str, ImageProvider]:
     # A fake for each key the live worker registered (`higgsfield:<model>`), and for no other.
     return {key: fakes[key.split(":", 1)[1]] for key in keys}
+
+
+BRIEF = "Invite adults with high blood pressure to learn about the study."  # the _creative default
+MARKETING_STUDIO = "marketing-studio/image"
+IDEOGRAM = "ideogram/v4.0"
+
+
+class _PromptRecorder(_HiggsfieldModel):
+    # Keeps the prompt of every estimate and submit, so a test can compare what the provider got.
+    def __init__(self, model: str) -> None:
+        super().__init__(model)
+        self.estimate_prompts: list[str] = []
+        self.submit_prompts: list[str] = []
+
+    async def estimate_cost_usd(self, request: ImageRequest) -> Decimal | None:
+        self.estimate_prompts.append(request.prompt)
+        return await super().estimate_cost_usd(request)
+
+    async def submit(self, request: ImageRequest) -> SubmitResult:
+        self.submit_prompts.append(request.prompt)
+        return await super().submit(request)
+
+
+def _templates(enabled: bool) -> Settings:
+    return get_settings().model_copy(update={"generation_prompt_templates_enabled": enabled})
+
+
+async def _use_model(
+    connection: AsyncConnection, world: World, job_id: UUID, model: str, **columns: object
+) -> None:
+    # What the API stores at accept: the provider and model the job runs on.
+    await connection.execute(
+        text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(world.a.tenant_id)}
+    )
+    sets = ", ".join(["provider = :p", "model = :m", *(f"{name} = :{name}" for name in columns)])
+    await connection.execute(
+        text(f"UPDATE jobs SET {sets} WHERE id = :id"),  # noqa: S608 (names are the test's own)
+        {"p": HIGGSFIELD_NAME, "m": model, "id": job_id, **columns},
+    )
+
+
+async def _run_model(
+    sessions: Sessions, provider: _HiggsfieldModel, settings: Settings
+) -> FakeSink:
+    sink = FakeSink(provider_name=HIGGSFIELD_NAME)
+    providers = {provider_key(HIGGSFIELD_NAME, provider.model): provider}
+    await run_once(sessions, providers, sink, settings)
+    return sink
+
+
+def test_the_template_switch_is_off_by_default() -> None:
+    assert get_settings().generation_prompt_templates_enabled is False
+
+
+async def test_a_marketing_studio_job_sends_its_template_when_the_switch_is_on(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    await _use_model(connection, world, job_id, MARKETING_STUDIO)
+    provider = _PromptRecorder(MARKETING_STUDIO)
+
+    await _run_model(sessions, provider, _templates(True))
+
+    job, _ = await _load(sessions, world, job_id)
+    expected = build_prompt(PromptTemplate.NT_A_V1, BRIEF, "1:1")
+    assert job.state is ExecutionState.SUCCEEDED
+    # The estimate prices the exact prompt that is submitted, which matters for token pricing.
+    assert provider.estimate_prompts == [expected]
+    assert provider.submit_prompts == [expected]
+    assert job.prompt_template_version == PromptTemplate.NT_A_V1
+
+
+async def test_a_job_sends_the_brief_as_typed_when_the_switch_is_off(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    await _use_model(connection, world, job_id, MARKETING_STUDIO)
+    provider = _PromptRecorder(MARKETING_STUDIO)
+
+    await _run_model(sessions, provider, _templates(False))
+
+    job, _ = await _load(sessions, world, job_id)
+    assert job.state is ExecutionState.SUCCEEDED
+    assert (provider.estimate_prompts, provider.submit_prompts) == ([BRIEF], [BRIEF])
+    assert job.prompt_template_version is None
+
+
+async def test_soul_2_keeps_sending_the_brief_as_typed_with_the_switch_on(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    await _use_model(connection, world, job_id, SOUL_MODEL)
+    provider = _PromptRecorder(SOUL_MODEL)
+
+    await _run_model(sessions, provider, _templates(True))
+
+    job, _ = await _load(sessions, world, job_id)
+    assert job.state is ExecutionState.SUCCEEDED
+    assert (provider.estimate_prompts, provider.submit_prompts) == ([BRIEF], [BRIEF])
+    assert job.prompt_template_version is None
+
+
+async def test_a_resend_after_the_switch_is_turned_off_sends_the_identical_request(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    # The first request was priced and may have been accepted with the template: the same-key
+    # resend must carry the same body, or Higgsfield answers an idempotency conflict.
+    await _use_model(connection, world, job_id, MARKETING_STUDIO)
+    provider = _PromptRecorder(MARKETING_STUDIO)
+    provider.submit_errors = [ProviderOutcomeUnknownError("Simulated lost response.")]
+    await _run_model(sessions, provider, _templates(True))
+    unknown, _ = await _load(sessions, world, job_id)
+    assert unknown.state is ExecutionState.UNKNOWN
+    await _requeue(connection, world)
+
+    await _run_model(sessions, provider, _templates(False))
+
+    job, _ = await _load(sessions, world, job_id)
+    expected = build_prompt(PromptTemplate.NT_A_V1, BRIEF, "1:1")
+    assert job.state is ExecutionState.SUCCEEDED
+    assert provider.submit_prompts == [expected, expected]
+    assert provider.estimate_prompts == [expected]
+    assert job.prompt_template_version == PromptTemplate.NT_A_V1
+
+
+async def test_a_job_priced_without_a_template_is_not_given_one_later(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    # Priced before this column existed: its estimate and any resend are for the brief as typed.
+    await _use_model(
+        connection, world, job_id, MARKETING_STUDIO, provider_cost_estimate_usd_micros=28_000
+    )
+    provider = _PromptRecorder(MARKETING_STUDIO)
+
+    await _run_model(sessions, provider, _templates(True))
+
+    job, _ = await _load(sessions, world, job_id)
+    assert job.state is ExecutionState.SUCCEEDED
+    assert provider.estimate_prompts == []
+    assert provider.submit_prompts == [BRIEF]
+    assert job.prompt_template_version is None
+
+
+async def test_a_template_that_cannot_be_built_fails_the_job_before_any_provider_call(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    # Ideogram's template quotes image text, and this draft has none, so it has nothing to send.
+    await _use_model(connection, world, job_id, IDEOGRAM)
+    provider = _PromptRecorder(IDEOGRAM)
+
+    await _run_model(sessions, provider, _templates(True))
+
+    job, reservation = await _load(sessions, world, job_id)
+    assert (job.state, job.failure_code) == (ExecutionState.FAILED, "PROMPT_TEMPLATE_UNAVAILABLE")
+    assert (provider.estimate_prompts, provider.submit_prompts) == ([], [])
+    assert reservation is ReservationState.RELEASED
+    assert job.prompt_template_version is None
+
+
+IMAGE_TEXT_LINES = ("Healthy Hearts Research Study", "Adults aged 45-70", "Learn more")
+
+
+async def _give_the_draft_image_text(
+    connection: AsyncConnection, world: World, job_id: UUID, lines: tuple[str, ...]
+) -> None:
+    # What the creator typed in the draft's image-text field, on the version the job is for. Setup
+    # as the owner: the app's role can't change a stored version (an edit makes a new one).
+    await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "UPDATE creative_versions SET image_text = :image_text WHERE (tenant_id, creative_id,"
+        " version) IN (SELECT tenant_id, creative_id, creative_version FROM jobs WHERE id = :id)",
+        {"image_text": "\n".join(lines), "id": job_id},
+    )
+
+
+async def test_an_ideogram_job_quotes_the_drafts_image_text_when_the_switch_is_on(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    await _use_model(connection, world, job_id, IDEOGRAM)
+    await _give_the_draft_image_text(connection, world, job_id, IMAGE_TEXT_LINES)
+    provider = _PromptRecorder(IDEOGRAM)
+
+    await _run_model(sessions, provider, _templates(True))
+
+    job, _ = await _load(sessions, world, job_id)
+    expected = build_prompt(PromptTemplate.TA_V1, BRIEF, "1:1", IMAGE_TEXT_LINES)
+    assert job.state is ExecutionState.SUCCEEDED
+    assert provider.estimate_prompts == [expected]
+    assert provider.submit_prompts == [expected]
+    assert job.prompt_template_version == PromptTemplate.TA_V1
+
+
+async def test_image_text_never_goes_out_without_its_template(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    # The switch was turned off after the job was accepted: sending the brief alone would make an
+    # image without the text the creator asked for, so the job ends unbilled instead.
+    await _use_model(connection, world, job_id, IDEOGRAM)
+    await _give_the_draft_image_text(connection, world, job_id, IMAGE_TEXT_LINES)
+    provider = _PromptRecorder(IDEOGRAM)
+
+    await _run_model(sessions, provider, _templates(False))
+
+    job, reservation = await _load(sessions, world, job_id)
+    assert (job.state, job.failure_code) == (ExecutionState.FAILED, "PROMPT_TEMPLATE_UNAVAILABLE")
+    assert (provider.estimate_prompts, provider.submit_prompts) == ([], [])
+    assert reservation is ReservationState.RELEASED
+
+
+@pytest.mark.parametrize("model", [SOUL_MODEL, MARKETING_STUDIO])
+async def test_a_model_that_cannot_render_text_never_gets_a_draft_with_image_text(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection, model: str
+) -> None:
+    # Admission refuses this; the worker is the second line, whatever the switch says.
+    await _use_model(connection, world, job_id, model)
+    await _give_the_draft_image_text(connection, world, job_id, IMAGE_TEXT_LINES)
+    provider = _PromptRecorder(model)
+
+    await _run_model(sessions, provider, _templates(True))
+
+    job, reservation = await _load(sessions, world, job_id)
+    assert (job.state, job.failure_code) == (ExecutionState.FAILED, "PROMPT_TEMPLATE_UNAVAILABLE")
+    assert (provider.estimate_prompts, provider.submit_prompts) == ([], [])
+    assert reservation is ReservationState.RELEASED
+
+
+async def test_a_job_priced_before_the_image_text_check_is_resent_not_parked(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    # Queued and priced on Soul 2 (brief as typed) before the check existed; the draft carries image
+    # text, which Soul 2 can't render. The same-key resend rebuilds what was priced: parking it
+    # would hold the credits for a request the provider may already have.
+    await _use_model(connection, world, job_id, SOUL_MODEL)
+    provider = _PromptRecorder(SOUL_MODEL)
+    provider.submit_errors = [ProviderOutcomeUnknownError("Simulated lost response.")]
+    await _run_model(sessions, provider, _templates(True))
+    unknown, _ = await _load(sessions, world, job_id)
+    assert unknown.state is ExecutionState.UNKNOWN
+    await _give_the_draft_image_text(connection, world, job_id, IMAGE_TEXT_LINES)
+    await _requeue(connection, world)
+
+    await _run_model(sessions, provider, _templates(True))
+
+    job, _ = await _load(sessions, world, job_id)
+    assert job.state is ExecutionState.SUCCEEDED
+    assert provider.submit_prompts == [BRIEF, BRIEF]
+
+
+async def test_a_stored_template_version_nobody_knows_parks_the_resend(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    await _use_model(connection, world, job_id, MARKETING_STUDIO)
+    provider = _PromptRecorder(MARKETING_STUDIO)
+    provider.submit_errors = [ProviderOutcomeUnknownError("Simulated lost response.")]
+    await _run_model(sessions, provider, _templates(True))
+    await _use_model(connection, world, job_id, MARKETING_STUDIO, prompt_template_version="nt-a-v0")
+    await _requeue(connection, world)
+
+    await _run_model(sessions, provider, _templates(True))
+
+    job, _ = await _load(sessions, world, job_id)
+    assert job.state is ExecutionState.UNKNOWN
+    assert len(provider.submit_prompts) == 1
+
+
+async def test_a_price_above_the_limit_still_records_the_template_it_was_priced_with(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    await _use_model(connection, world, job_id, MARKETING_STUDIO)
+    provider = _PromptRecorder(MARKETING_STUDIO)
+    provider.cost_usd = get_settings().generation_max_cost_usd_per_image + Decimal("0.01")
+
+    await _run_model(sessions, provider, _templates(True))
+
+    job, _ = await _load(sessions, world, job_id)
+    assert (job.state, job.failure_code) == (ExecutionState.FAILED, "COST_ABOVE_LIMIT")
+    assert job.prompt_template_version == PromptTemplate.NT_A_V1
 
 
 async def test_a_job_whose_model_has_no_provider_is_not_configured(

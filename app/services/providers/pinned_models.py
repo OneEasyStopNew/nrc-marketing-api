@@ -9,6 +9,8 @@ from decimal import Decimal
 from types import MappingProxyType
 from typing import Final
 
+from app.services.providers.prompt_templates import PromptTemplate
+
 
 @dataclass(frozen=True, slots=True)
 class PinnedModel:
@@ -37,6 +39,9 @@ class PinnedModel:
     # False when the provider prices by tokens, so the actual estimate varies with the prompt
     # and ratio; each job is still estimated exactly before submission.
     price_is_fixed: bool
+    # Version of the style template (app.services.providers.prompt_templates) wrapped around the
+    # brief when GENERATION_PROMPT_TEMPLATES_ENABLED is on. None sends the brief as typed.
+    prompt_template: PromptTemplate | None = None
 
 
 # Probed for free with /estimate (10, 16 and 17 Nov 2026) and confirmed by paid runs. Add a model
@@ -70,6 +75,7 @@ PINNED_MODELS: Final[Mapping[str, PinnedModel]] = MappingProxyType(
             estimated_usd_per_image=Decimal("0.028"),
             price_checked_at=date(2026, 11, 18),
             price_is_fixed=False,
+            prompt_template=PromptTemplate.NT_A_V1,
         ),
         # Ideogram 4.0: text in images. Only rendering_speed changes its price (DEFAULT $0.060);
         # it has no resolution field. 2,048 characters is the provider's limit.
@@ -77,12 +83,15 @@ PINNED_MODELS: Final[Mapping[str, PinnedModel]] = MappingProxyType(
             aspect_ratios=frozenset({"1:1", "9:16", "16:9", "4:5", "3:4"}),
             params=MappingProxyType({"rendering_speed": "DEFAULT"}),
             max_prompt_chars=2048,
-            template_reserve_chars=600,
+            # TA's wording plus the longest image text (MAX_IMAGE_TEXT_CHARS over the line limit)
+            # measured 882 for both ratios; test_ta_worst_case_fits_the_room_kept keeps it true.
+            template_reserve_chars=900,
             text_in_image=True,
             label="Ideogram 4.0",
             estimated_usd_per_image=Decimal("0.060"),
             price_checked_at=date(2026, 11, 18),
             price_is_fixed=True,
+            prompt_template=PromptTemplate.TA_V1,
         ),
     }
 )
