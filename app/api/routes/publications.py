@@ -53,7 +53,8 @@ _STATE: Final[dict[int | str, dict[str, Any]]] = {
 
 
 async def get_approval_guard(request: Request) -> ApprovalGuard | None:
-    # None until NRC-12's guard is wired (app.services.publication_approval).
+    # NRC-12's dispatch guard (app.services.publication_approval); None only in a build without
+    # it, which records publications BLOCKED instead of sending.
     guard: ApprovalGuard | None = request.app.state.approval_guard
     return guard
 
@@ -88,16 +89,17 @@ def _answer(request: Request, response: Response, publication: PublicationRead) 
     description="Records the publication and its first attempt, then answers; the worker sends "
     "it when due. scheduled_local_time is a wall-clock time in timezone (IANA); a time that "
     "does not exist or happens twice at a DST change is refused (422 SCHEDULE_TIME_INVALID). "
-    "Until approvals (NRC-12) are connected it is recorded BLOCKED with "
-    "APPROVAL_GUARD_UNAVAILABLE and nothing is sent. A retry with the same Idempotency-Key and "
-    "body returns the original with Idempotent-Replayed: true.",
+    "NRC-12's approval guard re-checks the approval for this exact account first; the worker "
+    "runs it again right before sending. A retry with the same Idempotency-Key and body returns "
+    "the original with Idempotent-Replayed: true.",
     responses={
         404: {"model": ErrorBody, "description": "Creative or account not found or not visible."},
         409: {
             "model": ErrorBody,
             "description": "PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH "
-            "with details.stale_reasons), PUBLICATION_EXISTS (details.publication_id), or "
-            "Idempotency-Key reused.",
+            "with details.stale_reasons, or APPROVAL_PLACEMENT_MISMATCH with details.fields when "
+            "the approval is for another account or link), PUBLICATION_EXISTS "
+            "(details.publication_id), or Idempotency-Key reused.",
         },
     },
 )
@@ -219,7 +221,7 @@ async def cancel_publication(
         409: {
             "model": ErrorBody,
             "description": "PUBLICATION_STATE_CONFLICT, or PUBLICATION_NOT_ALLOWED "
-            "(details.reason, e.g. APPROVAL_NOT_FRESH or APPROVAL_GUARD_UNAVAILABLE).",
+            "(details.reason, e.g. APPROVAL_NOT_FRESH or APPROVAL_PLACEMENT_MISMATCH).",
         },
     },
 )

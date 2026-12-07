@@ -1,0 +1,440 @@
+# Pure parts of the approval gate (NRC-12) that the API can't reach yet: media authorizations,
+# placements an approval can't hold through the API, and text-only clearances. In main an uploaded
+# image can't be attached to a creative version and every format is an image, so these rules are
+# checked here directly until those exist.
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+import pytest
+
+from app.models import Approval
+from app.models.enums import (
+    ApprovalDecision,
+    Channel,
+    IdentifiablePerson,
+    Language,
+    Outcome,
+    PostFormat,
+    RecruitmentStatus,
+    StaleReason,
+    ValidationInputKind,
+)
+from app.schemas.approvals import (
+    ApprovalManifest,
+    BlockerCode,
+    ManifestContent,
+    ManifestCreative,
+    ManifestMediaAuthorization,
+    ManifestPlacement,
+    ManifestPolicy,
+    ManifestStudy,
+)
+from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
+from app.services.approval_gate import (
+    LatestSnapshot,
+    StoredRun,
+    VersionState,
+    evaluate,
+    manifest_sha256,
+    media_blockers,
+    stale_findings,
+)
+from app.services.approval_placement import (
+    DispatchPlacement,
+    MissingFrom,
+    PlacementField,
+    PlacementRefusal,
+    placement_refusal,
+)
+from app.services.approvals import DispatchClearance
+from app.services.validations import input_hash
+
+NOW = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+
+
+def _media(
+    person: IdentifiablePerson = IdentifiablePerson.YES,
+    ref: str | None = "consent-form-2026-114",
+    channels: tuple[str, ...] = ("facebook",),
+    expires_at: datetime | None = NOW + timedelta(days=90),
+) -> ManifestMediaAuthorization:
+    return ManifestMediaAuthorization(
+        upload_id=uuid4(),
+        identifiable_person=person,
+        usage_authorization_ref=ref,
+        permitted_channels=list(channels),
+        authorization_expires_at=expires_at,
+    )
+
+
+@pytest.mark.parametrize(
+    ("entry", "codes"),
+    [
+        pytest.param(_media(), [], id="authorized"),
+        pytest.param(_media(IdentifiablePerson.NO, ref=None, channels=()), [], id="no-person"),
+        pytest.param(_media(ref=None), ["MEDIA_AUTHORIZATION_MISSING"], id="no-reference"),
+        pytest.param(
+            _media(IdentifiablePerson.UNKNOWN, ref=None),
+            ["MEDIA_AUTHORIZATION_MISSING"],
+            id="unknown-person",
+        ),
+        pytest.param(
+            _media(channels=("instagram",)), ["MEDIA_CHANNEL_NOT_PERMITTED"], id="other-channel"
+        ),
+        pytest.param(
+            _media(expires_at=NOW), ["MEDIA_AUTHORIZATION_EXPIRED"], id="expires-exactly-now"
+        ),
+    ],
+)
+def test_media_needs_a_current_authorization_for_the_channel(
+    entry: ManifestMediaAuthorization, codes: list[str]
+) -> None:
+    blockers = media_blockers([entry], Channel.FACEBOOK, NOW)
+
+    assert [blocker.code.value for blocker in blockers] == codes
+
+
+def _state(media: list[ManifestMediaAuthorization]) -> VersionState:
+    snapshot_id = uuid4()
+    manifest = ApprovalManifest(
+        creative=ManifestCreative(creative_id=uuid4(), version=1, authors=["creator-a"]),
+        content=ManifestContent(
+            prompt="Invite adults to learn about the study.",
+            caption=None,
+            language=Language.EN,
+            script=None,
+        ),
+        placement=ManifestPlacement(
+            channel=Channel.FACEBOOK,
+            post_format=PostFormat.FEED_IMAGE,
+            channel_account_id=None,
+            audience=None,
+            site=None,
+            destination_url=None,
+        ),
+        asset=None,
+        study=ManifestStudy(study_id=uuid4(), snapshot_id=snapshot_id, snapshot_version=1),
+        policy=None,
+        validation_runs=[],
+        media_authorizations=media,
+    )
+    return VersionState(
+        current_version=1,
+        manifest=manifest,
+        runs={},
+        latest_snapshot=LatestSnapshot(snapshot_id, 1, RecruitmentStatus.RECRUITING, None, None),
+    )
+
+
+def _in_window(
+    starts_at: datetime | None,
+    ends_at: datetime | None,
+    status: RecruitmentStatus = RecruitmentStatus.RECRUITING,
+) -> VersionState:
+    state = _state([])
+    snapshot_id = state.manifest.study.snapshot_id
+    return replace(
+        state, latest_snapshot=LatestSnapshot(snapshot_id, 1, status, starts_at, ends_at)
+    )
+
+
+DAY = timedelta(days=1)
+
+
+@pytest.mark.parametrize(
+    ("starts_at", "ends_at", "status", "recruitment"),
+    [
+        pytest.param(None, None, RecruitmentStatus.RECRUITING, None, id="no-dates"),
+        pytest.param(NOW - 30 * DAY, None, RecruitmentStatus.RECRUITING, None, id="open-ended"),
+        pytest.param(NOW, NOW + DAY, RecruitmentStatus.RECRUITING, None, id="starts-exactly-now"),
+        pytest.param(NOW - DAY, NOW + DAY, RecruitmentStatus.RECRUITING, None, id="inside"),
+        pytest.param(NOW - 30 * DAY, NOW, RecruitmentStatus.RECRUITING, "past", id="ends-now"),
+        pytest.param(NOW - 30 * DAY, NOW - DAY, RecruitmentStatus.RECRUITING, "past", id="ended"),
+        pytest.param(None, NOW - DAY, RecruitmentStatus.RECRUITING, "past", id="ended-no-start"),
+        pytest.param(NOW + DAY, None, RecruitmentStatus.RECRUITING, "future", id="not-started"),
+        pytest.param(None, None, RecruitmentStatus.CLOSED, "closed", id="closed-by-source"),
+    ],
+)
+def test_the_gate_reads_the_recruitment_window_at_the_time_of_the_check(
+    starts_at: datetime | None,
+    ends_at: datetime | None,
+    status: RecruitmentStatus,
+    recruitment: str | None,
+) -> None:
+    # The stored status says recruiting in every case but the last: the dates decide (NRC-2).
+    state = _in_window(starts_at, ends_at, status)
+
+    blockers = [b for b in evaluate(state, NOW).blockers if b.code is BlockerCode.STUDY_CLOSED]
+    findings = stale_findings(state.manifest, NOW + 30 * DAY, state, NOW)
+
+    assert len(blockers) == (0 if recruitment is None else 1)
+    assert [(f.reason, f.details.get("recruitment")) for f in findings] == (
+        [] if recruitment is None else [(StaleReason.STUDY_CLOSED, recruitment)]
+    )
+
+
+def test_an_ended_window_says_recruitment_ended_rather_than_closed() -> None:
+    [blocker] = [
+        b
+        for b in evaluate(_in_window(None, NOW - DAY), NOW).blockers
+        if b.code is BlockerCode.STUDY_CLOSED
+    ]
+
+    assert "has ended" in blocker.message
+
+
+def test_an_approval_goes_stale_when_its_media_authorization_expires() -> None:
+    state = _state([_media(expires_at=NOW + timedelta(hours=1))])
+
+    before = stale_findings(state.manifest, NOW + timedelta(days=30), state, NOW)
+    after = stale_findings(
+        state.manifest, NOW + timedelta(days=30), state, NOW + timedelta(hours=1)
+    )
+
+    assert before == []
+    assert [finding.reason for finding in after] == [StaleReason.MEDIA_AUTHORIZATION_EXPIRED]
+
+
+def test_the_manifest_hash_changes_with_any_field() -> None:
+    state = _state([])
+    changed = state.manifest.model_copy(
+        update={"content": state.manifest.content.model_copy(update={"caption": "New caption."})}
+    )
+
+    assert manifest_sha256(state.manifest) == manifest_sha256(state.manifest.model_copy())
+    assert manifest_sha256(changed) != manifest_sha256(state.manifest)
+
+
+ACCOUNT = UUID("6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7")
+APPROVED = DispatchPlacement(
+    Channel.FACEBOOK, ACCOUNT, destination_url="https://example.org/bp-study"
+)
+
+
+@pytest.mark.parametrize(
+    ("approved", "target", "refusal"),
+    [
+        pytest.param(APPROVED, APPROVED, None, id="same-placement"),
+        pytest.param(
+            DispatchPlacement(Channel.FACEBOOK, None),
+            DispatchPlacement(Channel.FACEBOOK, ACCOUNT),
+            PlacementRefusal(MissingFrom.APPROVAL, [PlacementField.CHANNEL_ACCOUNT_ID]),
+            id="approval-names-no-account",
+        ),
+        pytest.param(
+            APPROVED,
+            DispatchPlacement(Channel.FACEBOOK, None, destination_url=APPROVED.destination_url),
+            PlacementRefusal(MissingFrom.DISPATCH, [PlacementField.CHANNEL_ACCOUNT_ID]),
+            id="dispatch-names-no-account",
+        ),
+        pytest.param(
+            APPROVED,
+            DispatchPlacement(Channel.FACEBOOK, ACCOUNT),
+            PlacementRefusal(None, [PlacementField.DESTINATION_URL]),
+            id="link-dropped",
+        ),
+        pytest.param(
+            APPROVED,
+            DispatchPlacement(Channel.FACEBOOK, uuid4(), audience="Adults over 65"),
+            PlacementRefusal(
+                None,
+                [
+                    PlacementField.CHANNEL_ACCOUNT_ID,
+                    PlacementField.AUDIENCE,
+                    PlacementField.DESTINATION_URL,
+                ],
+            ),
+            id="everything-else",
+        ),
+    ],
+)
+def test_a_dispatch_must_go_exactly_where_the_approval_allows(
+    approved: DispatchPlacement, target: DispatchPlacement, refusal: PlacementRefusal | None
+) -> None:
+    assert placement_refusal(approved, target) == refusal
+
+
+def test_a_text_clearance_carries_no_media() -> None:
+    manifest = _state([]).manifest.model_copy(
+        update={
+            "placement": _state([]).manifest.placement.model_copy(
+                update={"channel_account_id": ACCOUNT}
+            )
+        }
+    )
+    approval = Approval(
+        id=uuid4(),
+        creative_id=manifest.creative.creative_id,
+        creative_version=1,
+        decision=ApprovalDecision.APPROVE,
+        manifest_sha256=manifest_sha256(manifest),
+    )
+
+    clearance = DispatchClearance.of(approval, manifest)
+
+    assert (clearance.asset_id, clearance.asset_ids) == (None, ())
+    assert clearance.placement == DispatchPlacement(Channel.FACEBOOK, ACCOUNT)
+
+
+# ---- How the gate reads a stored brief or caption run (NRC-7 stores them from the worker).
+
+POLICY = ManifestPolicy(policy_bundle_id=uuid4(), version=3)
+GAP_NO_CONTEXT = CoverageGap(
+    reason="Policy evidence was not gathered for this run (GRAPH_MISSING), so its mandatory "
+    "rules can't be assessed."
+)
+GAP_SIMULATED = CoverageGap(
+    reason="Semantic rules were judged by the SIMULATED model check; this is not evidence."
+)
+
+
+def _result(
+    rule_id: str, value: RuleResultValue, *, mandatory: bool = True, reason: str | None = None
+) -> RuleResult:
+    return RuleResult(
+        rule_id=rule_id, rule_version=1, mandatory=mandatory, result=value, reason=reason
+    )
+
+
+def _brief_state(
+    outcome: Outcome | None,
+    results: list[RuleResult],
+    gaps: list[CoverageGap] | None = None,
+) -> VersionState:
+    state = _state([])
+    manifest = state.manifest.model_copy(update={"policy": POLICY})
+    run = StoredRun(
+        id=uuid4(),
+        input_kind=ValidationInputKind.BRIEF,
+        outcome=outcome,
+        input_hash=input_hash(ValidationInputKind.BRIEF, manifest.content.prompt),
+        policy_bundle_id=POLICY.policy_bundle_id,
+        policy_bundle_version=POLICY.version,
+        rule_results=tuple(results),
+        coverage_gaps=tuple(gaps or ()),
+    )
+    return replace(state, manifest=manifest, runs={ValidationInputKind.BRIEF: run})
+
+
+def _brief_codes(state: VersionState) -> list[str]:
+    evaluation = evaluate(state, NOW)
+    return [
+        blocker.code.value
+        for blocker in evaluation.blockers
+        if blocker.input_kind is ValidationInputKind.BRIEF
+    ]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "results", "gaps", "codes"),
+    [
+        pytest.param(
+            Outcome.PASS, [_result("REC-02", RuleResultValue.PASS)], [], [], id="clean-pass"
+        ),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            [_result("REC-02", RuleResultValue.UNABLE_TO_ASSESS)],
+            [GAP_NO_CONTEXT],
+            ["RULE_UNABLE_TO_ASSESS", "VALIDATION_INCOMPLETE"],
+            id="no-policy-context",
+        ),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            [],
+            [CoverageGap(reason="The policy context selected no rules for this text.")],
+            ["VALIDATION_INCOMPLETE", "VALIDATION_UNRESOLVED"],
+            id="no-rules-selected",
+        ),
+        pytest.param(
+            Outcome.PASS,
+            [_result("REC-02", RuleResultValue.PASS)],
+            [GAP_SIMULATED],
+            ["VALIDATION_INCOMPLETE"],
+            id="simulated-model-check",
+        ),
+        pytest.param(
+            Outcome.PASS,
+            [_result("REC-02", RuleResultValue.PASS)],
+            [
+                CoverageGap(
+                    rule_id="REC-05", reason="The policy context for this rule is incomplete."
+                )
+            ],
+            ["VALIDATION_INCOMPLETE"],
+            id="gap-on-a-rule-without-a-result",
+        ),
+        pytest.param(
+            Outcome.PASS,
+            [
+                _result("REC-02", RuleResultValue.PASS),
+                _result("REC-06", RuleResultValue.UNABLE_TO_ASSESS, mandatory=False),
+            ],
+            [CoverageGap(rule_id="REC-06", reason="No automated check exists for this rule yet.")],
+            [],
+            id="optional-rule-gap-is-a-warning",
+        ),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            [
+                _result("REC-02", RuleResultValue.PASS),
+                _result("REC-06", RuleResultValue.FAIL, mandatory=False),
+            ],
+            [],
+            [],
+            id="optional-fail-is-adjudicated",
+        ),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            [_result("REC-02", RuleResultValue.PASS)],
+            [],
+            ["VALIDATION_UNRESOLVED"],
+            id="needs-review-the-rules-do-not-explain",
+        ),
+        pytest.param(None, [], [], ["VALIDATION_UNRESOLVED"], id="no-outcome"),
+        pytest.param(
+            Outcome.NEEDS_REVIEW,
+            [_result("REC-02", RuleResultValue.FAIL)],
+            [GAP_SIMULATED],
+            ["VALIDATION_FAILED"],
+            id="a-failed-mandatory-rule-fails-whatever-the-outcome",
+        ),
+    ],
+)
+def test_a_brief_run_counts_only_when_its_rule_results_explain_it(
+    outcome: Outcome | None,
+    results: list[RuleResult],
+    gaps: list[CoverageGap],
+    codes: list[str],
+) -> None:
+    assert _brief_codes(_brief_state(outcome, results, gaps)) == codes
+
+
+def test_an_optional_failure_needs_an_adjudication_and_nothing_else() -> None:
+    state = _brief_state(
+        Outcome.NEEDS_REVIEW,
+        [
+            _result("REC-02", RuleResultValue.PASS),
+            _result("REC-06", RuleResultValue.FAIL, mandatory=False),
+        ],
+    )
+
+    evaluation = evaluate(state, NOW)
+
+    assert [(item.rule_id, item.result) for item in evaluation.adjudications_required] == [
+        ("REC-06", RuleResultValue.FAIL)
+    ]
+
+
+def test_a_run_of_another_text_or_policy_is_stale() -> None:
+    state = _brief_state(Outcome.PASS, [_result("REC-02", RuleResultValue.PASS)])
+    run = state.runs[ValidationInputKind.BRIEF]
+    other_text = replace(state, runs={ValidationInputKind.BRIEF: replace(run, input_hash="0" * 64)})
+    other_policy = replace(
+        state,
+        runs={ValidationInputKind.BRIEF: replace(run, policy_bundle_version=POLICY.version - 1)},
+    )
+
+    assert _brief_codes(other_text) == ["VALIDATION_STALE"]
+    assert _brief_codes(other_policy) == ["VALIDATION_STALE"]

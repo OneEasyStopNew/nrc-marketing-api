@@ -21,7 +21,12 @@
 Reconnect (`POST /channel-accounts/{id}/reconnect`) runs the same login and refreshes that one
 account directly (`meta_connect=reconnected`). Disconnect keeps the account listed as
 `DISCONNECTED`, deletes its token and stops new publishing. Posts that are already live are not
-removed.
+removed. Disconnect also closes any reconnect of that account still waiting for Meta
+(`error_code=account_disconnected`), so an old login tab can't reconnect it afterwards; a
+reconnect started after the disconnect works normally. A reconnect started at the same moment
+as a disconnect lands on one side of it: either the disconnect closes it, or it waits for the
+disconnect and starts after it. Reconnect start, disconnect and the callback all lock the
+account before its login sessions, so they never deadlock.
 
 ## Account states
 
@@ -40,7 +45,8 @@ removed.
   management use case for Pages and Instagram.
 - Valid OAuth Redirect URI: `https://<api host>/webhooks/meta/oauth/callback` for each
   environment (staging and production are separate entries).
-- Permissions, and nothing broader (no inbox, ads or insights):
+- Permissions, and nothing broader (no inbox, ads or insights; the ads permissions are a
+  separate opt-in login, see `docs/meta-ads-accounts.md`):
   `business_management`, `pages_show_list`, `pages_read_engagement`, `pages_manage_posts`,
   `instagram_basic`, `instagram_content_publish`. Instagram accounts need
   `pages_read_engagement` as well (Instagram API with Facebook Login, NRC-15).
@@ -66,3 +72,24 @@ different numbers. Since NRC-15 each network has its own version (Facebook
 
 Graph API version: `v26.0` (current as of Nov 2026). Bump `META_GRAPH_VERSION` and
 `CAPABILITY_VERSION` together after checking Meta's changelog.
+
+## Migration order with #35 (NRC-2)
+
+This branch's `c4e81a7d93f2` and #32/#35's `7c41d2e9a8b0` both revise main's `4b7d2e9f1a63`, so
+merging both gives two heads. The tables don't overlap. Every branch stacked on this one
+(NRC-31, 14, 15, 32, 34, 35, 36, 37) chains from `c4e81a7d93f2`, so:
+
+1. Merge #32 and #35 first (main's head becomes `9b3e5d71c2a4`).
+2. Merge main into this branch and set `down_revision = "9b3e5d71c2a4"` (and the `Revises:` line)
+   in `20261125_c4e81a7d93f2_channel_accounts.py`. Nothing in the stacked branches changes.
+   If only #32 is in main by then, use `5d8f1c2a9e47` instead.
+
+Checked on a test DB: one head, and upgrade/downgrade run cleanly from empty. A database that
+already ran `c4e81a7d93f2` on the old parent would report head after the re-point but never get
+#35's migrations, so check `alembic current` on the dev DB before applying it there.
+
+### In the combined NRC-49 branch
+
+The NRC-49 branch merges #32, #35, #43, #33, #31 and #44 and orders every migration in one chain
+by re-pointing (no alembic merge revisions). The order and what to re-point when the PRs land in
+main one by one: `docs/merge-order.md`.

@@ -1,17 +1,19 @@
 """Shared setup for the NRC-14 (Facebook) and NRC-15 (Instagram) publication tests.
 
 Meta is faked (FakeMeta and FakeInstagram, SIMULATED publishers with scripted failures); nothing
-calls the Graph API. The NRC-12 approval guard is faked too (FakeGuard), with the real guard's
-call shape: it commits before refusing, as NRC-12's does. Tokens are fake values sealed with a
+calls the Graph API. The NRC-12 approval guard is faked too (FakeGuard) where a test is about
+something else, with the real guard's call shape: it commits before refusing, as NRC-12's does.
+Approvals are still real rows (publications have a foreign key to them). Tokens are fake values
+sealed with a
 test key.
 """
 
 import base64
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Final
 from uuid import UUID, uuid4
 
 import httpx
@@ -21,9 +23,10 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.crypto import TokenCipher
-from app.core.errors import AppError, ConflictError, NotFoundError
+from app.core.errors import AppError, ApprovalNotFreshError, NotFoundError
 from app.db.session import bind_tenant
 from app.models import (
+    Approval,
     Asset,
     ChannelAccount,
     MediaUpload,
@@ -31,8 +34,15 @@ from app.models import (
     Publication,
     PublicationAttempt,
 )
-from app.models.enums import IdentifiablePerson, UploadPurpose, UploadState
+from app.models.enums import (
+    ApprovalDecision,
+    Channel,
+    IdentifiablePerson,
+    UploadPurpose,
+    UploadState,
+)
 from app.schemas.assets import AssetOrigin
+from app.services.approval_placement import DispatchPlacement
 from app.services.providers.instagram_publisher import (
     ContainerKind,
     ContainerPhase,
@@ -49,6 +59,7 @@ from app.services.providers.meta_publisher import (
 )
 from app.services.providers.meta_publisher_simulator import SimulatedMetaPublisher
 from app.services.publications import PUBLICATION_EVENT
+from app.services.video_probe import INSPECTOR_NAME
 from app.workers.connector import run_once
 from app.workers.publications import PublicationDispatchHandler, Publishing
 from tests.conftest import (
@@ -62,29 +73,24 @@ from tests.conftest import (
 )
 from tests.social_world import API, Api, SocialWorld, seed_social_world
 
-PUBLICATIONS = f"{API}/publications"
-KEY = "k1:" + base64.b64encode(b"1" * 32).decode()
-CIPHER = TokenCipher(SecretStr(KEY))
-PAGE_TOKEN = "page-token-SECRET-nrc14"  # noqa: S105  fake, sealed with the test key only
-MANIFEST = "4c1f" + "0" * 60
-CAPTION = "Adults with high blood pressure may be able to join a research study near you."
-# What NRC-3's inspection records for a video (an upload READY as video/mp4 always has these, and
-# the assets CHECK video_fields_match_type requires them). Synthetic values.
-VIDEO_FIELDS: dict[str, object] = {
+# What the media worker's probe records for a 15-second H.264 clip with sound (NRC-3 videos).
+_VIDEO_FACTS: Final[dict[str, object]] = {
     "duration_ms": 15_000,
     "frame_rate": Decimal("30.000"),
     "container": "mp4",
     "video_codec": "h264",
     "audio_codec": "aac",
     "has_audio": True,
-    "inspector": "ffprobe",
-    "inspector_version": "synthetic",
+    "inspector": INSPECTOR_NAME,
+    "inspector_version": "7.1",
 }
 
-
-class ApprovalNotFreshError(ConflictError):
-    # Stand-in for NRC-12's error class (same code), which is not on this branch.
-    code = "APPROVAL_NOT_FRESH"
+PUBLICATIONS = f"{API}/publications"
+KEY = "k1:" + base64.b64encode(b"1" * 32).decode()
+CIPHER = TokenCipher(SecretStr(KEY))
+PAGE_TOKEN = "page-token-SECRET-nrc14"  # noqa: S105  fake, sealed with the test key only
+MANIFEST = "4c1f" + "0" * 60
+CAPTION = "Adults with high blood pressure may be able to join a research study near you."
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,27 +99,36 @@ class Clearance:
     creative_id: UUID
     creative_version: int
     manifest_sha256: str
-    asset_id: UUID | None
+    asset_ids: tuple[UUID, ...]
+    placement: DispatchPlacement
 
 
 @dataclass
 class FakeGuard:
-    """NRC-12's assert_dispatch_allowed, faked: same arguments, same refusal behaviour."""
+    """NRC-12's assert_dispatch_allowed, faked for tests about something else: same arguments,
+    same refusal behaviour. tests/test_publication_approval_e2e.py runs the real guard."""
 
     approvals: dict[UUID, Clearance] = field(default_factory=dict)
     calls: list[UUID] = field(default_factory=list)
+    placements: list[DispatchPlacement] = field(default_factory=list)
     # The clock each call was made with (None: the caller passed none).
     seen_now: list[datetime | None] = field(default_factory=list)
     refusal: AppError | None = None
     # Approvals stop being fresh at this time, as NRC-12's do when they expire.
     expires_at: datetime | None = None
+    # The placement it reports as approved; None: the one it was asked about (as NRC-12's guard
+    # does when it clears).
+    cleared_placement: DispatchPlacement | None = None
 
-    def approve(self, creative_id: UUID, version: int = 1, asset_id: UUID | None = None) -> UUID:
-        approval_id = uuid4()
+    def allow(
+        self, approval_id: UUID, creative_id: UUID, version: int, asset_id: UUID | None
+    ) -> None:
+        asset_ids = () if asset_id is None else (asset_id,)
+        # The placement is filled in per call (see cleared_placement).
+        unplaced = DispatchPlacement(Channel.FACEBOOK, None)
         self.approvals[approval_id] = Clearance(
-            approval_id, creative_id, version, MANIFEST, asset_id
+            approval_id, creative_id, version, MANIFEST, asset_ids, unplaced
         )
-        return approval_id
 
     async def __call__(
         self,
@@ -121,14 +136,19 @@ class FakeGuard:
         tenant_id: UUID,
         approval_id: UUID,
         *,
+        placement: DispatchPlacement,
         now: datetime | None = None,
     ) -> Clearance:
         self.calls.append(approval_id)
+        self.placements.append(placement)
         self.seen_now.append(now)
         refusal = self.refusal
         expired = self.expires_at is not None and now is not None and now >= self.expires_at
         if refusal is None and expired:
-            refusal = ApprovalNotFreshError(details={"stale_reasons": ["APPROVAL_EXPIRED"]})
+            approval = str(approval_id)
+            refusal = ApprovalNotFreshError(
+                details={"approval_id": approval, "stale_reasons": ["APPROVAL_EXPIRED"]}
+            )
         if refusal is not None:
             # NRC-12 records its evidence and commits before raising.
             await db.commit()
@@ -136,13 +156,14 @@ class FakeGuard:
         clearance = self.approvals.get(approval_id)
         if clearance is None:
             raise NotFoundError("Approval not found.")
-        return clearance
+        return replace(clearance, placement=self.cleared_placement or placement)
 
 
 @dataclass
 class FakeMeta(SimulatedMetaPublisher):
-    """SIMULATED Meta with scripted failures: errors[method] are raised in order, after the
-    call is recorded (and, with lose_answer, after the simulated post was created)."""
+    """Meta for the tests, with scripted failures: errors[method] are raised in order, after the
+    call is recorded (and, with lose_answer, after the simulated post was created). It stands
+    in for the live Graph API, so it does not report itself as the simulator."""
 
     calls: list[str] = field(default_factory=list)
     errors: dict[str, list[Exception]] = field(default_factory=dict)
@@ -205,6 +226,10 @@ class FakeMeta(SimulatedMetaPublisher):
     async def post_status(self, post_id: str, token: SecretStr) -> PostStatus:
         self._scripted("post_status")
         return await super().post_status(post_id, token)
+
+    @property
+    def simulated(self) -> bool:
+        return False
 
     def sends(self) -> int:
         # Calls that can make something visible on the Page.
@@ -347,6 +372,40 @@ class Scene:
                 )
             )
 
+    async def approve(
+        self, creative_id: UUID, version: int = 1, asset_id: UUID | None = None
+    ) -> UUID:
+        """A recorded APPROVE decision (publications reference approvals by foreign key) that
+        the fake guard clears. Its manifest is a placeholder: only the real guard reads it."""
+        approval_id = uuid4()
+        async with owner_session(self.connection, self.tenant) as db:
+            sequence = await db.scalar(
+                select(func.coalesce(func.max(Approval.sequence), 0) + 1).where(
+                    Approval.creative_id == creative_id
+                )
+            )
+            db.add(
+                Approval(
+                    id=approval_id,
+                    tenant_id=self.tenant,
+                    creative_id=creative_id,
+                    creative_version=version,
+                    sequence=sequence,
+                    decision=ApprovalDecision.APPROVE,
+                    manifest={},
+                    manifest_schema="test-placeholder",
+                    manifest_sha256=MANIFEST,
+                    approver_sub="reviewer-a",
+                    approver_roles=["reviewer"],
+                    reason=None,
+                    adjudications=[],
+                    permission_policy={},
+                    expires_at=datetime(2099, 1, 1, tzinfo=UTC),
+                )
+            )
+        self.guard.allow(approval_id, creative_id, version, asset_id)
+        return approval_id
+
     async def creative(self, *, caption: str | None = CAPTION) -> UUID:
         # Written by creator-a, brief validated against the active policy (the NRC-7 gate).
         body: dict[str, object] = {
@@ -417,7 +476,7 @@ class Scene:
         creative_id: UUID | None = None,
     ) -> dict[str, Any]:
         creative = creative_id or await self.creative()
-        approval = self.guard.approve(creative, 1, asset_id)
+        approval = await self.approve(creative, 1, asset_id)
         response = await self.post(
             self.body(
                 creative,
@@ -496,10 +555,11 @@ class Scene:
     ) -> UUID:
         """A READY upload and its asset in study A, with the given media authorization."""
         upload_id = uuid4()
+        # A video row carries what the media worker's probe found (NRC-3, ck_assets_video_fields_
+        # match_type); an image row has none of it.
+        video = _VIDEO_FACTS if mime_type.startswith("video/") else {}
         extension = {"video/mp4": "mp4", "image/jpeg": "jpg"}.get(mime_type, "png")
         key = f"uploads/2026/12/{upload_id}.{extension}"
-        # Same test as the CHECK: every video/* row carries the inspection fields.
-        video = VIDEO_FIELDS if mime_type.startswith("video/") else {}
         async with owner_session(self.connection, self.tenant) as db:
             db.add(
                 MediaUpload(
@@ -519,12 +579,12 @@ class Scene:
                     mime_type=mime_type,
                     width_px=width,
                     height_px=height,
-                    **video,
                     identifiable_person=person,
                     usage_authorization_ref=reference,
                     permitted_channels=["facebook"] if channels is None else channels,
                     authorization_expires_at=expires_at,
                     created_by="creator-a",
+                    **video,
                 )
             )
             await db.flush()
@@ -542,10 +602,10 @@ class Scene:
                     mime_type=mime_type,
                     width_px=width,
                     height_px=height,
-                    **video,
                     size_bytes=size_bytes,
                     checksum_sha256="a" * 64,
                     created_by="creator-a",
+                    **video,
                 )
             )
         return upload_id

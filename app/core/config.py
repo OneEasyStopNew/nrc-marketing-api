@@ -12,6 +12,8 @@ from app.core.media_types import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from app.models.enums import PolicyLanguage
 
 AppEnv = Literal["local", "demo", "staging", "production"]
+# NRC-51: how far Meta has granted the ads permissions (see Settings.meta_ads_access).
+MetaAdsAccess = Literal["standard", "in_review", "advanced"]
 # Environments where simulated data and locally signed tokens are allowed.
 NON_PRODUCTION_ENVS: Final[frozenset[str]] = frozenset({"local", "demo"})
 # lease_outbox_events() clamps its lease to the same range in SQL; keep the two in sync.
@@ -86,6 +88,15 @@ class Settings(RetrievalSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     enable_docs: bool = False
     max_request_body_bytes: int = Field(default=1_048_576, ge=1024)
+
+    # OpenTelemetry traces (NRC-26), off unless this is set: the OTLP/HTTP collector's base URL
+    # (e.g. http://otel-collector.observability:4318); spans go to <base>/v1/traces. Spans are
+    # redacted before export (app.core.tracing).
+    otel_exporter_otlp_endpoint: HttpUrl | None = None
+    # Share of new traces kept (parent-based: a worker step follows its API request's choice).
+    otel_traces_sample_ratio: float = Field(default=1.0, ge=0, le=1)
+    # One export call to the collector; exports run on a background thread, never a request.
+    otel_export_timeout_seconds: float = Field(default=10, gt=0, le=60)
 
     database_url: SecretStr
     db_pool_size: int = Field(default=5, ge=1, le=50)
@@ -214,6 +225,11 @@ class Settings(RetrievalSettings):
     # live: Advanced Access granted.
     meta_app_mode: Literal["development", "in_review", "live"] = "development"
     meta_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # Ads permissions (NRC-51). standard: people with a role on the Meta app can use their own
+    # ad accounts, which is all NRC's own ad account needs. in_review: Advanced Access for
+    # ads_read/ads_management is submitted (ad accounts show PENDING_APP_REVIEW). advanced:
+    # granted. META_APP_MODE=development still makes every ad account TEST_ONLY.
+    meta_ads_access: MetaAdsAccess = "standard"
     # The web app's address; after the callback the browser lands on its accounts page.
     web_app_url: HttpUrl | None = None
     # 32-byte AES key, base64, prefixed with a key id: "<key-id>:<base64>". Encrypts provider
@@ -222,8 +238,9 @@ class Settings(RetrievalSettings):
 
     # Publishing to Facebook Pages (NRC-14). See docs/publications.md.
     # off: nothing is sent; a due publication is BLOCKED (PUBLISHING_DISABLED). simulator: a
-    # labelled simulated Meta, local and demo only. live: the Graph API, which the worker refuses
-    # until the approval guard (NRC-12) is wired; turning it on is the operational enablement.
+    # labelled simulated Meta, local and demo only (the demo fallback). live: the Graph API, the
+    # operational enablement; the worker refuses it without the approval guard (NRC-12) or the
+    # Meta and storage settings.
     publishing_mode: Literal["off", "simulator", "live"] = "off"
     # Global emergency pause: due publications wait (nothing is sent) while it is true. Set it
     # before workers start after a database restore (restore-time pause): an environment value
@@ -261,6 +278,37 @@ class Settings(RetrievalSettings):
     validation_model_mode: Literal["off", "simulator", "live"] = "off"
     # One of app.services.providers.text_judge.SUPPORTED_BEDROCK_JUDGE_MODEL_IDS.
     bedrock_validation_model_id: str | None = None
+    # A second model for the text judge, tried only when the first is retired, refused (access
+    # denied, bad request) or keeps giving answers that fail verification; throttling and timeouts
+    # are retried on the first model. Must differ from it. Its id is part of the reuse key.
+    bedrock_validation_fallback_model_id: str | None = None
+    # The rewrite-suggestion step's own model (NRC-7); unset uses the text judge's, so one model
+    # change doesn't have to move every step. Same fallback rule.
+    bedrock_suggestion_model_id: str | None = None
+    bedrock_suggestion_fallback_model_id: str | None = None
+    # Image validation (NRC-8): Amazon Textract reads the text, the text judge checks it, and this
+    # vision model judges the imagery rules. "off" answers 501; "simulator" (labelled SIMULATED
+    # OCR and judge, local and demo only) and "live" queue a job the connector worker runs. Live
+    # needs VALIDATION_MODEL_MODE=live and AWS_S3_BUCKET.
+    image_validation_mode: Literal["off", "simulator", "live"] = "off"
+    bedrock_image_model_id: str | None = None
+    bedrock_image_fallback_model_id: str | None = None
+    # Amazon Textract call timeout (connect and read, one attempt: the job retries), and the lowest
+    # word confidence (0-100) the run accepts without a person looking: a run with a word below it
+    # can't pass. A diagnostic, not a compliance claim.
+    ocr_timeout_seconds: float = Field(default=30, gt=0, le=120)
+    ocr_min_word_confidence: float = Field(default=80, ge=0, le=100)
+    # Overall time the worker waits for the stored image to download (an image is up to 20 MB, and
+    # the storage client's own read timeout applies per socket read, not to the whole download). A
+    # slower read is retried by the job; in live mode it must be below WORKER_LEASE_SECONDS.
+    image_read_timeout_seconds: float = Field(default=20, gt=0, le=120)
+    # Image validations queued or running at once per tenant (separate from the text limit: each
+    # one costs an OCR page and two model calls).
+    image_validation_max_active_jobs_per_tenant: int = Field(default=5, ge=1, le=50)
+    # Image validations a tenant may queue in 24 hours (reused results don't count): each pays for
+    # an OCR page and up to two model calls, and the active-jobs cap only bounds concurrency.
+    # The default is a placeholder until the product owner sets the real figure.
+    image_validation_max_jobs_per_tenant_per_day: int = Field(default=200, ge=1, le=100000)
     # Connect and read timeout per judge call (one attempt: BEDROCK_MAX_RETRIES doesn't apply,
     # the job retries), and the cap on the answer's tokens.
     validation_model_timeout_seconds: float = Field(default=30, gt=0, le=120)
@@ -333,6 +381,12 @@ class Settings(RetrievalSettings):
     # How long after completion temporary scanner or storage outages may keep an upload waiting
     # before it is rejected as INSPECTION_FAILED (the uploader can then upload again).
     media_inspection_retry_window_seconds: int = Field(default=86_400, ge=600, le=604_800)
+
+    # Human approvals (NRC-12): days an approval stays valid before it must be given again, and
+    # whether people who wrote or generated a creative may approve it. Separation can be switched
+    # off in local and demo only (a one-person demo); everywhere else it is always on.
+    approval_validity_days: int = Field(default=30, ge=1, le=365)
+    approval_require_separation: bool = True
 
     # Upload cleanup job (NRC-3, app.workers.cleanup). Defaults are the development and staging
     # retention agreed on 25 Nov 2026, not an approved production records policy.
@@ -468,6 +522,7 @@ class Settings(RetrievalSettings):
     @field_validator(
         "dev_jwks_file",
         "higgsfield_model",
+        "otel_exporter_otlp_endpoint",
         "meta_app_id",
         "meta_app_secret",
         "meta_oauth_redirect_uri",
@@ -479,7 +534,8 @@ class Settings(RetrievalSettings):
     def _blank_means_unset(cls, value: object) -> object:
         # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
         # `HIGGSFIELD_MODEL=` means no default model, not a model named ""; an empty Meta value
-        # means "Meta not configured", not an invalid one.
+        # means "Meta not configured", not an invalid one; `OTEL_EXPORTER_OTLP_ENDPOINT=` means
+        # tracing off.
         if isinstance(value, str) and not value.strip():
             return None
         return value
@@ -507,6 +563,7 @@ class Settings(RetrievalSettings):
                 ("DEV_JWKS_FILE", self.dev_jwks_file),
                 ("MALWARE_SCAN_MODE=simulator", self.malware_scan_mode == "simulator"),
                 ("PUBLISHING_MODE=simulator", self.publishing_mode == "simulator"),
+                ("APPROVAL_REQUIRE_SEPARATION=false", not self.approval_require_separation),
             )
             if on
         ]
@@ -532,6 +589,11 @@ class Settings(RetrievalSettings):
         if self.validation_model_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
             raise ValueError(
                 f"VALIDATION_MODEL_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
+                "set APP_ENV=local (or demo) for development"
+            )
+        if self.image_validation_mode == "simulator" and self.app_env not in NON_PRODUCTION_ENVS:
+            raise ValueError(
+                f"IMAGE_VALIDATION_MODE=simulator cannot be used when APP_ENV={self.app_env!r}; "
                 "set APP_ENV=local (or demo) for development"
             )
         return self

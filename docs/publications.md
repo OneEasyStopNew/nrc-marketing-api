@@ -19,8 +19,8 @@ job/outbox worker). Instagram runs on the same records and worker:
 | `POST /publications/{id}/reconcile` | UNKNOWN: `lookup`, `confirmed_published` (+ post id, verified with Meta), `confirmed_not_published`. See the runbook. |
 | `GET /publishing-controls`, `POST .../pause`, `POST .../resume` | Tenant emergency pause. |
 
-At scheduling the API runs, in order: the approval guard (NRC-12), visibility of the creative and
-account, the time (refused: unknown zone, a time skipped or repeated by a DST change, under
+At scheduling the API runs, in order: visibility of the account, the approval guard (NRC-12) for
+this account, visibility of the creative, the time (refused: unknown zone, a time skipped or repeated by a DST change, under
 `PUBLICATION_MIN_LEAD_SECONDS` or over `PUBLICATION_MAX_SCHEDULE_DAYS`), the content checks
 (current version, study recruiting, brief PASS against the active policy, caption for text, media
 type and media authorization), and NRC-31's `evaluate`, whose `DispatchAuthorization` is stored.
@@ -32,7 +32,6 @@ One live publication per version and account (`PUBLICATION_EXISTS`).
 stateDiagram-v2
     [*] --> QUEUED: publish now
     [*] --> SCHEDULED: local time + zone
-    [*] --> BLOCKED: no approval guard (NRC-12 not wired)
     QUEUED --> VALIDATING: due, not paused, account not backing off
     SCHEDULED --> VALIDATING
     VALIDATING --> BLOCKED: a check refused (nothing sent)
@@ -116,51 +115,91 @@ Docs checked 1 Dec 2026: developers.facebook.com/docs/pages-api/posts,
 ## Setup
 
 - `PUBLISHING_MODE`: `off` (default; due posts BLOCKED `PUBLISHING_DISABLED`), `simulator`
-  (local/demo only; posts live in worker memory, ids start with 9000, permalinks on
-  `simulated-facebook.invalid`), `live` (the operational enablement; the worker refuses to start
-  until the approval guard is wired, and without `META_APP_SECRET`, `TOKEN_ENCRYPTION_KEY` or
-  `AWS_S3_BUCKET`).
+  (`APP_ENV=local` or `demo` only; the demo fallback below), `live` (the operational enablement;
+  the worker refuses to start without the approval guard, `META_APP_SECRET`,
+  `TOKEN_ENCRYPTION_KEY` or `AWS_S3_BUCKET`). `GET /publishing-controls` returns the mode
+  (`publishing_mode`) so the UI can show a simulator banner.
 - The worker now needs `TOKEN_ENCRYPTION_KEY` (to open Page tokens) and the bucket (to sign media
   URLs); on staging both come from Secrets Manager / the IAM role like the API's.
 - Migration `2f8f82d7391c` (after NRC-31's `b7d1e4a9c352`): four tables with RLS. The worker's
   reads on `creatives`, `study_snapshots`, `validation_runs` (NRC-7) and `policy_bundles` (NRC-4)
   come from those revisions; this one leaves them alone. Rollback: `alembic downgrade
   b7d1e4a9c352` drops the publication history; live posts stay on Facebook.
+- Migration `d8a41f6c2b37` (NRC-49, after `2f8f82d7391c`): the worker grants for the approval
+  guard, the `publications.approval_id` foreign key (added `NOT VALID`, see the migration) and the
+  `simulated` flags. Migration order of the combined branch: `docs/merge-order.md`.
 - `tzdata` is a dependency so DST rules are the same everywhere (Windows has none built in).
 
-## Approval guard (NRC-12) and how it gets wired
+## Approval guard (NRC-12), wired in NRC-49
 
-`app/services/publication_approval.py` defines `ApprovalGuard` with exactly the signature of
-NRC-12's `app.services.approvals.assert_dispatch_allowed(db, tenant_id, approval_id, *, now=None)`
-and a clearance with its fields (`approval_id`, `creative_id`, `creative_version`,
-`manifest_sha256`, `asset_id`). Both the API and the worker call it first in their transaction,
-because on refusal it commits its own invalidation evidence; a `NotFoundError` becomes
-`APPROVAL_NOT_FOUND`, its 409 (`APPROVAL_NOT_FRESH`, `details.stale_reasons`) becomes a BLOCKED
-publication with that code, and a clearance for another version, hash or asset is
-`APPROVAL_MISMATCH`. Today `build_approval_guard()` returns `None`: new publications are recorded
-BLOCKED (`APPROVAL_GUARD_UNAVAILABLE`), retry answers 409, and the worker blocks anything due. Real
-dispatch stays disabled until then.
+`build_approval_guard()` returns NRC-12's `app.services.approvals.assert_dispatch_allowed` and
+`APPROVAL_GUARD_WIRED` is true, so `PUBLISHING_MODE=live` may start. The API (create, retry) and
+the worker call it first in their transaction with the publication's placement
+(`publication_placement`): channel and account from the publication, audience and site from the
+version (NRC-2), and the link the post carries (none: posting a link is not built).
 
-When NRC-12 and this branch meet in main:
+| Guard answer | Publication |
+|---|---|
+| unknown approval | `APPROVAL_NOT_FOUND` |
+| stale (it committed its invalidations first) | `APPROVAL_NOT_FRESH`, `details.stale_reasons` |
+| approved for another account, audience, site or link | `APPROVAL_PLACEMENT_MISMATCH`, `details.fields` |
+| approval or publication names no account | `APPROVAL_PLACEMENT_MISSING` |
+| cleared, but for another version, manifest hash or media | `APPROVAL_MISMATCH` |
 
-1. `build_approval_guard()` returns `assert_dispatch_allowed` (one import, one line) and
-   `APPROVAL_GUARD_WIRED = True`.
-2. A migration grants `marketing_worker` what the guard touches: SELECT on `approvals`, INSERT on
-   `approval_invalidations`, UPDATE on `creatives` (for its `FOR UPDATE` lock); and a foreign key
-   from `publications.approval_id` to `approvals.id`.
-3. Swap the test `FakeGuard` for NRC-12's real guard in one end-to-end test.
+At scheduling these are a 409 `PUBLICATION_NOT_ALLOWED` with `details.reason`; in the worker the
+publication is BLOCKED with that `state_code` and nothing is sent. A clearance covers exactly the
+approved media in order (`asset_ids`): a `feed_image` approval covers the image post, not a
+caption-only text post of the same version.
+
+Consequences to know for the demo:
+- Every creative is `feed_image` today, so an approval always includes its image and the
+  publication must be an `image` post of that image. A `text` post of an approved creative is
+  refused (`APPROVAL_MISMATCH`) until a text post format exists (NRC-32).
+- A version with a `destination_url` is refused (`APPROVAL_PLACEMENT_MISMATCH`, `fields:
+  ["destination_url"]`) because the post would go out without the approved link. Leave the link
+  empty for demo creatives, or build link posting.
+- Approving an image needs its stored image validation (NRC-8, `IMAGE_NOT_VALIDATED` otherwise).
+
+NRC-14 also compares the placement the guard cleared with the publication's (same rules), so a
+guard that stopped checking still could not send elsewhere.
+
+Tests: `tests/test_publication_approval_e2e.py` runs the real guard in the API and the worker
+(as `marketing_worker`), including two Pages the publisher may use where only the reviewed one is
+eligible. `tests/test_publication_guard_races.py` lets the approval expire while the dispatch
+waits for the creative's row lock (committed data, the guard's clock injected through
+`Publishing.guard`): BLOCKED, nothing sent. The other publication tests keep `FakeGuard`.
+
+## Demo fallback: PUBLISHING_MODE=simulator
+
+If the Meta app and test Page are not ready, the demo publishes to the simulator. Everything up to
+the send is real (approval, guard, publish gate, content checks, token decrypt); only the Meta call
+is simulated, and it is labelled everywhere:
+
+- API: the publication and its attempt have `simulated: true`; a published one has `state_code`
+  `SIMULATED` and a `state_message` starting `SIMULATED: PUBLISHING_MODE=simulator (demo
+  fallback)`; permalinks are on `https://simulated-facebook.invalid/`, post ids contain `9000`.
+  `GET /publishing-controls` says `"publishing_mode": "simulator"`.
+- Logs: a WARNING at worker start and one per send (`publication SIMULATED ... nothing is sent to
+  Facebook`).
+- Only with `APP_ENV=local` or `demo` (settings refuse it elsewhere). Simulated posts live in the
+  worker's memory: run one worker replica and don't restart it during the demo.
+- Without Meta no real Page can be connected, so add a labelled one:
+  `uv run python -m scripts.seed_simulated_page --tenant-id <tenant> --by <operator>` (database
+  owner, worker's `TOKEN_ENCRYPTION_KEY`). It is named `<name> (SIMULATED)` and must be added to a
+  social set with a PUBLISH group before anyone can publish to it.
 
 ## Simulated, pending, out of scope
 
-- **Simulated:** all tests use a fake Meta (`tests/publication_world.py`) and a fake NRC-12
-  guard; no test touches the network. `PUBLISHING_MODE=simulator` is labelled the same way.
+- **Simulated:** all tests use a fake Meta (`tests/publication_world.py`); most use a fake NRC-12
+  guard, the end-to-end tests the real one. No test touches the network.
 - **Pending, needs the team:** real test posts (text, image, reel) on a test Page with the Meta
   app in development mode (app id/secret and a Page admin added as app tester), redacted traces
   from them, and confirming the reel status field values and `post_id` on finish against the real
   API. Short video via hosted `file_url` needs Meta to reach the signed S3 URL. Uploads of video
   files are not accepted yet (NRC-3 takes images only), so short video works with assets added
   by other means.
-- **Pending, other tickets:** NRC-12 wiring (above). Authenticated Meta webhooks with
+- **Pending, other tickets:** NRC-8 stored image validation (approving any image). Posting the
+  version's link. Authenticated Meta webhooks with
   deduplication need App Review webhooks setup (the state machine already only moves forward).
   Removing a live post after an edit (`delete` capability) is not built: cancel answers with the
   residual risk instead. Load validation of the 60 s p95 target. Frontend screens (Praneeth).

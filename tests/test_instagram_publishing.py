@@ -402,7 +402,7 @@ async def test_instagram_media_and_caption_limits_are_refused_with_a_reason(
         response = await scene.post(
             scene.body(
                 creative,
-                scene.guard.approve(creative, 1, asset),
+                await scene.approve(creative, 1, asset),
                 content_type="image",
                 asset_id=asset,
                 account=scene.ig_account,
@@ -418,7 +418,7 @@ async def test_instagram_media_and_caption_limits_are_refused_with_a_reason(
         response = await scene.post(
             scene.body(
                 creative,
-                scene.guard.approve(creative, 1, asset),
+                await scene.approve(creative, 1, asset),
                 content_type="image",
                 asset_id=asset,
                 account=scene.ig_account,
@@ -526,7 +526,7 @@ async def test_missing_instagram_permissions_block_at_scheduling_and_at_dispatch
     scheduled = await scene.post(
         scene.body(
             creative,
-            scene.guard.approve(creative, 1, asset),
+            await scene.approve(creative, 1, asset),
             content_type="image",
             asset_id=asset,
             account=scene.ig_account,
@@ -584,7 +584,7 @@ async def test_a_failed_instagram_attempt_never_touches_the_facebook_post_of_the
 ) -> None:
     asset = await _photo(scene)
     creative = await scene.creative()
-    approval = scene.guard.approve(creative, 1, asset)
+    approval = await scene.approve(creative, 1, asset)
     facebook = await scene.post(
         scene.body(creative, approval, content_type="image", asset_id=asset)
     )
@@ -634,7 +634,7 @@ async def test_a_failed_instagram_attempt_never_touches_the_facebook_post_of_the
 async def test_one_publication_per_account_even_across_channels(scene: Scene) -> None:
     asset = await _photo(scene)
     creative = await scene.creative()
-    approval = scene.guard.approve(creative, 1, asset)
+    approval = await scene.approve(creative, 1, asset)
     body = scene.body(
         creative, approval, content_type="image", asset_id=asset, account=scene.ig_account
     )

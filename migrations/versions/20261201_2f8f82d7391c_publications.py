@@ -20,7 +20,7 @@ EXECUTE. The owner-only SELECT policies below let the function see every tenant'
 No index is added to an existing table, so nothing here blocks writes on a large table.
 
 Revision ID: 2f8f82d7391c
-Revises: b7d1e4a9c352
+Revises: c5a8e3f7b1d2
 Create Date: 2026-12-01 12:00:00.000000
 """
 
@@ -31,7 +31,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "2f8f82d7391c"
-down_revision: str | None = "b7d1e4a9c352"
+down_revision: str | None = "c5a8e3f7b1d2"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

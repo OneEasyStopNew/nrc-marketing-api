@@ -1,0 +1,39 @@
+# Another app in the same namespace, with labels close to ours: its pods match the old API
+# Deployment's selector (app: marketing-api) and carry the chart's component label, but belong to
+# another release (nrc-marketing-reports). The rehearsal also marks its ReplicaSet to retire, as
+# that release's own unfinished cutover would. Deploy and restore must leave the Deployment, the
+# ReplicaSet and its pods exactly as they are. It uses the never-ready stand-in, so it never
+# serves through the marketing-api Service.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: marketing-api-reports
+  labels:
+    app: marketing-api
+    track: reports
+    app.kubernetes.io/instance: nrc-marketing-reports
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: marketing-api, track: reports}
+  template:
+    metadata:
+      labels:
+        app: marketing-api
+        track: reports
+        app.kubernetes.io/instance: nrc-marketing-reports
+        app.kubernetes.io/component: api
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: api
+          image: nrc-standin:never-ready
+          imagePullPolicy: Never
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8000}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
