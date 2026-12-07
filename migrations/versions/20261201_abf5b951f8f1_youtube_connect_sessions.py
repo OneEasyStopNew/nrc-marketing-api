@@ -14,7 +14,7 @@ change there). New here:
   as NRC-36 (LinkedIn) grants, so the two migrations agree.
 
 Revision ID: abf5b951f8f1
-Revises: b7d1e4a9c352
+Revises: c52d8a7e9f14
 Create Date: 2026-12-01 12:55:36.143153
 """
 
@@ -25,7 +25,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "abf5b951f8f1"
-down_revision: str | None = "b7d1e4a9c352"
+down_revision: str | None = "c52d8a7e9f14"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -21,7 +21,7 @@ from app.schemas.channel_accounts import (
 from app.schemas.common import ErrorBody
 from app.services import channel_accounts
 from app.services.channel_accounts import CALLBACK_PATH, MetaConfig, require_config
-from app.services.meta_graph import MetaGraph
+from app.services.meta_graph import MetaConnectGraph
 
 router = APIRouter(tags=["channel-accounts"])
 callback_router = APIRouter(tags=["webhooks"])
@@ -36,13 +36,13 @@ async def get_meta_config(request: Request) -> MetaConfig:
     return require_config(config)
 
 
-async def get_meta_graph(request: Request) -> MetaGraph:
-    graph: MetaGraph = request.app.state.meta_graph
+async def get_meta_graph(request: Request) -> MetaConnectGraph:
+    graph: MetaConnectGraph = request.app.state.meta_graph
     return graph
 
 
 MetaConfigDep = Annotated[MetaConfig, Depends(get_meta_config)]
-MetaGraphDep = Annotated[MetaGraph, Depends(get_meta_graph)]
+MetaGraphDep = Annotated[MetaConnectGraph, Depends(get_meta_graph)]
 _NOT_CONFIGURED: dict[int | str, dict[str, Any]] = {
     501: {"model": ErrorBody, "description": "Meta is not configured here."}
 }

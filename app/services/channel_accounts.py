@@ -13,12 +13,12 @@ from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 from pydantic import SecretStr
-from sqlalchemy import select, tuple_
+from sqlalchemy import select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import TenantContext
-from app.core.config import Settings
+from app.core.config import MetaAdsAccess, Settings
 from app.core.crypto import TokenCipher, TokenDecryptError
 from app.core.errors import (
     AccountChannelMismatchError,
@@ -30,7 +30,12 @@ from app.core.errors import (
 )
 from app.db.session import bind_tenant
 from app.models import ChannelAccount, MetaConnectSession
-from app.models.channel_accounts import AccountChannel, AccountState, ConnectStatus
+from app.models.channel_accounts import (
+    AccountChannel,
+    AccountState,
+    ConnectPurpose,
+    ConnectStatus,
+)
 from app.models.enums import PostFormat
 from app.schemas.channel_accounts import (
     AccountSelection,
@@ -47,10 +52,12 @@ from app.schemas.channel_accounts import (
 from app.services import account_access
 from app.services.channel_capabilities import youtube as youtube_record
 from app.services.meta_graph import (
+    ADS_REQUESTED_SCOPES,
     FACEBOOK_SCOPES,
     INSTAGRAM_SCOPES,
     PUBLISH_TASK,
     REQUESTED_SCOPES,
+    MetaConnectGraph,
     MetaGraph,
     MetaGraphError,
     MetaPage,
@@ -59,7 +66,7 @@ from app.services.meta_graph import (
 logger = logging.getLogger(__name__)
 
 # Bump whenever a value below changes; publication manifests record the version they relied on.
-CAPABILITY_VERSION: Final = "meta-v26.0-2026-11-25"
+CAPABILITY_VERSION: Final = "meta-v26.0-2026-12-01"
 # Sources: Meta's Graph API Page feed/photos and IG User Media references (Nov 2026). Values
 # Meta does not state are null rather than guessed. Publishing itself is NRC-14 (Facebook) and
 # NRC-15 (Instagram); Instagram has no post format in this app yet.
@@ -70,7 +77,7 @@ CAPABILITIES: Final = MappingProxyType(
             text_only=True,
             requires_media=False,
             image=True,
-            video=False,
+            video=True,
             formats=[PostFormat.FEED_IMAGE],
             image_mime_types=["image/jpeg", "image/png"],
             max_image_bytes=None,
@@ -125,6 +132,11 @@ PUBLISHABLE: Final = frozenset({AccountState.CONNECTED, AccountState.TEST_ONLY})
 BeforeWipe = Callable[[ChannelAccount], Awaitable[None]]
 TASK_MISSING: Final = "page_task:CREATE_CONTENT"
 CALLBACK_PATH: Final = "/webhooks/meta/oauth/callback"
+SCOPES_BY_PURPOSE: Final = MappingProxyType(
+    {ConnectPurpose.ORGANIC: REQUESTED_SCOPES, ConnectPurpose.ADS: ADS_REQUESTED_SCOPES}
+)
+# error_code of a reconnect closed because the account was disconnected while it waited for Meta.
+ACCOUNT_DISCONNECTED: Final = "account_disconnected"
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +150,9 @@ class MetaConfig:
     ttl: timedelta
     mode: str
     cipher: TokenCipher
+    # NRC-51: "standard" (app roles; enough for NRC's own ad account), "in_review" (Advanced
+    # Access for ads permissions requested) or "advanced".
+    ads_access: MetaAdsAccess = "standard"
 
 
 def meta_config(settings: Settings) -> MetaConfig | None:
@@ -158,6 +173,7 @@ def meta_config(settings: Settings) -> MetaConfig | None:
         ttl=timedelta(seconds=settings.meta_connect_ttl_seconds),
         mode=settings.meta_app_mode,
         cipher=TokenCipher(settings.token_encryption_key),
+        ads_access=settings.meta_ads_access,
     )
 
 
@@ -175,12 +191,32 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _session_context(tenant_id: UUID, session_id: UUID) -> str:
+def session_context(tenant_id: UUID, session_id: UUID) -> str:
     return f"meta-connect:{tenant_id}:{session_id}"
 
 
 def _account_context(tenant_id: UUID, account_id: UUID) -> str:
     return f"channel-account:{tenant_id}:{account_id}"
+
+
+def seal_account_token(cipher: TokenCipher, account: ChannelAccount, token: str) -> str:
+    """The account's Page token encrypted at rest, bound to the tenant and account."""
+    return cipher.encrypt(token, context=_account_context(account.tenant_id, account.id))
+
+
+def decrypt_account_token(cipher: TokenCipher, account: ChannelAccount) -> SecretStr:
+    """The account's Page token, for the publishing worker (NRC-14). Never log or return it.
+
+    Raises:
+        TokenDecryptError: no token stored, or it was not sealed for this account with this key.
+    """
+    if account.token_encrypted is None:
+        raise TokenDecryptError("the account has no stored token")
+    return SecretStr(
+        cipher.decrypt(
+            account.token_encrypted, context=_account_context(account.tenant_id, account.id)
+        )
+    )
 
 
 def derive_state(missing: Iterable[str], mode: str) -> tuple[AccountState, str | None]:
@@ -282,12 +318,21 @@ async def list_accounts(
 
 
 async def _account(
-    db: AsyncSession, ctx: TenantContext, account_id: UUID, *, lock: bool = False
+    db: AsyncSession,
+    ctx: TenantContext,
+    account_id: UUID,
+    *,
+    lock: bool = False,
+    share: bool = False,
 ) -> ChannelAccount:
+    # lock: FOR UPDATE, to change the account. share: FOR SHARE, to keep it from changing (a
+    # disconnect waits) while a reconnect of it is recorded.
     query = select(ChannelAccount).where(
         ChannelAccount.tenant_id == ctx.tenant_id, ChannelAccount.id == account_id
     )
-    account = await db.scalar(query.with_for_update() if lock else query)
+    if lock or share:
+        query = query.with_for_update(read=not lock)
+    account = await db.scalar(query)
     if account is None:
         raise NotFoundError("Account not found.")
     return account
@@ -307,9 +352,13 @@ async def start_connect(
     body: MetaConnectStart,
     *,
     reconnect_account_id: UUID | None = None,
+    purpose: ConnectPurpose = ConnectPurpose.ORGANIC,
 ) -> MetaConnectStarted:
+    """Start a Meta login. purpose ADS asks only for the opt-in ads permissions (NRC-51)."""
     if reconnect_account_id is not None:
-        _require_meta(await _account(db, ctx, reconnect_account_id))
+        # Held until the commit: a disconnect running now either finishes first (and this
+        # reconnect starts after it) or waits and then closes this session with the others.
+        _require_meta(await _account(db, ctx, reconnect_account_id, share=True))
     secret = secrets.token_urlsafe(32)
     session = MetaConnectSession(
         tenant_id=ctx.tenant_id,
@@ -318,6 +367,7 @@ async def start_connect(
         reconnect_account_id=reconnect_account_id,
         return_path=body.return_path,
         status=ConnectStatus.WAITING_FOR_META,
+        purpose=purpose,
         expires_at=_now() + config.ttl,
     )
     db.add(session)
@@ -329,7 +379,7 @@ async def start_connect(
             # The tenant travels in the state so the callback can scope its lookup; the secret
             # part is what proves the request, and only its hash is stored.
             "state": f"{ctx.tenant_id.hex}.{secret}",
-            "scope": ",".join(REQUESTED_SCOPES),
+            "scope": ",".join(SCOPES_BY_PURPOSE[purpose]),
             "response_type": "code",
             # Ask again for anything declined last time (reconnect after a missing permission).
             "auth_type": "rerequest",
@@ -350,7 +400,7 @@ def _landing(config: MetaConfig, path: str, **params: str) -> str:
 async def handle_callback(
     db: AsyncSession,
     config: MetaConfig,
-    graph: MetaGraph,
+    graph: MetaConnectGraph,
     *,
     state: str | None,
     code: str | None,
@@ -367,11 +417,24 @@ async def handle_callback(
     except ValueError:
         return _landing(config, "/accounts", meta_connect="failed", reason="invalid_state")
     await bind_tenant(db, tenant_id)
-    session = await db.scalar(
-        select(MetaConnectSession)
-        .where(MetaConnectSession.state_hash == _hash(secret))
-        .with_for_update()
-    )
+    by_state = select(MetaConnectSession).where(MetaConnectSession.state_hash == _hash(secret))
+    session = await db.scalar(by_state)
+    if session is not None and session.reconnect_account_id is not None:
+        # The account before the session, in the order disconnect and reconnect take them, so
+        # a callback and a disconnect of the same account can't deadlock.
+        await db.execute(
+            select(ChannelAccount.id)
+            .where(
+                ChannelAccount.tenant_id == session.tenant_id,
+                ChannelAccount.id == session.reconnect_account_id,
+            )
+            .with_for_update()
+        )
+    if session is not None:
+        # Re-read under the lock: a disconnect may have closed it while this waited.
+        session = await db.scalar(
+            by_state.with_for_update().execution_options(populate_existing=True)
+        )
     if session is None or not secret or session.status is not ConnectStatus.WAITING_FOR_META:
         await db.rollback()
         return _landing(config, "/accounts", meta_connect="failed", reason="invalid_state")
@@ -387,7 +450,7 @@ async def handle_callback(
 async def _finish_login(
     db: AsyncSession,
     config: MetaConfig,
-    graph: MetaGraph,
+    graph: MetaConnectGraph,
     session: MetaConnectSession,
     *,
     code: str | None,
@@ -402,24 +465,32 @@ async def _finish_login(
         return fail("state_expired")
     if error is not None or not code:
         return fail("login_cancelled")
+    ads = session.purpose is ConnectPurpose.ADS
     try:
         short = await graph.exchange_code(code, config.redirect_uri)
         user_token = (await graph.long_lived_token(short.access_token)).access_token
         session.meta_user_id = await graph.me(user_token)
         granted = await graph.granted_scopes(user_token)
-        pages = await graph.pages(user_token)
+        # An ads login lists ad accounts only; an organic one lists Pages only.
+        ad_accounts = await graph.ad_accounts(user_token) if ads else []
+        pages = [] if ads else await graph.pages(user_token)
     except MetaGraphError as exc:
         logger.warning("meta login failed: code=%s subcode=%s", exc.code, exc.subcode)
         return fail("meta_error")
-    if not pages:
+    if ads and not ad_accounts:
+        return fail("no_ad_accounts")
+    if not ads and not pages:
         return fail("no_pages")
 
     session.granted_scopes = sorted(granted)
-    session.candidates = _candidates(pages, granted)
+    if ads:
+        session.candidates = [account.safe_fields() for account in ad_accounts]
+    else:
+        session.candidates = _candidates(pages, granted)
     if session.reconnect_account_id is not None:
         return await _refresh_reconnected(db, config, session, pages, granted)
     session.user_token_encrypted = config.cipher.encrypt(
-        user_token.get_secret_value(), context=_session_context(session.tenant_id, session.id)
+        user_token.get_secret_value(), context=session_context(session.tenant_id, session.id)
     )
     session.status = ConnectStatus.AWAITING_SELECTION
     # The user picks accounts after landing back in the app: give them the full window again.
@@ -490,9 +561,8 @@ def _apply_page(
         account.name = page.name
     # Page tokens made from a long-lived user token have no fixed expiry; check_account() asks
     # Meta for the real status.
-    account.token_encrypted = config.cipher.encrypt(
-        page.access_token.get_secret_value(),
-        context=_account_context(account.tenant_id, account.id),
+    account.token_encrypted = seal_account_token(
+        config.cipher, account, page.access_token.get_secret_value()
     )
     account.token_expires_at = None
     account.capability_version = CAPABILITY_VERSION
@@ -504,14 +574,21 @@ def _apply_page(
     account.updated_at = _now()
 
 
-async def _own_session(
-    db: AsyncSession, ctx: TenantContext, connection_id: UUID, *, lock: bool = False
+async def own_session(
+    db: AsyncSession,
+    ctx: TenantContext,
+    connection_id: UUID,
+    *,
+    purpose: ConnectPurpose = ConnectPurpose.ORGANIC,
+    lock: bool = False,
 ) -> MetaConnectSession:
-    # Only the person who started a login may see or use what it found.
+    # Only the person who started a login may see or use what it found, and only for the
+    # purpose it was started for: an ads login never binds Pages, nor the other way round.
     query = select(MetaConnectSession).where(
         MetaConnectSession.tenant_id == ctx.tenant_id,
         MetaConnectSession.id == connection_id,
         MetaConnectSession.initiated_by == ctx.principal.sub,
+        MetaConnectSession.purpose == purpose,
     )
     session = await db.scalar(query.with_for_update() if lock else query)
     if session is None:
@@ -522,7 +599,7 @@ async def _own_session(
 async def get_connection(
     db: AsyncSession, ctx: TenantContext, connection_id: UUID
 ) -> MetaConnectionRead:
-    session = await _own_session(db, ctx, connection_id)
+    session = await own_session(db, ctx, connection_id)
     rows = await db.execute(
         select(ChannelAccount.channel, ChannelAccount.provider_account_id).where(
             ChannelAccount.tenant_id == ctx.tenant_id,
@@ -562,7 +639,7 @@ async def bind_accounts(
     body: MetaBindRequest,
 ) -> ChannelAccountList:
     """Bind the accounts the user picked. Only accounts this login listed can be bound."""
-    session = await _own_session(db, ctx, connection_id, lock=True)
+    session = await own_session(db, ctx, connection_id, lock=True)
     if session.status is not ConnectStatus.AWAITING_SELECTION:
         raise ConnectSessionClosedError(details={"status": session.status.value})
     if session.expires_at <= _now() or session.user_token_encrypted is None:
@@ -582,7 +659,7 @@ async def bind_accounts(
         user_token = SecretStr(
             config.cipher.decrypt(
                 session.user_token_encrypted,
-                context=_session_context(session.tenant_id, session.id),
+                context=session_context(session.tenant_id, session.id),
             )
         )
     except TokenDecryptError:
@@ -683,8 +760,26 @@ async def disconnect(
     Posts already live stay live; this does not and cannot remove them. Publications that are
     queued but not sent will be paused by the dispatcher's state check (NRC-14). before_wipe runs
     with the row locked while the token is still stored.
+
+    Reconnects of this account still waiting for Meta are closed, so a callback that arrives
+    later cannot undo the disconnect; a reconnect started afterwards works as usual.
     """
+    # The account before its sessions, as reconnect start and the callback lock them, so none
+    # of the three can deadlock. Holding the account first also means a reconnect being started
+    # right now has either committed its session (closed below) or waits until this commits
+    # (and then starts after the disconnect). No session object is loaded here, so nothing in
+    # memory needs syncing.
     account = await _account(db, ctx, account_id, lock=True)
+    await db.execute(
+        update(MetaConnectSession)
+        .where(
+            MetaConnectSession.tenant_id == ctx.tenant_id,
+            MetaConnectSession.reconnect_account_id == account_id,
+            MetaConnectSession.status == ConnectStatus.WAITING_FOR_META,
+        )
+        .values(status=ConnectStatus.FAILED, error_code=ACCOUNT_DISCONNECTED)
+        .execution_options(synchronize_session=False)
+    )
     if account.state is not AccountState.DISCONNECTED:
         if before_wipe is not None:
             await before_wipe(account)
@@ -706,8 +801,11 @@ async def check_account(
     account = await _account(db, ctx, account_id, lock=True)
     _require_meta(account)
     if account.state is AccountState.DISCONNECTED or account.token_encrypted is None:
+        # Read it before the rollback: rollback expires the instance, and reloading an expired
+        # attribute would need I/O that an AsyncSession can't do implicitly.
+        current = to_read(account)
         await db.rollback()
-        return to_read(account)
+        return current
     try:
         token = SecretStr(
             config.cipher.decrypt(

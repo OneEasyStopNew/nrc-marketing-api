@@ -47,6 +47,13 @@ class ConnectStatus(StrEnum):
     FAILED = "FAILED"
 
 
+class ConnectPurpose(StrEnum):
+    # organic: Pages and Instagram accounts to publish to (NRC-13). ads: one ad account for a
+    # social set, with the opt-in ads permissions (NRC-51). One callback URL serves both.
+    ORGANIC = "organic"
+    ADS = "ads"
+
+
 class MetaConnectSession(Base):
     """One Meta login started by one user in one tenant.
 
@@ -67,11 +74,14 @@ class MetaConnectSession(Base):
     # Web app path the browser returns to; validated as a bare path when the login starts.
     return_path: Mapped[str] = mapped_column(String(200))
     status: Mapped[ConnectStatus] = mapped_column(enum_column(ConnectStatus))
+    purpose: Mapped[ConnectPurpose] = mapped_column(
+        enum_column(ConnectPurpose), server_default=ConnectPurpose.ORGANIC.value
+    )
     error_code: Mapped[str | None] = mapped_column(String(64))
     meta_user_id: Mapped[str | None] = mapped_column(String(64))
     user_token_encrypted: Mapped[str | None] = mapped_column(Text)
     granted_scopes: Mapped[list[str] | None] = mapped_column(ARRAY(String(64)))
-    # Safe fields only (ids, names, handles, missing permissions); never a token.
+    # Safe fields only (ids, names, handles, missing permissions, ad account facts); never a token.
     candidates: Mapped[list[dict[str, object]] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

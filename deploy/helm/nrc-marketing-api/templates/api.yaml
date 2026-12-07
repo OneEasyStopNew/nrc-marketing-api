@@ -1,0 +1,192 @@
+{{- $selector := include "nrc.selector" (dict "root" . "component" "api") }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "nrc.apiName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  {{- if not .Values.api.hpa.enabled }}
+  replicas: {{ .Values.api.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "nrc.labels" . | nindent 8 }}
+        {{- $selector | nindent 8 }}
+      annotations:
+        # Roll the pods when the non-secret settings change.
+        checksum/env: {{ toYaml .Values.env | sha256sum }}
+    spec:
+      serviceAccountName: {{ .Values.api.serviceAccount.name }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.api.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- $selector | nindent 14 }}
+      {{- with .Values.api.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.api.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: api
+          image: {{ include "nrc.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # The image's CMD runs uvicorn with proxy headers, keep-alive 75 s and a 20 s drain.
+          ports:
+            - name: http
+              containerPort: 8000
+          {{- with .Values.api.forwardedAllowIps }}
+          env:
+            # uvicorn trusts X-Forwarded-* only from these addresses (default: 127.0.0.1 only).
+            - name: FORWARDED_ALLOW_IPS
+              value: {{ . | quote }}
+          {{- end }}
+          envFrom:
+            {{- include "nrc.envFrom" (dict "root" . "secrets" .Values.secrets.api) | nindent 12 }}
+          startupProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            # /readyz checks the database, so a pod that cannot reach it gets no traffic.
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ .Values.api.preStopSleepSeconds }}
+          resources:
+            {{- toYaml .Values.api.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "nrc.apiName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+  annotations:
+    # The target group binding sends ALB traffic to this Service's endpoints. Never deleted by
+    # Helm (uninstall, or a failed first install rolling back), so the old pods keep serving
+    # through it during the first cutover (deploy/helm-deploy.sh).
+    helm.sh/resource-policy: keep
+spec:
+  type: ClusterIP
+  selector:
+    {{- $selector | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.api.service.port }}
+      # By number, not the port name: during the first cutover this Service also routes to the
+      # old manifests' pods, whose container port has no name.
+      targetPort: 8000
+{{- if .Values.api.pdb.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "nrc.apiName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  minAvailable: {{ .Values.api.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- $selector | nindent 6 }}
+{{- end }}
+{{- if .Values.api.hpa.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "nrc.apiName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "nrc.apiName" . }}
+  minReplicas: {{ .Values.api.hpa.minReplicas }}
+  maxReplicas: {{ .Values.api.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.api.hpa.targetCPUUtilizationPercentage }}
+{{- end }}
+{{- /* Target group bindings on the API Service: the API's own target group and, separately, the
+one API Gateway sends provider callbacks (/webhooks/...) to. The label tells them apart for
+deploy/helm-deploy.sh. */}}
+{{- $apiName := include "nrc.apiName" . }}
+{{- $bindings := list
+  (dict "key" "targetGroupBinding" "group" "api" "default" $apiName)
+  (dict "key" "webhookTargetGroupBinding" "group" "webhooks" "default" (printf "%s-webhooks" $apiName)) }}
+{{- with .Values.api }}
+{{- if and .targetGroupBinding.enabled .webhookTargetGroupBinding.enabled .webhookTargetGroupBinding.targetGroupARN (eq .targetGroupBinding.targetGroupARN .webhookTargetGroupBinding.targetGroupARN) }}
+{{- fail "api.webhookTargetGroupBinding.targetGroupARN is the API's own target group; it must be the webhooks target group (one binding per target group)" }}
+{{- end }}
+{{- end }}
+{{- range $binding := $bindings }}
+{{- $values := index $.Values.api $binding.key }}
+{{- if $values.enabled }}
+{{- if not $values.targetGroupARN }}
+{{- fail (printf "api.%s.targetGroupARN is required when api.%s.enabled (the ALB target group's ARN)" $binding.key $binding.key) }}
+{{- end }}
+---
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata:
+  name: {{ $values.name | default $binding.default }}
+  labels:
+    {{- include "nrc.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: api
+    nrc-marketing/target-group: {{ $binding.group }}
+  annotations:
+    # Deleting a binding deregisters every target in the group, so Helm never deletes it.
+    helm.sh/resource-policy: keep
+spec:
+  targetGroupARN: {{ $values.targetGroupARN | quote }}
+  targetType: ip
+  serviceRef:
+    name: {{ $apiName }}
+    port: {{ $.Values.api.service.port }}
+{{- end }}
+{{- end }}
