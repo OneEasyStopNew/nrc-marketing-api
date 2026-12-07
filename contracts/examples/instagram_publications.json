@@ -1,5 +1,5 @@
 {
-  "_note": "NRC-15 sample responses for Instagram publishing (single image and Reels) next to Facebook. All data is synthetic; ids and permalinks are made up. Validated against the API schemas by tests/test_contract.py; account_capabilities_instagram.record is the registry's Instagram record (tests/test_instagram_publishing.py). Flow: the same POST /publications with an Instagram channel_account_id; SUBMITTING with state_code INSTAGRAM_CONTAINER_IN_PROGRESS while Instagram processes the media (not published); PUBLISHED only after Instagram returns the media id and its permalink. A post to Facebook and Instagram is two publications: one can fail and be retried without touching the other.",
+  "_note": "NRC-15 sample responses for Instagram publishing (single image and Reels) next to Facebook. All data is synthetic; ids and permalinks are made up. Validated against the API schemas by tests/test_contract.py; account_capabilities_instagram.record is the registry's Instagram record (tests/test_instagram_publishing.py). Flow: the same POST /publications with an Instagram channel_account_id; SUBMITTING with state_code INSTAGRAM_CONTAINER_IN_PROGRESS while Instagram processes the media (not published); PUBLISHED only after Instagram returns the media id and its permalink. A post to Facebook and Instagram is two publications: one can fail and be retried without touching the other. An Instagram post starts as a creative made for Instagram (channel instagram, post_format feed_image: 1080x1080 JPEG, no link fields) and approved for the Instagram account; a Facebook approval never covers it.",
   "account_capabilities_instagram": {
     "request": "GET /v1/marketing/channel-accounts/6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f/capabilities",
     "status": 200,
@@ -529,6 +529,83 @@
         "content_type": "text",
         "support": "unsupported",
         "enabled": false
+      },
+      "retryable": false
+    }
+  },
+  "creative_instagram_created": {
+    "request": "POST /v1/marketing/creatives  (Idempotency-Key: 7a1c3e5f9b2d4f60)  made for Instagram: no headline, call to action or link",
+    "status": 201,
+    "headers": {
+      "ETag": "\"1\"",
+      "Location": "/v1/marketing/creatives/2d4f6a8c-0e1b-4c3d-9f5a-7b9d1f3a5c11"
+    },
+    "schema": "CreativeRead",
+    "body": {
+      "id": "2d4f6a8c-0e1b-4c3d-9f5a-7b9d1f3a5c11",
+      "study_id": "c3a1f9d2-5b7e-4f10-8d2a-6e9b4c7a2b02",
+      "version": 1,
+      "original_prompt": "Invite adults with high blood pressure to learn about our research study.",
+      "current_prompt": "Invite adults with high blood pressure to learn about our research study.",
+      "caption": "This is a research study. Taking part is voluntary. Link in bio. #research #bloodpressure",
+      "image_text": null,
+      "headline": null,
+      "call_to_action": null,
+      "destination_url": null,
+      "site": "Synthetic Demo Site",
+      "audience": "Adults 18 to 75 told they have high blood pressure",
+      "visual_instructions": null,
+      "language": "en",
+      "channel": "instagram",
+      "post_format": "feed_image",
+      "study_snapshot_id": "e5d2a8c4-1f3b-4a6d-9c7e-8b2f5d1a3c03",
+      "study_snapshot_version": 1,
+      "asset_id": null,
+      "created_by": "3c8f1a2b-4d5e-4f60-8a7b-9c0d1e2f3a05",
+      "created_at": "2026-12-07T09:30:00Z",
+      "updated_at": "2026-12-07T09:30:00Z",
+      "validation_runs": [],
+      "brief_issues": []
+    }
+  },
+  "error_instagram_creative_with_link": {
+    "request": "POST /v1/marketing/creatives  (channel instagram with a destination_url)",
+    "status": 422,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "VALIDATION_FAILED",
+      "message": "The request has invalid fields.",
+      "request_id": "req-4b6d8f0a2c4e",
+      "details": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "destination_url"
+            ],
+            "msg": "posts on instagram have no link; leave this out",
+            "type": "not_on_channel"
+          }
+        ]
+      },
+      "retryable": false
+    }
+  },
+  "error_facebook_approval_used_for_instagram": {
+    "request": "POST /v1/marketing/publications  (an approval given for the Facebook Page, sent to the Instagram account)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_NOT_ALLOWED",
+      "message": "The approval covers a different account or destination. Get an approval for this account.",
+      "request_id": "req-6d8f0a2c4e6b",
+      "details": {
+        "reason": "APPROVAL_PLACEMENT_MISMATCH",
+        "approval_id": "8e0a2c4e-6b8d-4f1a-9c3e-5a7c9e1b3d22",
+        "fields": [
+          "channel",
+          "channel_account_id"
+        ]
       },
       "retryable": false
     }

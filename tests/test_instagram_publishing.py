@@ -5,6 +5,8 @@
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -18,9 +20,9 @@ from app.api.routes.publications import get_approval_guard
 from app.core.config import Settings, get_settings
 from app.models import ChannelAccount, CreativeVersion, MediaUpload, PublicationAccountBackoff
 from app.models.channel_accounts import AccountState
-from app.models.enums import Channel
+from app.models.enums import FORMAT_SPECS, Channel, PostFormat, format_spec
 from app.schemas.channel_capabilities import ContentType, Network
-from app.services.channel_capabilities import RECORDS
+from app.services.channel_capabilities import RECORDS, format_rule
 from app.services.providers.instagram_publisher import (
     ContainerKind,
     ContainerPhase,
@@ -31,6 +33,7 @@ from app.services.providers.meta_publisher import (
     MetaOutcomeUnknownError,
     MetaPublishError,
 )
+from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.publication_checks import PublicationBlockedError, check_caption
 from tests.conftest import AuthHeaders, Sessions, World, bind_test_tenant
 from tests.publication_world import (
@@ -824,3 +827,59 @@ def test_the_instagram_contract_example_is_the_registry_record() -> None:
         ContentType.IMAGE.value,
         ContentType.SHORT_VIDEO.value,
     ]
+
+
+# Instagram post formats (creatives made for Instagram): what generation makes is what Instagram
+# takes, and every pinned image model can make it.
+
+
+def _ratio(value: str) -> Fraction:
+    width, height = (Decimal(part) for part in value.split(":"))
+    return Fraction(width) / Fraction(height)
+
+
+def test_the_instagram_feed_format_is_inside_instagrams_image_limits() -> None:
+    feed = FORMAT_SPECS[(Channel.INSTAGRAM, PostFormat.FEED_IMAGE)]
+    rule = format_rule(RECORDS[Network.INSTAGRAM], ContentType.IMAGE)
+    assert rule is not None
+    assert rule.min_aspect_ratio is not None
+    assert rule.max_aspect_ratio is not None
+
+    assert rule.mime_types == ("image/jpeg",)
+    assert feed.mime_type in rule.mime_types
+    # IG User Media reference: 320 to 1440 px wide, 4:5 to 1.91:1.
+    assert 320 <= feed.width_px <= 1440
+    shape = Fraction(feed.width_px, feed.height_px)
+    assert _ratio(rule.min_aspect_ratio) <= shape <= _ratio(rule.max_aspect_ratio)
+    assert shape == _ratio(feed.aspect_ratio)
+
+
+def test_the_instagram_story_format_is_a_9_16_jpeg() -> None:
+    story = FORMAT_SPECS[(Channel.INSTAGRAM, PostFormat.STORY_IMAGE)]
+
+    assert (story.mime_type, story.aspect_ratio, story.width_px, story.height_px) == (
+        "image/jpeg",
+        "9:16",
+        1080,
+        1920,
+    )
+
+
+def test_every_channel_offers_both_post_formats_with_a_matching_spec() -> None:
+    for channel in Channel:
+        for post_format in PostFormat:
+            spec = format_spec(channel, post_format)
+            assert spec is not None
+            assert spec.channel is channel
+            assert Fraction(spec.width_px, spec.height_px) == _ratio(spec.aspect_ratio)
+    # Instagram posts carry no link; Facebook keeps its link fields.
+    assert {spec.channel for spec in FORMAT_SPECS.values() if spec.refused_fields} == {
+        Channel.INSTAGRAM
+    }
+
+
+def test_every_pinned_image_model_can_make_every_format() -> None:
+    # Why the Instagram feed image is 1:1 and not 4:5: only Ideogram takes 4:5.
+    ratios = {spec.aspect_ratio for spec in FORMAT_SPECS.values()}
+    for model in PINNED_MODELS.values():
+        assert ratios <= model.aspect_ratios
