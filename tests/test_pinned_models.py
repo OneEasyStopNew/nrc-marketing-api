@@ -702,7 +702,8 @@ async def test_the_real_prompt_length_decides_not_the_assumed_template_room(
     client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
 ) -> None:
     # NFC turns each U+0958 into two characters: 300 pass the draft's length check, then grow to
-    # 600, which with a brief at its limit is more than the provider takes.
+    # 600, which with a brief at its limit is more than the provider takes. The brief is within its
+    # room, so it is the image text that is named.
     creative_id = await _creative(
         client,
         auth,
@@ -715,7 +716,50 @@ async def test_the_real_prompt_length_decides_not_the_assumed_template_room(
     response = await _start(client, auth, world, creative_id, IDEOGRAM)
 
     assert response.status_code == 422
+    assert response.json()["details"] == {
+        "reason": "IMAGE_TEXT_INVALID",
+        "max_brief_chars": max_brief_chars(IDEOGRAM),
+    }
+
+
+@pytest.mark.usefixtures("three_models_with_templates")
+async def test_a_brief_over_its_room_is_named_when_image_text_is_present_too(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    # Over the room by its own length, so the brief is what to shorten (it passes the draft limit).
+    creative_id = await _creative(
+        client,
+        auth,
+        world.a,
+        sessions,
+        prompt="b" * (max_brief_chars(IDEOGRAM) + 1),
+        image_text=IMAGE_TEXT,
+    )
+
+    response = await _start(client, auth, world, creative_id, IDEOGRAM)
+
+    assert response.status_code == 422
     assert response.json()["details"]["reason"] == "BRIEF_TOO_LONG"
+
+
+async def test_the_eligibility_message_names_image_text_only_when_there_is_some(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    plain = await _creative(client, auth, world.a, sessions)
+    with_text = await _creative(client, auth, world.a, sessions, image_text=IMAGE_TEXT)
+
+    messages = []
+    for creative_id in (plain, with_text):
+        response = await client.get(
+            f"/v1/marketing/creatives/{creative_id}/generation-eligibility",
+            headers=auth("creator-a", world.a.tenant_id),
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["eligible"] is True
+        messages.append(response.json()["message"])
+
+    assert "image text" not in messages[0]
+    assert "image text" in messages[1]
 
 
 @pytest.mark.usefixtures("three_models_with_templates")

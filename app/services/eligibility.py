@@ -12,7 +12,7 @@ longer counts, so a new policy makes every brief and image text validate again.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Final
@@ -33,7 +33,7 @@ from app.services.creatives import visible_to
 
 REASON_MESSAGES: Final[Mapping[EligibilityReason, str]] = MappingProxyType(
     {
-        EligibilityReason.ELIGIBLE: "The brief and image text passed validation (active policy).",
+        EligibilityReason.ELIGIBLE: "The brief passed validation (active policy).",
         EligibilityReason.STALE_VERSION: "A newer version of this creative exists. Reload it.",
         EligibilityReason.STUDY_CLOSED: "The study is closed to recruitment.",
         EligibilityReason.NO_ACTIVE_POLICY: "This tenant has no active policy to validate against.",
@@ -41,6 +41,10 @@ REASON_MESSAGES: Final[Mapping[EligibilityReason, str]] = MappingProxyType(
         EligibilityReason.VALIDATION_FAILED: "The brief failed validation. Fix and revalidate.",
         EligibilityReason.NEEDS_REVIEW: "The brief needs a human decision before generating.",
     }
+)
+# Said instead of the ELIGIBLE message when the version has image text that passed as well.
+ELIGIBLE_WITH_IMAGE_TEXT_MESSAGE: Final = (
+    "The brief and image text passed validation (active policy)."
 )
 # The same reasons when it is the image text that blocks (the brief itself passed).
 IMAGE_TEXT_MESSAGES: Final[Mapping[EligibilityReason, str]] = MappingProxyType(
@@ -68,6 +72,8 @@ class _ValidationStatus:
     latest_run_id: UUID | None
     # Which input decided: the brief, or the image text when the brief passed and the text didn't.
     input_kind: ValidationInputKind
+    # True when the version has image text and it passed too (only read for ELIGIBLE).
+    image_text_passed: bool = False
 
 
 async def check_generation_eligibility(
@@ -176,7 +182,9 @@ async def _validation_status(
     image_text = await _kind_status(
         db, tenant_id, creative_id, version, policy, ValidationInputKind.IMAGE_TEXT
     )
-    return brief if image_text.reason is EligibilityReason.ELIGIBLE else image_text
+    if image_text.reason is EligibilityReason.ELIGIBLE:
+        return replace(brief, image_text_passed=True)
+    return image_text
 
 
 async def _kind_status(
@@ -206,4 +214,6 @@ def _message(status: _ValidationStatus) -> str:
     if status.input_kind is ValidationInputKind.IMAGE_TEXT:
         # A reason the image text table does not cover (never returned today) reads as the brief's.
         return IMAGE_TEXT_MESSAGES.get(status.reason) or REASON_MESSAGES[status.reason]
+    if status.reason is EligibilityReason.ELIGIBLE and status.image_text_passed:
+        return ELIGIBLE_WITH_IMAGE_TEXT_MESSAGE
     return REASON_MESSAGES[status.reason]

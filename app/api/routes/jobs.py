@@ -33,7 +33,9 @@ router = APIRouter(tags=["jobs"])
         409: {
             "model": ErrorBody,
             "description": "GENERATION_NOT_ELIGIBLE (details.reason), VALIDATION_NOT_PASSED "
-            "(details.validation_run_id and status), or Idempotency-Key reused.",
+            '(details.validation_run_id and status; details.input_kind is "image_text" when '
+            "the draft's image text is what has not passed, absent when it is the brief), or "
+            "Idempotency-Key reused.",
         },
         412: {"model": ErrorBody, "description": "Not the current creative version."},
         422: {
@@ -42,7 +44,8 @@ router = APIRouter(tags=["jobs"])
             "MODEL_NOT_ENABLED, IMAGE_TEXT_REQUIRED (the model is for images with text and the "
             "draft has none), IMAGE_TEXT_NOT_SUPPORTED (the draft has image text and the model "
             "cannot render it), IMAGE_TEXT_INVALID (a line the model cannot show exactly, such as "
-            "one with a quote mark) or BRIEF_TOO_LONG (with max_brief_chars).",
+            "one with a quote mark, or image text that no longer fits next to the brief) or "
+            "BRIEF_TOO_LONG (with max_brief_chars).",
         },
         429: {
             "model": ErrorBody,

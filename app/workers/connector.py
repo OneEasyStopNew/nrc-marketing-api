@@ -92,7 +92,12 @@ from app.services.providers.higgsfield import (
 )
 from app.services.providers.ocr import OcrProvider, ocr_from_settings
 from app.services.providers.pinned_models import PINNED_MODELS
-from app.services.providers.prompt_templates import PromptTemplateError, build_prompt
+from app.services.providers.prompt_templates import (
+    PromptTemplate,
+    PromptTemplateError,
+    build_prompt,
+    stored_template,
+)
 from app.services.providers.simulator import SIMULATOR_NAME, SimulatedImageProvider
 from app.services.providers.text_judge import (
     TextJudge,
@@ -317,8 +322,8 @@ class ImageGenerationHandler:
                 billed=False,
             )
             return None
-        version = _template_version(job, step.settings)
         try:
+            version = _template_version(job, step.settings)
             request = await _image_request(db, job, version)
         except JobContentMissingError as error:
             # Before any provider call, so nothing was billed.
@@ -345,6 +350,7 @@ class ImageGenerationHandler:
                     "The provider's price is above the per-image limit.",
                     billed=False,
                     provider_cost_estimate_usd_micros=micros,
+                    prompt_template_version=version,
                 )
                 return None
             values["provider_cost_estimate_usd_micros"] = micros
@@ -419,7 +425,7 @@ class ImageGenerationHandler:
             return None
         try:
             # Never re-estimated, so the version is the one the job was priced with.
-            request = await _image_request(db, job, job.prompt_template_version)
+            request = await _image_request(db, job, _stored_version(job), priced=True)
         except (JobContentMissingError, PromptTemplateError) as error:
             # Without the identical request no same-key resend is possible; credits stay held.
             code = (
@@ -1129,30 +1135,50 @@ async def _finish_event(
         raise LeaseLostError
 
 
-def _template_version(job: Job, settings: Settings) -> str | None:
-    # A job that is already priced keeps the version it was priced with (NULL: the brief as
-    # typed), so a resend never changes the request. Only a job still to be priced reads the switch.
+def _stored_version(job: Job) -> PromptTemplate | None:
+    # NULL: priced with the brief as typed.
+    if job.prompt_template_version is None:
+        return None
+    return stored_template(job.prompt_template_version)
+
+
+def _template_version(job: Job, settings: Settings) -> PromptTemplate | None:
+    # A job that is already priced keeps the version it was priced with, so a resend never changes
+    # the request. Only a job still to be priced reads the switch.
     if job.provider_cost_estimate_usd_micros is not None:
-        return job.prompt_template_version
+        return _stored_version(job)
     pinned = PINNED_MODELS.get(job.model or "")
     if not settings.generation_prompt_templates_enabled or pinned is None:
         return None
     return pinned.prompt_template
 
 
-async def _image_request(db: AsyncSession, job: Job, template_version: str | None) -> ImageRequest:
+async def _image_request(
+    db: AsyncSession,
+    job: Job,
+    template_version: PromptTemplate | None,
+    *,
+    priced: bool = False,
+) -> ImageRequest:
     content = await job_content(db, job)
     spec = content.spec
     prompt = content.prompt
     pinned = PINNED_MODELS.get(job.model or "")
     if (
-        content.image_text
+        not priced
+        and content.image_text
         and pinned is not None
         and not (pinned.text_in_image and template_version)
     ):
-        # Admission refuses this; if a job still gets here, sending it without the text would
-        # make an image that silently lacks what the creator asked for.
+        # Admission refuses this, and so does a job still to be priced: sending it without the
+        # text would make an image that silently lacks what the creator asked for. A priced job
+        # (resend after an unknown outcome) is rebuilt exactly as priced, so the provider finds
+        # the same request: a job queued before this check existed must not park for it.
         raise PromptTemplateError("The model or template cannot render the draft's image text")
+    if content.image_text and pinned is None:
+        # The simulator runs under its own model name, so it has no template to quote the text
+        # with: say so, because live mode would build this image differently. Ids only.
+        logger.warning("image text not rendered by the simulator job=%s", job.id)
     if template_version is not None:
         prompt = build_prompt(template_version, prompt, spec.aspect_ratio, content.image_text)
     return ImageRequest(

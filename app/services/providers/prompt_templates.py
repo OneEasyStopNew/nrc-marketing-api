@@ -11,13 +11,22 @@ a line break is refused rather than allowed to end the quote early.
 """
 
 from collections.abc import Callable, Mapping, Sequence
+from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
 
 from app.schemas.common import MAX_IMAGE_TEXT_LINES
 
-NT_A_V1: Final = "nt-a-v1"
-TA_V1: Final = "ta-v1"
+
+class PromptTemplate(StrEnum):
+    # Stored in jobs.prompt_template_version: a typo here fails at import, not on a reconcile.
+    NT_A_V1 = "nt-a-v1"
+    TA_V1 = "ta-v1"
+
+
+# Line separators str.splitlines() honours beyond \n and \r, and the quote marks TA could not
+# keep inside its own quotes: any of them makes one "line" render as two or ends the quote early.
+_QUOTES: Final = frozenset('"“”„‟«»″')
 
 
 class PromptTemplateError(Exception):
@@ -84,7 +93,8 @@ def check_image_text(image_text: Sequence[str]) -> list[str]:
     if not 1 <= len(image_text) <= MAX_IMAGE_TEXT_LINES:
         raise PromptTemplateError(f"Image text needs 1 to {MAX_IMAGE_TEXT_LINES} lines")
     for line in image_text:
-        if not line.strip() or '"' in line or "\n" in line or "\r" in line:
+        # splitlines() splits on \n, \r, \v, \f, U+001C-1E, U+0085, U+2028 and U+2029.
+        if not line.strip() or len(line.splitlines()) != 1 or not _QUOTES.isdisjoint(line):
             raise PromptTemplateError("An image text line is blank or has a quote or a line break")
     return list(image_text)
 
@@ -107,20 +117,25 @@ def _ta(brief: str, aspect_ratio: str, image_text: Sequence[str]) -> str:
     )
 
 
-_BUILDERS: Final[Mapping[str, Callable[[str, str, Sequence[str]], str]]] = MappingProxyType(
-    {NT_A_V1: _nt_a, TA_V1: _ta}
+_BUILDERS: Final[Mapping[PromptTemplate, Callable[[str, str, Sequence[str]], str]]] = (
+    MappingProxyType({PromptTemplate.NT_A_V1: _nt_a, PromptTemplate.TA_V1: _ta})
 )
 
 
+def stored_template(value: str) -> PromptTemplate:
+    """The template a job was priced with, read back from jobs.prompt_template_version."""
+    try:
+        return PromptTemplate(value)
+    except ValueError:
+        raise PromptTemplateError(f"Unknown prompt template {value!r}") from None
+
+
 def build_prompt(
-    version: str, brief: str, aspect_ratio: str, image_text: Sequence[str] = ()
+    version: PromptTemplate, brief: str, aspect_ratio: str, image_text: Sequence[str] = ()
 ) -> str:
     """The prompt sent to the provider: template `version` around the brief.
 
-    Raises PromptTemplateError for an unknown version, an aspect ratio the template has no
-    wording for, or image text TA can't quote safely.
+    Raises PromptTemplateError for an aspect ratio the template has no wording for, or image
+    text TA can't quote safely.
     """
-    builder = _BUILDERS.get(version)
-    if builder is None:
-        raise PromptTemplateError(f"Unknown prompt template {version!r}")
-    return builder(brief, aspect_ratio, image_text)
+    return _BUILDERS[version](brief, aspect_ratio, image_text)

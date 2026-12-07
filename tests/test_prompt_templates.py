@@ -1,12 +1,13 @@
 import pytest
 
+from app.models.enums import FORMAT_SPECS, PostFormat
 from app.schemas.common import MAX_IMAGE_TEXT_CHARS, MAX_IMAGE_TEXT_LINES
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
 from app.services.providers.prompt_templates import (
-    NT_A_V1,
-    TA_V1,
+    PromptTemplate,
     PromptTemplateError,
     build_prompt,
+    stored_template,
 )
 
 SOUL = "higgsfield-ai/soul/v2/standard"
@@ -47,17 +48,17 @@ Never show: needles, pills, medical procedures, anyone ill, before/after, charts
 def test_each_model_names_its_template_and_soul_2_has_none() -> None:
     # Vishnu, 4 Dec 2026: Marketing Studio without text on NT-A, Ideogram with text on TA, and
     # Soul 2 stays on its current behaviour (the brief as typed).
-    assert PINNED_MODELS[MARKETING_STUDIO].prompt_template == NT_A_V1
-    assert PINNED_MODELS[IDEOGRAM].prompt_template == TA_V1
+    assert PINNED_MODELS[MARKETING_STUDIO].prompt_template == PromptTemplate.NT_A_V1
+    assert PINNED_MODELS[IDEOGRAM].prompt_template == PromptTemplate.TA_V1
     assert PINNED_MODELS[SOUL].prompt_template is None
 
 
 def test_nt_a_is_exactly_the_tested_wording() -> None:
-    assert build_prompt(NT_A_V1, BRIEF, "1:1") == NT_A_SQUARE
+    assert build_prompt(PromptTemplate.NT_A_V1, BRIEF, "1:1") == NT_A_SQUARE
 
 
 def test_nt_a_story_format_changes_only_the_composition_line() -> None:
-    story = build_prompt(NT_A_V1, BRIEF, "9:16")
+    story = build_prompt(PromptTemplate.NT_A_V1, BRIEF, "9:16")
 
     assert story == NT_A_SQUARE.replace(
         "Composition: square; people in the left two thirds; the right third is plain, softly "
@@ -68,32 +69,32 @@ def test_nt_a_story_format_changes_only_the_composition_line() -> None:
 
 
 def test_nt_a_never_show_list_has_the_two_additions_vishnu_approved() -> None:
-    prompt = build_prompt(NT_A_V1, BRIEF, "1:1")
+    prompt = build_prompt(PromptTemplate.NT_A_V1, BRIEF, "1:1")
 
     assert "charts or results" in prompt
     assert "thumbs-up gestures" in prompt
 
 
 def test_ta_is_exactly_the_tested_wording() -> None:
-    assert build_prompt(TA_V1, TEXT_BRIEF, "1:1", TEXT_LINES) == TA_SQUARE
+    assert build_prompt(PromptTemplate.TA_V1, TEXT_BRIEF, "1:1", TEXT_LINES) == TA_SQUARE
 
 
 def test_ta_keeps_the_en_dash_and_the_capitals_of_every_line() -> None:
     lines = ("Sleep & Memory Study", "A 4-week at-home study for adults aged 60+", "NRC-SLP-0427")
 
-    prompt = build_prompt(TA_V1, TEXT_BRIEF, "9:16", lines)
+    prompt = build_prompt(PromptTemplate.TA_V1, TEXT_BRIEF, "9:16", lines)
 
     assert all(f'"{line}"' in prompt for line in lines)
     assert "Vertical layout; text in the upper half, readable on a phone." in prompt
     assert '"Adults aged 45–70"' in build_prompt(  # noqa: RUF001
-        TA_V1, TEXT_BRIEF, "1:1", TEXT_LINES
+        PromptTemplate.TA_V1, TEXT_BRIEF, "1:1", TEXT_LINES
     )
 
 
 @pytest.mark.parametrize("ratio", ["1:1", "9:16"])
 def test_the_templates_fit_the_room_kept_for_them(ratio: str) -> None:
     # PINNED_MODELS keeps template_reserve_chars of each model's prompt limit for the template.
-    nt_a = len(build_prompt(NT_A_V1, "", ratio))
+    nt_a = len(build_prompt(PromptTemplate.NT_A_V1, "", ratio))
 
     assert nt_a <= PINNED_MODELS[MARKETING_STUDIO].template_reserve_chars
 
@@ -108,7 +109,7 @@ def test_ta_worst_case_fits_the_room_kept(ratio: str, line_count: int) -> None:
     lines[0] += "y" * rest
     brief = "x" * max_brief_chars(IDEOGRAM)
 
-    prompt = build_prompt(TA_V1, brief, ratio, lines)
+    prompt = build_prompt(PromptTemplate.TA_V1, brief, ratio, lines)
 
     assert len(prompt) <= PINNED_MODELS[IDEOGRAM].max_prompt_chars
 
@@ -116,7 +117,7 @@ def test_ta_worst_case_fits_the_room_kept(ratio: str, line_count: int) -> None:
 def test_a_brief_goes_in_as_typed_even_if_it_looks_like_a_placeholder() -> None:
     brief = "Say {brief} and {line 1}\nand % {0}"
 
-    prompt = build_prompt(NT_A_V1, brief, "1:1")
+    prompt = build_prompt(PromptTemplate.NT_A_V1, brief, "1:1")
 
     assert prompt.startswith(
         f"Creator brief (subject, people and setting; follow exactly): {brief}\n"
@@ -124,33 +125,65 @@ def test_a_brief_goes_in_as_typed_even_if_it_looks_like_a_placeholder() -> None:
     assert prompt.count("{brief}") == 1
 
 
-def test_an_unknown_template_version_is_refused() -> None:
+def test_a_stored_template_version_nobody_knows_is_refused() -> None:
+    assert stored_template("ta-v1") is PromptTemplate.TA_V1
     with pytest.raises(PromptTemplateError, match="Unknown prompt template"):
-        build_prompt("nt-a-v0", BRIEF, "1:1")
+        stored_template("nt-a-v0")
+
+
+def test_every_template_has_a_builder() -> None:
+    for template in PromptTemplate:
+        assert build_prompt(template, BRIEF, "1:1", TEXT_LINES)
+
+
+@pytest.mark.parametrize("post_format", list(FORMAT_SPECS))
+def test_every_post_format_ratio_has_wording_in_both_templates(post_format: PostFormat) -> None:
+    # A format added later fails here, not in the worker after the job was accepted.
+    ratio = FORMAT_SPECS[post_format].aspect_ratio
+
+    assert build_prompt(PromptTemplate.NT_A_V1, BRIEF, ratio)
+    assert build_prompt(PromptTemplate.TA_V1, TEXT_BRIEF, ratio, TEXT_LINES)
 
 
 @pytest.mark.parametrize("ratio", ["4:5", "16:9", ""])
 def test_an_aspect_ratio_the_template_has_no_wording_for_is_refused(ratio: str) -> None:
     with pytest.raises(PromptTemplateError, match="aspect ratio"):
-        build_prompt(NT_A_V1, BRIEF, ratio)
+        build_prompt(PromptTemplate.NT_A_V1, BRIEF, ratio)
     with pytest.raises(PromptTemplateError, match="aspect ratio"):
-        build_prompt(TA_V1, TEXT_BRIEF, ratio, TEXT_LINES)
+        build_prompt(PromptTemplate.TA_V1, TEXT_BRIEF, ratio, TEXT_LINES)
 
 
 def test_ta_takes_as_many_lines_as_the_drafts_allow() -> None:
     # The limit is the drafts' own (GET /studies image_text_max_lines), not a copy of it.
     limit_text = tuple(f"line {number}" for number in range(1, MAX_IMAGE_TEXT_LINES + 1))
-    prompt = build_prompt(TA_V1, TEXT_BRIEF, "1:1", limit_text)
+    prompt = build_prompt(PromptTemplate.TA_V1, TEXT_BRIEF, "1:1", limit_text)
 
     assert f'Line {MAX_IMAGE_TEXT_LINES}: "line {MAX_IMAGE_TEXT_LINES}"' in prompt
     with pytest.raises(PromptTemplateError, match=f"1 to {MAX_IMAGE_TEXT_LINES} lines"):
-        build_prompt(TA_V1, TEXT_BRIEF, "1:1", (*limit_text, "one over"))
+        build_prompt(PromptTemplate.TA_V1, TEXT_BRIEF, "1:1", (*limit_text, "one over"))
     with pytest.raises(PromptTemplateError, match=f"1 to {MAX_IMAGE_TEXT_LINES} lines"):
-        build_prompt(TA_V1, TEXT_BRIEF, "1:1")
-    assert "Line 1:" in build_prompt(TA_V1, TEXT_BRIEF, "1:1", ("Only one line",))
+        build_prompt(PromptTemplate.TA_V1, TEXT_BRIEF, "1:1")
+    assert "Line 1:" in build_prompt(PromptTemplate.TA_V1, TEXT_BRIEF, "1:1", ("Only one line",))
 
 
-@pytest.mark.parametrize("line", ["", "   ", 'Say "hello"', "two\nlines"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "",
+        "   ",
+        'Say "hello"',
+        "two\nlines",
+        "two\rlines",
+        "two lines",  # noqa: RUF001 (the real separator is what must be refused)
+        "two lines",  # noqa: RUF001 (the real separator is what must be refused)
+        "two\u0085lines",  # next line
+        "two\x0blines",  # vertical tab
+        "two\x0clines",  # form feed
+        "Say “hello”",  # curly double quotes
+        "Say „hello‟",  # low and reversed curly quotes
+        "Say «hello»",  # guillemets
+    ],
+)
 def test_ta_refuses_a_line_that_could_break_out_of_its_quotes(line: str) -> None:
     with pytest.raises(PromptTemplateError, match="image text line"):
-        build_prompt(TA_V1, TEXT_BRIEF, "1:1", (line,))
+        build_prompt(PromptTemplate.TA_V1, TEXT_BRIEF, "1:1", (line,))
