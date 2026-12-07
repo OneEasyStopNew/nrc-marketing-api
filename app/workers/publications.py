@@ -87,7 +87,7 @@ from app.services.publications import (
     tenant_paused,
 )
 from app.services.storage import ObjectStorage, StorageError
-from app.workers.common import WorkerConfigError, backoff_seconds
+from app.workers.common import WorkerConfigError, backoff_seconds, lease_seconds
 
 if TYPE_CHECKING:
     from app.workers.connector import LeasedEvent, Step
@@ -1138,6 +1138,9 @@ def check_live_publishing(settings: Settings, guard: ApprovalGuard | None) -> No
         problems.append("missing TOKEN_ENCRYPTION_KEY")
     if not settings.aws_s3_bucket:
         problems.append("missing AWS_S3_BUCKET (image and video posts need storage)")
+    if settings.publication_submit_timeout_seconds >= lease_seconds(settings):
+        # The send must end inside the lease renewed just before it.
+        problems.append("PUBLICATION_SUBMIT_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS")
     if problems:
         raise WorkerConfigError(f"PUBLISHING_MODE=live refused: {'; '.join(problems)}")
 
@@ -1159,6 +1162,7 @@ def build_publishing(settings: Settings, http: httpx.AsyncClient) -> Publishing:
                 graph_base_url=str(settings.meta_graph_base_url),
                 version=settings.meta_graph_version,
                 app_secret=settings.meta_app_secret,
+                submit_timeout=settings.publication_submit_timeout_seconds,
             )
     elif settings.publishing_mode == "simulator":
         logger.warning(

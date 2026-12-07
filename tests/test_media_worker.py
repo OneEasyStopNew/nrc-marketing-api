@@ -16,8 +16,10 @@ from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID, uuid4
 
+import boto3
 import httpx
 import pytest
+from botocore.config import Config as BotoConfig
 from PIL import Image
 from sqlalchemy import Row, text
 from sqlalchemy.exc import OperationalError
@@ -26,6 +28,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.api.deps import get_optional_storage, get_storage
 from app.core.config import LEASE_MIN_SECONDS, Settings, get_settings
 from app.services.scanning import (
+    GUARDDUTY_TAG,
+    GuardDutyScanner,
     MalwareScanner,
     ScanOutcome,
     ScanUnavailableError,
@@ -216,6 +220,16 @@ async def _quarantined(
     assert done.json()["status"] == "QUARANTINED"
     asset_id: str = upload["asset_id"]
     return asset_id
+
+
+def _raw_client() -> Any:
+    # A plain client, to tag object versions the way GuardDuty does.
+    return boto3.client(
+        "s3",
+        endpoint_url=ENDPOINT,
+        region_name="us-east-1",
+        config=BotoConfig(s3={"addressing_style": "path"}),
+    )
 
 
 def _key() -> str:
@@ -812,6 +826,316 @@ async def test_only_due_uploads_waiting_for_inspection_are_leased(
     assert await _run(sessions, storage, scanner, settings) == 0
 
 
+# ---- GuardDuty verdicts: the real scanner reading the tag of the pinned version
+
+
+def _guardduty(storage: ObjectStorage) -> GuardDutyScanner:
+    return GuardDutyScanner([storage])
+
+
+async def _where(
+    connection: AsyncConnection, tenant: SeededTenant, asset_id: str
+) -> tuple[str, str, str]:
+    # bucket, key and the pinned version of an upload: where its scan tag is read.
+    rows = await _owner_sql(
+        connection,
+        tenant,
+        "SELECT bucket, s3_key, s3_version_id FROM media_uploads WHERE id = :id",
+        {"id": UUID(asset_id)},
+    )
+    return rows[0].bucket, rows[0].s3_key, rows[0].s3_version_id
+
+
+def _tag(where: tuple[str, str, str], value: str, *, version: str = "") -> None:
+    # What GuardDuty does when it has scanned a version: tags it with the result.
+    bucket, key, pinned = where
+    _raw_client().put_object_tagging(
+        Bucket=bucket,
+        Key=key,
+        VersionId=version or pinned,
+        Tagging={"TagSet": [{"Key": GUARDDUTY_TAG, "Value": value}]},
+    )
+
+
+@needs_seaweedfs
+@pytest.mark.parametrize(
+    ("status", "state", "reason", "deferred"),
+    [
+        pytest.param("THREATS_FOUND", "REJECTED", "MALWARE_DETECTED", False),
+        pytest.param("UNSUPPORTED", "REJECTED", "INSPECTION_FAILED", False),
+        pytest.param("ACCESS_DENIED", "QUARANTINED", "SCAN_UNAVAILABLE", True),
+        pytest.param("FAILED", "QUARANTINED", "SCAN_UNAVAILABLE", True),
+        pytest.param("SOMETHING_NEW", "QUARANTINED", "SCAN_UNAVAILABLE", True),
+    ],
+)
+async def test_a_result_other_than_no_threats_found_never_makes_an_upload_ready(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+    status: str,
+    state: str,
+    reason: str,
+    deferred: bool,
+) -> None:
+    asset_id = await _quarantined(client, auth, world.a)
+    _tag(await _where(connection, world.a, asset_id), status)
+
+    assert await _run(sessions, storage, _guardduty(storage), settings) == 1
+
+    row = await _row(connection, world.a, asset_id)
+    assert (row.state, row.reason_code, row.deferred) == (state, reason, deferred)
+    assert await _assets(connection, world.a) == []
+    read = await client.get(f"{ASSETS}/{asset_id}", headers=auth("creator-a", world.a.tenant_id))
+    assert read.status_code == 404
+    if status == "THREATS_FOUND":
+        # A real verdict is recorded as scan evidence, never as simulated.
+        assert (row.scan_engine, row.scan_simulated) == ("GUARDDUTY_S3", False)
+        assert row.scanned_at is not None
+    else:
+        assert row.scan_engine is None
+
+
+@needs_seaweedfs
+async def test_no_threats_found_makes_the_upload_ready_with_guardduty_as_the_engine(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+) -> None:
+    asset_id = await _quarantined(client, auth, world.a)
+    _tag(await _where(connection, world.a, asset_id), "NO_THREATS_FOUND")
+
+    assert await _run(sessions, storage, _guardduty(storage), settings) == 1
+
+    row = await _row(connection, world.a, asset_id)
+    assert (row.state, row.scan_engine, row.scan_simulated) == ("READY", "GUARDDUTY_S3", False)
+    assert row.scanned_at is not None
+    assert len(await _assets(connection, world.a)) == 1
+    body = await _status(client, auth, world.a, asset_id)
+    assert body["scan"]["simulated"] is False
+    assert body["scan"]["engine"] == "GUARDDUTY_S3"
+
+
+@needs_seaweedfs
+async def test_an_upload_without_a_tag_waits_then_passes_when_it_appears(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    stale = settings.model_copy(update={"malware_scan_stale_after_seconds": 60})
+    scanner = _guardduty(storage)
+    asset_id = await _quarantined(client, auth, world.a)
+
+    with caplog.at_level(logging.INFO):
+        assert await _run(sessions, storage, scanner, stale) == 1
+
+    row = await _row(connection, world.a, asset_id)
+    assert (row.state, row.reason_code, row.deferred) == ("QUARANTINED", "SCAN_UNAVAILABLE", True)
+    # Young enough: no alarm yet.
+    assert not [m for m in _messages(caplog, logging.WARNING) if "no usable scan verdict" in m]
+
+    # Two minutes without a result (past the stale threshold, inside the retry window).
+    await _owner_sql(
+        connection,
+        world.a,
+        "UPDATE media_uploads SET completed_at = now() - interval '2 minutes' WHERE id = :id",
+        {"id": UUID(asset_id)},
+    )
+    await _make_due(connection, world.a, asset_id)
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        assert await _run(sessions, storage, scanner, stale) == 1
+    warnings = [m for m in _messages(caplog, logging.WARNING) if "no usable scan verdict" in m]
+    assert len(warnings) == 1
+    assert asset_id in warnings[0]
+
+    # GuardDuty tags the version: the next attempt passes.
+    _tag(await _where(connection, world.a, asset_id), "NO_THREATS_FOUND")
+    await _make_due(connection, world.a, asset_id)
+    assert await _run(sessions, storage, scanner, stale) == 1
+    assert (await _row(connection, world.a, asset_id)).state == "READY"
+
+
+@needs_seaweedfs
+async def test_a_failed_scan_ends_as_inspection_failed_when_the_window_closes(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+) -> None:
+    scanner = _guardduty(storage)
+    asset_id = await _quarantined(client, auth, world.a)
+    _tag(await _where(connection, world.a, asset_id), "ACCESS_DENIED")
+    assert await _run(sessions, storage, scanner, settings) == 1
+    assert (await _row(connection, world.a, asset_id)).reason_code == "SCAN_UNAVAILABLE"
+
+    await _owner_sql(
+        connection,
+        world.a,
+        "UPDATE media_uploads SET completed_at = now() - interval '2 days' WHERE id = :id",
+        {"id": UUID(asset_id)},
+    )
+    await _make_due(connection, world.a, asset_id)
+    assert await _run(sessions, storage, scanner, settings) == 1
+
+    final = await _row(connection, world.a, asset_id)
+    assert (final.state, final.reason_code) == ("REJECTED", "INSPECTION_FAILED")
+    assert await _assets(connection, world.a) == []
+
+
+@needs_seaweedfs
+@pytest.mark.parametrize(
+    ("tag", "outcome"),
+    [
+        pytest.param(None, "no tag", id="no-tag"),
+        pytest.param("FAILED", "FAILED", id="failed"),
+        pytest.param("SOMETHING_NEW", "unknown tag value", id="unknown-value"),
+    ],
+)
+async def test_an_upload_with_no_clean_tag_is_rejected_past_the_window_and_the_log_says_why(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    storage: ObjectStorage,
+    sessions: Sessions,
+    settings: Settings,
+    caplog: pytest.LogCaptureFixture,
+    tag: str | None,
+    outcome: str,
+) -> None:
+    # The window closes with the tag absent (or never clean): fail closed with the existing
+    # INSPECTION_FAILED, and the log line with ids only is the record of the scan outcome.
+    scanner = _guardduty(storage)
+    asset_id = await _quarantined(client, auth, world.a)
+    if tag is not None:
+        _tag(await _where(connection, world.a, asset_id), tag)
+    await _owner_sql(
+        connection,
+        world.a,
+        "UPDATE media_uploads SET completed_at = now() - interval '2 days' WHERE id = :id",
+        {"id": UUID(asset_id)},
+    )
+
+    with caplog.at_level(logging.INFO, logger=WORKER_LOGGER):
+        assert await _run(sessions, storage, scanner, settings) == 1
+
+    final = await _row(connection, world.a, asset_id)
+    assert (final.state, final.reason_code) == ("REJECTED", "INSPECTION_FAILED")
+    assert final.scan_engine is None
+    assert await _assets(connection, world.a) == []
+    ended = [m for m in _messages(caplog, logging.WARNING) if "ended without a clean scan" in m]
+    assert len(ended) == 1
+    assert f"upload={asset_id}" in ended[0]
+    assert f"outcome={outcome}" in ended[0]
+
+
+@needs_seaweedfs
+async def test_a_clean_verdict_for_an_older_copy_of_the_key_does_not_pass_the_upload(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+) -> None:
+    # The same key is uploaded twice before it is completed. The first copy was scanned clean
+    # (tagged clean); the upload is pinned to the second, which has no tag yet.
+    content = _png()
+    headers = auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": _key()})
+    created = await client.post(UPLOADS, headers=headers, json=_body(world.a, content), timeout=30)
+    assert created.status_code == 201, created.text
+    upload = created.json()
+    for _ in range(2):
+        stored = await _put(upload["upload"], content)
+        assert stored.status_code == 200, stored.text
+    asset_id = upload["asset_id"]
+    done = await client.post(
+        f"{ASSETS}/{asset_id}/complete", headers=auth("creator-a", world.a.tenant_id)
+    )
+    assert done.status_code == 202, done.text
+
+    bucket, key, pinned = await _where(connection, world.a, asset_id)
+    older = [
+        v["VersionId"]
+        for v in _raw_client().list_object_versions(Bucket=bucket, Prefix=key)["Versions"]
+        if v["VersionId"] != pinned
+    ]
+    assert len(older) == 1
+    _tag((bucket, key, pinned), "NO_THREATS_FOUND", version=older[0])
+    scanner = _guardduty(storage)
+
+    assert await _run(sessions, storage, scanner, settings) == 1
+
+    row = await _row(connection, world.a, asset_id)
+    assert (row.state, row.reason_code) == ("QUARANTINED", "SCAN_UNAVAILABLE")
+    assert await _assets(connection, world.a) == []
+
+    # Only a tag on the pinned version passes it.
+    _tag((bucket, key, pinned), "NO_THREATS_FOUND")
+    await _make_due(connection, world.a, asset_id)
+    assert await _run(sessions, storage, scanner, settings) == 1
+    assert (await _row(connection, world.a, asset_id)).state == "READY"
+
+
+@needs_seaweedfs
+@pytest.mark.parametrize(
+    ("status", "parsed"),
+    [
+        pytest.param(None, False, id="no-tag-yet"),
+        pytest.param("THREATS_FOUND", False, id="threats-found"),
+        pytest.param("UNSUPPORTED", False, id="unsupported"),
+        pytest.param("ACCESS_DENIED", False, id="access-denied"),
+        pytest.param("FAILED", False, id="failed"),
+        pytest.param("NO_THREATS_FOUND", True, id="no-threats-found"),
+    ],
+)
+async def test_no_parser_reads_the_file_before_a_clean_verdict(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    sessions: Sessions,
+    storage: ObjectStorage,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str | None,
+    parsed: bool,
+) -> None:
+    inspected: list[Path] = []
+    real = media_worker._inspect_file
+
+    async def spy(run: Any, upload: Any, path: Path) -> Any:
+        inspected.append(path)
+        return await real(run, upload, path)
+
+    monkeypatch.setattr(media_worker, "_inspect_file", spy)
+    asset_id = await _quarantined(client, auth, world.a)
+    if status is not None:
+        _tag(await _where(connection, world.a, asset_id), status)
+
+    assert await _run(sessions, storage, _guardduty(storage), settings) == 1
+
+    # ffprobe, ffmpeg and the image decoder all start from _inspect_file.
+    assert bool(inspected) is parsed
+
+
 # ---- Startup refusals
 
 
@@ -820,13 +1144,6 @@ def test_worker_refuses_to_start_without_a_bucket(settings: Settings) -> None:
 
     with pytest.raises(WorkerConfigError, match="AWS_S3_BUCKET"):
         build_dependencies(unconfigured)
-
-
-def test_worker_refuses_to_start_in_live_mode_without_a_scanner(settings: Settings) -> None:
-    live = settings.model_copy(update={"malware_scan_mode": "live"})
-
-    with pytest.raises(WorkerConfigError, match="MALWARE_SCAN_MODE=live"):
-        build_dependencies(live)
 
 
 @pytest.mark.parametrize("app_env", ["staging", "production"])
@@ -839,11 +1156,40 @@ def test_worker_refuses_the_simulator_outside_development(settings: Settings, ap
 
 
 def test_worker_starts_with_storage_and_the_labelled_simulator(settings: Settings) -> None:
-    built_storage, scanner = build_dependencies(settings)
+    built_storage, _, scanner = build_dependencies(settings)
 
     assert built_storage.bucket == BUCKET
     assert isinstance(scanner, SimulatedScanner)
     assert (scanner.engine, scanner.simulated) == ("SIMULATED", True)
+
+
+def test_worker_starts_with_the_guardduty_scanner_in_live_mode(
+    settings: Settings,
+) -> None:
+    live = settings.model_copy(update={"app_env": "staging", "malware_scan_mode": "live"})
+
+    built_storage, _, scanner = build_dependencies(live)
+
+    assert built_storage.bucket == BUCKET
+    assert isinstance(scanner, GuardDutyScanner)
+    assert (scanner.engine, scanner.simulated) == ("GUARDDUTY_S3", False)
+
+
+def test_the_live_scanner_reads_the_tags_of_both_buckets(settings: Settings) -> None:
+    # GuardDuty protects the media bucket and the policy source bucket.
+    live = settings.model_copy(
+        update={
+            "app_env": "staging",
+            "malware_scan_mode": "live",
+            "policy_source_bucket": "nrc-test-policy",
+        }
+    )
+
+    _, policy_storage, scanner = build_dependencies(live)
+
+    assert policy_storage is not None
+    assert isinstance(scanner, GuardDutyScanner)
+    assert set(scanner._tags) == {BUCKET, "nrc-test-policy"}
 
 
 # ---- Tenants

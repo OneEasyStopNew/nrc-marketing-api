@@ -11,6 +11,7 @@ job/outbox worker). Instagram is NRC-15. Frontend samples: `contracts/examples/p
 |---|---|
 | `POST /publications` | `creative_id`, `creative_version`, `approval_id`, `approval_manifest_hash`, `channel_account_id`, `content_type` (`text`, `image`, `short_video`), `asset_id` (media only), and `publish_now: true` or `scheduled_local_time` + `timezone` (IANA). `Idempotency-Key` required. Answers `202` after the publication, attempt 1, its carrier job and the dispatch event are committed. |
 | `GET /publications`, `GET /publications/{id}` | Newest first, filters `state`, `creative_id`, `channel_account_id`. Readers see only their studies and accounts their groups can see (others are 404). Reading never calls Meta. |
+| `POST /publications/search` | The Publications page: filters, sort, page, tab counts and calendar days, in the UI's shape. Read only, no `Idempotency-Key`. See `docs/publications-search.md`. |
 | `POST /publications/{id}/reschedule` | `If-Match` version. QUEUED or SCHEDULED only. |
 | `POST /publications/{id}/cancel` | `If-Match`. Refused once the post may be live (`details.residual_risk`). |
 | `POST /publications/{id}/retry` | `If-Match`. FAILED or BLOCKED only; a new attempt. Never for UNKNOWN. |
@@ -119,6 +120,10 @@ Docs checked 1 Dec 2026: developers.facebook.com/docs/pages-api/posts,
   (`publishing_mode`) so the UI can show a simulator banner.
 - The worker now needs `TOKEN_ENCRYPTION_KEY` (to open Page tokens) and the bucket (to sign media
   URLs); on staging both come from Secrets Manager / the IAM role like the API's.
+- `PUBLICATION_SUBMIT_TIMEOUT_SECONDS` (default 45, below `WORKER_LEASE_SECONDS`): read timeout
+  of the Graph calls that create or upload. Meta fetches the image from the signed URL before it
+  answers `/photos`, so the worker's `HTTP_TIMEOUT_SECONDS` (5 s) is too short there; lookups
+  keep it. First real post on staging: `docs/first-real-post.md`.
 - Migration `2f8f82d7391c` (after NRC-31's `b7d1e4a9c352`): four tables with RLS. The worker's
   reads on `creatives`, `study_snapshots`, `validation_runs` (NRC-7) and `policy_bundles` (NRC-4)
   come from those revisions; this one leaves them alone. Rollback: `alembic downgrade

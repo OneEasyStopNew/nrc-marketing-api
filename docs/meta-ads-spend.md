@@ -223,7 +223,7 @@ SELECT, INSERT and UPDATE `ad_spend_syncs` (asking for a sync upserts it). `mark
 may SELECT, INSERT and UPDATE the first three; `ad_daily_metrics` gets SELECT, INSERT and DELETE
 (a sync replaces its window and never updates a row). The
 worker may now SELECT `social_set_ad_accounts` (to decrypt the token). Migration
-`7f19e5eae716` (after NRC-51's `3fead7c51ed6`); its downgrade drops the figures, which the next
+`7f19e5eae716` (after NRC-40's `6c2f8e4a9d31`); its downgrade drops the figures, which the next
 sync reads again.
 
 ## Settings

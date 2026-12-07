@@ -157,10 +157,17 @@ _DISCLOSURE_PATTERNS: Final = (
     re.compile(r"\bvoluntary\b", _FLAGS),
 )
 _FACTS_RULE: Final = "REC-08"
-_AGE_RANGE: Final = re.compile(
-    # "aged 18 to 75", "ages 18-75", and both with an en dash.
-    r"\bage[sd]?\s+([0-9]{1,3})\s*(?:to|and|[-\u2013])\s*([0-9]{1,3})\b",
-    _FLAGS,
+_AGE_DASH: Final = r"\s*(?:to|and|[-\u2013])\s*"
+_AGE_RANGES: Final = tuple(
+    re.compile(pattern, _FLAGS)
+    for pattern in (
+        # "aged 18 to 75", "ages 18-75", and both with an en dash.
+        rf"\bage[sd]?\s+([0-9]{{1,3}}){_AGE_DASH}([0-9]{{1,3}})\b",
+        # "between the ages of 18 and 75".
+        rf"\bbetween\s+the\s+ages?\s+of\s+([0-9]{{1,3}}){_AGE_DASH}([0-9]{{1,3}})\b",
+        # "18 to 75 years old", "18-75 years of age".
+        rf"\b([0-9]{{1,3}}){_AGE_DASH}([0-9]{{1,3}})\s*(?:years?|yrs?)(?:[\s-]+old|\s+of\s+age)\b",
+    )
 )
 _AMOUNT: Final = re.compile(r"\$\s?[0-9][0-9,]*", _FLAGS)
 
@@ -248,10 +255,20 @@ def _disclosure(text: str, facts: StudyFacts) -> list[Hit]:
     ]
 
 
+def _age_ranges(text: str) -> list[re.Match[str]]:
+    # One range per place in the text: "aged 18 to 80 years old" matches two wordings but states
+    # one range. The first wording to reach the numbers wins.
+    found: dict[int, re.Match[str]] = {}
+    for pattern in _AGE_RANGES:
+        for match in pattern.finditer(text):
+            found.setdefault(match.start(1), match)
+    return [found[start] for start in sorted(found)]
+
+
 def _study_facts(text: str, facts: StudyFacts) -> list[Hit]:
     hits = [
         _age_hit(match, facts)
-        for match in _AGE_RANGE.finditer(text)
+        for match in _age_ranges(text)
         if (int(match.group(1)), int(match.group(2))) != (facts.min_age, facts.max_age)
     ]
     if facts.compensation_statement is None:

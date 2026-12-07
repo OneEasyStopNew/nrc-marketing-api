@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from app.core.errors import AppError
 from app.models import Approval
 from app.models.enums import (
     ApprovalDecision,
@@ -36,6 +37,7 @@ from app.services.approval_gate import (
     LatestSnapshot,
     StoredRun,
     VersionState,
+    _content_hash,
     evaluate,
     manifest_sha256,
     media_blockers,
@@ -438,3 +440,9 @@ def test_a_run_of_another_text_or_policy_is_stale() -> None:
 
     assert _brief_codes(other_text) == ["VALIDATION_STALE"]
     assert _brief_codes(other_policy) == ["VALIDATION_STALE"]
+
+
+def test_the_content_hash_refuses_a_kind_the_gate_does_not_check() -> None:
+    # Image text is advice, not an approval input: it must not quietly hash the brief (api#56).
+    with pytest.raises(AppError, match="image_text"):
+        _content_hash(ValidationInputKind.IMAGE_TEXT, prompt="p", caption="c", checksum=None)
