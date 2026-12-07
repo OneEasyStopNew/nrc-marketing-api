@@ -308,9 +308,11 @@ async def _event(
     study_id: UUID | None = None,
     details: dict[str, object] | None = None,
 ) -> None:
-    # A plain INSERT (no RETURNING): the worker role may insert audit rows but not read them.
+    # The id is made here so the INSERT needs no RETURNING (which needs SELECT): the worker role
+    # may insert audit rows but not read them.
     await db.execute(
         insert(AdRunEvent).values(
+            id=uuid4(),
             tenant_id=tenant_id,
             ad_run_id=run_id,
             study_id=study_id,
@@ -1043,28 +1045,29 @@ async def reconcile(
     Raises:
         AdRunStateError: nothing to reconcile, or the call may still be running (wait for
             ADS_IN_FLIGHT_GRACE_SECONDS after it started).
-        DependencyUnavailable-like MetaAdsRefusedError: Meta did not answer the lookup.
+        MetaAdsRefusedError: Meta did not answer the lookup.
     """
     run = await _find(db, ctx, run_id, lock=True)
     if run.pending_operation is None or _in_grace(run, rt):
         # Within the grace period the call may still be running at Meta: wait, then look.
         raise _busy(run, "reconciled")
     operation, step = run.pending_operation, run.pending_step
+    account = run.meta_ad_account_id
+    name = _object_name(run, step) if step is not None else None
     token = await _token(db, rt, run, strict=False)
-    await db.rollback()
-    if operation is AdOperation.CREATE and step is not None:
+    await db.rollback()  # expires run: read nothing from it until it is locked again
+    if operation is AdOperation.CREATE and step is not None and name is not None:
         try:
-            found = await rt.api.find_by_name(
-                token, run.meta_ad_account_id, step, _object_name(run, step)
-            )
+            found = await rt.api.find_by_name(token, account, step, name)
         except MetaAdsError as error:
             raise MetaAdsRefusedError(
                 "Meta did not answer the lookup; nothing changed.", details=_meta_details(error)
             ) from None
         run = await _locked(db, ctx.tenant_id, run_id)
         if run.pending_operation is not operation or run.pending_step is not step:
+            busy = _busy(run, "reconciled")
             await db.rollback()
-            raise _busy(run, "reconciled")
+            raise busy
         if found is not None:
             _store_id(run, step, found)
         _clear_pending(run)
@@ -1093,9 +1096,10 @@ async def _reconcile_live(
 ) -> None:
     run = await _locked(db, ctx.tenant_id, run_id)
     campaign_id, ad_set_id = run.meta_campaign_id, run.meta_ad_set_id
+    busy = _busy(run, "reconciled")
     await db.rollback()
     if campaign_id is None or ad_set_id is None:
-        raise _busy(run, "reconciled")
+        raise busy
     try:
         campaign = await rt.api.read_object(token, campaign_id)
         ad_set = await rt.api.read_object(token, ad_set_id)
