@@ -551,11 +551,13 @@ async def _guard(db: AsyncSession, rt: AdsRuntime, publication: Publication) -> 
     if rt.guard is None:
         raise _not_allowed("APPROVAL_GUARD_UNAVAILABLE", "The approval check is not available.")
     try:
+        # NRC-32: the approval must cover exactly the published media, in order.
+        approved = await publications.media_ids(db, publication)
         placement = await publications.publication_placement(
             db, publication.tenant_id, publication, publication.channel
         )
         await publications.check_approval(
-            db, rt.guard, publication.tenant_id, publication, placement, rt.clock()
+            db, rt.guard, publication.tenant_id, publication, placement, rt.clock(), approved
         )
     except PublicationBlockedError as error:
         raise _not_allowed(error.reason, error.message, **error.details) from None

@@ -24,6 +24,14 @@ approval after its upload and before finish_reel. A restart before that mark re-
 everything and goes on with the recorded container; after it, the outcome is looked up by the
 container, never published again.
 
+NRC-32 puts carousels, Stories and Facebook multi-photo posts and Page Stories on the same
+"staged" path: every preparatory provider id (carousel item containers, the carousel container,
+unpublished photos, a Story's video id) is committed before the next call, a restart resumes with
+the recorded ids, and the call that makes the post visible is sent only after the approval is
+checked again on a fresh clock and publish_requested_at is committed. A failure while preparing
+(an item refused, an item container in ERROR) publishes nothing: the visible call is never
+reached.
+
 The database is the schedule authority: the outbox row's available_at is the timer, and
 repair_schedules() re-creates the dispatch event of any due publication that lost it. In AWS,
 EventBridge Scheduler would only nudge the worker at dispatch_at (see docs/publications.md).
@@ -68,6 +76,7 @@ from app.services.providers.instagram_publisher import (
     DAILY_LIMIT_SUBCODE,
     ContainerKind,
     ContainerPhase,
+    ContainerStatus,
     HttpInstagramPublisher,
     InstagramPublisher,
 )
@@ -103,6 +112,7 @@ from app.services.publications import (
     check_approval,
     dispatch_event,
     has_provider_id,
+    media_ids,
     publication_placement,
     tenant_paused,
 )
@@ -136,8 +146,12 @@ CONTAINER_EXPIRED: Final = "INSTAGRAM_CONTAINER_EXPIRED"
 CONTAINER_TIMEOUT: Final = "INSTAGRAM_CONTAINER_TIMEOUT"
 # Waits: Instagram's own publishing quota for the account is used up.
 PROVIDER_DAILY_LIMIT: Final = "PROVIDER_DAILY_LIMIT"
+# NRC-32: a carousel item container in ERROR (details.position says which); nothing was published.
+CAROUSEL_ITEM_FAILED: Final = "INSTAGRAM_CAROUSEL_ITEM_FAILED"
 # Meta's guidance: poll a container about once a minute.
 CONTAINER_POLL_SECONDS: Final = 60.0
+# Facebook content sent in steps, with a publish mark before the visible call (NRC-32).
+_FACEBOOK_STAGED: Final = frozenset({ContentType.MULTI_IMAGE, ContentType.STORY})
 _DAY_SECONDS: Final = 86_400
 # state_code of a PUBLISHED publication whose send went to the simulator.
 SIMULATED: Final = "SIMULATED"
@@ -360,10 +374,10 @@ class PublicationDispatchHandler:
                 return await self._begin(db, publication, attempt, step)
             case PublicationState.VALIDATING:
                 return await self._validate_and_submit(db, publication, attempt, step)
-            case PublicationState.SUBMITTING if _instagram_not_yet_published(publication, attempt):
-                # Instagram before media_publish (container processing, or a restart): nothing
-                # can be visible, so it goes on with the recorded container.
-                return await self._resume_instagram(db, publication, attempt, step)
+            case PublicationState.SUBMITTING if _not_yet_published(publication, attempt):
+                # A staged send before its publish mark (container processing, or a restart):
+                # nothing can be visible, so it goes on with the recorded ids.
+                return await self._resume_staged(db, publication, attempt, step)
             case PublicationState.SUBMITTING:
                 # A worker stopped after committing SUBMITTING: Meta may have the post.
                 return await self._unknown(
@@ -417,6 +431,8 @@ class PublicationDispatchHandler:
             error = blocked(BlockReason.APPROVAL_GUARD_UNAVAILABLE)
             await self._finish(db, publication, attempt, PublicationState.BLOCKED, error, step)
             return None
+        # The approved media in order (a read; the guard is still the first write).
+        approved = await media_ids(db, publication)
         try:
             # The guard is the first write of this transaction (the placement is a read): it may
             # commit its own evidence when it refuses. The approval must cover this account.
@@ -424,7 +440,13 @@ class PublicationDispatchHandler:
                 db, publication.tenant_id, publication, publication.channel
             )
             await check_approval(
-                db, self._p.guard, publication.tenant_id, publication, placement, step.now
+                db,
+                self._p.guard,
+                publication.tenant_id,
+                publication,
+                placement,
+                step.now,
+                approved,
             )
         except PublicationBlockedError as error:
             await self._finish(db, publication, attempt, PublicationState.BLOCKED, error, step)
@@ -465,7 +487,7 @@ class PublicationDispatchHandler:
             await self._finish(db, locked, attempt, PublicationState.BLOCKED, refusal, step)
             return None
         try:
-            ready = await self._ready(db, locked, step)
+            ready = await self._ready(db, locked, approved, step)
         except PublicationBlockedError as error:
             await self._finish(db, locked, attempt, PublicationState.BLOCKED, error, step)
             return None
@@ -511,8 +533,15 @@ class PublicationDispatchHandler:
         await step.heartbeat(db)
         return await self._submit(db, locked, attempt, ready, step)
 
-    async def _ready(self, db: AsyncSession, publication: Publication, step: Step) -> _Ready:
-        """Re-read everything the post depends on; raises PublicationBlockedError."""
+    async def _ready(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        asset_ids: tuple[UUID, ...],
+        step: Step,
+    ) -> _Ready:
+        """Re-read everything the post depends on, every media item included; raises
+        PublicationBlockedError."""
         publisher, instagram = self._p.publisher, self._p.instagram
         if publisher is None or (
             publication.channel is AccountChannel.INSTAGRAM and instagram is None
@@ -525,7 +554,7 @@ class PublicationDispatchHandler:
                 publication.creative_id,
                 publication.creative_version,
                 publication.content_type,
-                publication.asset_id,
+                asset_ids,
                 Network(publication.channel.value),
             ),
             step.now,
@@ -534,7 +563,7 @@ class PublicationDispatchHandler:
         if account is None:
             raise blocked(BlockReason.ACCOUNT_TOKEN_MISSING)
         token = self._token(account)
-        media_url = await self._media_url(content.media, step.settings)
+        media_urls = tuple([await self._media_url(item, step.settings) for item in content.items])
         return _Ready(
             publisher,
             instagram,
@@ -542,7 +571,7 @@ class PublicationDispatchHandler:
             account.provider_account_id,
             token,
             content,
-            media_url,
+            media_urls,
         )
 
     def _token(self, account: ChannelAccount | None) -> SecretStr:
@@ -553,9 +582,7 @@ class PublicationDispatchHandler:
         except TokenDecryptError:
             raise blocked(BlockReason.ACCOUNT_TOKEN_MISSING) from None
 
-    async def _media_url(self, media: MediaObject | None, settings: Settings) -> str | None:
-        if media is None:
-            return None
+    async def _media_url(self, media: MediaObject, settings: Settings) -> str:
         storage = self._p.media
         if storage is None or storage.bucket != media.bucket:
             raise blocked(BlockReason.MEDIA_STORAGE_UNAVAILABLE)
@@ -585,8 +612,8 @@ class PublicationDispatchHandler:
                 db, publication, attempt, OUTCOME_UNKNOWN, error.message, error.trace_id, step
             )
         except MetaPublishError as error:
-            if publication.channel is AccountChannel.INSTAGRAM:
-                return await self._instagram_refused(db, publication, attempt, error, step)
+            if _staged(publication):
+                return await self._staged_refused(db, publication, attempt, error, step)
             return await self._refused(db, publication, attempt, error, step)
         except PublicationBlockedError as error:
             await self._finish(db, publication, attempt, PublicationState.BLOCKED, error, step)
@@ -613,6 +640,10 @@ class PublicationDispatchHandler:
                 )
             case ContentType.SHORT_VIDEO:
                 return await self._send_reel(db, publication, attempt, ready, step)
+            case ContentType.MULTI_IMAGE:
+                return await self._send_multi_photo(db, publication, attempt, ready, step)
+            case ContentType.STORY:
+                return await self._send_page_story(db, publication, attempt, ready, step)
             case _:
                 raise blocked(BlockReason.CHANNEL_NOT_SUPPORTED)
 
@@ -639,6 +670,65 @@ class PublicationDispatchHandler:
             ready.page_id, ready.token, video_id, ready.content.caption
         )
 
+    async def _send_multi_photo(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        ready: _Ready,
+        step: Step,
+    ) -> PostReceipt:
+        """Facebook multi-photo post: each photo uploaded unpublished (its id committed before the
+        next upload), the approval again, the publish mark committed, then the one /feed post
+        that shows them."""
+        photos = list(attempt.provider_child_ids or ())
+        for url in ready.media_urls[len(photos) :]:
+            photo_id = await ready.publisher.upload_unpublished_photo(
+                ready.page_id, ready.token, url
+            )
+            photos.append(photo_id)
+            await _record_children(db, attempt, photos, step)
+        await self._approve_then_mark(db, publication, attempt, step)
+        return await ready.publisher.publish_multi_photo(
+            ready.page_id, ready.token, photos, ready.content.caption
+        )
+
+    async def _send_page_story(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        ready: _Ready,
+        step: Step,
+    ) -> PostReceipt:
+        """Facebook Page Story: an unpublished photo, or a video upload session and its file,
+        recorded first; then the approval again and the publish mark; then photo_stories or the
+        video finish."""
+        publisher, media = ready.publisher, ready.content.media
+        if media is None:
+            raise blocked(BlockReason.MEDIA_NOT_FOUND)
+        video = _is_video(media)
+        media_id = attempt.provider_media_id
+        if media_id is None:
+            if video:
+                media_id = await publisher.start_video_story(ready.page_id, ready.token)
+            else:
+                media_id = await publisher.upload_unpublished_photo(
+                    ready.page_id, ready.token, ready.media_urls[0]
+                )
+            await _update_attempt(db, attempt, provider_media_id=media_id)
+            # Recorded before anything can become visible, so any later doubt is looked up.
+            await db.commit()
+            await step.heartbeat(db)
+        if video:
+            # The same hosted-file upload to rupload as a Reel.
+            await publisher.upload_reel(media_id, ready.token, ready.media_urls[0])
+            await step.heartbeat(db)
+        await self._approve_then_mark(db, publication, attempt, step)
+        if video:
+            return await publisher.finish_video_story(ready.page_id, ready.token, media_id)
+        return await publisher.publish_photo_story(ready.page_id, ready.token, media_id)
+
     async def _send_instagram(
         self,
         db: AsyncSession,
@@ -654,24 +744,20 @@ class PublicationDispatchHandler:
             raise blocked(BlockReason.PUBLISHING_DISABLED)
         container_id = attempt.provider_container_id
         if container_id is None:
-            kind = (
-                ContainerKind.REELS
-                if publication.content_type is ContentType.SHORT_VIDEO
-                else ContainerKind.IMAGE
-            )
-            container_id = await instagram.create_container(
-                ready.account_ref, ready.token, kind, ready.media_url or "", ready.content.caption
-            )
-            await _update_attempt(db, attempt, provider_container_id=container_id)
-            # Recorded before it is polled or published: a restart resumes with this container.
-            await db.commit()
-            await step.heartbeat(db)
-            logger.info(
-                "instagram container created publication=%s tenant=%s container=%s",
-                publication.id,
-                publication.tenant_id,
-                container_id,
-            )
+            if publication.content_type is ContentType.MULTI_IMAGE:
+                made = await self._make_carousel(db, publication, attempt, instagram, ready, step)
+                if isinstance(made, _Handled):
+                    return made
+                container_id = made
+            else:
+                container_id = await instagram.create_container(
+                    ready.account_ref,
+                    ready.token,
+                    _container_kind(publication.content_type, ready.content.media),
+                    ready.media_urls[0],
+                    ready.content.caption,
+                )
+                await _record_container(db, publication, attempt, container_id, step)
         status = await instagram.container_status(container_id, ready.token)
         match status.phase:
             case ContainerPhase.IN_PROGRESS:
@@ -685,8 +771,11 @@ class PublicationDispatchHandler:
                 await self._finish(db, publication, attempt, PublicationState.FAILED, failure, step)
                 return _Handled(None)
             case ContainerPhase.EXPIRED:
-                # Never published (that is what expired means): drop it and make a new one.
-                await _update_attempt(db, attempt, provider_container_id=None)
+                # Never published (that is what expired means): drop it and make a new one. A
+                # carousel's items are as old, so they are made again too.
+                await _update_attempt(
+                    db, attempt, provider_container_id=None, provider_child_ids=None
+                )
                 await db.commit()
                 return _Handled(step.settings.publication_poll_seconds)
             case ContainerPhase.PUBLISHED:
@@ -700,15 +789,69 @@ class PublicationDispatchHandler:
             return _Handled(
                 await self._quota_hold(db, publication, attempt, quota.window_seconds, step)
             )
-        # The approval again, after the container and quota calls: it may have expired or been
-        # withdrawn while the container processed. A refusal ends BLOCKED with no mark written.
-        await self._recheck_approval(db, publication)
-        await _update_attempt(db, attempt, publish_requested_at=step.now)
-        # From this commit on the post may be live: this attempt is reconciled, never resent.
-        await db.commit()
-        await step.heartbeat(db)
+        await self._approve_then_mark(db, publication, attempt, step)
         published = await instagram.publish_container(ready.account_ref, ready.token, container_id)
         return PostReceipt(post_id=published.media_id, media_id=None, trace_id=published.trace_id)
+
+    async def _make_carousel(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        instagram: InstagramPublisher,
+        ready: _Ready,
+        step: Step,
+    ) -> str | _Handled:
+        """The item containers in the approved order (each id committed before the next call),
+        all FINISHED, then the CAROUSEL container. Nothing here can be visible."""
+        children = list(attempt.provider_child_ids or ())
+        for item, url in zip(
+            ready.content.items[len(children) :], ready.media_urls[len(children) :], strict=True
+        ):
+            kind = ContainerKind.CAROUSEL_VIDEO if _is_video(item) else ContainerKind.CAROUSEL_IMAGE
+            children.append(
+                await instagram.create_container(ready.account_ref, ready.token, kind, url, None)
+            )
+            await _record_children(db, attempt, children, step)
+        for position, child in enumerate(children):
+            status = await instagram.container_status(child, ready.token)
+            match status.phase:
+                case ContainerPhase.FINISHED:
+                    continue
+                case ContainerPhase.IN_PROGRESS:
+                    return _Handled(await self._container_wait(db, publication, attempt, step))
+                case ContainerPhase.EXPIRED:
+                    # Unused for 24 h: nothing was published. Make every item again.
+                    await _update_attempt(db, attempt, provider_child_ids=None)
+                    await db.commit()
+                    return _Handled(step.settings.publication_poll_seconds)
+                case ContainerPhase.ERROR | ContainerPhase.PUBLISHED:
+                    # ERROR: Instagram refused the item. PUBLISHED cannot happen to an item
+                    # (only its carousel is published), so it is not trusted either.
+                    await self._item_failed(db, publication, attempt, position, status, step)
+                    return _Handled(None)
+        container_id = await instagram.create_carousel(
+            ready.account_ref, ready.token, children, ready.content.caption
+        )
+        await _record_container(db, publication, attempt, container_id, step)
+        return container_id
+
+    async def _item_failed(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        position: int,
+        status: ContainerStatus,
+        step: Step,
+    ) -> None:
+        # One item failed: the carousel is never created, so nothing is published.
+        failure = PublicationBlockedError(
+            CAROUSEL_ITEM_FAILED,
+            f"Carousel item {position + 1}: {status.message} Nothing was published.",
+            {"position": position, "meta_subcode": status.error_subcode},
+        )
+        await self._finish(db, publication, attempt, PublicationState.FAILED, failure, step)
 
     async def _recheck_approval(self, db: AsyncSession, publication: Publication) -> None:
         """Run NRC-12's guard again, on a fresh clock, right before the call (or the publish
@@ -723,33 +866,34 @@ class PublicationDispatchHandler:
         if guard is None:
             raise blocked(BlockReason.APPROVAL_GUARD_UNAVAILABLE)
         # Ends the transaction (the lease renewal) so the guard is its first write again; the
-        # placement is a read. The approval must still cover this account.
+        # approved media and the placement are reads. The approval must still cover this account.
         await db.commit()
+        approved = await media_ids(db, publication)
         placement = await publication_placement(
             db, publication.tenant_id, publication, publication.channel
         )
         await check_approval(
-            db, guard, publication.tenant_id, publication, placement, self._p.clock()
+            db, guard, publication.tenant_id, publication, placement, self._p.clock(), approved
         )
 
-    async def _resume_instagram(
+    async def _approve_then_mark(
+        self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step
+    ) -> None:
+        """Every staged path (Instagram posts, carousels and Stories; Facebook multi-photo posts
+        and Page Stories) re-checks the approval after its preparatory calls and only then commits
+        the publish mark. A refusal raises before the mark, so nothing is sent."""
+        await self._recheck_approval(db, publication)
+        await _mark_publish_requested(db, attempt, step)
+
+    async def _resume_staged(
         self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step
     ) -> float | None:
-        """SUBMITTING, before media_publish: the container is processing, or the worker stopped
-        between creating it and publishing it. Nothing can be visible yet."""
-        container_id = attempt.provider_container_id
-        instagram = self._p.instagram
-        if container_id is not None and instagram is not None:
-            try:
-                token = self._token(await _account(db, publication))
-                status = await instagram.container_status(container_id, token)
-            except PublicationBlockedError, MetaPublishError, MetaOutcomeUnknownError:
-                # The full checks below say why (token, account, publishing switched off).
-                status = None
-            if status is not None and status.phase is ContainerPhase.IN_PROGRESS:
-                return await self._container_wait(db, publication, attempt, step)
+        """SUBMITTING, before the publish mark: Instagram is processing a container, or the
+        worker stopped while preparing. Nothing can be visible yet."""
+        if await self._still_processing(db, publication, attempt):
+            return await self._container_wait(db, publication, attempt, step)
         # Check everything again (approval, gate, content, token), then go on with the
-        # recorded container: a change since it was created still blocks the post.
+        # recorded ids: a change since they were created still blocks the post.
         if not await _move(
             db,
             publication,
@@ -760,12 +904,39 @@ class PublicationDispatchHandler:
         await _update_attempt(db, attempt, state=PublicationState.VALIDATING)
         await db.commit()
         logger.info(
-            "instagram publication resumed publication=%s tenant=%s container=%s",
+            "publication resumed publication=%s tenant=%s container=%s items=%s",
             publication.id,
             publication.tenant_id,
-            container_id,
+            attempt.provider_container_id,
+            len(attempt.provider_child_ids or ()),
         )
         return await self._validate_and_submit(db, publication, attempt, step)
+
+    async def _still_processing(
+        self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt
+    ) -> bool:
+        """Whether Instagram is still processing the recorded container (or, before the
+        carousel container exists, one of its recorded items)."""
+        instagram = self._p.instagram
+        if publication.channel is not AccountChannel.INSTAGRAM or instagram is None:
+            return False
+        pending = (
+            [attempt.provider_container_id]
+            if attempt.provider_container_id is not None
+            else list(attempt.provider_child_ids or ())
+        )
+        if not pending:
+            return False
+        try:
+            token = self._token(await _account(db, publication))
+            for container_id in pending:
+                status = await instagram.container_status(container_id, token)
+                if status.phase is ContainerPhase.IN_PROGRESS:
+                    return True
+        except PublicationBlockedError, MetaPublishError, MetaOutcomeUnknownError:
+            # The full checks say why (token, account, publishing switched off).
+            return False
+        return False
 
     async def _container_wait(
         self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step
@@ -849,7 +1020,7 @@ class PublicationDispatchHandler:
         )
         return hold
 
-    async def _instagram_refused(
+    async def _staged_refused(
         self,
         db: AsyncSession,
         publication: Publication,
@@ -857,17 +1028,19 @@ class PublicationDispatchHandler:
         error: MetaPublishError,
         step: Step,
     ) -> float | None:
-        # Instagram certainly refused (a lost answer is MetaOutcomeUnknownError instead), so
-        # nothing was published by this call: the publish mark is lifted, and a container
-        # Instagram says is gone is dropped so the next try makes a new one.
+        # Meta certainly refused (a lost answer is MetaOutcomeUnknownError instead), so nothing
+        # was published by this call: the publish mark is lifted, and an Instagram container
+        # Instagram says is gone is dropped (with a carousel's items) so the next try makes new.
         changes: dict[str, object] = {}
         if attempt.publish_requested_at is not None:
             changes["publish_requested_at"] = None
-        if error.subcode in CONTAINER_GONE:
+        instagram = publication.channel is AccountChannel.INSTAGRAM
+        if instagram and error.subcode in CONTAINER_GONE:
             changes["provider_container_id"] = None
+            changes["provider_child_ids"] = None
         if changes:
             await _update_attempt(db, attempt, **changes)
-        if error.subcode == DAILY_LIMIT_SUBCODE:
+        if instagram and error.subcode == DAILY_LIMIT_SUBCODE:
             await _update_attempt(db, attempt, provider_trace_id=error.trace_id)
             return await self._quota_hold(db, publication, attempt, _DAY_SECONDS, step)
         return await self._refused(db, publication, attempt, error, step)
@@ -1062,6 +1235,11 @@ class PublicationDispatchHandler:
                 return await self._check_instagram(
                     db, publication, attempt, instagram, account.provider_account_id, token, step
                 )
+            page_id = "" if account is None else account.page_id
+            if publication.content_type is ContentType.STORY:
+                return await self._check_page_story(
+                    db, publication, attempt, publisher, page_id, token, step
+                )
             return await self._check_provider(db, publication, attempt, publisher, token, step)
         except MetaPublishError as error:
             if error.kind in (FailureKind.RETRYABLE, FailureKind.THROTTLED):
@@ -1119,6 +1297,27 @@ class PublicationDispatchHandler:
         if not post.is_published:
             return step.settings.publication_poll_seconds
         await self._published(db, publication, attempt, post.permalink_url, source, step)
+        return None
+
+    async def _check_page_story(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        publisher: MetaPublisher,
+        page_id: str,
+        token: SecretStr,
+        step: Step,
+    ) -> float | None:
+        """Confirm a Facebook Page Story by the Page's Story list: its post id, or (after a lost
+        answer) the photo or video id recorded before the publish call."""
+        story = await publisher.story_status(
+            page_id, token, post_id=attempt.provider_post_id, media_id=attempt.provider_media_id
+        )
+        if not story.is_published:
+            return step.settings.publication_poll_seconds
+        source = _outcome_source(publication, attempt)
+        await self._published(db, publication, attempt, story.permalink_url, source, step)
         return None
 
     async def _check_instagram(
@@ -1256,9 +1455,9 @@ class PublicationDispatchHandler:
         )
         if attempt is None:
             return
-        if _instagram_not_yet_published(publication, attempt):
+        if _not_yet_published(publication, attempt):
             failure = PublicationBlockedError(
-                code, "The worker gave up before publishing to Instagram; nothing was published."
+                code, "The worker gave up before publishing; nothing was published."
             )
             await self._finish(db, publication, attempt, PublicationState.FAILED, failure, None)
         elif publication.state in (PublicationState.SUBMITTING, PublicationState.PROCESSING):
@@ -1285,7 +1484,12 @@ class _Ready:
     account_ref: str
     token: SecretStr
     content: PublishContent
-    media_url: str | None
+    # A short-lived signed URL per media item, in item order (never stored or logged).
+    media_urls: tuple[str, ...]
+
+    @property
+    def media_url(self) -> str | None:
+        return self.media_urls[0] if self.media_urls else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1294,13 +1498,75 @@ class _Handled:
     delay: float | None
 
 
-def _instagram_not_yet_published(publication: Publication, attempt: PublicationAttempt) -> bool:
-    # Instagram, SUBMITTING, and media_publish never sent: nothing can be visible.
+def _staged(publication: Publication) -> bool:
+    """Sent in steps with a publish mark before the visible call: everything on Instagram, and
+    Facebook multi-photo posts and Page Stories (NRC-32)."""
     return (
         publication.channel is AccountChannel.INSTAGRAM
+        or publication.content_type in _FACEBOOK_STAGED
+    )
+
+
+def _not_yet_published(publication: Publication, attempt: PublicationAttempt) -> bool:
+    # A staged send, SUBMITTING, and the visible call never sent: nothing can be visible.
+    return (
+        _staged(publication)
         and publication.state is PublicationState.SUBMITTING
         and attempt.publish_requested_at is None
     )
+
+
+def _is_video(media: MediaObject) -> bool:
+    return media.mime_type.startswith("video/")
+
+
+def _container_kind(content_type: ContentType, media: MediaObject | None) -> ContainerKind:
+    # The single-container kinds; a carousel is made by _make_carousel.
+    video = media is not None and _is_video(media)
+    match content_type:
+        case ContentType.SHORT_VIDEO:
+            return ContainerKind.REELS
+        case ContentType.STORY:
+            return ContainerKind.STORY_VIDEO if video else ContainerKind.STORY_IMAGE
+        case _:
+            return ContainerKind.IMAGE
+
+
+async def _record_children(
+    db: AsyncSession, attempt: PublicationAttempt, children: list[str], step: Step
+) -> None:
+    # Committed before the next provider call: a restart goes on from the recorded items.
+    await _update_attempt(db, attempt, provider_child_ids=list(children))
+    await db.commit()
+    await step.heartbeat(db)
+
+
+async def _record_container(
+    db: AsyncSession,
+    publication: Publication,
+    attempt: PublicationAttempt,
+    container_id: str,
+    step: Step,
+) -> None:
+    await _update_attempt(db, attempt, provider_container_id=container_id)
+    # Recorded before it is polled or published: a restart resumes with this container.
+    await db.commit()
+    await step.heartbeat(db)
+    logger.info(
+        "instagram container created publication=%s tenant=%s container=%s",
+        publication.id,
+        publication.tenant_id,
+        container_id,
+    )
+
+
+async def _mark_publish_requested(
+    db: AsyncSession, attempt: PublicationAttempt, step: Step
+) -> None:
+    await _update_attempt(db, attempt, publish_requested_at=step.now)
+    # From this commit on the post may be live: this attempt is reconciled, never resent.
+    await db.commit()
+    await step.heartbeat(db)
 
 
 def _outcome_source(publication: Publication, attempt: PublicationAttempt) -> str:

@@ -314,3 +314,134 @@ async def test_the_simulator_is_labelled_and_cannot_pass_for_facebook() -> None:
     assert simulator.simulated
     assert status.permalink_url is not None
     assert ".invalid/" in status.permalink_url
+
+
+# NRC-32: multi-photo posts and Page Stories (Page photos reference v27.0 and the Page Stories
+# API guide, checked 2 Dec 2026).
+
+
+async def test_an_unpublished_photo_is_uploaded_by_url_and_returns_its_id() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == f"/v26.0/{PAGE}/photos"
+        assert _form(request) == {
+            "url": "https://media.example.test/a.jpg?s=1",
+            "published": "false",
+        }
+        return httpx.Response(200, json={"id": "2001"})
+
+    publisher, http = _publisher(handler)
+    async with http:
+        photo = await publisher.upload_unpublished_photo(
+            PAGE, TOKEN, "https://media.example.test/a.jpg?s=1"
+        )
+
+    assert photo == "2001"
+
+
+async def test_a_multi_photo_post_attaches_the_photos_in_order_to_one_feed_post() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == f"/v26.0/{PAGE}/feed"
+        assert _form(request) == {
+            "attached_media[0]": '{"media_fbid": "2001"}',
+            "attached_media[1]": '{"media_fbid": "2002"}',
+            "attached_media[2]": '{"media_fbid": "2003"}',
+            "published": "true",
+            "message": "Join the study",
+        }
+        return httpx.Response(200, json={"id": f"{PAGE}_3001"})
+
+    publisher, http = _publisher(handler)
+    async with http:
+        receipt = await publisher.publish_multi_photo(
+            PAGE, TOKEN, ["2001", "2002", "2003"], "Join the study"
+        )
+
+    assert receipt.post_id == f"{PAGE}_3001"
+
+
+async def test_a_lost_multi_photo_answer_is_an_unknown_outcome() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=request)
+
+    publisher, http = _publisher(handler)
+    async with http:
+        with pytest.raises(MetaOutcomeUnknownError):
+            await publisher.publish_multi_photo(PAGE, TOKEN, ["2001", "2002"], None)
+
+
+async def test_a_photo_story_publishes_the_unpublished_photo() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == f"/v26.0/{PAGE}/photo_stories"
+        assert _form(request) == {"photo_id": "2001"}
+        return httpx.Response(200, json={"success": True, "post_id": f"{PAGE}_4001"})
+
+    publisher, http = _publisher(handler)
+    async with http:
+        receipt = await publisher.publish_photo_story(PAGE, TOKEN, "2001")
+
+    assert (receipt.post_id, receipt.media_id) == (f"{PAGE}_4001", "2001")
+
+
+async def test_a_video_story_starts_and_finishes_on_video_stories() -> None:
+    seen: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == f"/v26.0/{PAGE}/video_stories"
+        form = _form(request)
+        seen.append(form)
+        if form["upload_phase"] == "start":
+            # Meta also returns an upload_url; the adapter never sends the token to it.
+            return httpx.Response(
+                200, json={"video_id": "5001", "upload_url": "https://rupload.facebook.com/x"}
+            )
+        return httpx.Response(200, json={"success": True, "post_id": f"{PAGE}_5002"})
+
+    publisher, http = _publisher(handler)
+    async with http:
+        video = await publisher.start_video_story(PAGE, TOKEN)
+        receipt = await publisher.finish_video_story(PAGE, TOKEN, video)
+
+    assert video == "5001"
+    assert seen == [{"upload_phase": "start"}, {"upload_phase": "finish", "video_id": "5001"}]
+    assert receipt.post_id == f"{PAGE}_5002"
+
+
+async def test_a_story_finish_without_success_is_an_unknown_outcome() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"success": False})
+
+    publisher, http = _publisher(handler)
+    async with http:
+        with pytest.raises(MetaOutcomeUnknownError, match="Story"):
+            await publisher.finish_video_story(PAGE, TOKEN, "5001")
+
+
+async def test_a_story_is_confirmed_from_the_page_story_list_by_post_or_media_id() -> None:
+    listing = {
+        "data": [
+            {"post_id": "someone_else", "status": "PUBLISHED", "media_id": "9", "url": "x"},
+            {
+                "post_id": f"{PAGE}_4001",
+                "status": "ARCHIVED",
+                "media_type": "photo",
+                "media_id": "2001",
+                "url": "https://www.facebook.com/stories/1001/4001",
+            },
+        ]
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.url.path == f"/v26.0/{PAGE}/stories"
+        return httpx.Response(200, json=listing)
+
+    publisher, http = _publisher(handler)
+    async with http:
+        by_post = await publisher.story_status(PAGE, TOKEN, post_id=f"{PAGE}_4001", media_id=None)
+        by_media = await publisher.story_status(PAGE, TOKEN, post_id=None, media_id="2001")
+        missing = await publisher.story_status(PAGE, TOKEN, post_id=None, media_id="2999")
+
+    assert by_post.is_published
+    assert by_post.permalink_url == "https://www.facebook.com/stories/1001/4001"
+    assert by_media.is_published
+    assert not missing.is_published

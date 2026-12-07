@@ -1,4 +1,5 @@
-"""Publishing to an Instagram professional account through the Graph API (NRC-15). Worker only.
+"""Publishing to an Instagram professional account through the Graph API (NRC-15 single image
+and Reels, NRC-32 carousels and Stories). Worker only.
 
 Instagram API with Facebook Login, the linked Page's token, host graph.facebook.com, version
 pinned by META_GRAPH_VERSION (v26.0; v27.0 is current, these endpoints are the same). Docs
@@ -6,6 +7,13 @@ checked 1 Dec 2026:
 - create a container: POST /{ig-user-id}/media with image_url (image) or media_type=REELS,
   video_url and share_to_feed (Reel), plus caption -> {id: container id}
   https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media
+- carousel (NRC-32, docs checked 2 Dec 2026): one item container per image (image_url) or video
+  (media_type=VIDEO, video_url), each with is_carousel_item=true and no caption; then
+  POST /{ig-user-id}/media media_type=CAROUSEL, children=<comma-separated item container ids>,
+  caption. Up to 20 items, images and videos mixed; a carousel counts as one post for the quota.
+  https://developers.facebook.com/docs/instagram-platform/content-publishing/
+- Story (NRC-32): POST /{ig-user-id}/media media_type=STORIES with image_url or video_url; the
+  reference documents no caption for Stories, so none is sent.
 - container status: GET /{container-id}?fields=status_code,status; status_code is IN_PROGRESS,
   FINISHED, PUBLISHED, ERROR or EXPIRED (not published within 24 h); status holds the error
   subcode when ERROR. Poll about once a minute for up to five minutes.
@@ -25,7 +33,7 @@ answer is an unknown outcome, reconciled by the recorded container id and never 
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
@@ -52,6 +60,32 @@ from app.services.providers.meta_publisher import (
 class ContainerKind(StrEnum):
     IMAGE = "IMAGE"
     REELS = "REELS"
+    # NRC-32: carousel items (is_carousel_item) and Stories.
+    CAROUSEL_IMAGE = "CAROUSEL_IMAGE"
+    CAROUSEL_VIDEO = "CAROUSEL_VIDEO"
+    STORY_IMAGE = "STORY_IMAGE"
+    STORY_VIDEO = "STORY_VIDEO"
+
+
+# The form fields that make each kind of container (besides the media URL and the caption).
+_CONTAINER_FIELDS: Final[Mapping[ContainerKind, Mapping[str, str]]] = MappingProxyType(
+    {
+        ContainerKind.IMAGE: MappingProxyType({}),
+        ContainerKind.REELS: MappingProxyType({"media_type": "REELS", "share_to_feed": "true"}),
+        ContainerKind.CAROUSEL_IMAGE: MappingProxyType({"is_carousel_item": "true"}),
+        ContainerKind.CAROUSEL_VIDEO: MappingProxyType(
+            {"media_type": "VIDEO", "is_carousel_item": "true"}
+        ),
+        ContainerKind.STORY_IMAGE: MappingProxyType({"media_type": "STORIES"}),
+        ContainerKind.STORY_VIDEO: MappingProxyType({"media_type": "STORIES"}),
+    }
+)
+VIDEO_KINDS: Final = frozenset(
+    {ContainerKind.REELS, ContainerKind.CAROUSEL_VIDEO, ContainerKind.STORY_VIDEO}
+)
+# Only feed images and Reels take a caption here: carousel items do not (the carousel does), and
+# the reference documents none for Stories.
+CAPTIONED_KINDS: Final = frozenset({ContainerKind.IMAGE, ContainerKind.REELS})
 
 
 class ContainerPhase(StrEnum):
@@ -110,6 +144,14 @@ class InstagramPublisher(Protocol):
         token: SecretStr,
         kind: ContainerKind,
         media_url: str,
+        caption: str | None,
+    ) -> str: ...
+
+    async def create_carousel(
+        self,
+        ig_user_id: str,
+        token: SecretStr,
+        children: Sequence[str],
         caption: str | None,
     ) -> str: ...
 
@@ -253,13 +295,34 @@ class HttpInstagramPublisher:
         media_url: str,
         caption: str | None,
     ) -> str:
-        if kind is ContainerKind.REELS:
-            data = {"media_type": "REELS", "video_url": media_url, "share_to_feed": "true"}
-        else:
-            data = {"image_url": media_url}
-        if caption:
+        url_field = "video_url" if kind in VIDEO_KINDS else "image_url"
+        data = {**_CONTAINER_FIELDS[kind], url_field: media_url}
+        if caption and kind in CAPTIONED_KINDS:
             data["caption"] = caption
         # Publishes nothing: a lost answer leaves at most an unused container that expires.
+        body, trace = await self._graph.call(
+            "POST",
+            f"{self._graph.base}/{ig_user_id}/media",
+            token,
+            creates=False,
+            data=data,
+            classifier=classify_instagram,
+            messages=ERROR_MESSAGES,
+        )
+        return parse_body(_Created, body, trace).id
+
+    async def create_carousel(
+        self,
+        ig_user_id: str,
+        token: SecretStr,
+        children: Sequence[str],
+        caption: str | None,
+    ) -> str:
+        """The CAROUSEL container over item containers already made, in their order."""
+        data = {"media_type": "CAROUSEL", "children": ",".join(children)}
+        if caption:
+            data["caption"] = caption
+        # Publishes nothing either: only media_publish can.
         body, trace = await self._graph.call(
             "POST",
             f"{self._graph.base}/{ig_user_id}/media",

@@ -236,6 +236,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # validation_runs) is already readable for the validation and policy workers above.
         "publications": {"SELECT", "UPDATE"},
         "publication_attempts": {"SELECT", "UPDATE"},
+        # NRC-32: dispatch re-reads every item of a carousel or multi-photo post.
+        "publication_items": {"SELECT"},
         "tenant_publishing_pauses": {"SELECT"},
         "publication_account_backoff": {"SELECT", "INSERT", "UPDATE"},
         # NRC-12's dispatch guard (NRC-49): reads approvals and records why one went stale.

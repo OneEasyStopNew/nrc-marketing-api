@@ -1,4 +1,5 @@
-"""Publishing to a Facebook Page through the Graph API (NRC-14). Worker-side only.
+"""Publishing to a Facebook Page through the Graph API (NRC-14; multi-photo posts and Page Stories
+NRC-32). Worker-side only.
 
 Endpoints (Graph API, pinned by META_GRAPH_VERSION; docs checked 1 Dec 2026, current v27.0):
 - text: POST /{page-id}/feed (message) -> {id: "<page>_<post>"}
@@ -12,6 +13,15 @@ Endpoints (Graph API, pinned by META_GRAPH_VERSION; docs checked 1 Dec 2026, cur
   https://developers.facebook.com/docs/video-api/guides/reels-publishing
 - confirmation: GET /{post-id}?fields=id,permalink_url,is_published
   https://developers.facebook.com/docs/graph-api/reference/post
+- multi-photo post (NRC-32, docs checked 2 Dec 2026, reference v27.0): each photo POST
+  /{page-id}/photos url, published=false -> {id} (unpublished; Meta deletes it after 24 h if no
+  post uses it); then POST /{page-id}/feed message, attached_media[n]={"media_fbid": id}
+  -> {id: post id}. https://developers.facebook.com/docs/graph-api/reference/page/photos/
+- Page Story (NRC-32): photo: an unpublished photo as above, then POST /{page-id}/photo_stories
+  photo_id -> {success, post_id}; video: POST /{page-id}/video_stories upload_phase=start ->
+  {video_id, upload_url}, the hosted file_url to rupload (as for Reels), then upload_phase=finish,
+  video_id -> {success, post_id}. GET /{page-id}/stories lists post_id, status (PUBLISHED or
+  ARCHIVED), media_id and url. https://developers.facebook.com/docs/page-stories-api
 
 The Graph API has no idempotency key for Page posts. So the adapter separates three outcomes:
 the request certainly did not create anything (MetaPublishError, safe to retry or to fail),
@@ -22,7 +32,8 @@ Authorization header with an appsecret_proof; no token, URL or Meta message body
 
 import hashlib
 import hmac
-from collections.abc import Callable, Mapping
+import json
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Final, Protocol
@@ -140,6 +151,29 @@ class MetaPublisher(Protocol):
 
     async def post_status(self, post_id: str, token: SecretStr) -> PostStatus: ...
 
+    # NRC-32: multi-photo posts and Page Stories.
+    async def upload_unpublished_photo(
+        self, page_id: str, token: SecretStr, image_url: str
+    ) -> str: ...
+
+    async def publish_multi_photo(
+        self, page_id: str, token: SecretStr, photo_ids: Sequence[str], message: str | None
+    ) -> PostReceipt: ...
+
+    async def publish_photo_story(
+        self, page_id: str, token: SecretStr, photo_id: str
+    ) -> PostReceipt: ...
+
+    async def start_video_story(self, page_id: str, token: SecretStr) -> str: ...
+
+    async def finish_video_story(
+        self, page_id: str, token: SecretStr, video_id: str
+    ) -> PostReceipt: ...
+
+    async def story_status(
+        self, page_id: str, token: SecretStr, *, post_id: str | None, media_id: str | None
+    ) -> PostStatus: ...
+
 
 class GraphModel(BaseModel):
     # Meta adds fields over time; keep what we read, ignore the rest.
@@ -197,7 +231,25 @@ class _PostBody(GraphModel):
     is_published: bool = False
 
 
+class _PhotoIdBody(GraphModel):
+    id: str = Field(pattern=GRAPH_ID)
+
+
+class _Story(GraphModel):
+    # Other Stories of the Page are listed too: read loosely, compare with our ids only.
+    post_id: str | None = Field(default=None, max_length=256)
+    media_id: str | None = Field(default=None, max_length=256)
+    status: str | None = Field(default=None, max_length=64)
+    url: str | None = Field(default=None, max_length=2048)
+
+
+class _StoriesBody(GraphModel):
+    data: list[_Story] = Field(default_factory=list, max_length=1000)
+
+
 _FAILED_VIDEO: Final = frozenset({"error", "upload_failed", "expired"})
+# Page Story status values that mean it went live (archived Stories were live first).
+_STORY_LIVE: Final = frozenset({"PUBLISHED", "ARCHIVED"})
 # The reels guide shows "complete"; accept the longer spelling too.
 _UPLOADED: Final = frozenset({"complete", "completed"})
 
@@ -439,6 +491,92 @@ class HttpMetaPublisher:
         return PostStatus(
             is_published=post.is_published, permalink_url=post.permalink_url, trace_id=trace
         )
+
+    async def upload_unpublished_photo(self, page_id: str, token: SecretStr, image_url: str) -> str:
+        """Upload a photo nobody sees until a post or Story uses it; returns its id."""
+        # Not visible: a lost answer leaves at most an unused photo that Meta deletes in 24 h.
+        body, trace = await self._call(
+            "POST",
+            f"{self._base}/{page_id}/photos",
+            token,
+            creates=False,
+            data={"url": image_url, "published": "false"},
+        )
+        return parse_body(_PhotoIdBody, body, trace).id
+
+    async def publish_multi_photo(
+        self, page_id: str, token: SecretStr, photo_ids: Sequence[str], message: str | None
+    ) -> PostReceipt:
+        data = {
+            f"attached_media[{index}]": json.dumps({"media_fbid": photo_id}, allow_nan=False)
+            for index, photo_id in enumerate(photo_ids)
+        }
+        data["published"] = "true"
+        if message:
+            data["message"] = message
+        body, trace = await self._call(
+            "POST", f"{self._base}/{page_id}/feed", token, creates=True, data=data
+        )
+        post = parse_accepted(_FeedBody, body, trace)
+        return PostReceipt(post_id=post.id, media_id=None, trace_id=trace)
+
+    async def publish_photo_story(
+        self, page_id: str, token: SecretStr, photo_id: str
+    ) -> PostReceipt:
+        body, trace = await self._call(
+            "POST",
+            f"{self._base}/{page_id}/photo_stories",
+            token,
+            creates=True,
+            data={"photo_id": photo_id},
+        )
+        return _story_receipt(parse_accepted(_SuccessBody, body, trace), photo_id, trace)
+
+    async def start_video_story(self, page_id: str, token: SecretStr) -> str:
+        # An empty upload session, like a Reel's start: nothing is visible until finish. The
+        # file goes up through upload_reel (the same rupload endpoint), never to a URL Meta
+        # returns, so the token is only ever sent to rupload.facebook.com.
+        body, trace = await self._call(
+            "POST",
+            f"{self._base}/{page_id}/video_stories",
+            token,
+            creates=False,
+            data={"upload_phase": "start"},
+        )
+        return parse_body(_ReelStartBody, body, trace).video_id
+
+    async def finish_video_story(
+        self, page_id: str, token: SecretStr, video_id: str
+    ) -> PostReceipt:
+        body, trace = await self._call(
+            "POST",
+            f"{self._base}/{page_id}/video_stories",
+            token,
+            creates=True,
+            data={"upload_phase": "finish", "video_id": video_id},
+        )
+        return _story_receipt(parse_accepted(_SuccessBody, body, trace), video_id, trace)
+
+    async def story_status(
+        self, page_id: str, token: SecretStr, *, post_id: str | None, media_id: str | None
+    ) -> PostStatus:
+        """Whether the Page lists this Story (by post id, or by its photo or video id)."""
+        body, trace = await self._call(
+            "GET", f"{self._base}/{page_id}/stories", token, creates=False
+        )
+        for story in parse_body(_StoriesBody, body, trace).data:
+            ours = (post_id is not None and story.post_id == post_id) or (
+                media_id is not None and story.media_id == media_id
+            )
+            if ours and (story.status or "").upper() in _STORY_LIVE:
+                return PostStatus(is_published=True, permalink_url=story.url, trace_id=trace)
+        return PostStatus(is_published=False, permalink_url=None, trace_id=trace)
+
+
+def _story_receipt(finished: _SuccessBody, media_id: str, trace: str | None) -> PostReceipt:
+    if not finished.success:
+        raise MetaOutcomeUnknownError("Meta did not confirm the Story.", trace_id=trace)
+    return PostReceipt(post_id=finished.post_id, media_id=media_id, trace_id=trace)
 
 
 def parse_body[M: GraphModel](model: type[M], body: dict[str, Any], trace_id: str | None) -> M:

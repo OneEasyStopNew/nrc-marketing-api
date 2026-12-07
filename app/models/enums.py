@@ -57,7 +57,7 @@ class PostFormat(StrEnum):
     # Channel-neutral shapes of a post; the size and stored type come from FORMAT_SPECS for the
     # creative's (channel, post_format) pair.
     FEED_IMAGE = "feed_image"
-    # Drafts and generation only; publishing Stories comes with NRC-32.
+    # Published as a Story on either network (content_type "story", NRC-32).
     STORY_IMAGE = "story_image"
 
 
@@ -618,8 +618,8 @@ FORMAT_SPECS: Final[Mapping[tuple[Channel, PostFormat], FormatSpec]] = MappingPr
             JPEG,
             LINK_BRIEF_FIELDS,
         ),
-        # Instagram Story image: JPEG, 8 MB, 9:16 recommended. Drafts and generation only, like
-        # the Facebook Story; publishing Stories is NRC-32.
+        # Instagram Story image: JPEG, 8 MB, 9:16 recommended. Published as a Story
+        # (content_type "story", NRC-32).
         (Channel.INSTAGRAM, PostFormat.STORY_IMAGE): FormatSpec(
             Channel.INSTAGRAM,
             "9:16",

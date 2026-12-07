@@ -1,4 +1,4 @@
-# Publishing approved creatives to channel accounts (NRC-14).
+# Publishing approved creatives to channel accounts (NRC-14, NRC-15, NRC-32).
 
 from datetime import datetime
 from enum import StrEnum
@@ -10,6 +10,7 @@ from pydantic import Field, NaiveDatetime, StringConstraints, model_validator
 from app.models.channel_accounts import AccountChannel
 from app.models.publications import (
     GRAPH_ID_PATTERN,
+    MAX_PUBLICATION_ITEMS,
     PAUSE_REASON_MAX_CHARS,
     PROVIDER_ID_MAX_CHARS,
     RESOLUTION_NOTE_MAX_CHARS,
@@ -24,12 +25,15 @@ TIME_ZONE_PATTERN = r"^[A-Za-z][A-Za-z0-9_+-]{0,30}(/[A-Za-z0-9_+-]{1,30}){0,2}$
 
 class PublicationContentType(StrEnum):
     """What this app can publish now (values of NRC-31's ContentType). Which ones a given account
-    takes is in its capabilities: Facebook Pages text, image and short video; Instagram image
-    and short video (a Reel)."""
+    takes is in its capabilities: Facebook Pages text, image, short video, multi-photo posts and
+    Page Stories; Instagram image, short video (a Reel), carousels and Stories."""
 
     TEXT = ContentType.TEXT.value
     IMAGE = ContentType.IMAGE.value
+    # Instagram carousel or Facebook multi-photo post: asset_ids in the approved order.
+    MULTI_IMAGE = ContentType.MULTI_IMAGE.value
     SHORT_VIDEO = ContentType.SHORT_VIDEO.value
+    STORY = ContentType.STORY.value
 
 
 class ReconcileResolution(StrEnum):
@@ -94,17 +98,41 @@ class PublicationCreate(ScheduleInput):
     channel_account_id: UUID
     content_type: PublicationContentType
     asset_id: UUID | None = Field(
-        default=None, description="The approved image or video; required unless content is text."
+        default=None,
+        description="The approved image or video of an image, short_video or story post.",
+    )
+    asset_ids: list[UUID] | None = Field(
+        default=None,
+        min_length=2,
+        max_length=MAX_PUBLICATION_ITEMS,
+        description="multi_image only: the approved media in the order they are shown. The "
+        "account's network sets how many it takes (capabilities: min_items, max_items).",
     )
 
     @model_validator(mode="after")
     def _media_matches_content(self) -> Self:
-        text_only = self.content_type is PublicationContentType.TEXT
+        kind = self.content_type
+        if kind is PublicationContentType.MULTI_IMAGE:
+            if self.asset_id is not None or self.asset_ids is None:
+                raise ValueError("a multi_image post takes asset_ids, not asset_id")
+            if len(set(self.asset_ids)) != len(self.asset_ids):
+                raise ValueError("asset_ids must not repeat an asset")
+            return self
+        if self.asset_ids is not None:
+            raise ValueError("asset_ids goes with multi_image only")
+        text_only = kind is PublicationContentType.TEXT
         if text_only and self.asset_id is not None:
             raise ValueError("a text post takes no asset_id")
         if not text_only and self.asset_id is None:
-            raise ValueError(f"a {self.content_type.value} post needs asset_id")
+            raise ValueError(f"a {kind.value} post needs asset_id")
         return self
+
+    @property
+    def media_ids(self) -> tuple[UUID, ...]:
+        """Every media item in order: asset_ids, the single asset_id, or none for text."""
+        if self.asset_ids is not None:
+            return tuple(self.asset_ids)
+        return () if self.asset_id is None else (self.asset_id,)
 
 
 class PublicationReschedule(ScheduleInput):
@@ -153,10 +181,17 @@ class PublicationAttemptRead(ApiModel):
     )
     provider_media_id: str | None = Field(description="Facebook photo or video id.")
     provider_container_id: str | None = Field(
-        description="Instagram media container, recorded before it is polled or published."
+        description="Instagram media container (the carousel container for a carousel), "
+        "recorded before it is polled or published."
+    )
+    provider_child_ids: list[str] = Field(
+        description="Provider id of each media item, in item order: Instagram carousel item "
+        "containers or Facebook unpublished photos. Empty for single-media posts."
     )
     publish_requested_at: datetime | None = Field(
-        description="Instagram: when media_publish was sent. Set means the post may be live."
+        description="When the call that can make the post visible was sent (Instagram "
+        "media_publish, Facebook multi-photo feed post or Page Story). Set means the post may "
+        "be live."
     )
     provider_trace_id: str | None = Field(description="Meta's x-fb-trace-id, for support.")
     simulated: bool = Field(
@@ -180,7 +215,11 @@ class PublicationSummary(ApiModel):
     channel_account_id: UUID
     channel: AccountChannel
     content_type: ContentType
-    asset_id: UUID | None
+    asset_id: UUID | None = Field(description="The single media item, or the first of several.")
+    asset_ids: list[UUID] = Field(
+        description="Every media item in the approved order (one for a single image or video, "
+        "none for text)."
+    )
     state: PublicationState
     state_code: str | None = Field(description="Why it is BLOCKED, FAILED, UNKNOWN or waiting.")
     state_message: str | None

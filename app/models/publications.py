@@ -1,5 +1,6 @@
-# Publications (NRC-14, Instagram NRC-15): one approved creative version sent to one connected
-# channel account, its dispatch attempts, the tenant's emergency pause and per-account backoff.
+# Publications (NRC-14, Instagram NRC-15, carousels and Stories NRC-32): one approved creative
+# version sent to one connected channel account, its ordered media items, its dispatch attempts,
+# the tenant's emergency pause and per-account backoff.
 
 from datetime import datetime
 from enum import StrEnum
@@ -12,12 +13,13 @@ from sqlalchemy import (
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    SmallInteger,
     String,
     UniqueConstraint,
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -31,6 +33,8 @@ PAUSE_REASON_MAX_CHARS = 500
 RESOLUTION_NOTE_MAX_CHARS = 500
 PROVIDER_ID_MAX_CHARS = 128
 PERMALINK_MAX_CHARS = 2048
+# Upper bound of any network's carousel (Instagram allows 20); the registry sets each network's.
+MAX_PUBLICATION_ITEMS = 20
 # Graph ids: numeric, or "<page>_<post>" for Page posts.
 GRAPH_ID_PATTERN: Final = r"^[0-9]{1,64}(_[0-9]{1,64})?$"
 # The carrier job kind (jobs.kind). Not a JobKind: /creative-jobs must never accept it.
@@ -126,6 +130,8 @@ class Publication(Base):
     channel_account_id: Mapped[UUID]
     channel: Mapped[AccountChannel] = mapped_column(enum_column(AccountChannel))
     content_type: Mapped[ContentType] = mapped_column(enum_column(ContentType))
+    # The single image or video; for a carousel or multi-photo post the first item (the rest are
+    # in publication_items, in the approved order).
     asset_id: Mapped[UUID | None]
     state: Mapped[PublicationState] = mapped_column(enum_column(PublicationState))
     # Why it is BLOCKED, FAILED or UNKNOWN (a code the UI switches on), or why it waits.
@@ -207,8 +213,14 @@ class PublicationAttempt(Base):
     # restart resumes with it and a lost publish answer is looked up by it. provider_post_id is
     # the IG media id once media_publish answered.
     provider_container_id: Mapped[str | None] = mapped_column(String(PROVIDER_ID_MAX_CHARS))
-    # Committed right before media_publish: from then on the post may be live, so this attempt
-    # is reconciled, never published again. Null means nothing can be visible yet.
+    # NRC-32: the provider id of each media item, in item order (Instagram carousel item
+    # containers, Facebook unpublished photos). Each is committed before the next provider call.
+    provider_child_ids: Mapped[list[str] | None] = mapped_column(
+        ARRAY(String(PROVIDER_ID_MAX_CHARS))
+    )
+    # Committed right before the call that can make the post visible (Instagram media_publish,
+    # NRC-32's Facebook multi-photo feed post and Page Story publish): from then on the post may
+    # be live, so this attempt is reconciled, never sent again. Null means nothing is visible yet.
     publish_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # x-fb-trace-id of the last provider answer, for redacted traces and Meta support.
     provider_trace_id: Mapped[str | None] = mapped_column(String(PROVIDER_ID_MAX_CHARS))
@@ -224,6 +236,31 @@ class PublicationAttempt(Base):
     created_by: Mapped[str] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PublicationItem(Base):
+    """One media item of a carousel or multi-photo publication, in the approved order (NRC-32).
+
+    Written with the publication and never changed. Position 0 is also publications.asset_id.
+    """
+
+    __tablename__ = "publication_items"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "publication_id", "asset_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "publication_id"], ["publications.tenant_id", "publications.id"]
+        ),
+        ForeignKeyConstraint(["tenant_id", "asset_id"], ["assets.tenant_id", "assets.id"]),
+        CheckConstraint(
+            f"position BETWEEN 0 AND {MAX_PUBLICATION_ITEMS - 1}", name="position_in_range"
+        ),
+    )
+
+    tenant_id: Mapped[UUID] = mapped_column(primary_key=True)
+    publication_id: Mapped[UUID] = mapped_column(primary_key=True)
+    position: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    asset_id: Mapped[UUID]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class TenantPublishingPause(Base):

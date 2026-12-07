@@ -1,4 +1,5 @@
-"""Shared setup for the NRC-14 (Facebook) and NRC-15 (Instagram) publication tests.
+"""Shared setup for the NRC-14 (Facebook), NRC-15 (Instagram) and NRC-32 (carousels, Stories,
+multi-photo posts) publication tests.
 
 Meta is faked (FakeMeta and FakeInstagram, SIMULATED publishers with scripted failures); nothing
 calls the Graph API. The NRC-12 approval guard is faked too (FakeGuard) where a test is about
@@ -9,7 +10,7 @@ test key.
 """
 
 import base64
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -93,12 +94,20 @@ MANIFEST = "4c1f" + "0" * 60
 CAPTION = "Adults with high blood pressure may be able to join a research study near you."
 
 
+class Succeeds(Exception):
+    """In a fake's errors list: this call goes through (so a later call can be made to fail)."""
+
+
+OK = Succeeds()
+
+
 @dataclass(frozen=True, slots=True)
 class Clearance:
     approval_id: UUID
     creative_id: UUID
     creative_version: int
     manifest_sha256: str
+    # Every approved media item in order (NRC-32's carousels have several).
     asset_ids: tuple[UUID, ...]
     placement: DispatchPlacement
 
@@ -121,13 +130,20 @@ class FakeGuard:
     cleared_placement: DispatchPlacement | None = None
 
     def allow(
-        self, approval_id: UUID, creative_id: UUID, version: int, asset_id: UUID | None
+        self,
+        approval_id: UUID,
+        creative_id: UUID,
+        version: int,
+        asset_id: UUID | None,
+        *,
+        asset_ids: Sequence[UUID] | None = None,
     ) -> None:
-        asset_ids = () if asset_id is None else (asset_id,)
+        # One image or video (asset_id), or several in order (asset_ids).
+        items = tuple(asset_ids) if asset_ids is not None else ((asset_id,) if asset_id else ())
         # The placement is filled in per call (see cleared_placement).
         unplaced = DispatchPlacement(Channel.FACEBOOK, None)
         self.approvals[approval_id] = Clearance(
-            approval_id, creative_id, version, MANIFEST, asset_ids, unplaced
+            approval_id, creative_id, version, MANIFEST, items, unplaced
         )
 
     async def __call__(
@@ -177,7 +193,9 @@ class FakeMeta(SimulatedMetaPublisher):
         self.calls.append(name)
         queue = self.errors.get(name)
         if queue:
-            raise queue.pop(0)
+            error = queue.pop(0)
+            if not isinstance(error, Succeeds):
+                raise error
 
     async def publish_text(self, page_id: str, token: SecretStr, message: str) -> PostReceipt:
         assert token.get_secret_value() == PAGE_TOKEN
@@ -227,6 +245,58 @@ class FakeMeta(SimulatedMetaPublisher):
         self._scripted("post_status")
         return await super().post_status(post_id, token)
 
+    async def upload_unpublished_photo(self, page_id: str, token: SecretStr, image_url: str) -> str:
+        assert token.get_secret_value() == PAGE_TOKEN
+        self.seen_urls.append(image_url)
+        self._scripted("upload_unpublished_photo")
+        return await super().upload_unpublished_photo(page_id, token, image_url)
+
+    async def publish_multi_photo(
+        self, page_id: str, token: SecretStr, photo_ids: Sequence[str], message: str | None
+    ) -> PostReceipt:
+        self.seen_text.append(message)
+        return await self._visible(
+            "publish_multi_photo",
+            lambda: super(FakeMeta, self).publish_multi_photo(page_id, token, photo_ids, message),
+        )
+
+    async def publish_photo_story(
+        self, page_id: str, token: SecretStr, photo_id: str
+    ) -> PostReceipt:
+        return await self._visible(
+            "publish_photo_story",
+            lambda: super(FakeMeta, self).publish_photo_story(page_id, token, photo_id),
+        )
+
+    async def start_video_story(self, page_id: str, token: SecretStr) -> str:
+        self._scripted("start_video_story")
+        return await super().start_video_story(page_id, token)
+
+    async def finish_video_story(
+        self, page_id: str, token: SecretStr, video_id: str
+    ) -> PostReceipt:
+        return await self._visible(
+            "finish_video_story",
+            lambda: super(FakeMeta, self).finish_video_story(page_id, token, video_id),
+        )
+
+    async def story_status(
+        self, page_id: str, token: SecretStr, *, post_id: str | None, media_id: str | None
+    ) -> PostStatus:
+        self._scripted("story_status")
+        return await super().story_status(page_id, token, post_id=post_id, media_id=media_id)
+
+    async def _visible(
+        self, name: str, call: Callable[[], Coroutine[Any, Any, PostReceipt]]
+    ) -> PostReceipt:
+        # A call that can make the post visible; with lose_answer it is made, then its answer
+        # is lost (the scripted error says how).
+        if name in self.lose_answer:
+            self.lose_answer.discard(name)
+            await call()
+        self._scripted(name)
+        return await call()
+
     @property
     def simulated(self) -> bool:
         return False
@@ -234,8 +304,20 @@ class FakeMeta(SimulatedMetaPublisher):
     def sends(self) -> int:
         # Calls that can make something visible on the Page.
         return sum(
-            self.calls.count(name) for name in ("publish_text", "publish_photo", "finish_reel")
+            self.calls.count(name)
+            for name in (
+                "publish_text",
+                "publish_photo",
+                "finish_reel",
+                "publish_multi_photo",
+                "publish_photo_story",
+                "finish_video_story",
+            )
         )
+
+    def published(self) -> int:
+        # Posts and Stories that really exist in the simulated Page (multi-photo and Stories).
+        return len(self.albums) + len(self.stories)
 
 
 @dataclass
@@ -249,6 +331,9 @@ class FakeInstagram(SimulatedInstagramPublisher):
     lose_answer: set[str] = field(default_factory=set)
     # Status every container reports instead of the simulated one (ERROR, EXPIRED, ...).
     status_override: ContainerStatus | None = None
+    # The same for one container id only.
+    status_by_container: dict[str, ContainerStatus] = field(default_factory=dict)
+    seen_children: list[tuple[str, ...]] = field(default_factory=list)
     seen_urls: list[str] = field(default_factory=list)
     seen_captions: list[str | None] = field(default_factory=list)
     seen_kinds: list[ContainerKind] = field(default_factory=list)
@@ -257,7 +342,9 @@ class FakeInstagram(SimulatedInstagramPublisher):
         self.calls.append(name)
         queue = self.errors.get(name)
         if queue:
-            raise queue.pop(0)
+            error = queue.pop(0)
+            if not isinstance(error, Succeeds):
+                raise error
 
     async def create_container(
         self,
@@ -274,10 +361,24 @@ class FakeInstagram(SimulatedInstagramPublisher):
         self._scripted("create_container")
         return await super().create_container(ig_user_id, token, kind, media_url, caption)
 
+    async def create_carousel(
+        self,
+        ig_user_id: str,
+        token: SecretStr,
+        children: Sequence[str],
+        caption: str | None,
+    ) -> str:
+        assert token.get_secret_value() == PAGE_TOKEN
+        self.seen_children.append(tuple(children))
+        self.seen_captions.append(caption)
+        self._scripted("create_carousel")
+        return await super().create_carousel(ig_user_id, token, children, caption)
+
     async def container_status(self, container_id: str, token: SecretStr) -> ContainerStatus:
         self._scripted("container_status")
-        if self.status_override is not None:
-            return self.status_override
+        override = self.status_by_container.get(container_id, self.status_override)
+        if override is not None:
+            return override
         return await super().container_status(container_id, token)
 
     async def publishing_quota(self, ig_user_id: str, token: SecretStr) -> PublishingQuota:
@@ -373,7 +474,12 @@ class Scene:
             )
 
     async def approve(
-        self, creative_id: UUID, version: int = 1, asset_id: UUID | None = None
+        self,
+        creative_id: UUID,
+        version: int = 1,
+        asset_id: UUID | None = None,
+        *,
+        asset_ids: Sequence[UUID] | None = None,
     ) -> UUID:
         """A recorded APPROVE decision (publications reference approvals by foreign key) that
         the fake guard clears. Its manifest is a placeholder: only the real guard reads it."""
@@ -403,17 +509,23 @@ class Scene:
                     expires_at=datetime(2099, 1, 1, tzinfo=UTC),
                 )
             )
-        self.guard.allow(approval_id, creative_id, version, asset_id)
+        self.guard.allow(approval_id, creative_id, version, asset_id, asset_ids=asset_ids)
         return approval_id
 
-    async def creative(self, *, caption: str | None = CAPTION) -> UUID:
+    async def creative(
+        self,
+        *,
+        caption: str | None = CAPTION,
+        channel: str = "facebook",
+        post_format: str = "feed_image",
+    ) -> UUID:
         # Written by creator-a, brief validated against the active policy (the NRC-7 gate).
         body: dict[str, object] = {
             "study_id": str(self.world.a.study_id),
             "prompt": "Invite adults with high blood pressure to learn about the study.",
             "language": "en",
-            "channel": "facebook",
-            "post_format": "feed_image",
+            "channel": channel,
+            "post_format": post_format,
         }
         if caption is not None:
             body["caption"] = caption
@@ -443,6 +555,7 @@ class Scene:
         asset_id: UUID | None = None,
         account: UUID | None = None,
         schedule: dict[str, object] | None = None,
+        asset_ids: Sequence[UUID] | None = None,
     ) -> dict[str, object]:
         body: dict[str, object] = {
             "creative_id": str(creative_id),
@@ -455,6 +568,8 @@ class Scene:
         }
         if asset_id is not None:
             body["asset_id"] = str(asset_id)
+        if asset_ids is not None:
+            body["asset_ids"] = [str(asset) for asset in asset_ids]
         return body
 
     async def post(
@@ -474,9 +589,10 @@ class Scene:
         account: UUID | None = None,
         schedule: dict[str, object] | None = None,
         creative_id: UUID | None = None,
+        asset_ids: Sequence[UUID] | None = None,
     ) -> dict[str, Any]:
         creative = creative_id or await self.creative()
-        approval = await self.approve(creative, 1, asset_id)
+        approval = await self.approve(creative, 1, asset_id, asset_ids=asset_ids)
         response = await self.post(
             self.body(
                 creative,
@@ -485,6 +601,7 @@ class Scene:
                 asset_id=asset_id,
                 account=account,
                 schedule=schedule,
+                asset_ids=asset_ids,
             )
         )
         assert response.status_code == 202, response.text
@@ -558,7 +675,9 @@ class Scene:
         # A video row carries what the media worker's probe found (NRC-3, ck_assets_video_fields_
         # match_type); an image row has none of it.
         video = _VIDEO_FACTS if mime_type.startswith("video/") else {}
-        extension = {"video/mp4": "mp4", "image/jpeg": "jpg"}.get(mime_type, "png")
+        extension = {"video/mp4": "mp4", "video/quicktime": "mov", "image/jpeg": "jpg"}.get(
+            mime_type, "png"
+        )
         key = f"uploads/2026/12/{upload_id}.{extension}"
         async with owner_session(self.connection, self.tenant) as db:
             db.add(

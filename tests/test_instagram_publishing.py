@@ -827,9 +827,15 @@ async def test_instagram_capabilities_differ_from_facebook_and_are_exposed(scene
     )
 
     ig, fb = instagram.json(), facebook.json()
-    assert ig["publishable_content_types"] == ["image", "short_video"]
-    assert fb["publishable_content_types"] == ["text", "image", "short_video"]
-    assert ig["capability_version"] == "instagram-v26.0-2026-12-01"
+    assert ig["publishable_content_types"] == ["image", "multi_image", "short_video", "story"]
+    assert fb["publishable_content_types"] == [
+        "text",
+        "image",
+        "multi_image",
+        "short_video",
+        "story",
+    ]
+    assert ig["capability_version"] == "instagram-v26.0-2026-12-03"
     assert ig["record"]["text_max_chars"] == 2200
     image = next(r for r in ig["record"]["formats"] if r["content_type"] == "image")
     assert image["mime_types"] == ["image/jpeg"]
@@ -846,7 +852,9 @@ def test_the_instagram_contract_example_is_the_registry_record() -> None:
     assert shown["capability_version"] == RECORDS[Network.INSTAGRAM].version
     assert shown["publishable_content_types"] == [
         ContentType.IMAGE.value,
+        ContentType.MULTI_IMAGE.value,
         ContentType.SHORT_VIDEO.value,
+        ContentType.STORY.value,
     ]
 
 

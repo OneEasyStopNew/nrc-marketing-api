@@ -94,7 +94,7 @@
           "last_checked_at": "2026-11-25T09:30:00Z",
           "disconnected_at": null,
           "capabilities": {
-            "version": "meta-v26.0-2026-12-01",
+            "version": "meta-v26.0-2026-12-02",
             "text_only": true,
             "requires_media": false,
             "image": true,
@@ -134,7 +134,7 @@
           "last_checked_at": "2026-11-25T09:30:00Z",
           "disconnected_at": null,
           "capabilities": {
-            "version": "meta-v26.0-2026-12-01",
+            "version": "meta-v26.0-2026-12-02",
             "text_only": false,
             "requires_media": true,
             "image": true,
@@ -181,7 +181,7 @@
           "last_checked_at": "2026-11-25T09:30:00Z",
           "disconnected_at": null,
           "capabilities": {
-            "version": "meta-v26.0-2026-12-01",
+            "version": "meta-v26.0-2026-12-02",
             "text_only": true,
             "requires_media": false,
             "image": true,
@@ -222,7 +222,7 @@
           "last_checked_at": "2026-11-25T09:30:00Z",
           "disconnected_at": null,
           "capabilities": {
-            "version": "meta-v26.0-2026-12-01",
+            "version": "meta-v26.0-2026-12-02",
             "text_only": false,
             "requires_media": true,
             "image": true,
@@ -268,7 +268,7 @@
       "last_checked_at": "2026-11-25T09:30:00Z",
       "disconnected_at": "2026-11-25T11:00:00Z",
       "capabilities": {
-        "version": "meta-v26.0-2026-12-01",
+        "version": "meta-v26.0-2026-12-02",
         "text_only": true,
         "requires_media": false,
         "image": true,

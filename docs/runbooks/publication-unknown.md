@@ -1,4 +1,4 @@
-# Publication UNKNOWN: reconcile without posting twice (NRC-14, Instagram NRC-15)
+# Publication UNKNOWN: reconcile without posting twice (NRC-14, Instagram NRC-15, NRC-32 formats)
 
 UNKNOWN means the request may have reached Meta but no reliable answer came back (timeout,
 dropped connection, 5xx, an unreadable body, or a worker that stopped mid-call). The post may be
@@ -58,6 +58,17 @@ does not happen for Instagram: the worker asks the container.
   `publish_requested_at`. Found: `confirmed_published` with the media id. Not there:
   `confirmed_not_published`, then retry (a new attempt and container; the old one is never
   published again and expires after 24 hours).
+- Carousels (NRC-32) are the same, by the carousel container; look for one post with all items.
+
+## Facebook multi-photo posts and Page Stories (NRC-32)
+
+- Multi-photo post: the photos are uploaded unpublished first (`provider_child_ids`), but those
+  ids do not lead to the post, so a lost `/feed` answer is section 3: look for one post with all
+  the photos around `publish_requested_at`. Unused unpublished photos are deleted by Meta after
+  24 hours and are never visible.
+- Page Story: the photo or video id (`provider_media_id`) is recorded before the publish call,
+  and the worker looks for it in the Page's Story list (`GET /{page}/stories`). Not found by the
+  timeout: check the Page's Stories (archived Stories count) and use section 3.
 
 ## 4. Many at once
 
