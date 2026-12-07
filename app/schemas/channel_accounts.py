@@ -20,7 +20,7 @@ class ChannelCapabilities(ApiModel):
     image: bool
     video: bool = Field(
         description="Video can be published here now (a Facebook Page Reel, an Instagram Reel, "
-        "Threads video or a TikTok video)."
+        "Threads video, a TikTok video, or a YouTube video or Short)."
     )
     formats: list[PostFormat] = Field(description="Post formats this app can publish here now.")
     image_mime_types: list[str]
@@ -36,13 +36,13 @@ class ChannelAccountRead(ApiModel):
     id: UUID
     channel: AccountChannel
     provider_account_id: str = Field(
-        description="Page id (Facebook), Instagram user id, Threads user id, TikTok open_id, or "
-        "LinkedIn organization or person id."
+        description="Page id (Facebook), Instagram user id, Threads user id, TikTok open_id, "
+        "LinkedIn organization or person id, or YouTube channel id."
     )
     name: str
     handle: str | None = Field(
-        description="Instagram, Threads or TikTok username, or LinkedIn Page vanity name; null "
-        "otherwise."
+        description="Instagram, Threads or TikTok username, LinkedIn Page vanity name or "
+        "YouTube @handle; null otherwise."
     )
     state: AccountState
     state_reason: str | None = Field(description="What to do next, for states other than ready.")

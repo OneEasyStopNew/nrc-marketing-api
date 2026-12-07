@@ -29,6 +29,8 @@ class AccountChannel(StrEnum):
     TIKTOK = "tiktok"
     # NRC-36: a LinkedIn organization Page or a member's own profile (see provider_account_id).
     LINKEDIN = "linkedin"
+    # NRC-37; its connect sessions and uploads are in app.models.youtube.
+    YOUTUBE = "youtube"
 
 
 class AccountState(StrEnum):
@@ -93,7 +95,7 @@ class MetaConnectSession(Base):
 
 
 class ChannelAccount(Base):
-    """A Facebook Page, Instagram professional account or TikTok account the tenant bound.
+    """A Facebook Page, Instagram, Threads, TikTok, LinkedIn or YouTube account the tenant bound.
 
     Disconnecting keeps the row (state DISCONNECTED, token wiped) so history that names the
     account stays readable; connecting the same account again reuses it.
@@ -110,11 +112,11 @@ class ChannelAccount(Base):
     channel: Mapped[AccountChannel] = mapped_column(enum_column(AccountChannel))
     # Page id for Facebook, Instagram user id for Instagram, Threads user id for Threads, open_id
     # for TikTok. LinkedIn: the author URN, urn:li:organization:<id> for a Page or
-    # urn:li:person:<id> for a member.
+    # urn:li:person:<id> for a member. Channel id for YouTube.
     provider_account_id: Mapped[str] = mapped_column(String(64))
     # The Facebook Page whose token publishes for this account (the linked Page for Instagram).
     # Threads and TikTok accounts publish with their own token: the provider id again. LinkedIn:
-    # the same URN as provider_account_id.
+    # the same URN as provider_account_id. YouTube: the channel id again.
     page_id: Mapped[str] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(300))
     handle: Mapped[str | None] = mapped_column(String(300))

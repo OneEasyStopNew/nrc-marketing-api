@@ -250,6 +250,15 @@ class AccountNotPublishableError(ConflictError):
     default_message = "This account cannot publish now. Check or reconnect it."
 
 
+class AccountInUseElsewhereError(ConflictError):
+    # The provider account is connected (not DISCONNECTED) in another tenant. Says nothing about
+    # which tenant. details: channel and account (the provider account id).
+    code = "ACCOUNT_IN_USE_ELSEWHERE"
+    default_message = (
+        "This account is already connected to another workspace. Disconnect it there first."
+    )
+
+
 class JobNotCancellableError(ConflictError):
     # details.state: the job's final state (SUCCEEDED or FAILED).
     code = "JOB_NOT_CANCELLABLE"

@@ -303,6 +303,20 @@ async def test_worker_may_update_only_the_linkedin_dispatch_check_columns(
     }
 
 
+async def test_worker_cannot_update_other_channel_account_columns(
+    connection: AsyncConnection,
+) -> None:
+    # NRC-37: the same columns cover YouTube's pre-upload check; nothing else is writable, so a
+    # worker cannot rebind an account to another channel, tenant or owner.
+    await as_role(connection, WORKER_ROLE)
+    for column in ("provider_account_id", "tenant_id", "granted_scopes", "connected_by"):
+        statement = text(f"UPDATE channel_accounts SET {column} = {column}")  # noqa: S608  # fixed names
+        # The savepoint rolls back the refused statement so the next one can run.
+        with pytest.raises(DBAPIError, match="permission denied for table channel_accounts"):
+            async with connection.begin_nested():
+                await connection.execute(statement)
+
+
 async def test_worker_may_lock_creatives_but_update_only_their_timestamp(
     connection: AsyncConnection,
 ) -> None:

@@ -95,6 +95,7 @@ from app.schemas.validations import (
     ValidationRunRead,
 )
 from app.schemas.workspace_search import ApprovalPage, DraftPage
+from app.schemas.youtube import YouTubeConnectionRead, YouTubeConnectStarted
 from scripts.export_openapi import CONTRACT_PATH, render
 from tests.web_zod import (
     APPROVAL_REQUEST,
@@ -206,6 +207,8 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         ValidationContextRead,
         ValidationReportRead,
         ValidationRunRead,
+        YouTubeConnectionRead,
+        YouTubeConnectStarted,
     )
 }
 # NRC-25: the fixtures must show the frontend each of these responses.

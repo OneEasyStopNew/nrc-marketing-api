@@ -3729,7 +3729,7 @@
         "tags": [
           "channel-accounts"
         ],
-        "summary": "Connected Facebook Pages and Instagram accounts",
+        "summary": "Connected Facebook Pages, Instagram accounts and YouTube channels",
         "description": "Includes disconnected accounts (state DISCONNECTED) so history stays readable.",
         "operationId": "list_channel_accounts",
         "security": [
@@ -4248,7 +4248,7 @@
             "description": "Not Found"
           },
           "409": {
-            "description": "ACCOUNT_CHANNEL_MISMATCH (Threads), ACCOUNT_PROVIDER_MISMATCH (LinkedIn) or WRONG_CHANNEL: not a Facebook or Instagram account.",
+            "description": "ACCOUNT_CHANNEL_MISMATCH (Threads, YouTube), ACCOUNT_PROVIDER_MISMATCH (LinkedIn) or WRONG_CHANNEL: not a Facebook or Instagram account.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4358,7 +4358,7 @@
             "description": "Not Found"
           },
           "409": {
-            "description": "ACCOUNT_CHANNEL_MISMATCH (Threads), ACCOUNT_PROVIDER_MISMATCH (LinkedIn) or WRONG_CHANNEL: not a Facebook or Instagram account.",
+            "description": "ACCOUNT_CHANNEL_MISMATCH (Threads, YouTube), ACCOUNT_PROVIDER_MISMATCH (LinkedIn) or WRONG_CHANNEL: not a Facebook or Instagram account.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4396,7 +4396,7 @@
           "channel-accounts"
         ],
         "summary": "Stop publishing to an account and forget its token",
-        "description": "The account stays listed as DISCONNECTED. Posts already live are not removed.",
+        "description": "The account stays listed as DISCONNECTED. Posts already live are not removed. For a YouTube channel the Google grant is also revoked (best effort).",
         "operationId": "disconnect_channel_account",
         "security": [
           {
@@ -16173,6 +16173,541 @@
         }
       }
     },
+    "/v1/marketing/integrations/youtube/connect": {
+      "post": {
+        "tags": [
+          "youtube"
+        ],
+        "summary": "Start a Google sign-in to connect a YouTube channel",
+        "description": "Send the browser to authorization_url. Google returns it to this API, which redirects to return_path with ?youtube_connection=<id>&youtube_connect=select_channel (or failed). Then read the connection and bind the channel the admin picks.",
+        "operationId": "start_youtube_connect",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/YouTubeConnectStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeConnectStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Google sign-in is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/youtube/connections/{connection_id}": {
+      "get": {
+        "tags": [
+          "youtube"
+        ],
+        "summary": "Channels a finished Google sign-in can connect",
+        "description": "Only the admin who started the sign-in can read it.",
+        "operationId": "get_youtube_connection",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeConnectionRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/youtube/connections/{connection_id}/channel": {
+      "post": {
+        "tags": [
+          "youtube"
+        ],
+        "summary": "Connect the channel the admin picked",
+        "description": "Nothing is connected without this explicit choice, and only by the admin who started the sign-in. The channel must be one the sign-in listed. A sign-in connects once.",
+        "operationId": "bind_youtube_channel",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/YouTubeBindRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Sign-in closed, channel not offered, channel connected in another workspace (ACCOUNT_IN_USE_ELSEWHERE) or account limit reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Google did not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Google sign-in is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/youtube/channels/{account_id}/reconnect": {
+      "post": {
+        "tags": [
+          "youtube"
+        ],
+        "summary": "Start a Google sign-in that refreshes one channel",
+        "description": "Same browser flow as connect; the callback refreshes this channel directly and redirects with youtube_connect=reconnected (or failed).",
+        "operationId": "reconnect_youtube_channel",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/YouTubeConnectStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YouTubeConnectStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "501": {
+            "description": "Google sign-in is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/youtube/channels/{account_id}/check": {
+      "post": {
+        "tags": [
+          "youtube"
+        ],
+        "summary": "Ask Google for the channel's current access and permissions",
+        "description": "Refreshes the access token and reads the channel (1 quota unit).",
+        "operationId": "check_youtube_channel",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "description": "Google did not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Google sign-in is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/analytics/generation": {
       "get": {
         "tags": [
@@ -18714,7 +19249,8 @@
           "instagram",
           "threads",
           "tiktok",
-          "linkedin"
+          "linkedin",
+          "youtube"
         ],
         "title": "AccountChannel"
       },
@@ -22082,7 +22618,7 @@
           "provider_account_id": {
             "type": "string",
             "title": "Provider Account Id",
-            "description": "Page id (Facebook), Instagram user id, Threads user id, TikTok open_id, or LinkedIn organization or person id."
+            "description": "Page id (Facebook), Instagram user id, Threads user id, TikTok open_id, LinkedIn organization or person id, or YouTube channel id."
           },
           "name": {
             "type": "string",
@@ -22098,7 +22634,7 @@
               }
             ],
             "title": "Handle",
-            "description": "Instagram, Threads or TikTok username, or LinkedIn Page vanity name; null otherwise."
+            "description": "Instagram, Threads or TikTok username, LinkedIn Page vanity name or YouTube @handle; null otherwise."
           },
           "state": {
             "$ref": "#/components/schemas/AccountState"
@@ -22229,7 +22765,7 @@
           "video": {
             "type": "boolean",
             "title": "Video",
-            "description": "Video can be published here now (a Facebook Page Reel, an Instagram Reel, Threads video or a TikTok video)."
+            "description": "Video can be published here now (a Facebook Page Reel, an Instagram Reel, Threads video, a TikTok video, or a YouTube video or Short)."
           },
           "formats": {
             "items": {
@@ -36285,6 +36821,169 @@
           "VALIDATION_ONLY"
         ],
         "title": "WorkflowMode"
+      },
+      "YouTubeBindRequest": {
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "pattern": "^UC[A-Za-z0-9_-]{22}$",
+            "title": "Channel Id",
+            "description": "One of the connection's candidates."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "channel_id"
+        ],
+        "title": "YouTubeBindRequest"
+      },
+      "YouTubeChannelCandidate": {
+        "properties": {
+          "channel_id": {
+            "type": "string",
+            "title": "Channel Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handle",
+            "description": "The channel's @handle, when it has one."
+          },
+          "can_publish": {
+            "type": "boolean",
+            "title": "Can Publish",
+            "description": "False when a permission is missing."
+          },
+          "missing_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Permissions"
+          },
+          "already_connected": {
+            "type": "boolean",
+            "title": "Already Connected",
+            "description": "Already connected in this workspace."
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel_id",
+          "title",
+          "handle",
+          "can_publish",
+          "missing_permissions",
+          "already_connected"
+        ],
+        "title": "YouTubeChannelCandidate"
+      },
+      "YouTubeConnectStart": {
+        "properties": {
+          "return_path": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^(/[A-Za-z0-9_-]+)*/?$",
+            "title": "Return Path",
+            "description": "Web app path to land on after Google, e.g. /accounts. Paths only, no hosts.",
+            "default": "/accounts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "YouTubeConnectStart"
+      },
+      "YouTubeConnectStarted": {
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Connection Id"
+          },
+          "authorization_url": {
+            "type": "string",
+            "title": "Authorization Url",
+            "description": "Send the browser here (top-level navigation)."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "connection_id",
+          "authorization_url",
+          "expires_at"
+        ],
+        "title": "YouTubeConnectStarted"
+      },
+      "YouTubeConnectStatus": {
+        "type": "string",
+        "enum": [
+          "WAITING_FOR_GOOGLE",
+          "AWAITING_SELECTION",
+          "COMPLETED",
+          "FAILED"
+        ],
+        "title": "YouTubeConnectStatus"
+      },
+      "YouTubeConnectionRead": {
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Connection Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/YouTubeConnectStatus"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code",
+            "description": "Set when status is FAILED: login_cancelled, state_expired, google_error, no_refresh_token, no_channel or account_not_offered."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/YouTubeChannelCandidate"
+            },
+            "type": "array",
+            "title": "Candidates"
+          }
+        },
+        "type": "object",
+        "required": [
+          "connection_id",
+          "status",
+          "error_code",
+          "expires_at",
+          "candidates"
+        ],
+        "title": "YouTubeConnectionRead"
       },
       "app__models__ad_runs__BudgetType": {
         "type": "string",
