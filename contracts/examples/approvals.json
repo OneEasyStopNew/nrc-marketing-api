@@ -774,7 +774,6 @@
   },
   "approve_with_gap_acknowledgement_request": {
     "request": "POST /v1/marketing/approvals with Idempotency-Key: the body the frontend sends to approve the manifest above",
-    "status": null,
     "schema": "ApprovalCreate",
     "body": {
       "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02",
