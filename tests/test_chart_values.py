@@ -123,6 +123,9 @@ def test_staging_lists_every_approved_image_model_with_soul_as_the_default(
     assert settings.higgsfield_model == "higgsfield-ai/soul/v2/standard"
     assert set(settings.enabled_image_models) <= PINNED_MODELS.keys()
     assert any(PINNED_MODELS[model].text_in_image for model in settings.enabled_image_models)
+    # Without the templates switch a draft with image text is refused, so the words-in-image
+    # model would be listed and unusable.
+    assert settings.generation_prompt_templates_enabled is True
 
 
 async def test_staging_approvals_expire_after_one_day_with_a_separate_reviewer(
