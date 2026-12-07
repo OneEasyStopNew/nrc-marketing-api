@@ -40,14 +40,14 @@ from tests.approval_flow import (
     validate,
 )
 from tests.conftest import BUCKET, AuthHeaders, Sessions, World, needs_seaweedfs, owner_session
-from tests.publication_world import KEY, PUBLICATIONS, FakeGuard, FakeMedia, FakeMeta, Scene
-from tests.social_world import Api
-from tests.test_instagram_uploads import (
+from tests.instagram_upload_world import (
     add_stored_upload,
     assert_instagram_ready,
     attach,
     stored_bytes,
 )
+from tests.publication_world import KEY, PUBLICATIONS, FakeGuard, FakeMedia, FakeMeta, Scene
+from tests.social_world import Api
 
 # add_image stores generated images in this bucket; the worker signs URLs only for its own one.
 IMAGE_BUCKET = "synthetic-test"
