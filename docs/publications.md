@@ -119,6 +119,10 @@ Docs checked 1 Dec 2026: developers.facebook.com/docs/pages-api/posts,
   (`publishing_mode`) so the UI can show a simulator banner.
 - The worker now needs `TOKEN_ENCRYPTION_KEY` (to open Page tokens) and the bucket (to sign media
   URLs); on staging both come from Secrets Manager / the IAM role like the API's.
+- `PUBLICATION_SUBMIT_TIMEOUT_SECONDS` (default 45, below `WORKER_LEASE_SECONDS`): read timeout
+  of the Graph calls that create or upload. Meta fetches the image from the signed URL before it
+  answers `/photos`, so the worker's `HTTP_TIMEOUT_SECONDS` (5 s) is too short there; lookups
+  keep it. First real post on staging: `docs/first-real-post.md`.
 - Migration `2f8f82d7391c` (after NRC-31's `b7d1e4a9c352`): four tables with RLS. The worker's
   reads on `creatives`, `study_snapshots`, `validation_runs` (NRC-7) and `policy_bundles` (NRC-4)
   come from those revisions; this one leaves them alone. Rollback: `alembic downgrade
