@@ -12,11 +12,11 @@ from types import MappingProxyType
 from typing import Final
 
 from app.schemas.analytics import (
+    AnalyticsNetwork,
     CanonicalMetric,
     ChannelCapability,
     MetricCapability,
     MetricSupport,
-    SocialNetwork,
 )
 
 CHECKED_ON: Final = date(2026, 12, 1)
@@ -47,7 +47,7 @@ def _metrics(rows: dict[CanonicalMetric, _Row]) -> list[MetricCapability]:
 
 
 _FACEBOOK = ChannelCapability(
-    network=SocialNetwork.FACEBOOK,
+    network=AnalyticsNetwork.FACEBOOK,
     api="Graph API Page/Post insights",
     api_version="v27.0",
     checked_on=CHECKED_ON,
@@ -98,7 +98,7 @@ _FACEBOOK = ChannelCapability(
 )
 
 _INSTAGRAM = ChannelCapability(
-    network=SocialNetwork.INSTAGRAM,
+    network=AnalyticsNetwork.INSTAGRAM,
     api="Instagram Graph API media insights",
     api_version="v27.0",
     checked_on=CHECKED_ON,
@@ -140,7 +140,7 @@ _INSTAGRAM = ChannelCapability(
 )
 
 _THREADS = ChannelCapability(
-    network=SocialNetwork.THREADS,
+    network=AnalyticsNetwork.THREADS,
     api="Threads API media insights",
     api_version="v1.0",
     checked_on=CHECKED_ON,
@@ -168,7 +168,7 @@ _THREADS = ChannelCapability(
 )
 
 _TIKTOK = ChannelCapability(
-    network=SocialNetwork.TIKTOK,
+    network=AnalyticsNetwork.TIKTOK,
     api="Display API video fields",
     api_version="v2",
     checked_on=CHECKED_ON,
@@ -211,7 +211,7 @@ _TIKTOK = ChannelCapability(
 )
 
 _LINKEDIN = ChannelCapability(
-    network=SocialNetwork.LINKEDIN,
+    network=AnalyticsNetwork.LINKEDIN,
     api="Community Management API organizationalEntityShareStatistics / videoAnalytics",
     api_version="202611",
     checked_on=CHECKED_ON,
@@ -254,7 +254,7 @@ _LINKEDIN = ChannelCapability(
 )
 
 _YOUTUBE = ChannelCapability(
-    network=SocialNetwork.YOUTUBE,
+    network=AnalyticsNetwork.YOUTUBE,
     api="YouTube Analytics API (and Data API statistics)",
     api_version="Analytics v2, Data v3",
     checked_on=CHECKED_ON,
@@ -295,7 +295,7 @@ _YOUTUBE = ChannelCapability(
 )
 
 _PINTEREST = ChannelCapability(
-    network=SocialNetwork.PINTEREST,
+    network=AnalyticsNetwork.PINTEREST,
     api="Pinterest API pin analytics",
     api_version="v5 (OpenAPI 5.32.0)",
     checked_on=CHECKED_ON,
@@ -337,7 +337,7 @@ _PINTEREST = ChannelCapability(
 )
 
 _SNAPCHAT = ChannelCapability(
-    network=SocialNetwork.SNAPCHAT,
+    network=AnalyticsNetwork.SNAPCHAT,
     api="Public Profile API stats",
     api_version="v1",
     checked_on=CHECKED_ON,

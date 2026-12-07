@@ -26,7 +26,7 @@ from app.models import (
 )
 from app.models.enums import Channel, ExecutionState, Language, PostFormat
 from app.models.jobs import ReservationState, SpendState
-from app.schemas.analytics import CanonicalMetric, SocialNetwork, SpendByModel
+from app.schemas.analytics import AnalyticsNetwork, CanonicalMetric, SpendByModel
 from app.services.analytics.channel_metrics import CHANNEL_CAPABILITIES
 from app.services.analytics.common import usd_from_micros
 from app.workers.connector import run_once
@@ -756,7 +756,7 @@ async def test_every_network_maps_every_metric(
     ]
 
     assert [channel["network"] for channel in channels] == [
-        network.value for network in SocialNetwork
+        network.value for network in AnalyticsNetwork
     ]
     for channel in channels:
         assert [m["metric"] for m in channel["metrics"]] == [m.value for m in CanonicalMetric]

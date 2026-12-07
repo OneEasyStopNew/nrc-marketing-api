@@ -123,7 +123,7 @@ video views only), so the UI must not add up reach or views across networks.
 
 NRC-31 (branch `feature/NRC-31-account-groups`) has the channel capability registry
 (`app/services/channel_capabilities/`, `Network`, an `analytics` support flag per record). Once
-both are on main, `SocialNetwork` here should become NRC-31's `Network` and this map should hang
+both are on main, `AnalyticsNetwork` here should become NRC-31's `Network` and this map should hang
 off each registry record. This branch doesn't depend on that code.
 
 Checked on 2026-12-01 against the official docs:

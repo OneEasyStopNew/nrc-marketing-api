@@ -325,7 +325,7 @@ class ValidationAnalytics(ApiModel):
 # ---- Social
 
 
-class SocialNetwork(StrEnum):
+class AnalyticsNetwork(StrEnum):
     FACEBOOK = "facebook"
     INSTAGRAM = "instagram"
     THREADS = "threads"
@@ -365,7 +365,7 @@ class MetricCapability(ApiModel):
 
 
 class ChannelCapability(ApiModel):
-    network: SocialNetwork
+    network: AnalyticsNetwork
     api: str
     api_version: str
     checked_on: date
