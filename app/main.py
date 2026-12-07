@@ -33,6 +33,7 @@ from app.api.routes import (
     social_access,
     studies,
     threads,
+    tiktok_accounts,
     workflows,
 )
 from app.auth.tokens import JwksClient, LocalJwks, SigningKeyProvider
@@ -55,6 +56,8 @@ from app.services.publication_approval import build_approval_guard
 from app.services.storage import ObjectStorage
 from app.services.threads_accounts import threads_config
 from app.services.threads_api import HttpThreadsApi
+from app.services.tiktok_accounts import tiktok_config
+from app.services.tiktok_api import HttpTikTokApi
 
 API_PREFIX = "/v1/marketing"
 API_VERSION = "0.1.0"
@@ -121,6 +124,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 if settings.threads_app_id and settings.threads_app_secret
                 else None
             )
+            # Same for TikTok (NRC-35): connecting answers 501 until every setting is there.
+            app.state.tiktok_config = tiktok_config(settings)
+            app.state.tiktok_api = (
+                HttpTikTokApi(
+                    http,
+                    api_base_url=str(settings.tiktok_api_base_url),
+                    client_key=settings.tiktok_client_key,
+                    client_secret=settings.tiktok_client_secret,
+                )
+                if settings.tiktok_client_key and settings.tiktok_client_secret
+                else None
+            )
             yield
     finally:
         await engine.dispose()
@@ -160,6 +175,7 @@ def create_app() -> FastAPI:
         assets.router,
         channel_accounts.router,
         social_access.router,
+        tiktok_accounts.router,
         ad_accounts.router,
         ad_runs.router,
         ad_spend.router,
@@ -175,6 +191,7 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(channel_accounts.callback_router)
     app.include_router(threads.callback_router)
+    app.include_router(tiktok_accounts.callback_router)
     app.include_router(demo_files.router)
 
     # The last middleware added runs first: CORS stays outermost so error responses carry it.

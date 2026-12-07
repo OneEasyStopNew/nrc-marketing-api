@@ -229,6 +229,13 @@ class AccountChannelMismatchError(ConflictError):
     default_message = "This account is managed through another provider's endpoints."
 
 
+class WrongChannelError(ConflictError):
+    # A provider-specific action on another provider's account (e.g. a Meta check on a TikTok
+    # account). details: channel (the account's) and use (the path that handles it).
+    code = "WRONG_CHANNEL"
+    default_message = "This action is for another kind of account."
+
+
 class AccountNotPublishableError(ConflictError):
     # Checked again right before dispatch. details.reason: the account state (e.g. REVOKED),
     # permission_missing, token_expired, token_unreadable or no_token.

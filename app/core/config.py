@@ -296,6 +296,23 @@ class Settings(RetrievalSettings):
     # tokens at rest. Staging and production read it from Secrets Manager into the env.
     token_encryption_key: SecretStr | None = None
 
+    # TikTok (NRC-35). Connecting answers 501 until the client key, secret, callback URL, web URL
+    # and token key are all set.
+    tiktok_client_key: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{4,64}$")
+    tiktok_client_secret: SecretStr | None = None
+    tiktok_auth_base_url: HttpUrl = HttpUrl("https://www.tiktok.com")
+    tiktok_api_base_url: HttpUrl = HttpUrl("https://open.tiktokapis.com")
+    # This API's /webhooks/tiktok/oauth/callback, exactly as registered in the TikTok app's Login
+    # Kit redirect URIs (https, no query string).
+    tiktok_oauth_redirect_uri: HttpUrl | None = None
+    # unaudited: TikTok keeps every post private (SELF_ONLY) and only private accounts can post.
+    # Switch to audited only after TikTok's Direct Post audit has passed.
+    tiktok_app_audit: Literal["unaudited", "audited"] = "unaudited"
+    tiktok_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # HTTPS URL prefixes verified in the TikTok developer portal, comma-separated, each ending
+    # in "/". TikTok pulls media only from these; empty means file upload only (no photos).
+    tiktok_verified_url_prefixes: Annotated[tuple[str, ...], NoDecode] = ()
+
     # Publishing to Facebook Pages (NRC-14). See docs/publications.md.
     # off: nothing is sent; a due publication is BLOCKED (PUBLISHING_DISABLED). simulator: a
     # labelled simulated Meta, local and demo only (the demo fallback). live: the Graph API, the
@@ -556,6 +573,7 @@ class Settings(RetrievalSettings):
         "higgsfield_models",
         "upload_image_types",
         "upload_video_types",
+        "tiktok_verified_url_prefixes",
         "policy_supported_languages",
         mode="before",
     )
@@ -594,6 +612,19 @@ class Settings(RetrievalSettings):
                 f"supported: {', '.join(sorted(SUPPORTED_UPLOAD_IMAGE_TYPES))}"
             )
         return types
+
+    @field_validator("tiktok_verified_url_prefixes")
+    @classmethod
+    def _tiktok_prefixes_are_https_paths(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        # Ending in "/" stops "https://cdn.example.org" from also matching
+        # "https://cdn.example.org.attacker.test/...".
+        for prefix in value:
+            if not prefix.startswith("https://") or not prefix.endswith("/"):
+                raise ValueError(
+                    f"tiktok_verified_url_prefixes entry {prefix!r} must start with https:// "
+                    "and end with /"
+                )
+        return value
 
     @field_validator("upload_video_types")
     @classmethod
@@ -639,14 +670,17 @@ class Settings(RetrievalSettings):
         "threads_app_id",
         "threads_app_secret",
         "threads_oauth_redirect_uri",
+        "tiktok_client_key",
+        "tiktok_client_secret",
+        "tiktok_oauth_redirect_uri",
         mode="before",
     )
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
         # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
         # `HIGGSFIELD_MODEL=` means no default model, not a model named ""; an empty Meta or
-        # Threads value means "not configured", not an invalid one; `OTEL_EXPORTER_OTLP_ENDPOINT=`
-        # means tracing off.
+        # Threads or TikTok value means "not configured", not an invalid one;
+        # `OTEL_EXPORTER_OTLP_ENDPOINT=` means tracing off.
         if isinstance(value, str) and not value.strip():
             return None
         return value

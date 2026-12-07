@@ -1,4 +1,5 @@
-# Social accounts a tenant has connected (NRC-13) and the Meta login sessions that bind them.
+# Social accounts a tenant has connected (NRC-13, TikTok in NRC-35) and the Meta login sessions
+# that bind them. TikTok's login sessions and creator settings are in app/models/tiktok.py.
 
 from datetime import datetime
 from enum import StrEnum
@@ -25,6 +26,7 @@ class AccountChannel(StrEnum):
     FACEBOOK = "facebook"
     INSTAGRAM = "instagram"
     THREADS = "threads"
+    TIKTOK = "tiktok"
 
 
 class AccountState(StrEnum):
@@ -89,7 +91,7 @@ class MetaConnectSession(Base):
 
 
 class ChannelAccount(Base):
-    """A Facebook Page or Instagram professional account the tenant explicitly bound.
+    """A Facebook Page, Instagram professional account or TikTok account the tenant bound.
 
     Disconnecting keeps the row (state DISCONNECTED, token wiped) so history that names the
     account stays readable; connecting the same account again reuses it.
@@ -104,10 +106,11 @@ class ChannelAccount(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
     channel: Mapped[AccountChannel] = mapped_column(enum_column(AccountChannel))
-    # Page id for Facebook, Instagram user id for Instagram, Threads user id for Threads.
+    # Page id for Facebook, Instagram user id for Instagram, Threads user id for Threads, open_id
+    # for TikTok.
     provider_account_id: Mapped[str] = mapped_column(String(64))
     # The Facebook Page whose token publishes for this account (the linked Page for Instagram).
-    # Threads accounts publish with their own token: the Threads user id again.
+    # Threads and TikTok accounts publish with their own token: the provider id again.
     page_id: Mapped[str] = mapped_column(String(64))
     name: Mapped[str] = mapped_column(String(300))
     handle: Mapped[str | None] = mapped_column(String(300))
@@ -119,6 +122,8 @@ class ChannelAccount(Base):
     missing_permissions: Mapped[list[str]] = mapped_column(
         ARRAY(String(64)), server_default=text("'{}'")
     )
+    # Meta: the Page token. TikTok: access and refresh token sealed together, so the shared
+    # disconnect wipes both; token_expires_at is then the access token's expiry.
     token_encrypted: Mapped[str | None] = mapped_column(Text)
     token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     capability_version: Mapped[str] = mapped_column(String(64))

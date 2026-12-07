@@ -26,6 +26,7 @@ from app.core.errors import (
     DependencyUnavailableError,
     FeatureNotAvailableError,
     NotFoundError,
+    WrongChannelError,
 )
 from app.db.session import bind_tenant
 from app.models import ChannelAccount, MetaConnectSession
@@ -50,6 +51,7 @@ from app.schemas.channel_accounts import (
 )
 from app.services import account_access
 from app.services.channel_capabilities import threads as threads_record
+from app.services.channel_capabilities import tiktok as tiktok_record
 from app.services.meta_graph import (
     ADS_REQUESTED_SCOPES,
     FACEBOOK_SCOPES,
@@ -124,6 +126,25 @@ CAPABILITIES: Final = MappingProxyType(
             min_aspect_ratio=None,
             max_aspect_ratio="10:1",
             caption_max_chars=threads_record.TEXT_MAX_CHARS,
+            schedule=False,
+            delete=False,
+        ),
+        # NRC-35. The full record is channel_capabilities/tiktok.py; per-creator options
+        # (privacy levels, interactions, longest video) come from
+        # POST /integrations/tiktok/accounts/{id}/check.
+        AccountChannel.TIKTOK: ChannelCapabilities(
+            version=tiktok_record.RECORD.version,
+            text_only=False,
+            requires_media=True,
+            image=True,
+            video=True,
+            # No creative format targets TikTok yet; NRC-14 maps creatives to it.
+            formats=[],
+            image_mime_types=list(tiktok_record.PHOTO_MIME_TYPES),
+            max_image_bytes=tiktok_record.MAX_PHOTO_BYTES,
+            min_aspect_ratio=None,
+            max_aspect_ratio=None,
+            caption_max_chars=tiktok_record.VIDEO_TITLE_MAX_CHARS,
             schedule=False,
             delete=False,
         ),
@@ -341,10 +362,20 @@ async def _account(
     return account
 
 
-def _require_meta(account: ChannelAccount) -> None:
-    # Threads accounts (NRC-34) share the list but have their own check and reconnect.
-    if account.channel not in SCOPES_BY_CHANNEL:
+def _require_meta(account: ChannelAccount, action: str) -> ChannelAccount:
+    # Meta's check and reconnect would send another provider's token to Meta. Threads accounts
+    # (NRC-34) keep their ACCOUNT_CHANNEL_MISMATCH answer; others (TikTok, NRC-35) get
+    # WRONG_CHANNEL with the path that handles them.
+    if account.channel is AccountChannel.THREADS:
         raise AccountChannelMismatchError(details={"channel": account.channel.value})
+    if account.channel not in SCOPES_BY_CHANNEL:
+        raise WrongChannelError(
+            details={
+                "channel": account.channel.value,
+                "use": f"/integrations/{account.channel.value}/accounts/{account.id}/{action}",
+            }
+        )
+    return account
 
 
 async def start_connect(
@@ -360,7 +391,7 @@ async def start_connect(
     if reconnect_account_id is not None:
         # Held until the commit: a disconnect running now either finishes first (and this
         # reconnect starts after it) or waits and then closes this session with the others.
-        _require_meta(await _account(db, ctx, reconnect_account_id, share=True))
+        _require_meta(await _account(db, ctx, reconnect_account_id, share=True), "reconnect")
     secret = secrets.token_urlsafe(32)
     session = MetaConnectSession(
         tenant_id=ctx.tenant_id,
@@ -795,8 +826,7 @@ async def check_account(
     db: AsyncSession, ctx: TenantContext, config: MetaConfig, graph: MetaGraph, account_id: UUID
 ) -> ChannelAccountRead:
     """Ask Meta whether the stored token still works and has the permissions publishing needs."""
-    account = await _account(db, ctx, account_id, lock=True)
-    _require_meta(account)
+    account = _require_meta(await _account(db, ctx, account_id, lock=True), "check")
     if account.state is AccountState.DISCONNECTED or account.token_encrypted is None:
         # Read it before the rollback: rollback expires the instance, and reloading an expired
         # attribute would need I/O that an AsyncSession can't do implicitly.

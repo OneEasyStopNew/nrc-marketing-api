@@ -1,0 +1,290 @@
+{
+  "_note": "NRC-35 sample responses for connecting TikTok accounts. All data is synthetic. Validated against the API schemas by tests/test_contract.py. Flow: POST /integrations/tiktok/connect -> send the browser to authorization_url -> TikTok -> GET /webhooks/tiktok/oauth/callback (this API) -> 303 to <web>/accounts?tiktok_connection=<id>&tiktok_connect=confirm_account (or failed&reason=...) -> GET the connection -> the same admin confirms -> POST .../confirm. Open the post screen with POST /integrations/tiktok/accounts/{id}/check (TikTok requires fresh creator info there). Tokens never reach the browser.",
+  "tiktok_connect_started": {
+    "request": "POST /v1/marketing/integrations/tiktok/connect  (X-Tenant-Id: 7b0e6a52-...)  {\"return_path\": \"/accounts\"}",
+    "status": 201,
+    "schema": "TikTokConnectStarted",
+    "body": {
+      "connection_id": "5d2c8e71-0a4b-4c3d-9e8f-7a6b5c4d3e21",
+      "authorization_url": "https://www.tiktok.com/v2/auth/authorize/?client_key=sbawx1example&response_type=code&scope=user.info.basic%2Cvideo.publish%2Cvideo.upload&redirect_uri=https%3A%2F%2Fapi.example.org%2Fwebhooks%2Ftiktok%2Foauth%2Fcallback&state=7b0e6a52....<secret>&disable_auto_auth=1",
+      "expires_at": "2026-12-01T09:40:00Z"
+    }
+  },
+  "tiktok_connection_awaiting_confirmation": {
+    "request": "GET /v1/marketing/integrations/tiktok/connections/5d2c8e71-0a4b-4c3d-9e8f-7a6b5c4d3e21  (only the admin who started it)",
+    "status": 200,
+    "schema": "TikTokConnectionRead",
+    "body": {
+      "connection_id": "5d2c8e71-0a4b-4c3d-9e8f-7a6b5c4d3e21",
+      "status": "AWAITING_CONFIRMATION",
+      "error_code": null,
+      "expires_at": "2026-12-01T09:44:00Z",
+      "candidate": {
+        "nickname": "Northside Sleep Study",
+        "username": "northside.sleepstudy",
+        "state": "TEST_ONLY",
+        "permissions": [
+          "user.info.basic",
+          "video.publish",
+          "video.upload"
+        ],
+        "missing_permissions": [],
+        "already_connected": false,
+        "direct_post": {
+          "status": "PRIVATE_ONLY",
+          "reason": "Unaudited TikTok app: posts are visible to the creator only."
+        },
+        "upload": {
+          "status": "AVAILABLE",
+          "reason": null
+        }
+      }
+    }
+  },
+  "tiktok_connection_failed_other_creator": {
+    "request": "GET /v1/marketing/integrations/tiktok/connections/5d2c8e71-...  (a reconnect where TikTok signed in a different creator)",
+    "status": 200,
+    "schema": "TikTokConnectionRead",
+    "body": {
+      "connection_id": "5d2c8e71-0a4b-4c3d-9e8f-7a6b5c4d3e21",
+      "status": "FAILED",
+      "error_code": "account_mismatch",
+      "expires_at": "2026-12-01T09:40:00Z",
+      "candidate": null
+    }
+  },
+  "tiktok_account_confirmed_unaudited": {
+    "request": "POST /v1/marketing/integrations/tiktok/connections/5d2c8e71-.../confirm  (TikTok app not audited yet: TEST_ONLY, private posts only)",
+    "status": 200,
+    "schema": "TikTokAccountRead",
+    "body": {
+      "account": {
+        "id": "a41f6c2e-8b3d-4e5f-9a1b-2c3d4e5f6a70",
+        "channel": "tiktok",
+        "provider_account_id": "-000Hq3xN8kR2vLmZpQ7yT4wE9u",
+        "name": "Northside Sleep Study",
+        "handle": "northside.sleepstudy",
+        "state": "TEST_ONLY",
+        "state_reason": "The TikTok app has not passed TikTok's audit yet: posts stay private (only the creator sees them), the TikTok account must be private, and such posts never count as published.",
+        "can_publish": true,
+        "permissions": [
+          "user.info.basic",
+          "video.publish",
+          "video.upload"
+        ],
+        "missing_permissions": [],
+        "connected_by": "c1a2b3c4-admin-sub",
+        "connected_at": "2026-12-01T09:34:12Z",
+        "expires_at": "2026-12-01T11:34:12Z",
+        "last_checked_at": "2026-12-01T09:34:12Z",
+        "disconnected_at": null,
+        "capabilities": {
+          "version": "tiktok-v2-2026-12-01-nrc35",
+          "text_only": false,
+          "requires_media": true,
+          "image": true,
+          "video": true,
+          "formats": [],
+          "image_mime_types": [
+            "image/jpeg",
+            "image/webp"
+          ],
+          "max_image_bytes": 20000000,
+          "min_aspect_ratio": null,
+          "max_aspect_ratio": null,
+          "caption_max_chars": 2200,
+          "schedule": false,
+          "delete": false
+        }
+      },
+      "tiktok": {
+        "nickname": "Northside Sleep Study",
+        "username": "northside.sleepstudy",
+        "app_audit": "unaudited",
+        "privacy_level_options": [
+          "SELF_ONLY"
+        ],
+        "comment_disabled": false,
+        "duet_disabled": true,
+        "stitch_disabled": true,
+        "max_video_post_duration_sec": 600,
+        "direct_post": {
+          "status": "PRIVATE_ONLY",
+          "reason": "Unaudited TikTok app: posts are visible to the creator only."
+        },
+        "upload": {
+          "status": "AVAILABLE",
+          "reason": null
+        },
+        "pull_from_url": true,
+        "checked_at": "2026-12-01T09:34:12Z"
+      }
+    }
+  },
+  "tiktok_account_checked_audited": {
+    "request": "POST /v1/marketing/integrations/tiktok/accounts/a41f6c2e-.../check  (after TikTok's audit, TIKTOK_APP_AUDIT=audited; a public creator account)",
+    "status": 200,
+    "schema": "TikTokAccountRead",
+    "body": {
+      "account": {
+        "id": "a41f6c2e-8b3d-4e5f-9a1b-2c3d4e5f6a70",
+        "channel": "tiktok",
+        "provider_account_id": "-000Hq3xN8kR2vLmZpQ7yT4wE9u",
+        "name": "Northside Sleep Study",
+        "handle": "northside.sleepstudy",
+        "state": "CONNECTED",
+        "state_reason": null,
+        "can_publish": true,
+        "permissions": [
+          "user.info.basic",
+          "video.publish",
+          "video.upload"
+        ],
+        "missing_permissions": [],
+        "connected_by": "c1a2b3c4-admin-sub",
+        "connected_at": "2026-12-01T09:34:12Z",
+        "expires_at": "2026-12-01T11:34:12Z",
+        "last_checked_at": "2026-12-01T09:34:12Z",
+        "disconnected_at": null,
+        "capabilities": {
+          "version": "tiktok-v2-2026-12-01-nrc35",
+          "text_only": false,
+          "requires_media": true,
+          "image": true,
+          "video": true,
+          "formats": [],
+          "image_mime_types": [
+            "image/jpeg",
+            "image/webp"
+          ],
+          "max_image_bytes": 20000000,
+          "min_aspect_ratio": null,
+          "max_aspect_ratio": null,
+          "caption_max_chars": 2200,
+          "schedule": false,
+          "delete": false
+        }
+      },
+      "tiktok": {
+        "nickname": "Northside Sleep Study",
+        "username": "northside.sleepstudy",
+        "app_audit": "audited",
+        "privacy_level_options": [
+          "PUBLIC_TO_EVERYONE",
+          "MUTUAL_FOLLOW_FRIENDS",
+          "SELF_ONLY"
+        ],
+        "comment_disabled": false,
+        "duet_disabled": false,
+        "stitch_disabled": false,
+        "max_video_post_duration_sec": 600,
+        "direct_post": {
+          "status": "AVAILABLE",
+          "reason": null
+        },
+        "upload": {
+          "status": "AVAILABLE",
+          "reason": null
+        },
+        "pull_from_url": true,
+        "checked_at": "2026-12-01T09:34:12Z"
+      }
+    }
+  },
+  "tiktok_account_upload_only": {
+    "request": "POST /v1/marketing/integrations/tiktok/connections/.../confirm  (the creator unticked video.publish on TikTok's consent page)",
+    "status": 200,
+    "schema": "TikTokAccountRead",
+    "body": {
+      "account": {
+        "id": "a41f6c2e-8b3d-4e5f-9a1b-2c3d4e5f6a70",
+        "channel": "tiktok",
+        "provider_account_id": "-000Hq3xN8kR2vLmZpQ7yT4wE9u",
+        "name": "Northside Sleep Study",
+        "handle": "northside.sleepstudy",
+        "state": "PERMISSION_MISSING",
+        "state_reason": "TikTok did not grant video.publish. Reconnect and allow posting to TikTok.",
+        "can_publish": false,
+        "permissions": [
+          "user.info.basic",
+          "video.upload"
+        ],
+        "missing_permissions": [
+          "video.publish"
+        ],
+        "connected_by": "c1a2b3c4-admin-sub",
+        "connected_at": "2026-12-01T09:34:12Z",
+        "expires_at": "2026-12-01T11:34:12Z",
+        "last_checked_at": "2026-12-01T09:34:12Z",
+        "disconnected_at": null,
+        "capabilities": {
+          "version": "tiktok-v2-2026-12-01-nrc35",
+          "text_only": false,
+          "requires_media": true,
+          "image": true,
+          "video": true,
+          "formats": [],
+          "image_mime_types": [
+            "image/jpeg",
+            "image/webp"
+          ],
+          "max_image_bytes": 20000000,
+          "min_aspect_ratio": null,
+          "max_aspect_ratio": null,
+          "caption_max_chars": 2200,
+          "schedule": false,
+          "delete": false
+        }
+      },
+      "tiktok": {
+        "nickname": null,
+        "username": "northside.sleepstudy",
+        "app_audit": "unaudited",
+        "privacy_level_options": [],
+        "comment_disabled": true,
+        "duet_disabled": true,
+        "stitch_disabled": true,
+        "max_video_post_duration_sec": null,
+        "direct_post": {
+          "status": "NOT_GRANTED",
+          "reason": "Reconnect and allow video.publish to post directly."
+        },
+        "upload": {
+          "status": "AVAILABLE",
+          "reason": null
+        },
+        "pull_from_url": true,
+        "checked_at": null
+      }
+    }
+  },
+  "tiktok_wrong_channel": {
+    "request": "POST /v1/marketing/channel-accounts/a41f6c2e-.../check  (Meta's check on a TikTok account)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "WRONG_CHANNEL",
+      "message": "This action is for another kind of account.",
+      "request_id": "req-6f1d2c",
+      "details": {
+        "channel": "tiktok",
+        "use": "/integrations/tiktok/accounts/a41f6c2e-8b3d-4e5f-9a1b-2c3d4e5f6a70/check"
+      },
+      "retryable": false
+    }
+  },
+  "tiktok_login_closed": {
+    "request": "POST /v1/marketing/integrations/tiktok/connections/5d2c8e71-.../confirm  (second time)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "CONNECT_SESSION_CLOSED",
+      "message": "This TikTok login can no longer be confirmed; start a new one.",
+      "request_id": "req-6f1d2d",
+      "details": {
+        "status": "COMPLETED"
+      },
+      "retryable": false
+    }
+  }
+}

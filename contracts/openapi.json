@@ -4248,7 +4248,7 @@
             "description": "Not Found"
           },
           "409": {
-            "description": "ACCOUNT_CHANNEL_MISMATCH: not a Facebook or Instagram account.",
+            "description": "ACCOUNT_CHANNEL_MISMATCH (Threads) or WRONG_CHANNEL: not a Facebook or Instagram account.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4358,7 +4358,7 @@
             "description": "Not Found"
           },
           "409": {
-            "description": "ACCOUNT_CHANNEL_MISMATCH: not a Facebook or Instagram account.",
+            "description": "ACCOUNT_CHANNEL_MISMATCH (Threads) or WRONG_CHANNEL: not a Facebook or Instagram account.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6489,6 +6489,662 @@
           },
           "404": {
             "description": "Unknown cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/tiktok/connect": {
+      "post": {
+        "tags": [
+          "channel-accounts"
+        ],
+        "summary": "Start a TikTok login to connect a creator account",
+        "description": "Send the browser to authorization_url. TikTok returns it to this API, which redirects to return_path with ?tiktok_connection=<id>&tiktok_connect=confirm_account (or failed). Then read the connection and confirm the account it found.",
+        "operationId": "start_tiktok_connect",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TikTokConnectStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TikTokConnectStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "TikTok is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/tiktok/connections/{connection_id}": {
+      "get": {
+        "tags": [
+          "channel-accounts"
+        ],
+        "summary": "The TikTok account a finished login found",
+        "description": "Only the admin who started the login can read it.",
+        "operationId": "get_tiktok_connection",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TikTokConnectionRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "501": {
+            "description": "TikTok is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/tiktok/connections/{connection_id}/confirm": {
+      "post": {
+        "tags": [
+          "channel-accounts"
+        ],
+        "summary": "Connect the TikTok account the login found",
+        "description": "Nothing is connected without this explicit step by the admin who started the login. A login confirms once.",
+        "operationId": "confirm_tiktok_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TikTokAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "CONNECT_SESSION_CLOSED, ACCOUNT_NOT_OFFERED or SOCIAL_LIMIT_REACHED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "TikTok is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/tiktok/accounts/{account_id}/reconnect": {
+      "post": {
+        "tags": [
+          "channel-accounts"
+        ],
+        "summary": "Start a TikTok login that refreshes one account",
+        "description": "Same browser flow as connect. TikTok must sign in the same creator (otherwise the login fails with account_mismatch); then confirm it.",
+        "operationId": "reconnect_tiktok_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TikTokConnectStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TikTokConnectStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "WRONG_CHANNEL: not a TikTok account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "TikTok is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/tiktok/accounts/{account_id}/check": {
+      "post": {
+        "tags": [
+          "channel-accounts"
+        ],
+        "summary": "Ask TikTok for the creator's current posting options and the account's access",
+        "description": "Call when the post screen opens: TikTok requires fresh creator info there. Shows only privacy levels the creator offers (only SELF_ONLY while the app is unaudited), which interactions are disabled, the longest video, and whether direct post and inbox upload are available.",
+        "operationId": "check_tiktok_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TikTokAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "WRONG_CHANNEL: not a TikTok account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "TikTok did not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "TikTok is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/tiktok/accounts/{account_id}/disconnect": {
+      "post": {
+        "tags": [
+          "channel-accounts"
+        ],
+        "summary": "Revoke the TikTok grant, stop publishing and forget the tokens",
+        "description": "The account stays listed as DISCONNECTED. Posts already on TikTok stay there.",
+        "operationId": "disconnect_tiktok_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "WRONG_CHANNEL: not a TikTok account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "TikTok is not configured here.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17420,7 +18076,8 @@
         "enum": [
           "facebook",
           "instagram",
-          "threads"
+          "threads",
+          "tiktok"
         ],
         "title": "AccountChannel"
       },
@@ -20788,7 +21445,7 @@
           "provider_account_id": {
             "type": "string",
             "title": "Provider Account Id",
-            "description": "Page id (Facebook), Instagram user id or Threads user id."
+            "description": "Page id (Facebook), Instagram user id, Threads user id or TikTok open_id."
           },
           "name": {
             "type": "string",
@@ -20804,7 +21461,7 @@
               }
             ],
             "title": "Handle",
-            "description": "Instagram or Threads username; null for Facebook Pages."
+            "description": "Instagram, Threads or TikTok username; null for Facebook Pages."
           },
           "state": {
             "$ref": "#/components/schemas/AccountState"
@@ -20824,7 +21481,7 @@
           "can_publish": {
             "type": "boolean",
             "title": "Can Publish",
-            "description": "True only in CONNECTED, or TEST_ONLY for test accounts."
+            "description": "True only in CONNECTED, or TEST_ONLY (Meta and Threads: the app's test accounts only; TikTok: posts stay private to the creator and never count as published)."
           },
           "permissions": {
             "items": {
@@ -20832,7 +21489,7 @@
             },
             "type": "array",
             "title": "Permissions",
-            "description": "Provider permissions granted for this account."
+            "description": "Meta or Threads permissions, or TikTok scopes, granted for this account."
           },
           "missing_permissions": {
             "items": {
@@ -20861,7 +21518,7 @@
               }
             ],
             "title": "Expires At",
-            "description": "When the token stops working, if Meta says."
+            "description": "When the token stops working, if the provider says (TikTok: the access token, renewed automatically)."
           },
           "last_checked_at": {
             "anyOf": [
@@ -20935,7 +21592,7 @@
           "video": {
             "type": "boolean",
             "title": "Video",
-            "description": "Video can be published here now (a Facebook Page Reel, an Instagram Reel, Threads video)."
+            "description": "Video can be published here now (a Facebook Page Reel, an Instagram Reel, Threads video or a TikTok video)."
           },
           "formats": {
             "items": {
@@ -28505,6 +29162,16 @@
         ],
         "title": "PostFormatOption"
       },
+      "PrivacyLevel": {
+        "type": "string",
+        "enum": [
+          "PUBLIC_TO_EVERYONE",
+          "MUTUAL_FOLLOW_FRIENDS",
+          "FOLLOWER_OF_CREATOR",
+          "SELF_ONLY"
+        ],
+        "title": "PrivacyLevel"
+      },
       "ProposalOrigin": {
         "type": "string",
         "enum": [
@@ -32813,6 +33480,335 @@
           "already_connected"
         ],
         "title": "ThreadsProfileCandidate"
+      },
+      "TikTokAccountRead": {
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/ChannelAccountRead"
+          },
+          "tiktok": {
+            "$ref": "#/components/schemas/TikTokCreatorOptions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "account",
+          "tiktok"
+        ],
+        "title": "TikTokAccountRead"
+      },
+      "TikTokCandidate": {
+        "properties": {
+          "nickname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nickname"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AccountState",
+            "description": "The state the account gets when confirmed."
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Permissions",
+            "description": "TikTok scopes the creator granted."
+          },
+          "missing_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Permissions"
+          },
+          "already_connected": {
+            "type": "boolean",
+            "title": "Already Connected"
+          },
+          "direct_post": {
+            "$ref": "#/components/schemas/TikTokModeCapability"
+          },
+          "upload": {
+            "$ref": "#/components/schemas/TikTokModeCapability"
+          }
+        },
+        "type": "object",
+        "required": [
+          "nickname",
+          "username",
+          "state",
+          "permissions",
+          "missing_permissions",
+          "already_connected",
+          "direct_post",
+          "upload"
+        ],
+        "title": "TikTokCandidate"
+      },
+      "TikTokConnectStart": {
+        "properties": {
+          "return_path": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^(/[A-Za-z0-9_-]+)*/?$",
+            "title": "Return Path",
+            "description": "Web app path to land on after TikTok, e.g. /accounts. Paths only, no hosts.",
+            "default": "/accounts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TikTokConnectStart"
+      },
+      "TikTokConnectStarted": {
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Connection Id"
+          },
+          "authorization_url": {
+            "type": "string",
+            "title": "Authorization Url",
+            "description": "Send the browser here (top-level navigation)."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "connection_id",
+          "authorization_url",
+          "expires_at"
+        ],
+        "title": "TikTokConnectStarted"
+      },
+      "TikTokConnectStatus": {
+        "type": "string",
+        "enum": [
+          "WAITING_FOR_TIKTOK",
+          "AWAITING_CONFIRMATION",
+          "COMPLETED",
+          "FAILED"
+        ],
+        "title": "TikTokConnectStatus"
+      },
+      "TikTokConnectionRead": {
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Connection Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TikTokConnectStatus"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code",
+            "description": "Set when status is FAILED: login_cancelled, state_expired, tiktok_error or account_mismatch (a reconnect signed in as another TikTok user)."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "candidate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TikTokCandidate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The TikTok account this login found; set while AWAITING_CONFIRMATION."
+          }
+        },
+        "type": "object",
+        "required": [
+          "connection_id",
+          "status",
+          "error_code",
+          "expires_at",
+          "candidate"
+        ],
+        "title": "TikTokConnectionRead"
+      },
+      "TikTokCreatorOptions": {
+        "properties": {
+          "nickname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nickname"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          },
+          "app_audit": {
+            "type": "string",
+            "enum": [
+              "unaudited",
+              "audited"
+            ],
+            "title": "App Audit",
+            "description": "unaudited: TikTok keeps every post private (SELF_ONLY)."
+          },
+          "privacy_level_options": {
+            "items": {
+              "$ref": "#/components/schemas/PrivacyLevel"
+            },
+            "type": "array",
+            "title": "Privacy Level Options",
+            "description": "The only values the user may pick from; already narrowed for an unaudited app. Empty when nothing can be posted."
+          },
+          "comment_disabled": {
+            "type": "boolean",
+            "title": "Comment Disabled"
+          },
+          "duet_disabled": {
+            "type": "boolean",
+            "title": "Duet Disabled",
+            "description": "Ignore for photo posts."
+          },
+          "stitch_disabled": {
+            "type": "boolean",
+            "title": "Stitch Disabled",
+            "description": "Ignore for photo posts."
+          },
+          "max_video_post_duration_sec": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Video Post Duration Sec"
+          },
+          "direct_post": {
+            "$ref": "#/components/schemas/TikTokModeCapability",
+            "description": "Publish straight to the profile (scope video.publish)."
+          },
+          "upload": {
+            "$ref": "#/components/schemas/TikTokModeCapability",
+            "description": "Send to the creator's TikTok inbox to finish there (scope video.upload). Counts as ACTION_REQUIRED, never as published, until the creator posts it."
+          },
+          "pull_from_url": {
+            "type": "boolean",
+            "title": "Pull From Url",
+            "description": "Media can be pulled from this API's verified URL prefixes. Photo posts need it; without it only uploaded video files can be posted."
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At",
+            "description": "When TikTok was last asked."
+          }
+        },
+        "type": "object",
+        "required": [
+          "nickname",
+          "username",
+          "app_audit",
+          "privacy_level_options",
+          "comment_disabled",
+          "duet_disabled",
+          "stitch_disabled",
+          "max_video_post_duration_sec",
+          "direct_post",
+          "upload",
+          "pull_from_url",
+          "checked_at"
+        ],
+        "title": "TikTokCreatorOptions",
+        "description": "What the post screen must offer for this creator (format limits: GET\n/channel-accounts/{id}/capabilities). TikTok's rules for that screen: show the nickname; no\ndefault privacy (the user picks one of privacy_level_options); interaction toggles off by\ndefault and greyed out when disabled here; commercial-content disclosure off by default; the\nMusic Usage Confirmation before the post button."
+      },
+      "TikTokModeCapability": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/TikTokModeStatus"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "What to do, when status is not AVAILABLE."
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "reason"
+        ],
+        "title": "TikTokModeCapability"
+      },
+      "TikTokModeStatus": {
+        "type": "string",
+        "enum": [
+          "AVAILABLE",
+          "PRIVATE_ONLY",
+          "NOT_GRANTED",
+          "BLOCKED"
+        ],
+        "title": "TikTokModeStatus"
       },
       "TitleSource": {
         "type": "string",
