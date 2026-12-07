@@ -32,6 +32,7 @@ from app.schemas.policies import PolicyBundleRead, PolicyRule
 from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import (
     CoverageGap,
+    CoverageGapCode,
     Finding,
     Gate,
     GateResult,
@@ -46,7 +47,8 @@ from app.services.policy_context.manifest import ContextManifest
 from app.services.providers.text_judge import JudgeRuleAnswer
 
 PHRASE_AND_FACT_GAP: Final = CoverageGap(
-    reason="Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
+    reason="Phrase and study-fact checks only; a review of meaning (AI or human) has not run.",
+    code=CoverageGapCode.PHRASE_AND_FACT_ONLY,
 )
 NOT_CHECKED: Final = "No automated check exists for this rule yet."
 # Recorded on each run. Change it whenever the checks or the merge with the model's answers
@@ -56,11 +58,13 @@ NEEDS_MEANING: Final = "Needs a review of meaning; the model check has not run."
 RULE_NOT_LOADED: Final = "The rule's text is not in the policy graph, so it could not be checked."
 MODEL_CHECK_FAILED: Final = "The model check failed ({failure}); a person must review this rule."
 SIMULATED_REVIEW_GAP: Final = CoverageGap(
-    reason="Semantic rules were judged by the SIMULATED model check; this is not evidence."
+    reason="Semantic rules were judged by the SIMULATED model check; this is not evidence.",
+    code=CoverageGapCode.SIMULATED_REVIEW,
 )
 NO_RULES_SELECTED_GAP: Final = CoverageGap(
     reason="The policy context selected no rules for this text, so nothing was checked; a person "
-    "must review it."
+    "must review it.",
+    code=CoverageGapCode.NO_RULES_SELECTED,
 )
 # A gap in the rule's policy context, saved with the rule result. {code} is a MissingContextCode.
 CONTEXT_GAP: Final = "The policy context for this rule is incomplete ({code}{detail})."

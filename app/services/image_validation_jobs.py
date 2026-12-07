@@ -55,7 +55,13 @@ from app.models.enums import (
     ValidationInputKind,
 )
 from app.schemas.policies import PolicyBundleRead
-from app.schemas.validations import CoverageGap, Finding, GateResult, RuleResultValue
+from app.schemas.validations import (
+    CoverageGap,
+    CoverageGapCode,
+    Finding,
+    GateResult,
+    RuleResultValue,
+)
 from app.services import image_judging, judging, policies, rules, validation_jobs, validations
 from app.services.jobs import transition
 from app.services.media import ImageInfo, MediaRejectedError, inspect_header
@@ -97,7 +103,8 @@ LOW_CONFIDENCE_GAP: Final = (
     "person must review the image."
 )
 SIMULATED_OCR_GAP: Final = CoverageGap(
-    reason="The text was read by the SIMULATED OCR engine; this is not evidence."
+    reason="The text was read by the SIMULATED OCR engine; this is not evidence.",
+    code=CoverageGapCode.SIMULATED_OCR,
 )
 OCR_FAILED_REASON: Final = (
     "The text in the image could not be read ({failure}); a person must review it."
@@ -242,19 +249,27 @@ async def run(
     )
     ctx, asset = await _prepare(db, job, version, pin, tools, settings, now, started)
     if ctx.expired():
-        return await _store(db, ctx, _unread(ctx.policy, DEADLINE_REASON))
+        unread = _unread(ctx.policy, DEADLINE_REASON, CoverageGapCode.DEADLINE_PASSED)
+        return await _store(db, ctx, unread)
     image = await _read_image(db, ctx, tools, asset)
     if image is None or isinstance(image, float):
         return image
     if isinstance(image, ModelCheckFailure):
-        return await _store(db, ctx, _unread(ctx.policy, IMAGE_READ_FAILED_REASON))
+        unread = _unread(ctx.policy, IMAGE_READ_FAILED_REASON, CoverageGapCode.IMAGE_READ_FAILED)
+        return await _store(db, ctx, unread)
     if len(image.content) > TEXTRACT_MAX_IMAGE_BYTES:
-        return await _store(db, ctx, _unread(ctx.policy, OCR_TOO_LARGE_REASON))
+        unread = _unread(ctx.policy, OCR_TOO_LARGE_REASON, CoverageGapCode.OCR_TOO_LARGE)
+        return await _store(db, ctx, unread)
     read = await _read_text(db, ctx, tools, image.content)
     if read is None or isinstance(read, float):
         return read
     if isinstance(read, ModelCheckFailure):
-        failed = _unread(ctx.policy, OCR_FAILED_REASON.format(failure=read.value))
+        code = (
+            CoverageGapCode.DEADLINE_PASSED
+            if read is ModelCheckFailure.DEADLINE_PASSED
+            else CoverageGapCode.OCR_FAILED
+        )
+        failed = _unread(ctx.policy, OCR_FAILED_REASON.format(failure=read.value), code)
         return await _store(db, ctx, failed)
     return await _check(db, ctx, tools, image, read)
 
@@ -606,7 +621,12 @@ def _with_ocr_gaps(
     gaps: list[CoverageGap] = []
     low = read.low_confidence_words(minimum_confidence)
     if low:
-        gaps.append(CoverageGap(reason=LOW_CONFIDENCE_GAP.format(count=low)))
+        gaps.append(
+            CoverageGap(
+                reason=LOW_CONFIDENCE_GAP.format(count=low),
+                code=CoverageGapCode.LOW_OCR_CONFIDENCE,
+            )
+        )
     if read.is_simulated:
         gaps.append(SIMULATED_OCR_GAP)
     if not gaps:
@@ -632,16 +652,21 @@ def _with_media_hold(evaluation: rules.Evaluation, hold: str | None) -> rules.Ev
         evaluation,
         outcome=rules.strictest([evaluation.outcome, Outcome.NEEDS_REVIEW]),
         gates=gates,
-        coverage_gaps=[*evaluation.coverage_gaps, CoverageGap(reason=hold)],
+        coverage_gaps=[
+            *evaluation.coverage_gaps,
+            CoverageGap(reason=hold, code=CoverageGapCode.MEDIA_AUTHORIZATION),
+        ],
     )
 
 
-def _unread(policy: PolicyBundleRead, reason: str) -> rules.Evaluation:
-    # The text was not read: no rule is checked, so none can pass.
+def _unread(policy: PolicyBundleRead, reason: str, code: CoverageGapCode) -> rules.Evaluation:
+    # The text was not read: no rule is checked, so none can pass. Every rule's gap carries the
+    # code, so the approval gate can say how to get past it (validate again, a smaller image).
     applicable = rules.applicable_rules(policy, IMAGE)
     unassessed = dict.fromkeys(applicable, reason)
     evaluation = rules.summarise(applicable, {}, extra_gaps=[], unassessed=unassessed)
-    return rules.without_pass(evaluation)
+    coded = [gap.model_copy(update={"code": code}) for gap in evaluation.coverage_gaps]
+    return rules.without_pass(replace(evaluation, coverage_gaps=coded))
 
 
 async def _store(

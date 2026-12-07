@@ -416,7 +416,8 @@
       "coverage_gaps": [
         {
           "rule_id": null,
-          "reason": "The image's usage authorization is EXPIRED, so the media gate needs a person's review before this image can be used."
+          "reason": "The image's usage authorization is EXPIRED, so the media gate needs a person's review before this image can be used.",
+          "code": "MEDIA_AUTHORIZATION"
         }
       ]
     }
@@ -502,7 +503,8 @@
       "coverage_gaps": [
         {
           "rule_id": null,
-          "reason": "2 word(s) were read below the minimum OCR confidence, so the text may be wrong; a person must review the image."
+          "reason": "2 word(s) were read below the minimum OCR confidence, so the text may be wrong; a person must review the image.",
+          "code": "LOW_OCR_CONFIDENCE"
         }
       ]
     }
@@ -609,7 +611,8 @@
       "coverage_gaps": [
         {
           "rule_id": "REC-09",
-          "reason": "The model check failed (MALFORMED); a person must review this rule."
+          "reason": "The model check failed (MALFORMED); a person must review this rule.",
+          "code": null
         }
       ]
     }

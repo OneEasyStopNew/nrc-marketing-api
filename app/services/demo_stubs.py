@@ -35,6 +35,7 @@ from app.schemas.jobs import CreativeJobCreate, JobAccepted, JobKind, JobRead
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.validations import (
     CoverageGap,
+    CoverageGapCode,
     ImageRegion,
     ValidationAccepted,
     ValidationCreate,
@@ -60,7 +61,8 @@ STUB_PROVIDER: Final = "demo-stub"
 STUB_MODEL: Final = "placeholder-svg"
 STUB_MIME_TYPE: Final = "image/svg+xml"
 STUB_GAP: Final = CoverageGap(
-    reason="Demo stub: the placeholder image has no content, so the brief stands in for it."
+    reason="Demo stub: the placeholder image has no content, so the brief stands in for it.",
+    code=CoverageGapCode.DEMO_STUB,
 )
 VALIDATE_ROUTE: Final = "POST /validations"
 GENERATE_ROUTE: Final = "POST /creative-jobs"

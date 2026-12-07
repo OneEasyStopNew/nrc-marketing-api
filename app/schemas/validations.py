@@ -109,9 +109,44 @@ class GateResult(ApiModel):
     outcome: Outcome
 
 
+class CoverageGapCode(StrEnum):
+    """What kind of gap it is, set where the gap is made. Stored with the run, so a value is never
+    renamed. Runs stored before codes existed have none (null)."""
+
+    # Some words in the image were read below the minimum OCR confidence. The rules ran on the
+    # text read and the vision model saw the image; a person reading the image settles it, so a
+    # reviewer may acknowledge it when approving (NRC-12).
+    LOW_OCR_CONFIDENCE = "LOW_OCR_CONFIDENCE"
+    # The image's text was read by the labelled simulator: not evidence.
+    SIMULATED_OCR = "SIMULATED_OCR"
+    # The image's text was not read at all, so no rule was checked (one gap per rule): validate
+    # again, with a smaller image for OCR_TOO_LARGE.
+    OCR_FAILED = "OCR_FAILED"
+    IMAGE_READ_FAILED = "IMAGE_READ_FAILED"
+    OCR_TOO_LARGE = "OCR_TOO_LARGE"
+    DEADLINE_PASSED = "DEADLINE_PASSED"
+    # The image's usage authorization is missing, expired or does not cover the channel.
+    MEDIA_AUTHORIZATION = "MEDIA_AUTHORIZATION"
+    # Semantic rules were judged by the labelled simulator: not evidence.
+    SIMULATED_REVIEW = "SIMULATED_REVIEW"
+    # The policy context selected no rules, so nothing was checked.
+    NO_RULES_SELECTED = "NO_RULES_SELECTED"
+    # Only phrase and study-fact checks ran; no review of meaning.
+    PHRASE_AND_FACT_ONLY = "PHRASE_AND_FACT_ONLY"
+    # No policy context was gathered for the run.
+    CONTEXT_UNAVAILABLE = "CONTEXT_UNAVAILABLE"
+    # A demo stub image stood in for a real one.
+    DEMO_STUB = "DEMO_STUB"
+
+
 class CoverageGap(ApiModel):
     rule_id: str | None = None
     reason: str
+    code: CoverageGapCode | None = Field(
+        default=None,
+        description="What kind of gap it is. Null on most gaps of one rule (read its rule "
+        "result) and on runs stored before gaps had codes.",
+    )
 
 
 class ValidationRunSummary(ApiModel):
