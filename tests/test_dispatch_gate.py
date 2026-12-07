@@ -111,7 +111,7 @@ async def test_preflight_names_why_it_refuses(scene: Scene) -> None:
     reasons = {
         "creator role": await scene.check("creator-a", account=scene.social.a_fb2),
         "not in a set": await scene.check(account=scene.social.a_fb2),
-        "instagram not built": await scene.check(account=scene.social.a_ig),
+        "instagram text": await scene.check(account=scene.social.a_ig, content_type="text"),
         "link not built": await scene.check(content_type="link"),
         "unknown study": await scene.check(study=uuid4()),
     }
@@ -119,11 +119,12 @@ async def test_preflight_names_why_it_refuses(scene: Scene) -> None:
     assert {name: r.json()["reason"] for name, r in reasons.items()} == {
         "creator role": "ROLE_NOT_ALLOWED",
         "not in a set": "ACCOUNT_NOT_IN_SET",
-        "instagram not built": "ACCOUNT_NOT_PUBLISHABLE",
+        "instagram text": "CONTENT_TYPE_NOT_AVAILABLE",
         "link not built": "CONTENT_TYPE_NOT_AVAILABLE",
         "unknown study": "STUDY_NOT_ALLOWED",
     }
-    assert reasons["instagram not built"].json()["details"]["availability"] == "not_built"
+    # Instagram is built since NRC-15, but never for text: every post needs media.
+    assert reasons["instagram text"].json()["details"]["support"] == "unsupported"
     assert all(r.json()["authorization"] is None for r in reasons.values())
 
 

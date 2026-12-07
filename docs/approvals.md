@@ -72,8 +72,9 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
   `recruitment_phase`): an end date that has passed (the end instant counts as passed) or a start
   date still ahead blocks with `STUDY_CLOSED` even while the stored status says `recruiting`. A
   bound the source did not give does not limit the window (open-ended or unknown).
-- Brief always, caption when there is one, image for `feed_image`: each needs a stored succeeded
-  run of this version against the active policy version, with `input_hash` equal to the text now
+- Brief always, caption when there is one, image for `feed_image` (Facebook or Instagram): each
+  needs a stored succeeded run of this version against the active policy version, with
+  `input_hash` equal to the text now
   (`sha256("kind:text")`) or, for the image, the asset's `checksum_sha256` and the same asset id
   and stored version (`s3_version_id`): equal bytes in another asset, or another stored version
   of the asset, do not count, and an image without a stored version is never cleared. No run:
@@ -98,6 +99,10 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
 - Placement: an approval covers one channel account. APPROVE without `channel_account_id`:
   `PLACEMENT_MISSING`. The account is part of the hashed manifest, so approving for another
   account needs a new decision (which supersedes the old one).
+- The account must be on the version's channel. A version made for Instagram (`channel`
+  `instagram`, NRC-15) is approved for an Instagram account, a Facebook version for a Page. One
+  approval never covers both: posting the same idea on both needs one creative per channel, each
+  approved for its own account.
 
 ## Acknowledging a coverage gap
 
@@ -222,9 +227,10 @@ transaction advisory lock (`app.services.study_locks`). Anything that inserts a 
 - NRC-2 (#32, done in NRC-49): the manifest's audience, site and destination come from the
   version row. The study import (`scripts.import_study_snapshot`) takes `lock_study_for_change`
   before adding a snapshot to an existing study.
-- Uploaded media: an upload can't be attached to a creative version yet (assets lineage check),
-  so `media_authorizations` is always empty. The expiry and channel rules are in place for when
-  it can.
+- Uploaded media (NRC-15): an upload attached to an Instagram version
+  (`POST /creatives/{id}/media`) becomes the version's image as its Instagram copy, and
+  `media_authorizations` carries the upload's release. Facebook versions can't attach uploads
+  yet, so theirs stays empty.
 - NRC-14 (done in NRC-49): scheduling, retry and the worker call the dispatch guard with the
   publication's placement (channel, account, the version's audience and site, and the link it
   posts: none yet). The worker role has SELECT on approvals, SELECT and INSERT on

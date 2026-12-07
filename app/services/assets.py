@@ -59,7 +59,8 @@ class StoredImageSink:
         except JobContentMissingError as error:
             # Ends the job like any unusable output: billed, nothing stored, no retry.
             raise ProviderOutputError(str(error)) from error
-        # The stored bytes are what image validation reads: exactly the format's size, as PNG.
+        # The stored bytes are what image validation reads and what is published: exactly the
+        # format's size, in its stored type (PNG, or JPEG for Instagram, which takes no PNG).
         try:
             fitted = await asyncio.to_thread(
                 media.fit_to_format,
@@ -67,6 +68,7 @@ class StoredImageSink:
                 width_px=spec.width_px,
                 height_px=spec.height_px,
                 max_pixels=self._settings.max_image_pixels,
+                mime_type=spec.mime_type,
             )
         except MediaRejectedError as error:
             raise ProviderOutputError(str(error)) from error

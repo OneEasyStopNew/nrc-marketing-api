@@ -121,8 +121,8 @@ class ApprovalManifest(ApiModel):
         description="Latest stored run per required input kind (brief, caption text, image)."
     )
     media_authorizations: list[ManifestMediaAuthorization] = Field(
-        description="Usage authorizations of uploaded media in the version. Empty in v1: an "
-        "uploaded image cannot be attached to a creative version yet."
+        description="Usage authorizations of uploaded media in the version: the upload behind "
+        "an attached image (POST /creatives/{id}/media). Empty for a generated image."
     )
 
 

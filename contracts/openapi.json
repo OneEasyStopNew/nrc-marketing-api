@@ -938,6 +938,179 @@
         }
       }
     },
+    "/v1/marketing/creatives/{creative_id}/media": {
+      "post": {
+        "tags": [
+          "creatives"
+        ],
+        "summary": "Use an uploaded image on an Instagram post",
+        "description": "Requires If-Match: \"<current version>\" and an Idempotency-Key. Instagram takes baseline JPEG only, sRGB, 4:5 to 1.91:1, 320 to 1440 px wide and up to 8 MB, so the upload is re-encoded once into a new image (white bars where the ratio is outside the range, never a crop) that becomes this version's image. Validate and approve that image; it is what Instagram receives. The upload itself is unchanged. Instagram feed versions only.",
+        "operationId": "attach_media",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Quoted version you edited, e.g. \"3\".",
+              "title": "If-Match"
+            },
+            "description": "Quoted version you edited, e.g. \"3\"."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaAttach"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachedMedia"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "MEDIA_NOT_CONVERTIBLE: details.reason MEDIA_TOO_SMALL (under 80 px wide), MEDIA_TOO_LARGE, MEDIA_CORRUPT or MEDIA_CHANGED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Creative or uploaded image not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "MEDIA_ATTACH_NOT_SUPPORTED (not an Instagram feed version), ASSET_ARCHIVED, or Idempotency-Key reused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The version is no longer the current one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "428": {
+            "description": "If-Match missing or malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Image storage is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/creatives/{creative_id}/versions": {
       "get": {
         "tags": [
@@ -14753,7 +14926,7 @@
             },
             "type": "array",
             "title": "Media Authorizations",
-            "description": "Usage authorizations of uploaded media in the version. Empty in v1: an uploaded image cannot be attached to a creative version yet."
+            "description": "Usage authorizations of uploaded media in the version: the upload behind an attached image (POST /creatives/{id}/media). Empty for a generated image."
           }
         },
         "type": "object",
@@ -15476,7 +15649,8 @@
         "type": "string",
         "enum": [
           "generated",
-          "uploaded"
+          "uploaded",
+          "converted"
         ],
         "title": "AssetOrigin"
       },
@@ -15514,7 +15688,7 @@
               }
             ],
             "title": "Study Id",
-            "description": "Set for uploads; null for generated images."
+            "description": "Set for uploads and their Instagram copies; null for generated images."
           },
           "name": {
             "anyOf": [
@@ -15526,7 +15700,7 @@
               }
             ],
             "title": "Name",
-            "description": "Set for uploads; null for generated images."
+            "description": "Set for uploads and their Instagram copies; null for generated images."
           },
           "authorization": {
             "anyOf": [
@@ -15537,7 +15711,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set for uploads; null for generated images."
+            "description": "Set for uploads and their Instagram copies; null for generated images."
           },
           "mime_type": {
             "type": "string",
@@ -15656,6 +15830,96 @@
         ],
         "title": "AssetRead",
         "description": "Immutable stored bytes: any change produces a new asset_id and needs new validation.\n\nUploads appear here only once they passed inspection (READY)."
+      },
+      "AttachedMedia": {
+        "properties": {
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id",
+            "description": "The copy: GET /assets/{asset_id} serves it."
+          },
+          "source_asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Asset Id",
+            "description": "The upload it was made from."
+          },
+          "mime_type": {
+            "type": "string",
+            "title": "Mime Type",
+            "description": "Always image/jpeg (baseline, one frame, sRGB)."
+          },
+          "width_px": {
+            "type": "integer",
+            "title": "Width Px"
+          },
+          "height_px": {
+            "type": "integer",
+            "title": "Height Px"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          },
+          "source_mime_type": {
+            "type": "string",
+            "title": "Source Mime Type"
+          },
+          "source_width_px": {
+            "type": "integer",
+            "title": "Source Width Px"
+          },
+          "source_height_px": {
+            "type": "integer",
+            "title": "Source Height Px"
+          },
+          "jpeg_quality": {
+            "type": "integer",
+            "title": "Jpeg Quality",
+            "description": "90 unless it was lowered to fit 8 MB."
+          },
+          "adjustments": {
+            "items": {
+              "$ref": "#/components/schemas/ImageAdjustment"
+            },
+            "type": "array",
+            "title": "Adjustments",
+            "description": "What changed besides the re-encode, e.g. padded (white bars to reach 4:5 or 1.91:1; nothing is cropped), downscaled, converted_to_srgb, first_frame_only."
+          }
+        },
+        "type": "object",
+        "required": [
+          "creative_id",
+          "creative_version",
+          "asset_id",
+          "source_asset_id",
+          "mime_type",
+          "width_px",
+          "height_px",
+          "size_bytes",
+          "checksum_sha256",
+          "source_mime_type",
+          "source_width_px",
+          "source_height_px",
+          "jpeg_quality",
+          "adjustments"
+        ],
+        "title": "AttachedMedia",
+        "description": "The Instagram-ready copy of an upload, now the version's image.\n\nThis copy is what image validation checks, what the reviewer approves and what is posted,\nbyte for byte. The upload itself is unchanged."
       },
       "AuthorizationStatus": {
         "type": "string",
@@ -16100,7 +16364,8 @@
       "Channel": {
         "type": "string",
         "enum": [
-          "facebook"
+          "facebook",
+          "instagram"
         ],
         "title": "Channel"
       },
@@ -16310,7 +16575,7 @@
           "video": {
             "type": "boolean",
             "title": "Video",
-            "description": "Short video (a Page Reel) can be published here now."
+            "description": "Short video (a Facebook Page Reel or an Instagram Reel) can be published here now."
           },
           "formats": {
             "items": {
@@ -18030,7 +18295,7 @@
               }
             ],
             "title": "Asset Id",
-            "description": "Newest generated image for the current version; null until one is stored and again after an edit creates a new version."
+            "description": "Newest image of the current version: generated, or an upload attached with POST /creatives/{id}/media (the Instagram-ready copy). Null until one is stored and again after an edit creates a new version."
           },
           "created_by": {
             "type": "string",
@@ -20055,6 +20320,22 @@
         ],
         "title": "IdentifiablePerson"
       },
+      "ImageAdjustment": {
+        "type": "string",
+        "enum": [
+          "first_frame_only",
+          "rotated_upright",
+          "converted_to_srgb",
+          "converted_to_rgb",
+          "alpha_flattened",
+          "downscaled",
+          "upscaled",
+          "padded",
+          "quality_reduced"
+        ],
+        "title": "ImageAdjustment",
+        "description": "What making an uploaded image ready for Instagram changed, beyond the re-encode itself\n(always a new baseline JPEG with no metadata). The reviewer approves the result."
+      },
       "ImageRegion": {
         "properties": {
           "x": {
@@ -20808,6 +21089,22 @@
         ],
         "title": "MeRead"
       },
+      "MediaAttach": {
+        "properties": {
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id",
+            "description": "An uploaded image of the creative's study that passed inspection (an asset_id from GET /media)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "asset_id"
+        ],
+        "title": "MediaAttach"
+      },
       "MediaAuthorization": {
         "properties": {
           "identifiable_person": {
@@ -20887,7 +21184,7 @@
               "$ref": "#/components/schemas/Channel"
             },
             "type": "array",
-            "maxItems": 1,
+            "maxItems": 2,
             "title": "Permitted Channels",
             "description": "Channels the authorization covers; empty means none recorded."
           },
@@ -20958,7 +21255,7 @@
               }
             ],
             "title": "Study Id",
-            "description": "Set for uploads; null for generated images."
+            "description": "Set for uploads and their Instagram copies; null for generated images."
           },
           "name": {
             "anyOf": [
@@ -20970,7 +21267,7 @@
               }
             ],
             "title": "Name",
-            "description": "Set for uploads; null for generated images."
+            "description": "Set for uploads and their Instagram copies; null for generated images."
           },
           "authorization": {
             "anyOf": [
@@ -20981,7 +21278,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set for uploads; null for generated images."
+            "description": "Set for uploads and their Instagram copies; null for generated images."
           },
           "mime_type": {
             "type": "string",
@@ -23653,6 +23950,19 @@
             "type": "array",
             "title": "Link Fields",
             "description": "A post with a link fills all of these, or none. Not enforced on save; missing ones show in the creative's brief_issues."
+          },
+          "refused_fields": {
+            "items": {
+              "$ref": "#/components/schemas/BriefField"
+            },
+            "type": "array",
+            "title": "Refused Fields",
+            "description": "Brief fields this channel has no place for; saving one is refused (422, type not_on_channel). Instagram posts carry no link."
+          },
+          "mime_type": {
+            "type": "string",
+            "title": "Mime Type",
+            "description": "The type generated images are stored as: image/png, or image/jpeg on Instagram (it takes JPEG only)."
           }
         },
         "type": "object",
@@ -23662,7 +23972,9 @@
           "aspect_ratio",
           "width_px",
           "height_px",
-          "link_fields"
+          "link_fields",
+          "refused_fields",
+          "mime_type"
         ],
         "title": "PostFormatOption"
       },
@@ -23780,7 +24092,8 @@
                 "type": "null"
               }
             ],
-            "title": "Provider Post Id"
+            "title": "Provider Post Id",
+            "description": "Facebook post id, or the Instagram media id once Instagram published it."
           },
           "provider_media_id": {
             "anyOf": [
@@ -23791,7 +24104,33 @@
                 "type": "null"
               }
             ],
-            "title": "Provider Media Id"
+            "title": "Provider Media Id",
+            "description": "Facebook photo or video id."
+          },
+          "provider_container_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Container Id",
+            "description": "Instagram media container, recorded before it is polled or published."
+          },
+          "publish_requested_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publish Requested At",
+            "description": "Instagram: when media_publish was sent. Set means the post may be live."
           },
           "provider_trace_id": {
             "anyOf": [
@@ -23808,7 +24147,7 @@
           "simulated": {
             "type": "boolean",
             "title": "Simulated",
-            "description": "Sent to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback), not to Facebook."
+            "description": "Sent to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback), not to Facebook or Instagram."
           },
           "failure_code": {
             "anyOf": [
@@ -23885,6 +24224,8 @@
           "due_to_submit_ms",
           "provider_post_id",
           "provider_media_id",
+          "provider_container_id",
+          "publish_requested_at",
           "provider_trace_id",
           "simulated",
           "failure_code",
@@ -23904,7 +24245,7 @@
           "short_video"
         ],
         "title": "PublicationContentType",
-        "description": "What this app can publish to a Facebook Page now (values of NRC-31's ContentType)."
+        "description": "What this app can publish now (values of NRC-31's ContentType). Which ones a given account\ntakes is in its capabilities: Facebook Pages text, image and short video; Instagram image\nand short video (a Reel)."
       },
       "PublicationCreate": {
         "properties": {
@@ -24280,12 +24621,12 @@
               }
             ],
             "title": "Permalink Url",
-            "description": "Set only once Meta confirmed the post."
+            "description": "Set only once Meta confirmed the post. An Instagram post confirmed only by its container status (lost publish answer) has none."
           },
           "simulated": {
             "type": "boolean",
             "title": "Simulated",
-            "description": "The last send went to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback): nothing was posted to Facebook, and the post id and permalink are not real. A simulated PUBLISHED publication also has state_code SIMULATED."
+            "description": "The last send went to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback): nothing was posted to Facebook or Instagram, and the post id and permalink are not real. A simulated PUBLISHED publication also has state_code SIMULATED."
           },
           "published_at": {
             "anyOf": [
@@ -24816,12 +25157,12 @@
               }
             ],
             "title": "Permalink Url",
-            "description": "Set only once Meta confirmed the post."
+            "description": "Set only once Meta confirmed the post. An Instagram post confirmed only by its container status (lost publish answer) has none."
           },
           "simulated": {
             "type": "boolean",
             "title": "Simulated",
-            "description": "The last send went to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback): nothing was posted to Facebook, and the post id and permalink are not real. A simulated PUBLISHED publication also has state_code SIMULATED."
+            "description": "The last send went to the labelled simulator (PUBLISHING_MODE=simulator, the demo fallback): nothing was posted to Facebook or Instagram, and the post id and permalink are not real. A simulated PUBLISHED publication also has state_code SIMULATED."
           },
           "published_at": {
             "anyOf": [
@@ -25083,7 +25424,7 @@
               "live"
             ],
             "title": "Publishing Mode",
-            "description": "Operator setting PUBLISHING_MODE. off: nothing is sent. simulator: the demo fallback, posts are SIMULATED and never reach Facebook (show it on screen). live: the Graph API."
+            "description": "Operator setting PUBLISHING_MODE. off: nothing is sent. simulator: the demo fallback, posts are SIMULATED and never reach Facebook or Instagram (show it on screen). live: the Graph API."
           },
           "global_paused": {
             "type": "boolean",

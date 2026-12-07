@@ -583,7 +583,8 @@ async def load_asset_pin(
     """The asset to validate, pinned by hash and S3 version.
 
     It must be an image the caller can see that belongs to this creative: an upload of the
-    creative's own study, or an image generated for this creative. Anything else looks like
+    creative's own study, an image generated for this creative, or an upload's Instagram copy
+    made for it. Anything else looks like
     "not found" (another tenant's, another study's, another creative's generated image).
 
     Raises:
@@ -607,6 +608,8 @@ async def load_asset_pin(
                 or_(
                     and_(Asset.origin == AssetOrigin.UPLOADED, Asset.study_id == Creative.study_id),
                     and_(Asset.origin == AssetOrigin.GENERATED, Asset.creative_id == Creative.id),
+                    # An upload's Instagram copy, made for this creative (NRC-15).
+                    and_(Asset.origin == AssetOrigin.CONVERTED, Asset.creative_id == Creative.id),
                 ),
             )
         )

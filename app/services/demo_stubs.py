@@ -428,7 +428,7 @@ class DemoStubs:
     def _new_generation(
         self, ctx: TenantContext, creative: CreativeRead, version: int
     ) -> _GenerationRecord:
-        spec = FORMAT_SPECS[creative.post_format]
+        spec = FORMAT_SPECS[(creative.channel, creative.post_format)]
         asset_id = uuid4()
         content = _placeholder_svg(asset_id, spec.width_px, spec.height_px)
         created_at = datetime.now(tz=UTC)

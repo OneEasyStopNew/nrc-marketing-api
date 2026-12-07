@@ -31,14 +31,23 @@ class Asset(Base):
     The database stores the bucket, key and version id, never a URL. A generated asset belongs to
     exactly one generation job and its creative version. An uploaded asset is added only when its
     upload passed inspection (READY), with the upload's id as its own; it has a study and may
-    have no creative.
+    have no creative. A converted asset (NRC-15) is an upload re-encoded for one Instagram
+    creative version: a new object, a JPEG, with upload_id naming the upload it came from (whose
+    usage authorization it carries) and its creative version set, so it is that version's image.
+    The upload itself is never changed.
     """
 
     __tablename__ = "assets"
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
         UniqueConstraint("job_id"),
-        UniqueConstraint("upload_id"),
+        # One uploaded asset per upload; converted copies of it share its upload_id.
+        Index(
+            "uq_assets_upload_id",
+            "upload_id",
+            unique=True,
+            postgresql_where=text("origin = 'uploaded'"),
+        ),
         ForeignKeyConstraint(["tenant_id", "creative_id"], ["creatives.tenant_id", "creatives.id"]),
         ForeignKeyConstraint(["tenant_id", "job_id"], ["jobs.tenant_id", "jobs.id"]),
         ForeignKeyConstraint(
@@ -54,7 +63,10 @@ class Asset(Base):
             " AND job_id IS NOT NULL AND upload_id IS NULL AND study_id IS NULL)"
             " OR (origin = 'uploaded' AND upload_id IS NOT NULL AND upload_id = id"
             " AND study_id IS NOT NULL"
-            " AND job_id IS NULL)",
+            " AND job_id IS NULL)"
+            " OR (origin = 'converted' AND upload_id IS NOT NULL AND upload_id <> id"
+            " AND creative_id IS NOT NULL AND creative_version IS NOT NULL"
+            " AND study_id IS NOT NULL AND job_id IS NULL AND mime_type = 'image/jpeg')",
             name="lineage_matches_origin",
         ),
         CheckConstraint(

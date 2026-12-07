@@ -313,8 +313,57 @@ async def test_context_and_capabilities_list_ctas_and_link_fields(
 
     for body in (context, capabilities):
         assert body["call_to_actions"] == ["learn_more", "sign_up", "apply_now", "contact_us"]
-        assert {f["post_format"]: f["link_fields"] for f in body["post_formats"]} == {
-            "feed_image": ["headline", "call_to_action", "destination_url"],
-            "story_image": ["call_to_action", "destination_url"],
+        assert {
+            (f["channel"], f["post_format"]): (f["link_fields"], f["refused_fields"])
+            for f in body["post_formats"]
+        } == {
+            ("facebook", "feed_image"): (["headline", "call_to_action", "destination_url"], []),
+            ("facebook", "story_image"): (["call_to_action", "destination_url"], []),
+            ("instagram", "feed_image"): ([], ["headline", "call_to_action", "destination_url"]),
+            ("instagram", "story_image"): ([], ["headline", "call_to_action", "destination_url"]),
         }
     assert capabilities["text_limits"]["headline_max_chars"] == 150
+
+
+# Instagram (NRC-15): the same post formats, sized and stored for Instagram, and no link.
+
+
+async def test_an_instagram_draft_keeps_its_channel_and_has_no_link_fields(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+) -> None:
+    brief = {"site": SITE, "audience": FULL_BRIEF["audience"]}
+
+    response = await _create(client, auth, world, channel="instagram", **brief)
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert (body["channel"], body["post_format"]) == ("instagram", "feed_image")
+    assert _brief(body) == NO_BRIEF | brief
+    assert body["brief_issues"] == []
+
+
+@pytest.mark.parametrize("field", ["headline", "call_to_action", "destination_url"])
+async def test_an_instagram_draft_refuses_link_fields(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, field: str
+) -> None:
+    response = await _create(client, auth, world, channel="instagram", **{field: FULL_BRIEF[field]})
+
+    assert response.status_code == 422, response.text
+    errors = response.json()["details"]["fields"]
+    assert [(e["loc"][-1], e["type"]) for e in errors] == [(field, "not_on_channel")]
+
+
+async def test_an_edit_adding_a_link_to_an_instagram_draft_is_refused_without_a_new_version(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+) -> None:
+    created = await _create(client, auth, world, channel="instagram")
+    assert created.status_code == 201, created.text
+    creative_id = created.json()["id"]
+
+    refused = await _patch(client, auth, world, creative_id, 1, {"destination_url": LINK})
+    kept = await _patch(client, auth, world, creative_id, 1, {"audience": "Adults over 40"})
+
+    assert refused.status_code == 422, refused.text
+    assert _field_errors(refused) == ["destination_url"]
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["version"] == 2
