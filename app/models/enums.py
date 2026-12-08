@@ -157,6 +157,15 @@ class Severity(StrEnum):
     MINOR = "minor"
 
 
+class ViolationOutcome(StrEnum):
+    """What a rule's violation becomes (bundle outcome_policy.on_violation). Applied by NRC-7."""
+
+    FAIL = "FAIL"
+    NEEDS_REVIEW = "NEEDS_REVIEW"
+    UNABLE_TO_ASSESS = "UNABLE_TO_ASSESS"
+    ADVISORY = "ADVISORY"
+
+
 class BundleLifecycleState(StrEnum):
     """Where a policy bundle is in its NRC-4 lifecycle. Only ACTIVE bundles validate content."""
 

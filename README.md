@@ -496,16 +496,19 @@ uv run python -m scripts.import_policy_graph --tenant-id <tenant> --bundle-id <b
 # 6. As policy_admin: POST .../transitions {"command": "activate", "reason": "..."}
 ```
 
-The policy deliverable's bundle document (v0.3, `scripts/data/nrc-ipb-candidate-bundle-v0.3.json`)
-is imported the same way, into an empty DRAFT, and checked against its checksums first:
+The policy bundle document (v1.0, `scripts/data/nrc-ipb-bundle-v1.0.json`) is imported the same
+way, into an empty DRAFT, and checked against its checksums first:
 
 ```powershell
 uv run python -m scripts.import_policy_bundle --tenant-id <tenant> --bundle-id <bundle>
 ```
 
 The whole document is stored on the bundle, so nothing is lost. Only the rules that run inside
-validation become graph rules, all PROPOSED until reviewed. Rules that quote no source stay
-`MISSING_PROVENANCE` until someone adds their provenance. The reference contract it is checked
+validation become graph rules, all PROPOSED until reviewed: quotations are clauses, a rule's
+interpretation text is an interpretation node (reviewed by the policy owner), and term lists become
+wordings per language. A runtime rule with neither a quotation nor an interpretation, an unknown
+input word or channel, or a lexical rule without a term list for an enabled language is refused.
+The importer runs as the database owner and records no actor. The reference contract it is checked
 against runs with the tests (`tests/nrc_policy_ref`).
 
 Sign-off before activating a real (non-synthetic) bundle:

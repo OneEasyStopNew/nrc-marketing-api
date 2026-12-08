@@ -899,7 +899,8 @@ async def test_only_an_approver_reviews_the_link_that_turns_an_exception_on(env:
 REVIEWERS: list[tuple[PolicyNode | PolicyEdge | PolicyRuleWording, Capability]] = [
     (PolicyNode(node_type=PolicyNodeType.CLAUSE), Capability.POLICY_MANAGE),
     (PolicyNode(node_type=PolicyNodeType.RULE), Capability.POLICY_MANAGE),
-    (PolicyNode(node_type=PolicyNodeType.INTERPRETATION), Capability.POLICY_MANAGE),
+    # The meaning NRC gives a rule is the owner's to approve (D-16).
+    (PolicyNode(node_type=PolicyNodeType.INTERPRETATION), Capability.POLICY_APPROVE),
     (PolicyNode(node_type=PolicyNodeType.EXAMPLE), Capability.POLICY_MANAGE),
     (PolicyNode(node_type=PolicyNodeType.EXCEPTION), Capability.POLICY_APPROVE),
     (PolicyNode(node_type=PolicyNodeType.DISCLOSURE), Capability.POLICY_APPROVE),
