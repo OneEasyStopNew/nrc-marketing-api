@@ -112,7 +112,7 @@ def _token_context(tenant_id: UUID, row_id: UUID) -> str:
 
 
 def seal_ad_account_token(cipher: TokenCipher, row: SocialSetAdAccount, token: str) -> str:
-    """The token encrypted at rest, bound to the tenant and this row (ad_account_token opens it)."""
+    # The token encrypted at rest, bound to the tenant and this row (ad_account_token opens it).
     return cipher.encrypt(token, context=_token_context(row.tenant_id, row.id))
 
 

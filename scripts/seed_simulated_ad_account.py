@@ -50,7 +50,8 @@ _CURRENCY = re.compile(r"[A-Z]{3}", re.ASCII)
 
 
 class SimulatedAdAccountRefusedError(RuntimeError):
-    """The environment may not hold a simulated ad account, or the set can't take one."""
+    # The environment may not hold a simulated ad account, or the set cannot take one.
+    pass
 
 
 def check_environment(settings: Settings) -> TokenCipher:
