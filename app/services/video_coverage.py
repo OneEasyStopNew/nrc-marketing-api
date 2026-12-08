@@ -64,6 +64,7 @@ from app.services.video_judging import (
     VideoJudgement,
     padded_words,
 )
+from app.services.video_timeline import Timeline
 
 # Shown with every manifest: the ticket forbids describing sparse sampling as all-frame checking.
 SAMPLING_NOTE: Final = (
@@ -427,6 +428,27 @@ def evidence_for(
     )
 
 
+def _snapped(item: VideoFindingResult, timeline: Timeline | None) -> VideoFindingResult:
+    """A quoted finding at the place the quote really is. The verifier only knows the quote is
+    somewhere in the timeline, so a judge that quotes the right words with the wrong time would
+    send the reviewer to the wrong second. A quote the judge placed on an item that holds it, or
+    that is not found in any item, keeps the judge's interval; otherwise the nearest item that
+    holds it gives the interval and the source."""
+    if item.excerpt is None or timeline is None:
+        return item
+    quote = padded_words(item.excerpt)
+    hits = [
+        entry
+        for entry in timeline.entries
+        if quote in padded_words(timeline.text[entry.first : entry.last])
+    ]
+    start, end = item.span
+    if not hits or any(entry.start_ms <= end and entry.end_ms >= start for entry in hits):
+        return item
+    nearest = min(hits, key=lambda entry: abs(entry.start_ms - start))
+    return VideoFindingResult(item.excerpt, (nearest.start_ms, nearest.end_ms), nearest.source)
+
+
 def video_findings(
     evaluation: rules.Evaluation,
     judgement: VideoJudgement,
@@ -434,6 +456,7 @@ def video_findings(
     frame_ms: Sequence[int],
     transcript: Transcript | None,
     sightings: Sequence[TextSighting],
+    timeline: Timeline | None = None,
 ) -> rules.Evaluation:
     """The judge's findings with their place in the video, as `_with_regions` does for images.
 
@@ -462,6 +485,7 @@ def video_findings(
         ):
             findings.append(finding)
             continue
-        evidence = evidence_for(verdict.findings[index], frame_ms, transcript, sightings)
+        placed = _snapped(verdict.findings[index], timeline)
+        evidence = evidence_for(placed, frame_ms, transcript, sightings)
         findings.append(finding.model_copy(update={"video": evidence}))
     return replace(evaluation, findings=findings)

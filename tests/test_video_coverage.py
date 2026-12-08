@@ -42,6 +42,7 @@ from app.services.video_judging import (
     VideoJudgement,
     VideoRuleVerdict,
 )
+from app.services.video_timeline import FrameText, TextLine, build_timeline
 
 DISCLOSURE = "REC-07"
 OTHER = "REC-01"
@@ -659,6 +660,113 @@ def test_an_overlay_finding_gets_its_interval_nearest_frames_and_the_ocr_box() -
     assert region.width == pytest.approx(0.4)
     assert region.height == pytest.approx(0.1)
     assert finding.explanation == "Hit 0."
+
+
+def _on_screen(text: str, *shown_at: int) -> list[FrameText]:
+    return [FrameText(ms=ms, lines=(TextLine(text, None, None, None),)) for ms in shown_at]
+
+
+def test_a_quote_the_judge_placed_at_the_wrong_second_is_moved_to_where_it_is_shown() -> None:
+    # The quote is verified to be somewhere in the timeline, not near the judge's interval, so the
+    # reviewer would be sent to the wrong second (api#57).
+    timeline = build_timeline(_on_screen("Cures cancer", 1000, 2000), None)
+    wrong = VideoFindingResult("cures cancer", (8000, 8500), VideoFindingSource.OVERLAY)
+
+    applied = video_findings(
+        failed(OTHER),
+        judgement(verdict(OTHER, wrong)),
+        frame_ms=[0, 1000, 2000, 8000],
+        transcript=None,
+        sightings=[],
+        timeline=timeline,
+    )
+
+    evidence = applied.findings[0].video
+    assert evidence is not None
+    assert (evidence.start_ms, evidence.end_ms) == (1000, 2000)
+    assert evidence.frame_ms == [1000, 2000]
+
+
+def test_a_quote_moves_to_the_nearest_of_the_places_it_is_shown() -> None:
+    # Nothing is on screen at 2000, so the quote is shown twice: at 1000 and from 6000 to 7000.
+    timeline = build_timeline(
+        [
+            *_on_screen("Cures cancer", 1000),
+            FrameText(ms=2000),
+            *_on_screen("Cures cancer", 6000, 7000),
+        ],
+        None,
+    )
+    wrong = VideoFindingResult("cures cancer", (8000, 8500), VideoFindingSource.OVERLAY)
+
+    applied = video_findings(
+        failed(OTHER),
+        judgement(verdict(OTHER, wrong)),
+        frame_ms=[],
+        transcript=None,
+        sightings=[],
+        timeline=timeline,
+    )
+
+    evidence = applied.findings[0].video
+    assert evidence is not None
+    assert (evidence.start_ms, evidence.end_ms) == (6000, 7000)
+
+
+def test_a_spoken_quote_moves_and_takes_the_source_of_where_it_is() -> None:
+    words = (TimedWord("This", 0, 400), TimedWord("cures", 500, 900), TimedWord("all", 1000, 1300))
+    timeline = build_timeline([], transcript("en", words=words))
+    wrong = VideoFindingResult("cures all", (8000, 8500), VideoFindingSource.OVERLAY)
+
+    applied = video_findings(
+        failed(OTHER),
+        judgement(verdict(OTHER, wrong)),
+        frame_ms=[],
+        transcript=transcript("en", words=words),
+        sightings=[],
+        timeline=timeline,
+    )
+
+    evidence = applied.findings[0].video
+    assert evidence is not None
+    assert (evidence.start_ms, evidence.end_ms) == (0, 1300)
+    assert evidence.source is VideoFindingSource.AUDIO
+
+
+def test_a_quote_the_judge_placed_where_it_occurs_is_left_alone() -> None:
+    timeline = build_timeline(_on_screen("Cures cancer", 1000, 2000), None)
+    right = VideoFindingResult("cures cancer", (1500, 1800), VideoFindingSource.OVERLAY)
+
+    applied = video_findings(
+        failed(OTHER),
+        judgement(verdict(OTHER, right)),
+        frame_ms=[],
+        transcript=None,
+        sightings=[],
+        timeline=timeline,
+    )
+
+    evidence = applied.findings[0].video
+    assert evidence is not None
+    assert (evidence.start_ms, evidence.end_ms) == (1500, 1800)
+
+
+def test_a_finding_without_a_quote_keeps_the_judges_interval() -> None:
+    timeline = build_timeline(_on_screen("Cures cancer", 1000), None)
+    scene = VideoFindingResult(None, (8000, 8500), VideoFindingSource.VISUAL)
+
+    applied = video_findings(
+        failed(OTHER),
+        judgement(verdict(OTHER, scene)),
+        frame_ms=[],
+        transcript=None,
+        sightings=[],
+        timeline=timeline,
+    )
+
+    evidence = applied.findings[0].video
+    assert evidence is not None
+    assert (evidence.start_ms, evidence.end_ms) == (8000, 8500)
 
 
 def test_a_brief_overlay_between_two_samples_names_the_frame_each_side() -> None:

@@ -989,6 +989,7 @@ def _assemble(
             frame_ms=frame_ms,
             transcript=evidence.transcript,
             sightings=evidence.sightings,
+            timeline=evidence.timeline,
         )
     evaluation = _placed(evaluation, evidence, frame_ms)
     check = _disclosure_check(ctx, evidence)
