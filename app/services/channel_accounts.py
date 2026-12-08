@@ -253,7 +253,7 @@ def _account_context(tenant_id: UUID, account_id: UUID) -> str:
 
 
 def seal_account_token(cipher: TokenCipher, account: ChannelAccount, token: str) -> str:
-    """The account's Page token encrypted at rest, bound to the tenant and account."""
+    # The account's Page token encrypted at rest, bound to the tenant and account.
     return cipher.encrypt(token, context=_account_context(account.tenant_id, account.id))
 
 
@@ -424,7 +424,7 @@ async def start_connect(
     reconnect_account_id: UUID | None = None,
     purpose: ConnectPurpose = ConnectPurpose.ORGANIC,
 ) -> MetaConnectStarted:
-    """Start a Meta login. purpose ADS asks only for the opt-in ads permissions (NRC-51)."""
+    # Start a Meta login. purpose ADS asks only for the opt-in ads permissions (NRC-51).
     if reconnect_account_id is not None:
         # Held until the commit: a disconnect running now either finishes first (and this
         # reconnect starts after it) or waits and then closes this session with the others.
@@ -708,7 +708,7 @@ async def bind_accounts(
     connection_id: UUID,
     body: MetaBindRequest,
 ) -> ChannelAccountList:
-    """Bind the accounts the user picked. Only accounts this login listed can be bound."""
+    # Bind the accounts the user picked. Only accounts this login listed can be bound.
     session = await own_session(db, ctx, connection_id, lock=True)
     if session.status is not ConnectStatus.AWAITING_SELECTION:
         raise ConnectSessionClosedError(details={"status": session.status.value})
@@ -867,7 +867,7 @@ async def disconnect(
 async def check_account(
     db: AsyncSession, ctx: TenantContext, config: MetaConfig, graph: MetaGraph, account_id: UUID
 ) -> ChannelAccountRead:
-    """Ask Meta whether the stored token still works and has the permissions publishing needs."""
+    # Ask Meta whether the stored token still works and has the permissions publishing needs.
     account = _require_meta(await _account(db, ctx, account_id, lock=True), "check")
     if account.state is AccountState.DISCONNECTED or account.token_encrypted is None:
         # Read it before the rollback: rollback expires the instance, and reloading an expired

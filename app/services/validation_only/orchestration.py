@@ -102,7 +102,7 @@ async def run_components(
 
 
 def combine(subject: ValidationSubject, results: Sequence[ComponentResult]) -> Combined:
-    """The report's state, outcome, readiness and blockers from its component results."""
+    # The report's state, outcome, readiness and blockers from its component results.
     required = mandatory(subject)
     blockers: list[ReportBlocker] = []
     pending = False

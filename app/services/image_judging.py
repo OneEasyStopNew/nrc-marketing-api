@@ -82,7 +82,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class ImageJudgement:
-    """One run of the image judge: verified answers by rule id, or why there are none."""
+    # One run of the image judge: verified answers by rule id, or why there are none.
 
     answers: dict[str, ImageRuleAnswer] | None
     failure: JudgeFailure | None
@@ -151,7 +151,7 @@ def _words(text: str) -> list[str]:
 
 
 def region_of(answer: ImageRuleAnswer) -> ImageRegion | None:
-    """The first usable box among the answer's findings, as an estimate; None when it gave none."""
+    # The first usable box among the answer's findings, as an estimate; None when it gave none.
     for finding in answer.findings:
         region = estimated_region(finding.box)
         if region is not None:
@@ -160,8 +160,8 @@ def region_of(answer: ImageRuleAnswer) -> ImageRegion | None:
 
 
 def estimated_region(box: Sequence[float] | None) -> ImageRegion | None:
-    """A model's [x0, y0, x1, y1] as a region, or None unless it is four fractions of the image
-    with a positive size. No rescaling: a box on another scale is dropped, not guessed at."""
+    # A model's [x0, y0, x1, y1] as a region, or None unless it is four fractions of the image
+    # with a positive size. No rescaling: a box on another scale is dropped, not guessed at.
     if box is None or len(box) != _BOX_VALUES:
         return None
     x0, y0, x1, y1 = box
@@ -174,8 +174,8 @@ _BOX_VALUES: Final = 4
 
 
 def as_review_answers(answers: dict[str, ImageRuleAnswer]) -> dict[str, JudgeRuleAnswer]:
-    """The image answers in the shape the rule merge reads (rules.ModelReview). Findings are
-    dropped: a picture has no text span, and the box goes to the finding through region_of."""
+    # The image answers in the shape the rule merge reads (rules.ModelReview). Findings are
+    # dropped: a picture has no text span, and the box goes to the finding through region_of.
     return {
         rule_id: JudgeRuleAnswer(
             rule_id=answer.rule_id,

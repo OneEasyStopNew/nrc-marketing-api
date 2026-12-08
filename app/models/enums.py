@@ -18,7 +18,7 @@ class RecruitmentStatus(StrEnum):
 
 
 class RecruitmentPhase(StrEnum):
-    """Where recruitment stands at a moment: the snapshot's status read against its dates."""
+    # Where recruitment stands at a moment: the snapshot's status read against its dates.
 
     FUTURE = "future"  # recruiting, but the approved start is still ahead
     ACTIVE = "active"  # recruiting and inside the approved dates (an unknown bound does not limit)
@@ -286,7 +286,7 @@ class MissingContextCode(StrEnum):
 
 
 class PolicyIndexReason(StrEnum):
-    """Why an index build was refused: details.reason of POLICY_INDEX_ERROR (owner-run build)."""
+    # Why an index build was refused: details.reason of POLICY_INDEX_ERROR (owner-run build).
 
     NO_APPROVED_NODES = "NO_APPROVED_NODES"
     INDEX_CONTENT_CHANGED = "INDEX_CONTENT_CHANGED"
@@ -318,8 +318,8 @@ class ExtractionCode(StrEnum):
 
 
 class PolicyContextReason(StrEnum):
-    """Why no policy context was built. Sent as details.reason of POLICY_CONTEXT_UNAVAILABLE (409)
-    and in brackets in a validation run's coverage gap; the frontend branches on these values."""
+    # Why no policy context was built. Sent as details.reason of POLICY_CONTEXT_UNAVAILABLE (409)
+    # and in brackets in a validation run's coverage gap; the frontend branches on these values.
 
     # Raised by the context provider and the rules endpoint.
     BUNDLE_NOT_FOUND = "BUNDLE_NOT_FOUND"
@@ -337,8 +337,8 @@ class PolicyContextReason(StrEnum):
 
 
 class JudgeFailure(StrEnum):
-    """Why the model's answer was rejected (app.services.judging). Shown in brackets in the
-    reason of each rule the model should have decided; the frontend branches on these values."""
+    # Why the model's answer was rejected (app.services.judging). Shown in brackets in the
+    # reason of each rule the model should have decided; the frontend branches on these values.
 
     TRUNCATED = "TRUNCATED"
     MALFORMED = "MALFORMED"
@@ -353,7 +353,7 @@ class JudgeFailure(StrEnum):
 
 
 class ModelCheckFailure(StrEnum):
-    """Why a validation job finished without the model's answer. Shown like JudgeFailure."""
+    # Why a validation job finished without the model's answer. Shown like JudgeFailure.
 
     # The job's deadline passed before the model was called.
     DEADLINE_PASSED = "DEADLINE_PASSED"
@@ -442,7 +442,7 @@ class UploadPurpose(StrEnum):
 
 
 class UploadReasonCode(StrEnum):
-    """Why an upload was rejected, or what it waits on. Sent to clients as reason.code."""
+    # Why an upload was rejected, or what it waits on. Sent to clients as reason.code.
 
     MEDIA_EMPTY = "MEDIA_EMPTY"
     MEDIA_UNSUPPORTED_TYPE = "MEDIA_UNSUPPORTED_TYPE"
@@ -634,7 +634,7 @@ FORMAT_SPECS: Final[Mapping[tuple[Channel, PostFormat], FormatSpec]] = MappingPr
 
 
 def format_spec(channel: Channel, post_format: PostFormat) -> FormatSpec | None:
-    """The spec of a post format on a channel; None when the channel does not offer it."""
+    # The spec of a post format on a channel; None when the channel does not offer it.
     return FORMAT_SPECS.get((channel, post_format))
 
 

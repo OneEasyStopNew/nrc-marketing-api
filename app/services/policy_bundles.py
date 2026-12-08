@@ -721,7 +721,7 @@ async def add_rule(
     body: RuleCreate,
     max_items: int,
 ) -> PolicyRuleRecord:
-    """A rule and its RULE node (node_key = rule_id), both PROPOSED."""
+    # A rule and its RULE node (node_key = rule_id), both PROPOSED.
     bundle = await _open_for_add(db, ctx, bundle_id, revision, max_items)
     await _node_key_free(db, bundle, body.rule_id)
     await _rule_id_free(db, bundle, body.rule_id)
@@ -830,7 +830,7 @@ async def add_wording(
     body: WordingCreate,
     max_items: int,
 ) -> PolicyRuleWording:
-    """Required wording or a prohibited phrase for a rule. Kept exactly as given (AC7)."""
+    # Required wording or a prohibited phrase for a rule. Kept exactly as given (AC7).
     bundle = await _open_for_add(db, ctx, bundle_id, revision, max_items)
     await _in_bundle(db, PolicyRuleRecord, bundle, rule_record_id, "Rule")
     await _require_clause(db, ctx.tenant_id, body.source_clause_id)
@@ -884,7 +884,7 @@ async def review_item(
     body: ReviewDecision,
     max_items: int,
 ) -> None:
-    """Approve or reject one node, edge or wording while the bundle is a draft or in review."""
+    # Approve or reject one node, edge or wording while the bundle is a draft or in review.
     # Outsiders are refused before any lookup; the exact capability depends on the item.
     _require(ctx, frozenset({Capability.POLICY_MANAGE, Capability.POLICY_APPROVE}))
     bundle = await _open(db, ctx, bundle_id, revision, REVIEWABLE)
@@ -927,7 +927,7 @@ async def transition(
     body: TransitionRequest,
     supported_languages: Sequence[PolicyLanguage],
 ) -> PolicyBundle:
-    """Move the bundle along TRANSITIONS. Approval needs a bundle with no open issues (AC2)."""
+    # Move the bundle along TRANSITIONS. Approval needs a bundle with no open issues (AC2).
     step = TRANSITIONS[command]
     _require(ctx, step.capabilities)
     # The API refuses a missing reason with a 422 (TransitionCommandRequest); this guards every

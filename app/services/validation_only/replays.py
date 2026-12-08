@@ -58,7 +58,7 @@ async def complete(
     resource_id: UUID,
     response: BaseModel,
 ) -> None:
-    """Mark the key done and store the response, in the command's transaction (no commit)."""
+    # Mark the key done and store the response, in the command's transaction (no commit).
     await idempotency.complete(db, ctx.tenant_id, route, key, resource_id)
     db.add(
         ClientCreativeReplay(

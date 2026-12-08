@@ -46,7 +46,7 @@ class _Container:
 
 @dataclass
 class SimulatedInstagramPublisher:
-    """In-memory stand-in for the Instagram Graph API with the same outcomes as the live one."""
+    # In-memory stand-in for the Instagram Graph API with the same outcomes as the live one.
 
     containers: dict[str, _Container] = field(default_factory=dict)
     # IG media id -> owning IG user id; a media object exists only once published.

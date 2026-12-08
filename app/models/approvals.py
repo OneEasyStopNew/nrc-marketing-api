@@ -68,8 +68,8 @@ class Approval(Base):
 
 
 class ApprovalInvalidation(Base):
-    """Evidence that an approval went stale. Insert-only, at most one row per reason, so the
-    edit, the reconcile and the dispatch guard can all record the same finding safely."""
+    # Evidence that an approval went stale. Insert-only, at most one row per reason, so the
+    # edit, the reconcile and the dispatch guard can all record the same finding safely.
 
     __tablename__ = "approval_invalidations"
     __table_args__ = (

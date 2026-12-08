@@ -71,8 +71,8 @@ def channel_label(channel: Channel, post_format: PostFormat) -> str:
 async def search_approvals(
     db: AsyncSession, ctx: TenantContext, query: ApprovalQuery, now: datetime
 ) -> ApprovalPage:
-    """One page of the review queue in the studies the caller may use, with counts per state.
-    Read-only."""
+    # One page of the review queue in the studies the caller may use, with counts per state.
+    # Read-only.
     policy = await policies.get_active_policy_summary(db, ctx.tenant_id)
     queue = _queue(StatusScope(ctx, policy, now))
     common = _filters(queue, query)

@@ -84,7 +84,7 @@ _STATE: Final[dict[int | str, dict[str, Any]]] = {
 
 
 async def get_ads_runtime(request: Request, settings: SettingsDep) -> ad_runs.AdsRuntime:
-    """The Marketing API (live or the labelled simulator) and what changing ads needs."""
+    # The Marketing API (live or the labelled simulator) and what changing ads needs.
     api: MetaAdsApi | None = request.app.state.meta_ads_api
     if settings.ads_mode == "off" or api is None or settings.token_encryption_key is None:
         raise FeatureNotAvailableError("Running ads is not enabled here (ADS_MODE).")

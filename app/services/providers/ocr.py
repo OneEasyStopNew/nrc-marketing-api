@@ -37,7 +37,7 @@ class OcrWord:
 
 @dataclass(frozen=True, slots=True)
 class OcrResult:
-    """The text read, line by line in reading order, with each word's box."""
+    # The text read, line by line in reading order, with each word's box.
 
     lines: tuple[tuple[OcrWord, ...], ...]
     engine_version: str
@@ -48,11 +48,11 @@ class OcrResult:
         return tuple(word for line in self.lines for word in line)
 
     def text(self) -> str:
-        """Lines joined by a newline, words by a space: the text the rules read."""
+        # Lines joined by a newline, words by a space: the text the rules read.
         return "\n".join(" ".join(word.text for word in line) for line in self.lines)
 
     def word_offsets(self) -> list[tuple[int, int, OcrWord]]:
-        """Each word with its [start, end) code-point offsets in text()."""
+        # Each word with its [start, end) code-point offsets in text().
         offsets: list[tuple[int, int, OcrWord]] = []
         position = 0
         for index, line in enumerate(self.lines):
@@ -66,7 +66,7 @@ class OcrResult:
         return offsets
 
     def region_of(self, start: int, end: int) -> ImageRegion | None:
-        """The box around the words that overlap [start, end), or None when none does."""
+        # The box around the words that overlap [start, end), or None when none does.
         boxes = [
             word.box for first, last, word in self.word_offsets() if first < end and last > start
         ]
@@ -91,13 +91,13 @@ def _union(boxes: Sequence[tuple[float, float, float, float]]) -> ImageRegion | 
 
 
 class OcrProvider(Protocol):
-    """One OCR engine. Implementations hold no per-image state."""
+    # One OCR engine. Implementations hold no per-image state.
 
     engine_version: str
     is_simulated: bool
 
     async def read(self, image: bytes) -> OcrResult:
-        """The text of one image. Raises a ProviderError subclass on failure."""
+        # The text of one image. Raises a ProviderError subclass on failure.
         ...
 
 
@@ -178,8 +178,8 @@ def _word(block: _Block) -> OcrWord:
 
 
 class SimulatedOcr:
-    """SIMULATED OCR for local runs and tests: reads nothing, returns one labelled line. Never
-    evidence; the run carries a coverage gap saying so."""
+    # SIMULATED OCR for local runs and tests: reads nothing, returns one labelled line. Never
+    # evidence; the run carries a coverage gap saying so.
 
     engine_version = SIMULATED_ENGINE_VERSION
     is_simulated = True
@@ -192,8 +192,8 @@ class SimulatedOcr:
 
 
 def engine_version_for(settings: Settings) -> str | None:
-    """The engine version an image job pins for IMAGE_VALIDATION_MODE: a simulator run is never
-    recorded (or reused) as a Textract run."""
+    # The engine version an image job pins for IMAGE_VALIDATION_MODE: a simulator run is never
+    # recorded (or reused) as a Textract run.
     if settings.image_validation_mode == "live":
         return TEXTRACT_ENGINE_VERSION
     if settings.image_validation_mode == "simulator":

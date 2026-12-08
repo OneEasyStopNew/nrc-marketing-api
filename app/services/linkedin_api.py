@@ -74,7 +74,8 @@ class LinkedInError(Exception):
 
 
 class UploadExpiredError(LinkedInError):
-    """The upload URL's lifetime has passed: initialize a new upload (new media URN)."""
+    # The upload URL's lifetime has passed: initialize a new upload (new media URN).
+    pass
 
 
 class MediaStatus(StrEnum):
@@ -668,7 +669,7 @@ class HttpLinkedInApi:
         )
 
     async def upload_video_part(self, part: VideoPart, chunk: bytes) -> str:
-        """PUT one part (no Authorization header, as LinkedIn documents) and return its ETag."""
+        # PUT one part (no Authorization header, as LinkedIn documents) and return its ETag.
         if len(chunk) != part.last_byte - part.first_byte + 1:
             raise ValueError(
                 f"chunk is {len(chunk)} bytes; part {part.first_byte}-{part.last_byte} needs "

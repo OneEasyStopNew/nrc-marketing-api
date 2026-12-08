@@ -169,7 +169,7 @@ class LatestSnapshot:
     recruitment_ends_at: datetime | None
 
     def phase(self, at: datetime) -> RecruitmentPhase:
-        """Where recruitment stands at that moment (NRC-2's reading of status and dates)."""
+        # Where recruitment stands at that moment (NRC-2's reading of status and dates).
         return recruitment_phase(
             self.recruitment_status, self.recruitment_starts_at, self.recruitment_ends_at, at
         )
@@ -603,7 +603,7 @@ def _version_state(
 
 
 def with_channel_account(state: VersionState, channel_account_id: UUID | None) -> VersionState:
-    """The state with the manifest placed on the channel account the reviewer chose."""
+    # The state with the manifest placed on the channel account the reviewer chose.
     manifest = state.manifest
     placement = ManifestPlacement.model_validate(
         manifest.placement.model_dump() | {"channel_account_id": channel_account_id}
@@ -615,7 +615,7 @@ def with_channel_account(state: VersionState, channel_account_id: UUID | None) -
 
 
 def placement_blockers(placement: ManifestPlacement) -> list[ApprovalBlocker]:
-    """An approval must name every required placement field (the channel account)."""
+    # An approval must name every required placement field (the channel account).
     if missing_fields(DispatchPlacement.approved(placement)):
         return [_blocker(BlockerCode.PLACEMENT_MISSING)]
     return []
@@ -645,7 +645,7 @@ def manifest_sha256(manifest: ApprovalManifest) -> str:
 
 
 def evaluate(state: VersionState, now: datetime) -> Evaluation:
-    """What blocks approving this version, and which rule results need an adjudication."""
+    # What blocks approving this version, and which rule results need an adjudication.
     manifest = state.manifest
     blockers: list[ApprovalBlocker] = []
     if manifest.creative.version != state.current_version:
@@ -675,8 +675,8 @@ def evaluate(state: VersionState, now: datetime) -> Evaluation:
 def media_blockers(
     entries: Iterable[ManifestMediaAuthorization], channel: Channel, now: datetime
 ) -> list[ApprovalBlocker]:
-    """Uploaded media showing a person (or not known not to) needs a current authorization
-    reference that covers the channel."""
+    # Uploaded media showing a person (or not known not to) needs a current authorization
+    # reference that covers the channel.
     blockers: list[ApprovalBlocker] = []
     for entry in entries:
         if entry.authorization_expires_at is not None and entry.authorization_expires_at <= now:
@@ -925,8 +925,8 @@ def _result_gate(run: StoredRun) -> tuple[list[ApprovalBlocker], list[RequiredAd
 
 
 def explained_outcome(run: StoredRun) -> Outcome:
-    """The outcome the run's rule results alone give, decided as app.services.rules.outcome_of
-    decides a stored run's outcome."""
+    # The outcome the run's rule results alone give, decided as app.services.rules.outcome_of
+    # decides a stored run's outcome.
     outcome = Outcome.PASS
     for result in run.rule_results:
         if result.result is RuleResultValue.FAIL and result.mandatory:

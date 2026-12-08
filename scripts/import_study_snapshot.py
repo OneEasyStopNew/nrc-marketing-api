@@ -107,7 +107,7 @@ Statement = Annotated[str, AfterValidator(_text(500))]
 
 
 class Wording(BaseModel):
-    """An approved claim or required disclosure in the file."""
+    # An approved claim or required disclosure in the file.
 
     model_config = ConfigDict(extra="forbid")
 
@@ -134,7 +134,7 @@ def _https(value: HttpUrl) -> HttpUrl:
 
 
 class SnapshotFacts(BaseModel):
-    """The approved, marketing-safe facts. Same shape as StudyFacts, with stricter checks."""
+    # The approved, marketing-safe facts. Same shape as StudyFacts, with stricter checks.
 
     model_config = ConfigDict(extra="forbid")
 
@@ -156,7 +156,7 @@ class SnapshotFacts(BaseModel):
 
 
 class SnapshotDocument(BaseModel):
-    """One reviewed snapshot file."""
+    # One reviewed snapshot file.
 
     model_config = ConfigDict(extra="forbid")
 

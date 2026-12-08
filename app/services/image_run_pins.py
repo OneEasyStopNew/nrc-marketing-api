@@ -21,21 +21,21 @@ from app.models import ValidationRun
 
 @dataclass(frozen=True, slots=True)
 class ImageRunPin:
-    """One stored image: the asset and the version of its stored object."""
+    # One stored image: the asset and the version of its stored object.
 
     asset_id: UUID
     s3_version_id: str
 
 
 class ImageRunPins(Protocol):
-    """Reads the stored image an image validation run checked."""
+    # Reads the stored image an image validation run checked.
 
     def pinned_to(self, pin: ImageRunPin) -> ColumnElement[bool]:
-        """SQL condition on ValidationRun: the run checked exactly this stored image."""
+        # SQL condition on ValidationRun: the run checked exactly this stored image.
         ...
 
     def pin_of(self, run: ValidationRun) -> ImageRunPin | None:
-        """The stored image the run checked, or None when it names none."""
+        # The stored image the run checked, or None when it names none.
         ...
 
 

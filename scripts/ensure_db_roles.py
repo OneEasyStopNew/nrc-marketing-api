@@ -70,7 +70,7 @@ class RoleResult:
 
 
 def scram_verifier(password: SecretStr, *, salt: bytes | None = None) -> str:
-    """The SCRAM-SHA-256 verifier Postgres stores (RFC 5802/7677), as `\\password` builds it."""
+    # The SCRAM-SHA-256 verifier Postgres stores (RFC 5802/7677), as `\password` builds it.
     secret = password.get_secret_value()
     if not _PASSWORD.fullmatch(secret):
         raise WeakPasswordError("role passwords must be 16-128 printable ASCII characters")

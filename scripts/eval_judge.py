@@ -177,7 +177,7 @@ def load_prices(path: Path) -> PriceFile:
 
 
 def judge_context(graph: PolicyGraphImport, rule_ids: list[str]) -> judging.JudgeContext:
-    """The rules as production sends them, with their English supporting clauses as evidence."""
+    # The rules as production sends them, with their English supporting clauses as evidence.
     nodes = {node.node_key: node for node in graph.nodes}
     rules = {rule.rule_id: rule for rule in graph.rules}
     judged = [
@@ -334,8 +334,8 @@ async def evaluate_model(
     max_output_tokens: int,
     spend: Spend,
 ) -> list[CaseResult]:
-    """One call per case. Stops at the first configuration or access error (the model can't be
-    used), or once the shared spend reaches the budget."""
+    # One call per case. Stops at the first configuration or access error (the model can't be
+    # used), or once the shared spend reaches the budget.
     results: list[CaseResult] = []
     for case in cases.cases:
         if spend.exhausted:

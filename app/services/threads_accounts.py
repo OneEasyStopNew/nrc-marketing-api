@@ -406,7 +406,7 @@ async def confirm_account(
     connection_id: UUID,
     body: ThreadsConfirmRequest,
 ) -> ChannelAccountRead:
-    """Bind the profile the admin confirmed. Only the profile this login returned can be bound."""
+    # Bind the profile the admin confirmed. Only the profile this login returned can be bound.
     session = await _own_session(db, ctx, connection_id, lock=True)
     if session.status is not ConnectStatus.AWAITING_SELECTION:
         raise ConnectSessionClosedError(
@@ -567,7 +567,7 @@ async def check_account(
     api: ThreadsApi,
     account_id: UUID,
 ) -> ChannelAccountRead:
-    """Ask Threads whether the token still works and has the permissions; refresh it if due."""
+    # Ask Threads whether the token still works and has the permissions; refresh it if due.
     account = await _threads_account(db, ctx.tenant_id, account_id, lock=True)
     if account.state is AccountState.DISCONNECTED or account.token_encrypted is None:
         read = to_read(account)  # before the rollback expires the row

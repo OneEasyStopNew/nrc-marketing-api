@@ -50,7 +50,7 @@ _TIME_ZONE_NAMES = table("pg_timezone_names", column("name", Text))
 
 @dataclass(frozen=True, slots=True)
 class Scope:
-    """Whose data, over which time, as one request sees it."""
+    # Whose data, over which time, as one request sees it.
 
     ctx: TenantContext
     window: AnalyticsWindow

@@ -67,7 +67,7 @@ class FailureKind(StrEnum):
 
 
 class MetaPublishError(Exception):
-    """Meta did not create anything for this request. message is safe to store (no token)."""
+    # Meta did not create anything for this request. message is safe to store (no token).
 
     def __init__(
         self,
@@ -87,7 +87,7 @@ class MetaPublishError(Exception):
 
 
 class MetaOutcomeUnknownError(Exception):
-    """The request was sent but no reliable answer came back: Meta may have published it."""
+    # The request was sent but no reliable answer came back: Meta may have published it.
 
     def __init__(self, message: str, *, trace_id: str | None = None) -> None:
         super().__init__(message)
@@ -127,8 +127,8 @@ class ReelStatus:
 
 
 class MetaPublisher(Protocol):
-    """What the dispatch handler needs from Meta. Implementations: HttpMetaPublisher (live),
-    SimulatedMetaPublisher (local and demo), and the scripted fake in the tests."""
+    # What the dispatch handler needs from Meta. Implementations: HttpMetaPublisher (live),
+    # SimulatedMetaPublisher (local and demo), and the scripted fake in the tests.
 
     @property
     def simulated(self) -> bool: ...
@@ -278,8 +278,8 @@ def classify(details: ErrorDetails) -> FailureKind:
 
 
 class GraphCaller:
-    """One Graph API call with the outcome rules above; shared by the Facebook Page and the
-    Instagram adapters. Uses the worker's shared httpx client, whose timeout bounds every call."""
+    # One Graph API call with the outcome rules above; shared by the Facebook Page and the
+    # Instagram adapters. Uses the worker's shared httpx client, whose timeout bounds every call.
 
     def __init__(
         self,
@@ -381,7 +381,7 @@ class GraphCaller:
 
 
 class HttpMetaPublisher:
-    """The live Facebook Page adapter."""
+    # The live Facebook Page adapter.
 
     def __init__(
         self,
@@ -493,7 +493,7 @@ class HttpMetaPublisher:
         )
 
     async def upload_unpublished_photo(self, page_id: str, token: SecretStr, image_url: str) -> str:
-        """Upload a photo nobody sees until a post or Story uses it; returns its id."""
+        # Upload a photo nobody sees until a post or Story uses it; returns its id.
         # Not visible: a lost answer leaves at most an unused photo that Meta deletes in 24 h.
         body, trace = await self._call(
             "POST",
@@ -560,7 +560,7 @@ class HttpMetaPublisher:
     async def story_status(
         self, page_id: str, token: SecretStr, *, post_id: str | None, media_id: str | None
     ) -> PostStatus:
-        """Whether the Page lists this Story (by post id, or by its photo or video id)."""
+        # Whether the Page lists this Story (by post id, or by its photo or video id).
         body, trace = await self._call(
             "GET", f"{self._base}/{page_id}/stories", token, creates=False
         )

@@ -85,7 +85,7 @@ def _sensitive_key(key: str) -> bool:
 
 
 def scrub_text(value: str) -> str:
-    """Mask credentials in free text: URL query strings and userinfo, Bearer/Basic tokens."""
+    # Mask credentials in free text: URL query strings and userinfo, Bearer/Basic tokens.
     value = value[:MAX_VALUE_CHARS]
     value = _URL_USERINFO.sub(r"\g<scheme>", value)
     value = _URL_QUERY.sub(r"\g<base>", value)
@@ -115,14 +115,14 @@ def _redact_value(key: str, value: AttributeValue) -> AttributeValue:
 
 
 def redact_attributes(attributes: Attributes) -> dict[str, AttributeValue]:
-    """A redacted copy of span, event or link attributes (never mutates the input)."""
+    # A redacted copy of span, event or link attributes (never mutates the input).
     if not attributes:
         return {}
     return {key: _redact_value(key, value) for key, value in attributes.items()}
 
 
 def redact_span(span: ReadableSpan) -> ReadableSpan:
-    """A copy of a finished span with its name, attributes, events and links redacted."""
+    # A copy of a finished span with its name, attributes, events and links redacted.
     events = tuple(
         Event(event.name, redact_attributes(event.attributes), event.timestamp)
         for event in span.events
@@ -149,7 +149,7 @@ def redact_span(span: ReadableSpan) -> ReadableSpan:
 
 
 class RedactingSpanExporter(SpanExporter):
-    """Wraps the real exporter: every span is redacted before it is handed on."""
+    # Wraps the real exporter: every span is redacted before it is handed on.
 
     def __init__(self, inner: SpanExporter) -> None:
         self._inner = inner
@@ -170,7 +170,7 @@ class RedactingSpanExporter(SpanExporter):
 def build_tracer_provider(
     settings: Settings, service_name: str, processor: SpanProcessor
 ) -> TracerProvider:
-    """A tracer provider for one process. The processor must wrap a RedactingSpanExporter."""
+    # A tracer provider for one process. The processor must wrap a RedactingSpanExporter.
     resource = Resource.create(
         {"service.name": service_name, "deployment.environment.name": settings.app_env}
     )

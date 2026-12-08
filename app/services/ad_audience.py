@@ -38,7 +38,7 @@ class AudienceRequest:
 
 @dataclass(frozen=True, slots=True)
 class Audience:
-    """A checked audience, exactly what the ad set will target."""
+    # A checked audience, exactly what the ad set will target.
 
     site_key: str
     site_label: str
@@ -68,7 +68,7 @@ def _refuse(rule: str, message: str, **evidence: object) -> AdNotAllowedError:
 
 @dataclass(frozen=True, slots=True)
 class PresetAudiencePolicy:
-    """The interim policy: known site presets, adults, radius within Meta's bounds."""
+    # The interim policy: known site presets, adults, radius within Meta's bounds.
 
     presets: Mapping[str, AdSitePreset]
 

@@ -112,7 +112,7 @@ class StoredManifest:
 
 
 class PolicyContextProvider(Protocol):
-    """Builds the policy context for one check. Callers depend on this, not on Postgres."""
+    # Builds the policy context for one check. Callers depend on this, not on Postgres.
 
     async def build(
         self, db: AsyncSession, request: ContextRequest, *, actor: str

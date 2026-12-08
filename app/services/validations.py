@@ -209,7 +209,7 @@ class AssetPin:
 
 @dataclass(frozen=True, slots=True)
 class MediaAuthorizationState:
-    """What the image's usage authorization allows at one moment, for the media gate."""
+    # What the image's usage authorization allows at one moment, for the media gate.
 
     # A short stable text for the reuse key, e.g. "RECORDED/permitted".
     key: str

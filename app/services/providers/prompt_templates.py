@@ -123,7 +123,7 @@ _BUILDERS: Final[Mapping[PromptTemplate, Callable[[str, str, Sequence[str]], str
 
 
 def stored_template(value: str) -> PromptTemplate:
-    """The template a job was priced with, read back from jobs.prompt_template_version."""
+    # The template a job was priced with, read back from jobs.prompt_template_version.
     try:
         return PromptTemplate(value)
     except ValueError:

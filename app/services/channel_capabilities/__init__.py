@@ -72,7 +72,7 @@ PUBLISHABLE_AVAILABILITY: Final = frozenset({Availability.AVAILABLE, Availabilit
 
 
 def capability_record(network: str) -> CapabilityRecord | None:
-    """The record for a network value (an AccountChannel or Network string), if registered."""
+    # The record for a network value (an AccountChannel or Network string), if registered.
     try:
         return RECORDS.get(Network(network))
     except ValueError:
@@ -110,7 +110,7 @@ def _cell(rule: FormatRule | None) -> str:
 
 
 def render_matrix() -> str:
-    """The format matrix as a Markdown table; docs/social-accounts.md embeds this exact text."""
+    # The format matrix as a Markdown table; docs/social-accounts.md embeds this exact text.
     header = "| Network | " + " | ".join(t.value for t in ContentType) + " |"
     divider = "|---" * (len(ContentType) + 1) + "|"
     rows = [

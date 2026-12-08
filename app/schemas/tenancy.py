@@ -41,7 +41,7 @@ TEXT_SHA256_PATTERN: Final = r"^[0-9a-f]{64}$"
 
 
 def wording_sha256(text: str) -> str:
-    """SHA-256 of the text's NFC form in UTF-8, lowercase hex: what a policy check pins."""
+    # SHA-256 of the text's NFC form in UTF-8, lowercase hex: what a policy check pins.
     return hashlib.sha256(unicodedata.normalize("NFC", text).encode()).hexdigest()
 
 

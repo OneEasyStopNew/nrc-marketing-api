@@ -33,7 +33,7 @@ AdsMode = Literal["off", "simulator", "live"]
 
 
 class AdSitePreset(BaseModel):
-    """A study site an ad may target by radius (NRC-52 seam; NRC-53 owns the real presets)."""
+    # A study site an ad may target by radius (NRC-52 seam; NRC-53 owns the real presets).
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 

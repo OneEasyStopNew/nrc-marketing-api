@@ -37,8 +37,8 @@ from app.services.uploads import authorization_status
 
 
 class BlockReason(StrEnum):
-    """Why a publication is BLOCKED (state_code). The UI branches on these values; NRC-31's
-    DispatchBlock values (ROLE_NOT_ALLOWED, ACCOUNT_NOT_IN_SET, ...) appear here too."""
+    # Why a publication is BLOCKED (state_code). The UI branches on these values; NRC-31's
+    # DispatchBlock values (ROLE_NOT_ALLOWED, ACCOUNT_NOT_IN_SET, ...) appear here too.
 
     # Fail closed: the build has no approval guard (NRC-12; wired since NRC-49).
     APPROVAL_GUARD_UNAVAILABLE = "APPROVAL_GUARD_UNAVAILABLE"
@@ -162,7 +162,7 @@ _MENTION: Final = re.compile(r"(?<![\w@.])@[A-Za-z0-9._]+")
 
 
 class PublicationBlockedError(Exception):
-    """A check refused the publication. reason is a BlockReason (or a DispatchBlock) value."""
+    # A check refused the publication. reason is a BlockReason (or a DispatchBlock) value.
 
     def __init__(self, reason: str, message: str, details: dict[str, object] | None = None):
         super().__init__(message)
@@ -212,7 +212,7 @@ class PublishContent:
 
 @dataclass(frozen=True, slots=True)
 class ItemLimits:
-    """What one media item of a post must meet, from the network's capability record."""
+    # What one media item of a post must meet, from the network's capability record.
 
     mime_types: tuple[str, ...]
     max_bytes: int | None
