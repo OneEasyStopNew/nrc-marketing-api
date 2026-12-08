@@ -713,7 +713,19 @@ async def _transcript_stage(
         return None, False
     engine = tools.transcriber.engine_version
     # The same token always means the same Transcribe job, so a retry never starts a second one.
-    token = _digest(str(ctx.job.tenant_id), ctx.pin.checksum_sha256, engine)
+    # The stored object is in it: the transcriber refuses a job that read another key, and
+    # Transcribe keeps a name for 90 days, so the same bytes uploaded twice must not share a job
+    # name. The finished transcript is still shared by checksum (the stage below), so a second
+    # upload of a transcribed file pays nothing.
+    location = ctx.video.location
+    token = _digest(
+        str(ctx.job.tenant_id),
+        ctx.pin.checksum_sha256,
+        engine,
+        location.bucket,
+        location.key,
+        location.s3_version_id,
+    )
 
     async def compute() -> StageSummary:
         if ctx.expired():

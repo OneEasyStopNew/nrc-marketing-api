@@ -1291,6 +1291,27 @@ async def test_a_failure_that_the_transcript_stage_finds_is_not_stored_as_a_chec
     assert VideoStage.TRANSCRIPT not in await _checkpoints(sessions, world.a)
 
 
+async def test_the_same_bytes_under_another_key_get_their_own_transcription_job(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # Transcribe keeps a job name for 90 days and the transcriber refuses a name whose job reads
+    # another S3 key. A token from the checksum alone made the second upload of an mp4 fail for
+    # that long after the first one's job ran out of time (api#57).
+    rig.transcriber.errors = [ProviderRejectedError("could not process")]
+    await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig)
+    await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+
+    assert len(rig.transcriber.jobs) == 2
+
+
 async def test_a_video_with_no_frames_cannot_pass(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
