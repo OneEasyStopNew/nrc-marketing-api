@@ -60,6 +60,7 @@ from app.services.video_checks import (
 )
 from app.services.video_frames import Sampling
 from app.services.video_judging import (
+    TIME_SLACK_MS,
     VideoFindingResult,
     VideoJudgement,
     padded_words,
@@ -346,7 +347,10 @@ def apply_disclosure_check(
     )
     if result is not RuleResultValue.FAIL or failed_before or not check.appearances:
         return merged
-    nearest = max(check.appearances, key=lambda item: item.lower_ms)
+    # With several wordings the longest appearance can be the one that was fine: look among the
+    # appearances that fell short first.
+    short = [item for item in check.appearances if item.overall is not CheckOutcome.MET]
+    nearest = max(short or check.appearances, key=lambda item: item.lower_ms)
     finding = Finding(
         rule_id=rule.rule_id,
         rule_version=rule.rule_version,
@@ -443,7 +447,12 @@ def _snapped(item: VideoFindingResult, timeline: Timeline | None) -> VideoFindin
         if quote in padded_words(timeline.text[entry.first : entry.last])
     ]
     start, end = item.span
-    if not hits or any(entry.start_ms <= end and entry.end_ms >= start for entry in hits):
+    # An item ends at the last sampled frame that read it, and the text stays up until the next
+    # sample: a time within one slack after it is still on the item.
+    if not hits or any(
+        entry.start_ms - TIME_SLACK_MS <= end and entry.end_ms + TIME_SLACK_MS >= start
+        for entry in hits
+    ):
         return item
     nearest = min(hits, key=lambda entry: abs(entry.start_ms - start))
     return VideoFindingResult(item.excerpt, (nearest.start_ms, nearest.end_ms), nearest.source)

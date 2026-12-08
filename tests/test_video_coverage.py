@@ -24,6 +24,7 @@ from app.services.video_checks import (
     VideoCheckInputError,
     VideoCheckValues,
     check_disclosure,
+    check_disclosures,
 )
 from app.services.video_coverage import (
     SAMPLING_NOTE,
@@ -487,6 +488,35 @@ def test_a_disclosure_shortfall_against_approved_values_is_a_fail_with_a_finding
     assert finding.video.frame_ms == [0, 1000]
 
 
+def test_the_fail_finding_of_two_wordings_points_at_the_one_that_fell_short() -> None:
+    # Wording A is shown for 5 s (fine), wording B for 0.5 s (below the 3 s minimum): the finding
+    # is at B, not at the longer appearance of A (api#57).
+    other = "Talk to your doctor"
+    sightings = [
+        *(
+            TextSighting(ms=ms, text=REQUIRED_TEXT, box=(0.1, 0.8, 0.9, 0.9), contrast_ratio=7.0)
+            for ms in range(0, 5001, 500)
+        ),
+        TextSighting(ms=7000, text=other, box=(0.1, 0.8, 0.9, 0.9), contrast_ratio=7.0),
+    ]
+    check = check_disclosures(
+        sightings,
+        required_texts=(REQUIRED_TEXT, other),
+        sample_interval_ms=500,
+        duration_ms=CLIP_MS,
+        values=VideoCheckValues(min_visible_ms=3000, value_source=ValueSource.APPROVED),
+        complete_coverage=True,
+    )
+    infos = rule_map(DISCLOSURE)
+
+    applied = apply_disclosure_check(passing(infos), check, infos, DISCLOSURE)
+
+    assert results(applied) == {DISCLOSURE: RuleResultValue.FAIL}
+    [finding] = applied.findings
+    assert finding.video is not None
+    assert (finding.video.start_ms, finding.video.end_ms) == (7000, 7000)
+
+
 def test_a_met_disclosure_leaves_the_evaluation_alone() -> None:
     infos = rule_map(DISCLOSURE)
     evaluation = passing(infos)
@@ -697,7 +727,7 @@ def test_a_quote_moves_to_the_nearest_of_the_places_it_is_shown() -> None:
         ],
         None,
     )
-    wrong = VideoFindingResult("cures cancer", (8000, 8500), VideoFindingSource.OVERLAY)
+    wrong = VideoFindingResult("cures cancer", (9500, 9900), VideoFindingSource.OVERLAY)
 
     applied = video_findings(
         failed(OTHER),
@@ -731,6 +761,26 @@ def test_a_spoken_quote_moves_and_takes_the_source_of_where_it_is() -> None:
     assert evidence is not None
     assert (evidence.start_ms, evidence.end_ms) == (0, 1300)
     assert evidence.source is VideoFindingSource.AUDIO
+
+
+def test_a_quote_placed_in_the_interval_after_the_last_frame_that_read_it_is_left_alone() -> None:
+    # The text was read at 1000 and 2000 and is still up until the next sample: the judge, who
+    # sees the video, may be right about 2400 to 2900 (api#57).
+    timeline = build_timeline(_on_screen("Cures cancer", 1000, 2000), None)
+    after = VideoFindingResult("cures cancer", (2400, 2900), VideoFindingSource.OVERLAY)
+
+    applied = video_findings(
+        failed(OTHER),
+        judgement(verdict(OTHER, after)),
+        frame_ms=[],
+        transcript=None,
+        sightings=[],
+        timeline=timeline,
+    )
+
+    evidence = applied.findings[0].video
+    assert evidence is not None
+    assert (evidence.start_ms, evidence.end_ms) == (2400, 2900)
 
 
 def test_a_quote_the_judge_placed_where_it_occurs_is_left_alone() -> None:
