@@ -2529,3 +2529,43 @@ def test_a_failed_sts_call_stops_the_worker_at_start_naming_only_the_service(
     assert "123456789012" not in text_
     assert "AccessDenied" not in text_
     assert sts.calls == 1
+
+
+async def test_a_step_that_fails_while_it_is_stopped_leaves_its_error_in_the_log(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # A download fails with its own error at the moment the heartbeat loses the lease: the job is
+    # ending either way, but the real error must still reach the logs (api#57).
+    async def fails_when_stopped() -> None:
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            raise ValueError("the object went away") from None
+
+    task = asyncio.ensure_future(fails_when_stopped())
+    await asyncio.sleep(0)
+
+    with caplog.at_level("DEBUG", logger=video_validation_jobs.logger.name):
+        await video_validation_jobs._stop(task)
+
+    errors = [r.exc_info[1] for r in caplog.records if r.exc_info and r.exc_info[0] is ValueError]
+    assert [str(error) for error in errors] == ["the object went away"]
+
+
+async def test_a_cancel_aimed_at_the_caller_still_stops_it_while_a_step_is_stopped() -> None:
+    async def slow_to_stop() -> None:
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.05)
+            raise
+
+    task = asyncio.ensure_future(slow_to_stop())
+    await asyncio.sleep(0)
+    caller = asyncio.ensure_future(video_validation_jobs._stop(task))
+    await asyncio.sleep(0.01)
+
+    caller.cancel()
+    await asyncio.wait({caller})
+
+    assert caller.cancelled()

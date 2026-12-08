@@ -1179,5 +1179,7 @@ async def _stop(task: asyncio.Future[Any]) -> None:
         current = asyncio.current_task()
         if current is not None and current.cancelling():
             raise
-    except Exception:  # noqa: S110  the stopped step's own error is moot: the job is already ending
-        pass
+    except Exception:
+        # The job is ending, so the step's own error changes nothing, but it can be the real
+        # cause (a storage failure as the lease was lost): keep it for whoever reads the logs.
+        logger.debug("a step failed while it was being stopped", exc_info=True)
