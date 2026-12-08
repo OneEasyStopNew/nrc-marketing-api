@@ -246,6 +246,8 @@ class ScriptedJudge:
     model_id: str = "video-model-a"
     fail: dict[str, dict[str, Any]] = field(default_factory=dict)
     raw: str | None = None
+    # Entries of the answer's "not_assessed" list (kind, optional start_ms and end_ms).
+    not_assessed: list[dict[str, Any]] = field(default_factory=list)
     errors: list[Exception] = field(default_factory=list)
     prompts: list[JudgePrompt] = field(default_factory=list)
     locations: list[VideoLocation] = field(default_factory=list)
@@ -280,7 +282,9 @@ class ScriptedJudge:
                 item |= {"result": "FAIL", "explanation": "breaks the rule", **self.fail[rule_id]}
             results.append(item)
         return VideoJudgeReply(
-            raw=self.raw if self.raw is not None else json.dumps({"results": results}),
+            raw=self.raw
+            if self.raw is not None
+            else json.dumps({"results": results, "not_assessed": self.not_assessed}),
             stop_reason="end_turn",
             model_id=self.model_id,
             attempts=1,
@@ -1110,6 +1114,39 @@ async def test_speech_in_another_language_turns_every_pass_into_unable_to_assess
     assert done["video_coverage"]["audio"]["status"] == "LANGUAGE_NOT_SUPPORTED"
     assert done["video_coverage"]["audio"]["languages"] == ["en", "es"]
     assert any("LANGUAGE_NOT_SUPPORTED" in gap["reason"] for gap in done["coverage_gaps"])
+
+
+@pytest.mark.parametrize(
+    ("kind", "status"),
+    [
+        ("language_not_supported", "LANGUAGE_NOT_SUPPORTED"),
+        ("audio_undecodable", "AUDIO_UNDECODABLE"),
+    ],
+)
+async def test_a_verified_judge_gap_about_the_speech_cannot_pass(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    kind: str,
+    status: str,
+) -> None:
+    # Transcribe is only offered English and Spanish, so a French or Hindi voice-over comes back as
+    # English junk and is "processed". The judge hears the sound: when it says the language (or the
+    # decoding) is beyond it, no mandatory rule may pass on speech nobody checked (api#57).
+    rig.judge.not_assessed = [{"kind": kind}]
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert done["outcome"] == "NEEDS_REVIEW"
+    mandatory = [r for r in done["rule_results"] if r["mandatory"]]
+    assert {r["result"] for r in mandatory} == {"UNABLE_TO_ASSESS"}
+    assert done["video_coverage"]["audio"]["status"] == status
+    assert any(status in gap["reason"] for gap in done["coverage_gaps"])
 
 
 async def test_a_failed_transcript_on_a_clip_with_sound_cannot_pass(

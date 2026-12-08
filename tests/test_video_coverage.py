@@ -13,6 +13,7 @@ from app.models.enums import (
     ValueSource,
     VideoCoverageReason,
     VideoFindingSource,
+    VideoGapKind,
 )
 from app.schemas.validations import RuleResultValue, SourceReference, VideoCoverage
 from app.services import rules
@@ -247,6 +248,37 @@ def test_a_clip_or_interval_without_length_is_refused(duration: int, interval: i
             CLIP_MS,
         ),
         (AudioInput(has_audio=True, transcript=transcript("en")), AudioStatus.PROCESSED, CLIP_MS),
+        # Transcribe is only offered English and Spanish, so a French voice-over comes back as
+        # English junk. The judge hears the sound itself: its verified gap makes the speech
+        # unchecked (api#57).
+        (
+            AudioInput(
+                has_audio=True,
+                transcript=transcript("en"),
+                judge_gaps=frozenset({VideoGapKind.LANGUAGE_NOT_SUPPORTED}),
+            ),
+            AudioStatus.LANGUAGE_NOT_SUPPORTED,
+            CLIP_MS,
+        ),
+        (
+            AudioInput(
+                has_audio=True,
+                transcript=transcript("en"),
+                judge_gaps=frozenset({VideoGapKind.AUDIO_UNDECODABLE}),
+            ),
+            AudioStatus.AUDIO_UNDECODABLE,
+            0,
+        ),
+        # A judge that says "no audio" on a clip that has sound doesn't switch the sound off.
+        (
+            AudioInput(
+                has_audio=True,
+                transcript=transcript("en"),
+                judge_gaps=frozenset({VideoGapKind.NO_AUDIO}),
+            ),
+            AudioStatus.PROCESSED,
+            CLIP_MS,
+        ),
         # Music only: audio that decodes, with no speech found, is processed.
         (AudioInput(has_audio=True, transcript=transcript()), AudioStatus.PROCESSED, CLIP_MS),
     ],

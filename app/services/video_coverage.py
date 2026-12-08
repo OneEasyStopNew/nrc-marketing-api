@@ -33,6 +33,7 @@ from app.models.enums import (
     ValueSource,
     VideoCoverageReason,
     VideoFindingSource,
+    VideoGapKind,
 )
 from app.schemas.validations import (
     MAX_EVIDENCE_FRAMES,
@@ -104,6 +105,10 @@ class AudioInput:
     has_audio: bool
     decodable: bool = True
     transcript: Transcript | None = None
+    # What the judge, which hears the sound itself, reported it could not assess. Transcribe is
+    # only offered English and Spanish, so speech in another language comes back as junk English
+    # and is marked processed; the judge's verified language or decoding gap catches it.
+    judge_gaps: frozenset[VideoGapKind] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,12 +144,23 @@ def _audio(audio: AudioInput, duration_ms: int, supported: Collection[str]) -> A
         status = AudioStatus.AUDIO_UNDECODABLE
     elif transcript is None:
         status = AudioStatus.TRANSCRIPT_FAILED
-    elif not set(languages) <= set(supported):
+    elif (
+        not set(languages) <= set(supported)
+        or VideoGapKind.LANGUAGE_NOT_SUPPORTED in audio.judge_gaps
+    ):
         status = AudioStatus.LANGUAGE_NOT_SUPPORTED
+    elif VideoGapKind.AUDIO_UNDECODABLE in audio.judge_gaps:
+        status = AudioStatus.AUDIO_UNDECODABLE
     else:
+        # A judge gap "no_audio" on a clip that has sound changes nothing: the probe decides that.
         status = AudioStatus.PROCESSED
     # The whole sound goes through transcription or none of it does.
-    transcribed = transcript is not None and audio.has_audio and audio.decodable
+    transcribed = (
+        transcript is not None
+        and audio.has_audio
+        and audio.decodable
+        and status is not AudioStatus.AUDIO_UNDECODABLE
+    )
     return AudioCoverage(
         status=status,
         processed_ms=duration_ms if transcribed else 0,

@@ -829,5 +829,5 @@ def test_a_policy_rule_may_apply_to_every_input_kind() -> None:
 
     assert Applicability(input_kinds=every).input_kinds == every
     assert NodeUpdate(input_kinds=every).input_kinds == every
-    with pytest.raises(ValidationError, match="at most 4 items"):
+    with pytest.raises(ValidationError, match=f"at most {len(every)} items"):
         Applicability(input_kinds=[*every, ValidationInputKind.VIDEO])

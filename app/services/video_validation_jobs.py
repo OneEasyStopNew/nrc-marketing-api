@@ -60,6 +60,7 @@ from app.models.enums import (
     ModelCheckFailure,
     ValidationInputKind,
     ValueSource,
+    VideoGapKind,
     VideoStage,
 )
 from app.schemas.policies import PolicyBundleRead
@@ -969,6 +970,7 @@ def _assemble(
                 # None: no sound, or a checkpoint from before the check existed (not reused).
                 decodable=checkpoint.audio_decodable is not False,
                 transcript=evidence.transcript,
+                judge_gaps=_judge_gaps(judgement),
             ),
             supported_languages=SUPPORTED_SPEECH_LANGUAGES,
             disclosure=check,
@@ -978,6 +980,13 @@ def _assemble(
     simulated = evidence.simulated or (judgement is not None and judgement.is_simulated)
     minimum = ctx.settings.ocr_min_word_confidence
     return _with_reading_gaps(evaluation, evidence, minimum, simulated=simulated), coverage
+
+
+def _judge_gaps(judgement: VideoJudgement | None) -> frozenset[VideoGapKind]:
+    # The verified "could not assess" kinds of the judge's answer; none without an answer.
+    if judgement is None or judgement.answer is None:
+        return frozenset()
+    return frozenset(gap.kind for gap in judgement.answer.gaps)
 
 
 def _placed(
