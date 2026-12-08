@@ -51,7 +51,7 @@ PHRASE_AND_FACT_GAP: Final = CoverageGap(
 NOT_CHECKED: Final = "No automated check exists for this rule yet."
 # Recorded on each run. Change it whenever the checks or the merge with the model's answers
 # change, so stored results can be traced and are never reused across a change.
-EVALUATION_VERSION: Final = "checks-v1"
+EVALUATION_VERSION: Final = "checks-v2"
 NEEDS_MEANING: Final = "Needs a review of meaning; the model check has not run."
 RULE_NOT_LOADED: Final = "The rule's text is not in the policy graph, so it could not be checked."
 MODEL_CHECK_FAILED: Final = "The model check failed ({failure}); a person must review this rule."
@@ -99,6 +99,9 @@ class Hit:
     span: TextSpan | None = None
     excerpt: str | None = None
     correction: str | None = None
+    # Not a breach of the rule but something a person must confirm (an age range inside the
+    # approved one): the rule is NEEDS_REVIEW, not FAIL, unless another hit fails it.
+    review: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,12 +287,24 @@ def _study_facts(text: str, facts: StudyFacts) -> list[Hit]:
 
 
 def _age_hit(match: re.Match[str], facts: StudyFacts) -> Hit:
+    low, high = int(match.group(1)), int(match.group(2))
+    review = False
     if facts.min_age is None or facts.max_age is None:
         explanation = "States an age range, but the approved study facts give none."
         correction = None
+    elif facts.min_age <= low <= high <= facts.max_age:
+        # Narrower than approved: nothing false is claimed, but eligible people are told they
+        # can't join. A person decides (NRC to confirm); outside the approved range still fails.
+        explanation = (
+            f"States ages {low} to {high}, narrower than the approved range of "
+            f"{facts.min_age} to {facts.max_age}: eligible people are left out. "
+            "Use the approved range, or a reviewer decides at approval."
+        )
+        correction = f"aged {facts.min_age} to {facts.max_age}"
+        review = True
     else:
         explanation = (
-            f"States ages {match.group(1)} to {match.group(2)}, but the approved range is "
+            f"States ages {low} to {high}, but the approved range is "
             f"{facts.min_age} to {facts.max_age}."
         )
         correction = f"aged {facts.min_age} to {facts.max_age}"
@@ -298,6 +313,7 @@ def _age_hit(match: re.Match[str], facts: StudyFacts) -> Hit:
         span=TextSpan(start=match.start(), end=match.end()),
         excerpt=match.group(),
         correction=correction,
+        review=review,
     )
 
 
@@ -479,9 +495,10 @@ def summarise(
 ) -> Evaluation:
     """Turn per-rule hits into rule results, gates, findings and an outcome.
 
-    A rule with hits FAILs, a checked rule without hits PASSes, and a rule with no check is
-    UNABLE_TO_ASSESS (reported as a coverage gap). `unassessed` gives the reason for such a rule
-    (default NOT_CHECKED); a rule in `not_applicable` is NOT_APPLICABLE with that reason.
+    A rule with hits FAILs (NEEDS_REVIEW when every hit is a review hit), a checked rule without
+    hits PASSes, and a rule with no check is UNABLE_TO_ASSESS (reported as a coverage gap).
+    `unassessed` gives the reason for such a rule (default NOT_CHECKED); a rule in
+    `not_applicable` is NOT_APPLICABLE with that reason.
     """
     reasons = unassessed or {}
     exempt = not_applicable or {}
@@ -685,7 +702,13 @@ def _settled_at_most(outcome: Outcome) -> Outcome:
 def _result(rule_id: str, hits: Mapping[str, list[Hit]]) -> RuleResultValue:
     if rule_id not in hits:
         return RuleResultValue.UNABLE_TO_ASSESS
-    return RuleResultValue.FAIL if hits[rule_id] else RuleResultValue.PASS
+    rule_hits = hits[rule_id]
+    if not rule_hits:
+        return RuleResultValue.PASS
+    # One hit that breaks the rule fails it; only review hits leave it to a person.
+    if all(hit.review for hit in rule_hits):
+        return RuleResultValue.NEEDS_REVIEW
+    return RuleResultValue.FAIL
 
 
 def _finding(rule: RuleInfo, hit: Hit, region: ImageRegion | None) -> Finding:
@@ -699,5 +722,5 @@ def _finding(rule: RuleInfo, hit: Hit, region: ImageRegion | None) -> Finding:
         image_region=region,
         offending_excerpt=hit.excerpt,
         suggested_correction=hit.correction,
-        needs_human_decision=not rule.mandatory,
+        needs_human_decision=not rule.mandatory or hit.review,
     )
