@@ -6,7 +6,8 @@ result without calling the tool or the provider again:
 
 - OCR: the clip's duration and the sampling (instants, how far they cover, how many were skipped)
   and, per sampled frame, whether its OCR failed and the lines read with their box, lowest word
-  confidence and measured contrast. The frames' pictures are not kept.
+  confidence and measured contrast. The frames' pictures are not kept. The lines are stored once,
+  in the OCR_BATCH checkpoints (a few frames each) that the OCR summary refers to.
 - TRANSCRIPT: the words with their times (the transcriber's own timebase), the languages found.
 - JUDGE: the verified answer of the one video model call and what it cost.
 
@@ -14,9 +15,10 @@ A summary that does not read back as written is a fault in the stage's code, not
 it raises VideoStageError (the job fails at once with that code).
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Final, Literal
+from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -37,7 +39,9 @@ from app.services.video_timeline import FrameText, TextLine
 
 # Bumped when a summary's layout, or how a value in it is measured (the contrast estimate),
 # changes: part of each stage's tool version, so an old checkpoint is never read as a new one.
-OCR_STAGE_FORMAT: Final = "s2"  # s2: audio_decodable
+# s2: audio_decodable. s3: the lines of the frames are in the batch checkpoints the summary names,
+# not copied into it (a captioned clip's copy went over the size cap).
+OCR_STAGE_FORMAT: Final = "s3"
 TRANSCRIPT_STAGE_FORMAT: Final = "t1"
 # Frames of a clip and lines of a frame: far above any real clip; the summary size cap bounds the
 # rest.
@@ -79,7 +83,13 @@ class OcrCheckpoint(_Record):
     # Whether the first audio track decoded (checked while the file was at hand); None for a clip
     # without sound.
     audio_decodable: bool | None = None
+    # Each frame's instant and whether its OCR failed. When `batches` is not empty the lines are
+    # not here: they are in the OCR_BATCH checkpoints named by `batches`, in order (rehydrated_ocr
+    # puts them back).
     frames: list[FrameRecord] = Field(max_length=MAX_FRAMES)
+    batches: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
+        default_factory=list, max_length=MAX_FRAMES
+    )
 
 
 class TranscriptCheckpoint(_Record):
@@ -149,7 +159,11 @@ def ocr_summary(
     sampling: Sampling,
     frames: list[FrameText],
     audio_decodable: bool | None = None,
+    batches: Sequence[str] | None = None,
 ) -> dict[str, object]:
+    """The OCR stage's summary. With `batches` (the tool versions of the OCR_BATCH checkpoints
+    that hold the frames, in order) the lines are left out and only referred to: a clip of small
+    print can have more lines than one summary may hold, and the batches already store them."""
     record = OcrCheckpoint(
         engine_version=engine_version,
         is_simulated=is_simulated,
@@ -158,17 +172,42 @@ def ocr_summary(
         covered_ms=sampling.covered_ms,
         skipped=sampling.skipped_count,
         audio_decodable=audio_decodable,
-        frames=_frame_records(frames),
+        frames=_frame_records(frames, with_lines=batches is None),
+        batches=[] if batches is None else list(batches),
     )
     return record.model_dump(mode="json")
 
 
-def _frame_records(frames: list[FrameText]) -> list[FrameRecord]:
+def rehydrated_ocr(
+    summary: dict[str, object], batch_summaries: Sequence[dict[str, object]]
+) -> dict[str, object]:
+    """The OCR summary with its frames' lines put back from the batch checkpoints it refers to.
+
+    Raises:
+        VideoStageError: a summary that is not in the layout, or batches that do not hold the
+            frames the summary lists (a fault in the stage's code, not in the video).
+    """
+    record = _read(OcrCheckpoint, summary)
+    if not record.batches:
+        return summary
+    frames = [frame for batch in batch_summaries for frame in _read(FramesCheckpoint, batch).frames]
+    if [(f.ms, f.failed) for f in frames] != [(f.ms, f.failed) for f in record.frames]:
+        raise VideoStageError("The OCR batches do not match the OCR checkpoint.")
+    return {
+        **summary,
+        "batches": [],
+        "frames": [frame.model_dump(mode="json") for frame in frames],
+    }
+
+
+def _frame_records(frames: list[FrameText], *, with_lines: bool = True) -> list[FrameRecord]:
     return [
         FrameRecord(
             ms=frame.ms,
             failed=frame.failed,
-            lines=[
+            lines=[]
+            if not with_lines
+            else [
                 (
                     line.text,
                     None if line.box is None else _rounded(line.box),

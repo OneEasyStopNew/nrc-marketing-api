@@ -51,6 +51,7 @@ from app.core.errors import (
     AppError,
     ValidationJobError,
     VideoProviderConfigError,
+    VideoStageError,
     VideoToolUnavailableError,
 )
 from app.core.media_types import VIDEO_EXTENSIONS
@@ -103,6 +104,7 @@ from app.services.video_checkpoints import (
     read_judgement,
     read_ocr,
     read_transcript,
+    rehydrated_ocr,
     transcript_summary,
 )
 from app.services.video_checks import (
@@ -130,7 +132,7 @@ from app.services.video_probe import (
     check_audio_decodes,
     stored_video_refusal,
 )
-from app.services.video_stages import StageKey, StageStore, StageSummary, run_stage
+from app.services.video_stages import StageKey, StageResult, StageStore, StageSummary, run_stage
 from app.services.video_timeline import FrameText, TextLine, Timeline, build_timeline
 
 VIDEO: Final = ValidationInputKind.VIDEO
@@ -512,7 +514,26 @@ async def _ocr_stage(db: AsyncSession, ctx: _JobContext, tools: _Tools) -> OcrSt
         compute,
         heartbeat=tools.heartbeat,
     )
-    return read_ocr(stage.summary)
+    return read_ocr(rehydrated_ocr(stage.summary, await _stored_batches(db, ctx, tools, stage)))
+
+
+async def _stored_batches(
+    db: AsyncSession, ctx: _JobContext, tools: _Tools, stage: StageResult
+) -> list[dict[str, object]]:
+    # The frames' lines are in the OCR_BATCH checkpoints the stage's summary names, not in it.
+    store = StageStore(db)
+    batches: list[dict[str, object]] = []
+    for version in read_ocr(stage.summary).checkpoint.batches:
+        stored = await store.get(ctx.stage_key(VideoStage.OCR_BATCH, version))
+        if stored is None:
+            raise VideoStageError("An OCR batch the OCR checkpoint refers to is missing.")
+        batches.append(stored.summary)
+    await tools.heartbeat(db)  # ends the read transaction the lookups opened
+    return batches
+
+
+def _batch_version(stage_version: str, start: int) -> str:
+    return f"ocr-batch:{_digest(stage_version, _OCR_BATCH_FRAMES)[:_BATCH_HASH_CHARS]}:{start}"
 
 
 async def _ocr_batch(
@@ -525,7 +546,7 @@ async def _ocr_batch(
 ) -> list[FrameText]:
     # A few frames read together and stored at once: a retry (a throttled frame, a dead worker)
     # reads again only the batch it was in, never the frames of the batches before it.
-    version = f"ocr-batch:{_digest(stage_version, _OCR_BATCH_FRAMES)[:_BATCH_HASH_CHARS]}:{start}"
+    version = _batch_version(stage_version, start)
 
     async def compute() -> StageSummary:
         frames: list[FrameText] = []
@@ -568,9 +589,11 @@ async def _ocr_clip(
             await _audio_decodes(db, ctx, tools, path) if ctx.video.has_audio else None
         )
     frames: list[FrameText] = []
+    batches: list[str] = []
     for start in range(0, len(sampling.frames), _OCR_BATCH_FRAMES):
         batch = sampling.frames[start : start + _OCR_BATCH_FRAMES]
         frames.extend(await _ocr_batch(db, ctx, tools, tool_version, start, batch))
+        batches.append(_batch_version(tool_version, start))
     return ocr_summary(
         engine_version=tools.ocr.engine_version,
         is_simulated=tools.ocr.is_simulated,
@@ -579,6 +602,7 @@ async def _ocr_clip(
         sampling=sampling,
         frames=frames,
         audio_decodable=audio_decodable,
+        batches=batches,
     )
 
 

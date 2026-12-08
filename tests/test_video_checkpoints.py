@@ -22,6 +22,7 @@ from app.services.video_checkpoints import (
     read_judgement,
     read_ocr,
     read_transcript,
+    rehydrated_ocr,
     transcript_summary,
 )
 from app.services.video_frames import SampledFrame, Sampling
@@ -153,6 +154,57 @@ def test_a_clip_of_the_most_frames_with_a_realistic_amount_of_text_fits_the_summ
     )
 
     assert len(json.dumps(summary).encode()) < MAX_SUMMARY_BYTES
+
+
+def _crowded_clip(count: int) -> tuple[list[FrameText], Sampling]:
+    # Small print on every frame: 60 lines of 80 characters, far past the cap if the lines of all
+    # frames sit in one summary (api#57: Textract was paid, then VIDEO_STAGE_INVALID every retry).
+    line = TextLine("x" * 80, (0.1, 0.1, 0.9, 0.2), 99.0, 7.5)
+    frames = [FrameText(ms=i * 1000, lines=(line,) * 60) for i in range(count)]
+    sampling = Sampling(tuple(SampledFrame(f.ms, b"") for f in frames), count * 1000, 0)
+    return frames, sampling
+
+
+def test_the_ocr_summary_of_the_longest_clip_refers_to_its_batches_and_fits_the_cap() -> None:
+    frames, sampling = _crowded_clip(MAX_FRAMES)
+    batches = [frames[i : i + 10] for i in range(0, len(frames), 10)]
+
+    summary = ocr_summary(
+        engine_version="e",
+        is_simulated=False,
+        duration_ms=MAX_FRAMES * 1000,
+        interval_ms=1000,
+        sampling=sampling,
+        frames=frames,
+        batches=[f"ocr-batch:h:{i * 10}" for i in range(len(batches))],
+    )
+
+    assert len(json.dumps(summary).encode()) < MAX_SUMMARY_BYTES
+    # Each batch, which is stored by itself, fits as well.
+    assert all(
+        len(json.dumps(frames_summary(batch)).encode()) < MAX_SUMMARY_BYTES for batch in batches
+    )
+    stage = read_ocr(rehydrated_ocr(summary, [frames_summary(batch) for batch in batches]))
+    assert stage.frames == frames
+    assert stage.checkpoint.batches == []
+
+
+def test_batches_that_do_not_match_the_ocr_checkpoint_are_a_typed_error() -> None:
+    frames, sampling = _crowded_clip(20)
+    summary = ocr_summary(
+        engine_version="e",
+        is_simulated=False,
+        duration_ms=20_000,
+        interval_ms=1000,
+        sampling=sampling,
+        frames=frames,
+        batches=["ocr-batch:h:0", "ocr-batch:h:10"],
+    )
+
+    with pytest.raises(VideoStageError, match="do not match"):
+        rehydrated_ocr(summary, [frames_summary(frames[:10]), frames_summary(frames[:10])])
+    with pytest.raises(VideoStageError, match="do not match"):
+        rehydrated_ocr(summary, [frames_summary(frames[:10])])
 
 
 def test_more_frames_or_lines_than_a_checkpoint_holds_are_refused_when_read() -> None:

@@ -1790,6 +1790,32 @@ async def test_a_job_that_dies_after_the_model_answered_resumes_with_no_provider
     assert (run.judge_model_id, run.judge_attempts) == ("video-model-a", 1)
 
 
+async def test_a_clip_with_more_text_than_one_summary_holds_still_finishes(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # Small print on every frame: the lines of all frames together are over the summary cap, but
+    # each batch of frames is under it. The OCR stage refers to its batches, so the job does not
+    # fail with VIDEO_STAGE_INVALID after the OCR was paid (api#57).
+    small_print = tuple(f"fine print line {n} " + "word " * 12 for n in range(190))
+    rig.ocr.lines = lambda ms: (*CLEAN_SCREEN, *small_print)
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig, video_keyframe_interval_ms=250)
+    done = await _read(client, auth, world, queued.run_id)
+
+    # That much text is more than the policy search takes as one statement, so a person reviews it;
+    # what matters here is that the run finishes instead of failing.
+    assert done["state"] == "SUCCEEDED"
+    stages = await _checkpoints(sessions, world.a)
+    assert stages.count(VideoStage.OCR) == 1
+    assert stages.count(VideoStage.OCR_BATCH) == 2
+
+
 async def test_a_second_job_on_the_same_file_pays_for_no_finished_stage_again(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
