@@ -69,8 +69,9 @@ _VALIDATION_CREATE: dict[int | str, dict[str, Any]] = {
     "/validations",
     tags=["validations"],
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Validate a brief, caption, image or video",
-    description="Briefs and captions are queued as a job (state QUEUED) and checked against the "
+    summary="Validate a brief, caption, image text, image or video",
+    description="Briefs, captions and image text (input_kind image_text, the words inside the "
+    "image) are queued as a job (state QUEUED) and checked against the "
     "active policy and the study facts by the worker: poll GET /validations/{validation_run_id} "
     "until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); "
     "without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, "
@@ -126,16 +127,17 @@ async def create_validation(
     tags=["validations"],
     status_code=status.HTTP_202_ACCEPTED,
     summary="Validate all the text of a creative version in one go",
-    description="Validates every text field the version has (brief and caption; a field with no "
-    "text is listed in not_provided) as ordinary validation runs, each queued or reused exactly "
-    "as POST /validations does, and queues a suggestion step that runs once every field is "
-    "checked. Poll GET /validations/text-sets/{text_set_id} until state is SUCCEEDED. The set's "
-    "outcome is the strictest of its fields' outcomes: PASS only when every field with text "
-    "passed. For each field with a failed rule the model proposes a replacement, using all the "
-    "fields together; suggestions are never applied and are not validated: edit the creative and "
-    "validate the new version. Every job the set queues needs a slot under the tenant's "
-    "validation limit; if they don't all fit, nothing is queued (429). A retry with the same "
-    "Idempotency-Key and body returns the original set. A field whose equal run is already "
+    description="Validates every text field the version has (brief, image_text and caption; a "
+    "field with no text is listed in not_provided) as ordinary validation runs, each queued or "
+    "reused exactly as POST /validations does, and queues a suggestion step that runs once every "
+    "field is checked. Poll GET /validations/text-sets/{text_set_id} until state is SUCCEEDED. "
+    "The set's outcome is the strictest of its fields' outcomes: PASS only when every field with "
+    "text passed. For each field with a failed rule the model proposes up to three replacement "
+    "options (items, best first), using all the fields together; suggestions are never applied "
+    "and are not validated: edit the creative and validate the new version. Every job the set "
+    "queues needs a slot under the "
+    "tenant's validation limit; if they don't all fit, nothing is queued (429). A retry with the "
+    "same Idempotency-Key and body returns the original set. A field whose equal run is already "
     "queued or running for this version (an earlier click, or POST /validations) points at "
     "that run instead of queueing another, so two sets can share a field's validation_run_id.",
     responses=_VALIDATIONS,

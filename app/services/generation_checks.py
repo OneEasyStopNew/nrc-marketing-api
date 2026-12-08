@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.access import TenantContext
 from app.core.errors import GenerationNotEligibleError, VersionConflictError
 from app.models import StudySnapshot
-from app.models.enums import FORMAT_SPECS, PostFormat
+from app.models.enums import PostFormat, format_spec
 from app.models.studies import RECRUITMENT_OVER
 from app.services import creatives
 from app.services.eligibility import assert_generation_allowed
@@ -64,8 +64,7 @@ async def assert_generation_eligible(
         _not_eligible("STUDY_CLOSED")
     if creative.language != latest.language:
         _not_eligible("LANGUAGE_NOT_ALLOWED")
-    spec = FORMAT_SPECS.get(creative.post_format)
-    if spec is None or spec.channel != creative.channel:
+    if format_spec(creative.channel, creative.post_format) is None:
         _not_eligible("FORMAT_NOT_ALLOWED")
     await assert_generation_allowed(db, ctx.tenant_id, creative_id, creative_version)
     return EligibleCreative(

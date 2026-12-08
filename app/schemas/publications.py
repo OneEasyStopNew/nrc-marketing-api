@@ -1,4 +1,4 @@
-# Publishing approved creatives to channel accounts (NRC-14).
+# Publishing approved creatives to channel accounts (NRC-14, NRC-15, NRC-32).
 
 from datetime import datetime
 from enum import StrEnum
@@ -10,6 +10,7 @@ from pydantic import Field, NaiveDatetime, StringConstraints, model_validator
 from app.models.channel_accounts import AccountChannel
 from app.models.publications import (
     GRAPH_ID_PATTERN,
+    MAX_PUBLICATION_ITEMS,
     PAUSE_REASON_MAX_CHARS,
     PROVIDER_ID_MAX_CHARS,
     RESOLUTION_NOTE_MAX_CHARS,
@@ -23,17 +24,23 @@ TIME_ZONE_PATTERN = r"^[A-Za-z][A-Za-z0-9_+-]{0,30}(/[A-Za-z0-9_+-]{1,30}){0,2}$
 
 
 class PublicationContentType(StrEnum):
-    """What this app can publish to a Facebook Page now (values of NRC-31's ContentType)."""
+    """What this app can publish now (values of NRC-31's ContentType). Which ones a given account
+    takes is in its capabilities: Facebook Pages text, image, short video, multi-photo posts and
+    Page Stories; Instagram image, short video (a Reel), carousels and Stories."""
 
     TEXT = ContentType.TEXT.value
     IMAGE = ContentType.IMAGE.value
+    # Instagram carousel or Facebook multi-photo post: asset_ids in the approved order.
+    MULTI_IMAGE = ContentType.MULTI_IMAGE.value
     SHORT_VIDEO = ContentType.SHORT_VIDEO.value
+    STORY = ContentType.STORY.value
 
 
 class ReconcileResolution(StrEnum):
     # Look the recorded provider ids up again (needs an id).
     LOOKUP = "lookup"
-    # A person found the post on the Page: give its id; it is verified with Meta before use.
+    # A person found the post on the Page or Instagram account: give its id (Facebook post id or
+    # Instagram media id); it is verified with Meta before use.
     CONFIRMED_PUBLISHED = "confirmed_published"
     # A person checked the Page and the post is not there: ends the attempt as FAILED.
     CONFIRMED_NOT_PUBLISHED = "confirmed_not_published"
@@ -91,17 +98,41 @@ class PublicationCreate(ScheduleInput):
     channel_account_id: UUID
     content_type: PublicationContentType
     asset_id: UUID | None = Field(
-        default=None, description="The approved image or video; required unless content is text."
+        default=None,
+        description="The approved image or video of an image, short_video or story post.",
+    )
+    asset_ids: list[UUID] | None = Field(
+        default=None,
+        min_length=2,
+        max_length=MAX_PUBLICATION_ITEMS,
+        description="multi_image only: the approved media in the order they are shown. The "
+        "account's network sets how many it takes (capabilities: min_items, max_items).",
     )
 
     @model_validator(mode="after")
     def _media_matches_content(self) -> Self:
-        text_only = self.content_type is PublicationContentType.TEXT
+        kind = self.content_type
+        if kind is PublicationContentType.MULTI_IMAGE:
+            if self.asset_id is not None or self.asset_ids is None:
+                raise ValueError("a multi_image post takes asset_ids, not asset_id")
+            if len(set(self.asset_ids)) != len(self.asset_ids):
+                raise ValueError("asset_ids must not repeat an asset")
+            return self
+        if self.asset_ids is not None:
+            raise ValueError("asset_ids goes with multi_image only")
+        text_only = kind is PublicationContentType.TEXT
         if text_only and self.asset_id is not None:
             raise ValueError("a text post takes no asset_id")
         if not text_only and self.asset_id is None:
-            raise ValueError(f"a {self.content_type.value} post needs asset_id")
+            raise ValueError(f"a {kind.value} post needs asset_id")
         return self
+
+    @property
+    def media_ids(self) -> tuple[UUID, ...]:
+        """Every media item in order: asset_ids, the single asset_id, or none for text."""
+        if self.asset_ids is not None:
+            return tuple(self.asset_ids)
+        return () if self.asset_id is None else (self.asset_id,)
 
 
 class PublicationReschedule(ScheduleInput):
@@ -145,12 +176,27 @@ class PublicationAttemptRead(ApiModel):
     submitted_at: datetime | None
     finished_at: datetime | None
     due_to_submit_ms: int | None = Field(description="Delay from due time to the provider call.")
-    provider_post_id: str | None
-    provider_media_id: str | None
+    provider_post_id: str | None = Field(
+        description="Facebook post id, or the Instagram media id once Instagram published it."
+    )
+    provider_media_id: str | None = Field(description="Facebook photo or video id.")
+    provider_container_id: str | None = Field(
+        description="Instagram media container (the carousel container for a carousel), "
+        "recorded before it is polled or published."
+    )
+    provider_child_ids: list[str] = Field(
+        description="Provider id of each media item, in item order: Instagram carousel item "
+        "containers or Facebook unpublished photos. Empty for single-media posts."
+    )
+    publish_requested_at: datetime | None = Field(
+        description="When the call that can make the post visible was sent (Instagram "
+        "media_publish, Facebook multi-photo feed post or Page Story). Set means the post may "
+        "be live."
+    )
     provider_trace_id: str | None = Field(description="Meta's x-fb-trace-id, for support.")
     simulated: bool = Field(
         description="Sent to the labelled simulator (PUBLISHING_MODE=simulator, the demo "
-        "fallback), not to Facebook."
+        "fallback), not to Facebook or Instagram."
     )
     failure_code: str | None
     failure_message: str | None
@@ -169,7 +215,11 @@ class PublicationSummary(ApiModel):
     channel_account_id: UUID
     channel: AccountChannel
     content_type: ContentType
-    asset_id: UUID | None
+    asset_id: UUID | None = Field(description="The single media item, or the first of several.")
+    asset_ids: list[UUID] = Field(
+        description="Every media item in the approved order (one for a single image or video, "
+        "none for text)."
+    )
     state: PublicationState
     state_code: str | None = Field(description="Why it is BLOCKED, FAILED, UNKNOWN or waiting.")
     state_message: str | None
@@ -179,11 +229,14 @@ class PublicationSummary(ApiModel):
     timezone: str | None
     dispatch_at: datetime = Field(description="When it is due, UTC.")
     provider_post_id: str | None
-    permalink_url: str | None = Field(description="Set only once Meta confirmed the post.")
+    permalink_url: str | None = Field(
+        description="Set only once Meta confirmed the post. An Instagram post confirmed only by "
+        "its container status (lost publish answer) has none."
+    )
     simulated: bool = Field(
         description="The last send went to the labelled simulator (PUBLISHING_MODE=simulator, "
-        "the demo fallback): nothing was posted to Facebook, and the post id and permalink are "
-        "not real. A simulated PUBLISHED publication also has state_code SIMULATED."
+        "the demo fallback): nothing was posted to Facebook or Instagram, and the post id and "
+        "permalink are not real. A simulated PUBLISHED publication also has state_code SIMULATED."
     )
     published_at: datetime | None
     unknown_since: datetime | None
@@ -208,8 +261,8 @@ class PublicationPage(ApiModel):
 class PublishingControlsRead(ApiModel):
     publishing_mode: Literal["off", "simulator", "live"] = Field(
         description="Operator setting PUBLISHING_MODE. off: nothing is sent. simulator: the "
-        "demo fallback, posts are SIMULATED and never reach Facebook (show it on screen). live: "
-        "the Graph API."
+        "demo fallback, posts are SIMULATED and never reach Facebook or Instagram (show it on "
+        "screen). live: the Graph API."
     )
     global_paused: bool = Field(description="Operator setting PUBLISHING_PAUSED (all tenants).")
     tenant_paused: bool

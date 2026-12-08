@@ -3,14 +3,17 @@
 A publisher sends an approved creative version to a connected Facebook Page, now or at a local
 time, and sees the confirmed outcome. Builds on NRC-13 (connected accounts, encrypted Page
 tokens), NRC-31 (social sets, the publish gate, the capability registry) and NRC-6 (the durable
-job/outbox worker). Instagram is NRC-15. Frontend samples: `contracts/examples/publications.json`.
+job/outbox worker). Instagram runs on the same records and worker:
+[instagram-publishing.md](instagram-publishing.md) (NRC-15). Frontend samples:
+`contracts/examples/publications.json` and `instagram_publications.json`.
 
 ## API (role `publisher`, capability `publication:manage`)
 
 | Call | What it does |
 |---|---|
-| `POST /publications` | `creative_id`, `creative_version`, `approval_id`, `approval_manifest_hash`, `channel_account_id`, `content_type` (`text`, `image`, `short_video`), `asset_id` (media only), and `publish_now: true` or `scheduled_local_time` + `timezone` (IANA). `Idempotency-Key` required. Answers `202` after the publication, attempt 1, its carrier job and the dispatch event are committed. |
+| `POST /publications` | `creative_id`, `creative_version`, `approval_id`, `approval_manifest_hash`, `channel_account_id`, `content_type` (`text`, `image`, `short_video`, `multi_image`, `story`), `asset_id` (single media) or `asset_ids` (`multi_image`, in order), and `publish_now: true` or `scheduled_local_time` + `timezone` (IANA). `Idempotency-Key` required. Answers `202` after the publication, attempt 1, its carrier job and the dispatch event are committed. |
 | `GET /publications`, `GET /publications/{id}` | Newest first, filters `state`, `creative_id`, `channel_account_id`. Readers see only their studies and accounts their groups can see (others are 404). Reading never calls Meta. |
+| `POST /publications/search` | The Publications page: filters, sort, page, tab counts and calendar days, in the UI's shape. Read only, no `Idempotency-Key`. See `docs/publications-search.md`. |
 | `POST /publications/{id}/reschedule` | `If-Match` version. QUEUED or SCHEDULED only. |
 | `POST /publications/{id}/cancel` | `If-Match`. Refused once the post may be live (`details.residual_risk`). |
 | `POST /publications/{id}/retry` | `If-Match`. FAILED or BLOCKED only; a new attempt. Never for UNKNOWN. |
@@ -119,6 +122,10 @@ Docs checked 1 Dec 2026: developers.facebook.com/docs/pages-api/posts,
   (`publishing_mode`) so the UI can show a simulator banner.
 - The worker now needs `TOKEN_ENCRYPTION_KEY` (to open Page tokens) and the bucket (to sign media
   URLs); on staging both come from Secrets Manager / the IAM role like the API's.
+- `PUBLICATION_SUBMIT_TIMEOUT_SECONDS` (default 45, below `WORKER_LEASE_SECONDS`): read timeout
+  of the Graph calls that create or upload. Meta fetches the image from the signed URL before it
+  answers `/photos`, so the worker's `HTTP_TIMEOUT_SECONDS` (5 s) is too short there; lookups
+  keep it. First real post on staging: `docs/first-real-post.md`.
 - Migration `2f8f82d7391c` (after NRC-31's `b7d1e4a9c352`): four tables with RLS. The worker's
   reads on `creatives`, `study_snapshots`, `validation_runs` (NRC-7) and `policy_bundles` (NRC-4)
   come from those revisions; this one leaves them alone. Rollback: `alembic downgrade
@@ -150,8 +157,10 @@ approved media in order (`asset_ids`): a `feed_image` approval covers the image 
 caption-only text post of the same version.
 
 Consequences to know for the demo:
-- Every creative is `feed_image` today, so an approval always includes its image and the
-  publication must be an `image` post of that image. A `text` post of an approved creative is
+- Published creatives are `feed_image` (Facebook or Instagram), so an approval always includes
+  its image and the publication must be an `image` post of that image. The approval is for one
+  account on the version's channel: a Facebook approval never covers Instagram and the other way
+  round (`APPROVAL_PLACEMENT_MISMATCH`, `fields: ["channel", "channel_account_id"]`). A `text` post of an approved creative is
   refused (`APPROVAL_MISMATCH`) until a text post format exists (NRC-32).
 - A version with a `destination_url` is refused (`APPROVAL_PLACEMENT_MISMATCH`, `fields:
   ["destination_url"]`) because the post would go out without the approved link. Leave the link
@@ -201,4 +210,4 @@ is simulated, and it is labelled everywhere:
   deduplication need App Review webhooks setup (the state machine already only moves forward).
   Removing a live post after an edit (`delete` capability) is not built: cancel answers with the
   residual risk instead. Load validation of the 60 s p95 target. Frontend screens (Praneeth).
-- Instagram (NRC-15), Stories and long video (NRC-32).
+- Instagram single image and Reels: NRC-15, [instagram-publishing.md](instagram-publishing.md). Instagram carousels and Stories, Facebook multi-photo posts and Page Stories: NRC-32, [meta-formats.md](meta-formats.md). Facebook long video: not built.

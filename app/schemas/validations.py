@@ -287,11 +287,15 @@ class ValidationRunSummary(ApiModel):
     outcome: Outcome | None = Field(description="Null until the run finishes.")
     is_current: bool = Field(description="False once the creative or its inputs have changed.")
     evaluated_at: datetime | None
+    asset_id: UUID | None = Field(
+        default=None, description="Image runs: the image that was checked. Null for text runs."
+    )
 
 
 class ValidationRunRead(ValidationRunSummary):
     job_id: UUID
     input_hash: str
+    # Required here (unlike the summary): every full read states it, null for text runs.
     asset_id: UUID | None
     study_snapshot_version: int
     policy_bundle_version: int | None
@@ -345,8 +349,8 @@ class TextSuggestions(ApiModel):
     model_id: str | None = None
     prompt_version: str | None = None
     items: list[TextSuggestionItem] = Field(
-        description="Proposals only: edit the creative (new version) and validate again; a "
-        "suggestion is not validated itself."
+        description="Up to three options per failed field, the best first. Proposals only: edit "
+        "the creative (new version) and validate again; a suggestion is not validated itself."
     )
 
 

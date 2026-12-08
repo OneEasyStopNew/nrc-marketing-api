@@ -52,6 +52,14 @@ class AccessEventAction(StrEnum):
     ACCOUNT_RECONNECTED = "ACCOUNT_RECONNECTED"
     ACCOUNT_STATE_CHANGED = "ACCOUNT_STATE_CHANGED"
     ACCOUNT_DISCONNECTED = "ACCOUNT_DISCONNECTED"
+    # The ad account of a social set (NRC-51), written by app/services/meta_ads.py.
+    AD_ACCOUNT_BOUND = "AD_ACCOUNT_BOUND"
+    AD_ACCOUNT_UNBOUND = "AD_ACCOUNT_UNBOUND"
+    AD_ACCOUNT_STATE_CHANGED = "AD_ACCOUNT_STATE_CHANGED"
+    # Ad spend pacing (NRC-54), written by app/services/ad_spend.py when a campaign's pacing
+    # enters an alert state (AHEAD, OVER_BUDGET) or leaves it.
+    AD_PACING_ALERT = "AD_PACING_ALERT"
+    AD_PACING_CLEARED = "AD_PACING_CLEARED"
     # Written by the dispatch gate (app/services/dispatch_gate.py).
     DISPATCH_ALLOWED = "DISPATCH_ALLOWED"
     DISPATCH_BLOCKED = "DISPATCH_BLOCKED"

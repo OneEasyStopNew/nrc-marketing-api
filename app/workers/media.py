@@ -6,11 +6,14 @@ uploads one at a time through lease_media_uploads(), which returns ids only; eve
 in a session bound to the upload's tenant, so row-level security applies.
 
 For each upload it reads exactly the pinned S3 version, then checks, in order: size and SHA-256
-against the declaration, the real file type (images: decoded, with the pixel cap; policy files:
-signature and encoding, see app.services.upload_purposes), the type against the declaration and
-the accepted types, and finally the malware scan. Only a clean
-upload becomes READY, in the same transaction as its immutable assets row; any failed check ends
-it as REJECTED with a safe reason. Nothing reaches validation or generation before that.
+against the declaration, the malware scan (a clean verdict for that exact version), the real file
+type (images: decoded, with the pixel cap; policy files: signature and encoding, see
+app.services.upload_purposes; videos: ffprobe and ffmpeg), and the type against the declaration
+and the accepted types. The scan comes before any parsing, so no parser reads bytes without a
+clean verdict. Only a clean upload becomes READY, in the same transaction as its immutable assets
+row; any failed check ends it as REJECTED with a safe reason. Nothing reaches validation or
+generation before that. In live mode the scanner is GuardDuty Malware Protection for S3, see
+app.services.scanning.
 
 Delivery is at least once. Every change is fenced on this worker's lease and guarded on the
 state, so a crashed, slow or duplicate worker can never move an upload twice or regress it. A
@@ -43,8 +46,11 @@ from app.models.enums import UploadPurpose, UploadReasonCode, UploadState
 from app.schemas.assets import AssetOrigin
 from app.services.media import MediaRejectedError, configure_pillow
 from app.services.scanning import (
+    OUTCOME_NO_TAG,
+    OUTCOME_TIMEOUT,
     MalwareScanner,
     ScannerNotConfiguredError,
+    ScanNotPossibleError,
     ScanOutcome,
     ScanUnavailableError,
     ScanVerdict,
@@ -240,6 +246,8 @@ class _Found:
     # What examining the object found. Exactly one of reject, retry or (info and verdict) is set.
     reject: UploadReasonCode | None = None
     retry: UploadReasonCode | None = None
+    # What the scan found when it could not decide (the tag value, or why there was none).
+    scan_outcome: str | None = None
     info: InspectedFile | None = None
     verdict: ScanVerdict | None = None
 
@@ -256,7 +264,8 @@ async def _workdir() -> AsyncIterator[Path]:
 
 
 async def _examine(run: _Run, upload: MediaUpload) -> _Found:
-    # No database access here: this part may take long and runs while the lease is renewed.
+    # No access to the upload's own session here: this part may take long and runs while the lease
+    # is renewed. The scanner reads the object's scan tag from storage, never the database.
     spec = UPLOAD_PURPOSES[upload.purpose]
     storage = run.policy_storage if upload.purpose is UploadPurpose.POLICY_SOURCE else run.storage
     # Only the bucket recorded on the row is read: if it is not the configured one, the upload
@@ -285,10 +294,15 @@ async def _examine(run: _Run, upload: MediaUpload) -> _Found:
             return _Found(reject=UploadReasonCode.SIZE_MISMATCH)
         if fetched.sha256_hex != upload.declared_checksum_sha256:
             return _Found(reject=UploadReasonCode.CHECKSUM_MISMATCH)
+        # The verdict comes first: ffprobe, ffmpeg and the image decoder never parse bytes that
+        # have no clean verdict.
+        scanned = await _scan(run, upload, path)
+        if scanned.verdict is None or scanned.verdict.outcome is not ScanOutcome.CLEAN:
+            return scanned
         found = await _inspect_file(run, upload, path)
         if found.info is None:
             return found
-        return await _scan(run, upload, path, found.info)
+        return _Found(info=found.info, verdict=scanned.verdict)
 
 
 async def _inspect_file(run: _Run, upload: MediaUpload, path: Path) -> _Found:
@@ -312,23 +326,28 @@ async def _inspect_file(run: _Run, upload: MediaUpload, path: Path) -> _Found:
     return _Found(info=info)
 
 
-async def _scan(run: _Run, upload: MediaUpload, path: Path, info: InspectedFile) -> _Found:
+async def _scan(run: _Run, upload: MediaUpload, path: Path) -> _Found:
     try:
         # The lease is renewed while this runs, so only this timeout ends a scan that hangs.
         async with asyncio.timeout(run.settings.malware_scan_timeout_seconds):
             verdict = await run.scanner.scan(
                 path, bucket=upload.bucket, key=upload.s3_key, version_id=upload.s3_version_id
             )
-    except ScanUnavailableError, TimeoutError:
-        return _Found(retry=UploadReasonCode.SCAN_UNAVAILABLE)
-    return _Found(info=info, verdict=verdict)
+    except ScanNotPossibleError:
+        # The scanner can never check this file; waiting would not change that.
+        return _Found(reject=UploadReasonCode.INSPECTION_FAILED)
+    except ScanUnavailableError as error:
+        return _Found(retry=UploadReasonCode.SCAN_UNAVAILABLE, scan_outcome=error.outcome)
+    except TimeoutError:
+        return _Found(retry=UploadReasonCode.SCAN_UNAVAILABLE, scan_outcome=OUTCOME_TIMEOUT)
+    return _Found(verdict=verdict)
 
 
 async def _record(db: AsyncSession, run: _Run, upload: MediaUpload, found: _Found) -> None:
     if found.retry is not None:
-        await _retry_later(db, run, upload, found.retry)
+        await _retry_later(db, run, upload, found.retry, found.scan_outcome)
         return
-    if found.reject is not None or found.info is None or found.verdict is None:
+    if found.reject is not None or found.verdict is None:
         await _reject(db, run, upload, found.reject or UploadReasonCode.INSPECTION_FAILED)
         return
     verdict = found.verdict
@@ -343,6 +362,10 @@ async def _record(db: AsyncSession, run: _Run, upload: MediaUpload, found: _Foun
     if verdict.outcome is not ScanOutcome.CLEAN:
         # Only an explicit CLEAN verdict passes; anything else is a scanner fault.
         await _retry_later(db, run, upload, UploadReasonCode.SCAN_UNAVAILABLE)
+        return
+    if found.info is None:
+        # A clean verdict passes only together with the file checks.
+        await _reject(db, run, upload, UploadReasonCode.INSPECTION_FAILED)
         return
     await _ready(db, run, upload, found.info, verdict, scan)
 
@@ -456,14 +479,37 @@ async def _reject(
 
 
 async def _retry_later(
-    db: AsyncSession, run: _Run, upload: MediaUpload, code: UploadReasonCode
+    db: AsyncSession,
+    run: _Run,
+    upload: MediaUpload,
+    code: UploadReasonCode,
+    scan_outcome: str | None = None,
 ) -> None:
     # A temporary outage: wait in QUARANTINED with a retryable reason, within the retry window.
     completed_at = upload.completed_at or upload.created_at
     window = timedelta(seconds=run.settings.media_inspection_retry_window_seconds)
     if datetime.now(UTC) >= completed_at + window:
+        if code is UploadReasonCode.SCAN_UNAVAILABLE:
+            # The only record of why: the reason code stays INSPECTION_FAILED (no new code).
+            logger.warning(
+                "upload ended without a clean scan verdict upload=%s tenant=%s outcome=%s",
+                upload.id,
+                upload.tenant_id,
+                scan_outcome or OUTCOME_NO_TAG,
+            )
         await _reject(db, run, upload, UploadReasonCode.INSPECTION_FAILED)
         return
+    if code is UploadReasonCode.SCAN_UNAVAILABLE and datetime.now(UTC) >= completed_at + timedelta(
+        seconds=run.settings.malware_scan_stale_after_seconds
+    ):
+        logger.warning(
+            "upload still has no usable scan verdict upload=%s tenant=%s waiting_since=%s "
+            "outcome=%s",
+            upload.id,
+            upload.tenant_id,
+            completed_at.isoformat(),
+            scan_outcome,
+        )
     delay = backoff_seconds(upload.attempts, run.settings)
     await _change(
         db,
@@ -486,20 +532,39 @@ async def _retry_later(
     )
 
 
-def build_dependencies(settings: Settings) -> tuple[ObjectStorage, MalwareScanner]:
+def build_dependencies(
+    settings: Settings,
+) -> tuple[ObjectStorage, ObjectStorage | None, MalwareScanner]:
     # Refuses to start without storage or a scanner; never falls back to passing files.
     if not settings.aws_s3_bucket:
         raise WorkerConfigError("AWS_S3_BUCKET is missing (uploads live in object storage).")
+    storage = ObjectStorage(settings)
+    policy_storage = (
+        ObjectStorage(
+            settings,
+            bucket=settings.policy_source_bucket,
+            max_read_bytes=settings.policy_source_max_bytes,
+        )
+        if settings.policy_source_bucket
+        else None
+    )
+    if policy_storage is None:
+        logger.warning("POLICY_SOURCE_BUCKET is not set: policy source uploads will wait")
+    # GuardDuty protects both buckets, so each one's scan tag is a verdict source.
+    tags = [storage] if policy_storage is None else [storage, policy_storage]
     try:
-        scanner = build_scanner(settings)
+        scanner = build_scanner(settings, tags=tags)
     except ScannerNotConfiguredError as error:
         raise WorkerConfigError(str(error)) from None
-    return ObjectStorage(settings), scanner
+    return storage, policy_storage, scanner
 
 
 async def run_forever(settings: Settings) -> None:
     database_url = worker_database_url()
-    storage, scanner = build_dependencies(settings)
+    # The engine connects lazily, so building it first costs nothing if a check below refuses.
+    engine = create_engine(settings, database_url)
+    sessions = create_sessionmaker(engine)
+    storage, policy_storage, scanner = build_dependencies(settings)
     try:
         # Read once and recorded with every video result; a missing probe stops the start rather
         # than failing the first video.
@@ -525,19 +590,6 @@ async def run_forever(settings: Settings) -> None:
             "The video decoder is not available: install ffmpeg in the worker image or set "
             "VIDEO_DECODE_BINARY to its path."
         ) from None
-    policy_storage = (
-        ObjectStorage(
-            settings,
-            bucket=settings.policy_source_bucket,
-            max_read_bytes=settings.policy_source_max_bytes,
-        )
-        if settings.policy_source_bucket
-        else None
-    )
-    if policy_storage is None:
-        logger.warning("POLICY_SOURCE_BUCKET is not set: policy source uploads will wait")
-    engine = create_engine(settings, database_url)
-    sessions = create_sessionmaker(engine)
     stop = asyncio.Event()
     stop_on_signals(stop)
     logger.info(

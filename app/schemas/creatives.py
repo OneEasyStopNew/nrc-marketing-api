@@ -7,7 +7,15 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
-from app.models.enums import FORMAT_SPECS, BriefField, CallToAction, Channel, Language, PostFormat
+from app.models.enums import (
+    BriefField,
+    CallToAction,
+    Channel,
+    ImageAdjustment,
+    Language,
+    PostFormat,
+    format_spec,
+)
 from app.schemas.common import (
     ApiModel,
     AudienceText,
@@ -45,7 +53,7 @@ class CreativeCreate(RequestModel):
 
     @model_validator(mode="after")
     def _format_matches_channel(self) -> Self:
-        if FORMAT_SPECS[self.post_format].channel is not self.channel:
+        if format_spec(self.channel, self.post_format) is None:
             raise ValueError(
                 f"post_format {self.post_format.value!r} is not offered on {self.channel.value!r}"
             )
@@ -111,13 +119,19 @@ class CreativeRead(_BriefFields):
     study_snapshot_version: int
     asset_id: UUID | None = Field(
         default=None,
-        description="Newest generated image for the current version; null until one is stored "
-        "and again after an edit creates a new version.",
+        description="Newest image of the current version: generated, or an upload attached with "
+        "POST /creatives/{id}/media (the Instagram-ready copy). Null until one is stored and "
+        "again after an edit creates a new version.",
     )
     created_by: str
     created_at: datetime
     updated_at: datetime
-    validation_runs: list[ValidationRunSummary] = Field(default_factory=list)
+    validation_runs: list[ValidationRunSummary] = Field(
+        default_factory=list,
+        description="The newest stored run of each check (brief, text, image, image_text) of the "
+        "current version, in that order; a check that has not run, or is still queued, is left "
+        "out. Same is_current as GET /validations/{validation_run_id}.",
+    )
     brief_issues: list[BriefIssue] = Field(
         default_factory=list,
         description="What the current version still needs before it can be approved. Saving "
@@ -134,9 +148,14 @@ class CreativeVersionRead(_BriefFields):
     language: Language
     channel: Channel
     post_format: PostFormat
+    asset_id: UUID | None = Field(
+        description="Newest image generated for this version (what asset_id on the creative "
+        "showed while it was current); null when none was. An edit starts a version without one."
+    )
     created_by: str
     created_by_name: str | None = Field(
-        description="The author's display name in this tenant; null when none is set."
+        description="The author's display name in this tenant; null when none is set, then show "
+        "created_by (as approvals and the media library do)."
     )
     created_at: datetime
 
@@ -144,3 +163,36 @@ class CreativeVersionRead(_BriefFields):
 class CreativeVersionPage(ApiModel):
     items: list[CreativeVersionRead]
     next_cursor: int | None = Field(description="Pass as cursor for the next (older) page.")
+
+
+class MediaAttach(RequestModel):
+    asset_id: UUID = Field(
+        description="An uploaded image of the creative's study that passed inspection (an "
+        "asset_id from GET /media)."
+    )
+
+
+class AttachedMedia(ApiModel):
+    """The Instagram-ready copy of an upload, now the version's image.
+
+    This copy is what image validation checks, what the reviewer approves and what is posted,
+    byte for byte. The upload itself is unchanged.
+    """
+
+    creative_id: UUID
+    creative_version: int
+    asset_id: UUID = Field(description="The copy: GET /assets/{asset_id} serves it.")
+    source_asset_id: UUID = Field(description="The upload it was made from.")
+    mime_type: str = Field(description="Always image/jpeg (baseline, one frame, sRGB).")
+    width_px: int
+    height_px: int
+    size_bytes: int
+    checksum_sha256: str
+    source_mime_type: str
+    source_width_px: int
+    source_height_px: int
+    jpeg_quality: int = Field(description="90 unless it was lowered to fit 8 MB.")
+    adjustments: list[ImageAdjustment] = Field(
+        description="What changed besides the re-encode, e.g. padded (white bars to reach 4:5 "
+        "or 1.91:1; nothing is cropped), downscaled, converted_to_srgb, first_frame_only."
+    )

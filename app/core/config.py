@@ -6,15 +6,42 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, HttpUrl, SecretStr, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    SecretStr,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from app.core.media_types import IMAGE_EXTENSIONS, VIDEO_EXTENSIONS
 from app.models.enums import PolicyLanguage
 
 AppEnv = Literal["local", "demo", "staging", "production"]
+# NRC-51: how far Meta has granted the ads permissions (see Settings.meta_ads_access).
+MetaAdsAccess = Literal["standard", "in_review", "advanced"]
 # Environments where simulated data and locally signed tokens are allowed.
 NON_PRODUCTION_ENVS: Final[frozenset[str]] = frozenset({"local", "demo"})
+# A DNS host name, lower case (ADS_APPLY_HOSTS).
+_HOSTNAME: Final = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", re.ASCII)
+# NRC-52: off (default, nothing is sent), simulator (labelled, local/demo only) or live.
+AdsMode = Literal["off", "simulator", "live"]
+
+
+class AdSitePreset(BaseModel):
+    """A study site an ad may target by radius (NRC-52 seam; NRC-53 owns the real presets)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    label: str = Field(min_length=1, max_length=120)
+    latitude: Decimal = Field(ge=-90, le=90, max_digits=9, decimal_places=6)
+    longitude: Decimal = Field(ge=-180, le=180, max_digits=10, decimal_places=6)
+
+
 # lease_outbox_events() clamps its lease to the same range in SQL; keep the two in sync.
 LEASE_MIN_SECONDS = 5
 LEASE_MAX_SECONDS = 600
@@ -23,6 +50,8 @@ SUPPORTED_UPLOAD_IMAGE_TYPES: Final[frozenset[str]] = frozenset(IMAGE_EXTENSIONS
 SUPPORTED_UPLOAD_VIDEO_TYPES: Final[frozenset[str]] = frozenset(VIDEO_EXTENSIONS)
 # A folder prefix in S3 (1 to 200 characters): safe-character segments, each followed by "/".
 _S3_FOLDER_PREFIX: Final = re.compile(r"(?=.{1,200}\Z)[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/")
+# YouTube's resumable upload takes chunks in multiples of 256 KiB (all but the last).
+YOUTUBE_CHUNK_UNIT: Final = 262_144
 
 
 class EmbeddingSettings(BaseSettings):
@@ -90,6 +119,15 @@ class Settings(RetrievalSettings):
     enable_docs: bool = False
     max_request_body_bytes: int = Field(default=1_048_576, ge=1024)
 
+    # OpenTelemetry traces (NRC-26), off unless this is set: the OTLP/HTTP collector's base URL
+    # (e.g. http://otel-collector.observability:4318); spans go to <base>/v1/traces. Spans are
+    # redacted before export (app.core.tracing).
+    otel_exporter_otlp_endpoint: HttpUrl | None = None
+    # Share of new traces kept (parent-based: a worker step follows its API request's choice).
+    otel_traces_sample_ratio: float = Field(default=1.0, ge=0, le=1)
+    # One export call to the collector; exports run on a background thread, never a request.
+    otel_export_timeout_seconds: float = Field(default=10, gt=0, le=60)
+
     database_url: SecretStr
     db_pool_size: int = Field(default=5, ge=1, le=50)
     db_max_overflow: int = Field(default=5, ge=0, le=50)
@@ -123,6 +161,15 @@ class Settings(RetrievalSettings):
     # the agreed image budget per generation (17 Nov 2026; images only, video has none yet). One
     # dollar bounds a typo; a still image costing more is a misconfiguration.
     generation_max_cost_usd_per_image: Decimal = Field(default=Decimal("0.09"), ge=0, le=1)
+    # Rollout switch (Firoz, NRC-10): wraps the brief in the model's approved style template
+    # (app.services.providers.prompt_templates; Soul 2 has none). Off sends the brief as typed.
+    # Read by the API (a draft with image text is admitted only while it is on) and by the worker
+    # (what is sent): both must get the same value, from the same chart env, or text jobs are
+    # accepted and then fail PROMPT_TEMPLATE_UNAVAILABLE. Remove once Vishnu has the repeat-run
+    # results and has decided the default: delete this setting, the gate in
+    # connector._template_version and the check in jobs._check_request_fits, and keep the tests
+    # of the off path.
+    generation_prompt_templates_enabled: bool = False
     # Cap on provider spend across all tenants (reserved estimates plus committed costs), kept per
     # provider in provider_spend. A job that would pass it fails BUDGET_EXHAUSTED before submit.
     # 250 times the default: room to grow, but a typo cannot remove the cap.
@@ -217,11 +264,78 @@ class Settings(RetrievalSettings):
     # live: Advanced Access granted.
     meta_app_mode: Literal["development", "in_review", "live"] = "development"
     meta_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # Ads permissions (NRC-51). standard: people with a role on the Meta app can use their own
+    # ad accounts, which is all NRC's own ad account needs. in_review: Advanced Access for
+    # ads_read/ads_management is submitted (ad accounts show PENDING_APP_REVIEW). advanced:
+    # granted. META_APP_MODE=development still makes every ad account TEST_ONLY.
+    meta_ads_access: MetaAdsAccess = "standard"
+    # Ad spend sync (NRC-54). Off unless set: the scheduled job (python -m app.workers.ad_spend)
+    # then exits without calling Meta, and asking for a sync (POST .../ad-spend/sync) answers 501.
+    ad_spend_sync_enabled: bool = False
+    # A set's ad account is synced again this long after its last successful sync.
+    ad_spend_sync_interval_seconds: int = Field(default=3600, ge=300, le=86_400)
+    # Days read again on every sync (Meta revises recent days as attribution settles), and days
+    # read on the first sync of an ad account.
+    ad_spend_sync_lookback_days: int = Field(default=28, ge=1, le=90)
+    ad_spend_sync_backfill_days: int = Field(default=90, ge=1, le=1095)
+    # Ad accounts one scheduled run syncs, one after another.
+    ad_spend_sync_batch_size: int = Field(default=50, ge=1, le=500)
+    # A sync stops (THROTTLED) when Meta's usage headers report this share of a limit used.
+    ad_spend_usage_ceiling_pct: int = Field(default=75, ge=10, le=100)
+    # Backoff after a failed sync: doubles from the base up to the max, with jitter.
+    ad_spend_retry_base_seconds: int = Field(default=300, ge=30, le=3600)
+    ad_spend_retry_max_seconds: int = Field(default=21_600, ge=60, le=86_400)
+    # Figures older than this are flagged stale in the API.
+    ad_spend_stale_after_seconds: int = Field(default=10_800, ge=600, le=604_800)
+    # The least time between two syncs an admin asks for, per set (each costs Meta rate limit).
+    ad_spend_manual_min_interval_seconds: int = Field(default=300, ge=0, le=86_400)
+    # On SIGTERM the job lets the running sync finish this long, then cancels it (the cancelled
+    # sync frees its set). Keep it well under the pod's terminationGracePeriodSeconds.
+    ad_spend_stop_grace_seconds: float = Field(default=20, ge=0, le=300)
+    # Pacing alert: spend at least this many percent above the prorated budget.
+    ad_pacing_tolerance_pct: int = Field(default=20, ge=0, le=500)
     # The web app's address; after the callback the browser lands on its accounts page.
     web_app_url: HttpUrl | None = None
     # 32-byte AES key, base64, prefixed with a key id: "<key-id>:<base64>". Encrypts provider
     # tokens at rest. Staging and production read it from Secrets Manager into the env.
     token_encryption_key: SecretStr | None = None
+
+    # LinkedIn organization Pages and member profiles (NRC-36). Connecting answers 501 until the
+    # client id, secret, callback URL, web URL and token key are all set.
+    linkedin_client_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9]{6,64}$")
+    linkedin_client_secret: SecretStr | None = None
+    # Pinned Marketing API version (Linkedin-Version header, YYYYMM). LinkedIn supports each
+    # version for at least a year; bump it only after reading the Marketing changelog.
+    linkedin_api_version: str = Field(default="202611", pattern=r"^20[0-9]{2}(0[1-9]|1[0-2])$")
+    linkedin_api_base_url: HttpUrl = HttpUrl("https://api.linkedin.com")
+    linkedin_oauth_base_url: HttpUrl = HttpUrl("https://www.linkedin.com")
+    # This API's /webhooks/linkedin/oauth/callback, exactly as in the LinkedIn app's Auth tab.
+    linkedin_oauth_redirect_uri: HttpUrl | None = None
+    # development: Community Management Development tier, designated test Pages only.
+    # in_review: Standard tier requested, publishing blocked until LinkedIn approves it.
+    # standard: Standard tier granted.
+    linkedin_app_mode: Literal["development", "in_review", "standard"] = "development"
+    # Member (personal profile) posting is off until the approved product includes it and the
+    # product owner turns it on; only then are member permissions requested.
+    linkedin_member_posting: bool = False
+    linkedin_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+
+    # TikTok (NRC-35). Connecting answers 501 until the client key, secret, callback URL, web URL
+    # and token key are all set.
+    tiktok_client_key: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{4,64}$")
+    tiktok_client_secret: SecretStr | None = None
+    tiktok_auth_base_url: HttpUrl = HttpUrl("https://www.tiktok.com")
+    tiktok_api_base_url: HttpUrl = HttpUrl("https://open.tiktokapis.com")
+    # This API's /webhooks/tiktok/oauth/callback, exactly as registered in the TikTok app's Login
+    # Kit redirect URIs (https, no query string).
+    tiktok_oauth_redirect_uri: HttpUrl | None = None
+    # unaudited: TikTok keeps every post private (SELF_ONLY) and only private accounts can post.
+    # Switch to audited only after TikTok's Direct Post audit has passed.
+    tiktok_app_audit: Literal["unaudited", "audited"] = "unaudited"
+    tiktok_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # HTTPS URL prefixes verified in the TikTok developer portal, comma-separated, each ending
+    # in "/". TikTok pulls media only from these; empty means file upload only (no photos).
+    tiktok_verified_url_prefixes: Annotated[tuple[str, ...], NoDecode] = ()
 
     # Publishing to Facebook Pages (NRC-14). See docs/publications.md.
     # off: nothing is sent; a due publication is BLOCKED (PUBLISHING_DISABLED). simulator: a
@@ -255,8 +369,76 @@ class Settings(RetrievalSettings):
     # PROCESSING.
     publication_pause_recheck_seconds: float = Field(default=30, gt=0, le=3600)
     publication_poll_seconds: float = Field(default=10, gt=0, le=600)
+    # Read timeout of a Graph call that creates or uploads (photo, reel steps). Meta fetches the
+    # image from the signed URL and processes it before it answers, which can take well over
+    # HTTP_TIMEOUT_SECONDS; a timeout there is an unknown outcome, never a resend. Must stay
+    # below WORKER_LEASE_SECONDS (checked at worker start).
+    publication_submit_timeout_seconds: float = Field(default=45, gt=0, le=600)
     # How often the worker's schedule reconciler repairs lost dispatch events.
     publication_reconcile_interval_seconds: float = Field(default=30, gt=0, le=3600)
+    # YouTube (NRC-37). Connecting channels answers 501 until the Google OAuth client id, secret,
+    # callback URL, WEB_APP_URL and TOKEN_ENCRYPTION_KEY are all set. See docs/youtube.md.
+    google_oauth_client_id: str | None = Field(
+        default=None, pattern=r"^[0-9]{6,32}-[a-z0-9]{8,64}\.apps\.googleusercontent\.com$"
+    )
+    google_oauth_client_secret: SecretStr | None = None
+    google_accounts_base_url: HttpUrl = HttpUrl("https://accounts.google.com")
+    google_oauth_base_url: HttpUrl = HttpUrl("https://oauth2.googleapis.com")
+    youtube_api_base_url: HttpUrl = HttpUrl("https://www.googleapis.com")
+    # This API's /webhooks/youtube/oauth/callback, exactly as in the OAuth client's "Authorized
+    # redirect URIs".
+    youtube_oauth_redirect_uri: HttpUrl | None = None
+    # testing: OAuth consent screen in Testing (listed test users only, Google expires refresh
+    # tokens after 7 days). unaudited: consent screen verified, YouTube API compliance audit not
+    # passed. audited: both done. Uploads stay private-only until audited (our rule).
+    youtube_app_mode: Literal["testing", "unaudited", "audited"] = "testing"
+    youtube_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # Resumable upload chunk; YouTube needs a multiple of 256 KiB (checked below). 8 MiB default.
+    youtube_upload_chunk_bytes: int = Field(default=8_388_608, ge=262_144, le=268_435_456)
+    # Read/write timeout for one chunk PUT (the shared HTTP timeout is too short for 8 MiB).
+    youtube_upload_chunk_timeout_seconds: float = Field(default=120, gt=0, le=600)
+
+    # Threads (NRC-34). Its own app id and secret (App Dashboard > Threads use case > Settings),
+    # not the Meta ones. Connecting answers 501 until id, secret, callback URL, WEB_APP_URL and
+    # TOKEN_ENCRYPTION_KEY are all set.
+    threads_app_id: str | None = Field(default=None, pattern=r"^[0-9]{5,32}$")
+    threads_app_secret: SecretStr | None = None
+    # Pinned API version; graph.threads.com and graph.threads.net serve the same API.
+    threads_api_version: str = Field(default="v1.0", pattern=r"^v[0-9]{1,2}\.[0-9]$")
+    threads_api_base_url: HttpUrl = HttpUrl("https://graph.threads.com")
+    threads_authorize_url: HttpUrl = HttpUrl("https://threads.com/oauth/authorize")
+    # This API's /webhooks/threads/oauth/callback, exactly as in the app's redirect URIs.
+    threads_oauth_redirect_uri: HttpUrl | None = None
+    # development: only Threads testers of the app can connect and publish (TEST_ONLY).
+    # in_review: threads_content_publish is in App Review, publishing stays blocked.
+    # live: Advanced Access granted.
+    threads_app_mode: Literal["development", "in_review", "live"] = "development"
+    threads_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+
+    # Running a published Page post as a Meta ad (NRC-52). See docs/ads.md.
+    # off: creating and changing ads answers 501 and nothing is sent. simulator: a labelled fake
+    # Marketing API in memory (APP_ENV=local or demo only). live: the Marketing API on the social
+    # set's bound ad account.
+    ads_mode: AdsMode = "off"
+    # Site presets by key (JSON object): {"doral": {"label": "...", "latitude": .., "longitude":
+    # ..}}. Empty means no ad can be targeted. NRC-53 replaces this with checked presets.
+    ads_site_presets: dict[str, AdSitePreset] = Field(default_factory=dict)
+    # Hosts an ad's apply link may point to (NRC-63 seam), comma separated, e.g.
+    # apply.example.org. Empty: no apply link and no campaign code is accepted.
+    ads_apply_hosts: Annotated[tuple[str, ...], NoDecode] = ()
+    # Query parameter that carries the campaign code on clicks (Meta url_tags). Agree it with
+    # the apply page (NRC-63) before changing.
+    ads_campaign_code_param: str = Field(default="nrc_cc", pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    # Budget bounds in the ad account currency's basic unit (cents for USD), and run length.
+    ads_min_daily_budget: int = Field(default=500, ge=100, le=1_000_000)
+    ads_max_daily_budget: int = Field(default=50_000, ge=100, le=10_000_000)
+    ads_max_lifetime_budget: int = Field(default=500_000, ge=100, le=100_000_000)
+    ads_max_run_days: int = Field(default=92, ge=2, le=366)
+    # A Meta call recorded as in flight this recently may still be running: reconciling waits.
+    ads_in_flight_grace_seconds: int = Field(default=120, ge=10, le=3600)
+    # How often the connector worker pauses ads of studies that stopped recruiting, and ads
+    # still running in a tenant that pressed the emergency stop.
+    ads_sweep_interval_seconds: float = Field(default=300, gt=0, le=86_400)
 
     # Text judge for policy validation (NRC-7). "off" uses no model judge, "simulator" returns
     # labelled SIMULATED answers (local and demo only), "live" calls Amazon Bedrock and never
@@ -399,15 +581,16 @@ class Settings(RetrievalSettings):
     # (NRC-3 item 8) exists.
     upload_max_pending_per_tenant: int = Field(default=20, ge=1, le=1000)
     # Defaults to the strict value: a deployment that forgets it gets no simulator. The simulator
-    # marks its verdicts as simulated; live needs a real scanner, and the media worker refuses to
-    # start without one.
-    # Temporary (owner Firoz, NRC-3): "simulator" exists only until Prabhu picks the scanner. When
-    # the live scanner lands, keep this setting for local use but add its implementation in
-    # app.services.scanning.build_scanner and remove the live-mode refusal test named there.
+    # marks its verdicts as simulated; live reads GuardDuty Malware Protection for S3 verdicts
+    # from the object version tags (app.services.scanning.GuardDutyScanner). "simulator" stays for
+    # local and demo use.
     malware_scan_mode: Literal["simulator", "live"] = "live"
     # Longest one malware scan may take before the upload waits and is retried
     # (SCAN_UNAVAILABLE). Bounds a scanner that never answers.
     malware_scan_timeout_seconds: int = Field(default=300, ge=10, le=3600)
+    # An upload still without a scan tag after this long is logged at WARNING, so a missing
+    # GuardDuty setup is not a silent retry loop. It keeps waiting until the retry window ends.
+    malware_scan_stale_after_seconds: int = Field(default=900, ge=60, le=86_400)
     # Failed inspection attempts (a crash, an expired lease) before an upload is rejected as
     # INSPECTION_FAILED. Retryable scanner and storage outages are bounded separately.
     media_inspection_max_attempts: int = Field(default=3, ge=1, le=10)
@@ -477,10 +660,12 @@ class Settings(RetrievalSettings):
     @field_validator(
         "cognito_client_ids",
         "cors_origins",
+        "ads_apply_hosts",
         "higgsfield_output_hosts",
         "higgsfield_models",
         "upload_image_types",
         "upload_video_types",
+        "tiktok_verified_url_prefixes",
         "policy_supported_languages",
         mode="before",
     )
@@ -519,6 +704,19 @@ class Settings(RetrievalSettings):
                 f"supported: {', '.join(sorted(SUPPORTED_UPLOAD_IMAGE_TYPES))}"
             )
         return types
+
+    @field_validator("tiktok_verified_url_prefixes")
+    @classmethod
+    def _tiktok_prefixes_are_https_paths(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        # Ending in "/" stops "https://cdn.example.org" from also matching
+        # "https://cdn.example.org.attacker.test/...".
+        for prefix in value:
+            if not prefix.startswith("https://") or not prefix.endswith("/"):
+                raise ValueError(
+                    f"tiktok_verified_url_prefixes entry {prefix!r} must start with https:// "
+                    "and end with /"
+                )
+        return value
 
     @field_validator("upload_video_types")
     @classmethod
@@ -574,18 +772,32 @@ class Settings(RetrievalSettings):
         "higgsfield_model",
         "bedrock_video_model_id",
         "video_disclosure_min_height_fraction",
+        "otel_exporter_otlp_endpoint",
         "meta_app_id",
         "meta_app_secret",
         "meta_oauth_redirect_uri",
         "web_app_url",
         "token_encryption_key",
+        "threads_app_id",
+        "threads_app_secret",
+        "threads_oauth_redirect_uri",
+        "tiktok_client_key",
+        "tiktok_client_secret",
+        "tiktok_oauth_redirect_uri",
+        "linkedin_client_id",
+        "linkedin_client_secret",
+        "linkedin_oauth_redirect_uri",
+        "google_oauth_client_id",
+        "google_oauth_client_secret",
+        "youtube_oauth_redirect_uri",
         mode="before",
     )
     @classmethod
     def _blank_means_unset(cls, value: object) -> object:
         # `DEV_JWKS_FILE=` (as in .env.example) means "use Cognito", not the current directory;
-        # `HIGGSFIELD_MODEL=` means no default model, not a model named ""; an empty Meta value
-        # means "Meta not configured", not an invalid one.
+        # `HIGGSFIELD_MODEL=` means no default model, not a model named ""; an empty Meta or
+        # Threads or TikTok value means "not configured", not an invalid one;
+        # `OTEL_EXPORTER_OTLP_ENDPOINT=` means tracing off.
         if isinstance(value, str) and not value.strip():
             return None
         return value
@@ -601,6 +813,29 @@ class Settings(RetrievalSettings):
             raise ValueError(
                 "video_transcript_s3_prefix must be a folder such as 'video-transcripts/': "
                 "letters, digits, '.', '_' and '-', separated by '/', ending with '/'"
+            )
+        return value
+
+    @field_validator("youtube_upload_chunk_bytes")
+    @classmethod
+    def _chunk_is_a_multiple_of_256_kib(cls, value: int) -> int:
+        if value % YOUTUBE_CHUNK_UNIT:
+            raise ValueError(
+                f"youtube_upload_chunk_bytes must be a multiple of 262144, not {value}"
+            )
+        return value
+
+    @field_validator("media_inspection_retry_window_seconds")
+    @classmethod
+    def _scan_stale_threshold_is_inside_the_retry_window(
+        cls, value: int, info: ValidationInfo
+    ) -> int:
+        # A threshold at or past the window would never log before the upload is rejected.
+        stale = info.data.get("malware_scan_stale_after_seconds")
+        if stale is not None and stale >= value:
+            raise ValueError(
+                "MALWARE_SCAN_STALE_AFTER_SECONDS must be below "
+                f"MEDIA_INSPECTION_RETRY_WINDOW_SECONDS ({stale} >= {value})"
             )
         return value
 
@@ -627,6 +862,7 @@ class Settings(RetrievalSettings):
                 ("DEV_JWKS_FILE", self.dev_jwks_file),
                 ("MALWARE_SCAN_MODE=simulator", self.malware_scan_mode == "simulator"),
                 ("PUBLISHING_MODE=simulator", self.publishing_mode == "simulator"),
+                ("ADS_MODE=simulator", self.ads_mode == "simulator"),
                 ("APPROVAL_REQUIRE_SEPARATION=false", not self.approval_require_separation),
             )
             if on
@@ -638,6 +874,21 @@ class Settings(RetrievalSettings):
             )
         return self
 
+    @field_validator("ads_apply_hosts")
+    @classmethod
+    def _apply_hosts_are_hostnames(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        hosts = tuple(host.lower() for host in value)
+        for host in hosts:
+            if not _HOSTNAME.fullmatch(host):
+                raise ValueError(f"ADS_APPLY_HOSTS: {host!r} is not a host name")
+        return hosts
+
+    @model_validator(mode="after")
+    def _ad_budget_bounds_in_order(self) -> Self:
+        if self.ads_min_daily_budget > self.ads_max_daily_budget:
+            raise ValueError("ADS_MIN_DAILY_BUDGET must not exceed ADS_MAX_DAILY_BUDGET")
+        return self
+
     @model_validator(mode="after")
     def _cleanup_dry_run_in_production(self) -> Self:
         # Temporary: see upload_cleanup_mode.
@@ -645,6 +896,17 @@ class Settings(RetrievalSettings):
             raise ValueError(
                 "UPLOAD_CLEANUP_MODE=delete cannot be used when APP_ENV='production' until NRC "
                 "confirms the retention policy; leave it unset (dry_run)"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _ad_spend_timings_consistent(self) -> Self:
+        if self.ad_spend_retry_max_seconds < self.ad_spend_retry_base_seconds:
+            raise ValueError("AD_SPEND_RETRY_MAX_SECONDS must not be below the base")
+        if self.ad_spend_stale_after_seconds < self.ad_spend_sync_interval_seconds:
+            # Otherwise every set would show stale between two on-time syncs.
+            raise ValueError(
+                "AD_SPEND_STALE_AFTER_SECONDS must not be below AD_SPEND_SYNC_INTERVAL_SECONDS"
             )
         return self
 

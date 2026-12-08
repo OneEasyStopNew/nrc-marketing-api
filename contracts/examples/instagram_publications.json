@@ -1,0 +1,717 @@
+{
+  "_note": "NRC-15 sample responses for Instagram publishing (single image and Reels) next to Facebook. All data is synthetic; ids and permalinks are made up. Validated against the API schemas by tests/test_contract.py; account_capabilities_instagram.record is the registry's Instagram record (tests/test_instagram_publishing.py). Flow: the same POST /publications with an Instagram channel_account_id; SUBMITTING with state_code INSTAGRAM_CONTAINER_IN_PROGRESS while Instagram processes the media (not published); PUBLISHED only after Instagram returns the media id and its permalink. A post to Facebook and Instagram is two publications: one can fail and be retried without touching the other. An Instagram post starts as a creative made for Instagram (channel instagram, post_format feed_image: 1080x1080 JPEG, no link fields) and approved for the Instagram account; a Facebook approval never covers it. An uploaded image is used on Instagram through POST /creatives/{id}/media, which stores its Instagram copy (one baseline sRGB JPEG, 320 to 1440 px wide, 4:5 to 1.91:1 with white bars instead of a crop, at most 8 MB) as the version's image; that copy is validated, approved and posted, and the upload stays as it was.",
+  "account_capabilities_instagram": {
+    "request": "GET /v1/marketing/channel-accounts/6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f/capabilities",
+    "status": 200,
+    "schema": "AccountCapabilityRead",
+    "body": {
+      "account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+      "network": "instagram",
+      "account_state": "CONNECTED",
+      "availability": "available",
+      "can_publish": true,
+      "granted_scopes": [
+        "instagram_basic",
+        "instagram_content_publish",
+        "pages_read_engagement"
+      ],
+      "missing_permissions": [],
+      "capability_version": "instagram-v26.0-2026-12-03",
+      "connected_under_version": "instagram-v26.0-2026-12-03",
+      "capability_stale": false,
+      "social_set_id": "b4f6d8e0-2c3a-4b7d-9f1e-3a5b7d9f1c22",
+      "publishable_content_types": [
+        "image",
+        "multi_image",
+        "short_video",
+        "story"
+      ],
+      "record": {
+        "network": "instagram",
+        "display_name": "Instagram professional account",
+        "version": "instagram-v26.0-2026-12-03",
+        "api_version": "Graph API v26.0 (Instagram API with Facebook Login)",
+        "verified_on": "2026-12-02",
+        "account_types": [
+          "instagram_business",
+          "instagram_creator"
+        ],
+        "scopes": [
+          "instagram_basic",
+          "instagram_content_publish",
+          "pages_read_engagement"
+        ],
+        "pkce": "not_documented",
+        "access_expiry": "Publishes with the linked Facebook Page's token (see facebook).",
+        "text_max_chars": 2200,
+        "daily_post_cap": 50,
+        "formats": [
+          {
+            "content_type": "text",
+            "support": "unsupported",
+            "enabled": false,
+            "note": "Every Instagram post needs media.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "image",
+            "support": "supported",
+            "enabled": true,
+            "note": "Feed image: container (image_url), status FINISHED, media_publish. Caption up to 2,200 characters, 30 hashtags, 20 @mentions. Built by NRC-15.",
+            "max_items": 1,
+            "min_items": null,
+            "mime_types": [
+              "image/jpeg"
+            ],
+            "max_bytes": 8388608,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": "4:5",
+            "max_aspect_ratio": "1.91:1"
+          },
+          {
+            "content_type": "multi_image",
+            "support": "supported",
+            "enabled": true,
+            "note": "Carousel of 2-10 items (Meta allows 20; this app sends at most 10): JPEG images and MP4/MOV videos in any mix, each within the image or video rule. Item containers (is_carousel_item), then a CAROUSEL container (children, caption), status FINISHED, quota (a carousel is one post), media_publish. Instagram crops every item to the first item's ratio, so items must share its width:height (within 1%; mixed framing is refused, CAROUSEL_MIXED_FRAMING). Captions go on the carousel only. Built by NRC-32.",
+            "max_items": 10,
+            "min_items": 2,
+            "mime_types": [
+              "image/jpeg",
+              "video/mp4",
+              "video/quicktime"
+            ],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "video",
+            "support": "supported",
+            "enabled": false,
+            "note": "Feed video is published as a Reel (share_to_feed). NRC-32.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [
+              "video/mp4",
+              "video/quicktime"
+            ],
+            "max_bytes": 314572800,
+            "min_duration_seconds": 3,
+            "max_duration_seconds": 900,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          },
+          {
+            "content_type": "short_video",
+            "support": "supported",
+            "enabled": true,
+            "note": "Reel: container (media_type REELS, video_url, share_to_feed), status FINISHED, media_publish. 9:16 recommended, 23-60 fps, H.264/HEVC, AAC; duration and codecs are checked by Instagram (container ERROR). Built by NRC-15.",
+            "max_items": 1,
+            "min_items": null,
+            "mime_types": [
+              "video/mp4",
+              "video/quicktime"
+            ],
+            "max_bytes": 314572800,
+            "min_duration_seconds": 3,
+            "max_duration_seconds": 900,
+            "min_aspect_ratio": "0.01:1",
+            "max_aspect_ratio": "10:1"
+          },
+          {
+            "content_type": "story",
+            "support": "supported",
+            "enabled": true,
+            "note": "Story: container (media_type STORIES, image_url or video_url), status FINISHED, media_publish. Image JPEG 8 MB (9:16 suggested); video MP4/MOV, 3-60 s, 100 MB, 0.1:1 to 10:1. The Stories API takes no caption, so none is sent. Stories disappear after 24 h. Built by NRC-32.",
+            "max_items": 1,
+            "min_items": null,
+            "mime_types": [
+              "image/jpeg",
+              "video/mp4",
+              "video/quicktime"
+            ],
+            "max_bytes": 104857600,
+            "min_duration_seconds": 3,
+            "max_duration_seconds": 60,
+            "min_aspect_ratio": "0.1:1",
+            "max_aspect_ratio": "10:1"
+          },
+          {
+            "content_type": "link",
+            "support": "unsupported",
+            "enabled": false,
+            "note": "No link parameter; links in captions are not clickable.",
+            "max_items": null,
+            "min_items": null,
+            "mime_types": [],
+            "max_bytes": null,
+            "min_duration_seconds": null,
+            "max_duration_seconds": null,
+            "min_aspect_ratio": null,
+            "max_aspect_ratio": null
+          }
+        ],
+        "operations": {
+          "schedule": "unsupported",
+          "update": "restricted",
+          "delete": "supported",
+          "analytics": "supported"
+        },
+        "restrictions": [
+          "Meta App Review and Advanced Access, as for Facebook Pages.",
+          "Account must be a professional (business or creator) account linked to a Page; the person needs the Page's MANAGE or CREATE_CONTENT task.",
+          "Cap: the content_publishing_limit reference shows 50 API-published posts per 24 h, the content publishing guide 100; the worker reads the account's quota before each publish.",
+          "Media must be reachable by Instagram at a public URL (a short-lived signed S3 URL); containers expire after 24 h; an account may create 400 containers per 24 h (each carousel item is one).",
+          "No native scheduling: the NRC-14 scheduler holds the post. Update covers only comment_enabled. Delete needs instagram_manage_contents (not requested; removing a live post is not built)."
+        ],
+        "connector_ticket": "NRC-15",
+        "evidence": [
+          "https://developers.facebook.com/docs/instagram-platform/content-publishing/",
+          "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media",
+          "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/media_publish",
+          "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-container",
+          "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/content_publishing_limit",
+          "https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/error-codes",
+          "https://developers.facebook.com/docs/instagram-platform/reference/instagram-media",
+          "https://developers.facebook.com/blog/post/2025/12/03/instragram-api-updates/"
+        ]
+      }
+    }
+  },
+  "publication_instagram_reel_container_processing": {
+    "request": "GET /v1/marketing/publications/8a0c2e4f-6b8d-4a0c-9e2f-4b6d8f0a2c3e  (Reel: Instagram is still processing the video; nothing is published yet)",
+    "status": 200,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "8a0c2e4f-6b8d-4a0c-9e2f-4b6d8f0a2c3e",
+      "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
+      "creative_version": 2,
+      "approval_id": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
+      "approval_manifest_hash": "9b2e7d4c1a0f3e6d5c8b7a9e2d1c0f4b3a6e5d8c7b0a9f2e1d4c3b6a5e8d7c0f",
+      "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+      "channel": "instagram",
+      "content_type": "short_video",
+      "asset_id": "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d",
+      "asset_ids": [
+        "5a4b3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d"
+      ],
+      "state": "SUBMITTING",
+      "state_code": "INSTAGRAM_CONTAINER_IN_PROGRESS",
+      "state_message": null,
+      "version": 4,
+      "publish_now": true,
+      "scheduled_local_time": null,
+      "timezone": null,
+      "dispatch_at": "2026-12-10T15:00:00Z",
+      "provider_post_id": null,
+      "permalink_url": null,
+      "simulated": false,
+      "published_at": null,
+      "unknown_since": null,
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-02T10:20:00Z",
+      "updated_at": "2026-12-10T15:00:04Z",
+      "cancelled_at": null,
+      "residual_risk": "Instagram may already show this post. It cannot be withdrawn from this app (removal is not built yet); remove it in the Instagram account if needed.",
+      "attempts": [
+        {
+          "attempt_id": "e2f3a4b5-c6d7-4e8f-9a0b-1c2d3e4f5a6b",
+          "number": 1,
+          "state": "SUBMITTING",
+          "trigger": "create",
+          "due_at": "2026-12-10T15:00:00Z",
+          "validating_at": "2026-12-10T15:00:01Z",
+          "submitted_at": "2026-12-10T15:00:02Z",
+          "finished_at": null,
+          "due_to_submit_ms": 1980,
+          "provider_post_id": null,
+          "provider_media_id": null,
+          "provider_container_id": "17889455560059876",
+          "provider_child_ids": [],
+          "publish_requested_at": null,
+          "provider_trace_id": "AxYz81QwErTy",
+          "simulated": false,
+          "failure_code": null,
+          "failure_message": null,
+          "outcome_source": null,
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-10T14:59:58Z"
+        }
+      ]
+    }
+  },
+  "publication_instagram_published": {
+    "request": "GET /v1/marketing/publications/4f6a8c0e-2b4d-4f6a-8c0e-2b4d6f8a0c1e",
+    "status": 200,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "4f6a8c0e-2b4d-4f6a-8c0e-2b4d6f8a0c1e",
+      "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
+      "creative_version": 2,
+      "approval_id": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
+      "approval_manifest_hash": "9b2e7d4c1a0f3e6d5c8b7a9e2d1c0f4b3a6e5d8c7b0a9f2e1d4c3b6a5e8d7c0f",
+      "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+      "channel": "instagram",
+      "content_type": "image",
+      "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+      "asset_ids": [
+        "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a"
+      ],
+      "state": "PUBLISHED",
+      "state_code": null,
+      "state_message": null,
+      "version": 5,
+      "publish_now": false,
+      "scheduled_local_time": "2026-12-10T09:30:00",
+      "timezone": "America/New_York",
+      "dispatch_at": "2026-12-10T14:30:00Z",
+      "provider_post_id": "17912345678901234",
+      "permalink_url": "https://www.instagram.com/p/DAbC12xYz9q/",
+      "simulated": false,
+      "published_at": "2026-12-10T14:30:08Z",
+      "unknown_since": null,
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-02T10:20:00Z",
+      "updated_at": "2026-12-10T14:30:08Z",
+      "cancelled_at": null,
+      "residual_risk": "Instagram may already show this post. It cannot be withdrawn from this app (removal is not built yet); remove it in the Instagram account if needed.",
+      "attempts": [
+        {
+          "attempt_id": "d1e2f3a4-b5c6-4d7e-8f9a-0b1c2d3e4f5a",
+          "number": 1,
+          "state": "PUBLISHED",
+          "trigger": "create",
+          "due_at": "2026-12-10T14:30:00Z",
+          "validating_at": "2026-12-10T14:30:01Z",
+          "submitted_at": "2026-12-10T14:30:02Z",
+          "finished_at": "2026-12-10T14:30:08Z",
+          "due_to_submit_ms": 2310,
+          "provider_post_id": "17912345678901234",
+          "provider_media_id": null,
+          "provider_container_id": "17889455560051234",
+          "provider_child_ids": [],
+          "publish_requested_at": "2026-12-10T14:30:05Z",
+          "provider_trace_id": "AxYz81QwErTy",
+          "simulated": false,
+          "failure_code": null,
+          "failure_message": null,
+          "outcome_source": "submit",
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-02T10:20:00Z"
+        }
+      ]
+    }
+  },
+  "publication_instagram_unknown": {
+    "request": "GET /v1/marketing/publications/1c3e5a7b-9d0f-4c2e-8a4b-6d8f0a2c4e6b  (media_publish sent, no answer: looked up by the container, never sent again)",
+    "status": 200,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "1c3e5a7b-9d0f-4c2e-8a4b-6d8f0a2c4e6b",
+      "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
+      "creative_version": 2,
+      "approval_id": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
+      "approval_manifest_hash": "9b2e7d4c1a0f3e6d5c8b7a9e2d1c0f4b3a6e5d8c7b0a9f2e1d4c3b6a5e8d7c0f",
+      "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+      "channel": "instagram",
+      "content_type": "image",
+      "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+      "asset_ids": [
+        "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a"
+      ],
+      "state": "UNKNOWN",
+      "state_code": "PROVIDER_OUTCOME_UNKNOWN",
+      "state_message": "No answer from Meta (ReadTimeout).",
+      "version": 6,
+      "publish_now": false,
+      "scheduled_local_time": "2026-12-10T09:30:00",
+      "timezone": "America/New_York",
+      "dispatch_at": "2026-12-10T14:30:00Z",
+      "provider_post_id": null,
+      "permalink_url": null,
+      "simulated": false,
+      "published_at": null,
+      "unknown_since": "2026-12-10T14:30:35Z",
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-02T10:20:00Z",
+      "updated_at": "2026-12-10T14:30:35Z",
+      "cancelled_at": null,
+      "residual_risk": "Instagram may already show this post. It cannot be withdrawn from this app (removal is not built yet); remove it in the Instagram account if needed.",
+      "attempts": [
+        {
+          "attempt_id": "f3a4b5c6-d7e8-4f9a-8b1c-2d3e4f5a6b7c",
+          "number": 1,
+          "state": "UNKNOWN",
+          "trigger": "create",
+          "due_at": "2026-12-10T14:30:00Z",
+          "validating_at": "2026-12-10T14:30:01Z",
+          "submitted_at": "2026-12-10T14:30:02Z",
+          "finished_at": null,
+          "due_to_submit_ms": 2310,
+          "provider_post_id": null,
+          "provider_media_id": null,
+          "provider_container_id": "17889455560051234",
+          "provider_child_ids": [],
+          "publish_requested_at": "2026-12-10T14:30:05Z",
+          "provider_trace_id": "AxYz81QwErTy",
+          "simulated": false,
+          "failure_code": "PROVIDER_OUTCOME_UNKNOWN",
+          "failure_message": "No answer from Meta (ReadTimeout).",
+          "outcome_source": null,
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-02T10:20:00Z"
+        }
+      ]
+    }
+  },
+  "publication_instagram_waiting_daily_limit": {
+    "request": "GET /v1/marketing/publications/2d4f6b8c-0e1a-4d3f-9b5c-7e9a1c3e5f7b  (the account's Instagram publishing quota is used up; the container is kept)",
+    "status": 200,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "2d4f6b8c-0e1a-4d3f-9b5c-7e9a1c3e5f7b",
+      "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
+      "creative_version": 2,
+      "approval_id": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
+      "approval_manifest_hash": "9b2e7d4c1a0f3e6d5c8b7a9e2d1c0f4b3a6e5d8c7b0a9f2e1d4c3b6a5e8d7c0f",
+      "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+      "channel": "instagram",
+      "content_type": "image",
+      "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+      "asset_ids": [
+        "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a"
+      ],
+      "state": "QUEUED",
+      "state_code": "PROVIDER_DAILY_LIMIT",
+      "state_message": "Instagram's daily publishing limit for this account is used up; it waits.",
+      "version": 4,
+      "publish_now": false,
+      "scheduled_local_time": "2026-12-10T09:30:00",
+      "timezone": "America/New_York",
+      "dispatch_at": "2026-12-10T14:30:00Z",
+      "provider_post_id": null,
+      "permalink_url": null,
+      "simulated": false,
+      "published_at": null,
+      "unknown_since": null,
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-02T10:20:00Z",
+      "updated_at": "2026-12-10T14:30:04Z",
+      "cancelled_at": null,
+      "residual_risk": null,
+      "attempts": [
+        {
+          "attempt_id": "a4b5c6d7-e8f9-4a0b-9c2d-3e4f5a6b7c8d",
+          "number": 1,
+          "state": "QUEUED",
+          "trigger": "create",
+          "due_at": "2026-12-10T14:30:00Z",
+          "validating_at": "2026-12-10T14:30:01Z",
+          "submitted_at": "2026-12-10T14:30:02Z",
+          "finished_at": null,
+          "due_to_submit_ms": 2310,
+          "provider_post_id": null,
+          "provider_media_id": null,
+          "provider_container_id": "17889455560051234",
+          "provider_child_ids": [],
+          "publish_requested_at": null,
+          "provider_trace_id": "AxYz81QwErTy",
+          "simulated": false,
+          "failure_code": null,
+          "failure_message": null,
+          "outcome_source": null,
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-02T10:20:00Z"
+        }
+      ]
+    }
+  },
+  "publications_page_partial_multichannel": {
+    "request": "GET /v1/marketing/publications?creative_id=7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
+    "status": 200,
+    "schema": "PublicationPage",
+    "body": {
+      "items": [
+        {
+          "publication_id": "4f6a8c0e-2b4d-4f6a-8c0e-2b4d6f8a0c1e",
+          "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
+          "creative_version": 2,
+          "approval_id": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
+          "approval_manifest_hash": "9b2e7d4c1a0f3e6d5c8b7a9e2d1c0f4b3a6e5d8c7b0a9f2e1d4c3b6a5e8d7c0f",
+          "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+          "channel": "instagram",
+          "content_type": "image",
+          "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+          "asset_ids": [
+            "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a"
+          ],
+          "state": "FAILED",
+          "state_code": "PROVIDER_PROCESSING_FAILED",
+          "state_message": "Instagram could not create the media. It is retried. {\"meta_subcode\": 2207032}",
+          "version": 4,
+          "publish_now": false,
+          "scheduled_local_time": "2026-12-10T09:30:00",
+          "timezone": "America/New_York",
+          "dispatch_at": "2026-12-10T14:30:00Z",
+          "provider_post_id": null,
+          "permalink_url": null,
+          "simulated": false,
+          "published_at": null,
+          "unknown_since": null,
+          "created_by": "publisher-sub-6f1d",
+          "created_at": "2026-12-02T10:20:00Z",
+          "updated_at": "2026-12-10T14:30:09Z",
+          "cancelled_at": null
+        },
+        {
+          "publication_id": "3e5a7c9d-1f2b-4e4a-8c6d-8f0b2d4f6a8c",
+          "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
+          "creative_version": 2,
+          "approval_id": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
+          "approval_manifest_hash": "9b2e7d4c1a0f3e6d5c8b7a9e2d1c0f4b3a6e5d8c7b0a9f2e1d4c3b6a5e8d7c0f",
+          "channel_account_id": "2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e",
+          "channel": "facebook",
+          "content_type": "image",
+          "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+          "asset_ids": [
+            "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a"
+          ],
+          "state": "PUBLISHED",
+          "state_code": null,
+          "state_message": null,
+          "version": 5,
+          "publish_now": false,
+          "scheduled_local_time": "2026-12-10T09:30:00",
+          "timezone": "America/New_York",
+          "dispatch_at": "2026-12-10T14:30:00Z",
+          "provider_post_id": "104567890123456_789012345678955",
+          "permalink_url": "https://www.facebook.com/104567890123456/posts/789012345678955",
+          "simulated": false,
+          "published_at": "2026-12-10T14:30:06Z",
+          "unknown_since": null,
+          "created_by": "publisher-sub-6f1d",
+          "created_at": "2026-12-02T10:20:00Z",
+          "updated_at": "2026-12-10T14:30:06Z",
+          "cancelled_at": null
+        }
+      ],
+      "next_before": null
+    }
+  },
+  "error_instagram_too_many_hashtags": {
+    "request": "POST /v1/marketing/publications  (Instagram, caption with 34 hashtags)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_NOT_ALLOWED",
+      "message": "The caption has more hashtags than this network accepts.",
+      "request_id": "req-4b7d1e9c2a0f",
+      "details": {
+        "reason": "CAPTION_TOO_MANY_HASHTAGS",
+        "count": 34,
+        "max": 30
+      },
+      "retryable": false
+    }
+  },
+  "error_instagram_image_shape": {
+    "request": "POST /v1/marketing/publications  (Instagram, a 1080x1920 image)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_NOT_ALLOWED",
+      "message": "The media's width:height is outside what this network accepts for this post.",
+      "request_id": "req-8c1f3a5e7b9d",
+      "details": {
+        "reason": "MEDIA_ASPECT_RATIO",
+        "width_px": 1080,
+        "height_px": 1920,
+        "min_aspect_ratio": "4:5",
+        "max_aspect_ratio": "1.91:1"
+      },
+      "retryable": false
+    }
+  },
+  "error_instagram_text_only": {
+    "request": "POST /v1/marketing/publications  (Instagram, content_type text)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_NOT_ALLOWED",
+      "message": "This content type cannot be published to this account by this app.",
+      "request_id": "req-2e4a6c8e0b1d",
+      "details": {
+        "reason": "CONTENT_TYPE_NOT_AVAILABLE",
+        "content_type": "text",
+        "support": "unsupported",
+        "enabled": false
+      },
+      "retryable": false
+    }
+  },
+  "creative_instagram_created": {
+    "request": "POST /v1/marketing/creatives  (Idempotency-Key: 7a1c3e5f9b2d4f60)  made for Instagram: no headline, call to action or link",
+    "status": 201,
+    "headers": {
+      "ETag": "\"1\"",
+      "Location": "/v1/marketing/creatives/2d4f6a8c-0e1b-4c3d-9f5a-7b9d1f3a5c11"
+    },
+    "schema": "CreativeRead",
+    "body": {
+      "id": "2d4f6a8c-0e1b-4c3d-9f5a-7b9d1f3a5c11",
+      "study_id": "c3a1f9d2-5b7e-4f10-8d2a-6e9b4c7a2b02",
+      "version": 1,
+      "original_prompt": "Invite adults with high blood pressure to learn about our research study.",
+      "current_prompt": "Invite adults with high blood pressure to learn about our research study.",
+      "caption": "This is a research study. Taking part is voluntary. Link in bio. #research #bloodpressure",
+      "image_text": null,
+      "headline": null,
+      "call_to_action": null,
+      "destination_url": null,
+      "site": "Synthetic Demo Site",
+      "audience": "Adults 18 to 75 told they have high blood pressure",
+      "visual_instructions": null,
+      "language": "en",
+      "channel": "instagram",
+      "post_format": "feed_image",
+      "study_snapshot_id": "e5d2a8c4-1f3b-4a6d-9c7e-8b2f5d1a3c03",
+      "study_snapshot_version": 1,
+      "asset_id": null,
+      "created_by": "3c8f1a2b-4d5e-4f60-8a7b-9c0d1e2f3a05",
+      "created_at": "2026-12-07T09:30:00Z",
+      "updated_at": "2026-12-07T09:30:00Z",
+      "validation_runs": [],
+      "brief_issues": []
+    }
+  },
+  "error_instagram_creative_with_link": {
+    "request": "POST /v1/marketing/creatives  (channel instagram with a destination_url)",
+    "status": 422,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "VALIDATION_FAILED",
+      "message": "The request has invalid fields.",
+      "request_id": "req-4b6d8f0a2c4e",
+      "details": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "destination_url"
+            ],
+            "msg": "posts on instagram have no link; leave this out",
+            "type": "not_on_channel"
+          }
+        ]
+      },
+      "retryable": false
+    }
+  },
+  "error_facebook_approval_used_for_instagram": {
+    "request": "POST /v1/marketing/publications  (an approval given for the Facebook Page, sent to the Instagram account)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_NOT_ALLOWED",
+      "message": "The approval covers a different account or destination. Get an approval for this account.",
+      "request_id": "req-6d8f0a2c4e6b",
+      "details": {
+        "reason": "APPROVAL_PLACEMENT_MISMATCH",
+        "approval_id": "8e0a2c4e-6b8d-4f1a-9c3e-5a7c9e1b3d22",
+        "fields": [
+          "channel",
+          "channel_account_id"
+        ]
+      },
+      "retryable": false
+    }
+  },
+  "media_attached_phone_photo": {
+    "request": "POST /v1/marketing/creatives/2d4f6a8c-0e1b-4c3d-9f5a-7b9d1f3a5c11/media  (If-Match: \"1\", Idempotency-Key: 4e6a8c0b2d4f6a81)  {\"asset_id\": \"9a7c5e3b-1d2f-4a6c-8e0b-2c4e6a8c0d21\"}: a phone photo (MPO, Display P3, 3024x4032)",
+    "status": 201,
+    "headers": {
+      "Location": "/v1/marketing/assets/5b3d7f9a-2c4e-4b6d-8f1a-3c5e7a9b1d22"
+    },
+    "schema": "AttachedMedia",
+    "body": {
+      "creative_id": "2d4f6a8c-0e1b-4c3d-9f5a-7b9d1f3a5c11",
+      "creative_version": 1,
+      "asset_id": "5b3d7f9a-2c4e-4b6d-8f1a-3c5e7a9b1d22",
+      "source_asset_id": "9a7c5e3b-1d2f-4a6c-8e0b-2c4e6a8c0d21",
+      "mime_type": "image/jpeg",
+      "width_px": 1440,
+      "height_px": 1800,
+      "size_bytes": 412883,
+      "checksum_sha256": "3f8a1c5e7b9d2f4a6c8e0b1d3f5a7c9e2b4d6f8a0c1e3b5d7f9a2c4e6b8d0f1a",
+      "source_mime_type": "image/jpeg",
+      "source_width_px": 3024,
+      "source_height_px": 4032,
+      "jpeg_quality": 90,
+      "adjustments": [
+        "first_frame_only",
+        "converted_to_srgb",
+        "downscaled",
+        "padded"
+      ]
+    }
+  },
+  "error_attach_to_facebook_version": {
+    "request": "POST /v1/marketing/creatives/{id}/media  on a creative made for Facebook",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "MEDIA_ATTACH_NOT_SUPPORTED",
+      "message": "Uploaded images can be attached to Instagram feed posts only.",
+      "request_id": "req-2b4d6f8a0c1e",
+      "details": {
+        "channel": "facebook",
+        "post_format": "feed_image"
+      },
+      "retryable": false
+    }
+  },
+  "error_attach_tiny_image": {
+    "request": "POST /v1/marketing/creatives/{id}/media  with a 48x48 icon",
+    "status": 422,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "MEDIA_NOT_CONVERTIBLE",
+      "message": "The image is too small to enlarge for this post: it needs to be at least 80 px wide",
+      "request_id": "req-6d8f0a2c4e1b",
+      "details": {
+        "reason": "MEDIA_TOO_SMALL"
+      },
+      "retryable": false
+    }
+  },
+  "error_instagram_upload_not_attached": {
+    "request": "POST /v1/marketing/publications  (Instagram, asset_id of the upload itself, an approval stored before NRC-15)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_NOT_ALLOWED",
+      "message": "Instagram takes a single-frame baseline JPEG. Attach the upload to the Instagram version to make that copy, then validate and approve it.",
+      "request_id": "req-0a2c4e6b8d1f",
+      "details": {
+        "reason": "MEDIA_NOT_INSTAGRAM_READY",
+        "origin": "uploaded",
+        "mime_type": "image/png"
+      },
+      "retryable": false
+    }
+  }
+}

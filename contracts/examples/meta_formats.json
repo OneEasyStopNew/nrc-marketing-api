@@ -1,0 +1,373 @@
+{
+  "_note": "NRC-32 sample responses: Instagram carousels and Stories, Facebook multi-photo posts and Page Stories. All data is synthetic; ids and permalinks are made up. Validated against the API schemas by tests/test_contract.py. Request: the same POST /publications; content_type multi_image takes asset_ids (the media in the order they are shown, 2 to 10) instead of asset_id; content_type story takes one asset_id and is sent without a caption. Every publication now carries asset_ids (one item for single media, none for text) and every attempt provider_child_ids (carousel item containers or Facebook unpublished photos, in item order).",
+  "publication_instagram_carousel_published": {
+    "request": "GET /v1/marketing/publications/5a7b9c1d-3e5f-4a7b-9c1d-3e5f7a9b1c3d",
+    "status": 200,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "5a7b9c1d-3e5f-4a7b-9c1d-3e5f7a9b1c3d",
+      "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
+      "creative_version": 2,
+      "approval_id": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
+      "approval_manifest_hash": "9b2e7d4c1a0f3e6d5c8b7a9e2d1c0f4b3a6e5d8c7b0a9f2e1d4c3b6a5e8d7c0f",
+      "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+      "channel": "instagram",
+      "content_type": "multi_image",
+      "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+      "asset_ids": [
+        "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+        "1e0d9c8b-7a6f-4e5d-8c3b-2a1f0e9d8c7b",
+        "2f1e0d9c-8b7a-4f6e-9d4c-3b2a1f0e9d8c"
+      ],
+      "state": "PUBLISHED",
+      "state_code": null,
+      "state_message": null,
+      "version": 5,
+      "publish_now": false,
+      "scheduled_local_time": "2026-12-10T09:30:00",
+      "timezone": "America/New_York",
+      "dispatch_at": "2026-12-10T14:30:00Z",
+      "provider_post_id": "17912345678905678",
+      "permalink_url": "https://www.instagram.com/p/DAbC34xYz7r/",
+      "simulated": false,
+      "published_at": "2026-12-10T14:31:20Z",
+      "unknown_since": null,
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-02T10:20:00Z",
+      "updated_at": "2026-12-10T14:31:20Z",
+      "cancelled_at": null,
+      "residual_risk": "Instagram may already show this post. It cannot be withdrawn from this app (removal is not built yet); remove it in the Instagram account if needed.",
+      "attempts": [
+        {
+          "attempt_id": "e2f3a4b5-c6d7-4e8f-9a0b-1c2d3e4f5a6b",
+          "number": 1,
+          "state": "PUBLISHED",
+          "trigger": "create",
+          "due_at": "2026-12-10T14:30:00Z",
+          "validating_at": "2026-12-10T14:30:01Z",
+          "submitted_at": "2026-12-10T14:30:02Z",
+          "finished_at": "2026-12-10T14:31:20Z",
+          "due_to_submit_ms": 2310,
+          "provider_post_id": "17912345678905678",
+          "provider_media_id": null,
+          "provider_container_id": "17889455560059999",
+          "provider_child_ids": [
+            "17889455560051111",
+            "17889455560052222",
+            "17889455560053333"
+          ],
+          "publish_requested_at": "2026-12-10T14:31:12Z",
+          "provider_trace_id": "AxYz81QwErTy",
+          "simulated": false,
+          "failure_code": null,
+          "failure_message": null,
+          "outcome_source": "submit",
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-02T10:20:00Z"
+        }
+      ]
+    }
+  },
+  "publication_instagram_carousel_item_processing": {
+    "request": "GET /v1/marketing/publications/5a7b9c1d-3e5f-4a7b-9c1d-3e5f7a9b1c3d (while a video item processes)",
+    "status": 200,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "5a7b9c1d-3e5f-4a7b-9c1d-3e5f7a9b1c3d",
+      "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
+      "creative_version": 2,
+      "approval_id": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
+      "approval_manifest_hash": "9b2e7d4c1a0f3e6d5c8b7a9e2d1c0f4b3a6e5d8c7b0a9f2e1d4c3b6a5e8d7c0f",
+      "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+      "channel": "instagram",
+      "content_type": "multi_image",
+      "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+      "asset_ids": [
+        "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+        "1e0d9c8b-7a6f-4e5d-8c3b-2a1f0e9d8c7b",
+        "2f1e0d9c-8b7a-4f6e-9d4c-3b2a1f0e9d8c"
+      ],
+      "state": "SUBMITTING",
+      "state_code": "INSTAGRAM_CONTAINER_IN_PROGRESS",
+      "state_message": null,
+      "version": 4,
+      "publish_now": false,
+      "scheduled_local_time": "2026-12-10T09:30:00",
+      "timezone": "America/New_York",
+      "dispatch_at": "2026-12-10T14:30:00Z",
+      "provider_post_id": null,
+      "permalink_url": null,
+      "simulated": false,
+      "published_at": null,
+      "unknown_since": null,
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-02T10:20:00Z",
+      "updated_at": "2026-12-10T14:30:06Z",
+      "cancelled_at": null,
+      "residual_risk": "Instagram may already show this post. It cannot be withdrawn from this app (removal is not built yet); remove it in the Instagram account if needed.",
+      "attempts": [
+        {
+          "attempt_id": "e2f3a4b5-c6d7-4e8f-9a0b-1c2d3e4f5a6b",
+          "number": 1,
+          "state": "SUBMITTING",
+          "trigger": "create",
+          "due_at": "2026-12-10T14:30:00Z",
+          "validating_at": "2026-12-10T14:30:01Z",
+          "submitted_at": "2026-12-10T14:30:02Z",
+          "finished_at": null,
+          "due_to_submit_ms": 2310,
+          "provider_post_id": null,
+          "provider_media_id": null,
+          "provider_container_id": null,
+          "provider_child_ids": [
+            "17889455560051111",
+            "17889455560052222",
+            "17889455560053333"
+          ],
+          "publish_requested_at": null,
+          "provider_trace_id": "AxYz81QwErTy",
+          "simulated": false,
+          "failure_code": null,
+          "failure_message": null,
+          "outcome_source": null,
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-02T10:20:00Z"
+        }
+      ]
+    }
+  },
+  "publication_instagram_carousel_item_failed": {
+    "request": "GET /v1/marketing/publications/5a7b9c1d-3e5f-4a7b-9c1d-3e5f7a9b1c3d (an item failed)",
+    "status": 200,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "5a7b9c1d-3e5f-4a7b-9c1d-3e5f7a9b1c3d",
+      "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
+      "creative_version": 2,
+      "approval_id": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
+      "approval_manifest_hash": "9b2e7d4c1a0f3e6d5c8b7a9e2d1c0f4b3a6e5d8c7b0a9f2e1d4c3b6a5e8d7c0f",
+      "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+      "channel": "instagram",
+      "content_type": "multi_image",
+      "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+      "asset_ids": [
+        "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+        "1e0d9c8b-7a6f-4e5d-8c3b-2a1f0e9d8c7b",
+        "2f1e0d9c-8b7a-4f6e-9d4c-3b2a1f0e9d8c"
+      ],
+      "state": "FAILED",
+      "state_code": "INSTAGRAM_CAROUSEL_ITEM_FAILED",
+      "state_message": "Carousel item 2: Instagram does not accept this video (MP4 or MOV, H.264/HEVC, 3 s to 15 min, see the Reels specs). Nothing was published. {\"meta_subcode\": 2207026, \"position\": 1}",
+      "version": 6,
+      "publish_now": false,
+      "scheduled_local_time": "2026-12-10T09:30:00",
+      "timezone": "America/New_York",
+      "dispatch_at": "2026-12-10T14:30:00Z",
+      "provider_post_id": null,
+      "permalink_url": null,
+      "simulated": false,
+      "published_at": null,
+      "unknown_since": null,
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-02T10:20:00Z",
+      "updated_at": "2026-12-10T14:31:07Z",
+      "cancelled_at": null,
+      "residual_risk": null,
+      "attempts": [
+        {
+          "attempt_id": "e2f3a4b5-c6d7-4e8f-9a0b-1c2d3e4f5a6b",
+          "number": 1,
+          "state": "FAILED",
+          "trigger": "create",
+          "due_at": "2026-12-10T14:30:00Z",
+          "validating_at": "2026-12-10T14:30:01Z",
+          "submitted_at": "2026-12-10T14:30:02Z",
+          "finished_at": "2026-12-10T14:31:07Z",
+          "due_to_submit_ms": 2310,
+          "provider_post_id": null,
+          "provider_media_id": null,
+          "provider_container_id": null,
+          "provider_child_ids": [
+            "17889455560051111",
+            "17889455560052222",
+            "17889455560053333"
+          ],
+          "publish_requested_at": null,
+          "provider_trace_id": "AxYz81QwErTy",
+          "simulated": false,
+          "failure_code": "INSTAGRAM_CAROUSEL_ITEM_FAILED",
+          "failure_message": "Carousel item 2: Instagram does not accept this video (MP4 or MOV, H.264/HEVC, 3 s to 15 min, see the Reels specs). Nothing was published. {\"meta_subcode\": 2207026, \"position\": 1}",
+          "outcome_source": null,
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-02T10:20:00Z"
+        }
+      ]
+    }
+  },
+  "publication_facebook_multi_photo_published": {
+    "request": "GET /v1/marketing/publications/7c9d1e3f-5a7b-4c9d-1e3f-5a7b9c1d3e5f",
+    "status": 200,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "7c9d1e3f-5a7b-4c9d-1e3f-5a7b9c1d3e5f",
+      "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
+      "creative_version": 3,
+      "approval_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+      "approval_manifest_hash": "4c1fe8a09b7d3c2e5f6a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e",
+      "channel_account_id": "2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e",
+      "channel": "facebook",
+      "content_type": "multi_image",
+      "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+      "asset_ids": [
+        "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+        "1e0d9c8b-7a6f-4e5d-8c3b-2a1f0e9d8c7b"
+      ],
+      "state": "PUBLISHED",
+      "state_code": null,
+      "state_message": null,
+      "version": 5,
+      "publish_now": false,
+      "scheduled_local_time": "2026-12-10T09:30:00",
+      "timezone": "America/New_York",
+      "dispatch_at": "2026-12-10T14:30:00Z",
+      "provider_post_id": "104567890123456_778899003344",
+      "permalink_url": "https://www.facebook.com/104567890123456/posts/778899003344",
+      "simulated": false,
+      "published_at": "2026-12-10T14:30:06Z",
+      "unknown_since": null,
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-02T10:15:00Z",
+      "updated_at": "2026-12-10T14:30:06Z",
+      "cancelled_at": null,
+      "residual_risk": "Meta may already show this post. It cannot be withdrawn from this app (removal is not built yet); remove it on the Facebook Page if needed.",
+      "attempts": [
+        {
+          "attempt_id": "a4b5c6d7-e8f9-4a0b-9c2d-3e4f5a6b7c8d",
+          "number": 1,
+          "state": "PUBLISHED",
+          "trigger": "create",
+          "due_at": "2026-12-10T14:30:00Z",
+          "validating_at": "2026-12-10T14:30:01Z",
+          "submitted_at": "2026-12-10T14:30:02Z",
+          "finished_at": "2026-12-10T14:30:06Z",
+          "due_to_submit_ms": 2140,
+          "provider_post_id": "104567890123456_778899003344",
+          "provider_media_id": null,
+          "provider_container_id": null,
+          "provider_child_ids": [
+            "122110987650001",
+            "122110987650002"
+          ],
+          "publish_requested_at": "2026-12-10T14:30:02Z",
+          "provider_trace_id": "AbCdEf123GhIjK",
+          "simulated": false,
+          "failure_code": null,
+          "failure_message": null,
+          "outcome_source": "submit",
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-02T10:15:00Z"
+        }
+      ]
+    }
+  },
+  "publication_facebook_story_published": {
+    "request": "GET /v1/marketing/publications/6b8c0d2e-4f6a-4b8c-0d2e-4f6a8b0c2d4e",
+    "status": 200,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "6b8c0d2e-4f6a-4b8c-0d2e-4f6a8b0c2d4e",
+      "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
+      "creative_version": 3,
+      "approval_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+      "approval_manifest_hash": "4c1fe8a09b7d3c2e5f6a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e",
+      "channel_account_id": "2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e",
+      "channel": "facebook",
+      "content_type": "story",
+      "asset_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+      "asset_ids": [
+        "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+      ],
+      "state": "PUBLISHED",
+      "state_code": null,
+      "state_message": null,
+      "version": 5,
+      "publish_now": false,
+      "scheduled_local_time": "2026-12-10T09:30:00",
+      "timezone": "America/New_York",
+      "dispatch_at": "2026-12-10T14:30:00Z",
+      "provider_post_id": "104567890123456_778899001122",
+      "permalink_url": "https://www.facebook.com/stories/104567890123456/778899001122/",
+      "simulated": false,
+      "published_at": "2026-12-10T14:30:06Z",
+      "unknown_since": null,
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-02T10:15:00Z",
+      "updated_at": "2026-12-10T14:30:06Z",
+      "cancelled_at": null,
+      "residual_risk": "Meta may already show this post. It cannot be withdrawn from this app (removal is not built yet); remove it on the Facebook Page if needed.",
+      "attempts": [
+        {
+          "attempt_id": "f3a4b5c6-d7e8-4f9a-8b1c-2d3e4f5a6b7c",
+          "number": 1,
+          "state": "PUBLISHED",
+          "trigger": "create",
+          "due_at": "2026-12-10T14:30:00Z",
+          "validating_at": "2026-12-10T14:30:01Z",
+          "submitted_at": "2026-12-10T14:30:02Z",
+          "finished_at": "2026-12-10T14:30:06Z",
+          "due_to_submit_ms": 2140,
+          "provider_post_id": "104567890123456_778899001122",
+          "provider_media_id": "122110987654321",
+          "provider_container_id": null,
+          "provider_child_ids": [],
+          "publish_requested_at": "2026-12-10T14:30:02Z",
+          "provider_trace_id": "AbCdEf123GhIjK",
+          "simulated": false,
+          "failure_code": null,
+          "failure_message": null,
+          "outcome_source": "submit",
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-02T10:15:00Z"
+        }
+      ]
+    }
+  },
+  "error_carousel_item_count": {
+    "request": "POST /v1/marketing/publications  (Instagram carousel with 11 items)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_NOT_ALLOWED",
+      "message": "This post has fewer or more media items than this network takes for it.",
+      "request_id": "req-3d5f7a9b1c2e",
+      "details": {
+        "reason": "MEDIA_ITEM_COUNT",
+        "count": 11,
+        "min_items": 2,
+        "max_items": 10
+      },
+      "retryable": false
+    }
+  },
+  "error_carousel_item_type": {
+    "request": "POST /v1/marketing/publications  (Instagram carousel, the second item a PNG)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_NOT_ALLOWED",
+      "message": "The media file is not a type this network accepts for this post (Instagram takes JPEG images and MP4/MOV video; Facebook multi-photo posts take JPEG and PNG photos).",
+      "request_id": "req-4e6a8c0e2b4d",
+      "details": {
+        "reason": "MEDIA_TYPE_MISMATCH",
+        "mime_type": "image/png",
+        "position": 1
+      },
+      "retryable": false
+    }
+  }
+}

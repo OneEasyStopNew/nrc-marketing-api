@@ -117,7 +117,11 @@ CONTEXT_UNAVAILABLE_RULE: Final = "No policy context was gathered for this rule.
 # Job kinds for validation: internal, never accepted by POST /creative-jobs (JobKind is that
 # route's contract). Plain strings, like jobs.kind.
 JOB_KIND_BY_INPUT: Final = MappingProxyType(
-    {ValidationInputKind.BRIEF: "brief_validation", ValidationInputKind.TEXT: "text_validation"}
+    {
+        ValidationInputKind.BRIEF: "brief_validation",
+        ValidationInputKind.TEXT: "text_validation",
+        ValidationInputKind.IMAGE_TEXT: "image_text_validation",
+    }
 )
 INPUT_BY_JOB_KIND: Final = MappingProxyType({v: k for k, v in JOB_KIND_BY_INPUT.items()})
 # The job kind of an image validation (NRC-8): its own kind, handler and per-tenant limit, never
@@ -200,9 +204,21 @@ class Target:
     facts: StudyFacts
     snapshot_id: UUID
     snapshot_version: int
+    # The words to render inside the image; None when the image has no text.
+    image_text: str | None = None
 
     def text(self, kind: ValidationInputKind) -> str:
-        return self.prompt if kind is ValidationInputKind.BRIEF else self.caption or ""
+        # "" when the version has no text in that field.
+        match kind:
+            case ValidationInputKind.BRIEF:
+                return self.prompt
+            case ValidationInputKind.TEXT:
+                return self.caption or ""
+            case ValidationInputKind.IMAGE_TEXT:
+                return self.image_text or ""
+            case _:
+                # An image has no text of its own (it is checked by NRC-8's own flow).
+                return ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -425,7 +441,18 @@ async def get_validation(
 async def latest_brief_outcome(
     db: AsyncSession, tenant_id: UUID, creative_id: UUID, version: int
 ) -> BriefOutcome | None:
-    # The caller has already checked that the creative is visible.
+    return await latest_outcome(db, tenant_id, creative_id, version, ValidationInputKind.BRIEF)
+
+
+async def latest_outcome(
+    db: AsyncSession,
+    tenant_id: UUID,
+    creative_id: UUID,
+    version: int,
+    input_kind: ValidationInputKind,
+) -> BriefOutcome | None:
+    # The latest finished run of one input kind, for the generation gate. The caller has already
+    # checked that the creative is visible.
     row = (
         await db.execute(
             select(ValidationRun.id, ValidationRun.outcome, ValidationRun.policy_bundle_version)
@@ -433,7 +460,7 @@ async def latest_brief_outcome(
                 ValidationRun.tenant_id == tenant_id,
                 ValidationRun.creative_id == creative_id,
                 ValidationRun.creative_version == version,
-                ValidationRun.input_kind == ValidationInputKind.BRIEF,
+                ValidationRun.input_kind == input_kind,
                 ValidationRun.state == ExecutionState.SUCCEEDED,
             )
             .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
@@ -510,6 +537,7 @@ async def latest_summary(
             active_version=None if active is None else active.version,
         ),
         evaluated_at=run.evaluated_at,
+        asset_id=run.asset_id,
     )
 
 
@@ -528,6 +556,7 @@ async def load_target(
             select(
                 CreativeVersion.prompt,
                 CreativeVersion.caption,
+                CreativeVersion.image_text,
                 CreativeVersion.language,
                 CreativeVersion.channel,
                 CreativeVersion.post_format,
@@ -561,6 +590,7 @@ async def load_target(
     return Target(
         prompt=row.prompt,
         caption=row.caption,
+        image_text=row.image_text,
         language=row.language,
         channel=row.channel,
         post_format=row.post_format,
@@ -586,9 +616,10 @@ async def load_asset_pin(
     """The asset to validate, pinned by hash and S3 version.
 
     It must be an image (for image input) or a video (for video input) the caller can see that
-    belongs to this creative: an upload of the creative's own study, or an image generated for
-    this creative. Anything else looks like "not found" (another tenant's, another study's,
-    another creative's generated image, an image asked for as a video or the reverse).
+    belongs to this creative: an upload of the creative's own study, an image generated for this
+    creative, or an upload's Instagram copy made for it. Anything else looks like "not found"
+    (another tenant's, another study's, another creative's generated image, an image asked for as
+    a video or the reverse).
 
     A video's inspected fields are checked again against today's limits, which may be lower than
     when it was uploaded.
@@ -626,6 +657,8 @@ async def load_asset_pin(
                 or_(
                     and_(Asset.origin == AssetOrigin.UPLOADED, Asset.study_id == Creative.study_id),
                     and_(Asset.origin == AssetOrigin.GENERATED, Asset.creative_id == Creative.id),
+                    # An upload's Instagram copy, made for this creative (NRC-15).
+                    and_(Asset.origin == AssetOrigin.CONVERTED, Asset.creative_id == Creative.id),
                 ),
             )
         )

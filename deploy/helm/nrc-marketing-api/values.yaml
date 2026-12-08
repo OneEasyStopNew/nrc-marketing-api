@@ -1,0 +1,335 @@
+# Defaults for every environment. Environment files (values-staging.yaml) override these.
+# Nothing secret goes in a values file: secrets reach pods from existing Kubernetes Secrets.
+
+image:
+  # The API image (`docker build .`), also run by the connector worker, the migration job and the
+  # upload cleanup job. The media worker has its own (mediaWorker.image). ECR repository URL, e.g.
+  # <account>.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/marketing-api
+  repository: ""
+  # Immutable tag: the git commit SHA. The deploy workflow sets it; empty fails the render.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Non-secret settings, shared by the API and the worker (app/core/config.py names, upper case).
+env:
+  APP_ENV: staging
+  LOG_LEVEL: INFO
+  ENABLE_DOCS: "false"
+  PYTHONDONTWRITEBYTECODE: "1"
+
+# Existing Secrets each workload reads with envFrom. Not in the chart: the deploy workflow builds
+# them from Secrets Manager before each upgrade; docs/deploy.md lists the keys each one needs.
+secrets:
+  api: []
+  # The connector worker and the upload cleanup job.
+  worker: []
+  mediaWorker: []
+  policyWorker: []
+  # The ad spend sync job (NRC-54): the worker database role and the Meta app and token key.
+  adSpend: []
+  migrations: []
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+api:
+  # Deployment, Service, PDB, HPA and TargetGroupBinding name; empty means <release>-api.
+  name: ""
+  replicas: 2
+  serviceAccount:
+    create: true
+    name: nrc-marketing-api
+    # EKS Pod Identity associations are made in Terraform against this name; IRSA would use
+    # eks.amazonaws.com/role-arn here instead.
+    annotations: {}
+  # The internal ALB's subnet CIDRs, so uvicorn trusts X-Forwarded-* only from the load balancer.
+  # Empty: forwarded headers are ignored (client IP shows as the ALB; nothing depends on it yet).
+  forwardedAllowIps: ""
+  resources:
+    requests: {cpu: 250m, memory: 384Mi}
+    limits: {memory: 768Mi}
+  # Seconds the pod keeps serving after it is marked terminating, so the ALB stops sending to it
+  # first. uvicorn then drains for up to 20 s (Dockerfile); the grace period covers both.
+  preStopSleepSeconds: 15
+  terminationGracePeriodSeconds: 45
+  pdb:
+    enabled: true
+    minAvailable: 1
+  hpa:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
+  service:
+    port: 8000
+  # The ALB is managed in Terraform; the AWS Load Balancer Controller registers pod IPs into its
+  # target group through a TargetGroupBinding.
+  targetGroupBinding:
+    enabled: false
+    # Binding name; empty means the API name. The first cutover adopts an existing binding on the
+    # same target group only under this name (deploy/helm-deploy.sh plan says which one it found).
+    name: ""
+    targetGroupARN: ""
+  # A second target group on the same Service: API Gateway sends provider callbacks (/webhooks/...,
+  # outside /v1, e.g. the Meta OAuth callback) to their own target group. Same rules as the
+  # binding above: Helm never deletes it, and only one binding may serve a target group.
+  webhookTargetGroupBinding:
+    enabled: false
+    # Binding name; empty means <API name>-webhooks.
+    name: ""
+    # Required when enabled; the render fails without it.
+    targetGroupARN: ""
+  nodeSelector: {}
+  tolerations: []
+
+worker:
+  # Deployment name; empty means <release>-worker.
+  name: ""
+  # One worker is enough for the demo load; leases make more replicas safe.
+  replicas: 1
+  serviceAccount:
+    create: true
+    name: nrc-marketing-worker
+    annotations: {}
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 1Gi}
+  # The worker finishes or releases its current lease on SIGTERM; give it more than one lease.
+  terminationGracePeriodSeconds: 90
+  nodeSelector: {}
+  tolerations: []
+  # KEDA scaling on the outbox backlog (templates/worker-keda.yaml). Off: `replicas` above
+  # applies. Needs KEDA in the cluster, network access from the KEDA operator to RDS Proxy, and
+  # the connection key below in the worker's Secret (the deploy workflow writes it). No HPA may
+  # target the worker besides the one KEDA creates.
+  keda:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 3
+    # Hard upper bound for maxReplicas: each replica holds up to DB_POOL_SIZE + DB_MAX_OVERFLOW
+    # database connections (docs/capacity.md). Raise it only with that budget.
+    replicaCeiling: 6
+    # Due events per replica before KEDA adds one. More replicas never raise the provider cap
+    # (GENERATION_MAX_IN_FLIGHT_PER_PROVIDER is enforced in the database across workers).
+    eventsPerReplica: 5
+    pollingIntervalSeconds: 30
+    # Also the scale-down stabilization window.
+    cooldownPeriodSeconds: 300
+    # The event types the connector worker leases (app.workers.connector.EVENT_HANDLERS):
+    # generation jobs and, since NRC-7, validation jobs (tests/test_outbox_backlog.py checks it).
+    eventTypes: ["job.run", "validation.run"]
+    connection:
+      # Empty: the first of secrets.worker.
+      secretName: ""
+      secretKey: KEDA_DATABASE_URL
+
+# Media worker (NRC-3, NRC-4, templates/media-worker.yaml): `python -m app.workers.media` inspects
+# completed client uploads (images, videos, policy sources) as marketing_worker, one upload at a
+# time per pod. Off in an environment that has no uploads; without it uploads stay QUARANTINED.
+mediaWorker:
+  enabled: true
+  # Deployment name; empty means <release>-media-worker.
+  name: ""
+  # The worker target of the Dockerfile (`docker build --target worker`): the API image plus
+  # ffmpeg/ffprobe, which the worker refuses to start without. Never the API image.
+  image:
+    # Empty means image.repository (the same ECR repository, a tag of its own).
+    repository: ""
+    # Immutable tag, e.g. <commit>-worker. Required when enabled; the deploy workflow sets it.
+    tag: ""
+  # 0 keeps the Deployment with no pods: use it while the worker can't start (no live malware
+  # scanner yet), so `helm upgrade --wait` isn't held up by a pod in CrashLoopBackOff.
+  replicas: 1
+  serviceAccount:
+    create: true
+    name: nrc-marketing-media-worker
+    annotations: {}
+  resources:
+    # Memory: each ffprobe/ffmpeg child runs under an address-space limit of
+    # VIDEO_TOOL_MEMORY_BYTES (2 GiB by default) and the Python process holds at most one decoded
+    # image (MAX_IMAGE_PIXELS 25 MP, about 100 MB) or one policy source (50 MiB) on top of its own
+    # ~300 MB. The limit sits above 2 GiB + that, so a greedy clip fails inside its own limit (a
+    # clean rejection) before the kernel OOM-kills the whole container (a lost attempt and a
+    # leftover temp file). Most uploads need far less, hence the 1Gi request.
+    # CPU: decoding a clip is CPU-bound and must finish within VIDEO_DECODE_TIMEOUT_SECONDS (120 s);
+    # no CPU limit, so it can use idle node CPU.
+    # Ephemeral storage: the /tmp emptyDir below (512Mi) plus logs.
+    requests: {cpu: 500m, memory: 1Gi, ephemeral-storage: 512Mi}
+    limits: {memory: 2560Mi, ephemeral-storage: 1Gi}
+  # /tmp (TMPDIR is unset, so tempfile uses it): each upload streams to a temp directory that is
+  # removed when the inspection ends, one upload at a time, at most UPLOAD_VIDEO_MAX_BYTES
+  # (100 MiB; images 20 MiB, policy sources 50 MiB). A container restart (OOM kill) skips that
+  # cleanup and the emptyDir survives it, so a leftover can sit next to the next upload: 2 x 100
+  # MiB, with room for one more leftover in 512Mi. Above the limit the kubelet evicts the pod and
+  # its replacement starts with an empty /tmp. Raise it with UPLOAD_VIDEO_MAX_BYTES.
+  tmpSizeLimit: 512Mi
+  # On SIGTERM the worker stops leasing once its current batch (up to WORKER_MAX_EVENTS_PER_RUN
+  # uploads, leased one at a time) ends. One video is a download, a probe (30 s) and a decode
+  # (120 s at most). A pod killed mid-inspection costs that upload one of its
+  # MEDIA_INSPECTION_MAX_ATTEMPTS; its lease expires and another pod picks it up.
+  terminationGracePeriodSeconds: 180
+  nodeSelector: {}
+  tolerations: []
+
+# Policy worker (NRC-4, templates/policy-worker.yaml): `python -m app.workers.policy` extracts the
+# clauses of registered policy sources and builds approved bundles' indexes, as marketing_worker,
+# one item at a time per pod. It runs the API image and refuses to start without
+# POLICY_SOURCE_BUCKET. Without it sources stay PENDING and bundles never become READY.
+policyWorker:
+  enabled: true
+  # Deployment name; empty means <release>-policy-worker.
+  name: ""
+  # Leases make more replicas safe; one is enough for a handful of policy files.
+  replicas: 1
+  serviceAccount:
+    create: true
+    name: nrc-marketing-policy-worker
+    annotations: {}
+  resources:
+    # Memory: the worker reads one source (at most POLICY_SOURCE_MAX_BYTES, 50 MiB) and hands it
+    # to a spawned child process that parses it with pypdf (POLICY_SOURCE_MAX_PAGES 500,
+    # POLICY_EXTRACTION_MAX_CHARS 5M). The parent is about 300 MB, the child a fresh interpreter
+    # plus the file, pypdf's objects and the text: about 800 MB at the worst case. Past the limit
+    # the kernel kills the biggest process, the child, and that source ends as UNREADABLE
+    # (app.services.policy_extraction). Most files need far less.
+    # CPU: parsing is CPU-bound and must finish within POLICY_EXTRACTION_TIMEOUT_SECONDS (30 s);
+    # no CPU limit, so it can use idle node CPU.
+    requests: {cpu: 250m, memory: 512Mi, ephemeral-storage: 128Mi}
+    limits: {memory: 1536Mi, ephemeral-storage: 512Mi}
+  # On SIGTERM the worker takes no new lease; the current extraction ends within its 30 s timeout
+  # and an index build writes in one transaction. A pod killed mid-item costs it one of its
+  # POLICY_WORKER_MAX_ATTEMPTS; its lease expires and another pod picks it up.
+  terminationGracePeriodSeconds: 90
+  nodeSelector: {}
+  tolerations: []
+
+# Upload cleanup (NRC-3, templates/upload-cleanup-cronjob.yaml): a CronJob that runs
+# `python -m app.workers.cleanup` once per schedule as marketing_worker (WORKER_DATABASE_URL from
+# secrets.worker). Off by default: it needs a versioned bucket and its own Pod Identity role with
+# s3:GetBucketVersioning and s3:ListBucketVersions on uploads/ and generated-images/, plus
+# s3:DeleteObjectVersion there for delete mode (README.md). It deletes nothing unless
+# env.UPLOAD_CLEANUP_MODE is "delete"; the app's default is dry_run, and production refuses
+# delete until NRC confirms the retention policy.
+uploadCleanup:
+  enabled: false
+  # CronJob name; empty means <release>-upload-cleanup.
+  name: ""
+  # Hourly, off the hour. Retentions are hours to days, and a run reads at most
+  # UPLOAD_CLEANUP_MAX_PAGES listing pages per folder, then the next run continues.
+  schedule: "17 * * * *"
+  timeZone: Etc/UTC
+  # A run missed by more than this (cluster down, previous run still going) is skipped.
+  startingDeadlineSeconds: 600
+  # Longest a run may take. A run stopped here leaves open intents the next run settles.
+  activeDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  serviceAccount:
+    # Its own account, so only this job's AWS role may delete object versions.
+    create: true
+    name: nrc-marketing-upload-cleanup
+    annotations: {}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 512Mi}
+  nodeSelector: {}
+  tolerations: []
+
+# Ad spend sync (NRC-54, templates/ad-spend-sync-cronjob.yaml): a CronJob that runs one pass of
+# `python -m app.workers.ad_spend` per schedule and exits: it reads spend and results from Meta for
+# every ad account that is due, one after another, as marketing_worker. Needs secrets.adSpend (the
+# worker database Secret and the Meta Secret); the render fails without it. It also needs
+# env.AD_SPEND_SYNC_ENABLED "true": the app's default is off, and the job then exits 0 at once
+# without calling Meta. That setting is in the shared ConfigMap, so it also lets admins ask for a
+# sync through the API (otherwise 501).
+adSpendSync:
+  enabled: false
+  # CronJob name; empty means <release>-ad-spend-sync.
+  name: ""
+  # Every 15 minutes, off the quarter hours (the upload cleanup runs at :17). A set is due again
+  # AD_SPEND_SYNC_INTERVAL_SECONDS (1 h) after its last sync *started*, and a run lists the due
+  # sets when it starts. With an hourly schedule a set synced a few seconds into one run would not
+  # be due yet when the next run starts, and would wait for the run after: every 2 h. A run that
+  # finds nothing due costs one query. tests/test_chart_values.py keeps the gap between runs
+  # below the interval.
+  schedule: "7,22,37,52 * * * *"
+  timeZone: Etc/UTC
+  # A run missed by more than this (cluster down, previous run still going) is skipped; the next
+  # one comes within 15 minutes.
+  startingDeadlineSeconds: 300
+  # Longest a run may take: up to AD_SPEND_SYNC_BATCH_SIZE (50) sets, one after another. At the
+  # deadline the pod gets SIGTERM, so the running set is cancelled cleanly (CANCELLED, figures
+  # kept) and the sets not reached wait for the next run.
+  activeDeadlineSeconds: 1800
+  # No retry in place: one set's failure is recorded on that set with a backoff, and a run that
+  # fails as a whole (no database, missing Meta Secret) fails the same way again at once.
+  backoffLimit: 0
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  # Above AD_SPEND_STOP_GRACE_SECONDS (20): the running sync gets that long after SIGTERM, then is
+  # cancelled and frees its set (one database write) before the process exits. A pod killed before
+  # that leaves its set held until the lease runs out. tests/test_chart_values.py checks it.
+  terminationGracePeriodSeconds: 60
+  serviceAccount:
+    # Not created by the chart. Empty means the connector worker's account (worker.serviceAccount):
+    # the sync needs no AWS access, only the database and Meta.
+    name: ""
+  resources:
+    # One Python process (about 300 MB with the app loaded) holding one ad account's report at a
+    # time; Meta's report is paged and a too-large one is refused (REPORT_TOO_LARGE).
+    requests: {cpu: 100m, memory: 384Mi}
+    limits: {memory: 768Mi}
+  nodeSelector: {}
+  tolerations: []
+
+# NetworkPolicies (templates/networkpolicies.yaml): default deny for every pod of the release,
+# then only what each workload uses. Off by default: enforcement needs the VPC CNI network
+# policy agent (vpc-cni add-on, enableNetworkPolicy=true), and the CIDRs below come from infra.
+networkPolicy:
+  enabled: false
+  # Required when enabled: the internal ALB's subnet CIDRs, the only source of API traffic.
+  apiIngressCIDRs: []
+  postgres:
+    # Required when enabled: the RDS Proxy subnets (or the VPC CIDR).
+    cidrs: []
+    port: 5432
+  # HTTPS for S3, Secrets Manager, Cognito JWKS, Bedrock, Higgsfield and its output CDN, and
+  # Meta's Graph API. These are public endpoints on changing addresses, so port 443 anywhere;
+  # narrow it to VPC endpoint subnets once every one of them has an endpoint (Higgsfield and Meta
+  # never will).
+  httpsCIDRs: ["0.0.0.0/0"]
+  dns:
+    namespaceLabels: {kubernetes.io/metadata.name: kube-system}
+    podLabels: {k8s-app: kube-dns}
+  # EKS Pod Identity agent on each node: where the API and the worker get AWS credentials.
+  # IPv6 clusters use fd00:ec2::23/128.
+  podIdentityAgent:
+    enabled: true
+    cidrs: ["169.254.170.23/32"]
+    port: 80
+
+migrations:
+  enabled: true
+  serviceAccount:
+    create: true
+    name: nrc-marketing-migrations
+    annotations: {}
+  # Also reset the two login roles' passwords from the secret, so a rotated secret applies.
+  setRolePasswords: true
+  activeDeadlineSeconds: 600
+  # Keep a finished job for a day so its logs can be read.
+  ttlSecondsAfterFinished: 86400
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 512Mi}

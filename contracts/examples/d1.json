@@ -59,8 +59,10 @@
       ],
       "languages": ["en"],
       "post_formats": [
-        {"channel": "facebook", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": ["headline", "call_to_action", "destination_url"]},
-        {"channel": "facebook", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": ["call_to_action", "destination_url"]}
+        {"channel": "facebook", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": ["headline", "call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
+        {"channel": "facebook", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": ["call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
+        {"channel": "instagram", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"},
+        {"channel": "instagram", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"}
       ],
       "call_to_actions": ["learn_more", "sign_up", "apply_now", "contact_us"],
       "active_policy": {"policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06", "version": 1, "name": "[SYNTHETIC] Demo recruitment advertising rules", "is_synthetic": true, "rule_count": 9}
@@ -270,8 +272,10 @@
     "body": {
       "languages": ["en"],
       "post_formats": [
-        {"channel": "facebook", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": ["headline", "call_to_action", "destination_url"]},
-        {"channel": "facebook", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": ["call_to_action", "destination_url"]}
+        {"channel": "facebook", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": ["headline", "call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
+        {"channel": "facebook", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": ["call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
+        {"channel": "instagram", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"},
+        {"channel": "instagram", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"}
       ],
       "call_to_actions": ["learn_more", "sign_up", "apply_now", "contact_us"],
       "text_limits": {
@@ -382,6 +386,42 @@
       "brief_issues": []
     }
   },
+  "creative_detail_checked": {
+    "request": "GET /v1/marketing/creatives/9f4b2c1e-7d6a-4e8b-a3c5-1d2e3f4a5b06  after the brief, caption and image checks of version 1 finished",
+    "status": 200,
+    "headers": {"ETag": "\"1\""},
+    "schema": "CreativeRead",
+    "body": {
+      "id": "9f4b2c1e-7d6a-4e8b-a3c5-1d2e3f4a5b06",
+      "study_id": "c3a1f9d2-5b7e-4f10-8d2a-6e9b4c7a2b02",
+      "version": 1,
+      "original_prompt": "Invite adults with high blood pressure to learn about our research study.",
+      "current_prompt": "Invite adults with high blood pressure to learn about our research study.",
+      "caption": "Learn about a blood pressure research study near you.",
+      "image_text": "High blood pressure?\nSee if you qualify",
+      "headline": "See if you qualify for a blood pressure study",
+      "call_to_action": "learn_more",
+      "destination_url": "https://example.org/synthetic-demo-study",
+      "site": "Synthetic Demo Site",
+      "audience": "Adults 18 to 75 told they have high blood pressure",
+      "visual_instructions": "Warm, natural light. A middle-aged adult reading at home. No medical equipment.",
+      "language": "en",
+      "channel": "facebook",
+      "post_format": "feed_image",
+      "study_snapshot_id": "e5d2a8c4-1f3b-4a6d-9c7e-8b2f5d1a3c03",
+      "study_snapshot_version": 1,
+      "asset_id": "7b2e4c9a-1d3f-4a5b-8c6d-2e9f1a3b4c11",
+      "created_by": "3c8f1a2b-4d5e-4f60-8a7b-9c0d1e2f3a05",
+      "created_at": "2026-11-04T10:15:00Z",
+      "updated_at": "2026-11-04T10:15:00Z",
+      "validation_runs": [
+        {"validation_run_id": "5a1c3e7b-2d4f-4b6a-9c8e-0f1a2b3c4d21", "input_kind": "brief", "creative_version": 1, "state": "SUCCEEDED", "outcome": "PASS", "is_current": true, "evaluated_at": "2026-11-04T10:16:10Z", "asset_id": null},
+        {"validation_run_id": "5a1c3e7b-2d4f-4b6a-9c8e-0f1a2b3c4d22", "input_kind": "text", "creative_version": 1, "state": "SUCCEEDED", "outcome": "PASS", "is_current": true, "evaluated_at": "2026-11-04T10:16:12Z", "asset_id": null},
+        {"validation_run_id": "5a1c3e7b-2d4f-4b6a-9c8e-0f1a2b3c4d23", "input_kind": "image", "creative_version": 1, "state": "SUCCEEDED", "outcome": "NEEDS_REVIEW", "is_current": true, "evaluated_at": "2026-11-04T10:19:40Z", "asset_id": "7b2e4c9a-1d3f-4a5b-8c6d-2e9f1a3b4c11"}
+      ],
+      "brief_issues": []
+    }
+  },
   "creative_versions": {
     "request": "GET /v1/marketing/creatives/9f4b2c1e-.../versions?limit=20",
     "status": 200,
@@ -403,6 +443,7 @@
           "language": "en",
           "channel": "facebook",
           "post_format": "feed_image",
+          "asset_id": null,
           "created_by": "3c8f1a2b-4d5e-4f60-8a7b-9c0d1e2f3a05",
           "created_by_name": "Priya Shah",
           "created_at": "2026-11-04T10:20:00Z"
@@ -422,6 +463,7 @@
           "language": "en",
           "channel": "facebook",
           "post_format": "feed_image",
+          "asset_id": "7b2e4c9a-1d3f-4a5b-8c6d-2e9f1a3b4c11",
           "created_by": "3c8f1a2b-4d5e-4f60-8a7b-9c0d1e2f3a05",
           "created_by_name": "Priya Shah",
           "created_at": "2026-11-04T10:15:00Z"
@@ -467,11 +509,17 @@
     "schema": "ErrorBody",
     "body": {"code": "STUDY_CLOSED", "message": "Recruitment for this study has ended, so new creatives cannot be started.", "request_id": "5f0c2b8e-6a1d-4b3c-9e7f-0a1b2c3d4e23", "details": {"recruitment": "past"}, "retryable": false}
   },
-  "error_409_not_eligible": {
-    "request": "POST /creative-jobs for a version that has not passed brief validation",
+  "error_409_validation_not_passed": {
+    "request": "POST /creative-jobs for a version whose brief has not been validated yet",
     "status": 409,
     "schema": "ErrorBody",
-    "body": {"code": "GENERATION_NOT_ELIGIBLE", "message": "This creative version has not passed brief validation yet.", "request_id": "5f0c2b8e-6a1d-4b3c-9e7f-0a1b2c3d4e19", "details": {"reason": "NOT_VALIDATED"}, "retryable": false}
+    "body": {"code": "VALIDATION_NOT_PASSED", "message": "Validate the brief for this version before generating.", "request_id": "5f0c2b8e-6a1d-4b3c-9e7f-0a1b2c3d4e19", "details": {"validation_run_id": null, "status": "NOT_VALIDATED"}, "retryable": false}
+  },
+  "error_409_not_eligible": {
+    "request": "POST /creative-jobs after the study closed to recruitment",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {"code": "GENERATION_NOT_ELIGIBLE", "message": "This creative version cannot be sent for image generation.", "request_id": "5f0c2b8e-6a1d-4b3c-9e7f-0a1b2c3d4e22", "details": {"reason": "STUDY_CLOSED"}, "retryable": false}
   },
   "error_409_no_active_policy": {
     "request": "POST /validations in a tenant that has no policy yet",

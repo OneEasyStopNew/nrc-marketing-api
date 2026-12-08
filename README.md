@@ -180,9 +180,11 @@ read-only), and `uv run python -m scripts.job_operations` replays or settles one
 Job states, cancel, replay, settle and the provider limits:
 [docs/runbooks/durable-jobs.md](docs/runbooks/durable-jobs.md).
 
-The same worker sends scheduled Facebook posts (NRC-14). `PUBLISHING_MODE` defaults to `off`;
-`simulator` publishes to an in-memory, clearly simulated Page. Until NRC-12 approvals are wired
-every publication is BLOCKED (`APPROVAL_GUARD_UNAVAILABLE`). Flow, states and settings:
+The same worker sends scheduled Facebook posts (NRC-14) and Instagram images and Reels
+(NRC-15, [docs/instagram-publishing.md](docs/instagram-publishing.md)). `PUBLISHING_MODE`
+defaults to `off`; `simulator` publishes to an in-memory, clearly simulated Page and
+Instagram account. Every post passes NRC-12's approval guard and NRC-31's publish gate when it
+is scheduled and again when it is sent. Flow, states and settings:
 [docs/publications.md](docs/publications.md); UNKNOWN outcomes:
 [docs/runbooks/publication-unknown.md](docs/runbooks/publication-unknown.md).
 
@@ -233,6 +235,13 @@ uv run alembic check
 uv run pytest            # uses the marketing_test database; each test is rolled back
 ```
 
+## Design records
+
+- `docs/adr/0001-marketing-service-foundation.md`: service ownership, contract versions, tenancy
+  rules and how to add a module.
+- `docs/migrations.md`: how to write a migration, roll back a release and repair forward, and what
+  each downgrade would destroy.
+
 ## Contract for the frontend
 
 - `contracts/openapi.json` is the spec. Regenerate it with `uv run python -m scripts.export_openapi`.
@@ -261,10 +270,9 @@ Policy and generation:
   `/context` carries a summary in `active_policy`. The seeded policy is synthetic demo rules
   paraphrased from public FDA recruitment-advertising guidance, not the approved client policy.
 - `GET /creatives/{id}/generation-eligibility[?version=N]` says whether generation may start and why
-  not (`reason`). The generation job calls `app.services.eligibility.check_generation_eligibility`
-  and raises `GenerationNotEligibleError` (409 `GENERATION_NOT_ELIGIBLE`) unless it is eligible.
-  Only the latest stored brief run of that exact version counts, and only if it was checked against
-  the current policy version.
+  not (`reason`). `POST /creative-jobs` runs the same check and answers with the errors listed under
+  "Demo stubs" below. Only the latest stored brief run of that exact version counts, and only if it
+  was checked against the current policy version.
 
 Validation (NRC-7):
 
@@ -291,6 +299,22 @@ Validation (NRC-7):
   is queued under its own limits; the connector worker runs it. With `simulator` the run is
   labelled SIMULATED (a simulated judge, transcript and OCR: never evidence, and it can't PASS).
   A video that no longer meets the current upload limits answers 422 `UNSUPPORTED_MEDIA`.
+
+Creative detail and version history (NRC-2):
+
+- `GET /creatives/{id}` returns `validation_runs`: the newest stored run of each check (`brief`,
+  `text`, `image`, `image_text`) of the current version, in that order. A check that has not run,
+  or is still queued, is not listed (poll `GET /validations/{id}` for those). `is_current` is the
+  same as on `GET /validations/{id}`; image runs carry the `asset_id` they checked. An edit starts
+  a new version with no runs.
+- `asset_id` on the creative is the newest image generated for the current version. Each item of
+  `GET /creatives/{id}/versions` has its own `asset_id` by the same rule, so an older version's
+  image can be shown (`GET /assets/{asset_id}` signs a URL). An edit does not carry the image
+  forward: approval needs an image generated, and validated, for that exact version.
+  There is no restore of an older version yet.
+- `created_by_name` is the author's display name in this tenant, the same source as approvals and
+  the media library. It is null when the membership has none: show `created_by`, or set names with
+  `grant_access --display-name`.
 
 ## Demo stubs (frontend integration before D3-D5)
 
@@ -345,8 +369,9 @@ machine that ran `init`.
 Uploads go straight from the browser to the bucket through a short-lived presigned PUT; the API
 never proxies file bytes. `POST /assets/{id}/complete` puts an upload in quarantine, and the media
 worker inspects it (size and SHA-256, the decoded image type and pixel cap or, for a video, its
-container, codecs, duration, resolution and frame rate, then a malware scan) before it becomes
-`READY` and an asset. In a third terminal:
+container, codecs, duration, resolution and frame rate) before it becomes `READY` and an asset.
+The malware verdict comes first: no parser reads a file that has no clean verdict. In a third
+terminal:
 
 ```powershell
 uv run python -m app.workers.media
@@ -354,8 +379,21 @@ uv run python -m app.workers.media
 
 Locally set `MALWARE_SCAN_MODE=simulator` (as in the example environment file): every verdict is
 then labelled SIMULATED, in the API (`scan.simulated: true`) and in the logs. The default, `live`,
-refuses to start because no real scanner is chosen yet, and `simulator` is refused outside local
-and demo. The flow for the frontend and the examples are in `contracts/examples/uploads.md`.
+uses GuardDuty Malware Protection for S3, and `simulator` is refused outside local and demo. The
+flow for the frontend and the examples are in `contracts/examples/uploads.md`.
+
+In live mode GuardDuty scans every new object version under `uploads/` (media bucket and policy
+source bucket) on its own. The media worker reads its verdict from the `GuardDutyMalwareScanStatus`
+tag of the exact version the upload was pinned to, in the upload's own bucket. Only
+`NO_THREATS_FOUND` makes an upload `READY`.
+
+| GuardDuty result | Upload |
+|---|---|
+| `NO_THREATS_FOUND` | clean; the file checks run, then `READY` |
+| `THREATS_FOUND` | `REJECTED` `MALWARE_DETECTED` (the cleanup job deletes the bytes) |
+| `UNSUPPORTED` | `REJECTED` `INSPECTION_FAILED` at once (logged at ERROR) |
+| `ACCESS_DENIED`, `FAILED` | waits as `QUARANTINED` `SCAN_UNAVAILABLE` (logged at ERROR); `INSPECTION_FAILED` when `MEDIA_INSPECTION_RETRY_WINDOW_SECONDS` ends |
+| no tag yet, an unknown value, a tag on another version | waits like the line above; WARNING after `MALWARE_SCAN_STALE_AFTER_SECONDS` |
 
 Videos (MP4) are read by `ffprobe`, which the media worker runs as a child process that is killed
 at `VIDEO_INSPECT_TIMEOUT_SECONDS`; install ffmpeg locally (`winget install --id Gyan.FFmpeg -e`
@@ -408,6 +446,21 @@ those two folders are never deleted; an operator can keep a rejected upload's by
   the scan, which moves on to later pages. The version is still in storage, so the next full pass
   tries it again (once per pass when a page limit applies). `stray_scan_truncated=True` in the summary
   means this run paused a folder; raise the limit or run more often to finish passes sooner.
+
+### Ad spend sync (NRC-54)
+
+Reads spend, impressions, clicks, results and status per campaign and ad of each bound Meta ad
+account (NRC-51), and raises a pacing alert when spend runs ahead of budget. Off unless
+`AD_SPEND_SYNC_ENABLED=true`. One run syncs the due ad accounts and exits; schedule it (every
+15 minutes is enough). It connects as `marketing_worker` (`WORKER_DATABASE_URL`) and needs
+`META_APP_ID`, `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`:
+
+```powershell
+uv run python -m app.workers.ad_spend
+```
+
+Endpoints, freshness, the pacing formula, throttling and what is still pending:
+`docs/meta-ads-spend.md`.
 
 ### Policy source extraction (NRC-4)
 
@@ -496,13 +549,21 @@ Sign-off before activating a real (non-synthetic) bundle:
   and complete returns 503 instead of the retryable 409); the media
   worker's role needs `s3:GetObject` and `s3:GetObjectVersion` there; for videos the worker pod
   also needs the image with ffprobe and ephemeral storage of at least twice
-  `UPLOAD_VIDEO_MAX_BYTES`; a real malware scanner (until then the media worker refuses
-  to start there, so uploads stay `QUARANTINED`).
+  `UPLOAD_VIDEO_MAX_BYTES`.
+- Malware scan (NRC-3): GuardDuty Malware Protection for S3 on `uploads/` in the media bucket and
+  the policy source bucket, with object tagging on. The media worker's role needs
+  `s3:GetObjectVersionTagging` on `uploads/*` in both buckets (the tag of the pinned version).
+  The API role can write tags on `uploads/`, so a bucket policy on each bucket should deny
+  `s3:PutObjectTagging` and `s3:PutObjectVersionTagging` of the `GuardDutyMalwareScanStatus` tag
+  to everyone but GuardDuty's service role; otherwise an upload could set its own clean verdict.
 - Upload cleanup (NRC-3): a versioned bucket; a schedule for `python -m app.workers.cleanup` with
   `WORKER_DATABASE_URL`; its role needs `s3:GetBucketVersioning`, `s3:ListBucketVersions` limited
   to `uploads/` and `generated-images/`, and `s3:DeleteObjectVersion` on those two folders only.
   Without the delete permission a `delete` run logs failures and retries; `dry_run` needs only the
   first two.
+- Ad spend sync (NRC-54): a schedule for `python -m app.workers.ad_spend` with
+  `WORKER_DATABASE_URL`, the Meta app settings and `TOKEN_ENCRYPTION_KEY`, and
+  `AD_SPEND_SYNC_ENABLED=true`; NRC's ad account bound through NRC-51.
 
 ## Not done yet
 

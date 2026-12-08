@@ -1,0 +1,171 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+{{- if not $np.apiIngressCIDRs }}
+{{- fail "networkPolicy.apiIngressCIDRs is required when networkPolicy.enabled: the internal ALB's subnet CIDRs" }}
+{{- end }}
+{{- if not $np.postgres.cidrs }}
+{{- fail "networkPolicy.postgres.cidrs is required when networkPolicy.enabled: the RDS Proxy subnets (or the VPC CIDR)" }}
+{{- end }}
+# Every pod of this release: nothing in or out unless a policy below allows it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-default-deny
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress, Egress]
+---
+# API: requests only from the internal ALB (target type ip, so the ALB's own subnet addresses).
+# Kubelet probes come from the node, which network policy implementations always allow.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nrc.apiName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "nrc.selector" (dict "root" . "component" "api") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- range $np.apiIngressCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 8000}
+  egress:
+    {{- include "nrc.egressBase" $np | nindent 4 }}
+    {{- include "nrc.egressAws" $np | nindent 4 }}
+---
+# Connector worker: no inbound traffic at all (it has no port); out as the API.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nrc.workerName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "nrc.selector" (dict "root" . "component" "worker") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "nrc.egressBase" $np | nindent 4 }}
+    {{- include "nrc.egressAws" $np | nindent 4 }}
+{{- if .Values.mediaWorker.enabled }}
+---
+# Media worker: no inbound traffic; out to Postgres, S3 (HTTPS) and the Pod Identity agent.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nrc.mediaWorkerName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: media-worker
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "nrc.selector" (dict "root" . "component" "media-worker") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "nrc.egressBase" $np | nindent 4 }}
+    {{- include "nrc.egressAws" $np | nindent 4 }}
+{{- end }}
+{{- if .Values.policyWorker.enabled }}
+---
+# Policy worker: no inbound traffic; out to Postgres, S3 and Bedrock (HTTPS) and the Pod Identity
+# agent.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nrc.policyWorkerName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: policy-worker
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "nrc.selector" (dict "root" . "component" "policy-worker") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "nrc.egressBase" $np | nindent 4 }}
+    {{- include "nrc.egressAws" $np | nindent 4 }}
+{{- end }}
+{{- if .Values.uploadCleanup.enabled }}
+---
+# Upload cleanup job: no inbound traffic; out to Postgres, S3 (HTTPS) and the Pod Identity agent.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nrc.uploadCleanupName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: upload-cleanup
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "nrc.selector" (dict "root" . "component" "upload-cleanup") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "nrc.egressBase" $np | nindent 4 }}
+    {{- include "nrc.egressAws" $np | nindent 4 }}
+{{- end }}
+{{- if .Values.adSpendSync.enabled }}
+---
+# Ad spend sync job: no inbound traffic; out to Postgres and the Graph API (HTTPS). It uses no AWS
+# service, so no Pod Identity agent.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "nrc.adSpendSyncName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ad-spend-sync
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "nrc.selector" (dict "root" . "component" "ad-spend-sync") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "nrc.egressBase" $np | nindent 4 }}
+    - to:
+        {{- range $np.httpsCIDRs }}
+        - ipBlock: {cidr: {{ . | quote }}}
+        {{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+{{- end }}
+{{- if .Values.migrations.enabled }}
+---
+# Migration job: DNS and Postgres only (no AWS access). A hook like the job itself, so on a first
+# install it exists before the job runs, while the default-deny policy above does not yet; it
+# therefore denies ingress on its own. Hooks are not removed by `helm uninstall`.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-migrations
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrations
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: migrations
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "nrc.egressBase" $np | nindent 4 }}
+{{- end }}
+{{- end }}

@@ -9,10 +9,11 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, HttpUrl, UrlC
 MAX_PROMPT_CHARS = 4000
 MAX_CAPTION_CHARS = 2200  # Instagram's limit, the stricter of the two first-pass channels
 MAX_REVIEW_TEXT_CHARS = 2000
-# Text rendered inside the image. The brief and this text must fit the provider's 1,448 limit.
+# Text rendered inside the image, one line per line.
 MAX_IMAGE_TEXT_CHARS = 300
 MAX_IMAGE_TEXT_LINES = 6
-# Ideogram's limit for the prompt plus the image text; the generation gate (NRC-7) enforces it.
+# Ideogram's limit on the whole prompt (template, brief and image text). Informational: admission
+# enforces the real prompt against `PinnedModel.max_prompt_chars` (jobs._check_request_fits).
 MAX_GENERATION_TEXT_CHARS = 1448
 # Brief fields (NRC-2). Lengths are checked after NFC, which can make text longer.
 MAX_HEADLINE_CHARS = 150

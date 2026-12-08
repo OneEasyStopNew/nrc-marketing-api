@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import RedirectResponse
 
 from app.api.deps import CreativeReader, DbSession, require_capability
+from app.api.youtube_deps import DisconnectHookDep
 from app.auth.access import Capability, TenantContext
 from app.schemas.channel_accounts import (
     ChannelAccountList,
@@ -20,7 +21,7 @@ from app.schemas.channel_accounts import (
 from app.schemas.common import ErrorBody
 from app.services import channel_accounts
 from app.services.channel_accounts import CALLBACK_PATH, MetaConfig, require_config
-from app.services.meta_graph import MetaGraph
+from app.services.meta_graph import MetaConnectGraph
 
 router = APIRouter(tags=["channel-accounts"])
 callback_router = APIRouter(tags=["webhooks"])
@@ -35,21 +36,32 @@ async def get_meta_config(request: Request) -> MetaConfig:
     return require_config(config)
 
 
-async def get_meta_graph(request: Request) -> MetaGraph:
-    graph: MetaGraph = request.app.state.meta_graph
+async def get_meta_graph(request: Request) -> MetaConnectGraph:
+    graph: MetaConnectGraph = request.app.state.meta_graph
     return graph
 
 
 MetaConfigDep = Annotated[MetaConfig, Depends(get_meta_config)]
-MetaGraphDep = Annotated[MetaGraph, Depends(get_meta_graph)]
+MetaGraphDep = Annotated[MetaConnectGraph, Depends(get_meta_graph)]
 _NOT_CONFIGURED: dict[int | str, dict[str, Any]] = {
     501: {"model": ErrorBody, "description": "Meta is not configured here."}
+}
+# Meta's check and reconnect refuse other providers' accounts: Threads (NRC-34) and YouTube
+# (NRC-37) accounts with ACCOUNT_CHANNEL_MISMATCH, LinkedIn accounts (NRC-36) with
+# ACCOUNT_PROVIDER_MISMATCH, others such as TikTok (NRC-35) with WRONG_CHANNEL (details.use names
+# the path that handles them).
+_WRONG_CHANNEL: dict[int | str, dict[str, Any]] = {
+    409: {
+        "model": ErrorBody,
+        "description": "ACCOUNT_CHANNEL_MISMATCH (Threads, YouTube), ACCOUNT_PROVIDER_MISMATCH "
+        "(LinkedIn) or WRONG_CHANNEL: not a Facebook or Instagram account.",
+    }
 }
 
 
 @router.get(
     "/channel-accounts",
-    summary="Connected Facebook Pages and Instagram accounts",
+    summary="Connected Facebook Pages, Instagram accounts and YouTube channels",
     description="Includes disconnected accounts (state DISCONNECTED) so history stays readable.",
     responses={404: {"model": ErrorBody, "description": "Unknown cursor."}},
 )
@@ -118,7 +130,7 @@ async def bind_meta_accounts(
     summary="Start a Meta login that refreshes one account",
     description="Same browser flow as connect; the callback refreshes this account directly and "
     "redirects with meta_connect=reconnected (or failed).",
-    responses={404: {"model": ErrorBody}, **_NOT_CONFIGURED},
+    responses={404: {"model": ErrorBody}, **_WRONG_CHANNEL, **_NOT_CONFIGURED},
 )
 async def reconnect_channel_account(
     account_id: UUID,
@@ -137,6 +149,7 @@ async def reconnect_channel_account(
     summary="Ask Meta for the account's current access and permissions",
     responses={
         404: {"model": ErrorBody},
+        **_WRONG_CHANNEL,
         503: {"model": ErrorBody, "description": "Meta did not answer."},
         **_NOT_CONFIGURED,
     },
@@ -154,13 +167,14 @@ async def check_channel_account(
 @router.post(
     "/channel-accounts/{account_id}/disconnect",
     summary="Stop publishing to an account and forget its token",
-    description="The account stays listed as DISCONNECTED. Posts already live are not removed.",
+    description="The account stays listed as DISCONNECTED. Posts already live are not removed. "
+    "For a YouTube channel the Google grant is also revoked (best effort).",
     responses={404: {"model": ErrorBody}},
 )
 async def disconnect_channel_account(
-    account_id: UUID, ctx: AccountAdmin, db: DbSession
+    account_id: UUID, ctx: AccountAdmin, db: DbSession, before_wipe: DisconnectHookDep
 ) -> ChannelAccountRead:
-    return await channel_accounts.disconnect(db, ctx, account_id)
+    return await channel_accounts.disconnect(db, ctx, account_id, before_wipe=before_wipe)
 
 
 @callback_router.get(CALLBACK_PATH, include_in_schema=False)

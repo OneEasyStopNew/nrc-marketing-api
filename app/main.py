@@ -1,5 +1,6 @@
 # Application factory. Run with: uvicorn app.main:create_app --factory
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -12,13 +13,19 @@ from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 
 from app.api.errors import COMMON_ERROR_RESPONSES, register_exception_handlers
 from app.api.routes import (
+    ad_accounts,
+    ad_runs,
+    ad_spend,
+    analytics,
     approvals,
     assets,
     channel_accounts,
+    client_creatives,
     creatives,
     demo_files,
     health,
     jobs,
+    linkedin_accounts,
     me,
     policies,
     policy_admin,
@@ -26,19 +33,37 @@ from app.api.routes import (
     publications,
     social_access,
     studies,
+    threads,
+    tiktok_accounts,
     workflows,
+    youtube,
 )
 from app.auth.tokens import JwksClient, LocalJwks, SigningKeyProvider
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.core.request_context import REQUEST_ID_HEADER, RequestContextMiddleware
+from app.core.tracing import (
+    API_SERVICE_NAME,
+    configure_tracing,
+    instrument_app,
+    instrument_engine,
+)
 from app.db.session import create_engine, create_sessionmaker
 from app.services.channel_accounts import meta_config
 from app.services.demo_stubs import DemoStubs
+from app.services.linkedin_accounts import linkedin_config
+from app.services.linkedin_api import HttpLinkedInApi
 from app.services.media import configure_pillow
 from app.services.meta_graph import HttpMetaGraph
+from app.services.providers.meta_ads_api import build_meta_ads_api
 from app.services.publication_approval import build_approval_guard
 from app.services.storage import ObjectStorage
+from app.services.threads_accounts import threads_config
+from app.services.threads_api import HttpThreadsApi
+from app.services.tiktok_accounts import tiktok_config
+from app.services.tiktok_api import HttpTikTokApi
+from app.services.youtube_accounts import youtube_config
+from app.services.youtube_api import HttpYouTubeApi
 
 API_PREFIX = "/v1/marketing"
 API_VERSION = "0.1.0"
@@ -51,6 +76,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     configure_pillow(settings)
     engine = create_engine(settings)
+    tracer_provider = app.state.tracer_provider
+    if tracer_provider is not None:
+        instrument_engine(engine, tracer_provider)
     try:
         async with httpx.AsyncClient(timeout=settings.http_timeout_seconds) as http:
             app.state.sessionmaker = create_sessionmaker(engine)
@@ -76,6 +104,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # NRC-12's dispatch guard (None only in a build without it: publications fail closed).
             app.state.approval_guard = build_approval_guard()
             app.state.meta_config = meta_config(settings)
+            # NRC-52: None unless ADS_MODE is simulator or live (ad commands answer 501).
+            app.state.meta_ads_api = build_meta_ads_api(settings, http)
             app.state.meta_graph = (
                 HttpMetaGraph(
                     http,
@@ -87,9 +117,65 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 if settings.meta_app_id and settings.meta_app_secret
                 else None
             )
+            # Without every Google setting, connecting YouTube answers 501; listing still works.
+            app.state.youtube_config = youtube_config(settings)
+            app.state.youtube_api = (
+                HttpYouTubeApi(
+                    http,
+                    oauth_base_url=str(settings.google_oauth_base_url),
+                    api_base_url=str(settings.youtube_api_base_url),
+                    client_id=settings.google_oauth_client_id,
+                    client_secret=settings.google_oauth_client_secret,
+                    chunk_timeout_seconds=settings.youtube_upload_chunk_timeout_seconds,
+                )
+                if settings.google_oauth_client_id and settings.google_oauth_client_secret
+                else None
+            )
+            # LinkedIn (NRC-36): the same rule, 501 until every LinkedIn setting is present.
+            app.state.linkedin_config = linkedin_config(settings)
+            app.state.linkedin_api = (
+                HttpLinkedInApi(
+                    http,
+                    api_base_url=str(settings.linkedin_api_base_url),
+                    oauth_base_url=str(settings.linkedin_oauth_base_url),
+                    version=settings.linkedin_api_version,
+                    client_id=settings.linkedin_client_id,
+                    client_secret=settings.linkedin_client_secret,
+                )
+                if settings.linkedin_client_id and settings.linkedin_client_secret
+                else None
+            )
+            # Same for Threads (NRC-34): its own app id and secret.
+            app.state.threads_config = threads_config(settings)
+            app.state.threads_api = (
+                HttpThreadsApi(
+                    http,
+                    base_url=str(settings.threads_api_base_url),
+                    version=settings.threads_api_version,
+                    app_id=settings.threads_app_id,
+                    app_secret=settings.threads_app_secret,
+                )
+                if settings.threads_app_id and settings.threads_app_secret
+                else None
+            )
+            # Same for TikTok (NRC-35): connecting answers 501 until every setting is there.
+            app.state.tiktok_config = tiktok_config(settings)
+            app.state.tiktok_api = (
+                HttpTikTokApi(
+                    http,
+                    api_base_url=str(settings.tiktok_api_base_url),
+                    client_key=settings.tiktok_client_key,
+                    client_secret=settings.tiktok_client_secret,
+                )
+                if settings.tiktok_client_key and settings.tiktok_client_secret
+                else None
+            )
             yield
     finally:
         await engine.dispose()
+        if tracer_provider is not None:
+            # Flushes the last spans to the collector: network I/O, so off the event loop.
+            await asyncio.to_thread(tracer_provider.shutdown)
 
 
 def _operation_id(route: APIRoute) -> str:
@@ -100,6 +186,8 @@ def _operation_id(route: APIRoute) -> str:
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
+    # Before the lifespan creates any HTTP client, so httpx and botocore calls are traced.
+    tracer_provider = configure_tracing(settings, API_SERVICE_NAME)
     app = FastAPI(
         title="NRC Marketing API",
         version=API_VERSION,
@@ -109,6 +197,7 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if settings.enable_docs else None,
         generate_unique_id_function=_operation_id,
     )
+    app.state.tracer_provider = tracer_provider
     register_exception_handlers(app)
     for router in (
         me.router,
@@ -120,14 +209,27 @@ def create_app() -> FastAPI:
         assets.router,
         channel_accounts.router,
         social_access.router,
+        linkedin_accounts.router,
+        tiktok_accounts.router,
+        ad_accounts.router,
+        ad_runs.router,
+        ad_spend.router,
         approvals.router,
         publications.router,
         policy_uploads.router,
         policy_admin.router,
+        threads.router,
+        youtube.router,
+        analytics.router,
+        client_creatives.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
     app.include_router(health.router)
     app.include_router(channel_accounts.callback_router)
+    app.include_router(threads.callback_router)
+    app.include_router(tiktok_accounts.callback_router)
+    app.include_router(linkedin_accounts.callback_router)
+    app.include_router(youtube.callback_router)
     app.include_router(demo_files.router)
 
     # The last middleware added runs first: CORS stays outermost so error responses carry it.
@@ -148,4 +250,6 @@ def create_app() -> FastAPI:
             ],
             expose_headers=["ETag", "Location", "Idempotent-Replayed", REQUEST_ID_HEADER],
         )
+    if tracer_provider is not None:
+        instrument_app(app, tracer_provider)
     return app

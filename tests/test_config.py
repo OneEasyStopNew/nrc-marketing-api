@@ -1,3 +1,4 @@
+import base64
 from decimal import Decimal
 from typing import Any
 
@@ -5,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings
+from app.services.tiktok_accounts import tiktok_config
 
 REQUIRED: dict[str, Any] = {
     "database_url": "postgresql+asyncpg://u:p@localhost/db",
@@ -223,6 +225,45 @@ def test_malware_scan_simulator_is_allowed_in_development(app_env: str) -> None:
 def test_malware_scan_simulator_is_refused_outside_development(app_env: str) -> None:
     with pytest.raises(ValidationError, match="MALWARE_SCAN_MODE=simulator"):
         _settings(app_env=app_env, malware_scan_mode="simulator")
+
+
+@pytest.mark.parametrize(
+    "prefix", ["http://media.example.org/tiktok/", "https://media.example.org", "media.example/"]
+)
+def test_tiktok_pull_prefixes_must_be_https_paths(prefix: str) -> None:
+    # Without the trailing "/" a prefix would also match media.example.org.attacker.test.
+    with pytest.raises(ValidationError, match="tiktok_verified_url_prefixes"):
+        _settings(tiktok_verified_url_prefixes=prefix)
+
+
+def test_tiktok_settings_parse_and_blank_means_not_configured() -> None:
+    settings = _settings(
+        tiktok_client_key="",
+        tiktok_verified_url_prefixes="https://media.example.org/tiktok/, https://cdn.example.org/",
+    )
+
+    assert settings.tiktok_client_key is None
+    assert settings.tiktok_verified_url_prefixes == (
+        "https://media.example.org/tiktok/",
+        "https://cdn.example.org/",
+    )
+    assert settings.tiktok_app_audit == "unaudited"
+
+
+def test_tiktok_is_configured_only_with_every_setting() -> None:
+    complete = {
+        "tiktok_client_key": "sbawx1example",
+        "tiktok_client_secret": "simulated-secret",
+        "tiktok_oauth_redirect_uri": "https://api.example.org/webhooks/tiktok/oauth/callback",
+        "web_app_url": "https://app.example.org",
+        "token_encryption_key": "k1:" + base64.b64encode(b"7" * 32).decode(),
+    }
+
+    config = tiktok_config(_settings(**complete))
+
+    assert config is not None
+    assert config.audited is False
+    assert tiktok_config(_settings(**{**complete, "tiktok_client_secret": ""})) is None
 
 
 def test_approvals_default_to_thirty_days_and_separation_on() -> None:

@@ -1,0 +1,175 @@
+# Running a published post as a Meta ad (NRC-52)
+
+A publisher turns an approved Facebook post that NRC-14 has already published into a Meta ad on
+the social set's ad account (NRC-51). Everything is created PAUSED. Nothing spends until a second
+person with `approval:decide` activates it. Frontend samples: `contracts/examples/ad_runs.json`.
+
+## API
+
+Money is in the currency's basic unit (cents for USD). Commands that change a run need
+`If-Match: "<version>"`; creation needs `Idempotency-Key`.
+
+| Call | Who | What it does |
+|---|---|---|
+| `PUT /studies/{id}/ad-settings` | admin (`membership:manage`) | IRB number, monthly spend cap, currency. `If-Match` once the row exists. Audited. |
+| `GET /studies/{id}/ad-settings` | readers of the study | |
+| `POST /ad-runs` | publisher | `publication_id`, `audience` (`site_key`, `radius_miles`, `age_min`, `age_max`), `budget_type` (`DAILY`/`LIFETIME`), `budget_amount`, `start_at`, `end_at`, optional `campaign_code`. `201` with the run, PAUSED (or FAILED/UNKNOWN, see below). |
+| `GET /ad-runs`, `GET /ad-runs/{id}`, `GET /ad-runs/{id}/events` | readers | Only runs of visible studies; others are 404. Reading never calls Meta. |
+| `POST /ad-runs/{id}/activate`, `.../resume` | approver, not the creator | Sets ad, ad set, then campaign ACTIVE. |
+| `POST /ad-runs/{id}/pause` | publisher or approver | No `If-Match`: stopping spend never waits for a reload. Pauses the campaign. |
+| `POST /ad-runs/{id}/budget-change` | publisher | Asks for a new amount (same type). Nothing changes on Meta yet. |
+| `POST .../budget-change/approve` | approver, not the requester | Checks the cap again and sets the ad set's budget. |
+| `POST .../budget-change/reject` | approver or the requester | Drops the request. |
+| `POST /ad-runs/{id}/retry` | publisher | FAILED: continues from the failed step. |
+| `POST /ad-runs/{id}/reconcile` | publisher | UNKNOWN: asks Meta, never resends. |
+| `GET /ad-controls`, `POST /ad-controls/stop`, `POST /ad-controls/lift` | publisher, approver or admin | Tenant emergency stop: pauses every run that may be delivering and blocks activation. Lifting resumes nothing. |
+
+With `ADS_MODE=off` (the default) every ad command answers `501`.
+
+## Checks before anything is sent to Meta
+
+In order: the post is visible, `PUBLISHED`, on Facebook, not simulated, with a real post id; no
+other run for it (`AD_RUN_EXISTS`); the tenant is not stopped; the NRC-12 approval guard still
+passes (a stale approval is refused here, before any write); the study is recruiting and has an
+IRB number (`IRB_NUMBER_MISSING`); the post's link is allowed (below); dates and budget are within
+the bounds; the social set has an ad account that can be managed (`AD_ACCOUNT_MISSING`,
+`AD_ACCOUNT_NOT_READY`) in the same currency as the cap; the audience passes NRC-53's seam; the
+monthly cap holds. Refusals are `409 AD_NOT_ALLOWED` with `details.reason`, or `422
+AD_INPUT_INVALID`, or `409 SPEND_CAP_EXCEEDED` with the month and the numbers.
+
+## States
+
+```
+CREATING --(campaign, ad set, creative, ad all made)--> PAUSED <--> ACTIVE
+CREATING --(Meta refused a step)--> FAILED --retry--> CREATING
+any Meta call --(answer lost)--> UNKNOWN --reconcile--> where Meta says it is
+```
+
+Each Meta call first commits a claim (`pending_operation`, `pending_step`, a claim id and the
+time), then calls Meta, then stores the id. If the answer is lost the run is UNKNOWN and keeps the
+claim. Reconcile waits `ADS_IN_FLIGHT_GRACE_SECONDS`, then looks the object up by its name
+(`NRC-<run id> <step>`): found, its id is stored; not found, the step runs again. For a live
+change it reads the campaign status and the ad set budget. Nothing is ever created twice.
+
+A pause takes over any claim. If a pause lands while an activation is in flight, the pause wins
+and the activation puts the campaign back to PAUSED.
+
+## Two people
+
+Activation, resume and budget approval need `approval:decide` and a different person from the
+creator (activation) or the requester (budget). `SECOND_PERSON_REQUIRED` (403) otherwise. Who and
+when are stored on the run and in `ad_run_events`.
+
+## Monthly cap
+
+`app/services/ad_budget.py`. Calendar months in UTC. For each month a run overlaps:
+
+- lifetime budget L: L in full;
+- daily budget D: `ceil(D × days × 5/4)`, with `days = ceil(overlap / 24 h) + 1`. Meta may spend
+  up to 25% over a daily budget, and its days follow the ad account's time zone, hence the extra
+  day.
+
+All runs of the study that can still spend, paused ones included (only a FAILED run with no ad set
+on Meta is left out), are added per month with the new budget. Any month over the cap refuses. The
+check holds a lock on the study's settings row so two requests cannot both pass. It uses committed
+budgets, not Meta's reported spend (that is NRC-54).
+
+Example: $20/day for 7 days in one month is `(7 + 1) × 2000 × 1.25 = 20,000` cents.
+
+## Auto-pause
+
+The connector worker, every `ADS_SWEEP_INTERVAL_SECONDS` (live mode only), pauses runs that may be
+delivering when the study's latest snapshot is closed or past its end date, or the tenant is
+stopped. Audited with `actor` null and `reason` `RECRUITMENT_ENDED` or `EMERGENCY_STOP`. The worker
+gets `SELECT, UPDATE` on `ad_runs`, `INSERT` on `ad_run_events`, `SELECT` on `tenant_ad_controls`
+and `social_set_ad_accounts` (that one granted by NRC-54's migration), and `EXECUTE` on `ad_runs_to_pause(batch)`.
+
+## Audience (NRC-53 seam)
+
+`app/services/ad_audience.py`: `AudiencePolicy.check(tenant_id, study_id, request)` returns the
+audience or refuses with `details.reason = AUDIENCE_NOT_ALLOWED` and the rule. Today
+`PresetAudiencePolicy` allows a radius of 1–50 miles around a site from `ADS_SITE_PRESETS` and ages
+18–65. No interests, behaviours or custom audiences. Meta's `advantage_audience` is set to 0 so
+Meta cannot widen it. NRC-53 replaces the policy without touching the rest.
+
+## Link, CTA and campaign code (NRC-63)
+
+Meta finding: an ad built from an existing post (`object_story_id`) shows the post as it is. The
+API does not reliably add a link or a call-to-action button to an existing Facebook post (the
+`call_to_action` field is documented for existing Instagram posts). A traffic objective without
+a link and CTA is refused (error 2446383). So **the post itself must carry NRC's apply link**.
+
+- Today NRC-14 publishes no link posts, so runs use `OUTCOME_ENGAGEMENT` / `POST_ENGAGEMENT`.
+- When NRC-63 lets the publish guard allow links on `ADS_APPLY_HOSTS`, a post with an https link
+  on those hosts runs as `OUTCOME_TRAFFIC` / `LINK_CLICKS`. Any other link is refused
+  (`APPLY_LINK_NOT_ALLOWED`).
+- `campaign_code` is sent as the creative's `url_tags` (`nrc_cc=<code>`, param from
+  `ADS_CAMPAIGN_CODE_PARAM`), which Meta appends to clicked links. A code without a link is
+  refused.
+
+## Meta calls (Marketing API, pinned `META_GRAPH_VERSION=v26.0`; v27.0 is current)
+
+| Step | Call |
+|---|---|
+| Campaign | `POST act_<id>/campaigns`: `objective`, `special_ad_categories=[]`, `is_adset_budget_sharing_enabled=false`, `status=PAUSED` |
+| Ad set | `POST act_<id>/adsets`: `daily_budget` or `lifetime_budget`, `start_time`, `end_time`, `billing_event=IMPRESSIONS`, `bid_strategy=LOWEST_COST_WITHOUT_CAP`, targeting (custom location radius in miles, ages, `advantage_audience: 0`), `status=PAUSED` |
+| Creative | `POST act_<id>/adcreatives`: `object_story_id`, `url_tags` |
+| Ad | `POST act_<id>/ads`: `adset_id`, `creative`, `status=PAUSED` |
+| Lookup | `GET act_<id>/<edge>?filtering=[name EQUAL]`, matched again on our side |
+| Pause, activate, budget | `POST <object id>` with `status` or the budget field; `GET <object id>` to reconcile |
+
+Every call uses the ad account's encrypted token as a Bearer header with `appsecret_proof`. No
+token is ever in a URL, response or log.
+
+- **Special ad category**: required, sent empty. Meta has no health or clinical-trial category.
+  The 15-mile minimum, the 18–65 lock and the zip ban apply only to housing, employment, credit
+  and politics, not to us.
+- **Health policy**: since January 2025 health-and-wellness advertisers get limited lower-funnel
+  optimisation. Ad text must not imply a person has a condition (personal attributes policy). That
+  is the approval's job (NRC-12), not this code's.
+- **Rate limits**: codes 4, 17, 32, 613, 80000, 80003, 80004 and 80014 become
+  `META_RATE_LIMITED`. An ad set's budget can change about 4 times an hour.
+- **Lost answers**: Meta has no idempotency key, so a timeout or Meta's unknown error (codes 1, 2)
+  after sending becomes UNKNOWN and is settled by lookup.
+
+Sources: developers.facebook.com/docs/marketing-api/reference/ad-account/campaigns/,
+.../audiences/special-ad-category/, .../marketing-api-changelog/version24.0,
+.../reference/ad-account/adsets/, .../audiences/reference/basic-targeting,
+.../reference/ad-creative/, .../error-reference/, .../overview/rate-limiting,
+.../overview/authorization, and
+transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violations-personal-attributes/.
+
+## Settings
+
+| Setting | Default | |
+|---|---|---|
+| `ADS_MODE` | `off` | `off`, `simulator` (local and demo only, labelled `simulated: true`), `live` (needs `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`) |
+| `ADS_SITE_PRESETS` | `{}` | JSON: `{"doral": {"label": "...", "latitude": "25.8195", "longitude": "-80.3553"}}` |
+| `ADS_APPLY_HOSTS` | empty | Comma-separated hosts the post's link may point to |
+| `ADS_CAMPAIGN_CODE_PARAM` | `nrc_cc` | |
+| `ADS_MIN_DAILY_BUDGET` / `ADS_MAX_DAILY_BUDGET` / `ADS_MAX_LIFETIME_BUDGET` | 500 / 50,000 / 500,000 | cents |
+| `ADS_MAX_RUN_DAYS` | 92 | |
+| `ADS_IN_FLIGHT_GRACE_SECONDS` | 120 | wait before reconcile |
+| `ADS_SWEEP_INTERVAL_SECONDS` | 300 | worker auto-pause |
+
+## Simulated, pending
+
+- Tests use a fake Marketing API; nothing touches the network.
+- **Needs NRC's real account (staging, then 15 Dec):** a post published by an app in development
+  mode cannot be advertised (Meta error 1885183), so the app must be live, or the post made by a
+  live app. Check on the sandbox that name filtering works on each edge and that
+  `OUTCOME_ENGAGEMENT` with `POST_ENGAGEMENT` is accepted. Sandbox accounts do not deliver.
+- **Access**: Standard (now "Limited") access is enough for our own ad accounts; Advanced needs App
+  Review (NRC-51).
+- **Deploy (Prabhu):** `ADS_MODE=live`, `ADS_SITE_PRESETS`, `ADS_APPLY_HOSTS`. Then an admin sets
+  each study's IRB number and cap.
+- **Pending elsewhere:** link posts (NRC-63 and the web), audiences (NRC-53), spend reporting
+  (NRC-54).
+
+## Rollback
+
+Set `ADS_MODE=off` (commands answer 501; the worker stops sweeping). Before that, press the
+emergency stop so every campaign is paused on Meta. The migration `cffa90ce0c04` downgrades to
+`7f19e5eae716` (NRC-54) and drops the four tables and the function; the ads stay paused on Meta
+and can be deleted in Ads Manager. The worker keeps `SELECT` on `social_set_ad_accounts`, which
+NRC-54's migration owns.
