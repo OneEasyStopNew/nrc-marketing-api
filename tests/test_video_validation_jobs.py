@@ -28,7 +28,7 @@ from app.db.session import bind_tenant
 from app.models import Job, ValidationRun, VideoStageResult
 from app.models.enums import ExecutionState, Language, ValidationInputKind, VideoStage
 from app.schemas.tenancy import ApprovedWording
-from app.services import validations, video_validation_jobs
+from app.services import rules, validations, video_validation_jobs
 from app.services.media import MediaRejectedError
 from app.services.policy_context import AuroraPolicyContextProvider
 from app.services.providers.base import (
@@ -684,7 +684,7 @@ async def test_a_clean_video_passes_and_the_run_records_everything_that_decided_
     )
     assert run.ocr_engine_version == "test-ocr"
     assert (run.vision_model_id, run.source_run_id) == (None, None)
-    assert run.evaluation_version == "checks-v1"
+    assert run.evaluation_version == rules.EVALUATION_VERSION
     assert run.reuse_key is not None
     assert run.context_manifest_id is not None
     # What was and was not examined is part of the result, and says it is sampling.
