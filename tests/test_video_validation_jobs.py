@@ -679,7 +679,7 @@ async def test_a_clean_video_passes_and_the_run_records_everything_that_decided_
     # The model that really answered, its prompt, and the engine that read the frames.
     assert (run.judge_model_id, run.judge_prompt_version, run.judge_attempts) == (
         "video-model-a",
-        "video-judge-v1",
+        "video-judge-v2",
         1,
     )
     assert run.ocr_engine_version == "test-ocr"
@@ -833,7 +833,7 @@ async def test_a_brief_forbidden_overlay_the_model_finds_is_a_finding_at_its_int
     assert finding["offending_excerpt"] == "Feel better fast"
     assert finding["text_span"] is None
     video = finding["video"]
-    assert (video["start_ms"], video["end_ms"], video["source"]) == (2000, 2000, "overlay")
+    assert (video["start_ms"], video["end_ms"], video["source"]) == (2000, 2000, "OVERLAY")
     assert video["frame_ms"] == [2000]
     # Where on the frame OCR read it: the third row's words.
     assert video["region"]["y"] == pytest.approx(0.2)
@@ -858,7 +858,7 @@ async def test_a_forbidden_phrase_the_code_finds_on_screen_is_placed_in_the_vide
     assert finding["offending_excerpt"].lower() == "cure"
     assert finding["text_span"] is None
     assert (finding["video"]["start_ms"], finding["video"]["end_ms"]) == (1000, 1000)
-    assert finding["video"]["source"] == "overlay"
+    assert finding["video"]["source"] == "OVERLAY"
     # The model was not asked about a rule the code already failed.
     assert "REC-01" not in rig.judge.prompts[0].rule_ids
 
@@ -879,7 +879,7 @@ async def test_an_audio_only_claim_is_found_in_the_speech_when_the_screen_is_cle
 
     assert done["outcome"] == "FAIL"
     video = _finding(done, "REC-01")["video"]
-    assert video["source"] == "audio"
+    assert video["source"] == "AUDIO"
     # The words run from 2,000 ms; the fifth word ends at 2,000 + 4 x 400 + 300.
     assert (video["start_ms"], video["end_ms"]) == (2000, 3900)
     assert "cure" in video["transcript_text"]
@@ -913,7 +913,7 @@ async def test_an_audio_claim_the_model_finds_cites_the_words_spoken(
     done = await _read(client, auth, world, queued.run_id)
 
     video = _finding(done, "REC-01")["video"]
-    assert video["source"] == "audio"
+    assert video["source"] == "AUDIO"
     assert (video["start_ms"], video["end_ms"]) == (1800, 2800)
     assert "works" in video["transcript_text"]
 
@@ -939,7 +939,7 @@ async def test_a_scene_specific_visual_finding_keeps_its_time_span_and_has_no_qu
     assert finding["offending_excerpt"] is None
     assert finding["text_span"] is None
     video = finding["video"]
-    assert (video["start_ms"], video["end_ms"], video["source"]) == (2000, 3000, "visual")
+    assert (video["start_ms"], video["end_ms"], video["source"]) == (2000, 3000, "VISUAL")
     assert video["frame_ms"] == [2000, 3000]
     assert video["transcript_text"] is None
 

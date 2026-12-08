@@ -1,5 +1,5 @@
 {
-  "_note": "NRC-9 video validation sample responses for frontend mocks. All data is synthetic. POST /validations with input_kind video and an asset_id answers 202 like any validation; poll GET /validations/{id} until state is SUCCEEDED (or FAILED). Every time is milliseconds from the start of the ORIGINAL video file: seek a player straight to video.start_ms. video.source says what the finding is about: overlay (on-screen text), audio (speech, with transcript_text) or visual (a scene). video.region is a fraction (0..1) of the frame, top-left origin, and only an overlay finding read by OCR has one. A finding with no video object has no known time: show it as unlocalised. video and video_coverage are omitted (not null) for image and text runs. video_coverage says what was and was not examined: frames are sampled, never all-frame verification, so show sampling_note. A video coverage gap's reason reads \"The video's coverage is incomplete (CODE: detail).\" with CODE one of TRANSCRIPT_FAILED, LANGUAGE_NOT_SUPPORTED, AUDIO_UNDECODABLE, NO_FRAMES, OCR_FAILED, UNEXAMINED_SPANS: read it between \"(\" and \":\" to branch on it. The disclosure values are DEMO placeholders until NRC approves them: a shortfall against them is NEEDS_REVIEW with no finding (the evidence is in video_coverage.disclosure), never FAIL. Validated against the API schemas by tests/test_contract.py.",
+  "_note": "NRC-9 video validation sample responses for frontend mocks. All data is synthetic. POST /validations with input_kind video and an asset_id answers 202 like any validation; poll GET /validations/{id} until state is SUCCEEDED (or FAILED). Every time is milliseconds from the start of the ORIGINAL video file: seek a player straight to video.start_ms. video.source says what the finding is about: OVERLAY (on-screen text), AUDIO (speech, with transcript_text) or VISUAL (a scene). video.region is a fraction (0..1) of the frame, top-left origin, and only an OVERLAY finding read by OCR has one. A finding with no video object has no known time: show it as unlocalised. video and video_coverage are omitted (not null) for image and text runs. video_coverage says what was and was not examined: frames are sampled, never all-frame verification, so show sampling_note. A video coverage gap's reason reads \"The video's coverage is incomplete (CODE: detail).\" with CODE one of TRANSCRIPT_FAILED, LANGUAGE_NOT_SUPPORTED, AUDIO_UNDECODABLE, NO_FRAMES, OCR_FAILED, UNEXAMINED_SPANS: read it between \"(\" and \":\" to branch on it. The disclosure values are DEMO placeholders until NRC approves them: a shortfall against them is NEEDS_REVIEW with no finding (the evidence is in video_coverage.disclosure), never FAIL. Validated against the API schemas by tests/test_contract.py.",
   "video_validation_accepted_queued": {
     "schema": "ValidationAccepted",
     "body": {
@@ -77,7 +77,7 @@
           "video": {
             "start_ms": 4200,
             "end_ms": 6100,
-            "source": "audio",
+            "source": "AUDIO",
             "frame_ms": [
               4000,
               5000,

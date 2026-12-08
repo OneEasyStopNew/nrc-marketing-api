@@ -23,6 +23,7 @@ from app.services.providers.video_simulator import SimulatedVideoJudge
 from app.services.video_judging import (
     TIME_SLACK_MS,
     VIDEO_PROMPT_TEMPLATE_VERSION,
+    VideoFinding,
     build_prompt,
     run_video_judge,
     verify,
@@ -363,7 +364,7 @@ async def test_an_invalid_first_answer_is_retried_once_and_the_second_is_used() 
     assert judgement.attempts == 2
     assert judgement.cost_usd == Decimal("0.02")
     assert judgement.latency_ms == 200
-    assert judgement.prompt_version == VIDEO_PROMPT_TEMPLATE_VERSION == "video-judge-v1"
+    assert judgement.prompt_version == VIDEO_PROMPT_TEMPLATE_VERSION == "video-judge-v2"
     assert [judgement.result_for(r) for r in RULE_IDS] == [RuleResultValue.PASS] * 2
 
 
@@ -482,3 +483,22 @@ async def test_the_simulated_judge_says_pass_with_the_label_and_verifies() -> No
     verified = verify(reply, RULE_IDS, CONTEXT, timeline=TIMELINE, duration_ms=DURATION_MS)
     assert {v.result for v in verified.verdicts.values()} == {RuleResultValue.PASS}
     assert {v.explanation for v in verified.verdicts.values()} == {"SIMULATED"}
+
+
+def test_the_finding_sources_are_uppercase_like_the_other_video_enums() -> None:
+    # The frontend builds on these values (api#57): the other new video enums are uppercase.
+    assert [source.value for source in VideoFindingSource] == ["OVERLAY", "AUDIO", "VISUAL"]
+
+
+@pytest.mark.parametrize("given", ["OVERLAY", "overlay", "Overlay"])
+def test_the_judge_may_answer_the_source_in_any_case(given: str) -> None:
+    # The prompt asks for uppercase; a model that answers lowercase is not an invalid answer.
+    finding = VideoFinding.model_validate({"start_ms": 0, "where": given})
+
+    assert finding.where is VideoFindingSource.OVERLAY
+
+
+def test_the_prompt_asks_for_the_sources_the_api_uses() -> None:
+    user = build_prompt(CONTEXT, TIMELINE, 100).system
+
+    assert '"where": "OVERLAY|AUDIO|VISUAL"' in user

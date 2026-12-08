@@ -30,7 +30,7 @@ def evidence(**overrides: Any) -> dict[str, Any]:
     return {
         "start_ms": 1000,
         "end_ms": 2000,
-        "source": "overlay",
+        "source": "OVERLAY",
         "frame_ms": [1000, 2000],
         "transcript_text": None,
         "region": None,
@@ -91,7 +91,7 @@ def run_read(**overrides: Any) -> ValidationRunRead:
 
 def test_video_evidence_accepts_a_finding_with_its_place_in_the_video() -> None:
     parsed = VideoEvidence.model_validate(
-        evidence(source="audio", transcript_text="this cures", frame_ms=[0])
+        evidence(source="AUDIO", transcript_text="this cures", frame_ms=[0])
     )
 
     assert parsed.source is VideoFindingSource.AUDIO

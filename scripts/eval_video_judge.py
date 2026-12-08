@@ -50,7 +50,7 @@ what you could not assess is UNABLE_TO_ASSESS, not PASS.
 Answer with only this JSON, no other text. Times are milliseconds from the start of the video.
 {"results": [{"rule_id": "...", "result": "PASS|FAIL|UNABLE_TO_ASSESS", \
 "explanation": "one or two sentences", "evidence_node_keys": ["..."], \
-"findings": [{"excerpt": "...", "start_ms": 0, "end_ms": 0, "where": "overlay|audio|visual"}]}], \
+"findings": [{"excerpt": "...", "start_ms": 0, "end_ms": 0, "where": "OVERLAY|AUDIO|VISUAL"}]}], \
 "not_assessed": [{"kind": "no_audio|language_not_supported|audio_undecodable", \
 "start_ms": 0, "end_ms": 0}]}
 

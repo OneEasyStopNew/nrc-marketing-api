@@ -365,9 +365,9 @@ class VideoGapKind(StrEnum):
 class VideoFindingSource(StrEnum):
     """Where a video finding is: on-screen text, speech, or a picture (the prompt's wording)."""
 
-    OVERLAY = "overlay"
-    AUDIO = "audio"
-    VISUAL = "visual"
+    OVERLAY = "OVERLAY"
+    AUDIO = "AUDIO"
+    VISUAL = "VISUAL"
 
 
 class AudioStatus(StrEnum):

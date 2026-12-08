@@ -37130,7 +37130,7 @@
           },
           "source": {
             "$ref": "#/components/schemas/VideoFindingSource",
-            "description": "overlay (on-screen text), audio or visual."
+            "description": "OVERLAY (on-screen text), AUDIO or VISUAL."
           },
           "frame_ms": {
             "items": {
@@ -37182,9 +37182,9 @@
       "VideoFindingSource": {
         "type": "string",
         "enum": [
-          "overlay",
-          "audio",
-          "visual"
+          "OVERLAY",
+          "AUDIO",
+          "VISUAL"
         ],
         "title": "VideoFindingSource",
         "description": "Where a video finding is: on-screen text, speech, or a picture (the prompt's wording)."

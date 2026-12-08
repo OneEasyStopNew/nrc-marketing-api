@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Final
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.models.enums import JudgeFailure, VideoFindingSource, VideoGapKind
 from app.schemas.validations import RuleResultValue
@@ -39,7 +39,7 @@ from app.services.providers.video import (
 # Recorded on each video run, so a result can be traced to the exact instructions that produced
 # it. Change it whenever SYSTEM_PROMPT, the answer layout or the user message layout changes (it is
 # part of the reuse key, so an old result is never reused under new instructions).
-VIDEO_PROMPT_TEMPLATE_VERSION: Final = "video-judge-v1"
+VIDEO_PROMPT_TEMPLATE_VERSION: Final = "video-judge-v2"
 # A finding's time may overshoot the clip a little (a model rounding up); further is refused.
 TIME_SLACK_MS: Final = 1000
 # Stop reasons that mean the answer was cut off (Bedrock, and the simulator). The same two
@@ -71,7 +71,7 @@ what you could not assess is UNABLE_TO_ASSESS, not PASS.
 Answer with only this JSON, no other text. Times are milliseconds from the start of the video.
 {"results": [{"rule_id": "...", "result": "PASS|FAIL|UNABLE_TO_ASSESS", \
 "explanation": "one or two sentences", "evidence_node_keys": ["..."], \
-"findings": [{"excerpt": "...", "start_ms": 0, "end_ms": 0, "where": "overlay|audio|visual"}]}], \
+"findings": [{"excerpt": "...", "start_ms": 0, "end_ms": 0, "where": "OVERLAY|AUDIO|VISUAL"}]}], \
 "not_assessed": [{"kind": "no_audio|language_not_supported|audio_undecodable", \
 "start_ms": 0, "end_ms": 0}]}
 
@@ -93,6 +93,13 @@ class VideoFinding(_Answer):
     start_ms: int = Field(ge=0)
     end_ms: int | None = Field(default=None, ge=0)
     where: VideoFindingSource | None = None
+
+    @field_validator("where", mode="before")
+    @classmethod
+    def _any_case(cls, value: object) -> object:
+        # The prompt asks for uppercase, the API's own values; a model that answers "overlay" has
+        # not given an invalid answer, and a paid call is not retried for its letter case.
+        return value.upper() if isinstance(value, str) else value
 
 
 class VideoRuleAnswer(_Answer):

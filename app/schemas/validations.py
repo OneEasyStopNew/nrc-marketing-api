@@ -99,6 +99,8 @@ MAX_EVIDENCE_FRAMES: Final = 20
 MAX_TRANSCRIPT_EXCERPT_CHARS: Final = 500
 
 Milliseconds = Annotated[int, Field(ge=0)]
+# A number of frames, not a time: typing it as Milliseconds told a reader the wrong unit.
+FrameCount = Annotated[int, Field(ge=0)]
 
 
 class VideoModel(ApiModel):
@@ -126,7 +128,7 @@ class VideoEvidence(VideoModel):
 
     start_ms: Milliseconds = Field(description="When the finding starts, from the container start.")
     end_ms: Milliseconds = Field(description="When it ends; at least start_ms.")
-    source: VideoFindingSource = Field(description="overlay (on-screen text), audio or visual.")
+    source: VideoFindingSource = Field(description="OVERLAY (on-screen text), AUDIO or VISUAL.")
     frame_ms: list[Milliseconds] = Field(
         max_length=MAX_EVIDENCE_FRAMES,
         description="Instants of the sampled frames nearest the finding, in the same timebase.",
@@ -205,14 +207,14 @@ class AudioCoverage(VideoModel):
 class FrameCoverage(VideoModel):
     strategy: FrameStrategy
     interval_ms: int = Field(ge=1, description="Time between sampled frames.")
-    sampled: Milliseconds = Field(description="Frames taken.")
-    skipped: Milliseconds = Field(description="Instants inside the clip left out by the frame cap.")
+    sampled: FrameCount = Field(description="Frames taken.")
+    skipped: FrameCount = Field(description="Instants inside the clip left out by the frame cap.")
     covered_ms: Milliseconds = Field(
         description="How much of the clip the sampled frames stand for: each one covers one "
         "interval from its instant."
     )
-    ocr_read: Milliseconds = Field(description="Frames whose on-screen text was read.")
-    ocr_failed: Milliseconds = Field(description="Frames whose on-screen text could not be read.")
+    ocr_read: FrameCount = Field(description="Frames whose on-screen text was read.")
+    ocr_failed: FrameCount = Field(description="Frames whose on-screen text could not be read.")
 
     @model_validator(mode="after")
     def _reads_add_up(self) -> Self:

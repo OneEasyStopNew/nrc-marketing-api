@@ -29,9 +29,9 @@ while video validation is switched off for the environment.
 
 - A finding's `video` object has `start_ms` and `end_ms`: milliseconds from the start of the
   original file. Seek the player to `start_ms`; do not convert them to frame numbers.
-- `video.source` is `overlay` (on-screen text), `audio` (speech) or `visual` (a scene). An `audio`
-  finding has `transcript_text`, the words spoken. An `overlay` finding read by OCR has `region`,
-  fractions (0 to 1) of the frame with a top-left origin; a `visual` finding has none, so don't
+- `video.source` is `OVERLAY` (on-screen text), `AUDIO` (speech) or `VISUAL` (a scene). An `AUDIO`
+  finding has `transcript_text`, the words spoken. An `OVERLAY` finding read by OCR has `region`,
+  fractions (0 to 1) of the frame with a top-left origin; a `VISUAL` finding has none, so don't
   draw a box.
 - `frame_ms` lists the sampled frames nearest the finding.
 - A finding without a `video` object has no known time. Show it in an "unlocalised" list, not at
