@@ -513,6 +513,26 @@ async def test_a_wrong_age_is_a_finding_on_the_words_that_state_it(
     assert finding["image_region"]["y"] == pytest.approx(0.0)
 
 
+async def test_an_age_range_inside_the_approved_one_needs_review_on_an_image(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    # 40 to 70 sits inside the approved 18 to 75: the image is marked on those words and left to
+    # a person, not failed and not passed.
+    rig = _rig(_ocr_of("Adults aged 40 to 70 may join.", DISCLOSURE))
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["outcome"], _results(done)["REC-08"]) == ("NEEDS_REVIEW", "NEEDS_REVIEW")
+    finding = next(f for f in done["findings"] if f["rule_id"] == "REC-08")
+    assert (finding["region_source"], finding["needs_human_decision"]) == ("ocr", True)
+
+
 async def test_a_text_judge_fail_on_ocr_text_is_placed_by_ocr_not_by_the_model(
     client: httpx.AsyncClient,
     auth: AuthHeaders,

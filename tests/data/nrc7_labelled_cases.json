@@ -5,12 +5,12 @@
       "id": "AC1-wrong-age",
       "ac": [1],
       "kind": "brief",
-      "prompt": "Adults aged 18 to 65 with high blood pressure can join our research study. Taking part is voluntary.",
+      "prompt": "Adults aged 18 to 80 with high blood pressure can join our research study. Taking part is voluntary.",
       "model": "off",
       "expect_outcome": "FAIL",
       "expect_fail_rules": ["REC-08"],
-      "expect_spans": [{"rule_id": "REC-08", "excerpt": "aged 18 to 65"}],
-      "why": "The age range differs from the approved study facts (18 to 75)."
+      "expect_spans": [{"rule_id": "REC-08", "excerpt": "aged 18 to 80"}],
+      "why": "The age range is outside the approved study facts (18 to 75)."
     },
     {
       "id": "AC1-caption-without-disclosure",

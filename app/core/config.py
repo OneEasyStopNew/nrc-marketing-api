@@ -161,6 +161,11 @@ class Settings(RetrievalSettings):
     # the agreed image budget per generation (17 Nov 2026; images only, video has none yet). One
     # dollar bounds a typo; a still image costing more is a misconfiguration.
     generation_max_cost_usd_per_image: Decimal = Field(default=Decimal("0.09"), ge=0, le=1)
+    # Reserved for a token-priced model (price_is_fixed False) whose /estimate answers with a
+    # pricing description and no price (Marketing Studio since 7 Dec 2026). The job is priced at
+    # this worst case; it is checked against the cap above. Remove when Higgsfield quotes a
+    # dollar price again: delete this setting and the fallback in connector._estimate_usd_micros.
+    generation_unpriced_reserve_usd_per_image: Decimal = Field(default=Decimal("0.05"), gt=0, le=1)
     # Rollout switch (Firoz, NRC-10): wraps the brief in the model's approved style template
     # (app.services.providers.prompt_templates; Soul 2 has none). Off sends the brief as typed.
     # Read by the API (a draft with image text is admitted only while it is on) and by the worker
