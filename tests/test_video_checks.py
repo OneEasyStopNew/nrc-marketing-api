@@ -13,6 +13,7 @@ from app.services.video_checks import (
     VideoCheckInputError,
     VideoCheckValues,
     check_disclosure,
+    check_disclosures,
     contrast_ratio,
     to_rule_outcome,
 )
@@ -68,6 +69,69 @@ def run(
 
 def span(start: int, end: int, step: int = 500) -> list[TextSighting]:
     return [sighting(ms) for ms in range(start, end + 1, step)]
+
+
+# Several required wordings, each on its own screen (api#57: joined into one phrase they never
+# matched, so REC-07 blocked every study that has two)
+
+DOCTOR = "Talk to your doctor"
+
+
+def run_all(
+    sightings: list[TextSighting], *, required: tuple[str, ...], complete: bool = True
+) -> DisclosureCheck:
+    return check_disclosures(
+        sightings,
+        required_texts=required,
+        sample_interval_ms=500,
+        duration_ms=CLIP_MS,
+        values=values(),
+        complete_coverage=complete,
+    )
+
+
+def test_two_wordings_shown_on_different_screens_are_both_met() -> None:
+    shown = [*span(0, 3500), *(sighting(ms, DOCTOR) for ms in range(5000, 8501, 500))]
+
+    check = run_all(shown, required=(REQUIRED, DOCTOR))
+
+    assert check.overall is CheckOutcome.MET
+    assert to_rule_outcome(check) is RuleResultValue.PASS
+    assert [(a.first_ms, a.last_ms) for a in check.appearances] == [(0, 3500), (5000, 8500)]
+
+
+def test_one_wording_that_never_appears_needs_a_person_even_when_the_other_is_met() -> None:
+    check = run_all(span(0, 3500), required=(REQUIRED, DOCTOR))
+
+    assert check.overall is CheckOutcome.MISSING
+    assert to_rule_outcome(check) is RuleResultValue.NEEDS_REVIEW
+
+
+def test_one_wording_not_found_in_a_partly_read_clip_cannot_be_judged() -> None:
+    check = run_all(span(0, 3500), required=(REQUIRED, DOCTOR), complete=False)
+
+    assert check.overall is CheckOutcome.UNDETERMINED
+    assert to_rule_outcome(check) is RuleResultValue.UNABLE_TO_ASSESS
+
+
+def test_one_wording_shown_too_briefly_is_below_the_value_whatever_the_other_does() -> None:
+    shown = [*span(0, 3500), sighting(6000, DOCTOR)]
+
+    check = run_all(shown, required=(REQUIRED, DOCTOR))
+
+    assert check.overall is CheckOutcome.BELOW_VALUE
+
+
+def test_one_wording_gives_the_same_check_as_the_single_wording_function() -> None:
+    shown = span(1000, 2500)
+
+    assert run_all(shown, required=(REQUIRED,)) == run(shown)
+
+
+def test_blank_wordings_are_ignored_and_none_left_is_refused() -> None:
+    assert run_all(span(0, 3500), required=(REQUIRED, "  ")) == run(span(0, 3500))
+    with pytest.raises(VideoCheckInputError, match="at least one"):
+        run_all([], required=("", " "))
 
 
 # Duration bounds

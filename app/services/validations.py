@@ -142,8 +142,9 @@ MEDIA_INPUT_BY_JOB_KIND: Final = MappingProxyType(
 # only when it holds a real word; the sound is checked to decode before it is transcribed; a
 # container a little longer than its picture is covered. v3: a verified judge gap about the
 # language or the decoding of the speech makes the speech unchecked, as a transcript in another
-# language does.
-VIDEO_PIPELINE_VERSION: Final = "video-pipeline-v3"
+# language does. v4: a quoted finding is placed where the quote is shown or spoken, and each
+# required wording of the study is looked for by itself.
+VIDEO_PIPELINE_VERSION: Final = "video-pipeline-v4"
 # The job of a text set that proposes rewrites once its fields are checked (app.services.
 # text_suggestions); its id is the set's id. It runs on the same event and counts toward the
 # same per-tenant limit.

@@ -26,7 +26,8 @@ from app.core.config import Settings, get_settings
 from app.core.errors import VideoFrameError, VideoToolUnavailableError
 from app.db.session import bind_tenant
 from app.models import Job, ValidationRun, VideoStageResult
-from app.models.enums import ExecutionState, ValidationInputKind, VideoStage
+from app.models.enums import ExecutionState, Language, ValidationInputKind, VideoStage
+from app.schemas.tenancy import ApprovedWording
 from app.services import validations, video_validation_jobs
 from app.services.media import MediaRejectedError
 from app.services.policy_context import AuroraPolicyContextProvider
@@ -1025,6 +1026,98 @@ async def test_a_disclosure_shown_for_one_second_against_a_three_second_minimum(
     assert (appearance["first_ms"], appearance["last_ms"]) == (1000, 2000)
     if source == "approved":
         assert _finding(done, "REC-07")["video"]["start_ms"] == 1000
+
+
+async def _require_wordings(connection: AsyncConnection, tenant: SeededTenant, *texts: str) -> None:
+    # The study's snapshot requires exactly these wordings, in this order.
+    records = [
+        ApprovedWording.approve(
+            f"disclosure-{number}",
+            text_,
+            Language.EN,
+            approved_by="synthetic-fixture",
+            approved_at=datetime(2026, 11, 1, tzinfo=UTC),
+        ).model_dump(mode="json")
+        for number, text_ in enumerate(texts, start=1)
+    ]
+    await owner_sql(
+        connection,
+        tenant.tenant_id,
+        "UPDATE study_snapshots SET facts = facts || CAST(:changes AS jsonb)"
+        " WHERE study_id = :study",
+        {
+            "changes": json.dumps(
+                {"required_disclosures": list(texts), "required_disclosure_records": records}
+            ),
+            "study": tenant.study_id,
+        },
+    )
+
+
+async def test_two_required_wordings_on_different_screens_both_count(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # Joined into one phrase the two wordings are on no screen, so REC-07 blocked every study that
+    # has two (api#57). Each is looked for by itself.
+    second = "Talk with your doctor before you join."
+    await _require_wordings(connection, world.a, DISCLOSURE, second)
+    rig.ocr.lines = lambda ms: (
+        (ELIGIBILITY, DISCLOSURE)
+        if ms <= 1500
+        else (ELIGIBILITY, second)
+        if 2000 <= ms <= 3500
+        else (ELIGIBILITY,)
+    )
+    rig.transcriber.transcript = _transcript(DISCLOSURE)
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(
+        sessions,
+        rig,
+        video_keyframe_interval_ms=500,
+        video_disclosure_min_visible_ms=1000,
+        video_rule_value_source="demo",
+    )
+    done = await _read(client, auth, world, queued.run_id)
+
+    disclosure = done["video_coverage"]["disclosure"]
+    assert disclosure["overall"] == "MET"
+    assert [(a["first_ms"], a["last_ms"]) for a in disclosure["appearances"]] == [
+        (0, 1500),
+        (2000, 3500),
+    ]
+    assert _results(done)["REC-07"] == "PASS"
+
+
+async def test_a_second_required_wording_that_is_never_shown_needs_review(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    await _require_wordings(connection, world.a, DISCLOSURE, "Talk with your doctor.")
+    rig.ocr.lines = lambda ms: (ELIGIBILITY, DISCLOSURE)
+    rig.transcriber.transcript = _transcript(DISCLOSURE)
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(
+        sessions,
+        rig,
+        video_keyframe_interval_ms=500,
+        video_disclosure_min_visible_ms=1000,
+        video_rule_value_source="demo",
+    )
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert done["video_coverage"]["disclosure"]["overall"] == "MISSING"
+    assert _results(done)["REC-07"] == "NEEDS_REVIEW"
 
 
 async def test_a_disclosure_that_never_appears_in_a_fully_read_clip_needs_review(

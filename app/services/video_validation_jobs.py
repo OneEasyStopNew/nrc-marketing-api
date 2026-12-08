@@ -112,7 +112,7 @@ from app.services.video_checks import (
     DisclosureCheck,
     TextSighting,
     VideoCheckValues,
-    check_disclosure,
+    check_disclosures,
 )
 from app.services.video_contrast import measure_contrast
 from app.services.video_coverage import (
@@ -1055,9 +1055,10 @@ def _placed(
 
 
 def _disclosure_check(ctx: _JobContext, evidence: _Evidence) -> DisclosureCheck | None:
-    # The study's required wording (all of it, as the rule's own check reads it), shown long
-    # enough, big enough and clear enough. None when the study requires no wording.
-    required = " ".join(ctx.target.facts.required_disclosures).strip()
+    # Each of the study's required wordings, shown long enough, big enough and clear enough (they
+    # can be on different screens, so they are looked for one by one). None when the study
+    # requires no wording.
+    required = [text for text in ctx.target.facts.required_disclosures if text.strip()]
     if not required:
         return None
     settings = ctx.settings
@@ -1067,9 +1068,9 @@ def _disclosure_check(ctx: _JobContext, evidence: _Evidence) -> DisclosureCheck 
         and checkpoint.covered_ms >= checkpoint.duration_ms
         and not any(frame.failed for frame in evidence.frames)
     )
-    return check_disclosure(
+    return check_disclosures(
         evidence.sightings,
-        required_text=required,
+        required_texts=required,
         sample_interval_ms=checkpoint.interval_ms,
         duration_ms=checkpoint.duration_ms,
         values=VideoCheckValues(

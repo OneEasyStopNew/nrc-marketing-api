@@ -340,6 +340,64 @@ def check_disclosure(
     )
 
 
+# What several wordings' outcomes for one aspect come to, worst first: a shortfall that is certain,
+# then something the sampling could not show, then wording not found in a fully read clip.
+_WORST_FIRST: Final = (CheckOutcome.BELOW_VALUE, CheckOutcome.UNDETERMINED, CheckOutcome.MISSING)
+
+
+def _every(outcomes: Sequence[CheckOutcome]) -> CheckOutcome:
+    # MET only when each wording is; NOT_CHECKED when the aspect is not checked for any.
+    if set(outcomes) == {CheckOutcome.NOT_CHECKED}:
+        return CheckOutcome.NOT_CHECKED
+    return next((worst for worst in _WORST_FIRST if worst in outcomes), CheckOutcome.MET)
+
+
+def check_disclosures(
+    sightings: Sequence[TextSighting],
+    *,
+    required_texts: Sequence[str],
+    sample_interval_ms: int,
+    duration_ms: int,
+    values: VideoCheckValues,
+    complete_coverage: bool,
+) -> DisclosureCheck:
+    """Check every required wording, each by itself: a study with two can show them on different
+    screens, which one phrase made of both would never match. The result is met only when each
+    wording is; its appearances are those of every wording, wording by wording. Blank wordings are
+    ignored.
+
+    Raises:
+        VideoCheckInputError: no wording is left, or an input is out of range.
+    """
+    texts = [text for text in required_texts if text.strip()]
+    if not texts:
+        raise VideoCheckInputError("at least one required text is needed")
+    checks = [
+        check_disclosure(
+            sightings,
+            required_text=text,
+            sample_interval_ms=sample_interval_ms,
+            duration_ms=duration_ms,
+            values=values,
+            complete_coverage=complete_coverage,
+        )
+        for text in texts
+    ]
+    if len(checks) == 1:
+        return checks[0]
+    return DisclosureCheck(
+        values=values,
+        sample_interval_ms=sample_interval_ms,
+        duration_ms=duration_ms,
+        complete_coverage=complete_coverage,
+        appearances=tuple(item for check in checks for item in check.appearances),
+        duration=_every([check.duration for check in checks]),
+        height=_every([check.height for check in checks]),
+        contrast=_every([check.contrast for check in checks]),
+        overall=_every([check.overall for check in checks]),
+    )
+
+
 def to_rule_outcome(check: DisclosureCheck) -> RuleResultValue:
     """Map to the repo's rule vocabulary (the same split `rules.py` uses for gaps).
 
