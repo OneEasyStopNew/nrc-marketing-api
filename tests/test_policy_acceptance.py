@@ -393,12 +393,24 @@ class Draft:
         self.follow(response)
         return data(response)
 
-    async def review(self, reviewed: Iterable[tuple[str, str]], decision: str = "APPROVED") -> None:
+    async def review(
+        self,
+        reviewed: Iterable[tuple[str, str]],
+        decision: str = "APPROVED",
+        *,
+        owner: bool = False,
+    ) -> None:
+        # owner=True: the items are the owner's to review (interpretations, D-16).
+        sub = [APPROVER] if owner else []
         for kind, item_id in reviewed:
             body = {"item_kind": kind, "item_id": item_id, "decision": decision}
             self.follow(
                 await self.api.ok(
-                    "POST", f"{self.path}/review-decisions", json=body, if_match=self.revision
+                    "POST",
+                    f"{self.path}/review-decisions",
+                    *sub,
+                    json=body,
+                    if_match=self.revision,
                 )
             )
 
@@ -730,9 +742,9 @@ async def test_ac1_an_approved_interpretation_stands_in_for_a_source_clause(stac
             "provenance_note": "[SYNTHETIC] Approved interpretation, no clause states it.",
         },
     )
-    await draft.review(
-        [("node", interpretation["id"]), ("node", rule["node"]["id"]), ("edge", edge["id"])]
-    )
+    await draft.review([("node", rule["node"]["id"]), ("edge", edge["id"])])
+    # The meaning NRC gives a rule is the owner's to approve, not the administrator's (D-16).
+    await draft.review([("node", interpretation["id"])], owner=True)
 
     await build(stack, draft)
     await activate(draft)
