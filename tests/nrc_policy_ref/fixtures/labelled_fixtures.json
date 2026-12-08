@@ -10637,6 +10637,679 @@
       }
     },
     {
+      "fixture_id": "FX-79",
+      "label": "Study snapshot without required_disclosures: FED-11 cannot assess (missing field, not a failed language)",
+      "stages": [
+        "context",
+        "validation",
+        "reviewer_gate",
+        "publish_readiness"
+      ],
+      "context": {
+        "study": {
+          "id": "FIXTURE-HTN-01",
+          "regulatory_applicability": {
+            "fda_21cfr50_56": true,
+            "fda_ind_21cfr312": true,
+            "fda_ide_21cfr812": false,
+            "hhs_45cfr46": false,
+            "approved_by": "fixture-approver",
+            "approved_at": "2026-11-20T00:00:00Z"
+          },
+          "has_test_article": true,
+          "product_type": "drug",
+          "irb_of_record": "Fixture IRB",
+          "l2_rules_status": "CONFIRMED_NONE",
+          "approved_languages": [
+            "en"
+          ],
+          "approved_contacts": [
+            "https://example.org/htn-study",
+            "info@example.org"
+          ],
+          "approved_phrases": [
+            {
+              "phrase_id": "P1",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "en",
+              "version": "1",
+              "text": "The study medicine is investigational, which means it is not approved by the FDA.",
+              "phrase_type": "investigational_explanation",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "bb708c667dcf56a8184e4695d9a41700dd523232bb26f602eef36b3433936a5e"
+            }
+          ],
+          "compensation_statement": "none",
+          "facts": {
+            "condition": "high blood pressure",
+            "eligibility": "adults 18 to 75",
+            "min_age": 18,
+            "max_age": 75
+          }
+        },
+        "post": {
+          "channel": "facebook",
+          "distribution": "paid",
+          "language": "en",
+          "creative_version_id": "v3",
+          "caption": "Adults with high blood pressure may be eligible for a research study. This is a research study. Taking part is voluntary. Learn more: https://example.org/htn-study",
+          "targeting": {
+            "audiences": [],
+            "health_conditions": [],
+            "min_age": 18,
+            "max_age": 65
+          }
+        },
+        "attestation": {
+          "reviewer_id": "rev-1",
+          "attested_at_utc": "2026-11-20T10:00:00Z",
+          "creative_version_id": "v3"
+        }
+      },
+      "semantic_results": {
+        "FED-02": "PASS",
+        "FED-03": "PASS",
+        "FED-05": "PASS",
+        "FED-06": "PASS",
+        "FED-07": "PASS",
+        "FED-08": "PASS",
+        "FACT-01": "PASS",
+        "IMG-01": "PASS",
+        "CH-01": "PASS",
+        "CH-02": "PASS",
+        "CH-03": "PASS",
+        "CHV-01": "PASS",
+        "CHV-02": "PASS",
+        "CHV-03": "PASS"
+      },
+      "semantic_hits": [],
+      "resolutions": {},
+      "expected": {
+        "outcomes": {
+          "FED-11": "UNABLE_TO_ASSESS",
+          "FACT-02": "UNABLE_TO_ASSESS"
+        },
+        "ready": false,
+        "blocking": [
+          "CTX-01",
+          "FACT-02",
+          "FED-11"
+        ],
+        "reasons": {},
+        "basis_flags": []
+      }
+    },
+    {
+      "fixture_id": "FX-80",
+      "label": "FED-01 record and post both without a creative version: the record is bound to nothing, void",
+      "stages": [
+        "context",
+        "validation",
+        "reviewer_gate",
+        "publish_readiness"
+      ],
+      "context": {
+        "study": {
+          "id": "FIXTURE-HTN-01",
+          "regulatory_applicability": {
+            "fda_21cfr50_56": true,
+            "fda_ind_21cfr312": true,
+            "fda_ide_21cfr812": false,
+            "hhs_45cfr46": false,
+            "approved_by": "fixture-approver",
+            "approved_at": "2026-11-20T00:00:00Z"
+          },
+          "has_test_article": true,
+          "product_type": "drug",
+          "irb_of_record": "Fixture IRB",
+          "l2_rules_status": "CONFIRMED_NONE",
+          "approved_languages": [
+            "en"
+          ],
+          "approved_contacts": [
+            "https://example.org/htn-study",
+            "info@example.org"
+          ],
+          "required_disclosures": [
+            {
+              "disclosure_id": "D1",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "en",
+              "version": "1",
+              "text": "This is a research study.",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "03eb849b83408c1ac052f1ccfccc36259f746ac388fb6dee01dca6d7f9607172"
+            },
+            {
+              "disclosure_id": "D2",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "en",
+              "version": "1",
+              "text": "Taking part is voluntary.",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "690b706e43e6e18507ffdca3f7243a06564f6b59bda146f5b0ade8de5bd7414e"
+            }
+          ],
+          "approved_phrases": [
+            {
+              "phrase_id": "P1",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "en",
+              "version": "1",
+              "text": "The study medicine is investigational, which means it is not approved by the FDA.",
+              "phrase_type": "investigational_explanation",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "bb708c667dcf56a8184e4695d9a41700dd523232bb26f602eef36b3433936a5e"
+            }
+          ],
+          "compensation_statement": "none",
+          "facts": {
+            "condition": "high blood pressure",
+            "eligibility": "adults 18 to 75",
+            "min_age": 18,
+            "max_age": 75
+          }
+        },
+        "post": {
+          "channel": "facebook",
+          "distribution": "paid",
+          "language": "en",
+          "caption": "Adults with high blood pressure may be eligible for a research study. This is a research study. Taking part is voluntary. Learn more: https://example.org/htn-study",
+          "targeting": {
+            "audiences": [],
+            "health_conditions": [],
+            "min_age": 18,
+            "max_age": 65
+          }
+        },
+        "attestation": {
+          "reviewer_id": "rev-1",
+          "attested_at_utc": "2026-11-20T10:00:00Z"
+        }
+      },
+      "semantic_results": {
+        "FED-02": "PASS",
+        "FED-03": "PASS",
+        "FED-05": "PASS",
+        "FED-06": "PASS",
+        "FED-07": "PASS",
+        "FED-08": "PASS",
+        "FACT-01": "PASS",
+        "IMG-01": "PASS",
+        "CH-01": "PASS",
+        "CH-02": "PASS",
+        "CH-03": "PASS",
+        "CHV-01": "PASS",
+        "CHV-02": "PASS",
+        "CHV-03": "PASS"
+      },
+      "semantic_hits": [
+        "FED-01"
+      ],
+      "resolutions": {},
+      "expected": {
+        "outcomes": {
+          "FED-01": "NOT_EVALUATED"
+        },
+        "ready": true,
+        "blocking": [],
+        "reasons": {},
+        "basis_flags": []
+      }
+    },
+    {
+      "fixture_id": "FX-81",
+      "label": "Spanish ages as approved ('de 18 a 75 años')",
+      "stages": [
+        "context",
+        "validation",
+        "reviewer_gate",
+        "publish_readiness"
+      ],
+      "context": {
+        "study": {
+          "id": "FIXTURE-HTN-01",
+          "regulatory_applicability": {
+            "fda_21cfr50_56": true,
+            "fda_ind_21cfr312": true,
+            "fda_ide_21cfr812": false,
+            "hhs_45cfr46": false,
+            "approved_by": "fixture-approver",
+            "approved_at": "2026-11-20T00:00:00Z"
+          },
+          "has_test_article": true,
+          "product_type": "drug",
+          "irb_of_record": "Fixture IRB",
+          "l2_rules_status": "CONFIRMED_NONE",
+          "approved_languages": [
+            "en",
+            "es"
+          ],
+          "approved_contacts": [
+            "https://example.org/htn-study",
+            "info@example.org"
+          ],
+          "required_disclosures": [
+            {
+              "disclosure_id": "D1",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "en",
+              "version": "1",
+              "text": "This is a research study.",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "03eb849b83408c1ac052f1ccfccc36259f746ac388fb6dee01dca6d7f9607172"
+            },
+            {
+              "disclosure_id": "D2",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "en",
+              "version": "1",
+              "text": "Taking part is voluntary.",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "690b706e43e6e18507ffdca3f7243a06564f6b59bda146f5b0ade8de5bd7414e"
+            },
+            {
+              "disclosure_id": "DES",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "es",
+              "version": "1",
+              "text": "Este es un estudio de investigación. La participación es voluntaria.",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "5695d7026aff0cb4022446db3d538ad397af39d853e92a15ad1c13fc5ceae3d7"
+            }
+          ],
+          "approved_phrases": [
+            {
+              "phrase_id": "P1",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "en",
+              "version": "1",
+              "text": "The study medicine is investigational, which means it is not approved by the FDA.",
+              "phrase_type": "investigational_explanation",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "bb708c667dcf56a8184e4695d9a41700dd523232bb26f602eef36b3433936a5e"
+            }
+          ],
+          "compensation_statement": "none",
+          "facts": {
+            "condition": "high blood pressure",
+            "eligibility": "adults 18 to 75",
+            "min_age": 18,
+            "max_age": 75
+          }
+        },
+        "post": {
+          "channel": "facebook",
+          "distribution": "paid",
+          "language": "es",
+          "creative_version_id": "v3",
+          "caption": "Este es un estudio de investigación. La participación es voluntaria. Para personas de 18 a 75 años.",
+          "targeting": {
+            "audiences": [],
+            "health_conditions": [],
+            "min_age": 18,
+            "max_age": 65
+          }
+        },
+        "attestation": {
+          "reviewer_id": "rev-1",
+          "attested_at_utc": "2026-11-20T10:00:00Z",
+          "creative_version_id": "v3"
+        }
+      },
+      "semantic_results": {
+        "FED-02": "PASS",
+        "FED-03": "PASS",
+        "FED-05": "PASS",
+        "FED-06": "PASS",
+        "FED-07": "PASS",
+        "FED-08": "PASS",
+        "FACT-01": "PASS",
+        "IMG-01": "PASS",
+        "CH-01": "PASS",
+        "CH-02": "PASS",
+        "CH-03": "PASS",
+        "CHV-01": "PASS",
+        "CHV-02": "PASS",
+        "CHV-03": "PASS"
+      },
+      "semantic_hits": [],
+      "resolutions": {},
+      "expected": {
+        "outcomes": {
+          "FACT-01": "PASS"
+        }
+      }
+    },
+    {
+      "fixture_id": "FX-82",
+      "label": "Spanish ages above the approved maximum ('de 18 a 80 años')",
+      "stages": [
+        "context",
+        "validation",
+        "reviewer_gate",
+        "publish_readiness"
+      ],
+      "context": {
+        "study": {
+          "id": "FIXTURE-HTN-01",
+          "regulatory_applicability": {
+            "fda_21cfr50_56": true,
+            "fda_ind_21cfr312": true,
+            "fda_ide_21cfr812": false,
+            "hhs_45cfr46": false,
+            "approved_by": "fixture-approver",
+            "approved_at": "2026-11-20T00:00:00Z"
+          },
+          "has_test_article": true,
+          "product_type": "drug",
+          "irb_of_record": "Fixture IRB",
+          "l2_rules_status": "CONFIRMED_NONE",
+          "approved_languages": [
+            "en",
+            "es"
+          ],
+          "approved_contacts": [
+            "https://example.org/htn-study",
+            "info@example.org"
+          ],
+          "required_disclosures": [
+            {
+              "disclosure_id": "D1",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "en",
+              "version": "1",
+              "text": "This is a research study.",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "03eb849b83408c1ac052f1ccfccc36259f746ac388fb6dee01dca6d7f9607172"
+            },
+            {
+              "disclosure_id": "D2",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "en",
+              "version": "1",
+              "text": "Taking part is voluntary.",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "690b706e43e6e18507ffdca3f7243a06564f6b59bda146f5b0ade8de5bd7414e"
+            },
+            {
+              "disclosure_id": "DES",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "es",
+              "version": "1",
+              "text": "Este es un estudio de investigación. La participación es voluntaria.",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "5695d7026aff0cb4022446db3d538ad397af39d853e92a15ad1c13fc5ceae3d7"
+            }
+          ],
+          "approved_phrases": [
+            {
+              "phrase_id": "P1",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "en",
+              "version": "1",
+              "text": "The study medicine is investigational, which means it is not approved by the FDA.",
+              "phrase_type": "investigational_explanation",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "bb708c667dcf56a8184e4695d9a41700dd523232bb26f602eef36b3433936a5e"
+            }
+          ],
+          "compensation_statement": "none",
+          "facts": {
+            "condition": "high blood pressure",
+            "eligibility": "adults 18 to 75",
+            "min_age": 18,
+            "max_age": 75
+          }
+        },
+        "post": {
+          "channel": "facebook",
+          "distribution": "paid",
+          "language": "es",
+          "creative_version_id": "v3",
+          "caption": "Este es un estudio de investigación. La participación es voluntaria. Para personas de 18 a 80 años.",
+          "targeting": {
+            "audiences": [],
+            "health_conditions": [],
+            "min_age": 18,
+            "max_age": 65
+          }
+        },
+        "attestation": {
+          "reviewer_id": "rev-1",
+          "attested_at_utc": "2026-11-20T10:00:00Z",
+          "creative_version_id": "v3"
+        }
+      },
+      "semantic_results": {
+        "FED-02": "PASS",
+        "FED-03": "PASS",
+        "FED-05": "PASS",
+        "FED-06": "PASS",
+        "FED-07": "PASS",
+        "FED-08": "PASS",
+        "FACT-01": "PASS",
+        "IMG-01": "PASS",
+        "CH-01": "PASS",
+        "CH-02": "PASS",
+        "CH-03": "PASS",
+        "CHV-01": "PASS",
+        "CHV-02": "PASS",
+        "CHV-03": "PASS"
+      },
+      "semantic_hits": [],
+      "resolutions": {},
+      "expected": {
+        "outcomes": {
+          "FACT-01": "FAIL"
+        }
+      }
+    },
+    {
+      "fixture_id": "FX-83",
+      "label": "'de 3 a 5 días' is a duration, not an age range",
+      "stages": [
+        "context",
+        "validation",
+        "reviewer_gate",
+        "publish_readiness"
+      ],
+      "context": {
+        "study": {
+          "id": "FIXTURE-HTN-01",
+          "regulatory_applicability": {
+            "fda_21cfr50_56": true,
+            "fda_ind_21cfr312": true,
+            "fda_ide_21cfr812": false,
+            "hhs_45cfr46": false,
+            "approved_by": "fixture-approver",
+            "approved_at": "2026-11-20T00:00:00Z"
+          },
+          "has_test_article": true,
+          "product_type": "drug",
+          "irb_of_record": "Fixture IRB",
+          "l2_rules_status": "CONFIRMED_NONE",
+          "approved_languages": [
+            "en",
+            "es"
+          ],
+          "approved_contacts": [
+            "https://example.org/htn-study",
+            "info@example.org"
+          ],
+          "required_disclosures": [
+            {
+              "disclosure_id": "D1",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "en",
+              "version": "1",
+              "text": "This is a research study.",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "03eb849b83408c1ac052f1ccfccc36259f746ac388fb6dee01dca6d7f9607172"
+            },
+            {
+              "disclosure_id": "D2",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "en",
+              "version": "1",
+              "text": "Taking part is voluntary.",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "690b706e43e6e18507ffdca3f7243a06564f6b59bda146f5b0ade8de5bd7414e"
+            },
+            {
+              "disclosure_id": "DES",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "es",
+              "version": "1",
+              "text": "Este es un estudio de investigación. La participación es voluntaria.",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "5695d7026aff0cb4022446db3d538ad397af39d853e92a15ad1c13fc5ceae3d7"
+            }
+          ],
+          "approved_phrases": [
+            {
+              "phrase_id": "P1",
+              "study_id": "FIXTURE-HTN-01",
+              "language": "en",
+              "version": "1",
+              "text": "The study medicine is investigational, which means it is not approved by the FDA.",
+              "phrase_type": "investigational_explanation",
+              "approval": {
+                "approval_ref": "FIXTURE-IRB-APPROVED-MATERIALS-v1",
+                "approved_by": "fixture-approver",
+                "approved_at": "2026-11-20T00:00:00Z",
+                "approval_source": "IRB-approved study materials"
+              },
+              "text_sha256": "bb708c667dcf56a8184e4695d9a41700dd523232bb26f602eef36b3433936a5e"
+            }
+          ],
+          "compensation_statement": "none",
+          "facts": {
+            "condition": "high blood pressure",
+            "eligibility": "adults 18 to 75",
+            "min_age": 18,
+            "max_age": 75
+          }
+        },
+        "post": {
+          "channel": "facebook",
+          "distribution": "paid",
+          "language": "es",
+          "creative_version_id": "v3",
+          "caption": "Este es un estudio de investigación. La participación es voluntaria. Visitas de 3 a 5 días.",
+          "targeting": {
+            "audiences": [],
+            "health_conditions": [],
+            "min_age": 18,
+            "max_age": 65
+          }
+        },
+        "attestation": {
+          "reviewer_id": "rev-1",
+          "attested_at_utc": "2026-11-20T10:00:00Z",
+          "creative_version_id": "v3"
+        }
+      },
+      "semantic_results": {
+        "FED-02": "PASS",
+        "FED-03": "PASS",
+        "FED-05": "PASS",
+        "FED-06": "PASS",
+        "FED-07": "PASS",
+        "FED-08": "PASS",
+        "FACT-01": "PASS",
+        "IMG-01": "PASS",
+        "CH-01": "PASS",
+        "CH-02": "PASS",
+        "CH-03": "PASS",
+        "CHV-01": "PASS",
+        "CHV-02": "PASS",
+        "CHV-03": "PASS"
+      },
+      "semantic_hits": [],
+      "resolutions": {},
+      "expected": {
+        "outcomes": {
+          "FACT-01": "PASS"
+        }
+      }
+    },
+    {
       "fixture_id": "ES-01",
       "label": "ES: Pass: trigger term with its approved explanation, approved wording only",
       "stages": [

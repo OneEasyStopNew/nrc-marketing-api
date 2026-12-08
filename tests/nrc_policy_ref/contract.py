@@ -216,9 +216,13 @@ CONTACT = re.compile(
     r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|https?://\S+|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b|(?<![\w@])@\w+"
 )
 MONEY = re.compile(r"\$\s?\d")
-AGE_RANGE = re.compile(
-    r"\b(?:aged?|ages|edades(?: de)?|de|entre(?: los)?)\s+(\d{1,3})\s*(?:to|-|\N{EN DASH}|a|y)\s*(\d{1,3})\b",
-    re.IGNORECASE,
+_RANGE = r"(\d{1,3})\s*(?:%s)\s*(\d{1,3})(?!\d)"
+AGE_RANGES = (  # English wording, and Spanish "de 18 a 75 años" ("de 3 a 5 días" is not an age)
+    re.compile(r"(?<!\w)(?:aged?|ages)\s+" + _RANGE % "to|-|\N{EN DASH}", re.IGNORECASE),
+    re.compile(
+        r"(?<!\w)(?:edades(?: de)?|de|entre(?: los)?)\s+" + _RANGE % "a|y|-|\N{EN DASH}" + r"\s+años",
+        re.IGNORECASE,
+    ),
 )
 
 
@@ -278,7 +282,7 @@ def _by_language(rule: dict, key: str, post: dict, pol: dict) -> tuple[list[str]
 def _age_check(facts: dict, text: str) -> tuple[str, str] | None:
     """A stated range outside the approved ages FAILs; a narrower one inside needs review (7 Dec)."""
     low, high = facts.get("min_age"), facts.get("max_age")
-    found = AGE_RANGE.search(text)
+    found = next((m for r in AGE_RANGES if (m := r.search(text))), None)
     if low is None or high is None or not found:
         return None
     start, end = int(found.group(1)), int(found.group(2))
@@ -323,15 +327,21 @@ def deterministic_check(rule: dict, ctx: dict, bundle: dict) -> tuple[str, str] 
             rec
             and rec.get("reviewer_id")
             and rec.get("attested_at_utc")
+            and rec.get("creative_version_id") is not None
             and rec.get("creative_version_id") == post.get("creative_version_id")
         )
         return ("PASS", "") if valid else (pol["on_missing_evidence"], "NO_VALID_RECORD")
     if rid == "FED-11":
         lang, approved = post.get("language"), study.get("approved_languages")
-        for name, value in (("post.language", lang), ("study.approved_languages", approved)):
+        records = study.get("required_disclosures")
+        for name, value in (
+            ("post.language", lang),
+            ("study.approved_languages", approved),
+            ("study.required_disclosures", records),
+        ):
             if value is None:
                 return (pol["on_missing_evidence"], f"{name} missing")
-        in_lang = [d for d in study.get("required_disclosures") or [] if d.get("language") == lang]
+        in_lang = [d for d in records if d.get("language") == lang]
         if in_lang and not all(_approved(d) for d in in_lang):
             return (pol["on_missing_evidence"], "disclosure approval record incomplete")
         enabled = lang in bundle["scope"]["enabled_languages"] and lang in approved

@@ -19,10 +19,10 @@ validators must match.
   `required_study_fact`, channel content rules CHV-01..03; semantic hits can add advisory rules, never
   remove mandatory ones), `evaluate` (deterministic checks for CTX-01, FED-01, FED-04, FED-11, FACT-01,
   FACT-02, CTRL-01, CTRL-02, CHV-01 and the channel rules, plus readiness aggregation), `build_graph`.
-- `fixtures/labelled_fixtures.json` — 90 labelled cases: 78 from `make_fixtures.py` and the 12 Spanish
+- `fixtures/labelled_fixtures.json` — 95 labelled cases: 83 from `make_fixtures.py` and the 12 Spanish
   posts of the bundle's `language_artifacts.fixtures`. Regenerate with
   `python -m tests.nrc_policy_ref.make_fixtures` from the repo root; never edit it by hand.
-- `test_contract.py` — 143 tests.
+- `test_contract.py` — 148 tests.
 
 Semantic judgments (model calls) are inputs, stubbed by labelled results: the tests prove the contract,
 not model quality. The Spanish cases check the deterministic rules (FED-04, FED-11, FACT-01, FACT-02,

@@ -278,6 +278,18 @@ F = [
        blocking=["IMG-01"], out={"IMG-01": "NEEDS_REVIEW"}),
     fx("FX-78", "Spanish post, Spanish record present but es is not in the study's approved languages",
        study=S(required_disclosures=[D1, D2, D_ES]), post=P(language="es", caption=D_ES["text"]), out={"FED-11": "FAIL"}),
+    fx("FX-79", "Study snapshot without required_disclosures: FED-11 cannot assess (missing field, not a failed language)",
+       study=no("required_disclosures"), ready=False, blocking=["CTX-01", "FACT-02", "FED-11"],
+       out={"FED-11": "UNABLE_TO_ASSESS", "FACT-02": "UNABLE_TO_ASSESS"}),
+    fx("FX-80", "FED-01 record and post both without a creative version: the record is bound to nothing, void",
+       post=minus(POST, "creative_version_id"), record={"reviewer_id": "rev-1", "attested_at_utc": "2026-11-20T10:00:00Z"},
+       hits=("FED-01",), ready=True, out={"FED-01": "NOT_EVALUATED"}),
+    fx("FX-81", "Spanish ages as approved ('de 18 a 75 años')", study=S(approved_languages=["en", "es"], required_disclosures=[D1, D2, D_ES]),
+       post=P(language="es", caption=D_ES["text"] + " Para personas de 18 a 75 años."), out={"FACT-01": "PASS"}),
+    fx("FX-82", "Spanish ages above the approved maximum ('de 18 a 80 años')", study=S(approved_languages=["en", "es"], required_disclosures=[D1, D2, D_ES]),
+       post=P(language="es", caption=D_ES["text"] + " Para personas de 18 a 80 años."), out={"FACT-01": "FAIL"}),
+    fx("FX-83", "'de 3 a 5 días' is a duration, not an age range", study=S(approved_languages=["en", "es"], required_disclosures=[D1, D2, D_ES]),
+       post=P(language="es", caption=D_ES["text"] + " Visitas de 3 a 5 días."), out={"FACT-01": "PASS"}),
 ]
 
 

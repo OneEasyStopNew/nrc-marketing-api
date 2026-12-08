@@ -108,7 +108,7 @@ def test_v03_bundle_loads_but_is_not_evaluated():
 def test_any_non_en_is_not_a_language():
     data = copy.deepcopy(BUNDLE)
     data["scope"]["enabled_languages"] = ["any_non_en"]
-    with pytest.raises(jsonschema.ValidationError):
+    with pytest.raises(jsonschema.ValidationError, match="any_non_en"):
         jsonschema.validate(data, json.loads(SCHEMA_PATH.read_text(encoding="utf-8")))
 
 
