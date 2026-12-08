@@ -20,6 +20,8 @@ What becomes runtime graph (the rest stays in the stored document):
   the rule row) for the rules whose method is lexical; the other lists stay in the stored record.
 - applicability.channel and required_study_fact become the rule node's conditions;
   outcome_policy.on_violation is stored as the rule's violation_outcome.
+- Spanish wordings are written too, so approving the bundle needs POLICY_SUPPORTED_LANGUAGES=en,es
+  (API and policy worker): with `en` only, approve reports UNSUPPORTED_LANGUAGE for each of them.
 - Exceptions (except REJECTED): EXCEPTION nodes behind except_when, reviewed as their status.
 - required_post_wording: a STUDY_APPROVED_WORDING pointer to the study snapshot (no text).
 Reviewer-gate and publish-readiness rules (approvals, channel publishing) are enforced outside
@@ -65,6 +67,7 @@ from scripts.import_policy_graph import (
     ClauseImport,
     EdgeImport,
     ImportResult,
+    Network,
     NodeImport,
     PolicyGraphImport,
     PolicyGraphImportError,
@@ -319,6 +322,10 @@ def to_graph(parsed: PolicyBundleDocument) -> PolicyGraphImport:
             raise PolicyGraphImportError(
                 f"{rule.rule_id}: neither a source quotation nor an interpretation."
             )
+        if unknown := set(rule.applicability.channel) - {n.value for n in Network}:
+            raise PolicyGraphImportError(
+                f"{rule.rule_id}: channel {sorted(unknown)} is not one the import knows."
+            )
         if unknown := set(rule.applicability.channel) - set(parsed.scope.enabled_channels):
             raise PolicyGraphImportError(
                 f"{rule.rule_id}: unknown channel {sorted(unknown)} (not enabled)."
@@ -341,7 +348,8 @@ def to_graph(parsed: PolicyBundleDocument) -> PolicyGraphImport:
                     node_key=note_key,
                     node_type=PolicyNodeType.INTERPRETATION,
                     text=rule.interpretation,
-                    approved=approved,
+                    # Never pre-approved: the policy owner approves the meaning (D-16).
+                    approved=False,
                 )
             )
             edges.append(
@@ -349,7 +357,7 @@ def to_graph(parsed: PolicyBundleDocument) -> PolicyGraphImport:
                     edge_type=PolicyEdgeType.SUPPORTED_BY,
                     from_node_key=rule.rule_id,
                     to_node_key=note_key,
-                    approved=approved,
+                    approved=False,
                     provenance_note=f"Interpretation of {rule.rule_id} in "
                     f"{meta.bundle_id} {meta.bundle_version}.",
                 )

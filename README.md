@@ -508,7 +508,9 @@ validation become graph rules, all PROPOSED until reviewed: quotations are claus
 interpretation text is an interpretation node (reviewed by the policy owner), and term lists become
 wordings per language. A runtime rule with neither a quotation nor an interpretation, an unknown
 input word or channel, or a lexical rule without a term list for an enabled language is refused.
-The importer runs as the database owner and records no actor. The reference contract it is checked
+Spanish wordings are imported too: approving the bundle needs `POLICY_SUPPORTED_LANGUAGES=en,es`
+on the API and the policy worker, or approve refuses them (`UNSUPPORTED_LANGUAGE`). The importer
+runs as the database owner and records no actor. The reference contract it is checked
 against runs with the tests (`tests/nrc_policy_ref`).
 
 Sign-off before activating a real (non-synthetic) bundle:

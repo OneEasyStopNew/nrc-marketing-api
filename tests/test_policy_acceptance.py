@@ -756,6 +756,26 @@ async def test_ac1_an_approved_interpretation_stands_in_for_a_source_clause(stac
     assert evidence["sources"] == []
 
 
+async def test_only_the_owner_reviews_an_interpretation(stack: Stack) -> None:
+    draft = await new_draft(stack.api)
+    note = await draft.edit(
+        "/nodes",
+        {"node_key": "INT-2", "node_type": "INTERPRETATION", "text": "[SYNTHETIC] A reading."},
+    )
+    body = {"item_kind": "node", "item_id": note["id"], "decision": "APPROVED"}
+
+    await stack.api.refused(
+        "POST",
+        f"{draft.path}/review-decisions",
+        ADMIN,
+        403,
+        "FORBIDDEN",
+        json=body,
+        if_match=draft.revision,
+    )
+    await draft.review([("node", note["id"])], owner=True)
+
+
 async def test_ac1_an_edge_needs_a_source_clause_or_a_note_to_be_approved(stack: Stack) -> None:
     ingested = await ingest(stack)
     draft = await new_draft(stack.api)

@@ -362,7 +362,15 @@ async def test_an_edited_document_is_refused_and_nothing_is_written(
         (
             "channel",
             lambda d: rule_of(d, "CHV-01")["applicability"].update(channel=["Facebook"]),
-            "CHV-01: unknown channel",
+            "CHV-01: channel .* is not one the import knows",
+        ),
+        (
+            "network the import lacks",
+            lambda d: (
+                d["scope"]["enabled_channels"].append("x"),
+                rule_of(d, "CHV-01")["applicability"].update(channel=["x"]),
+            ),
+            r"CHV-01: channel \['x'\] is not one the import knows",
         ),
         (
             "on_violation",
@@ -471,6 +479,40 @@ async def test_the_bundle_fields_the_runtime_reads_are_stored_per_rule(
     assert nodes["FED-07"].required_study_fact == "compensation_statement"
     assert nodes["FED-02"].channels == []
     assert nodes["FED-02"].required_study_fact is None
+
+
+async def test_an_interpretation_is_never_imported_approved(
+    connection: AsyncConnection, world: World, draft: UUID
+) -> None:
+    document = copy.deepcopy(DOCUMENT)
+    rule_of(document, "FACT-02")["approval"] = {
+        **rule_of(document, "FACT-02")["approval"],
+        "status": "APPROVED",
+    }
+
+    await run_import(connection, world, draft, rehashed(document))
+
+    async with owner_session(connection, world.a.tenant_id) as db:
+        rule = await db.scalar(
+            select(PolicyNode).where(
+                PolicyNode.policy_bundle_id == draft, PolicyNode.node_key == "FACT-02"
+            )
+        )
+        note = await db.scalar(
+            select(PolicyNode).where(
+                PolicyNode.policy_bundle_id == draft, PolicyNode.node_key == "FACT-02-I1"
+            )
+        )
+        edge_states = await db.scalars(
+            select(PolicyEdge.review_state)
+            .join(PolicyNode, PolicyNode.id == PolicyEdge.to_node_id)
+            .where(PolicyEdge.policy_bundle_id == draft, PolicyNode.node_key == "FACT-02-I1")
+        )
+    assert rule is not None
+    assert rule.review_state is ReviewState.APPROVED
+    assert note is not None
+    assert note.review_state is ReviewState.PROPOSED
+    assert list(edge_states) == [ReviewState.PROPOSED]
 
 
 async def test_wordings_are_written_per_enabled_language(
