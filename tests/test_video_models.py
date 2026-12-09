@@ -65,8 +65,9 @@ def _list(
     models: tuple[str, ...],
     audio: VideoAudioFilter | None = None,
     sort: VideoSort | None = None,
+    default: str | None = None,
 ) -> VideoModelList:
-    return video_models.list_video_models(models, CAP, audio, sort)
+    return video_models.list_video_models(models, default, CAP, audio, sort)
 
 
 def test_every_pinned_video_model_has_valid_rules_and_prices() -> None:
@@ -358,3 +359,14 @@ def test_every_catalogue_rate_has_four_decimals_at_most() -> None:
         for rate in (pinned.usd_per_second, pinned.usd_per_second_with_audio):
             if rate is not None:
                 assert rate == rate.quantize(Decimal("0.0001")), endpoint
+
+
+def test_the_default_model_is_marked_not_moved() -> None:
+    result = _list((WAN_26, KLING_3_STD, KLING_26), default=KLING_3_STD)
+
+    assert [item.model for item in result.items] == [WAN_26, KLING_3_STD, KLING_26]
+    assert [item.is_default for item in result.items] == [False, True, False]
+
+
+def test_no_model_is_the_default_when_none_is_set() -> None:
+    assert not any(item.is_default for item in _list((WAN_26, KLING_26)).items)

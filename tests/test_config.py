@@ -460,3 +460,66 @@ def test_video_prompt_templates_are_off_by_default_and_apart_from_the_image_swit
     assert (
         _settings(video_prompt_templates_enabled=True).generation_prompt_templates_enabled is False
     )
+
+
+def test_video_limits_have_their_own_small_defaults() -> None:
+    settings = _settings()
+
+    assert settings.video_max_active_jobs_per_tenant == 1
+    assert settings.video_daily_credit_ceiling_per_tenant == 3
+    assert settings.video_credits_per_clip == 1
+    assert settings.video_max_attempts == 3
+    assert settings.video_deadline_seconds == 1800
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"video_max_active_jobs_per_tenant": 0},
+        {"video_max_active_jobs_per_tenant": 21},
+        {"video_daily_credit_ceiling_per_tenant": -1},
+        {"video_daily_credit_ceiling_per_tenant": 1001},
+        {"video_credits_per_clip": 0},
+        {"video_credits_per_clip": 101},
+        {"video_max_attempts": 0},
+        {"video_max_attempts": 11},
+        {"video_deadline_seconds": 59},
+        {"video_deadline_seconds": 86_401},
+    ],
+)
+def test_video_limits_are_bounded_so_a_typo_cannot_lift_them(overrides: dict[str, int]) -> None:
+    with pytest.raises(ValidationError, match=next(iter(overrides))):
+        _settings(**overrides)
+
+
+def test_video_limits_do_not_follow_the_image_limits() -> None:
+    settings = _settings(
+        generation_max_active_jobs_per_tenant=7,
+        generation_daily_credit_ceiling_per_tenant=70,
+        generation_credits_per_image=5,
+        generation_max_attempts=9,
+        generation_deadline_seconds=120,
+    )
+
+    assert settings.video_max_active_jobs_per_tenant == 1
+    assert settings.video_daily_credit_ceiling_per_tenant == 3
+    assert settings.video_credits_per_clip == 1
+    assert settings.video_max_attempts == 3
+    assert settings.video_deadline_seconds == 1800
+
+
+def test_a_blank_video_model_means_no_default() -> None:
+    settings = _settings(video_model="")
+
+    assert settings.video_model is None
+    assert settings.enabled_video_models == ()
+
+
+def test_the_default_video_model_alone_is_the_enabled_list() -> None:
+    assert _settings(video_model="a/b").enabled_video_models == ("a/b",)
+
+
+def test_the_enabled_video_list_keeps_its_order_and_must_hold_the_default() -> None:
+    assert _settings(video_model="b", video_models="a,b").enabled_video_models == ("a", "b")
+    with pytest.raises(ValidationError, match="VIDEO_MODELS must include VIDEO_MODEL"):
+        _settings(video_model="c", video_models="a,b")

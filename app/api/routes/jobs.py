@@ -104,7 +104,11 @@ async def list_video_models(
 ) -> VideoModelList:
     del ctx
     return video_models.list_video_models(
-        settings.video_models, settings.video_max_cost_usd_per_clip, audio, sort
+        settings.enabled_video_models,
+        settings.video_model,
+        settings.video_max_cost_usd_per_clip,
+        audio,
+        sort,
     )
 
 

@@ -75,7 +75,7 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
-    if unknown := unpinned_video_models(settings.video_models):
+    if unknown := unpinned_video_models(settings.enabled_video_models):
         raise ValueError(f"VIDEO_MODELS names models that are not pinned: {', '.join(unknown)}")
     configure_pillow(settings)
     engine = create_engine(settings)

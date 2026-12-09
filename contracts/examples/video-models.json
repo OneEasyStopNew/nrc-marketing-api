@@ -9,6 +9,7 @@
       "items": [
         {
           "model": "kling-video/v3.0/std/text-to-video",
+          "is_default": true,
           "label": "Kling 3.0 Std",
           "resolution": "720p",
           "audio": "optional",
@@ -40,6 +41,7 @@
         },
         {
           "model": "wan/v2.6/text-to-video",
+          "is_default": false,
           "label": "Wan 2.6",
           "resolution": "720p",
           "audio": "none",
@@ -61,6 +63,7 @@
         },
         {
           "model": "kling-video/v2.6/pro/text-to-video",
+          "is_default": false,
           "label": "Kling 2.6 Pro",
           "resolution": "1080p",
           "audio": "optional",

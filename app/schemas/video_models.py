@@ -41,6 +41,7 @@ class VideoDuration(ApiModel):
 
 class VideoModel(ApiModel):
     model: str
+    is_default: bool = Field(description="True: used when a job names no model.")
     label: str = Field(description="Name to show in the model picker.")
     resolution: str
     audio: VideoAudioSupport = Field(

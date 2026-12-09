@@ -1416,7 +1416,7 @@ def check_worker_settings(settings: Settings) -> None:
         settings.image_read_timeout_seconds >= lease_seconds(settings)
     ):
         problems.append("IMAGE_READ_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS")
-    if unknown := unpinned_video_models(settings.video_models):
+    if unknown := unpinned_video_models(settings.enabled_video_models):
         problems.append(f"VIDEO_MODELS names models that are not pinned: {', '.join(unknown)}")
     if problems:
         # Refused at start, never per job; live never falls back to the simulator.

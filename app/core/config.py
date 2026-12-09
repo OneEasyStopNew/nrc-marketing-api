@@ -212,9 +212,20 @@ class Settings(RetrievalSettings):
     # Video generation (NRC-10) has its own settings, apart from the image ones above: only
     # GENERATION_GLOBAL_BUDGET_USD is shared, during development, so testing can't exhaust it
     # (Firoz, 9 Dec 2026). Remove that sharing when staging has its own video budget.
+    # The default video model, used when a job names none.
+    video_model: str | None = None
     # Video models a caller may choose, each pinned in PINNED_VIDEO_MODELS, in this order. Empty
-    # lists none.
+    # means only VIDEO_MODEL (none when that is unset); otherwise it must include VIDEO_MODEL.
     video_models: Annotated[tuple[str, ...], NoDecode] = ()
+    # Active jobs and daily credits per tenant, and the credits one clip takes. Small on purpose
+    # while video is in development: a clip costs about as much as 100 images.
+    video_max_active_jobs_per_tenant: int = Field(default=1, ge=1, le=20)
+    video_daily_credit_ceiling_per_tenant: int = Field(default=3, ge=0, le=1000)
+    video_credits_per_clip: int = Field(default=1, ge=1, le=100)
+    # Like generation_max_attempts and generation_deadline_seconds, stored on each job when it is
+    # accepted. A clip takes minutes to generate, so the deadline is longer than an image's.
+    video_max_attempts: int = Field(default=3, ge=1, le=10)
+    video_deadline_seconds: int = Field(default=1800, ge=60, le=86_400)
     # Rollout switch (Firoz, NRC-10): wraps a video brief in video-audio-v1 or video-silent-v1
     # (app.services.providers.prompt_templates). Off sends the brief as typed. The API and the
     # worker must get the same value, from the same chart env. Remove once Vishnu has reviewed the
@@ -667,9 +678,14 @@ class Settings(RetrievalSettings):
 
     @field_validator("video_models")
     @classmethod
-    def _video_models_are_unique(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+    def _video_models_are_consistent(
+        cls, value: tuple[str, ...], info: ValidationInfo
+    ) -> tuple[str, ...]:
+        # A field check, not a model_validator (it would echo HIGGSFIELD_API_KEY in its error).
         if len(set(value)) != len(value):
             raise ValueError("VIDEO_MODELS lists a model twice")
+        if value and "video_model" in info.data and info.data["video_model"] not in (*value, None):
+            raise ValueError("VIDEO_MODELS must include VIDEO_MODEL (the default model)")
         return value
 
     @field_validator("upload_image_types")
@@ -734,6 +750,7 @@ class Settings(RetrievalSettings):
     @field_validator(
         "dev_jwks_file",
         "higgsfield_model",
+        "video_model",
         "otel_exporter_otlp_endpoint",
         "meta_app_id",
         "meta_app_secret",
@@ -871,6 +888,13 @@ class Settings(RetrievalSettings):
                 "set APP_ENV=local (or demo) for development"
             )
         return self
+
+    @property
+    def enabled_video_models(self) -> tuple[str, ...]:
+        # The video models jobs may use, in the configured order (the default is marked, not moved).
+        if self.video_models:
+            return self.video_models
+        return (self.video_model,) if self.video_model else ()
 
     @property
     def enabled_image_models(self) -> tuple[str, ...]:

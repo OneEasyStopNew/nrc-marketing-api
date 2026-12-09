@@ -36955,6 +36955,11 @@
             "type": "string",
             "title": "Model"
           },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default",
+            "description": "True: used when a job names no model."
+          },
           "label": {
             "type": "string",
             "title": "Label",
@@ -37036,6 +37041,7 @@
         "type": "object",
         "required": [
           "model",
+          "is_default",
           "label",
           "resolution",
           "audio",

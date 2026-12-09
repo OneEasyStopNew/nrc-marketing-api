@@ -25,11 +25,14 @@ def _quality_rank(pinned: PinnedVideoModel) -> tuple[bool, Decimal]:
     return (False, -pinned.quality.score)
 
 
-def _read(model: str, pinned: PinnedVideoModel, cap_usd: Decimal) -> VideoModel:
+def _read(
+    model: str, pinned: PinnedVideoModel, cap_usd: Decimal, default: str | None
+) -> VideoModel:
     has_audio = pinned.audio is VideoAudioSupport.OPTIONAL
     quality = pinned.quality
     return VideoModel(
         model=model,
+        is_default=model == default,
         label=pinned.label,
         resolution=pinned.resolution,
         audio=pinned.audio,
@@ -56,7 +59,11 @@ def _read(model: str, pinned: PinnedVideoModel, cap_usd: Decimal) -> VideoModel:
 
 
 def list_video_models(
-    enabled: tuple[str, ...], cap: Decimal, audio: VideoAudioFilter | None, sort: VideoSort | None
+    enabled: tuple[str, ...],
+    default: str | None,
+    cap: Decimal,
+    audio: VideoAudioFilter | None,
+    sort: VideoSort | None,
 ) -> VideoModelList:
     # Enabled models in the configured order; the filter and sort only narrow or reorder them.
     # Python's sort is stable, so equal prices or scores keep the configured order.
@@ -72,5 +79,6 @@ def list_video_models(
     elif sort is VideoSort.QUALITY:
         pinned.sort(key=lambda item: _quality_rank(item[1]))
     return VideoModelList(
-        max_cost_usd_per_clip=cap, items=[_read(model, item, cap) for model, item in pinned]
+        max_cost_usd_per_clip=cap,
+        items=[_read(model, item, cap, default) for model, item in pinned],
     )
