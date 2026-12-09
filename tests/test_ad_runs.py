@@ -212,16 +212,20 @@ class Ads:
     def headers(self, sub: str = "publisher-a", **extra: str) -> dict[str, str]:
         return self.scene.auth(sub, self.tenant, **extra)
 
-    async def settings(self, cap: int = 100_000, irb: str = "IRB-2026-0417") -> None:
+    async def settings(
+        self, cap: int = 100_000, irb: str | None = "IRB-2026-0417"
+    ) -> dict[str, Any]:
+        # irb=None leaves the field out of the body, as the web does for a study without one.
         url = f"{API}/studies/{self.scene.world.a.study_id}/ad-settings"
         current = await self.client.get(url, headers=self.headers("admin-a"))
         extra = {"If-Match": current.headers["ETag"]} if current.status_code == 200 else {}
-        response = await self.client.put(
-            url,
-            headers=self.headers("admin-a", **extra),
-            json={"irb_number": irb, "monthly_spend_cap": cap, "currency": "USD"},
-        )
+        body: dict[str, Any] = {"monthly_spend_cap": cap, "currency": "USD"}
+        if irb is not None:
+            body["irb_number"] = irb
+        response = await self.client.put(url, headers=self.headers("admin-a", **extra), json=body)
         assert response.status_code == 200, response.text
+        saved: dict[str, Any] = response.json()
+        return saved
 
     async def published(self) -> str:
         publication = await self.scene.publish()
@@ -466,7 +470,7 @@ async def test_a_stale_approval_is_refused_before_anything_is_sent(
     assert ads.fake.calls == []
 
 
-async def test_the_study_needs_an_irb_number_and_must_be_recruiting(
+async def test_the_study_needs_a_spend_cap_and_must_be_recruiting(
     ads: Ads, connection: AsyncConnection
 ) -> None:
     publication_id = await ads.published()
@@ -478,7 +482,10 @@ async def test_the_study_needs_an_irb_number_and_must_be_recruiting(
     await ads.close_study()
     closed = await ads.create(publication_id)
 
-    assert missing.json()["details"]["reason"] == "IRB_NUMBER_MISSING"
+    assert missing.status_code == 409
+    assert missing.json()["code"] == "AD_NOT_ALLOWED"
+    assert missing.json()["details"]["reason"] == "SPEND_CAP_MISSING"
+    assert missing.json()["message"] == "Set the study's monthly ad spend cap before advertising."
     assert closed.json()["details"]["reason"] == "STUDY_NOT_RECRUITING"
     assert closed.json()["details"]["recruitment"] == "closed"
     assert ads.fake.calls == []
@@ -877,6 +884,64 @@ async def test_study_ad_settings_need_an_admin_and_if_match_to_change(ads: Ads) 
     assert changed.status_code == 200
     assert changed.json()["irb_number"] == "IRB-2026-0999"
     assert changed.json()["version"] == 2
+
+
+async def test_a_study_without_an_irb_number_can_still_advertise(ads: Ads) -> None:
+    # NRC-65: the IRB number is optional; only the cap gates create, activate and budget change.
+    saved = await ads.settings(irb=None)
+    run = await ads.paused_run()
+
+    activated = await ads.command(run, "activate", "reviewer-a")
+    requested = await ads.command(
+        activated.json(), "budget-change", "publisher-a", {"budget_amount": 3000}
+    )
+    approved = await ads.command(requested.json(), "budget-change/approve", "reviewer-a")
+
+    assert saved["irb_number"] is None
+    assert activated.status_code == 200, activated.text
+    assert requested.status_code == 200, requested.text
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["budget_amount"] == 3000
+    events = await ads.events(run["ad_run_id"])
+    assert events[0]["action"] == "CREATE_REQUESTED"
+    assert events[0]["details"]["irb_number"] is None
+
+
+@pytest.mark.parametrize("irb", [None, "", "   "])
+async def test_an_irb_number_left_out_or_blank_is_stored_as_null(ads: Ads, irb: str | None) -> None:
+    url = f"{API}/studies/{ads.scene.world.a.study_id}/ad-settings"
+    current = await ads.client.get(url, headers=ads.headers())
+    body = {"irb_number": irb, "monthly_spend_cap": 50_000, "currency": "USD"}
+
+    cleared = await ads.client.put(
+        url,
+        headers=ads.headers("admin-a", **{"If-Match": current.headers["ETag"]}),
+        json=body,
+    )
+    read = await ads.client.get(url, headers=ads.headers())
+
+    assert current.json()["irb_number"] == "IRB-2026-0417"
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["irb_number"] is None
+    assert read.json()["irb_number"] is None
+
+
+async def test_study_ad_settings_still_need_a_cap_and_a_valid_irb_number_if_given(
+    ads: Ads,
+) -> None:
+    url = f"{API}/studies/{ads.scene.world.a.study_id}/ad-settings"
+    current = await ads.client.get(url, headers=ads.headers())
+    headers = ads.headers("admin-a", **{"If-Match": current.headers["ETag"]})
+
+    no_cap = await ads.client.put(url, headers=headers, json={"currency": "USD"})
+    bad_irb = await ads.client.put(
+        url,
+        headers=headers,
+        json={"irb_number": "<IRB>", "monthly_spend_cap": 50_000, "currency": "USD"},
+    )
+
+    assert no_cap.status_code == 422
+    assert bad_irb.status_code == 422
 
 
 async def test_ad_tables_are_tenant_isolated_with_least_privilege(

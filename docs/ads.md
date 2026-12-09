@@ -11,7 +11,7 @@ Money is in the currency's basic unit (cents for USD). Commands that change a ru
 
 | Call | Who | What it does |
 |---|---|---|
-| `PUT /studies/{id}/ad-settings` | admin (`membership:manage`) | IRB number, monthly spend cap, currency. `If-Match` once the row exists. Audited. |
+| `PUT /studies/{id}/ad-settings` | admin (`membership:manage`) | Monthly spend cap, currency, optional IRB number (null or left out when the study has none). `If-Match` once the row exists. Audited. |
 | `GET /studies/{id}/ad-settings` | readers of the study | |
 | `POST /ad-runs` | publisher | `publication_id`, `audience` (`site_key`, `radius_miles`, `age_min`, `age_max`), `budget_type` (`DAILY`/`LIFETIME`), `budget_amount`, `start_at`, `end_at`, optional `campaign_code`. `201` with the run, PAUSED (or FAILED/UNKNOWN, see below). |
 | `GET /ad-runs`, `GET /ad-runs/{id}`, `GET /ad-runs/{id}/events` | readers | Only runs of visible studies; others are 404. Reading never calls Meta. |
@@ -30,12 +30,16 @@ With `ADS_MODE=off` (the default) every ad command answers `501`.
 
 In order: the post is visible, `PUBLISHED`, on Facebook, not simulated, with a real post id; no
 other run for it (`AD_RUN_EXISTS`); the tenant is not stopped; the NRC-12 approval guard still
-passes (a stale approval is refused here, before any write); the study is recruiting and has an
-IRB number (`IRB_NUMBER_MISSING`); the post's link is allowed (below); dates and budget are within
-the bounds; the social set has an ad account that can be managed (`AD_ACCOUNT_MISSING`,
+passes (a stale approval is refused here, before any write); the study is recruiting and has a
+monthly spend cap set (`SPEND_CAP_MISSING`); the post's link is allowed (below); dates and budget
+are within the bounds; the social set has an ad account that can be managed (`AD_ACCOUNT_MISSING`,
 `AD_ACCOUNT_NOT_READY`) in the same currency as the cap; the audience passes NRC-53's seam; the
 monthly cap holds. Refusals are `409 AD_NOT_ALLOWED` with `details.reason`, or `422
 AD_INPUT_INVALID`, or `409 SPEND_CAP_EXCEEDED` with the month and the numbers.
+
+The IRB number is optional (NRC-65, decided 7 Dec): NRC's regulatory team handles IRB by email,
+so a missing IRB number never blocks an ad. When set it is stored with the study's ad settings
+and copied into the run's `CREATE_REQUESTED` event; otherwise that field is `null`.
 
 ## States
 
@@ -162,7 +166,7 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
 - **Access**: Standard (now "Limited") access is enough for our own ad accounts; Advanced needs App
   Review (NRC-51).
 - **Deploy (Prabhu):** `ADS_MODE=live`, `ADS_SITE_PRESETS`, `ADS_APPLY_HOSTS`. Then an admin sets
-  each study's IRB number and cap.
+  each study's monthly cap (and the IRB number where the study has one).
 - **Pending elsewhere:** link posts (NRC-63 and the web), audiences (NRC-53), spend reporting
   (NRC-54).
 
@@ -172,4 +176,5 @@ Set `ADS_MODE=off` (commands answer 501; the worker stops sweeping). Before that
 emergency stop so every campaign is paused on Meta. The migration `cffa90ce0c04` downgrades to
 `7f19e5eae716` (NRC-54) and drops the four tables and the function; the ads stay paused on Meta
 and can be deleted in Ads Manager. The worker keeps `SELECT` on `social_set_ad_accounts`, which
-NRC-54's migration owns.
+NRC-54's migration owns. NRC-65's `057e0b4c6512` (IRB number optional) sits on top; rolling it
+back writes `IRB-NOT-SET` into settings rows that have no IRB number, then restores NOT NULL.
