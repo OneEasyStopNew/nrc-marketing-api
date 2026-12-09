@@ -95,6 +95,9 @@ leftover_owners() {  # <resource>: field managers the old manifests left (NRC-59
   k get "$1" -o json | jq -r '[.metadata.managedFields[]?.manager
     | select(. == "before-first-apply" or . == "kubectl-client-side-apply")] | unique | join(",")'
 }
+has_manager() {  # <resource> <manager>: "yes" when that field manager owns something on it
+  k get "$1" -o json | jq -r --arg m "$2" 'if any(.metadata.managedFields[]?; .manager == $m) then "yes" else "no" end'
+}
 release_state() { helm -n "$NAMESPACE" status "$RELEASE" -o json 2>/dev/null | jq -r '"\(.version) \(.info.status)"' || echo none; }
 backup_exists() { if [ -n "$(k get secret "$RELEASE-cutover-backup" --ignore-not-found -o name)" ]; then echo yes; else echo no; fi; }
 retiring_count() {  # ReplicaSets marked to retire, the other app's (marked by its own release) aside
@@ -295,7 +298,13 @@ expect_other_untouched "after restore"
 
 echo "== 5. First cutover succeeds"
 t="$(now)"
-run_deploy ok good CUTOVER=allow
+# A controller writes to each adopted object between the deploy reading it and dropping the old
+# field owners (NRC-59 review): the drop must notice, read again, and keep that writer's entry.
+# shellcheck disable=SC2016 # expanded later, by the deploy script running the hook
+RACE='kubectl -n "$NAMESPACE" annotate "$1" rehearsal.nrc/touched="$(date +%s%N)" --overwrite --field-manager=rehearsal-controller >/dev/null'
+run_deploy ok good CUTOVER=allow FIELD_OWNER_RACE_HOOK="$RACE"
+grep -q "service/marketing-api: changed while dropping the old field owners" "$LOG" \
+  || fail "the concurrent update on the Service was not noticed"
 expect "release deployed" "$(release_state)" "1 deployed"
 expect "Service adopted in place" "$(uid service/marketing-api)" "$SVC_UID"
 expect "Service now Helm's" "$(helm_owned service/marketing-api)" yes
@@ -304,6 +313,9 @@ expect "binding now Helm's" "$(helm_owned targetgroupbinding.elbv2.k8s.aws/marke
 expect "Service has no field owner left by the old manifests" "$(leftover_owners service/marketing-api)" ""
 expect "binding has no field owner left by the old manifests" \
   "$(leftover_owners targetgroupbinding.elbv2.k8s.aws/marketing-api)" ""
+expect "Service keeps the concurrent writer as an owner" "$(has_manager service/marketing-api rehearsal-controller)" yes
+expect "binding keeps the concurrent writer as an owner" \
+  "$(has_manager targetgroupbinding.elbv2.k8s.aws/marketing-api rehearsal-controller)" yes
 expect "binding spec unchanged" \
   "$(k get targetgroupbinding.elbv2.k8s.aws/marketing-api -o json | jq -c .spec)" "$(jq -c .spec <<<"$OLD_TGB")"
 expect "old API pods gone" "$(live_pods "$OLD_API_PODS_SEL")" ""
