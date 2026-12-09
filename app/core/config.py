@@ -209,6 +209,15 @@ class Settings(RetrievalSettings):
     worker_max_events_per_run: int = Field(default=10, ge=1, le=100)
     # Retry delay for an event whose job has no handler (e.g. a kind deployed before its worker).
     worker_no_handler_retry_seconds: float = Field(default=60, gt=0, le=3600)
+    # Video generation (NRC-10) has its own settings, apart from the image ones above: only
+    # GENERATION_GLOBAL_BUDGET_USD is shared, during development, so testing can't exhaust it
+    # (Firoz, 9 Dec 2026). Remove that sharing when staging has its own video budget.
+    # Video models a caller may choose, each pinned in PINNED_VIDEO_MODELS, in this order. Empty
+    # lists none.
+    video_models: Annotated[tuple[str, ...], NoDecode] = ()
+    # A clip whose price is above this is refused before anything is submitted ($2.50 per clip,
+    # Firoz, 9 Dec 2026). Ten dollars bounds a typo.
+    video_max_cost_usd_per_clip: Decimal = Field(default=Decimal("2.50"), gt=0, le=10)
     higgsfield_base_url: str = "https://api.higgsfield.ai"
     # The default image model, used when a job names none.
     higgsfield_model: str | None = None
@@ -620,6 +629,7 @@ class Settings(RetrievalSettings):
         "ads_apply_hosts",
         "higgsfield_output_hosts",
         "higgsfield_models",
+        "video_models",
         "upload_image_types",
         "upload_video_types",
         "tiktok_verified_url_prefixes",
@@ -646,6 +656,13 @@ class Settings(RetrievalSettings):
             raise ValueError("HIGGSFIELD_MODELS lists a model twice")
         if "higgsfield_model" in info.data and info.data["higgsfield_model"] not in value:
             raise ValueError("HIGGSFIELD_MODELS must include HIGGSFIELD_MODEL (the default model)")
+        return value
+
+    @field_validator("video_models")
+    @classmethod
+    def _video_models_are_unique(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if len(set(value)) != len(value):
+            raise ValueError("VIDEO_MODELS lists a model twice")
         return value
 
     @field_validator("upload_image_types")

@@ -1,0 +1,74 @@
+# Video model list contract (NRC-10): what a creator may choose before video generation exists.
+
+from datetime import date
+from decimal import Decimal
+from enum import StrEnum
+
+from pydantic import Field
+
+from app.models.enums import VideoAudioSupport
+from app.schemas.common import ApiModel
+
+
+class VideoAudioFilter(StrEnum):
+    # WITH: models with a priced audio switch. WITHOUT: models with none (a WITH model can also
+    # be asked for a silent clip, but it is not listed here).
+    WITH = "with"
+    WITHOUT = "without"
+
+
+class VideoSort(StrEnum):
+    # QUALITY: best score first, models we have not measured last (never ranked first).
+    QUALITY = "quality"
+    # PRICE: cheapest per second without audio first.
+    PRICE = "price"
+
+
+class VideoQualityRead(ApiModel):
+    score: Decimal = Field(description="Our own evaluation score, as a decimal string.")
+    eval_set: str
+    measured_on: date
+
+
+class VideoDuration(ApiModel):
+    allowed_seconds: list[int] = Field(
+        description="Every clip length in whole seconds the model accepts, ascending."
+    )
+    is_fixed_list: bool = Field(
+        description="True: only these lengths. False: any whole second from the first to the last."
+    )
+
+
+class VideoModel(ApiModel):
+    model: str
+    label: str = Field(description="Name to show in the model picker.")
+    resolution: str
+    audio: VideoAudioSupport = Field(
+        description="`optional`: the clip can carry sound, as a priced switch. `none`: no switch."
+    )
+    duration: VideoDuration
+    max_prompt_chars: int
+    usd_per_second: Decimal = Field(
+        description="Provider estimate per second of silent video, as a decimal string. An "
+        "estimate, not the billed amount."
+    )
+    usd_per_second_with_audio: Decimal | None = Field(
+        description="Estimate per second with sound; null when the model has no audio switch."
+    )
+    max_seconds_under_cap: int | None = Field(
+        description="Longest silent clip within the per-clip cost cap; null when none fits."
+    )
+    max_seconds_under_cap_with_audio: int | None = Field(
+        description="Longest clip with sound within the cap; null when none fits or no audio."
+    )
+    price_checked_at: date
+    quality: VideoQualityRead | None = Field(
+        description="Our own evaluation of the model; null until measured."
+    )
+
+
+class VideoModelList(ApiModel):
+    max_cost_usd_per_clip: Decimal = Field(
+        description="A clip priced above this is refused, as a decimal string."
+    )
+    items: list[VideoModel]

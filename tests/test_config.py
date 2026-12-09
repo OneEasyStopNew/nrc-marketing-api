@@ -415,3 +415,39 @@ def test_policy_context_timeout_is_at_least_a_millisecond() -> None:
     # statement_timeout is whole milliseconds, and 0 would mean no limit at all.
     with pytest.raises(ValidationError, match="policy_context_timeout_seconds"):
         _settings(policy_context_timeout_seconds=0.0004)
+
+
+def test_the_video_clip_cap_defaults_to_two_fifty() -> None:
+    assert _settings().video_max_cost_usd_per_clip == Decimal("2.50")
+
+
+@pytest.mark.parametrize("value", [Decimal(0), Decimal(-1), Decimal("10.01")])
+def test_the_video_clip_cap_is_above_zero_and_bounds_a_typo(value: Decimal) -> None:
+    with pytest.raises(ValidationError, match="video_max_cost_usd_per_clip"):
+        _settings(video_max_cost_usd_per_clip=value)
+
+
+def test_video_settings_do_not_follow_the_image_ones() -> None:
+    # Firoz, 9 Dec 2026: video has its own cap and models; only the global budget is shared.
+    settings = _settings(
+        generation_max_cost_usd_per_image=Decimal("0.01"),
+        higgsfield_models=(),
+        video_models=("pixverse/v6/text-to-video",),
+    )
+
+    assert settings.video_max_cost_usd_per_clip == Decimal("2.50")
+    assert settings.video_models == ("pixverse/v6/text-to-video",)
+
+
+def test_a_video_model_listed_twice_stops_start_up_without_printing_the_key() -> None:
+    with pytest.raises(ValidationError, match="VIDEO_MODELS lists a model twice") as error:
+        _settings(
+            video_models="pixverse/v6/text-to-video,pixverse/v6/text-to-video",
+            higgsfield_api_key="key-id:secret-value-not-to-print",
+        )
+
+    assert "secret-value-not-to-print" not in str(error.value)
+
+
+def test_a_blank_video_models_setting_lists_none() -> None:
+    assert _settings(video_models="").video_models == ()

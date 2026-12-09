@@ -473,6 +473,14 @@ class MediaKind(StrEnum):
     VIDEO = "video"
 
 
+class VideoAudioSupport(StrEnum):
+    # What a video model offers for sound, as its price quote shows (GET /video-models).
+    # NONE: the quote has no audio option (whether the model makes sound anyway is not verified).
+    NONE = "none"
+    # A priced on/off switch; a caller may still ask for no audio.
+    OPTIONAL = "optional"
+
+
 def media_kind(mime_type: str) -> MediaKind:
     # Unknown types count as images: every stored type before video was one.
     return MediaKind.VIDEO if mime_type in VIDEO_EXTENSIONS else MediaKind.IMAGE

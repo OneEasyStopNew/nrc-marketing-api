@@ -17,7 +17,8 @@ from app.api.deps import (
 from app.core.errors import FeatureNotAvailableError
 from app.schemas.common import ErrorBody
 from app.schemas.jobs import CreativeJobCreate, GenerationModelList, JobAccepted, JobRead
-from app.services import jobs
+from app.schemas.video_models import VideoAudioFilter, VideoModelList, VideoSort
+from app.services import jobs, video_models
 
 router = APIRouter(tags=["jobs"])
 
@@ -84,6 +85,27 @@ async def list_generation_models(ctx: CreativeReader, settings: SettingsDep) -> 
     # Tenant membership is still checked (ctx); the list itself is the same for every tenant.
     del ctx
     return jobs.list_generation_models(settings)
+
+
+@router.get(
+    "/video-models",
+    summary="Video models a creator may choose, with price, lengths and audio (NRC-10)",
+    description="Lists the enabled, pinned video models in the configured order. `audio=with` "
+    "keeps models with a priced audio switch, `audio=without` those with none. `sort=price` "
+    "orders by silent price per second; `sort=quality` by our own score, best first, with "
+    "unmeasured models last. Prices are estimates, not billed amounts. Same list for every "
+    "tenant.",
+)
+async def list_video_models(
+    ctx: CreativeReader,
+    settings: SettingsDep,
+    audio: VideoAudioFilter | None = None,
+    sort: VideoSort | None = None,
+) -> VideoModelList:
+    del ctx
+    return video_models.list_video_models(
+        settings.video_models, settings.video_max_cost_usd_per_clip, audio, sort
+    )
 
 
 @router.get(

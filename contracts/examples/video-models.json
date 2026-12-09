@@ -1,0 +1,87 @@
+{
+  "_note": "NRC-10 sample response for frontend mocks (choosing a video model). All data is synthetic except the model names and estimated prices, which are Higgsfield's quotes of 9 Dec 2026. Validated against the API schemas by tests/test_contract.py.",
+  "video_models": {
+    "request": "GET /v1/marketing/video-models",
+    "status": 200,
+    "schema": "VideoModelList",
+    "body": {
+      "max_cost_usd_per_clip": "2.50",
+      "items": [
+        {
+          "model": "pixverse/v6/text-to-video",
+          "label": "PixVerse 6",
+          "resolution": "720p",
+          "audio": "optional",
+          "duration": {
+            "allowed_seconds": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15
+            ],
+            "is_fixed_list": false
+          },
+          "max_prompt_chars": 5000,
+          "usd_per_second": "0.045",
+          "usd_per_second_with_audio": "0.06",
+          "max_seconds_under_cap": 15,
+          "max_seconds_under_cap_with_audio": 15,
+          "price_checked_at": "2026-12-09",
+          "quality": null
+        },
+        {
+          "model": "wan/v2.6/text-to-video",
+          "label": "Wan 2.6",
+          "resolution": "720p",
+          "audio": "none",
+          "duration": {
+            "allowed_seconds": [
+              5,
+              10,
+              15
+            ],
+            "is_fixed_list": true
+          },
+          "max_prompt_chars": 2000,
+          "usd_per_second": "0.075",
+          "usd_per_second_with_audio": null,
+          "max_seconds_under_cap": 15,
+          "max_seconds_under_cap_with_audio": null,
+          "price_checked_at": "2026-12-09",
+          "quality": null
+        },
+        {
+          "model": "kling-video/v2.6/pro/text-to-video",
+          "label": "Kling 2.6 Pro",
+          "resolution": "1080p",
+          "audio": "optional",
+          "duration": {
+            "allowed_seconds": [
+              5,
+              10
+            ],
+            "is_fixed_list": true
+          },
+          "max_prompt_chars": 2000,
+          "usd_per_second": "0.067",
+          "usd_per_second_with_audio": "0.133",
+          "max_seconds_under_cap": 10,
+          "max_seconds_under_cap_with_audio": 10,
+          "price_checked_at": "2026-12-09",
+          "quality": null
+        }
+      ]
+    }
+  }
+}
