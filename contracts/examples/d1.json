@@ -12,7 +12,31 @@
           "tenant_id": "7b0e6a52-3c1d-4c8e-9a51-2f4d8e6b1a01",
           "tenant_name": "NRC Demo (synthetic)",
           "roles": ["creator"],
-          "capabilities": ["creative:read", "creative:write", "generation:run", "validation:run"]
+          "capabilities": ["creative:read", "creative:write", "generation:run", "validation:run"],
+          "one_person_mode": false,
+          "acts_alone": false
+        },
+        {
+          "tenant_id": "2a6c9e14-8b3d-4f57-a0c2-5d7e9f1b3c08",
+          "tenant_name": "NRC One-Person (synthetic)",
+          "roles": ["admin", "creator", "policy_admin", "policy_approver", "publisher", "reviewer"],
+          "capabilities": [
+            "analytics:read",
+            "approval:decide",
+            "creative:read",
+            "creative:write",
+            "generation:run",
+            "media:archive",
+            "membership:manage",
+            "policy:activate",
+            "policy:approve",
+            "policy:manage",
+            "publication:manage",
+            "spend:read",
+            "validation:run"
+          ],
+          "one_person_mode": true,
+          "acts_alone": true
         }
       ]
     }
@@ -26,6 +50,8 @@
       "tenant_name": "NRC Demo (synthetic)",
       "roles": ["creator"],
       "capabilities": ["creative:read", "creative:write", "generation:run", "validation:run"],
+      "one_person_mode": false,
+      "acts_alone": false,
       "studies": [
         {
           "study_id": "c3a1f9d2-5b7e-4f10-8d2a-6e9b4c7a2b02",

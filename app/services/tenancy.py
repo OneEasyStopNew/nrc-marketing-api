@@ -7,7 +7,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.access import TenantContext, capabilities_for, parse_roles
+from app.auth.access import TenantContext, capabilities_for, may_act_alone, parse_roles
 from app.auth.tokens import Principal
 from app.core.errors import PermissionDeniedError
 from app.db.session import bind_tenant
@@ -19,27 +19,30 @@ from app.services import policies, studies
 
 async def get_me(db: AsyncSession, principal: Principal) -> MeRead:
     rows = await db.execute(
-        select(Membership.tenant_id, Tenant.name, Membership.roles)
+        select(Membership.tenant_id, Tenant.name, Membership.roles, Tenant.one_person_mode)
         .join(Tenant, Tenant.id == Membership.tenant_id)
         .where(Membership.user_sub == principal.sub, Membership.is_active.is_(True))
         .order_by(Tenant.name)
     )
     memberships = [
-        _membership_read(tenant_id, tenant_name, role_names)
-        for tenant_id, tenant_name, role_names in rows
+        _membership_read(tenant_id, tenant_name, role_names, one_person_mode=one_person_mode)
+        for tenant_id, tenant_name, role_names, one_person_mode in rows
     ]
     return MeRead(sub=principal.sub, username=principal.username, memberships=memberships)
 
 
 def _membership_read(
-    tenant_id: UUID, tenant_name: str, role_names: list[str]
+    tenant_id: UUID, tenant_name: str, role_names: list[str], *, one_person_mode: bool
 ) -> TenantMembershipRead:
     roles = parse_roles(role_names)
+    capabilities = capabilities_for(roles)
     return TenantMembershipRead(
         tenant_id=tenant_id,
         tenant_name=tenant_name,
         roles=sorted(roles),
-        capabilities=sorted(capabilities_for(roles)),
+        capabilities=sorted(capabilities),
+        one_person_mode=one_person_mode,
+        acts_alone=may_act_alone(one_person_mode, capabilities),
     )
 
 
@@ -51,15 +54,20 @@ async def load_tenant_context(
     Raises:
         PermissionDeniedError: the caller has no active membership in the tenant.
     """
-    role_names = await db.scalar(
-        select(Membership.roles).where(
-            Membership.tenant_id == tenant_id,
-            Membership.user_sub == principal.sub,
-            Membership.is_active.is_(True),
+    membership = (
+        await db.execute(
+            select(Membership.roles, Tenant.one_person_mode)
+            .join(Tenant, Tenant.id == Membership.tenant_id)
+            .where(
+                Membership.tenant_id == tenant_id,
+                Membership.user_sub == principal.sub,
+                Membership.is_active.is_(True),
+            )
         )
-    )
-    if role_names is None:
+    ).one_or_none()
+    if membership is None:
         raise PermissionDeniedError("You are not an active member of this tenant.")
+    role_names, one_person_mode = membership
 
     await bind_tenant(db, tenant_id)
     study_ids = await db.scalars(
@@ -74,6 +82,7 @@ async def load_tenant_context(
         roles=roles,
         capabilities=capabilities_for(roles),
         study_ids=frozenset(study_ids),
+        one_person_mode=one_person_mode,
     )
 
 
@@ -116,6 +125,8 @@ async def get_context(db: AsyncSession, ctx: TenantContext) -> ContextRead:
         tenant_name=tenant_name,
         roles=sorted(ctx.roles),
         capabilities=sorted(ctx.capabilities),
+        one_person_mode=ctx.one_person_mode,
+        acts_alone=ctx.acts_alone,
         studies=snapshots,
         languages=list(Language),
         post_formats=studies.post_format_options(),
