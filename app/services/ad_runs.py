@@ -464,10 +464,11 @@ async def _study_settings(
         StudyAdSettings.tenant_id == tenant_id, StudyAdSettings.study_id == study_id
     )
     found = await db.scalar(query.with_for_update() if lock else query)
+    # NRC-65: only the cap is required. The IRB number is optional and never blocks an ad.
     if found is None:
         raise _not_allowed(
-            "IRB_NUMBER_MISSING",
-            "Set the study's IRB number and monthly ad spend cap before advertising.",
+            "SPEND_CAP_MISSING",
+            "Set the study's monthly ad spend cap before advertising.",
             study_id=str(study_id),
         )
     return found
@@ -1444,7 +1445,7 @@ async def activate(
 
     Only a second person with approval:decide, never the run's creator. Re-runs every check
     that can change after creation: the emergency stop, the approval guard, recruitment, the
-    IRB number and the cap, the ad account and the end date.
+    study's spend cap, the ad account and the end date.
 
     Raises:
         SecondPersonRequiredError, AdsStoppedError, AdNotAllowedError, SpendCapExceededError,
@@ -1986,9 +1987,10 @@ async def put_study_settings(
     expected: int | None,
     settings: Settings,
 ) -> StudyAdSettingsRead:
-    """Set the study's IRB number, monthly cap and apply page. Updating needs If-Match. Lowering
-    the cap does not touch running ads; it applies to every later create, activate and budget
-    change. A changed apply page applies to ads created afterwards.
+    """Set the study's monthly cap, optional IRB number and apply page. Updating needs If-Match.
+    Lowering the cap does not touch running ads; it applies to every later create, activate and
+    budget change. Leaving the IRB number out clears it (PUT replaces the whole row). A changed
+    apply page applies to ads created afterwards.
 
     Raises:
         AdNotAllowedError: APPLY_LINK_NOT_ALLOWED, the apply page's host isn't allowed.

@@ -101,10 +101,11 @@ class AdRunAction(StrEnum):
 
 
 class StudyAdSettings(Base):
-    """What a study needs before it may advertise: its IRB number and a monthly spend cap.
+    """What a study needs before it may advertise: a monthly spend cap, and its IRB number if any.
 
     Studies are imported (NRC-1) and carry no IRB number, so it is kept here, set by a tenant
-    admin. The cap is in the ad account currency's basic unit (cents for USD); runs whose
+    admin. It is optional (NRC-65): the regulatory team handles IRB by email and ads never wait
+    for it. The cap is in the ad account currency's basic unit (cents for USD); runs whose
     budgets could exceed it in any calendar month (UTC) are refused (docs/ads.md).
     """
 
@@ -116,7 +117,7 @@ class StudyAdSettings(Base):
 
     tenant_id: Mapped[UUID] = mapped_column(primary_key=True)
     study_id: Mapped[UUID] = mapped_column(primary_key=True)
-    irb_number: Mapped[str] = mapped_column(String(IRB_NUMBER_MAX_CHARS))
+    irb_number: Mapped[str | None] = mapped_column(String(IRB_NUMBER_MAX_CHARS))
     monthly_spend_cap: Mapped[int] = mapped_column(BigInteger)
     currency: Mapped[str] = mapped_column(String(3))
     # NRC-63: the study's page on NRC's "Apply to Study" site (https, host in ADS_APPLY_HOSTS).
