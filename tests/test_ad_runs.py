@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -935,3 +935,33 @@ async def test_the_audit_is_append_only_for_the_api(ads: Ads, connection: AsyncC
     assert count == 6
     with pytest.raises(DBAPIError, match="permission denied"):
         await connection.execute(text("DELETE FROM ad_run_events"))
+
+
+async def test_activation_is_refused_while_the_ad_account_payment_failed(ads: Ads) -> None:
+    # NRC-62: Meta could not charge the card (account_status 3, UNSETTLED). The paused run stays
+    # paused, nothing is sent to Meta, and the refusal says where to fix it.
+    run = await ads.paused_run()
+    async with owner_session(ads.scene.connection, ads.tenant) as db:
+        await db.execute(
+            update(SocialSetAdAccount)
+            .where(SocialSetAdAccount.id == ads.ad_account_row)
+            .values(account_status=3)
+        )
+
+    refused = await ads.command(run, "activate", "reviewer-a")
+
+    assert refused.status_code == 409, refused.text
+    body = refused.json()
+    assert body["code"] == "AD_NOT_ALLOWED"
+    assert body["details"]["reason"] == "AD_ACCOUNT_NOT_READY"
+    assert body["details"]["payment_state"] == "PAYMENT_FAILED"
+    assert "billing_hub" in body["details"]["billing_url"]
+    assert "ACTIVE" not in ads.fake.status_of(AdStep.CAMPAIGN)
+    async with owner_session(ads.scene.connection, ads.tenant) as db:
+        await db.execute(
+            update(SocialSetAdAccount)
+            .where(SocialSetAdAccount.id == ads.ad_account_row)
+            .values(account_status=1)
+        )
+    activated = await ads.command(run, "activate", "reviewer-a")
+    assert activated.status_code == 200, activated.text

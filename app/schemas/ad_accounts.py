@@ -1,7 +1,8 @@
 # The Meta ad account of a social set and the ads login that binds it (NRC-51).
 
 from datetime import datetime
-from typing import Annotated
+from enum import StrEnum
+from typing import Annotated, Final
 from uuid import UUID
 
 from pydantic import Field, StringConstraints
@@ -10,6 +11,8 @@ from app.models.channel_accounts import AccountState, ConnectStatus
 from app.schemas.common import ApiModel, RequestModel
 
 AdAccountId = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,64}$")]
+# The ad account payment view warns from this share of the account spending limit.
+NEAR_CAP_PCT: Final = 80
 
 
 class AdAccountFacts(ApiModel):
@@ -58,6 +61,36 @@ class AdAccountCapabilities(ApiModel):
     reasons: list[str] = Field(description="Why a capability is false, in plain words.")
 
 
+class PaymentState(StrEnum):
+    # From Meta's account_status and disable_reason as of the last check.
+    OK = "OK"
+    # Meta could not charge the payment method (UNSETTLED, PENDING_SETTLEMENT, IN_GRACE_PERIOD,
+    # or DISABLED for RISK_PAYMENT). Ads stop until it is paid in Meta's billing settings.
+    PAYMENT_FAILED = "PAYMENT_FAILED"
+    UNDER_REVIEW = "UNDER_REVIEW"
+    DISABLED = "DISABLED"
+    CLOSED = "CLOSED"
+    UNKNOWN = "UNKNOWN"
+
+
+class AdAccountPaymentRead(ApiModel):
+    """Money and payment state of the ad account. The module never adds or moves money: payment
+    methods and funds are managed in Meta's billing settings (billing_url)."""
+
+    state: PaymentState
+    message: str | None = Field(description="What is wrong and where to fix it; null when OK.")
+    spend_cap: int | None = Field(
+        description="Account spending limit set in Meta, in the basic unit; null for none."
+    )
+    amount_spent: int = Field(description="Spent against the limit (or in total), basic unit.")
+    remaining_before_cap: int | None = Field(
+        description="Left before Meta pauses every campaign of the account; null without a limit."
+    )
+    cap_used_pct: int | None = Field(description="Share of the limit spent, 0-100+.")
+    near_cap: bool = Field(description=f"True at {NEAR_CAP_PCT}% of the limit or more.")
+    billing_url: str = Field(description="Meta's billing settings for this ad account.")
+
+
 class SocialSetAdAccountRead(AdAccountFacts):
     id: UUID
     social_set_id: UUID
@@ -71,6 +104,7 @@ class SocialSetAdAccountRead(AdAccountFacts):
     last_checked_at: datetime | None
     disconnected_at: datetime | None
     capabilities: AdAccountCapabilities
+    payment: AdAccountPaymentRead
 
 
 class RejectedAdRead(ApiModel):

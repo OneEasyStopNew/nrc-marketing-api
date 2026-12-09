@@ -19,6 +19,7 @@ from app.core.config import MetaAdsAccess
 from app.core.crypto import TokenCipher
 from app.models import Membership, MetaConnectSession, SocialAccessEvent, SocialSetAdAccount
 from app.models.social_access import AccessEventAction
+from app.services import meta_ads
 from app.services.channel_accounts import MetaConfig, require_config
 from app.services.meta_graph import (
     REQUESTED_SCOPES,
@@ -761,3 +762,53 @@ async def test_an_unexpected_ad_account_answer_is_an_error_without_the_token() -
 
     assert "SECRET" not in str(failure.value)
     assert PAGE_TOKEN not in str(failure.value)
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "expected"),
+    [
+        (1, 0, "OK"),
+        (3, 0, "PAYMENT_FAILED"),
+        (8, 0, "PAYMENT_FAILED"),
+        (9, 0, "PAYMENT_FAILED"),
+        (2, 3, "PAYMENT_FAILED"),
+        (2, 1, "DISABLED"),
+        (7, 0, "UNDER_REVIEW"),
+        (101, 7, "CLOSED"),
+        (42, 0, "UNKNOWN"),
+    ],
+)
+def test_payment_state_follows_meta_account_status(status: int, reason: int, expected: str) -> None:
+    row = SocialSetAdAccount(
+        account_status=status,
+        disable_reason=reason,
+        spend_cap=None,
+        amount_spent=0,
+        ad_account_id="900000000000001",
+    )
+
+    state = meta_ads.payment(row)
+
+    assert state.state.value == expected
+    assert (state.message is None) is (expected == "OK")
+    assert state.billing_url.endswith("asset_id=900000000000001")
+
+
+def test_payment_shows_spend_against_the_account_limit() -> None:
+    def view(cap: int | None, spent: int) -> tuple[object, ...]:
+        row = SocialSetAdAccount(
+            account_status=1,
+            disable_reason=0,
+            spend_cap=cap,
+            amount_spent=spent,
+            ad_account_id="900000000000001",
+        )
+        p = meta_ads.payment(row)
+        return (p.spend_cap, p.remaining_before_cap, p.cap_used_pct, p.near_cap, p.message is None)
+
+    # Meta's 0 means no limit.
+    assert view(0, 5_000) == (None, None, None, False, True)
+    assert view(100_000, 50_000) == (100_000, 50_000, 50, False, True)
+    assert view(100_000, 80_000) == (100_000, 20_000, 80, True, True)
+    # Used up: Meta pauses the whole account, so the message says so even though it is ACTIVE.
+    assert view(100_000, 100_000) == (100_000, 0, 100, True, False)
