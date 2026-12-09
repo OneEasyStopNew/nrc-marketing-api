@@ -10,7 +10,7 @@ UPDATE, so the API can read the mode but never change it; the worker has no gran
 NOT NULL with a constant default is a catalog-only change on PostgreSQL 11+, nothing is rewritten.
 
 Revision ID: 578e64c25f2e
-Revises: 46b9077ad6c3
+Revises: 057e0b4c6512
 Create Date: 2026-12-09 10:00:00.000000
 """
 
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "578e64c25f2e"
-down_revision: str | None = "46b9077ad6c3"
+down_revision: str | None = "057e0b4c6512"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

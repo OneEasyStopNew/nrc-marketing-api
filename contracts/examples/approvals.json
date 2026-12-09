@@ -553,7 +553,9 @@
           "reviewer"
         ],
         "separation_required": true,
-        "validity_days": 30
+        "validity_days": 30,
+        "one_person_mode": false,
+        "self_approved": false
       },
       "expires_at": "2026-12-31T09:30:00Z",
       "created_at": "2026-12-01T09:30:00Z",

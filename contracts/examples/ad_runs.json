@@ -444,6 +444,7 @@
       "irb_number": null,
       "monthly_spend_cap": 80000,
       "currency": "USD",
+      "apply_url": null,
       "version": 1,
       "updated_by": "admin-sub-5b20",
       "updated_at": "2026-12-11T08:20:00Z"

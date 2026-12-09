@@ -14,7 +14,7 @@ approvals keeps its table-level grants (marketing_app SELECT, INSERT; marketing_
 and row-level security; they cover the new columns. No column-level grants exist on it.
 
 Revision ID: b5d2e8a4c6f1
-Revises: 46b9077ad6c3
+Revises: b7e3c91d4a52
 Create Date: 2026-12-08 10:00:00.000000
 """
 
@@ -24,7 +24,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "b5d2e8a4c6f1"
-down_revision: str | None = "46b9077ad6c3"
+down_revision: str | None = "b7e3c91d4a52"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
