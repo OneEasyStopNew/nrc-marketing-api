@@ -83,6 +83,7 @@
           "decided_by": null,
           "decided_at": null,
           "reason": null,
+          "paid_ad": false,
           "is_own": false
         },
         {
@@ -106,6 +107,7 @@
           "decided_by": "reviewer-amara",
           "decided_at": "2026-12-04T10:12:45Z",
           "reason": null,
+          "paid_ad": true,
           "is_own": false
         },
         {
@@ -129,6 +131,7 @@
           "decided_by": "reviewer-amara",
           "decided_at": "2026-12-01T15:03:27Z",
           "reason": null,
+          "paid_ad": false,
           "is_own": false
         }
       ],

@@ -277,6 +277,7 @@ def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
             Approval.decision,
             Approval.approver_sub,
             Approval.reason,
+            Approval.paid_ad,
             Approval.created_at,
             Approval.expires_at,
             Approval.manifest["policy"]["policy_bundle_id"].astext.label("policy_bundle_id"),
@@ -363,6 +364,7 @@ def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
             state.label("state"),
             ranked.c.approver_sub,
             ranked.c.reason,
+            ranked.c.paid_ad,
             ranked.c.created_at,
         )
         .join(
