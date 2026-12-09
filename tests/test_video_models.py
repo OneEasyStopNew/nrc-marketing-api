@@ -46,6 +46,7 @@ EXAMPLES = Path(__file__).parent.parent / "contracts" / "examples"
 def three_video_models() -> Iterator[None]:
     # Cleared again on teardown, so later tests never see these cached settings.
     with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("VIDEO_MODEL", KLING_3_STD)
         patch.setenv("VIDEO_MODELS", f"{KLING_3_STD},{WAN_26},{KLING_26}")
         get_settings.cache_clear()
         yield
