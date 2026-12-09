@@ -16,7 +16,7 @@ from the model is not trusted.
 import json
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Final
@@ -39,7 +39,8 @@ from app.services.providers.video import (
 # Recorded on each video run, so a result can be traced to the exact instructions that produced
 # it. Change it whenever SYSTEM_PROMPT, the answer layout or the user message layout changes (it is
 # part of the reuse key, so an old result is never reused under new instructions).
-VIDEO_PROMPT_TEMPLATE_VERSION: Final = "video-judge-v2"
+VIDEO_PROMPT_TEMPLATE_VERSION: Final = "video-judge-v3"
+_LANGUAGE_NAMES: Final = {"en": "English", "es": "Spanish"}
 # A finding's time may overshoot the clip a little (a model rounding up); further is refused.
 TIME_SLACK_MS: Final = 1000
 # Stop reasons that mean the answer was cut off (Bedrock, and the simulator). The same two
@@ -63,7 +64,8 @@ For every rule in "rules", decide:
 - PASS: you are confident the whole video does not break the rule.
 - UNABLE_TO_ASSESS: anything else, including text too small or faint to read, speech you could \
 not understand, or when you are unsure.
-Only English is supported. For speech in another language, do not judge it: list it under \
+Speech in <<LANGUAGES>> can be judged; judge it in its own language. For speech in any other \
+language, do not judge it: list it under \
 "not_assessed" with kind "language_not_supported". A video with no audio track is listed with \
 kind "no_audio"; audio that cannot be decoded with kind "audio_undecodable". A rule that needs \
 what you could not assess is UNABLE_TO_ASSESS, not PASS.
@@ -179,15 +181,22 @@ class VideoJudgement:
         return RuleResultValue.UNABLE_TO_ASSESS if verdict is None else verdict.result
 
 
-def build_prompt(context: JudgeContext, timeline: str, max_output_tokens: int) -> JudgePrompt:
+def build_prompt(
+    context: JudgeContext,
+    timeline: str,
+    max_output_tokens: int,
+    speech_languages: Collection[str] = ("en",),
+) -> JudgePrompt:
     """The rules and evidence as judging builds them, then the timeline of recognised text and
-    speech. No exceptions are offered, so the model can't answer NOT_APPLICABLE."""
+    speech. No exceptions are offered, so the model can't answer NOT_APPLICABLE. The speech
+    languages are the ones the deployment supports (POLICY_SUPPORTED_LANGUAGES)."""
+    named = " and ".join(_LANGUAGE_NAMES.get(code, code) for code in sorted(speech_languages))
     payload = {**judging.context_payload(context), "exceptions": []}
     # ensure_ascii=False keeps the text's characters, as the text judge does.
     rules_json = json.dumps(payload, ensure_ascii=False, indent=1)
     shown = timeline if timeline.strip() else _NO_TIMELINE
     return JudgePrompt(
-        system=SYSTEM_PROMPT,
+        system=SYSTEM_PROMPT.replace("<<LANGUAGES>>", named),
         user=f"{rules_json}\n\nTIMELINE (times in ms from the start):\n{shown}",
         rule_ids=tuple(rule.rule_id for rule in context.rules),
         max_output_tokens=max_output_tokens,

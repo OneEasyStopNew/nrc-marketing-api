@@ -109,6 +109,7 @@ def coverage_of(
     failed: frozenset[int] = frozenset(),
     audio: AudioInput | None = None,
     duration: int = CLIP_MS,
+    supported: frozenset[str] = SUPPORTED,
 ) -> VideoCoverage:
     inputs = CoverageInput(
         duration_ms=duration,
@@ -116,7 +117,7 @@ def coverage_of(
         sampling=sampling or full_sampling(duration),
         ocr_failed_ms=failed,
         audio=audio or AudioInput(has_audio=True, transcript=transcript("en")),
-        supported_languages=SUPPORTED,
+        supported_languages=supported,
     )
     return build_coverage(inputs)
 
@@ -348,6 +349,23 @@ def test_spanish_speech_is_language_not_supported_and_every_pass_becomes_unable_
         VideoCoverageReason.LANGUAGE_NOT_SUPPORTED.value in gap.reason
         for gap in applied.coverage_gaps
     )
+
+
+def test_spanish_speech_is_processed_when_spanish_is_a_supported_language() -> None:
+    infos = rule_map(DISCLOSURE, OTHER)
+    audio = AudioInput(has_audio=True, transcript=transcript("es"))
+
+    coverage = coverage_of(audio=audio, supported=frozenset({"en", "es"}))
+    applied = apply_video_coverage(passing(infos), coverage, infos)
+
+    assert coverage.audio.status is AudioStatus.PROCESSED
+    assert results(applied) == dict.fromkeys(infos, RuleResultValue.PASS)
+    # A third language is still refused, with Spanish enabled.
+    other = coverage_of(
+        audio=AudioInput(has_audio=True, transcript=transcript("fr")),
+        supported=frozenset({"en", "es"}),
+    )
+    assert other.audio.status is AudioStatus.LANGUAGE_NOT_SUPPORTED
 
 
 @pytest.mark.parametrize(

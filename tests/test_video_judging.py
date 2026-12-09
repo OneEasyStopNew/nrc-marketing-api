@@ -364,7 +364,7 @@ async def test_an_invalid_first_answer_is_retried_once_and_the_second_is_used() 
     assert judgement.attempts == 2
     assert judgement.cost_usd == Decimal("0.02")
     assert judgement.latency_ms == 200
-    assert judgement.prompt_version == VIDEO_PROMPT_TEMPLATE_VERSION == "video-judge-v2"
+    assert judgement.prompt_version == VIDEO_PROMPT_TEMPLATE_VERSION == "video-judge-v3"
     assert [judgement.result_for(r) for r in RULE_IDS] == [RuleResultValue.PASS] * 2
 
 
@@ -496,6 +496,16 @@ def test_the_judge_may_answer_the_source_in_any_case(given: str) -> None:
     finding = VideoFinding.model_validate({"start_ms": 0, "where": given})
 
     assert finding.where is VideoFindingSource.OVERLAY
+
+
+def test_the_prompt_names_the_languages_the_deployment_supports() -> None:
+    english = build_prompt(CONTEXT, TIMELINE, 100).system
+    both = build_prompt(CONTEXT, TIMELINE, 100, ("es", "en")).system
+
+    assert "Speech in English can be judged" in english
+    assert "Spanish" not in english
+    assert "Speech in English and Spanish can be judged" in both
+    assert "<<LANGUAGES>>" not in english + both
 
 
 def test_the_prompt_asks_for_the_sources_the_api_uses() -> None:

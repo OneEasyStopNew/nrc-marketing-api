@@ -137,9 +137,15 @@ from app.services.video_timeline import FrameText, TextLine, Timeline, build_tim
 
 VIDEO: Final = ValidationInputKind.VIDEO
 _ACTIVE: Final = frozenset({ExecutionState.QUEUED, ExecutionState.RUNNING})
-# Primary language subtags the run can judge: English first, Spanish only with an approved Spanish
-# bundle (decided 23 Nov 2026). Speech in any other language is reported and blocks PASS.
-SUPPORTED_SPEECH_LANGUAGES: Final = frozenset({"en"})
+
+
+def _speech_languages(settings: Settings) -> frozenset[str]:
+    # Primary language subtags the run can judge: the deployment's POLICY_SUPPORTED_LANGUAGES
+    # (English by default; Spanish once an approved Spanish bundle is active, 23 Nov and 8 Dec
+    # 2026). Speech in any other language is reported and blocks PASS.
+    return frozenset(language.value for language in settings.policy_supported_languages)
+
+
 # Standing in for the quote of a finding that is a picture: JudgeFinding needs an excerpt, and a
 # verified quote always has a word character, which "-" has not, so it is never a real quote.
 _NO_EXCERPT: Final = "-"
@@ -785,7 +791,7 @@ def _notes(
     elif transcript is None:
         notes.append("NOTE: the speech could not be transcribed.")
     else:
-        other = sorted(transcript.languages - SUPPORTED_SPEECH_LANGUAGES)
+        other = sorted(transcript.languages - _speech_languages(ctx.settings))
         if other:
             notes.append(f"NOTE: speech in another language was found ({', '.join(other)}).")
     return notes
@@ -919,7 +925,12 @@ async def _judge_stage(
 ) -> VideoJudgement:
     settings = ctx.settings
     timeline = evidence.timeline.text
-    prompt = video_judging.build_prompt(context, timeline, settings.video_model_max_output_tokens)
+    prompt = video_judging.build_prompt(
+        context,
+        timeline,
+        settings.video_model_max_output_tokens,
+        _speech_languages(settings),
+    )
     # What the judge is asked decides the checkpoint, not the video alone: the same bytes under
     # another policy, study or model must never read this answer.
     asked = _digest(
@@ -1009,7 +1020,7 @@ def _assemble(
                 transcript=evidence.transcript,
                 judge_gaps=_judge_gaps(judgement),
             ),
-            supported_languages=SUPPORTED_SPEECH_LANGUAGES,
+            supported_languages=_speech_languages(ctx.settings),
             disclosure=check,
         )
     )
