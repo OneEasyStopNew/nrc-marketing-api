@@ -319,6 +319,39 @@ mark_replicasets() {  # <deployment resource/name>: mark its ReplicaSets to reti
   done
 }
 
+# Field managers the old plain manifests leave on an adopted object. kubectl's client-side apply
+# records kubectl-client-side-apply; Helm 4's first server-side apply moves the last-applied
+# fields to before-first-apply. Either keeps co-owning fields Helm renders, and Helm applies
+# without forcing conflicts, so a later upgrade that changes one of them (the version label, the
+# chart label) fails and rolls back (NRC-59).
+LEFTOVER_MANAGERS='["before-first-apply","kubectl-client-side-apply"]'
+
+# <resource/name>: drop those managers from an object this release owns, so Helm is the only
+# owner of what it renders. Other managers (controllers, status writers) are kept.
+drop_leftover_field_owners() {
+  local json all kept
+  json="$(get_json "$1")"
+  [ -n "$json" ] || return 0
+  owned_by_release <<<"$json" || return 0
+  all="$(jq -c '[.metadata.managedFields[]?]' <<<"$json")"
+  kept="$(jq -c --argjson drop "$LEFTOVER_MANAGERS" \
+    '[.metadata.managedFields[]? | select(.manager as $m | $drop | index($m) | not)]' <<<"$json")"
+  [ "$kept" != "$all" ] || return 0
+  # An empty list would be ignored; [{}] is the documented way to clear every owner.
+  [ "$kept" != "[]" ] || kept='[{}]'
+  k patch "$1" --type=json -p "[{\"op\":\"replace\",\"path\":\"/metadata/managedFields\",\"value\":$kept}]" >/dev/null
+  echo "$1: dropped field owners left by the old manifests ($(jq -r --argjson drop "$LEFTOVER_MANAGERS" \
+    '[.metadata.managedFields[]?.manager | select(. as $m | $drop | index($m))] | unique | join(", ")' <<<"$json"))"
+}
+
+# The adopted Service and the API's binding, when they exist and are this release's.
+drop_adopted_field_owners() {
+  drop_leftover_field_owners "service/$svc_name"
+  if [ -n "$tgb_name" ]; then
+    drop_leftover_field_owners "targetgroupbinding.elbv2.k8s.aws/$tgb_name"
+  fi
+}
+
 adopt() {  # <resource/name>: Helm ownership, so the release takes the object over in place
   k label "$1" app.kubernetes.io/managed-by=Helm --overwrite >/dev/null
   k annotate "$1" meta.helm.sh/release-name="$RELEASE" meta.helm.sh/release-namespace="$NAMESPACE" --overwrite >/dev/null
@@ -453,6 +486,9 @@ deploy() {
     handover
     plan >/dev/null
   fi
+  # An object adopted by an earlier cutover may still carry the old owners: clear them before
+  # Helm applies, so this upgrade can't conflict on them.
+  drop_adopted_field_owners
   if ! upgrade; then
     if [ "$CUTOVER_NEEDED" = true ]; then
       serving_report
@@ -460,6 +496,8 @@ deploy() {
     fi
     die "helm upgrade failed; Helm rolled the release back"
   fi
+  # The first server-side apply on an adopted object just created before-first-apply.
+  drop_adopted_field_owners
   if [ -n "$RETIRING" ]; then
     retire
   fi

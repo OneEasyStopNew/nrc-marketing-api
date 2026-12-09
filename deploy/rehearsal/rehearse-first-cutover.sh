@@ -12,7 +12,8 @@
 #   3. first cutover, migration fails   -> refused after the migration, old API and worker untouched
 #   4. first cutover, new pods never ready -> release rolled back, old pods still serving through
 #      the same Service and binding; then restore puts the old Deployments back on the same pods
-#   5. first cutover succeeds           -> Service and binding adopted in place, old pods retired
+#   5. first cutover succeeds           -> Service and binding adopted in place, old pods retired,
+#      and Helm the only owner of their fields (no before-first-apply left, NRC-59)
 #   6. later upgrade, migration fails   -> Helm's pre-upgrade hook stops it, release keeps serving
 #   7. later upgrade succeeds           -> rolling update, no failed request
 # Throughout, another app in the same namespace (other-app.yaml) whose pods match the old API's
@@ -89,6 +90,10 @@ pod_ips() {  # <label selector>
 svc_selector() { k get service marketing-api -o json | jq -c '.spec.selector'; }
 helm_owned() {  # <resource>: "yes" when it carries Helm's ownership label
   k get "$1" -o json | jq -r 'if .metadata.labels["app.kubernetes.io/managed-by"] == "Helm" then "yes" else "no" end'
+}
+leftover_owners() {  # <resource>: field managers the old manifests left (NRC-59), comma separated
+  k get "$1" -o json | jq -r '[.metadata.managedFields[]?.manager
+    | select(. == "before-first-apply" or . == "kubectl-client-side-apply")] | unique | join(",")'
 }
 release_state() { helm -n "$NAMESPACE" status "$RELEASE" -o json 2>/dev/null | jq -r '"\(.version) \(.info.status)"' || echo none; }
 backup_exists() { if [ -n "$(k get secret "$RELEASE-cutover-backup" --ignore-not-found -o name)" ]; then echo yes; else echo no; fi; }
@@ -296,6 +301,9 @@ expect "Service adopted in place" "$(uid service/marketing-api)" "$SVC_UID"
 expect "Service now Helm's" "$(helm_owned service/marketing-api)" yes
 expect "binding adopted in place" "$(uid targetgroupbinding.elbv2.k8s.aws/marketing-api)" "$TGB_UID"
 expect "binding now Helm's" "$(helm_owned targetgroupbinding.elbv2.k8s.aws/marketing-api)" yes
+expect "Service has no field owner left by the old manifests" "$(leftover_owners service/marketing-api)" ""
+expect "binding has no field owner left by the old manifests" \
+  "$(leftover_owners targetgroupbinding.elbv2.k8s.aws/marketing-api)" ""
 expect "binding spec unchanged" \
   "$(k get targetgroupbinding.elbv2.k8s.aws/marketing-api -o json | jq -c .spec)" "$(jq -c .spec <<<"$OLD_TGB")"
 expect "old API pods gone" "$(live_pods "$OLD_API_PODS_SEL")" ""
