@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import Capability, TenantContext
 from app.core.errors import (
+    AdDetailsConflictError,
     ApprovalManifestMismatchError,
     ApprovalNotAllowedError,
     ApprovalNotFreshError,
@@ -29,7 +30,6 @@ from app.core.errors import (
     DecisionConflictError,
     FieldValidationError,
     NotFoundError,
-    PaidAdDetailsConflictError,
     SelfApprovalError,
 )
 from app.models import Approval, ApprovalInvalidation, ChannelAccount, Creative
@@ -132,10 +132,10 @@ def review_date(now: datetime) -> date:
 
 
 @dataclass(frozen=True, slots=True)
-class _PaidAd:
-    # A decision's paid-ad answer and IRB details, as sent (trimmed) or as recorded.
+class _AdDetails:
+    # A decision's post-for-ad answer and IRB details, as sent (trimmed) or as recorded.
 
-    paid_ad: bool
+    post_for_ad: bool
     irb_reference: str | None = None
     irb_board_name: str | None = None
     irb_approval_date: date | None = None
@@ -145,13 +145,13 @@ class _PaidAd:
     def of_request(cls, body: ApprovalCreate) -> Self:
         irb = body.irb
         if irb is None:
-            return cls(body.paid_ad)
-        return cls(body.paid_ad, irb.reference, irb.board_name, irb.approval_date, irb.note)
+            return cls(body.post_for_ad)
+        return cls(body.post_for_ad, irb.reference, irb.board_name, irb.approval_date, irb.note)
 
     @classmethod
     def of_row(cls, approval: Approval) -> Self:
         return cls(
-            approval.paid_ad,
+            approval.post_for_ad,
             approval.irb_reference,
             approval.irb_board_name,
             approval.irb_approval_date,
@@ -172,7 +172,7 @@ class _PaidAd:
     def as_details(self) -> dict[str, object]:
         irb = self.irb()
         return {
-            "paid_ad": self.paid_ad,
+            "post_for_ad": self.post_for_ad,
             "irb": None if irb is None else irb.model_dump(mode="json"),
         }
 
@@ -241,11 +241,11 @@ async def decide(
         ApprovalNotAllowedError: blockers, or missing or invalid adjudications.
         IdempotencyKeyReusedError: the key was used before with a different body.
         FieldValidationError: an IRB approval date after the review date (see review_date).
-        PaidAdDetailsConflictError: the same decision on the same manifest is already recorded
-            with other paid-ad or IRB details.
+        AdDetailsConflictError: the same decision on the same manifest is already recorded
+            with other post-for-ad or IRB details.
     """
-    paid_ad = _PaidAd.of_request(body)
-    _check_irb_date(paid_ad, now)
+    post_for_ad = _AdDetails.of_request(body)
+    _check_irb_date(post_for_ad, now)
     fingerprint = idempotency.request_hash(ctx.principal.sub, body)
     existing_id = await idempotency.claim(
         db, ctx.tenant_id, DECIDE_ROUTE, idempotency_key, fingerprint
@@ -277,10 +277,10 @@ async def decide(
     evaluation = _decision_gate(state, now)
     latest = await _latest_decision(db, ctx.tenant_id, body.creative_id)
     if latest is not None and await _repeats(db, latest, body, ctx, sha, evaluation, now):
-        recorded = _PaidAd.of_row(latest)
-        if recorded != paid_ad:
+        recorded = _AdDetails.of_row(latest)
+        if recorded != post_for_ad:
             # Never drop details silently: the recorded decision can't take new ones.
-            raise PaidAdDetailsConflictError(
+            raise AdDetailsConflictError(
                 details={"approval_id": str(latest.id), "recorded": recorded.as_details()}
             )
         await idempotency.complete(db, ctx.tenant_id, DECIDE_ROUTE, idempotency_key, latest.id)
@@ -325,11 +325,11 @@ async def decide(
             validity_days=rules.validity_days,
         ).model_dump(mode="json"),
         expires_at=now + timedelta(days=rules.validity_days) if approving else None,
-        paid_ad=paid_ad.paid_ad,
-        irb_reference=paid_ad.irb_reference,
-        irb_board_name=paid_ad.irb_board_name,
-        irb_approval_date=paid_ad.irb_approval_date,
-        irb_note=paid_ad.irb_note,
+        post_for_ad=post_for_ad.post_for_ad,
+        irb_reference=post_for_ad.irb_reference,
+        irb_board_name=post_for_ad.irb_board_name,
+        irb_approval_date=post_for_ad.irb_approval_date,
+        irb_note=post_for_ad.irb_note,
     )
     db.add(approval)
     await db.flush()
@@ -585,13 +585,13 @@ def _findings(
     return findings
 
 
-def _check_irb_date(paid_ad: _PaidAd, now: datetime) -> None:
+def _check_irb_date(post_for_ad: _AdDetails, now: datetime) -> None:
     """An IRB approval date can't be later than the review date.
 
     Raises:
         FieldValidationError: it is (loc body.irb.approval_date).
     """
-    approved_on = paid_ad.irb_approval_date
+    approved_on = post_for_ad.irb_approval_date
     if approved_on is not None and approved_on > review_date(now):
         raise FieldValidationError(
             ("irb", "approval_date"),
@@ -724,8 +724,8 @@ async def _reads(
                 fresh=fresh,
                 stale_reasons=reasons,
                 invalidations=recorded,
-                paid_ad=approval.paid_ad,
-                irb=_PaidAd.of_row(approval).irb(),
+                post_for_ad=approval.post_for_ad,
+                irb=_AdDetails.of_row(approval).irb(),
             )
         )
     return reads

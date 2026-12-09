@@ -297,7 +297,7 @@ async def decide(
     expected_sequence: int | None = None,
     manifest_sha256: str | None = None,
     account: UUID | None = None,
-    paid_ad: bool | None = None,
+    post_for_ad: bool | None = None,
     irb: Mapping[str, Any] | None = None,
 ) -> httpx.Response:
     # Decide on what the reviewer was shown (view: a GET approval-manifest body), for the channel
@@ -318,9 +318,9 @@ async def decide(
         body["reason"] = reason
     if adjudications is not None:
         body["adjudications"] = adjudications
-    # Left out unless given: the web sent neither before NRC-12's paid-ad question.
-    if paid_ad is not None:
-        body["paid_ad"] = paid_ad
+    # Left out unless given: the web sent neither before NRC-12's post-for-ad question.
+    if post_for_ad is not None:
+        body["post_for_ad"] = post_for_ad
     if irb is not None:
         body["irb"] = dict(irb)
     return await http.post(

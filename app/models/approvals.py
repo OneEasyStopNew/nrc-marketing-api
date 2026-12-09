@@ -22,9 +22,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 from app.models.enums import ApprovalDecision, InvalidationSource, StaleReason, enum_column
 
-PAID_AD_ONLY_ON_APPROVE = "NOT paid_ad OR decision = 'APPROVE'"
-IRB_ONLY_FOR_PAID_AD = (
-    "paid_ad OR (irb_reference IS NULL AND irb_board_name IS NULL"
+POST_FOR_AD_ONLY_ON_APPROVE = "NOT post_for_ad OR decision = 'APPROVE'"
+IRB_ONLY_WITH_POST_FOR_AD = (
+    "post_for_ad OR (irb_reference IS NULL AND irb_board_name IS NULL"
     " AND irb_approval_date IS NULL AND irb_note IS NULL)"
 )
 
@@ -53,9 +53,9 @@ class Approval(Base):
             " AND (decision = 'APPROVE' OR adjudications = '[]'::jsonb)",
             name="approval_fields_match_decision",
         ),
-        # NRC-12 paid ads: only an approval is marked paid, and IRB details need the mark.
-        CheckConstraint(PAID_AD_ONLY_ON_APPROVE, name="paid_ad_only_on_approve"),
-        CheckConstraint(IRB_ONLY_FOR_PAID_AD, name="irb_only_for_paid_ad"),
+        # NRC-12 ads: only an approval is marked for ad, and IRB details need the mark.
+        CheckConstraint(POST_FOR_AD_ONLY_ON_APPROVE, name="post_for_ad_only_on_approve"),
+        CheckConstraint(IRB_ONLY_WITH_POST_FOR_AD, name="irb_only_with_post_for_ad"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -77,9 +77,9 @@ class Approval(Base):
     permission_policy: Mapped[dict[str, object]] = mapped_column(JSONB)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    # The reviewer's answer to "Is this a paid ad?" and the optional IRB approval of the ad.
+    # The reviewer's answer to "Post for ad?" and the optional IRB approval of the ad.
     # Kept out of the manifest and its hash: they never block or change what is approved.
-    paid_ad: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    post_for_ad: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     irb_reference: Mapped[str | None] = mapped_column(Text)
     irb_board_name: Mapped[str | None] = mapped_column(Text)
     irb_approval_date: Mapped[date | None] = mapped_column(Date)

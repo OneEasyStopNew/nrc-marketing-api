@@ -1,4 +1,4 @@
-# NRC-12 paid ads: "Is this a paid ad?" and the optional IRB approval on an approval. Stored on
+# NRC-12 ads: "Post for ad?" and the optional IRB approval on an approval. Stored on
 # the approval row, outside the manifest and its hash; never blocks an approval.
 
 from collections.abc import Callable
@@ -44,7 +44,7 @@ from tests.conftest import (
 )
 
 SEARCH = f"{API}/approvals/search"
-# A synthetic IRB approval of the demo hypertension study's paid ad.
+# A synthetic IRB approval of the demo hypertension study's ad.
 IRB = {
     "reference": "IRB-2026-0412",
     "board_name": "Synthetic Regional Research Ethics Board",
@@ -124,7 +124,7 @@ async def _stored(connection: AsyncConnection, world: World) -> list[tuple[objec
         select(
             Approval.approver_sub,
             Approval.creative_version,
-            Approval.paid_ad,
+            Approval.post_for_ad,
             Approval.irb_reference,
             Approval.irb_board_name,
             Approval.irb_approval_date,
@@ -142,7 +142,7 @@ async def _approval_count(connection: AsyncConnection, world: World) -> int:
 # ---- Recording the answer.
 
 
-async def test_an_approval_without_the_paid_ad_answer_works_as_before(
+async def test_an_approval_without_the_post_for_ad_answer_works_as_before(
     client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
 ) -> None:
     creative, view = await _ready(client, auth, connection, world)
@@ -152,18 +152,18 @@ async def test_an_approval_without_the_paid_ad_answer_works_as_before(
 
     assert response.status_code == 201, response.text
     approval = response.json()
-    assert (approval["paid_ad"], approval["irb"]) == (False, None)
+    assert (approval["post_for_ad"], approval["irb"]) == (False, None)
     assert approval["manifest_sha256"] == view["manifest_sha256"]
-    assert (record["items"][0]["paid_ad"], record["items"][0]["irb"]) == (False, None)
+    assert (record["items"][0]["post_for_ad"], record["items"][0]["irb"]) == (False, None)
     assert await _stored(connection, world) == [("reviewer-a", 1, *NO_IRB_COLUMNS)]
 
 
-async def test_a_paid_ad_approval_keeps_the_irb_details_with_the_reviewer_and_version(
+async def test_a_post_for_ad_approval_keeps_the_irb_details_with_the_reviewer_and_version(
     client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
 ) -> None:
     creative, view = await _ready(client, auth, connection, world)
 
-    response = await decide(client, auth, world.a.tenant_id, view, paid_ad=True, irb=IRB)
+    response = await decide(client, auth, world.a.tenant_id, view, post_for_ad=True, irb=IRB)
     record = await history(client, auth, world.a.tenant_id, creative["id"])
     queue = await client.post(
         SEARCH,
@@ -174,9 +174,9 @@ async def test_a_paid_ad_approval_keeps_the_irb_details_with_the_reviewer_and_ve
 
     assert response.status_code == 201, response.text
     approval = response.json()
-    assert (approval["paid_ad"], approval["irb"]) == (True, IRB)
+    assert (approval["post_for_ad"], approval["irb"]) == (True, IRB)
     [item] = record["items"]
-    assert (item["paid_ad"], item["irb"]) == (True, IRB)
+    assert (item["post_for_ad"], item["irb"]) == (True, IRB)
     assert await _stored(connection, world) == [
         (
             "reviewer-a",
@@ -191,17 +191,17 @@ async def test_a_paid_ad_approval_keeps_the_irb_details_with_the_reviewer_and_ve
     # Outside the manifest: the hash the reviewer was shown is the one recorded and dispatched.
     assert approval["manifest"] == view["manifest"]
     assert approval["manifest_sha256"] == view["manifest_sha256"]
-    assert "paid_ad" not in str(approval["manifest"])
+    assert "post_for_ad" not in str(approval["manifest"])
     assert clearance.manifest_sha256 == view["manifest_sha256"]
     assert queue.status_code == 200, queue.text
     [entry] = queue.json()["items"]
-    assert (entry["approval_id"], entry["paid_ad"]) == (approval["approval_id"], True)
+    assert (entry["approval_id"], entry["post_for_ad"]) == (approval["approval_id"], True)
 
 
 async def _dispatch(
     connection: AsyncConnection, world: World, approval_id: str
 ) -> approvals.DispatchClearance:
-    # The publication path's guard: it never looks at the paid-ad answer.
+    # The publication path's guard: it never looks at the post-for-ad answer.
     async with app_session(connection) as db:
         await bind_tenant(db, world.a.tenant_id)
         return await approvals.assert_dispatch_allowed(
@@ -209,15 +209,15 @@ async def _dispatch(
         )
 
 
-async def test_a_paid_ad_without_irb_details_is_approved(
+async def test_a_post_for_ad_without_irb_details_is_approved(
     client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
 ) -> None:
     _, view = await _ready(client, auth, connection, world)
 
-    response = await decide(client, auth, world.a.tenant_id, view, paid_ad=True)
+    response = await decide(client, auth, world.a.tenant_id, view, post_for_ad=True)
 
     assert response.status_code == 201, response.text
-    assert (response.json()["paid_ad"], response.json()["irb"]) == (True, None)
+    assert (response.json()["post_for_ad"], response.json()["irb"]) == (True, None)
     assert await _stored(connection, world) == [("reviewer-a", 1, True, None, None, None, None)]
 
 
@@ -252,7 +252,7 @@ async def test_irb_text_is_trimmed_and_blank_becomes_null(
 ) -> None:
     _, view = await _ready(client, auth, connection, world)
 
-    response = await decide(client, auth, world.a.tenant_id, view, paid_ad=True, irb=irb)
+    response = await decide(client, auth, world.a.tenant_id, view, post_for_ad=True, irb=irb)
 
     assert response.status_code == 201, response.text
     assert response.json()["irb"] == stored
@@ -272,7 +272,7 @@ async def test_an_irb_approval_dated_on_the_review_date_is_accepted(
     today = clock.now.date().isoformat()
 
     response = await decide(
-        client, auth, world.a.tenant_id, view, paid_ad=True, irb={"approval_date": today}
+        client, auth, world.a.tenant_id, view, post_for_ad=True, irb={"approval_date": today}
     )
 
     assert response.status_code == 201, response.text
@@ -290,7 +290,7 @@ async def test_an_irb_approval_dated_after_the_review_date_is_refused(
     tomorrow = (clock.now.date() + timedelta(days=1)).isoformat()
 
     response = await decide(
-        client, auth, world.a.tenant_id, view, paid_ad=True, irb={"approval_date": tomorrow}
+        client, auth, world.a.tenant_id, view, post_for_ad=True, irb={"approval_date": tomorrow}
     )
 
     assert response.status_code == 422, response.text
@@ -320,38 +320,44 @@ def test_the_review_date_is_the_utc_date_of_the_decision() -> None:
 @pytest.mark.parametrize(
     "extra",
     [
-        pytest.param({"irb": IRB}, id="irb-without-paid-ad"),
-        pytest.param({"paid_ad": False, "irb": IRB}, id="irb-with-paid-ad-false"),
+        pytest.param({"irb": IRB}, id="irb-without-post-for-ad"),
+        pytest.param({"post_for_ad": False, "irb": IRB}, id="irb-with-post-for-ad-false"),
         pytest.param(
-            {"decision": "REJECT", "reason": "Not for this audience.", "paid_ad": True},
-            id="paid-ad-on-reject",
+            {"decision": "REJECT", "reason": "Not for this audience.", "post_for_ad": True},
+            id="post-for-ad-on-reject",
         ),
         pytest.param(
             {
                 "decision": "REQUEST_CHANGES",
                 "reason": "Remove the outcome claim.",
-                "paid_ad": True,
+                "post_for_ad": True,
                 "irb": IRB,
             },
             id="irb-on-request-changes",
         ),
-        pytest.param({"paid_ad": "true"}, id="paid-ad-not-a-boolean"),
-        pytest.param({"paid_ad": True, "irb": {"approval_date": "2026-02-30"}}, id="no-such-day"),
-        pytest.param({"paid_ad": True, "irb": {"approval_date": "20/11/2026"}}, id="not-iso"),
+        pytest.param({"post_for_ad": "true"}, id="post-for-ad-not-a-boolean"),
         pytest.param(
-            {"paid_ad": True, "irb": {"approval_date": "2026-11-20T00:00:00"}}, id="a-date-time"
+            {"post_for_ad": True, "irb": {"approval_date": "2026-02-30"}}, id="no-such-day"
         ),
-        pytest.param({"paid_ad": True, "irb": {"approval_date": 1763596800}}, id="a-timestamp"),
-        pytest.param({"paid_ad": True, "irb": {"approval_date": ""}}, id="empty-date"),
-        pytest.param({"paid_ad": True, "irb": {"reference": "R" * 201}}, id="reference-too-long"),
-        pytest.param({"paid_ad": True, "irb": {"note": "n" * 2001}}, id="note-too-long"),
+        pytest.param({"post_for_ad": True, "irb": {"approval_date": "20/11/2026"}}, id="not-iso"),
         pytest.param(
-            {"paid_ad": True, "irb": {"reference": "IRB-1\nIRB-2"}}, id="reference-two-lines"
+            {"post_for_ad": True, "irb": {"approval_date": "2026-11-20T00:00:00"}}, id="a-date-time"
         ),
-        pytest.param({"paid_ad": True, "irb": {"expires": "2027-03-31"}}, id="unknown-irb-field"),
+        pytest.param({"post_for_ad": True, "irb": {"approval_date": 1763596800}}, id="a-timestamp"),
+        pytest.param({"post_for_ad": True, "irb": {"approval_date": ""}}, id="empty-date"),
+        pytest.param(
+            {"post_for_ad": True, "irb": {"reference": "R" * 201}}, id="reference-too-long"
+        ),
+        pytest.param({"post_for_ad": True, "irb": {"note": "n" * 2001}}, id="note-too-long"),
+        pytest.param(
+            {"post_for_ad": True, "irb": {"reference": "IRB-1\nIRB-2"}}, id="reference-two-lines"
+        ),
+        pytest.param(
+            {"post_for_ad": True, "irb": {"expires": "2027-03-31"}}, id="unknown-irb-field"
+        ),
     ],
 )
-async def test_malformed_paid_ad_answers_return_field_errors(
+async def test_malformed_post_for_ad_answers_return_field_errors(
     client: httpx.AsyncClient, world: World, auth: AuthHeaders, extra: dict[str, Any]
 ) -> None:
     payload = {
@@ -380,7 +386,7 @@ async def test_a_new_version_does_not_carry_the_irb_details_over(
     client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
 ) -> None:
     creative, view = await _ready(client, auth, connection, world)
-    first = await decide(client, auth, world.a.tenant_id, view, paid_ad=True, irb=IRB)
+    first = await decide(client, auth, world.a.tenant_id, view, post_for_ad=True, irb=IRB)
     assert first.status_code == 201, first.text
 
     edited = await edit(client, auth, world.a.tenant_id, creative["id"], 1)
@@ -393,27 +399,27 @@ async def test_a_new_version_does_not_carry_the_irb_details_over(
     assert second_view["creative_version"] == 2
     assert "irb" not in str(second_view["manifest"])
     assert second.status_code == 201, second.text
-    assert (second.json()["paid_ad"], second.json()["irb"]) == (False, None)
+    assert (second.json()["post_for_ad"], second.json()["irb"]) == (False, None)
     newest, oldest = record["items"]
-    assert (newest["creative_version"], newest["paid_ad"], newest["irb"]) == (2, False, None)
-    assert (oldest["creative_version"], oldest["paid_ad"], oldest["irb"]) == (1, True, IRB)
+    assert (newest["creative_version"], newest["post_for_ad"], newest["irb"]) == (2, False, None)
+    assert (oldest["creative_version"], oldest["post_for_ad"], oldest["irb"]) == (1, True, IRB)
     assert oldest["fresh"] is False
     assert "CONTENT_CHANGED" in oldest["stale_reasons"]
 
 
-async def test_the_same_paid_ad_approval_sent_again_is_replayed(
+async def test_the_same_post_for_ad_approval_sent_again_is_replayed(
     client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
 ) -> None:
     _, view = await _ready(client, auth, connection, world)
 
     first = await decide(
-        client, auth, world.a.tenant_id, view, paid_ad=True, irb=IRB, key="paid-key-k1"
+        client, auth, world.a.tenant_id, view, post_for_ad=True, irb=IRB, key="ad-key-k1"
     )
     same_key = await decide(
-        client, auth, world.a.tenant_id, view, paid_ad=True, irb=IRB, key="paid-key-k1"
+        client, auth, world.a.tenant_id, view, post_for_ad=True, irb=IRB, key="ad-key-k1"
     )
     new_key = await decide(
-        client, auth, world.a.tenant_id, view, paid_ad=True, irb=IRB, key="paid-key-k2"
+        client, auth, world.a.tenant_id, view, post_for_ad=True, irb=IRB, key="ad-key-k2"
     )
     # Trimming happens before the comparison: the same details with extra spaces are the same.
     padded = await decide(
@@ -421,9 +427,9 @@ async def test_the_same_paid_ad_approval_sent_again_is_replayed(
         auth,
         world.a.tenant_id,
         view,
-        paid_ad=True,
+        post_for_ad=True,
         irb={**IRB, "reference": f"  {IRB['reference']}  "},
-        key="paid-key-k3",
+        key="ad-key-k3",
     )
 
     assert first.status_code == 201, first.text
@@ -436,33 +442,33 @@ async def test_the_same_paid_ad_approval_sent_again_is_replayed(
 
 
 @pytest.mark.parametrize(
-    ("paid_ad", "irb"),
+    ("post_for_ad", "irb"),
     [
         pytest.param(True, {**IRB, "reference": "IRB-2026-0413"}, id="other-reference"),
         pytest.param(True, {**IRB, "approval_date": "2026-11-21"}, id="other-date"),
         pytest.param(True, None, id="irb-left-out"),
-        pytest.param(None, None, id="paid-ad-left-out"),
+        pytest.param(None, None, id="post-for-ad-left-out"),
     ],
 )
-async def test_the_same_approval_with_other_paid_ad_details_is_a_conflict(
+async def test_the_same_approval_with_other_post_for_ad_details_is_a_conflict(
     client: httpx.AsyncClient,
     connection: AsyncConnection,
     world: World,
     auth: AuthHeaders,
-    paid_ad: bool | None,
+    post_for_ad: bool | None,
     irb: dict[str, Any] | None,
 ) -> None:
     _, view = await _ready(client, auth, connection, world)
-    first = await decide(client, auth, world.a.tenant_id, view, paid_ad=True, irb=IRB)
+    first = await decide(client, auth, world.a.tenant_id, view, post_for_ad=True, irb=IRB)
 
-    again = await decide(client, auth, world.a.tenant_id, view, paid_ad=paid_ad, irb=irb)
+    again = await decide(client, auth, world.a.tenant_id, view, post_for_ad=post_for_ad, irb=irb)
 
     assert again.status_code == 409, again.text
     body = again.json()
-    assert body["code"] == "PAID_AD_DETAILS_CONFLICT"
+    assert body["code"] == "AD_DETAILS_CONFLICT"
     assert body["details"] == {
         "approval_id": first.json()["approval_id"],
-        "recorded": {"paid_ad": True, "irb": IRB},
+        "recorded": {"post_for_ad": True, "irb": IRB},
     }
     assert await _stored(connection, world) == [
         (
@@ -477,18 +483,18 @@ async def test_the_same_approval_with_other_paid_ad_details_is_a_conflict(
     ]
 
 
-async def test_an_unmarked_approval_sent_again_as_a_paid_ad_is_a_conflict(
+async def test_an_unmarked_approval_sent_again_as_a_post_for_ad_is_a_conflict(
     client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
 ) -> None:
     _, view = await _ready(client, auth, connection, world)
     first = await decide(client, auth, world.a.tenant_id, view)
 
-    again = await decide(client, auth, world.a.tenant_id, view, paid_ad=True, irb=IRB)
+    again = await decide(client, auth, world.a.tenant_id, view, post_for_ad=True, irb=IRB)
 
     assert again.status_code == 409, again.text
     assert again.json()["details"] == {
         "approval_id": first.json()["approval_id"],
-        "recorded": {"paid_ad": False, "irb": None},
+        "recorded": {"post_for_ad": False, "irb": None},
     }
     assert await _stored(connection, world) == [("reviewer-a", 1, *NO_IRB_COLUMNS)]
 
@@ -497,16 +503,16 @@ async def test_the_same_key_with_other_irb_details_is_refused(
     client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
 ) -> None:
     _, view = await _ready(client, auth, connection, world)
-    await decide(client, auth, world.a.tenant_id, view, paid_ad=True, irb=IRB, key="paid-key-01")
+    await decide(client, auth, world.a.tenant_id, view, post_for_ad=True, irb=IRB, key="ad-key-01")
 
     reused = await decide(
         client,
         auth,
         world.a.tenant_id,
         view,
-        paid_ad=True,
+        post_for_ad=True,
         irb={**IRB, "note": "Another note."},
-        key="paid-key-01",
+        key="ad-key-01",
     )
 
     assert reused.status_code == 409, reused.text
@@ -518,37 +524,42 @@ async def test_the_same_key_with_other_irb_details_is_refused(
 
 
 @pytest.mark.parametrize(
-    ("paid_ad", "irb_reference", "constraint"),
+    ("post_for_ad", "irb_reference", "constraint"),
     [
         pytest.param(
-            False, "IRB-2026-0412", "ck_approvals_irb_only_for_paid_ad", id="irb-without-paid-ad"
+            False,
+            "IRB-2026-0412",
+            "ck_approvals_irb_only_with_post_for_ad",
+            id="irb-without-post-for-ad",
         ),
-        pytest.param(True, None, "ck_approvals_paid_ad_only_on_approve", id="paid-rejection"),
+        pytest.param(True, None, "ck_approvals_post_for_ad_only_on_approve", id="ad-on-rejection"),
     ],
 )
-async def test_the_database_refuses_inconsistent_paid_ad_rows(
+async def test_the_database_refuses_inconsistent_post_for_ad_rows(
     client: httpx.AsyncClient,
     connection: AsyncConnection,
     world: World,
     auth: AuthHeaders,
-    paid_ad: bool,
+    post_for_ad: bool,
     irb_reference: str | None,
     constraint: str,
 ) -> None:
     _, view = await _ready(client, auth, connection, world)
     assert (await decide(client, auth, world.a.tenant_id, view)).status_code == 201
     await bind_test_tenant(connection, world.a.tenant_id)
-    # A copy of the recorded approval as a REJECT (no expiry), with the paid-ad columns given.
+    # A copy of the recorded approval as a REJECT (no expiry), with the post-for-ad columns given.
     copy = text(
         "INSERT INTO approvals (id, tenant_id, creative_id, creative_version, sequence, decision,"
         " manifest, manifest_schema, manifest_sha256, approver_sub, approver_roles, reason,"
-        " adjudications, permission_policy, expires_at, paid_ad, irb_reference)"
+        " adjudications, permission_policy, expires_at, post_for_ad, irb_reference)"
         " SELECT gen_random_uuid(), tenant_id, creative_id, creative_version, sequence + 1,"
         " 'REJECT', manifest, manifest_schema, manifest_sha256, approver_sub, approver_roles,"
-        " 'Not for this audience.', '[]'::jsonb, permission_policy, NULL, :paid_ad,"
+        " 'Not for this audience.', '[]'::jsonb, permission_policy, NULL, :post_for_ad,"
         " :irb_reference FROM approvals"
     )
 
     with pytest.raises(DBAPIError, match=constraint):
         async with connection.begin_nested():
-            await connection.execute(copy, {"paid_ad": paid_ad, "irb_reference": irb_reference})
+            await connection.execute(
+                copy, {"post_for_ad": post_for_ad, "irb_reference": irb_reference}
+            )

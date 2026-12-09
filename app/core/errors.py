@@ -146,13 +146,13 @@ class DecisionConflictError(ConflictError):
     default_message = "Someone else decided on this creative first. Reload the history."
 
 
-class PaidAdDetailsConflictError(ConflictError):
-    # The same decision on the same manifest is already recorded with other paid-ad or IRB
+class AdDetailsConflictError(ConflictError):
+    # The same decision on the same manifest is already recorded with other post-for-ad or IRB
     # details. Decisions are never changed, so the new details are refused, not dropped.
-    # details: approval_id and recorded ({paid_ad, irb}).
-    code = "PAID_AD_DETAILS_CONFLICT"
+    # details: approval_id and recorded ({post_for_ad, irb}).
+    code = "AD_DETAILS_CONFLICT"
     default_message = (
-        "This decision is already recorded with different paid-ad or IRB details. Reload the "
+        "This decision is already recorded with different post-for-ad or IRB details. Reload the "
         "history to see them."
     )
 

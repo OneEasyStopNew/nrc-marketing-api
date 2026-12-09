@@ -415,10 +415,10 @@ async def _approval_tables(test_env: IntegrationEnv) -> set[str]:
         await engine.dispose()
 
 
-# NRC-12 paid ads (b5d2e8a4c6f1) sits on this revision.
-PAID_AD_DOWN_REVISION: Final = "46b9077ad6c3"
-PAID_AD_COLUMNS: Final = (
-    "paid_ad",
+# NRC-12 ads (b5d2e8a4c6f1) sits on this revision.
+AD_IRB_DOWN_REVISION: Final = "46b9077ad6c3"
+AD_IRB_COLUMNS: Final = (
+    "post_for_ad",
     "irb_reference",
     "irb_board_name",
     "irb_approval_date",
@@ -444,7 +444,7 @@ async def _approval_columns(conn: AsyncConnection) -> set[str]:
     return {row.column_name for row in rows}
 
 
-async def test_paid_ad_columns_upgrade_existing_approvals_and_downgrade_cleanly(
+async def test_post_for_ad_columns_upgrade_existing_approvals_and_downgrade_cleanly(
     scratch_database: URL,
 ) -> None:
     # The baseline rows give the approval its tenant, creative and version.
@@ -453,7 +453,7 @@ async def test_paid_ad_columns_upgrade_existing_approvals_and_downgrade_cleanly(
     try:
         async with owner.begin() as conn:
             ids = await _seed_baseline(conn)
-        await asyncio.to_thread(_migrate, scratch_database, PAID_AD_DOWN_REVISION)
+        await asyncio.to_thread(_migrate, scratch_database, AD_IRB_DOWN_REVISION)
         async with owner.begin() as conn:
             await conn.execute(
                 text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(ids["tenant"])}
@@ -476,7 +476,7 @@ async def test_paid_ad_columns_upgrade_existing_approvals_and_downgrade_cleanly(
             upgraded = (
                 await conn.execute(
                     text(
-                        "SELECT paid_ad, irb_reference, irb_board_name, irb_approval_date,"
+                        "SELECT post_for_ad, irb_reference, irb_board_name, irb_approval_date,"
                         " irb_note FROM approvals"
                     )
                 )
@@ -490,18 +490,18 @@ async def test_paid_ad_columns_upgrade_existing_approvals_and_downgrade_cleanly(
                 )
             )
 
-        await asyncio.to_thread(_downgrade, scratch_database, PAID_AD_DOWN_REVISION)
+        await asyncio.to_thread(_downgrade, scratch_database, AD_IRB_DOWN_REVISION)
         async with owner.begin() as conn:
             columns = await _approval_columns(conn)
             kept = await conn.scalar(text("SELECT count(*) FROM approvals"))
     finally:
         await owner.dispose()
 
-    # An approval recorded before NRC-12's question reads as not a paid ad, with no details.
+    # An approval recorded before NRC-12's question reads as not an ad, with no details.
     assert tuple(upgraded) == (False, None, None, None, None)
     assert {
-        "ck_approvals_paid_ad_only_on_approve",
-        "ck_approvals_irb_only_for_paid_ad",
+        "ck_approvals_post_for_ad_only_on_approve",
+        "ck_approvals_irb_only_with_post_for_ad",
     } <= checks
-    assert columns.isdisjoint(PAID_AD_COLUMNS)
+    assert columns.isdisjoint(AD_IRB_COLUMNS)
     assert kept == 1

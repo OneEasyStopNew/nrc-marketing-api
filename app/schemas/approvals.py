@@ -31,7 +31,7 @@ MIN_ADJUDICATION_REASON_CHARS: Final = 20
 MIN_DECISION_REASON_CHARS: Final = 10
 MAX_ADJUDICATIONS: Final = 100
 SHA256_PATTERN: Final = r"^[0-9a-f]{64}$"
-# IRB approval details of a paid ad: free text, no format check on the reference.
+# IRB approval details of an ad: free text, no format check on the reference.
 MAX_IRB_REFERENCE_CHARS: Final = 200
 MAX_IRB_BOARD_NAME_CHARS: Final = 200
 MAX_IRB_NOTE_CHARS: Final = 2000
@@ -246,7 +246,7 @@ IrbDate = Annotated[date, BeforeValidator(_calendar_date)]
 
 
 class IrbApprovalCreate(RequestModel):
-    """The IRB approval of a paid ad, as the reviewer records it. Every field is optional.
+    """The IRB approval of an ad, as the reviewer records it. Every field is optional.
 
     Text is trimmed and a blank value is stored as null. The details are stored on the approval
     only: they are not part of the manifest or its hash and never block the approval.
@@ -290,23 +290,23 @@ class ApprovalCreate(RequestModel):
     expected_sequence: int = Field(
         ge=0, description="latest_sequence from the manifest the reviewer looked at."
     )
-    paid_ad: bool = Field(
+    post_for_ad: bool = Field(
         default=False,
         strict=True,
-        description="The reviewer's answer to 'Is this a paid ad?'. APPROVE only. Stored with "
+        description="The reviewer's answer to 'Post for ad?'. APPROVE only. Stored with "
         "the decision; not part of the manifest or its hash, and never blocks the approval.",
     )
     irb: IrbApprovalCreate | None = Field(
         default=None,
-        description="Optional IRB approval of the paid ad. Only with paid_ad true.",
+        description="Optional IRB approval of the ad. Only with post_for_ad true.",
     )
 
     @model_validator(mode="after")
     def _fields_match_decision(self) -> Self:
-        if self.irb is not None and not self.paid_ad:
-            raise ValueError("irb is only allowed with paid_ad true")
-        if self.paid_ad and self.decision is not ApprovalDecision.APPROVE:
-            raise ValueError("paid_ad is only allowed with APPROVE")
+        if self.irb is not None and not self.post_for_ad:
+            raise ValueError("irb is only allowed with post_for_ad true")
+        if self.post_for_ad and self.decision is not ApprovalDecision.APPROVE:
+            raise ValueError("post_for_ad is only allowed with APPROVE")
         if self.decision is ApprovalDecision.APPROVE:
             pairs = [(item.validation_run_id, item.rule_id) for item in self.adjudications]
             if len(pairs) != len(set(pairs)):
@@ -350,7 +350,7 @@ class ApprovalInvalidationRead(ApiModel):
 
 
 class IrbApproval(ApiModel):
-    """The IRB approval details recorded with a paid-ad approval; null fields were not given."""
+    """IRB approval details recorded with an approval marked for ad; null fields were not given."""
 
     reference: str | None
     board_name: str | None
@@ -383,8 +383,8 @@ class ApprovalRead(ApiModel):
     invalidations: list[ApprovalInvalidationRead] = Field(
         description="Recorded evidence of why it went stale, oldest first."
     )
-    paid_ad: bool = Field(
-        description="The reviewer marked the approval as a paid ad (always false for REJECT and "
+    post_for_ad: bool = Field(
+        description="The reviewer marked the approval as an ad (always false for REJECT and "
         "REQUEST_CHANGES). Not part of the manifest or its hash."
     )
     irb: IrbApproval | None = Field(

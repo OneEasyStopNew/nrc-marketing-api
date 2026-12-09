@@ -1,5 +1,5 @@
 {
-  "_note": "NRC-12 sample responses for the approval screens. All data is synthetic. Validated against the API schemas by tests/test_contract.py. Flow: GET approval-manifest?channel_account_id=<the Page the post goes to>, show the manifest and blockers, POST /approvals with the same channel_account_id, its manifest_sha256 and expected_sequence = latest_sequence, then GET approvals for the history and the effective state. On APPROVE the screen asks 'Is this a paid ad?': send paid_ad (default false) and, only when true, the optional irb block; both come back on every decision (approved_paid_ad) and never change the manifest or its hash.",
+  "_note": "NRC-12 sample responses for the approval screens. All data is synthetic. Validated against the API schemas by tests/test_contract.py. Flow: GET approval-manifest?channel_account_id=<the Page the post goes to>, show the manifest and blockers, POST /approvals with the same channel_account_id, its manifest_sha256 and expected_sequence = latest_sequence, then GET approvals for the history and the effective state. On APPROVE the screen asks 'Post for ad?': send post_for_ad (default false) and, only when true, the optional irb block; both come back on every decision (approved_post_for_ad) and never change the manifest or its hash.",
   "manifest_ready": {
     "request": "GET /v1/marketing/creatives/4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d02/approval-manifest?channel_account_id=6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
     "status": 200,
@@ -446,12 +446,12 @@
       "fresh": true,
       "stale_reasons": [],
       "invalidations": [],
-      "paid_ad": false,
+      "post_for_ad": false,
       "irb": null
     }
   },
-  "approved_paid_ad": {
-    "request": "POST /v1/marketing/approvals {creative_id, creative_version: 1, channel_account_id, manifest_sha256, decision: APPROVE, reason, adjudications, expected_sequence: 0, paid_ad: true, irb: {reference: '  IRB-2026-0412 ', board_name, approval_date: '2026-11-20', note}} (the reviewer answered yes to 'Is this a paid ad?'; text is trimmed, a blank field becomes null; the manifest and its hash are the same as without the answer)",
+  "approved_post_for_ad": {
+    "request": "POST /v1/marketing/approvals {creative_id, creative_version: 1, channel_account_id, manifest_sha256, decision: APPROVE, reason, adjudications, expected_sequence: 0, post_for_ad: true, irb: {reference: '  IRB-2026-0412 ', board_name, approval_date: '2026-11-20', note}} (the reviewer answered yes to 'Post for ad?'; text is trimmed, a blank field becomes null; the manifest and its hash are the same as without the answer)",
     "status": 201,
     "schema": "ApprovalRead",
     "body": {
@@ -558,7 +558,7 @@
       "fresh": true,
       "stale_reasons": [],
       "invalidations": [],
-      "paid_ad": true,
+      "post_for_ad": true,
       "irb": {
         "reference": "IRB-2026-0412",
         "board_name": "Synthetic Regional Research Ethics Board",
@@ -689,7 +689,7 @@
               "detected_at": "2026-12-01T11:30:00Z"
             }
           ],
-          "paid_ad": false,
+          "post_for_ad": false,
           "irb": null
         }
       ],
@@ -796,18 +796,18 @@
       "retryable": false
     }
   },
-  "paid_ad_details_conflict": {
+  "ad_details_conflict": {
     "request": "POST /v1/marketing/approvals (the same APPROVE on the same manifest with a new Idempotency-Key, but another IRB reference than the one recorded)",
     "status": 409,
     "schema": "ErrorBody",
     "body": {
-      "code": "PAID_AD_DETAILS_CONFLICT",
-      "message": "This decision is already recorded with different paid-ad or IRB details. Reload the history to see them.",
+      "code": "AD_DETAILS_CONFLICT",
+      "message": "This decision is already recorded with different post-for-ad or IRB details. Reload the history to see them.",
       "request_id": "0f3a5c7e-9b1d-4f6a-8c2e-4a6c8e0a2c91",
       "details": {
         "approval_id": "6e9b3d5f-7a2c-4f04-b8d1-0e3f5a7c9e79",
         "recorded": {
-          "paid_ad": true,
+          "post_for_ad": true,
           "irb": {
             "reference": "IRB-2026-0412",
             "board_name": "Synthetic Regional Research Ethics Board",
@@ -820,7 +820,7 @@
     }
   },
   "irb_date_in_future": {
-    "request": "POST /v1/marketing/approvals (paid_ad: true, irb.approval_date after the review date, the UTC date of the decision)",
+    "request": "POST /v1/marketing/approvals (post_for_ad: true, irb.approval_date after the review date, the UTC date of the decision)",
     "status": 422,
     "schema": "ErrorBody",
     "body": {
