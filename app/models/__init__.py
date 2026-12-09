@@ -40,7 +40,7 @@ from app.models.social_access import (
     SocialSetAccount,
 )
 from app.models.studies import Study, StudySnapshot
-from app.models.tenancy import Membership, MembershipStudy, Tenant
+from app.models.tenancy import Membership, MembershipStudy, OnePersonModeEvent, Tenant
 from app.models.threads import ThreadsConnectSession
 from app.models.tiktok import TikTokAccountProfile, TikTokConnectSession
 from app.models.uploads import (
@@ -93,6 +93,7 @@ __all__ = [
     "Membership",
     "MembershipStudy",
     "MetaConnectSession",
+    "OnePersonModeEvent",
     "OutboxEvent",
     "PolicyAuditEvent",
     "PolicyBundle",

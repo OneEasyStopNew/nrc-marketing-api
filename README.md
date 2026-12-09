@@ -480,9 +480,10 @@ submits, and builds, activates, retires and rolls back an approved bundle; it ca
 One person may hold both roles (`grant_access --member <sub>=policy_admin --member
 <sub>=policy_approver`; repeated `--member` options for one sub add up). D-01 was settled for NRC on
 7 Dec (NRC-65): roles stay separate, and a tenant may run in one-person mode
-(`scripts/set_one_person_mode.py --tenant-id <id> --on --by <operator>`, off by default), where a
-login holding every role approves and activates its own bundle, approves its own posts and runs its
-own ads; the audit records `one_person_mode: true`. The same policy worker builds the
+(`scripts/set_one_person_mode.py --tenant-id <id> --on --by <operator> --reference <sign-off>`, off
+by default), where a login holding every role approves and activates its own bundle, approves its
+own posts and runs its own ads; the audit records `one_person_mode: true`. Every turn on and off is
+kept in `one_person_mode_events` with who did it and the sign-off it rests on. The same policy worker builds the
 search index after approval; with `EMBEDDING_MODE=off` the bundle is searchable by full text only,
 and the audit trail says so. The API calls, If-Match rules and errors are in
 `contracts/examples/nrc4.md`.

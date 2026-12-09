@@ -11,12 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.auth.tokens import Principal
 from app.db.session import bind_tenant
-from app.models import Membership, MembershipStudy, Tenant
+from app.models import Membership, MembershipStudy, OnePersonModeEvent, Tenant
 from app.services.tenancy import load_tenant_context
 from scripts.set_one_person_mode import (
     MAX_OPERATOR,
+    MAX_REFERENCE,
     UnknownTenantError,
     parse_operator,
+    parse_reference,
     set_one_person_mode,
 )
 from tests.conftest import (
@@ -32,6 +34,8 @@ from tests.conftest import (
 
 API = "/v1/marketing"
 SOLO = "solo-both"
+
+SIGN_OFF = "Edwin (NRC) 7 Dec: one-person mode for the NRC tenant only"
 
 
 async def _member_everywhere(connection: AsyncConnection, world: World) -> None:
@@ -103,14 +107,27 @@ async def test_the_script_sets_the_mode_records_who_and_lists_who_acts_alone(
 ) -> None:
     await _member_everywhere(connection, world)
     async with owner_session(connection, world.a.tenant_id) as db:
-        on = await set_one_person_mode(db, world.a.tenant_id, on=True, changed_by="ops-dinesh")
-        off = await set_one_person_mode(db, world.a.tenant_id, on=False, changed_by="ops-2")
-        again = await set_one_person_mode(db, world.a.tenant_id, on=True, changed_by="ops-3")
+        on = await set_one_person_mode(
+            db, world.a.tenant_id, on=True, changed_by="ops-dinesh", reference=SIGN_OFF
+        )
+        off = await set_one_person_mode(
+            db, world.a.tenant_id, on=False, changed_by="ops-2", reference="Pause for audit"
+        )
+        again = await set_one_person_mode(
+            db, world.a.tenant_id, on=True, changed_by="ops-3", reference=SIGN_OFF
+        )
         await bind_tenant(db, world.a.tenant_id)
         tenant = await db.get(Tenant, world.a.tenant_id, populate_existing=True)
+        events = (
+            await db.scalars(
+                select(OnePersonModeEvent)
+                .where(OnePersonModeEvent.tenant_id == world.a.tenant_id)
+                .order_by(OnePersonModeEvent.created_at, OnePersonModeEvent.id)
+            )
+        ).all()
 
         with pytest.raises(UnknownTenantError, match="no tenant"):
-            await set_one_person_mode(db, uuid4(), on=True, changed_by="ops")
+            await set_one_person_mode(db, uuid4(), on=True, changed_by="ops", reference=SIGN_OFF)
 
     assert (on.one_person_mode, on.changed_by, on.acting_alone) == (True, "ops-dinesh", [SOLO])
     assert (off.one_person_mode, off.acting_alone) == (False, [])
@@ -119,6 +136,34 @@ async def test_the_script_sets_the_mode_records_who_and_lists_who_acts_alone(
     assert tenant.one_person_mode is True
     assert tenant.one_person_mode_changed_by == "ops-3"
     assert tenant.one_person_mode_changed_at is not None
+    # The tenant row keeps the latest change; every turn on and off stays on record.
+    assert {(e.from_mode, e.to_mode, e.changed_by, e.reference) for e in events} == {
+        (False, True, "ops-dinesh", SIGN_OFF),
+        (True, False, "ops-2", "Pause for audit"),
+        (False, True, "ops-3", SIGN_OFF),
+    }
+    assert (on.previous_mode, off.previous_mode, again.previous_mode) == (False, True, False)
+
+
+async def test_the_api_and_worker_cannot_read_or_write_the_mode_history(
+    connection: AsyncConnection,
+) -> None:
+    rows = await connection.execute(
+        text(
+            "SELECT r.role, has_table_privilege(r.role, 'one_person_mode_events', p.priv) AS held"
+            " FROM (VALUES ('marketing_app'), ('marketing_worker')) AS r(role),"
+            " (VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE')) AS p(priv)"
+        )
+    )
+
+    assert not any(row.held for row in rows)
+
+
+def test_the_sign_off_reference_is_one_bounded_line() -> None:
+    assert parse_reference(" Edwin,\t7 Dec:  NRC tenant only ") == "Edwin, 7 Dec: NRC tenant only"
+    for bad in ("", "  ", "x" * (MAX_REFERENCE + 1)):
+        with pytest.raises(argparse.ArgumentTypeError, match="characters"):
+            parse_reference(bad)
 
 
 def test_the_operator_name_is_normalised_and_bounded() -> None:
