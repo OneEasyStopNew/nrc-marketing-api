@@ -349,11 +349,21 @@ def _busy(run: AdRun, action: str) -> AdRunStateError:
     return AdRunStateError(f"A {run.state.value} ad run cannot be {action} now.", details=details)
 
 
-def _require_second_person(ctx: TenantContext, other: str | None) -> None:
+def _one_person_mark(alone: bool) -> dict[str, object]:
+    # Audit detail of an action one person did on their own run (NRC-65).
+    return {"one_person_mode": True} if alone else {}
+
+
+def _require_second_person(ctx: TenantContext, other: str | None) -> bool:
+    # True when the caller is "the other person" and goes ahead alone in one-person mode
+    # (NRC-65); the audit event then says so.
     if Capability.APPROVAL_DECIDE not in ctx.capabilities:
         raise PermissionDeniedError("Your role does not allow approval:decide.")
-    if other is not None and ctx.principal.sub == other:
+    if other is None or ctx.principal.sub != other:
+        return False
+    if not ctx.acts_alone:
         raise SecondPersonRequiredError()
+    return True
 
 
 async def tenant_stopped(db: AsyncSession, tenant_id: UUID) -> bool:
@@ -1120,6 +1130,11 @@ async def _reconcile_live(
     operation = run.pending_operation
     now = rt.clock()
     active = campaign.status == "ACTIVE"
+    # The creator activating their own run got past the second-person check only in
+    # one-person mode (NRC-65).
+    self_activated = (
+        active and operation is AdOperation.ACTIVATE and run.pending_by == run.created_by
+    )
     if active and operation is AdOperation.ACTIVATE and run.state is not AdRunState.ACTIVE:
         run.activated_by = run.pending_by
         run.activated_at = now
@@ -1153,6 +1168,7 @@ async def _reconcile_live(
             "effective_status": campaign.effective_status,
             "meta_budget": meta_budget,
             "budget_applied": budget_applied,
+            **_one_person_mark(self_activated),
         },
     )
     await db.commit()
@@ -1261,7 +1277,8 @@ async def activate(
 ) -> AdRunRead:
     """Turn a PAUSED run on: ad, ad set, then campaign ACTIVE (the campaign is the switch).
 
-    Only a second person with approval:decide, never the run's creator. Re-runs every check
+    Only a second person with approval:decide, never the run's creator, unless the creator
+    acts alone in one-person mode (NRC-65; the event says so). Re-runs every check
     that can change after creation: the emergency stop, the approval guard, recruitment, the
     IRB number and the cap, the ad account and the end date.
 
@@ -1271,7 +1288,7 @@ async def activate(
     """
     action = "resumed" if resume else "activated"
     run = await _find(db, ctx, run_id)
-    _require_second_person(ctx, run.created_by)
+    alone = _require_second_person(ctx, run.created_by)
     _check_version(run, expected)
     if run.state is not AdRunState.PAUSED or run.pending_operation is not None:
         raise _busy(run, action)
@@ -1347,6 +1364,7 @@ async def activate(
             "campaign_id": done.meta_campaign_id,
             "budget_type": done.budget_type.value,
             "budget_amount": done.budget_amount,
+            **_one_person_mark(alone),
         },
     )
     await db.commit()
@@ -1533,6 +1551,8 @@ async def _budget_changed(
             "budget_type": run.budget_type.value,
             "requested_by": run.budget_requested_by,
             "approved_by": approved_by,
+            # The requester approving their own change: one-person mode only (NRC-65).
+            **_one_person_mark(approved_by is not None and approved_by == run.budget_requested_by),
         },
     )
     run.budget_amount = amount
@@ -1546,10 +1566,14 @@ async def approve_budget_change(
 ) -> AdRunRead:
     """A second person (approval:decide, not the requester) applies the waiting budget on Meta.
 
+    The requester may approve their own change only when acting alone in one-person mode
+    (NRC-65); the BUDGET_CHANGED event then says so.
+
     Raises:
         SecondPersonRequiredError, SpendCapExceededError, AdRunStateError, MetaAdsRefusedError.
     """
     run = await _find(db, ctx, run_id)
+    # The budget event marks one-person mode itself (requested_by == approved_by).
     _require_second_person(ctx, run.budget_requested_by)
     _check_version(run, expected)
     amount = run.pending_budget_amount

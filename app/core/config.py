@@ -555,9 +555,9 @@ class Settings(RetrievalSettings):
     # before it is rejected as INSPECTION_FAILED (the uploader can then upload again).
     media_inspection_retry_window_seconds: int = Field(default=86_400, ge=600, le=604_800)
 
-    # Human approvals (NRC-12): days an approval stays valid before it must be given again, and
-    # whether people who wrote or generated a creative may approve it. Separation can be switched
-    # off in local and demo only (a one-person demo); everywhere else it is always on.
+    # Human approvals (NRC-12): days an approval stays valid and whether authors may approve
+    # their own creative. false is refused outside local and demo; a real one-person team uses
+    # the tenant's one-person mode (NRC-65, scripts/set_one_person_mode.py) instead.
     approval_validity_days: int = Field(default=30, ge=1, le=365)
     approval_require_separation: bool = True
 

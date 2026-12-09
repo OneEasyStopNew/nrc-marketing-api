@@ -60,6 +60,12 @@ Activation, resume and budget approval need `approval:decide` and a different pe
 creator (activation) or the requester (budget). `SECOND_PERSON_REQUIRED` (403) otherwise. Who and
 when are stored on the run and in `ad_run_events`.
 
+In a tenant with one-person mode on (NRC-65), a login holding every role (`acts_alone` in
+`GET /context`) may activate and resume its own run and approve its own budget change. The
+`ACTIVATED` (or `RECONCILED`) and `BUDGET_CHANGED` events then carry `one_person_mode: true`, with
+the same user as creator and actor, or as `requested_by` and `approved_by`. Logins with fewer
+roles still need a second person.
+
 ## Monthly cap
 
 `app/services/ad_budget.py`. Calendar months in UTC. For each month a run overlaps:

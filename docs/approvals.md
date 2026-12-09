@@ -23,13 +23,23 @@ what the server has now.
 |---|---|
 | 404 | creative or version not visible to the caller (other tenant, guessed id), or a channel account the reviewer can't use (unknown, other tenant, not in their groups, not connected, other channel) |
 | 403 `FORBIDDEN` | role without `approval:decide` (creator, admin, policy admin, publisher) |
-| 403 `SELF_APPROVAL_NOT_ALLOWED` | the approver wrote any version up to this one or generated its image |
+| 403 `SELF_APPROVAL_NOT_ALLOWED` | the approver wrote any version up to this one or generated its image (not in one-person mode, below) |
 | 409 `APPROVAL_MANIFEST_MISMATCH` | the hash differs from the manifest built now (also: loaded for another account) |
 | 409 `DECISION_CONFLICT` | `expected_sequence` is not the latest decision; `details.current_sequence` |
 | 409 `APPROVAL_NOT_ALLOWED` | blockers (`PLACEMENT_MISSING` when APPROVE names no account), or adjudications missing or not allowed |
 
 The same approver sending the same decision on the same manifest again gets the recorded one back
 (`Idempotent-Replayed: true`), so a double click records one decision.
+
+## One-person mode (NRC-65)
+
+A tenant run by one person (NRC: Edwin, decided 7 Dec) can have one-person mode turned on by an
+operator (`scripts/set_one_person_mode.py`; the API cannot change it). Then a login holding every
+role (`acts_alone: true` in `GET /context` and per membership in `GET /me`) may approve a version
+they wrote or generated. A login with fewer roles is still refused with
+`SELF_APPROVAL_NOT_ALLOWED`, and tenants without the mode keep the rule above. The decision's
+`permission_policy` records it: `separation_required: false`, `one_person_mode: true` and
+`self_approved: true`. Both new keys are `false` on decisions recorded before NRC-65.
 
 ## States
 
