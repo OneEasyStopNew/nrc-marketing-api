@@ -130,11 +130,29 @@ class AdSetSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class LinkAdSpec:
+    """NRC-63: a link ad, a copy of the approved post with a link and an Apply button.
+
+    Meta can't add a link or a button to an existing Facebook post (docs/ads.md), so the
+    creative carries its own unpublished Page post: object_story_spec.link_data.
+    """
+
+    page_id: str
+    link: str
+    message: str | None
+    # Short-lived signed URL of the approved image; Meta fetches it once. Never logged.
+    picture_url: str | None
+    call_to_action: str = "APPLY_NOW"
+
+
+@dataclass(frozen=True, slots=True)
 class CreativeSpec:
     name: str
     object_story_id: str
     # Query string Meta adds to links clicked from the ad (the campaign code), or None.
     url_tags: str | None
+    # NRC-63: set for a link ad; the creative is then built from it, not from object_story_id.
+    link: LinkAdSpec | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,7 +360,11 @@ class HttpMetaAdsApi:
         )
 
     async def create_creative(self, token: SecretStr, account_id: str, spec: CreativeSpec) -> str:
-        params = {"name": spec.name, "object_story_id": spec.object_story_id}
+        params = {"name": spec.name}
+        if spec.link is None:
+            params["object_story_id"] = spec.object_story_id
+        else:
+            params["object_story_spec"] = json.dumps(link_story_spec(spec.link))
         if spec.url_tags is not None:
             params["url_tags"] = spec.url_tags
         return await self._create(token, account_id, AdStep.CREATIVE, params)
@@ -397,6 +419,20 @@ class HttpMetaAdsApi:
             daily_budget=_optional_int(body.daily_budget),
             lifetime_budget=_optional_int(body.lifetime_budget),
         )
+
+
+def link_story_spec(link: LinkAdSpec) -> dict[str, object]:
+    """object_story_spec for a link ad: link_data with the approved caption and image, and a
+    call to action whose link must equal link_data.link (Meta's rule)."""
+    data: dict[str, object] = {
+        "link": link.link,
+        "call_to_action": {"type": link.call_to_action, "value": {"link": link.link}},
+    }
+    if link.message:
+        data["message"] = link.message
+    if link.picture_url:
+        data["picture"] = link.picture_url
+    return {"page_id": link.page_id, "link_data": data}
 
 
 @dataclass

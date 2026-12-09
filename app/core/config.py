@@ -231,6 +231,13 @@ class Settings(RetrievalSettings):
     # gives no expiry, counted from when the worker first saw it completed. Default: 7 days,
     # Higgsfield's documented minimum retention.
     provider_output_retention_fallback_seconds: int = Field(default=604_800, ge=3600, le=1_209_600)
+    # Usage page (NRC-42, NRC-62). The provider has no balance API, so the balance is the last
+    # figure an administrator recorded from its console less the generations recorded since; below
+    # this the page warns that funds are low.
+    usage_low_balance_usd: Decimal = Field(default=Decimal(5), ge=0, le=10_000)
+    # The provider console's billing page, where an administrator adds funds. Shown as the Top up
+    # link; funds are never added from the module. None hides the link.
+    usage_recharge_url: HttpUrl | None = None
 
     # Media storage (NRC-3). The bucket comes only from configuration, never from code. The
     # region (AWS_REGION) is in EmbeddingSettings.

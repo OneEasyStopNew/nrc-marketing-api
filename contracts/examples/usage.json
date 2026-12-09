@@ -1,0 +1,173 @@
+{
+  "_note": "NRC-42/NRC-62 sample responses for the Usage page (web src/api/usage.ts). All data is synthetic. Money is a USD decimal string with six places. The provider has no balance API: the balance is the console figure an administrator recorded, plus recorded top-ups, less generations billed since (basis LEDGER). Validated against the API schemas by tests/test_contract.py.",
+  "balance_live": {
+    "request": "GET /v1/marketing/usage/balance  (an admin: has spend:read)",
+    "status": 200,
+    "schema": "Balance",
+    "body": {
+      "provider": "higgsfield",
+      "currency": "USD",
+      "source": "LIVE",
+      "amount": "41.310000",
+      "as_of": "2026-12-10T09:42:07Z",
+      "reserved": "0.060000",
+      "allocation": null,
+      "low_threshold": "5.000000",
+      "recharge_url": "https://console.higgsfield.ai/",
+      "provider_tokens": null,
+      "basis": "LEDGER",
+      "snapshot": {
+        "amount": "50.000000",
+        "as_of": "2026-12-09T15:00:00Z",
+        "recorded_by": "nrc-admin-1"
+      },
+      "billed_since_snapshot": "8.690000",
+      "top_ups_since_snapshot": "0.000000"
+    }
+  },
+  "balance_unavailable": {
+    "request": "GET /v1/marketing/usage/balance  (no console figure recorded yet)",
+    "status": 200,
+    "schema": "Balance",
+    "body": {
+      "provider": "higgsfield",
+      "currency": "USD",
+      "source": "UNAVAILABLE",
+      "amount": null,
+      "as_of": null,
+      "reserved": "0.000000",
+      "allocation": null,
+      "low_threshold": "5.000000",
+      "recharge_url": "https://console.higgsfield.ai/",
+      "provider_tokens": null,
+      "basis": null,
+      "snapshot": null,
+      "billed_since_snapshot": "0.000000",
+      "top_ups_since_snapshot": "0.000000"
+    }
+  },
+  "balance_entry_recorded": {
+    "request": "POST /v1/marketing/usage/balance-entries {\"kind\": \"SNAPSHOT\", \"amount\": \"50.00\", \"as_of\": \"2026-12-09T15:00:00Z\", \"note\": \"...\"}",
+    "status": 201,
+    "schema": "BalanceEntryRead",
+    "body": {
+      "id": "6f1d2a4e-6a0b-4c1e-9a52-2f7b5d0c9e11",
+      "provider": "higgsfield",
+      "kind": "SNAPSHOT",
+      "amount": "50.000000",
+      "as_of": "2026-12-09T15:00:00Z",
+      "note": "[SYNTHETIC] Console > Billing after the first top-up",
+      "recorded_by": "nrc-admin-1",
+      "created_at": "2026-12-09T15:02:11Z"
+    }
+  },
+  "attempts_page": {
+    "request": "GET /v1/marketing/usage/attempts?from=2026-12-10&to=2026-12-10",
+    "status": 200,
+    "schema": "AttemptPage",
+    "body": {
+      "items": [
+        {
+          "attempt_id": "1b6e0c3a-9d2f-4c7a-8e51-0a4d3f2b6c71",
+          "created_at": "2026-12-10T09:40:01Z",
+          "creative_id": "c0a8017e-3f4b-4a59-9b1e-5d2c6a7e8f90",
+          "creative_version": 2,
+          "study_title": "[SYNTHETIC] Blood pressure study",
+          "workflow": "AI_CREATE",
+          "kind": "image",
+          "model": "ideogram/v4.0",
+          "model_label": "Ideogram 4.0",
+          "settings": {
+            "resolution": "default",
+            "count": 1,
+            "duration_s": null,
+            "audio": false
+          },
+          "status": "CONFIRMED",
+          "estimated": "0.060000",
+          "confirmed": "0.060000",
+          "confirmed_from": "ESTIMATE",
+          "refunded": null,
+          "reconciled_at": "2026-12-10T09:40:38Z",
+          "outcome": "USED",
+          "requested_by": "creator-sub-1"
+        },
+        {
+          "attempt_id": "2c7f1d4b-0e3a-4d8b-9f62-1b5e4a3c7d82",
+          "created_at": "2026-12-10T09:31:12Z",
+          "creative_id": "c0a8017e-3f4b-4a59-9b1e-5d2c6a7e8f90",
+          "creative_version": 2,
+          "study_title": "[SYNTHETIC] Blood pressure study",
+          "workflow": "AI_CREATE",
+          "kind": "image",
+          "model": "higgsfield-ai/soul/v2/standard",
+          "model_label": "Soul 2",
+          "settings": {
+            "resolution": "1080p",
+            "count": 1,
+            "duration_s": null,
+            "audio": false
+          },
+          "status": "REFUNDED",
+          "estimated": "0.006000",
+          "confirmed": null,
+          "confirmed_from": null,
+          "refunded": "0.006000",
+          "reconciled_at": "2026-12-10T09:31:40Z",
+          "outcome": "NO_OUTPUT",
+          "requested_by": "creator-sub-1"
+        }
+      ],
+      "next_cursor": null,
+      "totals": {
+        "attempts": 2,
+        "estimated": "0.066000",
+        "reserved": "0.000000",
+        "confirmed": "0.060000",
+        "refunded": "0.006000",
+        "unknown": 0
+      }
+    }
+  },
+  "prices": {
+    "request": "GET /v1/marketing/usage/prices",
+    "status": 200,
+    "schema": "PriceList",
+    "body": {
+      "currency": "USD",
+      "as_of": "2026-11-18T00:00:00Z",
+      "items": [
+        {
+          "model": "higgsfield-ai/soul/v2/standard",
+          "label": "Soul 2",
+          "kind": "image",
+          "resolution": "1080p",
+          "unit_price": "0.006000",
+          "audio_unit_price": null,
+          "durations_s": null,
+          "price_is_fixed": true
+        },
+        {
+          "model": "marketing-studio/image",
+          "label": "Marketing Studio",
+          "kind": "image",
+          "resolution": "2k",
+          "unit_price": "0.028000",
+          "audio_unit_price": null,
+          "durations_s": null,
+          "price_is_fixed": false
+        },
+        {
+          "model": "ideogram/v4.0",
+          "label": "Ideogram 4.0",
+          "kind": "image",
+          "resolution": "default",
+          "unit_price": "0.060000",
+          "audio_unit_price": null,
+          "durations_s": null,
+          "price_is_fixed": true
+        }
+      ]
+    }
+  }
+}

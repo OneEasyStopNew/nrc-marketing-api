@@ -16,7 +16,8 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Final
+from decimal import Decimal
+from typing import Final, Protocol
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID, uuid4
 
@@ -48,6 +49,7 @@ from app.core.errors import (
 )
 from app.db.session import bind_tenant
 from app.models import (
+    AdDailyMetric,
     AdRun,
     AdRunEvent,
     ChannelAccount,
@@ -70,6 +72,7 @@ from app.models.ad_runs import (
     BudgetType,
     PauseReason,
 )
+from app.models.ad_spend import MetricLevel
 from app.models.channel_accounts import AccountChannel
 from app.models.enums import RecruitmentPhase
 from app.models.publications import PublicationState
@@ -82,11 +85,13 @@ from app.schemas.ad_runs import (
     AdRunEventRead,
     AdRunPage,
     AdRunRead,
+    AdRunResultsRead,
     MetaIdsRead,
     PendingBudgetRead,
     StudyAdSettingsRead,
     StudyAdSettingsWrite,
 )
+from app.schemas.channel_capabilities import ContentType, Network
 from app.services import account_access, idempotency, meta_ads, publications
 from app.services.ad_audience import AudiencePolicy, AudienceRequest, build_audience_policy
 from app.services.ad_budget import RunBudget, cap_breach
@@ -96,13 +101,20 @@ from app.services.providers.meta_ads_api import (
     AdSpec,
     CampaignSpec,
     CreativeSpec,
+    LinkAdSpec,
     MetaAdsApi,
     MetaAdsError,
     MetaStatus,
     build_meta_ads_api,
 )
 from app.services.publication_approval import ApprovalGuard
-from app.services.publication_checks import PublicationBlockedError
+from app.services.publication_checks import (
+    ContentTarget,
+    MediaObject,
+    PublicationBlockedError,
+    check_content,
+)
+from app.services.storage import StorageError
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +139,17 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+class MediaLinks(Protocol):
+    """Signs a short-lived URL to a stored file (ObjectStorage)."""
+
+    @property
+    def bucket(self) -> str: ...
+
+    async def presigned_get(
+        self, key: str, *, version_id: str | None = None, expires_in: int
+    ) -> str: ...
+
+
 @dataclass(frozen=True, slots=True)
 class AdsRuntime:
     """What changing ads needs: the Marketing API (live or the labelled simulator), the token
@@ -138,6 +161,9 @@ class AdsRuntime:
     audience: AudiencePolicy
     guard: ApprovalGuard | None
     clock: Callable[[], datetime] = utc_now
+    # NRC-63: signs the URL Meta fetches a link ad's approved image from. None: a link ad's
+    # creative step fails with MEDIA_STORAGE_UNAVAILABLE (nothing else needs it).
+    media: MediaLinks | None = None
 
 
 # ---- Reading
@@ -246,6 +272,50 @@ def to_read(run: AdRun) -> AdRunRead:
 
 async def get_run(db: AsyncSession, ctx: TenantContext, run_id: UUID) -> AdRunRead:
     return to_read(await _find(db, ctx, run_id))
+
+
+async def get_results(db: AsyncSession, ctx: TenantContext, run_id: UUID) -> AdRunResultsRead:
+    """What one ad brought in (NRC-63): NRC-54's synced Meta figures for the run's ad id.
+
+    Zeros with days_synced 0 before the ad exists on Meta or before the first sync, never a
+    guess. Leads stay null until NRC's apply form passes the campaign code through.
+    """
+    run = await _find(db, ctx, run_id)
+    totals = None
+    if run.meta_ad_id is not None:
+        totals = (
+            await db.execute(
+                select(
+                    func.coalesce(func.sum(AdDailyMetric.spend), 0).label("spend"),
+                    func.coalesce(func.sum(AdDailyMetric.impressions), 0).label("impressions"),
+                    func.coalesce(func.sum(AdDailyMetric.clicks), 0).label("clicks"),
+                    func.count(AdDailyMetric.id).label("days"),
+                    func.min(AdDailyMetric.metric_date).label("first_day"),
+                    func.max(AdDailyMetric.metric_date).label("last_day"),
+                    func.max(AdDailyMetric.synced_at).label("synced_at"),
+                ).where(
+                    AdDailyMetric.tenant_id == run.tenant_id,
+                    AdDailyMetric.social_set_id == run.social_set_id,
+                    AdDailyMetric.ad_account_id == run.meta_ad_account_id,
+                    AdDailyMetric.level == MetricLevel.AD,
+                    AdDailyMetric.meta_object_id == run.meta_ad_id,
+                )
+            )
+        ).one()
+    return AdRunResultsRead(
+        ad_run_id=run.id,
+        publication_id=run.publication_id,
+        apply_url=run.apply_url,
+        campaign_code=run.campaign_code,
+        currency=run.currency,
+        spend=Decimal(0) if totals is None else Decimal(totals.spend),
+        impressions=0 if totals is None else int(totals.impressions),
+        clicks=0 if totals is None else int(totals.clicks),
+        days_synced=0 if totals is None else int(totals.days),
+        first_day=None if totals is None else totals.first_day,
+        last_day=None if totals is None else totals.last_day,
+        last_synced_at=None if totals is None else totals.synced_at,
+    )
 
 
 async def list_runs(
@@ -503,6 +573,48 @@ def apply_link(settings: Settings, destination_url: str | None) -> str | None:
     return destination_url
 
 
+def _new_campaign_code(run_id: UUID) -> str:
+    # One per run, readable on NRC's side: nrc-<first 12 hex of the run id>.
+    return f"nrc-{run_id.hex[:12]}"
+
+
+@dataclass(frozen=True, slots=True)
+class _LinkCopy:
+    """What a link ad copies from the approved post: its caption and its one image."""
+
+    message: str | None
+    image: MediaObject | None
+
+
+async def _link_copy(db: AsyncSession, publication: Publication, now: datetime) -> _LinkCopy | None:
+    """The approved caption and image a link ad copies (NRC-63), or None for a post a link ad
+    can't copy (video, several images, a Story).
+
+    Re-reads the content exactly as publishing does (NRC-14's checks), so a link ad never carries
+    anything the approval didn't cover.
+    """
+    if publication.content_type not in (ContentType.TEXT, ContentType.IMAGE):
+        return None
+    try:
+        content = await check_content(
+            db,
+            ContentTarget(
+                publication.tenant_id,
+                publication.creative_id,
+                publication.creative_version,
+                publication.content_type,
+                await publications.media_ids(db, publication),
+                Network(publication.channel.value),
+            ),
+            now,
+        )
+    except PublicationBlockedError as error:
+        raise _not_allowed(error.reason, error.message, **error.details) from None
+    if publication.content_type is ContentType.IMAGE and len(content.items) != 1:
+        return None
+    return _LinkCopy(content.caption, content.media)
+
+
 async def _ad_account(db: AsyncSession, run: AdRun) -> SocialSetAdAccount:
     row = await db.scalar(
         select(SocialSetAdAccount).where(
@@ -689,12 +801,7 @@ async def create_run(
     ).one()
     study_id: UUID = version.study_id
     await _require_recruiting(db, ctx.tenant_id, study_id, now)
-    link = apply_link(rt.settings, version.destination_url)
-    if data.campaign_code is not None and link is None:
-        raise AdInputError(
-            "A campaign code needs a post that carries NRC's apply link (NRC-63).",
-            details={"field": "campaign_code"},
-        )
+    post_link = apply_link(rt.settings, version.destination_url)
     _check_dates(rt.settings, data.start_at, data.end_at, now)
     _check_budget(rt.settings, data.budget_type, data.budget_amount, data.start_at, data.end_at)
 
@@ -733,6 +840,24 @@ async def create_run(
     # two creates for the same post, so the second sees the first here instead of hitting the
     # unique constraint.
     study_settings = await _study_settings(db, ctx.tenant_id, study_id, lock=True)
+    link = post_link or apply_link(rt.settings, study_settings.apply_url)
+    copy = None if link is None else await _link_copy(db, publication, rt.clock())
+    if copy is None and post_link is not None:
+        raise _not_allowed(
+            "APPLY_LINK_NEEDS_IMAGE_POST",
+            "A post with an apply link can run as a link ad only as a text or single-image post.",
+            content_type=publication.content_type.value,
+        )
+    if copy is None:
+        # The study's apply page, but a post a link ad can't copy (video, several images): the
+        # run promotes the post for engagement, without a link.
+        link = None
+    if data.campaign_code is not None and link is None:
+        raise AdInputError(
+            "A campaign code needs an apply link: the post's own, or the study's apply page "
+            "(NRC-63).",
+            details={"field": "campaign_code"},
+        )
     await _require_no_run(db, ctx.tenant_id, publication.id)
     await _check_cap(
         db,
@@ -775,7 +900,15 @@ async def create_run(
             start_at=data.start_at,
             end_at=data.end_at,
             apply_url=link,
-            campaign_code=data.campaign_code,
+            campaign_code=(
+                None if link is None else data.campaign_code or _new_campaign_code(run_id)
+            ),
+            ad_message=None if copy is None else copy.message,
+            ad_image_bucket=None if copy is None or copy.image is None else copy.image.bucket,
+            ad_image_key=None if copy is None or copy.image is None else copy.image.key,
+            ad_image_version_id=(
+                None if copy is None or copy.image is None else copy.image.version_id
+            ),
             state=AdRunState.CREATING,
             version=1,
             simulated=rt.api.simulated,
@@ -805,6 +938,8 @@ async def create_run(
             "start_at": data.start_at.isoformat(),
             "end_at": data.end_at.isoformat(),
             "irb_number": study_settings.irb_number,
+            "apply_url": link,
+            "link_ad": copy is not None,
             "simulated": rt.api.simulated,
         },
     )
@@ -843,12 +978,43 @@ def _store_id(run: AdRun, step: AdStep, object_id: str) -> None:
             run.meta_ad_id = object_id
 
 
+class MediaUnavailableError(Exception):
+    """The link ad's image can't be signed for Meta right now; nothing was sent."""
+
+
+async def _link_spec(rt: AdsRuntime, run: AdRun) -> LinkAdSpec:
+    """The link ad's creative (NRC-63): the approved caption and image with the apply link.
+
+    The image URL is signed here, just before Meta fetches it, and never stored or logged.
+    """
+    picture = None
+    if run.ad_image_key is not None:
+        if rt.media is None or rt.media.bucket != run.ad_image_bucket:
+            raise MediaUnavailableError()
+        picture = await rt.media.presigned_get(
+            run.ad_image_key,
+            version_id=run.ad_image_version_id,
+            expires_in=rt.settings.asset_url_ttl_seconds,
+        )
+    return LinkAdSpec(
+        page_id=run.object_story_id.split("_", 1)[0],
+        link=run.apply_url or "",
+        message=run.ad_message,
+        picture_url=picture,
+    )
+
+
 def _object_name(run: AdRun, step: AdStep) -> str:
     return f"{run.name} {step.value.lower().replace('_', ' ')}"
 
 
 async def _create_on_meta(
-    rt: AdsRuntime, token: SecretStr, run: AdRun, step: AdStep, param: str
+    rt: AdsRuntime,
+    token: SecretStr,
+    run: AdRun,
+    step: AdStep,
+    param: str,
+    link: LinkAdSpec | None = None,
 ) -> str:
     name = _object_name(run, step)
     account = run.meta_ad_account_id
@@ -877,7 +1043,7 @@ async def _create_on_meta(
         case AdStep.CREATIVE:
             url_tags = None if run.campaign_code is None else urlencode({param: run.campaign_code})
             return await rt.api.create_creative(
-                token, account, CreativeSpec(name, run.object_story_id, url_tags)
+                token, account, CreativeSpec(name, run.object_story_id, url_tags, link)
             )
         case AdStep.AD:
             return await rt.api.create_ad(
@@ -927,6 +1093,21 @@ async def _advance(
         except AdNotAllowedError as error:
             await _fail(db, rt, run, "AD_ACCOUNT_NOT_READY", error.message, actor, {})
             return
+        link = None
+        if step is AdStep.CREATIVE and run.apply_url is not None:
+            try:
+                link = await _link_spec(rt, run)
+            except MediaUnavailableError, StorageError:
+                await _fail(
+                    db,
+                    rt,
+                    run,
+                    "MEDIA_STORAGE_UNAVAILABLE",
+                    "The approved image can't be signed for Meta right now. Retry the run.",
+                    actor,
+                    {},
+                )
+                return
         run.pending_operation = AdOperation.CREATE
         run.pending_step = step
         run.pending_since = rt.clock()
@@ -936,7 +1117,7 @@ async def _advance(
         await db.commit()
         try:
             object_id = await _create_on_meta(
-                rt, token, run, step, rt.settings.ads_campaign_code_param
+                rt, token, run, step, rt.settings.ads_campaign_code_param, link
             )
         except MetaAdsError as error:
             run = await _locked(db, tenant_id, run_id)
@@ -1796,6 +1977,7 @@ def _settings_read(row: StudyAdSettings) -> StudyAdSettingsRead:
         irb_number=row.irb_number,
         monthly_spend_cap=row.monthly_spend_cap,
         currency=row.currency,
+        apply_url=row.apply_url,
         version=row.version,
         updated_by=row.updated_by,
         updated_at=row.updated_at,
@@ -1827,11 +2009,18 @@ async def put_study_settings(
     study_id: UUID,
     body: StudyAdSettingsWrite,
     expected: int | None,
+    settings: Settings,
 ) -> StudyAdSettingsRead:
-    """Set the study's monthly cap and optional IRB number. Updating needs If-Match. Lowering
-    the cap does not touch running ads; it applies to every later create, activate and budget
-    change. Leaving the IRB number out clears it (PUT replaces the whole row)."""
+    """Set the study's monthly cap, optional IRB number and apply page. Updating needs If-Match.
+    Lowering the cap does not touch running ads; it applies to every later create, activate and
+    budget change. Leaving the IRB number out clears it (PUT replaces the whole row). A changed
+    apply page applies to ads created afterwards.
+
+    Raises:
+        AdNotAllowedError: APPLY_LINK_NOT_ALLOWED, the apply page's host isn't allowed.
+    """
     _require_study(ctx, study_id)
+    apply_url = apply_link(settings, None if body.apply_url is None else str(body.apply_url))
     row = await db.scalar(
         select(StudyAdSettings)
         .where(StudyAdSettings.tenant_id == ctx.tenant_id, StudyAdSettings.study_id == study_id)
@@ -1845,6 +2034,7 @@ async def put_study_settings(
             irb_number=body.irb_number,
             monthly_spend_cap=body.monthly_spend_cap,
             currency=body.currency,
+            apply_url=apply_url,
             version=1,
             updated_by=ctx.principal.sub,
         )
@@ -1861,10 +2051,12 @@ async def put_study_settings(
             "irb_number": row.irb_number,
             "monthly_spend_cap": row.monthly_spend_cap,
             "currency": row.currency,
+            "apply_url": row.apply_url,
         }
         row.irb_number = body.irb_number
         row.monthly_spend_cap = body.monthly_spend_cap
         row.currency = body.currency
+        row.apply_url = apply_url
         row.version += 1
         row.updated_by = ctx.principal.sub
         row.updated_at = utc_now()
