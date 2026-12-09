@@ -415,17 +415,27 @@ async def test_an_imported_study_is_listed_once_granted_and_takes_drafts(
     assert draft.json()["study_snapshot_id"] == str(outcome.snapshot_id)
 
 
-async def test_the_api_role_cannot_add_studies(
-    client: httpx.AsyncClient, connection: AsyncConnection, world: World
+async def test_the_api_role_cannot_change_or_remove_studies_or_snapshots(
+    connection: AsyncConnection, world: World
 ) -> None:
-    # Only the owner (this import, the seed) writes studies; the API role has no INSERT.
-    async with _session(connection) as db:
-        await bind_tenant(db, world.a.tenant_id)
-        with pytest.raises(DBAPIError, match="permission denied"):
-            await db.execute(
-                text("INSERT INTO studies (id, tenant_id, title) VALUES (:id, :t, 'x')"),
-                {"id": uuid4(), "t": world.a.tenant_id},
-            )
+    # The API adds studies and snapshots (NRC-72) but never changes a snapshot, a study's source
+    # id or another tenant's studies, and never deletes either.
+    refused = [
+        ("UPDATE study_snapshots SET title = 'x'", {}, "permission denied"),
+        ("DELETE FROM study_snapshots", {}, "permission denied"),
+        ("UPDATE studies SET external_ref = 'x'", {}, "permission denied"),
+        ("DELETE FROM studies", {}, "permission denied"),
+        (
+            "INSERT INTO studies (id, tenant_id, title) VALUES (:id, :t, 'x')",
+            {"id": uuid4(), "t": world.b.tenant_id},
+            "row-level security",
+        ),
+    ]
+    for statement, params, error in refused:
+        async with _session(connection) as db:
+            await bind_tenant(db, world.a.tenant_id)
+            with pytest.raises(DBAPIError, match=error):
+                await db.execute(text(statement), params)
 
 
 # Approval records for claims and disclosures (Firoz's request for the policy checks).

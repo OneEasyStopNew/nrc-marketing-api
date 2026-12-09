@@ -82,6 +82,20 @@ class IdempotencyKeyReusedError(ConflictError):
     default_message = "This Idempotency-Key was already used with a different request."
 
 
+class StudySnapshotRefusedError(ConflictError):
+    # Saving would change, roll back or mix approved snapshots (the NRC-2 rules); the message
+    # says which. details.reason: SOURCE_VERSION_REFUSED or STUDY_EXISTS.
+    code = "STUDY_SNAPSHOT_REFUSED"
+    default_message = "This study snapshot cannot be saved."
+
+
+class StudyFileRejectedError(AppError):
+    # The CSV can't be read as a study file (NRC-72). details: unknown_columns,
+    # patient_data_columns, missing_columns, duplicate_columns, or reason. Nothing is saved.
+    code = "STUDY_FILE_REJECTED"
+    default_message = "The file cannot be imported."
+
+
 class StudyClosedError(ConflictError):
     code = "STUDY_CLOSED"
     default_message = "The study is closed, so new creatives cannot be started."

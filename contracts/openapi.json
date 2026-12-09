@@ -231,31 +231,20 @@
             }
           }
         }
-      }
-    },
-    "/v1/marketing/studies/{study_id}": {
-      "get": {
+      },
+      "post": {
         "tags": [
           "studies"
         ],
-        "summary": "One study and its latest snapshot",
-        "operationId": "get_study",
+        "summary": "Create a study with its first approved snapshot",
+        "description": "Admins only. The facts must already be approved (approved_by, approved_at). Every active member of the tenant can use the new study. A source id that already has a study is refused: save a new snapshot of that study instead.",
+        "operationId": "create_study",
         "security": [
           {
             "HTTPBearer": []
           }
         ],
         "parameters": [
-          {
-            "name": "study_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Study Id"
-            }
-          },
           {
             "name": "X-Tenant-Id",
             "in": "header",
@@ -269,13 +258,23 @@
             "description": "Tenant to act in. Access is checked against your current membership."
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyCreate"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
+          "201": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StudyRead"
+                  "$ref": "#/components/schemas/StudySaved"
                 }
               }
             }
@@ -310,8 +309,89 @@
               }
             }
           },
-          "404": {
-            "description": "Study not found or not permitted.",
+          "409": {
+            "description": "STUDY_SNAPSHOT_REFUSED: the save would change, roll back or mix approved snapshots; details.reason says which.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/studies/import": {
+      "post": {
+        "tags": [
+          "studies"
+        ],
+        "summary": "Import studies from an eClinPro CSV export (dry run first)",
+        "description": "Admins only. With commit false (the default) every row is checked and the report says what would happen; nothing is saved. With commit true the file is saved only if no row is refused. Importing the same file again reports its rows unchanged. A file with an unknown or patient-data column is refused (422 STUDY_FILE_REJECTED).",
+        "operationId": "import_studies",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyImportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyImportReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "STUDY_FILE_REJECTED or invalid body.",
             "content": {
               "application/json": {
                 "schema": {
@@ -324,6 +404,125 @@
       }
     },
     "/v1/marketing/studies/{study_id}/snapshots": {
+      "post": {
+        "tags": [
+          "studies"
+        ],
+        "summary": "Save edited facts as the study's next snapshot",
+        "description": "Admins only. Earlier snapshots never change: drafts, validation runs and jobs keep the snapshot they were made with. The same facts saved again are reported unchanged (200); a new version answers 201.",
+        "operationId": "add_study_snapshot",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "study_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Study Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudySnapshotWrite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudySaved"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Unchanged: nothing was saved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudySaved"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Study not found or not permitted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "STUDY_SNAPSHOT_REFUSED: the save would change, roll back or mix approved snapshots; details.reason says which.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
       "get": {
         "tags": [
           "studies"
@@ -398,6 +597,96 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/StudySnapshotPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Study not found or not permitted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/studies/{study_id}": {
+      "get": {
+        "tags": [
+          "studies"
+        ],
+        "summary": "One study and its latest snapshot",
+        "operationId": "get_study",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "study_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Study Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyRead"
                 }
               }
             }
@@ -33173,6 +33462,128 @@
         ],
         "title": "Severity"
       },
+      "SnapshotFacts": {
+        "properties": {
+          "condition": {
+            "type": "string",
+            "title": "Condition"
+          },
+          "eligibility_summary": {
+            "type": "string",
+            "title": "Eligibility Summary"
+          },
+          "min_age": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 120.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Age"
+          },
+          "max_age": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 120.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Age"
+          },
+          "sites": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Sites"
+          },
+          "approved_claims": {
+            "items": {
+              "$ref": "#/components/schemas/Wording"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Approved Claims"
+          },
+          "required_disclosures": {
+            "items": {
+              "$ref": "#/components/schemas/Wording"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Required Disclosures"
+          },
+          "compensation_statement": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compensation Statement"
+          },
+          "contact_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2083,
+                "minLength": 1,
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Url"
+          },
+          "protocol_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol Number"
+          },
+          "sponsor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sponsor"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "condition",
+          "eligibility_summary",
+          "sites",
+          "approved_claims",
+          "required_disclosures"
+        ],
+        "title": "SnapshotFacts",
+        "description": "The approved, marketing-safe facts. Same shape as StudyFacts, with stricter checks."
+      },
       "SocialAnalytics": {
         "properties": {
           "window": {
@@ -34041,6 +34452,104 @@
         ],
         "title": "StudyAvailability"
       },
+      "StudyCreate": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "recruitment_status": {
+            "$ref": "#/components/schemas/RecruitmentStatus"
+          },
+          "recruitment_starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recruitment Starts At",
+            "description": "Approved start of recruitment; leave out when unknown."
+          },
+          "recruitment_ends_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recruitment Ends At",
+            "description": "Approved end of recruitment; leave out for an open-ended or unknown end."
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language",
+            "default": "en"
+          },
+          "facts": {
+            "$ref": "#/components/schemas/SnapshotFacts"
+          },
+          "approved_by": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$",
+            "title": "Approved By",
+            "description": "Who approved these facts (an e-mail address or a record id)."
+          },
+          "approved_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Approved At",
+            "description": "When they were approved; not in the future."
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref",
+            "description": "The source version of these facts. Leave out to let the server derive one from the content, so saving the same facts twice is reported as unchanged."
+          },
+          "external_ref": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Ref",
+            "description": "The study's id at the source (eClinPro). Leave out for a study that is not in eClinPro; the server then gives it one starting with 'app-'."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "recruitment_status",
+          "facts",
+          "approved_by",
+          "approved_at"
+        ],
+        "title": "StudyCreate"
+      },
       "StudyFacts": {
         "properties": {
           "condition": {
@@ -34133,6 +34642,29 @@
               }
             ],
             "title": "Contact Url"
+          },
+          "protocol_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol Number",
+            "description": "The sponsor's protocol number, as the source gives it."
+          },
+          "sponsor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sponsor"
           }
         },
         "type": "object",
@@ -34147,6 +34679,179 @@
         ],
         "title": "StudyFacts",
         "description": "Approved, marketing-safe facts. Validation and generation may only rely on these.\n\napproved_claims and required_disclosures are the plain texts; the *_records lists hold the\nsame texts, in the same order, each with its approval (key, version, hash, who and when)."
+      },
+      "StudyImportReport": {
+        "properties": {
+          "committed": {
+            "type": "boolean",
+            "title": "Committed",
+            "description": "true only when the file was saved."
+          },
+          "file_sha256": {
+            "type": "string",
+            "title": "File Sha256"
+          },
+          "created": {
+            "type": "integer",
+            "title": "Created"
+          },
+          "new_version": {
+            "type": "integer",
+            "title": "New Version"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged"
+          },
+          "refused": {
+            "type": "integer",
+            "title": "Refused"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/StudyImportRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "committed",
+          "file_sha256",
+          "created",
+          "new_version",
+          "unchanged",
+          "refused",
+          "rows"
+        ],
+        "title": "StudyImportReport"
+      },
+      "StudyImportRequest": {
+        "properties": {
+          "csv": {
+            "type": "string",
+            "maxLength": 1000000,
+            "title": "Csv",
+            "description": "The file's text. sites: one per line or separated by ';'. approved_claims and required_disclosures: one per line as 'key: text', the key staying the same across versions. Dates: YYYY-MM-DD (midnight UTC) or an ISO 8601 time with a zone."
+          },
+          "approved_by": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$",
+            "title": "Approved By",
+            "description": "Who at NRC approved the facts in this file."
+          },
+          "approved_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Approved At"
+          },
+          "commit": {
+            "type": "boolean",
+            "title": "Commit",
+            "description": "false (the default) is a dry run: every row is checked and nothing is saved. true saves the file, only when no row is refused; otherwise nothing is saved.",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "csv",
+          "approved_by",
+          "approved_at"
+        ],
+        "title": "StudyImportRequest",
+        "description": "A CSV exported from eClinPro: one study per row, study facts only.\n\nColumns (header names, any order, case and spaces ignored): external_ref, title,\nrecruitment_status, condition, eligibility_summary, sites and approved_claims are required;\nlanguage, recruitment_starts_at, recruitment_ends_at, min_age, max_age,\nrequired_disclosures, compensation_statement, contact_url, protocol_number, sponsor and\nsource_ref are optional. Any other column refuses the whole file, and a column that looks\nlike patient data (name, birth date, phone, e-mail, address, subject, MRN) is named as such."
+      },
+      "StudyImportRow": {
+        "properties": {
+          "row": {
+            "type": "integer",
+            "title": "Row",
+            "description": "The row's number as a spreadsheet shows it; the header is 1."
+          },
+          "external_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Ref"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "result": {
+            "$ref": "#/components/schemas/StudyImportRowResult"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version",
+            "description": "The snapshot version this row is (or would be) saved as; none if refused."
+          },
+          "study_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Id",
+            "description": "None for a study a dry run would create, and for a refused row."
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons",
+            "description": "Why the row is refused; empty otherwise."
+          }
+        },
+        "type": "object",
+        "required": [
+          "row",
+          "external_ref",
+          "title",
+          "result",
+          "version",
+          "study_id",
+          "reasons"
+        ],
+        "title": "StudyImportRow"
+      },
+      "StudyImportRowResult": {
+        "type": "string",
+        "enum": [
+          "created",
+          "new_version",
+          "unchanged",
+          "refused"
+        ],
+        "title": "StudyImportRowResult"
       },
       "StudyPage": {
         "properties": {
@@ -34226,6 +34931,50 @@
           "latest_snapshot"
         ],
         "title": "StudyRead"
+      },
+      "StudySaveResult": {
+        "type": "string",
+        "enum": [
+          "created",
+          "new_version",
+          "unchanged"
+        ],
+        "title": "StudySaveResult"
+      },
+      "StudySaved": {
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/StudySaveResult",
+            "description": "unchanged: the latest snapshot already has these facts; nothing was saved."
+          },
+          "study_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Study Id"
+          },
+          "study_snapshot_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Study Snapshot Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "external_ref": {
+            "type": "string",
+            "title": "External Ref"
+          }
+        },
+        "type": "object",
+        "required": [
+          "result",
+          "study_id",
+          "study_snapshot_id",
+          "version",
+          "external_ref"
+        ],
+        "title": "StudySaved"
       },
       "StudySnapshotPage": {
         "properties": {
@@ -34366,6 +35115,90 @@
           "is_synthetic"
         ],
         "title": "StudySnapshotRead"
+      },
+      "StudySnapshotWrite": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "recruitment_status": {
+            "$ref": "#/components/schemas/RecruitmentStatus"
+          },
+          "recruitment_starts_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recruitment Starts At",
+            "description": "Approved start of recruitment; leave out when unknown."
+          },
+          "recruitment_ends_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recruitment Ends At",
+            "description": "Approved end of recruitment; leave out for an open-ended or unknown end."
+          },
+          "language": {
+            "$ref": "#/components/schemas/Language",
+            "default": "en"
+          },
+          "facts": {
+            "$ref": "#/components/schemas/SnapshotFacts"
+          },
+          "approved_by": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$",
+            "title": "Approved By",
+            "description": "Who approved these facts (an e-mail address or a record id)."
+          },
+          "approved_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Approved At",
+            "description": "When they were approved; not in the future."
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@-]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref",
+            "description": "The source version of these facts. Leave out to let the server derive one from the content, so saving the same facts twice is reported as unchanged."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title",
+          "recruitment_status",
+          "facts",
+          "approved_by",
+          "approved_at"
+        ],
+        "title": "StudySnapshotWrite",
+        "description": "The approved facts of one snapshot. Saving them never changes an earlier snapshot."
       },
       "StudyWordingSource": {
         "type": "string",
@@ -36832,6 +37665,28 @@
         ],
         "title": "VideoInfo",
         "description": "What inspection found in a video. Only a video that passed inspection has it."
+      },
+      "Wording": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,49}$",
+            "title": "Key",
+            "description": "Keep the same key for this wording in every source version."
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "text"
+        ],
+        "title": "Wording",
+        "description": "An approved claim or required disclosure in the file."
       },
       "WordingCreate": {
         "properties": {

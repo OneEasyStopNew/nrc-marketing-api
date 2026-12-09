@@ -76,6 +76,7 @@ from app.schemas.studies import (
     StudyRead,
     StudySnapshotPage,
 )
+from app.schemas.study_admin import StudyImportReport, StudySaved
 from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.threads import ThreadsConnectionRead, ThreadsConnectStarted
 from app.schemas.tiktok import TikTokAccountRead, TikTokConnectionRead, TikTokConnectStarted
@@ -189,8 +190,10 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         SocialSetRead,
         SocialSetAdAccountRead,
         StudyAdSettingsRead,
+        StudyImportReport,
         StudyPage,
         StudyRead,
+        StudySaved,
         StudySnapshotPage,
         TextSetAccepted,
         TextSetRead,

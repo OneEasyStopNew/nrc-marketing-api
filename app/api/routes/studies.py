@@ -3,17 +3,36 @@
 from typing import Annotated, Any, Final
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query, Response, status
 
-from app.api.deps import CreativeReader, DbSession, TenantCtx
+from app.api.deps import CreativeReader, DbSession, TenantCtx, require_capability
+from app.auth.access import Capability, TenantContext
 from app.schemas.common import ErrorBody
 from app.schemas.studies import PlatformCapabilities, StudyPage, StudyRead, StudySnapshotPage
-from app.services import studies
+from app.schemas.study_admin import (
+    StudyCreate,
+    StudyImportReport,
+    StudyImportRequest,
+    StudySaved,
+    StudySaveResult,
+    StudySnapshotWrite,
+)
+from app.services import studies, study_admin
 
 router = APIRouter(tags=["studies"])
 
+# Studies are tenant set-up, like ad accounts: the tenant admin saves them (NRC-72).
+StudyAdmin = Annotated[TenantContext, Depends(require_capability(Capability.MEMBERSHIP_MANAGE))]
+
 _NOT_FOUND: Final[dict[int | str, dict[str, Any]]] = {
     404: {"model": ErrorBody, "description": "Study not found or not permitted."}
+}
+_REFUSED: Final[dict[int | str, dict[str, Any]]] = {
+    409: {
+        "model": ErrorBody,
+        "description": "STUDY_SNAPSHOT_REFUSED: the save would change, roll back or mix approved "
+        "snapshots; details.reason says which.",
+    }
 }
 
 
@@ -30,6 +49,56 @@ async def list_studies(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> StudyPage:
     return await studies.list_studies(db, ctx, after=cursor, limit=limit)
+
+
+@router.post(
+    "/studies",
+    summary="Create a study with its first approved snapshot",
+    description="Admins only. The facts must already be approved (approved_by, approved_at). "
+    "Every active member of the tenant can use the new study. A source id that already has a "
+    "study is refused: save a new snapshot of that study instead.",
+    status_code=status.HTTP_201_CREATED,
+    responses=_REFUSED,
+)
+async def create_study(body: StudyCreate, ctx: StudyAdmin, db: DbSession) -> StudySaved:
+    return await study_admin.create_study(db, ctx, body)
+
+
+@router.post(
+    "/studies/import",
+    summary="Import studies from an eClinPro CSV export (dry run first)",
+    description="Admins only. With commit false (the default) every row is checked and the "
+    "report says what would happen; nothing is saved. With commit true the file is saved only "
+    "if no row is refused. Importing the same file again reports its rows unchanged. A file "
+    "with an unknown or patient-data column is refused (422 STUDY_FILE_REJECTED).",
+    responses={422: {"model": ErrorBody, "description": "STUDY_FILE_REJECTED or invalid body."}},
+)
+async def import_studies(
+    body: StudyImportRequest, ctx: StudyAdmin, db: DbSession
+) -> StudyImportReport:
+    return await study_admin.import_csv(db, ctx, body)
+
+
+@router.post(
+    "/studies/{study_id}/snapshots",
+    summary="Save edited facts as the study's next snapshot",
+    description="Admins only. Earlier snapshots never change: drafts, validation runs and jobs "
+    "keep the snapshot they were made with. The same facts saved again are reported unchanged "
+    "(200); a new version answers 201.",
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        200: {"model": StudySaved, "description": "Unchanged: nothing was saved."},
+        **_NOT_FOUND,
+        **_REFUSED,
+    },
+)
+async def add_study_snapshot(
+    study_id: UUID, body: StudySnapshotWrite, ctx: StudyAdmin, db: DbSession, response: Response
+) -> StudySaved:
+    saved = await study_admin.add_snapshot(db, ctx, study_id, body)
+    if saved.result is StudySaveResult.UNCHANGED:
+        response.status_code = status.HTTP_200_OK
+    return saved
 
 
 @router.get(

@@ -23,6 +23,7 @@ from app.models.enums import (
     Language,
     RecruitmentPhase,
     RecruitmentStatus,
+    StudyRecordedVia,
     TitleSource,
     enum_column,
 )
@@ -66,6 +67,7 @@ class StudySnapshot(Base):
             "recruitment_ends_at > recruitment_starts_at", name="recruitment_dates_in_order"
         ),
         CheckConstraint("title_source IN ('source', 'inferred')", name="title_source_known"),
+        CheckConstraint("recorded_via IN ('script', 'api', 'import')", name="recorded_via_known"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -88,6 +90,10 @@ class StudySnapshot(Base):
     approved_by: Mapped[str] = mapped_column(String(200))
     approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     is_synthetic: Mapped[bool]
+    # Who saved this snapshot and how (NRC-72): the caller's user id for the API and the CSV
+    # import, none for the script. Null on snapshots stored before this was recorded.
+    recorded_via: Mapped[StudyRecordedVia | None] = mapped_column(enum_column(StudyRecordedVia))
+    recorded_by: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     def recruitment_phase(self, at: datetime) -> RecruitmentPhase:

@@ -35,6 +35,14 @@ class TitleSource(StrEnum):
     INFERRED = "inferred"
 
 
+class StudyRecordedVia(StrEnum):
+    """How a study snapshot was saved (NRC-72). Older snapshots have none recorded."""
+
+    SCRIPT = "script"  # scripts.import_study_snapshot, run by a developer
+    API = "api"  # created or edited in the app
+    IMPORT = "import"  # a CSV exported from eClinPro, uploaded in the app
+
+
 class Language(StrEnum):
     # Spanish is planned; unsupported languages are rejected until they are evaluated.
     EN = "en"

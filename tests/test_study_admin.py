@@ -1,0 +1,375 @@
+# Studies from the app (NRC-72): create, edit as a new snapshot, and the eClinPro CSV import.
+
+from typing import Any
+from uuid import uuid4
+
+import httpx
+import pytest
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from app.models import Membership, MembershipStudy
+from tests.conftest import AuthHeaders, World, owner_session, owner_sql
+
+STUDIES = "/v1/marketing/studies"
+IMPORT = f"{STUDIES}/import"
+APPROVER = "irb.office@nrc-research.example"
+APPROVED_AT = "2026-12-01T15:00:00+00:00"
+CSV_HEADER = (
+    "External Ref,Title,Recruitment Status,Condition,Eligibility Summary,Sites,"
+    "Approved Claims,Required Disclosures,Protocol Number,Sponsor,Recruitment Starts At\n"
+)
+
+
+def _study(**changes: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "external_ref": "ECP-301001",
+        "title": "Migraine prevention study",
+        "recruitment_status": "recruiting",
+        "facts": {
+            "condition": "migraine",
+            "eligibility_summary": "Adults 18 to 65 with four or more migraine days a month.",
+            "min_age": 18,
+            "max_age": 65,
+            "sites": ["NRC Orlando"],
+            "approved_claims": [
+                {"key": "investigational", "text": "The study tests an investigational medicine."}
+            ],
+            "required_disclosures": [{"key": "voluntary", "text": "Taking part is voluntary."}],
+            "protocol_number": "MIG-302",
+            "sponsor": "Synthetic Pharma",
+        },
+        "approved_by": APPROVER,
+        "approved_at": APPROVED_AT,
+    }
+    body.update(changes)
+    return body
+
+
+def _edit(body: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in body.items() if k != "external_ref"}
+
+
+def _row(
+    ref: str, title: str, claims: str = "investigational: Tests an investigational medicine."
+) -> str:
+    return (
+        f'{ref},{title},Recruiting,migraine,Adults 18 to 65.,"NRC Orlando; NRC Tampa",'
+        f'"{claims}",voluntary: Taking part is voluntary.,MIG-{ref[-3:]},Synthetic Pharma,'
+        "2026-12-01\n"
+    )
+
+
+def _csv(*rows: str, header: str = CSV_HEADER) -> str:
+    return header + "".join(rows)
+
+
+THREE = _csv(
+    _row("ECP-301101", "Migraine study"),
+    _row("ECP-301102", "Asthma study"),
+    _row("ECP-301103", "Psoriasis study"),
+)
+
+
+@pytest.fixture
+async def admin(connection: AsyncConnection, world: World, auth: AuthHeaders) -> dict[str, str]:
+    async with owner_session(connection, world.a.tenant_id) as db:
+        db.add(Membership(tenant_id=world.a.tenant_id, user_sub="admin-a", roles=["admin"]))
+        await db.flush()
+        db.add(
+            MembershipStudy(
+                tenant_id=world.a.tenant_id, user_sub="admin-a", study_id=world.a.study_id
+            )
+        )
+    return auth("admin-a", world.a.tenant_id)
+
+
+async def _listed(client: httpx.AsyncClient, headers: dict[str, str]) -> dict[str, dict[str, Any]]:
+    page = await client.get(STUDIES, headers=headers, params={"limit": 100})
+    assert page.status_code == 200, page.text
+    return {item["external_ref"]: item for item in page.json()["items"] if item["external_ref"]}
+
+
+async def _snapshots(connection: AsyncConnection, world: World) -> list[Any]:
+    return await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "SELECT st.external_ref, s.version, s.recorded_via, s.recorded_by, s.source_ref "
+        "FROM study_snapshots s JOIN studies st ON st.id = s.study_id "
+        "WHERE st.external_ref IS NOT NULL ORDER BY st.external_ref, s.version",
+    )
+
+
+async def test_an_admin_creates_a_study_the_members_can_use(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    admin: dict[str, str],
+) -> None:
+    created = await client.post(STUDIES, headers=admin, json=_study())
+
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["result"] == "created"
+    assert body["version"] == 1
+    assert body["external_ref"] == "ECP-301001"
+    listed = await _listed(client, auth("creator-a", world.a.tenant_id))
+    study = listed["ECP-301001"]
+    assert study["study_id"] == body["study_id"]
+    assert study["availability"] == "recruiting"
+    facts = study["latest_snapshot"]["facts"]
+    assert facts["protocol_number"] == "MIG-302"
+    assert facts["sponsor"] == "Synthetic Pharma"
+    assert study["latest_snapshot"]["is_synthetic"] is False
+    [row] = await _snapshots(connection, world)
+    assert (row.recorded_via, row.recorded_by) == ("api", "admin-a")
+    # Another tenant's members never see it.
+    other = await _listed(client, auth("creator-b", world.b.tenant_id))
+    assert "ECP-301001" not in other
+
+
+async def test_only_an_admin_saves_studies(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, admin: dict[str, str]
+) -> None:
+    creator = auth("creator-a", world.a.tenant_id)
+    created = await client.post(STUDIES, headers=creator, json=_study())
+    imported = await client.post(
+        IMPORT,
+        headers=creator,
+        json={"csv": THREE, "approved_by": APPROVER, "approved_at": APPROVED_AT},
+    )
+    edited = await client.post(
+        f"{STUDIES}/{world.a.study_id}/snapshots", headers=creator, json=_edit(_study())
+    )
+
+    assert [created.status_code, imported.status_code, edited.status_code] == [403, 403, 403]
+
+
+async def test_a_source_id_with_a_study_is_refused_and_synthetic_titles_are_not_saved(
+    client: httpx.AsyncClient, admin: dict[str, str]
+) -> None:
+    first = await client.post(STUDIES, headers=admin, json=_study())
+    again = await client.post(STUDIES, headers=admin, json=_study(title="Another title"))
+    synthetic = await client.post(
+        STUDIES, headers=admin, json=_study(external_ref="ECP-9", title="[SYNTHETIC] x")
+    )
+    future = await client.post(
+        STUDIES,
+        headers=admin,
+        json=_study(external_ref="ECP-10", approved_at="2999-01-01T00:00:00+00:00"),
+    )
+    no_claims = await client.post(
+        STUDIES,
+        headers=admin,
+        json=_study(external_ref="ECP-11", facts={**_study()["facts"], "approved_claims": []}),
+    )
+
+    assert first.status_code == 201, first.text
+    assert again.status_code == 409, again.text
+    assert again.json()["code"] == "STUDY_SNAPSHOT_REFUSED"
+    assert again.json()["details"]["reason"] == "STUDY_EXISTS"
+    assert [synthetic.status_code, future.status_code, no_claims.status_code] == [422, 422, 422]
+
+
+async def test_a_study_without_a_source_id_gets_one(
+    client: httpx.AsyncClient, admin: dict[str, str]
+) -> None:
+    body = _study()
+    del body["external_ref"]
+    created = await client.post(STUDIES, headers=admin, json=body)
+
+    assert created.status_code == 201, created.text
+    assert created.json()["external_ref"].startswith("app-")
+
+
+async def test_an_edit_is_a_new_version_and_drafts_keep_their_snapshot(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    admin: dict[str, str],
+) -> None:
+    created = (await client.post(STUDIES, headers=admin, json=_study())).json()
+    study_id = created["study_id"]
+    draft = await client.post(
+        "/v1/marketing/creatives",
+        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={
+            "study_id": study_id,
+            "prompt": "Invite adults with migraine to learn about the study.",
+            "language": "en",
+            "channel": "facebook",
+            "post_format": "feed_image",
+        },
+    )
+    assert draft.status_code == 201, draft.text
+    url = f"{STUDIES}/{study_id}/snapshots"
+    changed = _edit(_study(title="Migraine prevention study (new sites)"))
+    changed["facts"] = {**changed["facts"], "sites": ["NRC Orlando", "NRC Tampa"]}
+
+    edited = await client.post(url, headers=admin, json=changed)
+    same = await client.post(url, headers=admin, json=changed)
+    back = await client.post(url, headers=admin, json=_edit(_study()))
+
+    assert edited.status_code == 201, edited.text
+    assert (edited.json()["result"], edited.json()["version"]) == ("new_version", 2)
+    assert same.status_code == 200, same.text
+    assert (same.json()["result"], same.json()["version"]) == ("unchanged", 2)
+    # Facts changed back to version 1's are a new version, never a rollback.
+    assert (back.json()["result"], back.json()["version"]) == ("new_version", 3)
+    pinned = await client.get(
+        f"/v1/marketing/creatives/{draft.json()['id']}",
+        headers=auth("creator-a", world.a.tenant_id),
+    )
+    assert pinned.json()["study_snapshot_id"] == created["study_snapshot_id"]
+    versions = [(r.version, r.recorded_via) for r in await _snapshots(connection, world)]
+    assert versions == [(1, "api"), (2, "api"), (3, "api")]
+
+
+async def test_edits_need_a_study_the_admin_can_see_with_a_source_id(
+    client: httpx.AsyncClient, world: World, admin: dict[str, str]
+) -> None:
+    # The seeded synthetic study has no source id; tenant B's study is not tenant A's.
+    seeded = await client.post(
+        f"{STUDIES}/{world.a.study_id}/snapshots", headers=admin, json=_edit(_study())
+    )
+    other = await client.post(
+        f"{STUDIES}/{world.b.study_id}/snapshots", headers=admin, json=_edit(_study())
+    )
+    missing = await client.post(
+        f"{STUDIES}/{uuid4()}/snapshots", headers=admin, json=_edit(_study())
+    )
+
+    assert seeded.status_code == 409, seeded.text
+    assert seeded.json()["details"]["reason"] == "NO_SOURCE_ID"
+    assert [other.status_code, missing.status_code] == [404, 404]
+
+
+def _import(csv: str, *, commit: bool = False) -> dict[str, Any]:
+    return {"csv": csv, "approved_by": APPROVER, "approved_at": APPROVED_AT, "commit": commit}
+
+
+async def test_a_csv_is_checked_then_committed_and_a_rerun_is_unchanged(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    admin: dict[str, str],
+) -> None:
+    dry = await client.post(IMPORT, headers=admin, json=_import(THREE))
+    assert dry.status_code == 200, dry.text
+    assert await _snapshots(connection, world) == []
+
+    committed = await client.post(IMPORT, headers=admin, json=_import(THREE, commit=True))
+    rerun = await client.post(IMPORT, headers=admin, json=_import(THREE, commit=True))
+
+    report = dry.json()
+    assert (report["committed"], report["created"], report["refused"]) == (False, 3, 0)
+    assert [row["row"] for row in report["rows"]] == [2, 3, 4]
+    assert all(row["study_id"] is None and row["version"] == 1 for row in report["rows"])
+    assert (committed.json()["committed"], committed.json()["created"]) == (True, 3)
+    assert (rerun.json()["committed"], rerun.json()["unchanged"]) == (True, 3)
+    assert committed.json()["file_sha256"] == dry.json()["file_sha256"]
+    listed = await _listed(client, auth("creator-a", world.a.tenant_id))
+    study = listed["ECP-301102"]
+    assert study["title"] == "Asthma study"
+    facts = study["latest_snapshot"]["facts"]
+    assert facts["sites"] == ["NRC Orlando", "NRC Tampa"]
+    assert facts["approved_claim_records"][0]["key"] == "investigational"
+    assert facts["protocol_number"] == "MIG-102"
+    assert study["latest_snapshot"]["recruitment_starts_at"].startswith("2026-12-01T00:00:00")
+    rows = await _snapshots(connection, world)
+    assert {(r.version, r.recorded_via, r.recorded_by) for r in rows} == {(1, "import", "admin-a")}
+
+
+async def test_a_changed_row_is_a_new_version(
+    client: httpx.AsyncClient, admin: dict[str, str]
+) -> None:
+    await client.post(IMPORT, headers=admin, json=_import(THREE, commit=True))
+    changed = _csv(
+        _row("ECP-301101", "Migraine study"),
+        _row("ECP-301102", "Asthma study (adults)"),
+        _row("ECP-301103", "Psoriasis study"),
+    )
+
+    report = (await client.post(IMPORT, headers=admin, json=_import(changed, commit=True))).json()
+
+    assert [(r["result"], r["version"]) for r in report["rows"]] == [
+        ("unchanged", 1),
+        ("new_version", 2),
+        ("unchanged", 1),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("column", "key"),
+    [
+        ("Patient Name", "patient_data_columns"),
+        ("Date of Birth", "patient_data_columns"),
+        ("Phone", "patient_data_columns"),
+        ("Subject ID", "patient_data_columns"),
+        ("MRN", "patient_data_columns"),
+        ("Budget", "unknown_columns"),
+    ],
+)
+async def test_a_csv_with_patient_data_or_unknown_columns_is_refused(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    admin: dict[str, str],
+    column: str,
+    key: str,
+) -> None:
+    header = CSV_HEADER.rstrip("\n") + f",{column}\n"
+    csv = _csv(
+        *(r.rstrip("\n") + ",x\n" for r in THREE.splitlines(keepends=True)[1:]), header=header
+    )
+
+    refused = await client.post(IMPORT, headers=admin, json=_import(csv, commit=True))
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["code"] == "STUDY_FILE_REJECTED"
+    expected = column.lower().replace(" ", "_")
+    assert refused.json()["details"][key] == [expected]
+    assert await _snapshots(connection, world) == []
+
+
+async def test_a_refused_row_saves_nothing(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, admin: dict[str, str]
+) -> None:
+    csv = _csv(
+        _row("ECP-301101", "Migraine study"),
+        _row("ECP-301102", "Asthma study", claims=""),
+        _row("ECP-301103", "Psoriasis study", claims="no key here"),
+        _row("ECP-301101", "Migraine study again"),
+    )
+
+    report = (await client.post(IMPORT, headers=admin, json=_import(csv, commit=True))).json()
+
+    assert report["committed"] is False
+    assert [r["result"] for r in report["rows"]] == ["created", "refused", "refused", "refused"]
+    assert any("approved_claims" in reason for reason in report["rows"][1]["reasons"])
+    assert report["rows"][2]["reasons"] == ["approved_claims line 1 must be 'key: text'"]
+    assert "earlier row" in report["rows"][3]["reasons"][0]
+    assert await _snapshots(connection, world) == []
+
+
+async def test_files_that_are_not_study_csvs_are_refused(
+    client: httpx.AsyncClient, admin: dict[str, str]
+) -> None:
+    missing = await client.post(
+        IMPORT, headers=admin, json=_import("External Ref,Title\nECP-1,x\n")
+    )
+    empty = await client.post(IMPORT, headers=admin, json=_import(CSV_HEADER))
+    short = await client.post(IMPORT, headers=admin, json=_import(CSV_HEADER + "ECP-1,x\n"))
+
+    assert missing.json()["details"]["missing_columns"] == [
+        "recruitment_status",
+        "condition",
+        "eligibility_summary",
+        "sites",
+        "approved_claims",
+    ]
+    assert empty.json()["details"]["reason"] == "EMPTY"
+    assert short.json()["details"]["reason"] == "ROW_LENGTH"
+    assert {missing.status_code, empty.status_code, short.status_code} == {422}

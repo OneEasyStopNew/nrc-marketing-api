@@ -104,6 +104,10 @@ class StudyFacts(ApiModel):
     required_disclosure_records: list[ApprovedWording]
     compensation_statement: str | None = None
     contact_url: str | None = None
+    protocol_number: str | None = Field(
+        default=None, description="The sponsor's protocol number, as the source gives it."
+    )
+    sponsor: str | None = None
 
     @model_validator(mode="after")
     def _records_match_texts(self) -> Self:
