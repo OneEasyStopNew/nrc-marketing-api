@@ -18769,6 +18769,465 @@
           }
         }
       }
+    },
+    "/v1/marketing/usage/balance": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Generation balance: last console figure less what was billed since, and reserved",
+        "description": "The image provider has no balance API and is topped up only in its own console (recharge_url). An administrator records the console figure (POST /usage/balance-entries); the amount is that figure plus recorded top-ups less every generation billed since (basis LEDGER). UNAVAILABLE until a figure is recorded.",
+        "operationId": "get_balance",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Balance"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/usage/balance-entries": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Recorded console figures and top-ups, newest first (last 50)",
+        "operationId": "list_balance_entries",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BalanceEntryList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Record the balance the provider console shows, or funds added there",
+        "description": "Insert-only and audited (who, when). A SNAPSHOT replaces earlier figures; a TOP_UP adds to the latest snapshot. Nothing is charged or sent to the provider.",
+        "operationId": "record_balance_entry",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BalanceEntryCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BalanceEntryRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters or body (VALIDATION_FAILED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/usage/attempts": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Paid generation attempts with estimate, bill and refund, newest first",
+        "description": "One row per generation job that was priced and reserved, in your studies. totals cover the whole filtered range. Dates are UTC days, both included.",
+        "operationId": "list_attempts",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          },
+          {
+            "name": "creative_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttemptPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters or body (VALIDATION_FAILED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/usage/prices": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Price per image of each enabled model (provider estimates)",
+        "description": "The approved models' checked estimates, the same as GET /generation-models. Token-priced models (price_is_fixed false) vary per request; each job is priced exactly before it is sent.",
+        "operationId": "list_prices",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -22035,6 +22494,297 @@
         "title": "AttachedMedia",
         "description": "The Instagram-ready copy of an upload, now the version's image.\n\nThis copy is what image validation checks, what the reviewer approves and what is posted,\nbyte for byte. The upload itself is unchanged."
       },
+      "Attempt": {
+        "properties": {
+          "attempt_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Attempt Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "study_title": {
+            "type": "string",
+            "title": "Study Title"
+          },
+          "workflow": {
+            "type": "string",
+            "enum": [
+              "AI_CREATE",
+              "VALIDATION_ONLY"
+            ],
+            "title": "Workflow"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "model_label": {
+            "type": "string",
+            "title": "Model Label"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/AttemptSettings"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AttemptStatus"
+          },
+          "estimated": {
+            "type": "string",
+            "title": "Estimated",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "confirmed": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed"
+          },
+          "confirmed_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfirmedFrom"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refunded": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refunded"
+          },
+          "reconciled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled At"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/AttemptOutcome"
+          },
+          "requested_by": {
+            "type": "string",
+            "title": "Requested By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "attempt_id",
+          "created_at",
+          "creative_id",
+          "creative_version",
+          "study_title",
+          "workflow",
+          "kind",
+          "model",
+          "model_label",
+          "settings",
+          "status",
+          "estimated",
+          "confirmed",
+          "confirmed_from",
+          "refunded",
+          "reconciled_at",
+          "outcome",
+          "requested_by"
+        ],
+        "title": "Attempt"
+      },
+      "AttemptOutcome": {
+        "type": "string",
+        "enum": [
+          "USED",
+          "REJECTED_BY_VALIDATION",
+          "REPLACED",
+          "DISCARDED",
+          "NO_OUTPUT"
+        ],
+        "title": "AttemptOutcome"
+      },
+      "AttemptPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Attempt"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/AttemptTotals",
+            "description": "For the whole filtered range, not only this page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "totals"
+        ],
+        "title": "AttemptPage"
+      },
+      "AttemptSettings": {
+        "properties": {
+          "resolution": {
+            "type": "string",
+            "title": "Resolution"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration S"
+          },
+          "audio": {
+            "type": "boolean",
+            "title": "Audio"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resolution",
+          "count",
+          "duration_s",
+          "audio"
+        ],
+        "title": "AttemptSettings"
+      },
+      "AttemptStatus": {
+        "type": "string",
+        "enum": [
+          "RESERVED",
+          "CONFIRMED",
+          "REFUNDED",
+          "FAILED",
+          "UNKNOWN"
+        ],
+        "title": "AttemptStatus"
+      },
+      "AttemptTotals": {
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "estimated": {
+            "type": "string",
+            "title": "Estimated",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "reserved": {
+            "type": "string",
+            "title": "Reserved",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "confirmed": {
+            "type": "string",
+            "title": "Confirmed",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "refunded": {
+            "type": "string",
+            "title": "Refunded",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "unknown": {
+            "type": "integer",
+            "title": "Unknown",
+            "description": "Attempts whose billed amount is not known yet."
+          }
+        },
+        "type": "object",
+        "required": [
+          "attempts",
+          "estimated",
+          "reserved",
+          "confirmed",
+          "refunded",
+          "unknown"
+        ],
+        "title": "AttemptTotals"
+      },
       "AuthorizationStatus": {
         "type": "string",
         "enum": [
@@ -22060,6 +22810,383 @@
         ],
         "title": "Availability",
         "description": "One account's publishing availability, most specific reason first.\n\nA channel icon on screen never implies AVAILABLE: only this value (with can_publish) does."
+      },
+      "Balance": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "currency": {
+            "type": "string",
+            "const": "USD",
+            "title": "Currency",
+            "default": "USD"
+          },
+          "source": {
+            "$ref": "#/components/schemas/BalanceSource"
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "Balance now; null when nothing is recorded. Never below zero: the provider refuses requests at zero."
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of",
+            "description": "Time of the latest figure the amount includes: the console figure, a top-up or a billed generation."
+          },
+          "reserved": {
+            "type": "string",
+            "title": "Reserved",
+            "description": "Held for this organisation's generations that are running and not billed yet.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "allocation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BalanceAllocation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "This organisation's share of a shared balance; none is set."
+          },
+          "low_threshold": {
+            "type": "string",
+            "title": "Low Threshold",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "recharge_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recharge Url",
+            "description": "The provider console's billing page. Funds are never added from the module."
+          },
+          "provider_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Tokens",
+            "description": "Only when the provider reports tokens itself; it does not."
+          },
+          "basis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BalanceBasis"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "LEDGER: worked out from the recorded console figure and the module's own records, because the provider has no balance API. Null when unavailable."
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BalanceSnapshotRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The latest console figure the amount starts from."
+          },
+          "billed_since_snapshot": {
+            "type": "string",
+            "title": "Billed Since Snapshot",
+            "description": "Generations billed since that figure (provider-reported cost, else estimate).",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "top_ups_since_snapshot": {
+            "type": "string",
+            "title": "Top Ups Since Snapshot",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "source",
+          "amount",
+          "as_of",
+          "reserved",
+          "low_threshold",
+          "recharge_url",
+          "basis",
+          "snapshot",
+          "billed_since_snapshot",
+          "top_ups_since_snapshot"
+        ],
+        "title": "Balance"
+      },
+      "BalanceAllocation": {
+        "properties": {
+          "allocated": {
+            "type": "string",
+            "title": "Allocated",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "confirmed_used": {
+            "type": "string",
+            "title": "Confirmed Used",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "reserved": {
+            "type": "string",
+            "title": "Reserved",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "remaining": {
+            "type": "string",
+            "title": "Remaining",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "allocated",
+          "confirmed_used",
+          "reserved",
+          "remaining"
+        ],
+        "title": "BalanceAllocation"
+      },
+      "BalanceBasis": {
+        "type": "string",
+        "enum": [
+          "LEDGER"
+        ],
+        "title": "BalanceBasis"
+      },
+      "BalanceEntryCreate": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/BalanceEntryKind",
+            "description": "SNAPSHOT: the balance the provider console shows now (replaces earlier figures). TOP_UP: funds added after the latest snapshot."
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Amount"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of",
+            "description": "When the console showed it; now when omitted. Not in the future."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "amount"
+        ],
+        "title": "BalanceEntryCreate"
+      },
+      "BalanceEntryKind": {
+        "type": "string",
+        "enum": [
+          "SNAPSHOT",
+          "TOP_UP"
+        ],
+        "title": "BalanceEntryKind"
+      },
+      "BalanceEntryList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BalanceEntryRead"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "BalanceEntryList"
+      },
+      "BalanceEntryRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/BalanceEntryKind"
+          },
+          "amount": {
+            "type": "string",
+            "title": "Amount",
+            "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "recorded_by": {
+            "type": "string",
+            "title": "Recorded By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "provider",
+          "kind",
+          "amount",
+          "as_of",
+          "note",
+          "recorded_by",
+          "created_at"
+        ],
+        "title": "BalanceEntryRead"
+      },
+      "BalanceSnapshotRead": {
+        "properties": {
+          "amount": {
+            "type": "string",
+            "title": "Amount",
+            "description": "The figure the provider console showed.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "When the console showed it."
+          },
+          "recorded_by": {
+            "type": "string",
+            "title": "Recorded By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "as_of",
+          "recorded_by"
+        ],
+        "title": "BalanceSnapshotRead"
+      },
+      "BalanceSource": {
+        "type": "string",
+        "enum": [
+          "LIVE",
+          "SNAPSHOT",
+          "UNAVAILABLE"
+        ],
+        "title": "BalanceSource"
       },
       "BlockerCode": {
         "type": "string",
@@ -23367,6 +24494,14 @@
         ],
         "title": "ComponentStatus",
         "description": "Whether a component produced a result. Only COMPLETED carries an outcome."
+      },
+      "ConfirmedFrom": {
+        "type": "string",
+        "enum": [
+          "PROVIDER",
+          "ESTIMATE"
+        ],
+        "title": "ConfirmedFrom"
       },
       "ConnectCandidate": {
         "properties": {
@@ -30603,6 +31738,113 @@
           "mime_type"
         ],
         "title": "PostFormatOption"
+      },
+      "Price": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "resolution": {
+            "type": "string",
+            "title": "Resolution"
+          },
+          "unit_price": {
+            "type": "string",
+            "title": "Unit Price",
+            "description": "Per image, or per second of video.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "audio_unit_price": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Unit Price"
+          },
+          "durations_s": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durations S"
+          },
+          "price_is_fixed": {
+            "type": "boolean",
+            "title": "Price Is Fixed",
+            "description": "False: token-priced, so each request's exact price comes from its estimate."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "label",
+          "kind",
+          "resolution",
+          "unit_price",
+          "audio_unit_price",
+          "durations_s",
+          "price_is_fixed"
+        ],
+        "title": "Price"
+      },
+      "PriceList": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "const": "USD",
+            "title": "Currency",
+            "default": "USD"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "When the prices were last checked with the provider."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Price"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "as_of",
+          "items"
+        ],
+        "title": "PriceList"
       },
       "PrivacyLevel": {
         "type": "string",

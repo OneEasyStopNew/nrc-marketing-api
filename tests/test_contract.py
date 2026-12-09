@@ -80,6 +80,7 @@ from app.schemas.tenancy import ContextRead, MeRead
 from app.schemas.threads import ThreadsConnectionRead, ThreadsConnectStarted
 from app.schemas.tiktok import TikTokAccountRead, TikTokConnectionRead, TikTokConnectStarted
 from app.schemas.uploads import PolicyUploadRead, UploadLimits, UploadPage, UploadRead
+from app.schemas.usage import AttemptPage, Balance, BalanceEntryRead, PriceList
 from app.schemas.validation_only import (
     ClientCreativeRead,
     ClientCreativeVersionRead,
@@ -136,8 +137,11 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         ApprovalPage,
         ApprovalRead,
         ArchiveState,
+        AttemptPage,
         AssetRead,
         AttachedMedia,
+        Balance,
+        BalanceEntryRead,
         CapabilityRegistryRead,
         ChannelAccountList,
         ChannelAccountPage,
@@ -176,6 +180,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         PolicyRuleList,
         PolicySourceRead,
         PolicyUploadRead,
+        PriceList,
         PublicationPage,
         PublicationRead,
         PublicationSearchPage,
