@@ -30,7 +30,7 @@ from app.workers.connector import check_worker_settings
 from tests.conftest import AuthHeaders, World
 
 VIDEO_MODELS = "/v1/marketing/video-models"
-PIXVERSE = "pixverse/v6/text-to-video"
+KLING_3_STD = "kling-video/v3.0/std/text-to-video"
 KLING_26 = "kling-video/v2.6/pro/text-to-video"
 KLING_3_PRO = "kling-video/v3.0/pro/text-to-video"
 WAN_26 = "wan/v2.6/text-to-video"
@@ -45,7 +45,7 @@ EXAMPLES = Path(__file__).parent.parent / "contracts" / "examples"
 def three_video_models() -> Iterator[None]:
     # Cleared again on teardown, so later tests never see these cached settings.
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("VIDEO_MODELS", f"{PIXVERSE},{WAN_26},{KLING_26}")
+        patch.setenv("VIDEO_MODELS", f"{KLING_3_STD},{WAN_26},{KLING_26}")
         get_settings.cache_clear()
         yield
     get_settings.cache_clear()
@@ -54,7 +54,7 @@ def three_video_models() -> Iterator[None]:
 @pytest.fixture
 def typo_video_models() -> Iterator[None]:
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("VIDEO_MODELS", f"{PIXVERSE},typo/model")
+        patch.setenv("VIDEO_MODELS", f"{KLING_3_STD},typo/model")
         get_settings.cache_clear()
         yield
     get_settings.cache_clear()
@@ -83,13 +83,13 @@ def test_every_pinned_video_model_has_valid_rules_and_prices() -> None:
 
 
 def test_the_catalogue_matches_the_nine_december_probe() -> None:
-    assert len(PINNED_VIDEO_MODELS) == 11
+    assert len(PINNED_VIDEO_MODELS) == 10
     assert PINNED_VIDEO_MODELS[KLING_26].durations == DurationRule(fixed=(5, 10))
     assert PINNED_VIDEO_MODELS[WAN_26].durations == DurationRule(fixed=(5, 10, 15))
-    assert PINNED_VIDEO_MODELS[PIXVERSE].durations == DurationRule(min_seconds=1, max_seconds=15)
+    assert PINNED_VIDEO_MODELS[KLING_3_STD].durations == DurationRule(min_seconds=3, max_seconds=15)
     # Quoted 10-second prices (9 Dec): audio off, then on.
-    assert clip_cost_usd(PINNED_VIDEO_MODELS[PIXVERSE], 10, audio=False) == Decimal("0.45")
-    assert clip_cost_usd(PINNED_VIDEO_MODELS[PIXVERSE], 10, audio=True) == Decimal("0.60")
+    assert clip_cost_usd(PINNED_VIDEO_MODELS[KLING_3_STD], 10, audio=False) == Decimal("0.71")
+    assert clip_cost_usd(PINNED_VIDEO_MODELS[KLING_3_STD], 10, audio=True) == Decimal("1.07")
     assert clip_cost_usd(PINNED_VIDEO_MODELS[SEEDANCE_25], 10, audio=False) == Decimal("2.65")
 
 
@@ -138,13 +138,15 @@ def test_a_models_audio_support_follows_its_audio_price() -> None:
 
 
 def test_unknown_video_model_names_are_reported_not_skipped() -> None:
-    assert unpinned_video_models((PIXVERSE, "wan/v2.6/text-to-vdeo")) == ("wan/v2.6/text-to-vdeo",)
-    assert unpinned_video_models((PIXVERSE, WAN_26)) == ()
+    assert unpinned_video_models((KLING_3_STD, "wan/v2.6/text-to-vdeo")) == (
+        "wan/v2.6/text-to-vdeo",
+    )
+    assert unpinned_video_models((KLING_3_STD, WAN_26)) == ()
     assert unpinned_video_models(()) == ()
 
 
 def test_the_worker_refuses_to_start_on_an_unpinned_video_model() -> None:
-    settings = get_settings().model_copy(update={"video_models": (PIXVERSE, "typo/model")})
+    settings = get_settings().model_copy(update={"video_models": (KLING_3_STD, "typo/model")})
 
     with pytest.raises(WorkerConfigError, match=r"VIDEO_MODELS.*typo/model"):
         check_worker_settings(settings)
@@ -168,7 +170,7 @@ def test_a_model_without_an_audio_price_refuses_to_quote_sound() -> None:
         (SEEDANCE_25, False, 9),  # 10 s is $2.65, over the cap
         (KLING_26, True, 10),  # fixed 5 or 10 s: $1.33 for 10 s
         (KLING_3_PRO, True, 15),  # 15 s with sound is $2.16
-        (PIXVERSE, False, 15),
+        (KLING_3_STD, False, 15),
         (WAN_30, False, 30),  # 30 s is $2.25
         (KLING_40, False, 19),  # 20 s is $2.52
         (WAN_26, False, 15),
@@ -192,8 +194,8 @@ def test_no_clip_fits_when_even_the_shortest_is_over_the_cap() -> None:
 
 
 def test_the_list_keeps_the_configured_order_and_skips_unpinned_names() -> None:
-    result = _list((WAN_26, "not/pinned", PIXVERSE))
-    assert [item.model for item in result.items] == [WAN_26, PIXVERSE]
+    result = _list((WAN_26, "not/pinned", KLING_3_STD))
+    assert [item.model for item in result.items] == [WAN_26, KLING_3_STD]
     assert result.max_cost_usd_per_clip == CAP
 
 
@@ -212,18 +214,18 @@ def test_the_list_states_lengths_prices_and_the_longest_clip_under_the_cap() -> 
 
 @pytest.mark.parametrize(
     ("audio_filter", "expected"),
-    [(VideoAudioFilter.WITH, [PIXVERSE, KLING_26]), (VideoAudioFilter.WITHOUT, [WAN_26])],
+    [(VideoAudioFilter.WITH, [KLING_3_STD, KLING_26]), (VideoAudioFilter.WITHOUT, [WAN_26])],
 )
 def test_the_audio_filter_splits_models_by_their_audio_switch(
     audio_filter: VideoAudioFilter, expected: list[str]
 ) -> None:
-    result = _list((PIXVERSE, WAN_26, KLING_26), audio_filter, None)
+    result = _list((KLING_3_STD, WAN_26, KLING_26), audio_filter, None)
     assert [item.model for item in result.items] == expected
 
 
 def test_sorting_by_price_puts_the_cheapest_silent_clip_first() -> None:
-    result = _list((KLING_26, WAN_26, PIXVERSE), None, VideoSort.PRICE)
-    assert [item.model for item in result.items] == [PIXVERSE, KLING_26, WAN_26]
+    result = _list((KLING_26, WAN_26, KLING_3_STD), None, VideoSort.PRICE)
+    assert [item.model for item in result.items] == [KLING_26, KLING_3_STD, WAN_26]
 
 
 def test_sorting_by_quality_ranks_measured_first_and_unmeasured_last(
@@ -241,17 +243,17 @@ def test_sorting_by_quality_ranks_measured_first_and_unmeasured_last(
     }
     monkeypatch.setattr(video_models, "PINNED_VIDEO_MODELS", patched)
 
-    result = _list((PIXVERSE, WAN_26, KLING_26), None, VideoSort.QUALITY)
+    result = _list((KLING_3_STD, WAN_26, KLING_26), None, VideoSort.QUALITY)
 
-    assert [item.model for item in result.items] == [KLING_26, WAN_26, PIXVERSE]
+    assert [item.model for item in result.items] == [KLING_26, WAN_26, KLING_3_STD]
     assert result.items[0].quality is not None
     assert result.items[0].quality.score == Decimal("0.9")
     assert result.items[2].quality is None
 
 
 def test_sorting_by_quality_with_nothing_measured_keeps_the_configured_order() -> None:
-    result = _list((WAN_26, PIXVERSE, KLING_26), None, VideoSort.QUALITY)
-    assert [item.model for item in result.items] == [WAN_26, PIXVERSE, KLING_26]
+    result = _list((WAN_26, KLING_3_STD, KLING_26), None, VideoSort.QUALITY)
+    assert [item.model for item in result.items] == [WAN_26, KLING_3_STD, KLING_26]
 
 
 @pytest.mark.usefixtures("three_video_models")
@@ -262,7 +264,7 @@ async def test_the_route_lists_the_enabled_models(
 
     assert response.status_code == 200
     body = response.json()
-    assert [item["model"] for item in body["items"]] == [PIXVERSE, WAN_26, KLING_26]
+    assert [item["model"] for item in body["items"]] == [KLING_3_STD, WAN_26, KLING_26]
     assert body["max_cost_usd_per_clip"] == "2.50"
 
 
@@ -275,8 +277,8 @@ async def test_the_route_applies_the_audio_filter_and_sort(
     with_audio = await client.get(VIDEO_MODELS, params={"audio": "with"}, headers=headers)
     cheapest = await client.get(VIDEO_MODELS, params={"sort": "price"}, headers=headers)
 
-    assert [item["model"] for item in with_audio.json()["items"]] == [PIXVERSE, KLING_26]
-    assert cheapest.json()["items"][0]["model"] == PIXVERSE
+    assert [item["model"] for item in with_audio.json()["items"]] == [KLING_3_STD, KLING_26]
+    assert cheapest.json()["items"][0]["model"] == KLING_26
 
 
 @pytest.mark.usefixtures("three_video_models")

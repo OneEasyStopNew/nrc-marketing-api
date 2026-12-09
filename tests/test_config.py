@@ -432,17 +432,17 @@ def test_video_settings_do_not_follow_the_image_ones() -> None:
     settings = _settings(
         generation_max_cost_usd_per_image=Decimal("0.01"),
         higgsfield_models=(),
-        video_models=("pixverse/v6/text-to-video",),
+        video_models=("kling-video/v3.0/std/text-to-video",),
     )
 
     assert settings.video_max_cost_usd_per_clip == Decimal("2.50")
-    assert settings.video_models == ("pixverse/v6/text-to-video",)
+    assert settings.video_models == ("kling-video/v3.0/std/text-to-video",)
 
 
 def test_a_video_model_listed_twice_stops_start_up_without_printing_the_key() -> None:
     with pytest.raises(ValidationError, match="VIDEO_MODELS lists a model twice") as error:
         _settings(
-            video_models="pixverse/v6/text-to-video,pixverse/v6/text-to-video",
+            video_models="kling-video/v3.0/std/text-to-video,kling-video/v3.0/std/text-to-video",
             higgsfield_api_key="key-id:secret-value-not-to-print",
         )
 

@@ -8,14 +8,12 @@
       "max_cost_usd_per_clip": "2.50",
       "items": [
         {
-          "model": "pixverse/v6/text-to-video",
-          "label": "PixVerse 6",
+          "model": "kling-video/v3.0/std/text-to-video",
+          "label": "Kling 3.0 Std",
           "resolution": "720p",
           "audio": "optional",
           "duration": {
             "allowed_seconds": [
-              1,
-              2,
               3,
               4,
               5,
@@ -33,8 +31,8 @@
             "is_fixed_list": false
           },
           "max_prompt_chars": 5000,
-          "usd_per_second": "0.045",
-          "usd_per_second_with_audio": "0.06",
+          "usd_per_second": "0.071",
+          "usd_per_second_with_audio": "0.107",
           "max_seconds_under_cap": 15,
           "max_seconds_under_cap_with_audio": 15,
           "price_checked_at": "2026-12-09",

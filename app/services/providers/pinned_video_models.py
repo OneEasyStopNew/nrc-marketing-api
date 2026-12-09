@@ -61,8 +61,9 @@ class PinnedVideoModel:
     resolution: str
     audio: VideoAudioSupport
     durations: DurationRule
-    # Whole prompt sent (style template plus brief). PixVerse 6 enforces 5,000; the other models
-    # accepted 10,000 at /estimate, so 5,000 is our bound for all until a paid submit shows a limit.
+    # Whole prompt sent (style template plus brief). 5,000 is our bound for every model: Wan 2.6
+    # took 2,427 characters at submit and /estimate accepts 10,000 (PixVerse 6, which enforced
+    # 5,000, was removed). Lower it for a model whose submit rejects a length.
     max_prompt_chars: int
     # Provider estimate in USD per second of video at the pinned resolution, audio off and on
     # (None: no audio option). An estimate, never the billed amount.
@@ -113,7 +114,6 @@ def _model(
 # on its own /estimate.
 PINNED_VIDEO_MODELS: Final[Mapping[str, PinnedVideoModel]] = MappingProxyType(
     {
-        "pixverse/v6/text-to-video": _model("PixVerse 6", "720p", _range(1, 15), "0.045", "0.06"),
         "kling-video/v3.0/std/text-to-video": _model(
             "Kling 3.0 Std", "720p", _range(3, 15), "0.071", "0.107"
         ),
