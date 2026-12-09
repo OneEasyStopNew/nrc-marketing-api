@@ -451,3 +451,12 @@ def test_a_video_model_listed_twice_stops_start_up_without_printing_the_key() ->
 
 def test_a_blank_video_models_setting_lists_none() -> None:
     assert _settings(video_models="").video_models == ()
+
+
+def test_video_prompt_templates_are_off_by_default_and_apart_from_the_image_switch() -> None:
+    assert _settings().video_prompt_templates_enabled is False
+    on = _settings(generation_prompt_templates_enabled=True)
+    assert on.video_prompt_templates_enabled is False
+    assert (
+        _settings(video_prompt_templates_enabled=True).generation_prompt_templates_enabled is False
+    )

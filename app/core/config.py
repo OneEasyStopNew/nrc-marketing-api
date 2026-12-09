@@ -215,6 +215,12 @@ class Settings(RetrievalSettings):
     # Video models a caller may choose, each pinned in PINNED_VIDEO_MODELS, in this order. Empty
     # lists none.
     video_models: Annotated[tuple[str, ...], NoDecode] = ()
+    # Rollout switch (Firoz, NRC-10): wraps a video brief in video-audio-v1 or video-silent-v1
+    # (app.services.providers.prompt_templates). Off sends the brief as typed. The API and the
+    # worker must get the same value, from the same chart env. Remove once Vishnu has reviewed the
+    # wording in the PR: delete this setting and the gate where the video prompt is built, and keep
+    # the tests of the off path.
+    video_prompt_templates_enabled: bool = False
     # Per-clip cost cap in USD ($2.50, Firoz, 9 Dec 2026). For now it only limits the clip lengths
     # GET /video-models offers; the video job path will refuse a clip above it before submitting
     # (NRC-10, next change). Ten dollars bounds a typo.
