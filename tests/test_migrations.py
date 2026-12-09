@@ -36,6 +36,7 @@ BASELINE_TABLES: Final = (
 APPROVALS_DOWN_REVISION = "9b3e5d71c2a4"
 # NRC-65 (057e0b4c6512) makes study_ad_settings.irb_number nullable on top of this revision.
 IRB_OPTIONAL_DOWN_REVISION = "46b9077ad6c3"
+APP_ROLE = "marketing_app"
 WORKER_ROLE = "marketing_worker"
 # NRC-7's revisions, newest first, and the revision under the oldest of them (policy ingestion's
 # last one). Each downgrade of one step must land on the next entry.
@@ -268,6 +269,33 @@ async def test_due_index_leads_with_the_event_type(connection: AsyncConnection) 
 
     assert "(event_type, available_at)" in str(definition)
     assert "WHERE (processed_at IS NULL)" in str(definition)
+
+
+async def test_one_person_mode_is_off_by_default_and_read_only_for_the_api(
+    connection: AsyncConnection,
+) -> None:
+    # NRC-65 (578e64c25f2e): every tenant starts off; only the owner can turn it on.
+    column = (
+        await connection.execute(
+            text(
+                "SELECT is_nullable, column_default FROM information_schema.columns"
+                " WHERE table_name = 'tenants' AND column_name = 'one_person_mode'"
+            )
+        )
+    ).one()
+    api_can = (
+        await connection.execute(
+            text(
+                "SELECT has_column_privilege(:role, 'tenants', 'one_person_mode', 'SELECT'),"
+                " has_column_privilege(:role, 'tenants', 'one_person_mode', 'UPDATE'),"
+                " has_table_privilege(:role, 'tenants', 'UPDATE')"
+            ),
+            {"role": APP_ROLE},
+        )
+    ).one()
+
+    assert (column.is_nullable, column.column_default) == ("NO", "false")
+    assert tuple(api_can) == (True, False, False)
 
 
 def _migrate(owner_url: URL, revision: str, *, down: bool = False) -> None:
