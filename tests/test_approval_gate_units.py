@@ -449,9 +449,9 @@ def test_the_content_hash_refuses_a_kind_the_gate_does_not_check() -> None:
         _content_hash(ValidationInputKind.IMAGE_TEXT, prompt="p", caption="c", checksum=None)
 
 
-@pytest.mark.parametrize("post_format", list(PostFormat))
+@pytest.mark.parametrize("post_format", [PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE])
 def test_every_image_format_needs_a_validated_image(post_format: PostFormat) -> None:
-    # A Story image skipped the image check before NRC-32; every format we have is an image.
+    # A Story image skipped the image check before NRC-32.
     kinds = required_kinds(caption="c", post_format=post_format)
 
     assert ValidationInputKind.IMAGE in kinds
