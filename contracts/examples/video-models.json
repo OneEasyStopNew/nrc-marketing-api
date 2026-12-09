@@ -31,8 +31,8 @@
             "is_fixed_list": false
           },
           "max_prompt_chars": 5000,
-          "usd_per_second": "0.071",
-          "usd_per_second_with_audio": "0.107",
+          "usd_per_second": "0.0714",
+          "usd_per_second_with_audio": "0.1071",
           "max_seconds_under_cap": 15,
           "max_seconds_under_cap_with_audio": 15,
           "price_checked_at": "2026-12-09",
@@ -52,7 +52,7 @@
             "is_fixed_list": true
           },
           "max_prompt_chars": 5000,
-          "usd_per_second": "0.075",
+          "usd_per_second": "0.0752",
           "usd_per_second_with_audio": null,
           "max_seconds_under_cap": 15,
           "max_seconds_under_cap_with_audio": null,
@@ -72,8 +72,8 @@
             "is_fixed_list": true
           },
           "max_prompt_chars": 5000,
-          "usd_per_second": "0.067",
-          "usd_per_second_with_audio": "0.133",
+          "usd_per_second": "0.0666",
+          "usd_per_second_with_audio": "0.1332",
           "max_seconds_under_cap": 10,
           "max_seconds_under_cap_with_audio": 10,
           "price_checked_at": "2026-12-09",

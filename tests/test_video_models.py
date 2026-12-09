@@ -23,6 +23,7 @@ from app.services.providers.pinned_video_models import (
     VideoQuality,
     clip_cost_usd,
     max_seconds_under_cap,
+    quote_states_rates,
     unpinned_video_models,
 )
 from app.workers.common import WorkerConfigError
@@ -88,9 +89,9 @@ def test_the_catalogue_matches_the_nine_december_probe() -> None:
     assert PINNED_VIDEO_MODELS[WAN_26].durations == DurationRule(fixed=(5, 10, 15))
     assert PINNED_VIDEO_MODELS[KLING_3_STD].durations == DurationRule(min_seconds=3, max_seconds=15)
     # Quoted 10-second prices (9 Dec): audio off, then on.
-    assert clip_cost_usd(PINNED_VIDEO_MODELS[KLING_3_STD], 10, audio=False) == Decimal("0.71")
-    assert clip_cost_usd(PINNED_VIDEO_MODELS[KLING_3_STD], 10, audio=True) == Decimal("1.07")
-    assert clip_cost_usd(PINNED_VIDEO_MODELS[SEEDANCE_25], 10, audio=False) == Decimal("2.65")
+    assert clip_cost_usd(PINNED_VIDEO_MODELS[KLING_3_STD], 10, audio=False) == Decimal("0.714")
+    assert clip_cost_usd(PINNED_VIDEO_MODELS[KLING_3_STD], 10, audio=True) == Decimal("1.071")
+    assert clip_cost_usd(PINNED_VIDEO_MODELS[SEEDANCE_25], 10, audio=False) == Decimal("2.647")
 
 
 @pytest.mark.parametrize(
@@ -319,3 +320,41 @@ async def test_the_published_video_model_example_is_what_the_api_returns(
     response = await client.get(VIDEO_MODELS, headers=auth("creator-a", world.a.tenant_id))
 
     assert response.json() == example["video_models"]["body"]
+
+
+KLING_3_STD_QUOTE = (
+    "Standard self-serve rates in USD per second of output video at 720p: audio off (sound=off): "
+    "$0.0714; audio on (sound=on): $0.1071. Total price = selected rate x output duration."
+)
+WAN_26_QUOTE = (
+    "Standard self-serve rates in USD per video second: 720p: $0.0752; 1080p: $0.1129. Total "
+    "price = selected rate x output duration in seconds."
+)
+
+
+def test_a_quote_that_states_the_pinned_rates_matches() -> None:
+    assert quote_states_rates(PINNED_VIDEO_MODELS[KLING_3_STD], KLING_3_STD_QUOTE)
+    assert quote_states_rates(PINNED_VIDEO_MODELS[WAN_26], WAN_26_QUOTE)
+
+
+@pytest.mark.parametrize(
+    ("model", "quote"),
+    [
+        (KLING_3_STD, KLING_3_STD_QUOTE.replace("$0.0714", "$0.0800")),  # silent rate changed
+        (KLING_3_STD, KLING_3_STD_QUOTE.replace("$0.1071", "$0.1200")),  # audio rate changed
+        (KLING_3_STD, KLING_3_STD_QUOTE.replace("$0.1071", "")),  # audio rate gone
+        (WAN_26, WAN_26_QUOTE.replace("$0.0752", "$0.0900")),
+        (WAN_26, ""),
+        (WAN_26, "The price is not published."),
+    ],
+)
+def test_a_quote_that_changed_or_lost_a_pinned_rate_does_not_match(model: str, quote: str) -> None:
+    assert not quote_states_rates(PINNED_VIDEO_MODELS[model], quote)
+
+
+def test_every_catalogue_rate_has_four_decimals_at_most() -> None:
+    # They are Higgsfield's quoted rates, not a rounded guess: a stray fifth digit is a typo.
+    for endpoint, pinned in PINNED_VIDEO_MODELS.items():
+        for rate in (pinned.usd_per_second, pinned.usd_per_second_with_audio):
+            if rate is not None:
+                assert rate == rate.quantize(Decimal("0.0001")), endpoint

@@ -3,6 +3,7 @@
 # loading the provider adapter. Prices and duration rules come from the free /estimate on our
 # account (9 Dec 2026); nothing was generated. Quality is filled only from our own evaluation.
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
@@ -108,35 +109,34 @@ def _model(
     )
 
 
-# Keyed by the Higgsfield endpoint, in the order GET /video-models lists them. Rates are the
-# 10-second quote (rounded to the cent) divided by ten, so a clip's catalogue cost can differ from
-# Higgsfield's quote by under a cent per second: the list is an indication, and a job is admitted
-# on its own /estimate.
+# Keyed by the Higgsfield endpoint, in the order GET /video-models lists them. Rates are the exact
+# per-second rates in Higgsfield's quote (9 Dec 2026). Kling 4.0 Flash quotes dollars, so its rate
+# (0.094) is checked against that quote instead of the rate text.
 PINNED_VIDEO_MODELS: Final[Mapping[str, PinnedVideoModel]] = MappingProxyType(
     {
         "kling-video/v3.0/std/text-to-video": _model(
-            "Kling 3.0 Std", "720p", _range(3, 15), "0.071", "0.107"
+            "Kling 3.0 Std", "720p", _range(3, 15), "0.0714", "0.1071"
         ),
         "kling-video/v3.0/pro/text-to-video": _model(
-            "Kling 3.0 Pro", "1080p", _range(3, 15), "0.096", "0.144"
+            "Kling 3.0 Pro", "1080p", _range(3, 15), "0.0962", "0.1443"
         ),
         "kling-video/v2.6/pro/text-to-video": _model(
-            "Kling 2.6 Pro", "1080p", _fixed(5, 10), "0.067", "0.133"
+            "Kling 2.6 Pro", "1080p", _fixed(5, 10), "0.0666", "0.1332"
         ),
         # Longest lengths found with the free /estimate (9 Dec): the error text names the maximum.
-        "alibaba/wan-3.0/text-to-video": _model("Wan 3.0", "720p", _range(2, 30), "0.075"),
-        "wan/v2.7/text-to-video": _model("Wan 2.7", "720p", _range(2, 15), "0.075"),
-        "wan/v2.6/text-to-video": _model("Wan 2.6", "720p", _fixed(5, 10, 15), "0.075"),
-        "kling-video/v4.0/text-to-video": _model("Kling 4.0", "720p", _range(3, 30), "0.126"),
+        "alibaba/wan-3.0/text-to-video": _model("Wan 3.0", "720p", _range(2, 30), "0.0750"),
+        "wan/v2.7/text-to-video": _model("Wan 2.7", "720p", _range(2, 15), "0.0750"),
+        "wan/v2.6/text-to-video": _model("Wan 2.6", "720p", _fixed(5, 10, 15), "0.0752"),
+        "kling-video/v4.0/text-to-video": _model("Kling 4.0", "720p", _range(3, 30), "0.1257"),
         "kling-video/v4.0-flash/text-to-video": _model(
             "Kling 4.0 Flash", "720p", _range(3, 20), "0.094"
         ),
         # 10 s at 720p is $2.65, over the $2.50 cap: 9 s is the longest clip that fits.
         "bytedance/seedance-2.5/text-to-video": _model(
-            "Seedance 2.5", "720p", _range(4, 30), "0.265"
+            "Seedance 2.5", "720p", _range(4, 30), "0.2647"
         ),
         "bytedance/seedance-2.0/text-to-video": _model(
-            "Seedance 2.0", "720p", _range(4, 15), "0.174"
+            "Seedance 2.0", "720p", _range(4, 15), "0.1735"
         ),
     }
 )
@@ -146,6 +146,23 @@ def unpinned_video_models(enabled: tuple[str, ...]) -> tuple[str, ...]:
     # Names in VIDEO_MODELS the catalogue does not have (a typo); the API and worker refuse to
     # start on them instead of listing fewer models without a word.
     return tuple(model for model in enabled if model not in PINNED_VIDEO_MODELS)
+
+
+_QUOTED_RATE = re.compile(r"\$(\d+\.\d+)")
+
+
+def quote_states_rates(model: PinnedVideoModel, quote_text: str) -> bool:
+    """True when the model's pinned rates all appear as dollar amounts in its rate text.
+
+    A rate that changed (or moved to another resolution) makes the job fail closed instead of
+    running at a price the catalogue and the cap never saw. The audio rate counts only for a
+    model with an audio switch.
+    """
+    quoted = {Decimal(amount) for amount in _QUOTED_RATE.findall(quote_text)}
+    pinned = {model.usd_per_second}
+    if model.usd_per_second_with_audio is not None:
+        pinned.add(model.usd_per_second_with_audio)
+    return pinned <= quoted
 
 
 def clip_cost_usd(model: PinnedVideoModel, seconds: int, *, audio: bool) -> Decimal:
