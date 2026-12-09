@@ -41,6 +41,7 @@ from app.services.approval_gate import (
     evaluate,
     manifest_sha256,
     media_blockers,
+    required_kinds,
     stale_findings,
 )
 from app.services.approval_placement import (
@@ -446,3 +447,11 @@ def test_the_content_hash_refuses_a_kind_the_gate_does_not_check() -> None:
     # Image text is advice, not an approval input: it must not quietly hash the brief (api#56).
     with pytest.raises(AppError, match="image_text"):
         _content_hash(ValidationInputKind.IMAGE_TEXT, prompt="p", caption="c", checksum=None)
+
+
+@pytest.mark.parametrize("post_format", list(PostFormat))
+def test_every_image_format_needs_a_validated_image(post_format: PostFormat) -> None:
+    # A Story image skipped the image check before NRC-32; every format we have is an image.
+    kinds = required_kinds(caption="c", post_format=post_format)
+
+    assert ValidationInputKind.IMAGE in kinds

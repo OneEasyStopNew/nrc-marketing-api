@@ -71,7 +71,8 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
   `recruitment_phase`): an end date that has passed (the end instant counts as passed) or a start
   date still ahead blocks with `STUDY_CLOSED` even while the stored status says `recruiting`. A
   bound the source did not give does not limit the window (open-ended or unknown).
-- Brief always, caption when there is one, image for `feed_image` (Facebook or Instagram): each
+- Brief always, caption when there is one, image for `feed_image` and `story_image` (Facebook or
+  Instagram; Story images since NRC-32): each
   needs a stored succeeded run of this version against the active policy version, with
   `input_hash` equal to the text now
   (`sha256("kind:text")`) or, for the image, the asset's `checksum_sha256` and the same asset id

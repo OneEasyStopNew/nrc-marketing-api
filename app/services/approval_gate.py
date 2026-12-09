@@ -87,8 +87,9 @@ from app.services.approval_placement import DispatchPlacement, missing_fields
 from app.services.image_run_pins import ImageRunPin
 from app.services.validations import input_hash
 
-# Formats published as an image: the version needs a validated image to be approved.
-IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE})
+# Formats published as an image: the version needs a validated image to be approved. A Story
+# image is checked like a feed image (NRC-32).
+IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE})
 _KIND_ORDER: Final = tuple(ValidationInputKind)
 # Outcomes from least to most strict, and the rule results a person must still settle (as in
 # app.services.rules).
