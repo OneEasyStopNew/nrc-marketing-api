@@ -22,6 +22,7 @@ from app.schemas.ad_runs import (
     AdRunEventList,
     AdRunPage,
     AdRunRead,
+    AdRunResultsRead,
     StudyAdSettingsRead,
 )
 from app.schemas.ad_spend import AdCampaignPage, AdPage, AdSpendSummaryRead, AdSpendSyncRequestRead
@@ -130,6 +131,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AdRunEventList,
         AdRunPage,
         AdRunRead,
+        AdRunResultsRead,
         AdSpendSummaryRead,
         AdSpendSyncRequestRead,
         ApprovalHistory,
