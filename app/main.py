@@ -56,6 +56,7 @@ from app.services.linkedin_api import HttpLinkedInApi
 from app.services.media import configure_pillow
 from app.services.meta_graph import HttpMetaGraph
 from app.services.providers.meta_ads_api import build_meta_ads_api
+from app.services.providers.pinned_video_models import unpinned_video_models
 from app.services.publication_approval import build_approval_guard
 from app.services.storage import ObjectStorage
 from app.services.threads_accounts import threads_config
@@ -74,6 +75,8 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
+    if unknown := unpinned_video_models(settings.video_models):
+        raise ValueError(f"VIDEO_MODELS names models that are not pinned: {', '.join(unknown)}")
     configure_pillow(settings)
     engine = create_engine(settings)
     tracer_provider = app.state.tracer_provider

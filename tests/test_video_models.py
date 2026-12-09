@@ -7,11 +7,13 @@ from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 
 from app.core.config import get_settings
+from app.main import create_app, lifespan
 from app.models.enums import VideoAudioSupport
 from app.schemas.video_models import VideoAudioFilter, VideoModelList, VideoSort
 from app.services import video_models
@@ -21,7 +23,10 @@ from app.services.providers.pinned_video_models import (
     VideoQuality,
     clip_cost_usd,
     max_seconds_under_cap,
+    unpinned_video_models,
 )
+from app.workers.common import WorkerConfigError
+from app.workers.connector import check_worker_settings
 from tests.conftest import AuthHeaders, World
 
 VIDEO_MODELS = "/v1/marketing/video-models"
@@ -39,6 +44,15 @@ def three_video_models() -> Iterator[None]:
     # Cleared again on teardown, so later tests never see these cached settings.
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("VIDEO_MODELS", f"{PIXVERSE},{WAN_26},{KLING_26}")
+        get_settings.cache_clear()
+        yield
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+def typo_video_models() -> Iterator[None]:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("VIDEO_MODELS", f"{PIXVERSE},typo/model")
         get_settings.cache_clear()
         yield
     get_settings.cache_clear()
@@ -95,6 +109,50 @@ def test_a_duration_rule_allows_only_its_lengths(
     rule: DurationRule, seconds: int, allowed: bool
 ) -> None:
     assert rule.allows(seconds) is allowed
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"min_seconds": 0, "max_seconds": 0},
+        {"min_seconds": 0, "max_seconds": 5},
+        {"min_seconds": 6, "max_seconds": 5},
+        {"fixed": (0, 5)},
+        {"fixed": (-1,)},
+    ],
+)
+def test_a_duration_rule_that_would_allow_zero_seconds_is_refused(
+    kwargs: dict[str, Any],
+) -> None:
+    with pytest.raises(ValueError, match="DurationRule"):
+        DurationRule(**kwargs)
+
+
+def test_a_models_audio_support_follows_its_audio_price() -> None:
+    for endpoint, pinned in PINNED_VIDEO_MODELS.items():
+        priced = pinned.usd_per_second_with_audio is not None
+        assert (pinned.audio is VideoAudioSupport.OPTIONAL) is priced, endpoint
+
+
+def test_unknown_video_model_names_are_reported_not_skipped() -> None:
+    assert unpinned_video_models((PIXVERSE, "wan/v2.6/text-to-vdeo")) == ("wan/v2.6/text-to-vdeo",)
+    assert unpinned_video_models((PIXVERSE, WAN_26)) == ()
+    assert unpinned_video_models(()) == ()
+
+
+def test_the_worker_refuses_to_start_on_an_unpinned_video_model() -> None:
+    settings = get_settings().model_copy(update={"video_models": (PIXVERSE, "typo/model")})
+
+    with pytest.raises(WorkerConfigError, match=r"VIDEO_MODELS.*typo/model"):
+        check_worker_settings(settings)
+
+
+@pytest.mark.usefixtures("typo_video_models")
+async def test_the_api_refuses_to_start_on_an_unpinned_video_model() -> None:
+    with pytest.raises(ValueError, match=r"VIDEO_MODELS.*typo/model"):
+        async with lifespan(create_app()):
+            pass
 
 
 def test_a_model_without_an_audio_price_refuses_to_quote_sound() -> None:

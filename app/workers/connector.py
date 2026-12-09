@@ -94,6 +94,7 @@ from app.services.providers.higgsfield import (
 )
 from app.services.providers.ocr import OcrProvider, ocr_from_settings
 from app.services.providers.pinned_models import PINNED_MODELS
+from app.services.providers.pinned_video_models import unpinned_video_models
 from app.services.providers.prompt_templates import (
     PromptTemplate,
     PromptTemplateError,
@@ -1415,6 +1416,8 @@ def check_worker_settings(settings: Settings) -> None:
         settings.image_read_timeout_seconds >= lease_seconds(settings)
     ):
         problems.append("IMAGE_READ_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS")
+    if unknown := unpinned_video_models(settings.video_models):
+        problems.append(f"VIDEO_MODELS names models that are not pinned: {', '.join(unknown)}")
     if problems:
         # Refused at start, never per job; live never falls back to the simulator.
         raise WorkerConfigError(f"Live model settings refused: {'; '.join(problems)}")

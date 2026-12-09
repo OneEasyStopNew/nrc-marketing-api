@@ -21,6 +21,13 @@ class DurationRule:
     min_seconds: int = 0
     max_seconds: int = 0
 
+    def __post_init__(self) -> None:
+        # An empty rule would allow 0 seconds: a catalogue row needs a list or a 1..max range.
+        if not self.fixed and not 1 <= self.min_seconds <= self.max_seconds:
+            raise ValueError("DurationRule needs a fixed list or 1 <= min_seconds <= max_seconds")
+        if any(seconds < 1 for seconds in self.fixed):
+            raise ValueError("DurationRule lengths must be at least one second")
+
     def allows(self, seconds: int) -> bool:
         if self.fixed:
             return seconds in self.fixed
@@ -77,23 +84,22 @@ class PinnedVideoModel:
 _CHECKED: Final = date(2026, 12, 9)
 _OURS: Final = 2000
 _PIXVERSE_PROMPT_CHARS: Final = 5000
-_ON: Final = VideoAudioSupport.OPTIONAL
-_OFF: Final = VideoAudioSupport.NONE
 
 
 def _model(
     label: str,
     resolution: str,
-    audio: VideoAudioSupport,
     durations: DurationRule,
     rate: str,
     rate_with_audio: str | None = None,
     max_prompt_chars: int = _OURS,
 ) -> PinnedVideoModel:
+    # Audio support follows from the audio price, so a row cannot show a sound price next to
+    # "none" or an audio switch with no price.
     return PinnedVideoModel(
         label=label,
         resolution=resolution,
-        audio=audio,
+        audio=VideoAudioSupport.OPTIONAL if rate_with_audio else VideoAudioSupport.NONE,
         durations=durations,
         max_prompt_chars=max_prompt_chars,
         usd_per_second=Decimal(rate),
@@ -103,38 +109,46 @@ def _model(
 
 
 # Keyed by the Higgsfield endpoint, in the order GET /video-models lists them. Rates are the
-# 10-second quote divided by ten (a 5-second quote is half of it: the price is linear).
+# 10-second quote (rounded to the cent) divided by ten, so a clip's catalogue cost can differ from
+# Higgsfield's quote by under a cent per second: the list is an indication, and a job is admitted
+# on its own /estimate.
 PINNED_VIDEO_MODELS: Final[Mapping[str, PinnedVideoModel]] = MappingProxyType(
     {
         "pixverse/v6/text-to-video": _model(
-            "PixVerse 6", "720p", _ON, _range(1, 15), "0.045", "0.06", _PIXVERSE_PROMPT_CHARS
+            "PixVerse 6", "720p", _range(1, 15), "0.045", "0.06", _PIXVERSE_PROMPT_CHARS
         ),
         "kling-video/v3.0/std/text-to-video": _model(
-            "Kling 3.0 Std", "720p", _ON, _range(3, 15), "0.071", "0.107"
+            "Kling 3.0 Std", "720p", _range(3, 15), "0.071", "0.107"
         ),
         "kling-video/v3.0/pro/text-to-video": _model(
-            "Kling 3.0 Pro", "1080p", _ON, _range(3, 15), "0.096", "0.144"
+            "Kling 3.0 Pro", "1080p", _range(3, 15), "0.096", "0.144"
         ),
         "kling-video/v2.6/pro/text-to-video": _model(
-            "Kling 2.6 Pro", "1080p", _ON, _fixed(5, 10), "0.067", "0.133"
+            "Kling 2.6 Pro", "1080p", _fixed(5, 10), "0.067", "0.133"
         ),
         # Wan 3.0 accepted 16 s; its maximum above that was not probed, so 16 is our bound.
-        "alibaba/wan-3.0/text-to-video": _model("Wan 3.0", "720p", _OFF, _range(2, 16), "0.075"),
-        "wan/v2.7/text-to-video": _model("Wan 2.7", "720p", _OFF, _range(2, 15), "0.075"),
-        "wan/v2.6/text-to-video": _model("Wan 2.6", "720p", _OFF, _fixed(5, 10, 15), "0.075"),
-        "kling-video/v4.0/text-to-video": _model("Kling 4.0", "720p", _OFF, _range(3, 16), "0.126"),
+        "alibaba/wan-3.0/text-to-video": _model("Wan 3.0", "720p", _range(2, 16), "0.075"),
+        "wan/v2.7/text-to-video": _model("Wan 2.7", "720p", _range(2, 15), "0.075"),
+        "wan/v2.6/text-to-video": _model("Wan 2.6", "720p", _fixed(5, 10, 15), "0.075"),
+        "kling-video/v4.0/text-to-video": _model("Kling 4.0", "720p", _range(3, 16), "0.126"),
         "kling-video/v4.0-flash/text-to-video": _model(
-            "Kling 4.0 Flash", "720p", _OFF, _range(3, 16), "0.094"
+            "Kling 4.0 Flash", "720p", _range(3, 16), "0.094"
         ),
         # 10 s at 720p is $2.65, over the $2.50 cap: 9 s is the longest clip that fits.
         "bytedance/seedance-2.5/text-to-video": _model(
-            "Seedance 2.5", "720p", _OFF, _range(4, 16), "0.265"
+            "Seedance 2.5", "720p", _range(4, 16), "0.265"
         ),
         "bytedance/seedance-2.0/text-to-video": _model(
-            "Seedance 2.0", "720p", _OFF, _range(4, 15), "0.174"
+            "Seedance 2.0", "720p", _range(4, 15), "0.174"
         ),
     }
 )
+
+
+def unpinned_video_models(enabled: tuple[str, ...]) -> tuple[str, ...]:
+    # Names in VIDEO_MODELS the catalogue does not have (a typo); the API and worker refuse to
+    # start on them instead of listing fewer models without a word.
+    return tuple(model for model in enabled if model not in PINNED_VIDEO_MODELS)
 
 
 def clip_cost_usd(model: PinnedVideoModel, seconds: int, *, audio: bool) -> Decimal:

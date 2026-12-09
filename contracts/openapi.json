@@ -36978,7 +36978,7 @@
           "usd_per_second": {
             "type": "string",
             "title": "Usd Per Second",
-            "description": "Provider estimate per second of silent video, as a decimal string. An estimate, not the billed amount."
+            "description": "Provider estimate per second of silent video, as a decimal string. An estimate from rounded cent quotes (under a cent per second off), not the billed amount."
           },
           "usd_per_second_with_audio": {
             "anyOf": [

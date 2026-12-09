@@ -50,7 +50,7 @@ class VideoModel(ApiModel):
     max_prompt_chars: int
     usd_per_second: Decimal = Field(
         description="Provider estimate per second of silent video, as a decimal string. An "
-        "estimate, not the billed amount."
+        "estimate from rounded cent quotes (under a cent per second off), not the billed amount."
     )
     usd_per_second_with_audio: Decimal | None = Field(
         description="Estimate per second with sound; null when the model has no audio switch."
