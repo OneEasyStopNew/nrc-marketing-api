@@ -61,8 +61,8 @@ class PinnedVideoModel:
     resolution: str
     audio: VideoAudioSupport
     durations: DurationRule
-    # Whole prompt sent (style template plus brief). PixVerse 6 states 5,000; for the others the
-    # estimate enforces none, so this is our bound until the first paid clip shows the real one.
+    # Whole prompt sent (style template plus brief). PixVerse 6 enforces 5,000; the other models
+    # accepted 10,000 at /estimate, so 5,000 is our bound for all until a paid submit shows a limit.
     max_prompt_chars: int
     # Provider estimate in USD per second of video at the pinned resolution, audio off and on
     # (None: no audio option). An estimate, never the billed amount.
@@ -82,8 +82,7 @@ class PinnedVideoModel:
 
 
 _CHECKED: Final = date(2026, 12, 9)
-_OURS: Final = 2000
-_PIXVERSE_PROMPT_CHARS: Final = 5000
+_PROMPT_CHARS: Final = 5000
 
 
 def _model(
@@ -92,7 +91,7 @@ def _model(
     durations: DurationRule,
     rate: str,
     rate_with_audio: str | None = None,
-    max_prompt_chars: int = _OURS,
+    max_prompt_chars: int = _PROMPT_CHARS,
 ) -> PinnedVideoModel:
     # Audio support follows from the audio price, so a row cannot show a sound price next to
     # "none" or an audio switch with no price.
@@ -114,9 +113,7 @@ def _model(
 # on its own /estimate.
 PINNED_VIDEO_MODELS: Final[Mapping[str, PinnedVideoModel]] = MappingProxyType(
     {
-        "pixverse/v6/text-to-video": _model(
-            "PixVerse 6", "720p", _range(1, 15), "0.045", "0.06", _PIXVERSE_PROMPT_CHARS
-        ),
+        "pixverse/v6/text-to-video": _model("PixVerse 6", "720p", _range(1, 15), "0.045", "0.06"),
         "kling-video/v3.0/std/text-to-video": _model(
             "Kling 3.0 Std", "720p", _range(3, 15), "0.071", "0.107"
         ),
