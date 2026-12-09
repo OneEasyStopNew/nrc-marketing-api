@@ -416,7 +416,7 @@ async def _approval_tables(test_env: IntegrationEnv) -> set[str]:
 
 
 # NRC-12 ads (b5d2e8a4c6f1) sits on this revision.
-AD_IRB_DOWN_REVISION: Final = "b7e3c91d4a52"
+AD_IRB_DOWN_REVISION: Final = "46b9077ad6c3"
 AD_IRB_COLUMNS: Final = (
     "post_for_ad",
     "irb_reference",
