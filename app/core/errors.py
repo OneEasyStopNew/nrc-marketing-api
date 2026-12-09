@@ -297,6 +297,13 @@ class PublicationExistsError(ConflictError):
     default_message = "This version already has a publication for that account."
 
 
+class PublicationBatchNotAllowedError(ConflictError):
+    # NRC-68: one or more accounts of a batch failed their checks, so nothing was created.
+    # details.accounts lists every failing account (PublicationBatchRefusal).
+    code = "PUBLICATION_BATCH_NOT_ALLOWED"
+    default_message = "Some accounts cannot take this post. Nothing was created."
+
+
 class PublicationStateError(ConflictError):
     # details.state, and details.residual_risk when the post may already be live.
     code = "PUBLICATION_STATE_CONFLICT"

@@ -1,0 +1,512 @@
+{
+  "_note": "NRC-68 sample responses for one post to several accounts with one approval and one publish. All data is synthetic; ids, hashes and permalinks are made up. Validated against the API schemas by tests/test_contract.py. CONTRACT ONLY: until NRC-68's code lands, POST/GET /publication-batches and any approval call with more than one account answer 501 NOT_IMPLEMENTED (example not_implemented_yet); one account works as before. Flow: GET approval-manifest with channel_account_ids repeated per account -> POST /approvals with the same channel_account_ids, manifest_sha256 and expected_sequence -> POST /publication-batches with channel_account_ids -> poll GET /publication-batches/{batch_id}. Each item is a normal publication: retry a failed one with POST /publications/{id}/retry; the others are never touched. See docs/publication-batches.md.",
+  "manifest_two_accounts": {
+    "request": "GET /v1/marketing/creatives/8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d/approval-manifest?channel_account_ids=2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e&channel_account_ids=6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f  (Instagram image draft, also going to a Facebook Page)",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_id": "8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d",
+      "creative_version": 2,
+      "manifest": {
+        "manifest_schema": "approval-manifest-v2",
+        "creative": {
+          "creative_id": "8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d",
+          "version": 2,
+          "authors": [
+            "creator-priya"
+          ]
+        },
+        "content": {
+          "prompt": "Invite adults with type 2 diabetes to learn about a research study.",
+          "caption": "This is a research study. Taking part is voluntary. See if you may be eligible.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "instagram",
+          "post_format": "feed_image",
+          "channel_account_id": null,
+          "channel_accounts": [
+            {
+              "channel_account_id": "2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e",
+              "channel": "facebook"
+            },
+            {
+              "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+              "channel": "instagram"
+            }
+          ],
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "0e2a4c6e-8b1d-4f3a-9c5e-7a9b1d3f5c80",
+          "checksum_sha256": "5b7d9f1a3c5e7a9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7a",
+          "s3_version_id": "Qm7rT2kLp9xVb4nWc8yZd1sFh6jGe3aU",
+          "mime_type": "image/jpeg",
+          "size_bytes": 612480,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 2
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "4d6f8a0c-2e4a-4b6d-8f0a-1c3e5a7b9d44",
+            "outcome": "PASS",
+            "input_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+            "policy_bundle_version": 2
+          },
+          {
+            "input_kind": "text",
+            "validation_run_id": "5e7a9b1d-3f5a-4c7e-9a1b-2d4f6a8c0e55",
+            "outcome": "PASS",
+            "input_hash": "2222222222222222222222222222222222222222222222222222222222222222",
+            "policy_bundle_version": 2
+          },
+          {
+            "input_kind": "image",
+            "validation_run_id": "6f8a0c2e-4a6b-4d8f-a0b2-3e5a7c9d1f66",
+            "outcome": "PASS",
+            "input_hash": "5b7d9f1a3c5e7a9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7a",
+            "policy_bundle_version": 2
+          }
+        ],
+        "media_authorizations": []
+      },
+      "manifest_sha256": "d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a4c6e8b0d2f4a6c8e0b2d4f6",
+      "approvable": true,
+      "blockers": [],
+      "adjudications_required": [],
+      "latest_sequence": 0
+    }
+  },
+  "manifest_blocked_channel_rules": {
+    "request": "GET /v1/marketing/creatives/8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d/approval-manifest?channel_account_ids=4e6a8c0d-2f1b-4d3e-a5c7-9b1d3f5a7c90&channel_account_ids=6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f  (the active policy has a Facebook-only rule the Instagram draft was not checked against)",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_id": "8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d",
+      "creative_version": 2,
+      "manifest": {
+        "manifest_schema": "approval-manifest-v2",
+        "creative": {
+          "creative_id": "8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d",
+          "version": 2,
+          "authors": [
+            "creator-priya"
+          ]
+        },
+        "content": {
+          "prompt": "Invite adults with type 2 diabetes to learn about a research study.",
+          "caption": "This is a research study. Taking part is voluntary. See if you may be eligible.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "instagram",
+          "post_format": "feed_image",
+          "channel_account_id": null,
+          "channel_accounts": [
+            {
+              "channel_account_id": "4e6a8c0d-2f1b-4d3e-a5c7-9b1d3f5a7c90",
+              "channel": "facebook"
+            },
+            {
+              "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+              "channel": "instagram"
+            }
+          ],
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "0e2a4c6e-8b1d-4f3a-9c5e-7a9b1d3f5c80",
+          "checksum_sha256": "5b7d9f1a3c5e7a9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7a",
+          "s3_version_id": "Qm7rT2kLp9xVb4nWc8yZd1sFh6jGe3aU",
+          "mime_type": "image/jpeg",
+          "size_bytes": 612480,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 2
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "4d6f8a0c-2e4a-4b6d-8f0a-1c3e5a7b9d44",
+            "outcome": "PASS",
+            "input_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+            "policy_bundle_version": 2
+          },
+          {
+            "input_kind": "text",
+            "validation_run_id": "5e7a9b1d-3f5a-4c7e-9a1b-2d4f6a8c0e55",
+            "outcome": "PASS",
+            "input_hash": "2222222222222222222222222222222222222222222222222222222222222222",
+            "policy_bundle_version": 2
+          },
+          {
+            "input_kind": "image",
+            "validation_run_id": "6f8a0c2e-4a6b-4d8f-a0b2-3e5a7c9d1f66",
+            "outcome": "PASS",
+            "input_hash": "5b7d9f1a3c5e7a9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7a",
+            "policy_bundle_version": 2
+          }
+        ],
+        "media_authorizations": []
+      },
+      "manifest_sha256": "e5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7",
+      "approvable": false,
+      "blockers": [
+        {
+          "code": "CHANNEL_RULES_NOT_CHECKED",
+          "message": "The active policy has a Facebook rule this Instagram draft was not checked against. Drop the Page or validate a Facebook draft.",
+          "input_kind": null,
+          "validation_run_id": null,
+          "rule_id": "FB-ADS-04",
+          "channel_account_id": "4e6a8c0d-2f1b-4d3e-a5c7-9b1d3f5a7c90"
+        }
+      ],
+      "adjudications_required": [],
+      "latest_sequence": 0
+    }
+  },
+  "manifest_blocked_facebook_draft_to_instagram": {
+    "request": "GET /v1/marketing/creatives/8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d/approval-manifest?channel_account_ids=2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e&channel_account_ids=9d1f3b5a-7c2e-4e6a-b8d0-1f3b5d7a9c22  (a Facebook draft cannot go to Instagram)",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_id": "8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d",
+      "creative_version": 2,
+      "manifest": {
+        "manifest_schema": "approval-manifest-v2",
+        "creative": {
+          "creative_id": "8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d",
+          "version": 2,
+          "authors": [
+            "creator-priya"
+          ]
+        },
+        "content": {
+          "prompt": "Invite adults with type 2 diabetes to learn about a research study.",
+          "caption": "This is a research study. Taking part is voluntary. See if you may be eligible.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "facebook",
+          "post_format": "feed_image",
+          "channel_account_id": null,
+          "channel_accounts": [
+            {
+              "channel_account_id": "2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e",
+              "channel": "facebook"
+            },
+            {
+              "channel_account_id": "9d1f3b5a-7c2e-4e6a-b8d0-1f3b5d7a9c22",
+              "channel": "instagram"
+            }
+          ],
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "0e2a4c6e-8b1d-4f3a-9c5e-7a9b1d3f5c80",
+          "checksum_sha256": "5b7d9f1a3c5e7a9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7a",
+          "s3_version_id": "Qm7rT2kLp9xVb4nWc8yZd1sFh6jGe3aU",
+          "mime_type": "image/png",
+          "size_bytes": 612480,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 2
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "4d6f8a0c-2e4a-4b6d-8f0a-1c3e5a7b9d44",
+            "outcome": "PASS",
+            "input_hash": "1111111111111111111111111111111111111111111111111111111111111111",
+            "policy_bundle_version": 2
+          },
+          {
+            "input_kind": "text",
+            "validation_run_id": "5e7a9b1d-3f5a-4c7e-9a1b-2d4f6a8c0e55",
+            "outcome": "PASS",
+            "input_hash": "2222222222222222222222222222222222222222222222222222222222222222",
+            "policy_bundle_version": 2
+          },
+          {
+            "input_kind": "image",
+            "validation_run_id": "6f8a0c2e-4a6b-4d8f-a0b2-3e5a7c9d1f66",
+            "outcome": "PASS",
+            "input_hash": "5b7d9f1a3c5e7a9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7a",
+            "policy_bundle_version": 2
+          }
+        ],
+        "media_authorizations": []
+      },
+      "manifest_sha256": "f6b8d0a2c4e6f8a0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d0f2a4c6e8",
+      "approvable": false,
+      "blockers": [
+        {
+          "code": "ACCOUNT_FORMAT_NOT_SUPPORTED",
+          "message": "A Facebook draft can't go to an Instagram account (Instagram takes no PNG and no links). Drop the account or make an Instagram draft.",
+          "input_kind": null,
+          "validation_run_id": null,
+          "rule_id": null,
+          "channel_account_id": "9d1f3b5a-7c2e-4e6a-b8d0-1f3b5d7a9c22"
+        }
+      ],
+      "adjudications_required": [],
+      "latest_sequence": 0
+    }
+  },
+  "batch_created": {
+    "request": "POST /v1/marketing/publication-batches  (publisher, Idempotency-Key: 7a2c...)  {\"creative_id\": \"8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d\", \"creative_version\": 2, \"approval_id\": \"b7c9e1f3-5a2d-4c6e-8f0a-3b5d7f9a1c2e\", \"approval_manifest_hash\": \"6e1f3a5c7b9d2e4f6a8c0b1d3e5f7a9c2b4d6f8a0c1e3b5d7f9a2c4e6b8d0f1a\", \"channel_account_ids\": [\"2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e\", \"6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f\"], \"content_type\": \"image\", \"asset_id\": \"0e2a4c6e-8b1d-4f3a-9c5e-7a9b1d3f5c80\", \"publish_now\": false, \"scheduled_local_time\": \"2026-12-14T09:00:00\", \"timezone\": \"America/Chicago\"}",
+    "status": 202,
+    "schema": "PublicationBatchRead",
+    "body": {
+      "batch_id": "c2e4a6b8-0d1f-4a3c-8e5b-7d9f1a3c5e70",
+      "creative_id": "8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d",
+      "creative_version": 2,
+      "approval_id": "b7c9e1f3-5a2d-4c6e-8f0a-3b5d7f9a1c2e",
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-11T16:05:00Z",
+      "items": [
+        {
+          "publication_id": "1a3c5e7a-9b2d-4f6a-8c0e-2b4d6f8a0c11",
+          "batch_id": "c2e4a6b8-0d1f-4a3c-8e5b-7d9f1a3c5e70",
+          "creative_id": "8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d",
+          "creative_version": 2,
+          "approval_id": "b7c9e1f3-5a2d-4c6e-8f0a-3b5d7f9a1c2e",
+          "approval_manifest_hash": "6e1f3a5c7b9d2e4f6a8c0b1d3e5f7a9c2b4d6f8a0c1e3b5d7f9a2c4e6b8d0f1a",
+          "channel_account_id": "2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e",
+          "channel": "facebook",
+          "content_type": "image",
+          "asset_id": "0e2a4c6e-8b1d-4f3a-9c5e-7a9b1d3f5c80",
+          "asset_ids": [
+            "0e2a4c6e-8b1d-4f3a-9c5e-7a9b1d3f5c80"
+          ],
+          "state": "SCHEDULED",
+          "state_code": null,
+          "state_message": null,
+          "version": 1,
+          "publish_now": false,
+          "scheduled_local_time": "2026-12-14T09:00:00",
+          "timezone": "America/Chicago",
+          "dispatch_at": "2026-12-14T15:00:00Z",
+          "provider_post_id": null,
+          "permalink_url": null,
+          "simulated": false,
+          "published_at": null,
+          "unknown_since": null,
+          "created_by": "publisher-sub-6f1d",
+          "created_at": "2026-12-11T16:05:00Z",
+          "updated_at": "2026-12-11T16:05:00Z",
+          "cancelled_at": null
+        },
+        {
+          "publication_id": "3c5e7a9b-1d2f-4a6c-8e0b-4d6f8a0c2e33",
+          "batch_id": "c2e4a6b8-0d1f-4a3c-8e5b-7d9f1a3c5e70",
+          "creative_id": "8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d",
+          "creative_version": 2,
+          "approval_id": "b7c9e1f3-5a2d-4c6e-8f0a-3b5d7f9a1c2e",
+          "approval_manifest_hash": "6e1f3a5c7b9d2e4f6a8c0b1d3e5f7a9c2b4d6f8a0c1e3b5d7f9a2c4e6b8d0f1a",
+          "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+          "channel": "instagram",
+          "content_type": "image",
+          "asset_id": "0e2a4c6e-8b1d-4f3a-9c5e-7a9b1d3f5c80",
+          "asset_ids": [
+            "0e2a4c6e-8b1d-4f3a-9c5e-7a9b1d3f5c80"
+          ],
+          "state": "SCHEDULED",
+          "state_code": null,
+          "state_message": null,
+          "version": 1,
+          "publish_now": false,
+          "scheduled_local_time": "2026-12-14T09:00:00",
+          "timezone": "America/Chicago",
+          "dispatch_at": "2026-12-14T15:00:00Z",
+          "provider_post_id": null,
+          "permalink_url": null,
+          "simulated": false,
+          "published_at": null,
+          "unknown_since": null,
+          "created_by": "publisher-sub-6f1d",
+          "created_at": "2026-12-11T16:05:00Z",
+          "updated_at": "2026-12-11T16:05:00Z",
+          "cancelled_at": null
+        }
+      ],
+      "counts": {
+        "QUEUED": 0,
+        "SCHEDULED": 2,
+        "VALIDATING": 0,
+        "SUBMITTING": 0,
+        "PROCESSING": 0,
+        "PUBLISHED": 0,
+        "FAILED": 0,
+        "CANCELLED": 0,
+        "BLOCKED": 0,
+        "UNKNOWN": 0
+      }
+    }
+  },
+  "batch_one_published_one_failed": {
+    "request": "GET /v1/marketing/publication-batches/c2e4a6b8-0d1f-4a3c-8e5b-7d9f1a3c5e70  (Facebook posted, Instagram failed: retry only the Instagram publication with POST /publications/3c5e7a9b-1d2f-4a6c-8e0b-4d6f8a0c2e33/retry, If-Match: \"4\")",
+    "status": 200,
+    "schema": "PublicationBatchRead",
+    "body": {
+      "batch_id": "c2e4a6b8-0d1f-4a3c-8e5b-7d9f1a3c5e70",
+      "creative_id": "8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d",
+      "creative_version": 2,
+      "approval_id": "b7c9e1f3-5a2d-4c6e-8f0a-3b5d7f9a1c2e",
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-11T16:05:00Z",
+      "items": [
+        {
+          "publication_id": "1a3c5e7a-9b2d-4f6a-8c0e-2b4d6f8a0c11",
+          "batch_id": "c2e4a6b8-0d1f-4a3c-8e5b-7d9f1a3c5e70",
+          "creative_id": "8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d",
+          "creative_version": 2,
+          "approval_id": "b7c9e1f3-5a2d-4c6e-8f0a-3b5d7f9a1c2e",
+          "approval_manifest_hash": "6e1f3a5c7b9d2e4f6a8c0b1d3e5f7a9c2b4d6f8a0c1e3b5d7f9a2c4e6b8d0f1a",
+          "channel_account_id": "2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e",
+          "channel": "facebook",
+          "content_type": "image",
+          "asset_id": "0e2a4c6e-8b1d-4f3a-9c5e-7a9b1d3f5c80",
+          "asset_ids": [
+            "0e2a4c6e-8b1d-4f3a-9c5e-7a9b1d3f5c80"
+          ],
+          "state": "PUBLISHED",
+          "state_code": null,
+          "state_message": null,
+          "version": 5,
+          "publish_now": false,
+          "scheduled_local_time": "2026-12-14T09:00:00",
+          "timezone": "America/Chicago",
+          "dispatch_at": "2026-12-14T15:00:00Z",
+          "provider_post_id": "104567890123456_789012345678955",
+          "permalink_url": "https://www.facebook.com/104567890123456/posts/789012345678955",
+          "simulated": false,
+          "published_at": "2026-12-14T15:00:05Z",
+          "unknown_since": null,
+          "created_by": "publisher-sub-6f1d",
+          "created_at": "2026-12-11T16:05:00Z",
+          "updated_at": "2026-12-14T15:00:05Z",
+          "cancelled_at": null
+        },
+        {
+          "publication_id": "3c5e7a9b-1d2f-4a6c-8e0b-4d6f8a0c2e33",
+          "batch_id": "c2e4a6b8-0d1f-4a3c-8e5b-7d9f1a3c5e70",
+          "creative_id": "8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d",
+          "creative_version": 2,
+          "approval_id": "b7c9e1f3-5a2d-4c6e-8f0a-3b5d7f9a1c2e",
+          "approval_manifest_hash": "6e1f3a5c7b9d2e4f6a8c0b1d3e5f7a9c2b4d6f8a0c1e3b5d7f9a2c4e6b8d0f1a",
+          "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+          "channel": "instagram",
+          "content_type": "image",
+          "asset_id": "0e2a4c6e-8b1d-4f3a-9c5e-7a9b1d3f5c80",
+          "asset_ids": [
+            "0e2a4c6e-8b1d-4f3a-9c5e-7a9b1d3f5c80"
+          ],
+          "state": "FAILED",
+          "state_code": "PROVIDER_PROCESSING_FAILED",
+          "state_message": "Instagram could not create the media. Retry this publication.",
+          "version": 4,
+          "publish_now": false,
+          "scheduled_local_time": "2026-12-14T09:00:00",
+          "timezone": "America/Chicago",
+          "dispatch_at": "2026-12-14T15:00:00Z",
+          "provider_post_id": null,
+          "permalink_url": null,
+          "simulated": false,
+          "published_at": null,
+          "unknown_since": null,
+          "created_by": "publisher-sub-6f1d",
+          "created_at": "2026-12-11T16:05:00Z",
+          "updated_at": "2026-12-14T15:01:10Z",
+          "cancelled_at": null
+        }
+      ],
+      "counts": {
+        "QUEUED": 0,
+        "SCHEDULED": 0,
+        "VALIDATING": 0,
+        "SUBMITTING": 0,
+        "PROCESSING": 0,
+        "PUBLISHED": 1,
+        "FAILED": 1,
+        "CANCELLED": 0,
+        "BLOCKED": 0,
+        "UNKNOWN": 0
+      }
+    }
+  },
+  "error_batch_precheck_failed": {
+    "request": "POST /v1/marketing/publication-batches  (one account is not covered by the approval, one already has this version)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_BATCH_NOT_ALLOWED",
+      "message": "Some accounts cannot take this post. Nothing was created.",
+      "request_id": "req-5c7e9a1b3d5f",
+      "details": {
+        "accounts": [
+          {
+            "channel_account_id": "4e6a8c0d-2f1b-4d3e-a5c7-9b1d3f5a7c90",
+            "reason": "ACCOUNT_NOT_COVERED",
+            "message": "The approval does not cover this account. Drop it or get an approval that covers it.",
+            "publication_id": null
+          },
+          {
+            "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+            "reason": "PUBLICATION_EXISTS",
+            "message": "This version already has a publication for that account.",
+            "publication_id": "3c5e7a9b-1d2f-4a6c-8e0b-4d6f8a0c2e33"
+          }
+        ]
+      },
+      "retryable": false
+    }
+  },
+  "not_implemented_yet": {
+    "request": "POST /v1/marketing/publication-batches  (before NRC-68's code lands)",
+    "status": 501,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "NOT_IMPLEMENTED",
+      "message": "Publishing to several accounts at once (NRC-68) is not implemented yet.",
+      "request_id": "req-0a2c4e6b8d1f",
+      "details": null,
+      "retryable": false
+    }
+  }
+}

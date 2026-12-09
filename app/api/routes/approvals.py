@@ -3,7 +3,8 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi.exceptions import RequestValidationError
 
 from app.api.deps import (
     ApprovalDecider,
@@ -13,7 +14,9 @@ from app.api.deps import (
     IdempotencyKey,
     RequestTime,
 )
+from app.core.errors import FeatureNotAvailableError
 from app.schemas.approvals import (
+    MAX_APPROVAL_ACCOUNTS,
     ApprovalCreate,
     ApprovalHistory,
     ApprovalManifestRead,
@@ -25,23 +28,62 @@ from app.services import approval_search, approvals
 
 router = APIRouter(tags=["approvals"])
 
+_MULTI_NOT_BUILT = "Approving several accounts at once (NRC-68) is not implemented yet."
+
+
+def _query_error(msg: str) -> RequestValidationError:
+    return RequestValidationError(
+        [{"loc": ("query", "channel_account_ids"), "msg": msg, "type": "value_error"}]
+    )
+
+
+async def manifest_accounts(
+    channel_account_id: Annotated[
+        UUID | None, Query(description="The channel account the post goes to.")
+    ] = None,
+    channel_account_ids: Annotated[
+        list[UUID] | None,
+        Query(
+            max_length=MAX_APPROVAL_ACCOUNTS,
+            description="NRC-68, instead of channel_account_id: repeat it for every account "
+            "the post goes to (up to 10, no repeats). One id is the same as channel_account_id. "
+            "Never both.",
+        ),
+    ] = None,
+) -> tuple[UUID, ...]:
+    # Both forms become one ordered tuple; an empty one means no account was chosen yet.
+    if channel_account_ids is None:
+        return () if channel_account_id is None else (channel_account_id,)
+    if channel_account_id is not None:
+        raise _query_error("send channel_account_id or channel_account_ids, not both")
+    if len(set(channel_account_ids)) != len(channel_account_ids):
+        raise _query_error("channel_account_ids must not repeat an account")
+    return tuple(channel_account_ids)
+
 
 @router.get(
     "/creatives/{creative_id}/approval-manifest",
     summary="What a reviewer approves, and what blocks it",
     description="The canonical manifest of one creative version (default: the current one): "
     "content, placement, image, study snapshot, active policy, latest validation runs and media "
-    "authorizations, with its SHA-256. An approval covers one channel account: ask for the "
-    "manifest with the account the post goes to, show it, and send channel_account_id, "
-    "manifest_sha256 and latest_sequence back in POST /approvals. approvable is false while any "
-    "blocker remains (PLACEMENT_MISSING without an account); every adjudications_required item "
-    "must be answered with a reason to approve.",
+    "authorizations, with its SHA-256. An approval covers the channel accounts it was asked "
+    "for: ask for the manifest with the account the post goes to, show it, and send "
+    "channel_account_id, manifest_sha256 and latest_sequence back in POST /approvals. NRC-68: "
+    "repeat channel_account_ids instead to cover up to 10 accounts with one approval "
+    "(approval-manifest-v2, placement.channel_accounts); one id gives the same v1 manifest and "
+    "hash as channel_account_id. An Instagram image draft may also cover Facebook Pages; a "
+    "Facebook draft can't cover Instagram (ACCOUNT_FORMAT_NOT_SUPPORTED), and a policy rule "
+    "for a network the draft was not checked against blocks it (CHANNEL_RULES_NOT_CHECKED). "
+    "approvable is false while any blocker remains (PLACEMENT_MISSING without an account); "
+    "every adjudications_required item must be answered with a reason to approve. More than "
+    "one account answers 501 NOT_IMPLEMENTED until NRC-68's code lands.",
     responses={
         404: {
             "model": ErrorBody,
             "description": "Creative or version not found, or a channel account the caller "
             "can't use (not in their groups, not connected, another channel or tenant).",
-        }
+        },
+        501: {"model": ErrorBody, "description": "More than one account, until NRC-68 lands."},
     },
 )
 async def get_approval_manifest(
@@ -49,13 +91,13 @@ async def get_approval_manifest(
     ctx: CreativeReader,
     db: DbSession,
     now: RequestTime,
+    accounts: Annotated[tuple[UUID, ...], Depends(manifest_accounts)],
     version: Annotated[int | None, Query(ge=1, description="Defaults to the current one.")] = None,
-    channel_account_id: Annotated[
-        UUID | None, Query(description="The channel account the post goes to.")
-    ] = None,
 ) -> ApprovalManifestRead:
+    if len(accounts) > 1:
+        raise FeatureNotAvailableError(_MULTI_NOT_BUILT)
     return await approvals.get_manifest(
-        db, ctx, creative_id, version, now, channel_account_id=channel_account_id
+        db, ctx, creative_id, version, now, channel_account_id=accounts[0] if accounts else None
     )
 
 
@@ -88,7 +130,10 @@ async def search_approvals(
     "details.current_sequence) or, for APPROVE, that names no channel account, has blockers or "
     "does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). "
     "The manifest hash covers the channel account, so a manifest loaded for one account cannot "
-    "approve another (409 APPROVAL_MANIFEST_MISMATCH). Authors of the "
+    "approve another (409 APPROVAL_MANIFEST_MISMATCH). NRC-68: send channel_account_ids "
+    "instead of channel_account_id (never both) with the same accounts, in the same order, as "
+    "the manifest; more than one answers 501 NOT_IMPLEMENTED until NRC-68's code lands. "
+    "Authors of the "
     "content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on "
     "the same manifest again, or the same Idempotency-Key, returns the recorded decision with "
     "Idempotent-Replayed: true.",
@@ -104,6 +149,7 @@ async def search_approvals(
             "description": "APPROVAL_MANIFEST_MISMATCH, DECISION_CONFLICT, APPROVAL_NOT_ALLOWED "
             "or IDEMPOTENCY_KEY_REUSED.",
         },
+        501: {"model": ErrorBody, "description": "More than one account, until NRC-68 lands."},
     },
 )
 async def create_approval(
@@ -115,6 +161,14 @@ async def create_approval(
     now: RequestTime,
     response: Response,
 ) -> ApprovalRead:
+    accounts = body.account_ids
+    if len(accounts) > 1:
+        raise FeatureNotAvailableError(_MULTI_NOT_BUILT)
+    if body.channel_account_ids is not None:
+        # One id in the list is the single-account request: same manifest, hash and fingerprint.
+        body = body.model_copy(
+            update={"channel_account_id": accounts[0], "channel_account_ids": None}
+        )
     approval, replayed = await approvals.decide(db, ctx, body, idempotency_key, rules, now)
     if replayed:
         response.headers["Idempotent-Replayed"] = "true"

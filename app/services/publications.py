@@ -645,6 +645,8 @@ async def media_ids(db: AsyncSession, publication: Publication) -> tuple[UUID, .
 def to_summary(publication: Publication, asset_ids: tuple[UUID, ...]) -> PublicationSummary:
     return PublicationSummary(
         publication_id=publication.id,
+        # NRC-68 contract step: batches are not stored yet, so every publication is a single one.
+        batch_id=None,
         creative_id=publication.creative_id,
         creative_version=publication.creative_version,
         approval_id=publication.approval_id,

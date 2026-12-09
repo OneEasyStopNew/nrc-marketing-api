@@ -618,6 +618,7 @@ async def _reads(
             live = _findings(approval, current, latest_sequence, now)
             reasons = _ordered({f.reason for f in live} | set(reasons))
             fresh = not reasons
+        manifest = ApprovalManifest.model_validate(approval.manifest)
         reads.append(
             ApprovalRead(
                 approval_id=approval.id,
@@ -626,7 +627,8 @@ async def _reads(
                 sequence=approval.sequence,
                 decision=approval.decision,
                 manifest_sha256=approval.manifest_sha256,
-                manifest=ApprovalManifest.model_validate(approval.manifest),
+                manifest=manifest,
+                channel_account_ids=manifest.placement.account_ids,
                 approver_sub=approval.approver_sub,
                 approver_name=names.get(approval.approver_sub),
                 approver_roles=approval.approver_roles,

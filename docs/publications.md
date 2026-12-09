@@ -5,7 +5,8 @@ time, and sees the confirmed outcome. Builds on NRC-13 (connected accounts, encr
 tokens), NRC-31 (social sets, the publish gate, the capability registry) and NRC-6 (the durable
 job/outbox worker). Instagram runs on the same records and worker:
 [instagram-publishing.md](instagram-publishing.md) (NRC-15). Frontend samples:
-`contracts/examples/publications.json` and `instagram_publications.json`.
+`contracts/examples/publications.json` and `instagram_publications.json`. One post to several
+accounts with one approval: [publication-batches.md](publication-batches.md) (NRC-68).
 
 ## API (role `publisher`, capability `publication:manage`)
 
