@@ -14,7 +14,7 @@ on, since the tenant row keeps only the latest change. Tenant-isolated (forced R
 the owner script only, so neither the API nor the worker role gets a grant.
 
 Revision ID: 578e64c25f2e
-Revises: 46b9077ad6c3
+Revises: b5d2e8a4c6f1
 Create Date: 2026-12-09 10:00:00.000000
 """
 
@@ -27,7 +27,7 @@ EVENTS = "one_person_mode_events"
 CURRENT_TENANT = "NULLIF(current_setting('app.tenant_id', true), '')::uuid"
 
 revision: str = "578e64c25f2e"
-down_revision: str | None = "46b9077ad6c3"
+down_revision: str | None = "b5d2e8a4c6f1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
