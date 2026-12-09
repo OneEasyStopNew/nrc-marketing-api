@@ -123,7 +123,8 @@
           "coverage_gaps": [
             {
               "rule_id": null,
-              "reason": "Semantic rules were judged by the SIMULATED model check; this is not evidence."
+              "reason": "Semantic rules were judged by the SIMULATED model check; this is not evidence.",
+              "code": "SIMULATED_REVIEW"
             }
           ]
         },
@@ -257,7 +258,8 @@
           "coverage_gaps": [
             {
               "rule_id": null,
-              "reason": "Semantic rules were judged by the SIMULATED model check; this is not evidence."
+              "reason": "Semantic rules were judged by the SIMULATED model check; this is not evidence.",
+              "code": "SIMULATED_REVIEW"
             }
           ]
         },
@@ -357,7 +359,8 @@
           "coverage_gaps": [
             {
               "rule_id": null,
-              "reason": "Semantic rules were judged by the SIMULATED model check; this is not evidence."
+              "reason": "Semantic rules were judged by the SIMULATED model check; this is not evidence.",
+              "code": "SIMULATED_REVIEW"
             }
           ]
         }

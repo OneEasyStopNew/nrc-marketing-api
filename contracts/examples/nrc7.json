@@ -73,7 +73,7 @@
       ],
       "findings": [],
       "coverage_gaps": [
-        {"rule_id": null, "reason": "Semantic rules were judged by the SIMULATED model check; this is not evidence."}
+        {"rule_id": null, "reason": "Semantic rules were judged by the SIMULATED model check; this is not evidence.", "code": "SIMULATED_REVIEW"}
       ]
     }
   },
@@ -125,7 +125,7 @@
         }
       ],
       "coverage_gaps": [
-        {"rule_id": null, "reason": "Semantic rules were judged by the SIMULATED model check; this is not evidence."}
+        {"rule_id": null, "reason": "Semantic rules were judged by the SIMULATED model check; this is not evidence.", "code": "SIMULATED_REVIEW"}
       ]
     }
   },
@@ -159,11 +159,11 @@
       ],
       "findings": [],
       "coverage_gaps": [
-        {"rule_id": "REC-01", "reason": "The model check failed (MALFORMED); a person must review this rule."},
-        {"rule_id": "REC-02", "reason": "The model check failed (MALFORMED); a person must review this rule."},
-        {"rule_id": "REC-03", "reason": "The model check failed (MALFORMED); a person must review this rule."},
-        {"rule_id": "REC-04", "reason": "The model check failed (MALFORMED); a person must review this rule."},
-        {"rule_id": "REC-05", "reason": "The model check failed (MALFORMED); a person must review this rule."}
+        {"rule_id": "REC-01", "reason": "The model check failed (MALFORMED); a person must review this rule.", "code": null},
+        {"rule_id": "REC-02", "reason": "The model check failed (MALFORMED); a person must review this rule.", "code": null},
+        {"rule_id": "REC-03", "reason": "The model check failed (MALFORMED); a person must review this rule.", "code": null},
+        {"rule_id": "REC-04", "reason": "The model check failed (MALFORMED); a person must review this rule.", "code": null},
+        {"rule_id": "REC-05", "reason": "The model check failed (MALFORMED); a person must review this rule.", "code": null}
       ]
     }
   }

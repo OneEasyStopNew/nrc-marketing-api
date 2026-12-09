@@ -20,7 +20,10 @@ Gate rules for a version:
   approver with a reason;
 - a run's outcome is explained by its rule results, and it has no coverage gap that no rule
   result covers (a whole-run gap such as missing policy context or a simulated model check).
-  Anything else the gate can't read as a settled rule fails closed.
+  The one exception is a gap whose code asks a person to look at the image (REVIEWABLE_GAPS:
+  words read with low OCR confidence): the approver acknowledges each one with a note, and only
+  when every uncovered gap of the run is such a gap. Anything else the gate can't read as a
+  settled rule fails closed.
 
 Brief and caption runs are stored by the validation worker (NRC-7), so a run queued under an
 older policy can be stored after a current one. The gate therefore reads, per kind, the newest
@@ -32,7 +35,7 @@ import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from types import MappingProxyType
 from typing import Final
@@ -77,10 +80,11 @@ from app.schemas.approvals import (
     ManifestStudy,
     ManifestValidationRun,
     RequiredAdjudication,
+    RequiredGapAcknowledgement,
 )
 from app.schemas.common import ApiModel
 from app.schemas.policies import PolicySummary
-from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
+from app.schemas.validations import CoverageGap, CoverageGapCode, RuleResult, RuleResultValue
 from app.services import image_run_pins, policies
 from app.services.approval_invalidations import StaleFinding
 from app.services.approval_placement import DispatchPlacement, missing_fields
@@ -96,6 +100,24 @@ _STRICTNESS: Final[Mapping[Outcome, int]] = MappingProxyType(
     {Outcome.PASS: 0, Outcome.NEEDS_REVIEW: 1, Outcome.FAIL: 2}
 )
 _UNSETTLED: Final = frozenset({RuleResultValue.UNABLE_TO_ASSESS, RuleResultValue.NEEDS_REVIEW})
+# Coverage gaps a reviewer may acknowledge, by code. Only a gap that a person looking at the image
+# settles: low OCR confidence (the rules ran on the text read and the vision model saw the image;
+# some words may be misread). Never a simulated read, never a gap where the text was not read at
+# all (no rule was checked), and never a gap without a code (runs stored before codes existed).
+REVIEWABLE_GAPS: Final = frozenset({CoverageGapCode.LOW_OCR_CONFIDENCE})
+# Why an image rule could not be assessed, by the code of its gap: what to do next.
+_UNREAD_MESSAGES: Final[Mapping[CoverageGapCode, str]] = MappingProxyType(
+    {
+        CoverageGapCode.OCR_FAILED: "The image's text could not be read, so this rule was not "
+        "checked. Validate the image again.",
+        CoverageGapCode.IMAGE_READ_FAILED: "The stored image could not be read in time, so this "
+        "rule was not checked. Validate the image again.",
+        CoverageGapCode.OCR_TOO_LARGE: "The image is larger than the text reader takes (10 MB), "
+        "so this rule was not checked. Use a smaller image and validate it.",
+        CoverageGapCode.DEADLINE_PASSED: "The check ran out of time before the image's text was "
+        "read, so this rule was not checked. Validate the image again.",
+    }
+)
 BLOCKER_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
     {
         BlockerCode.NOT_CURRENT_VERSION: "A newer version of this creative exists. Review that.",
@@ -188,6 +210,7 @@ class VersionState:
 class Evaluation:
     blockers: list[ApprovalBlocker]
     adjudications_required: list[RequiredAdjudication]
+    gap_acknowledgements_required: list[RequiredGapAcknowledgement] = field(default_factory=list)
 
 
 # (creative_id, version): one creative version.
@@ -659,17 +682,19 @@ def evaluate(state: VersionState, now: datetime) -> Evaluation:
     if ValidationInputKind.IMAGE in kinds and manifest.asset is None:
         blockers.append(_blocker(BlockerCode.IMAGE_MISSING))
     adjudications: list[RequiredAdjudication] = []
+    gaps: list[RequiredGapAcknowledgement] = []
     for kind in sorted(kinds, key=_KIND_ORDER.index):
         expected = _expected_hash(kind, manifest)
         if expected is None:
             continue
-        run_blockers, run_items = _run_gate(
+        run = _run_gate(
             kind, state.runs.get(kind), expected, _image_pin(manifest.asset), manifest.policy
         )
-        blockers.extend(run_blockers)
-        adjudications.extend(run_items)
+        blockers.extend(run.blockers)
+        adjudications.extend(run.adjudications_required)
+        gaps.extend(run.gap_acknowledgements_required)
     blockers.extend(media_blockers(manifest.media_authorizations, manifest.placement.channel, now))
-    return Evaluation(blockers, adjudications)
+    return Evaluation(blockers, adjudications, gaps)
 
 
 def media_blockers(
@@ -859,14 +884,14 @@ def _run_gate(
     expected_hash: str,
     expected_pin: ImageRunPin | None,
     policy: ManifestPolicy | None,
-) -> tuple[list[ApprovalBlocker], list[RequiredAdjudication]]:
+) -> Evaluation:
     is_image = kind is ValidationInputKind.IMAGE
     if run is None:
         code = BlockerCode.IMAGE_NOT_VALIDATED if is_image else BlockerCode.VALIDATION_MISSING
-        return [_blocker(code, kind=kind)], []
+        return Evaluation([_blocker(code, kind=kind)], [])
     if policy is None:
         # NO_ACTIVE_POLICY already blocks; nothing can be current without a policy.
-        return [], []
+        return Evaluation([], [])
     if (
         run.policy_bundle_id != policy.policy_bundle_id
         or run.policy_bundle_version != policy.version
@@ -875,26 +900,29 @@ def _run_gate(
         or (is_image and (expected_pin is None or run.image_pin != expected_pin))
     ):
         code = BlockerCode.IMAGE_NOT_VALIDATED if is_image else BlockerCode.VALIDATION_STALE
-        return [_blocker(code, kind=kind, run_id=run.id)], []
+        return Evaluation([_blocker(code, kind=kind, run_id=run.id)], [])
     return _result_gate(run)
 
 
-def _result_gate(run: StoredRun) -> tuple[list[ApprovalBlocker], list[RequiredAdjudication]]:
-    # The run is current; what its outcome and rule results allow.
+def _result_gate(run: StoredRun) -> Evaluation:
+    # The run is current; what its outcome, rule results and coverage gaps allow.
     blockers: list[ApprovalBlocker] = []
     items: list[RequiredAdjudication] = []
     failed = run.outcome is Outcome.FAIL
+    unread = _unread_codes(run)
     for result in run.rule_results:
         value = result.result
         if value is RuleResultValue.FAIL and result.mandatory:
             failed = True
         elif value is RuleResultValue.UNABLE_TO_ASSESS and result.mandatory:
+            unread_code = unread.get(result.rule_id)
             blockers.append(
                 _blocker(
                     BlockerCode.RULE_UNABLE_TO_ASSESS,
                     kind=run.input_kind,
                     run_id=run.id,
                     rule_id=result.rule_id,
+                    message=None if unread_code is None else _UNREAD_MESSAGES[unread_code],
                 )
             )
         elif value is RuleResultValue.NEEDS_REVIEW or value is RuleResultValue.FAIL:
@@ -910,18 +938,38 @@ def _result_gate(run: StoredRun) -> tuple[list[ApprovalBlocker], list[RequiredAd
             )
     if failed:
         # A FAIL can't be adjudicated away, so nothing else about the run matters.
-        return [_blocker(BlockerCode.VALIDATION_FAILED, kind=run.input_kind, run_id=run.id)], []
-    if uncovered_gaps(run):
+        return Evaluation(
+            [_blocker(BlockerCode.VALIDATION_FAILED, kind=run.input_kind, run_id=run.id)], []
+        )
+    reviewable = reviewable_gaps(run)
+    # All or nothing: one gap a reviewer can't clear keeps the run blocked, whatever else it has.
+    clearable = len(reviewable) == len(uncovered_gaps(run))
+    if not clearable:
         blockers.append(
             _blocker(BlockerCode.VALIDATION_INCOMPLETE, kind=run.input_kind, run_id=run.id)
         )
-    if run.outcome is None or _STRICTNESS[run.outcome] > _STRICTNESS[explained_outcome(run)]:
-        # Stricter than the rule results make it (NEEDS_REVIEW with every rule passed, or no
-        # outcome): something outside the rules decided it, so a reviewer can't settle it.
+    explained = explained_outcome(run)
+    if clearable and reviewable:
+        # The gaps the approver acknowledges are what hold the run at NEEDS_REVIEW.
+        explained = max(explained, Outcome.NEEDS_REVIEW, key=_STRICTNESS.__getitem__)
+    if run.outcome is None or _STRICTNESS[run.outcome] > _STRICTNESS[explained]:
+        # Stricter than the rule results and reviewable gaps make it (NEEDS_REVIEW with every rule
+        # passed and no such gap, or no outcome): something outside them decided it, so a
+        # reviewer can't settle it.
         blockers.append(
             _blocker(BlockerCode.VALIDATION_UNRESOLVED, kind=run.input_kind, run_id=run.id)
         )
-    return blockers, items
+    gaps = [
+        RequiredGapAcknowledgement(
+            validation_run_id=run.id,
+            input_kind=run.input_kind,
+            gap_id=identifier,
+            code=code,
+            reason=gap.reason,
+        )
+        for identifier, code, gap in reviewable
+    ]
+    return Evaluation(blockers, items, gaps)
 
 
 def explained_outcome(run: StoredRun) -> Outcome:
@@ -947,6 +995,34 @@ def uncovered_gaps(run: StoredRun) -> list[CoverageGap]:
     """
     with_result = {result.rule_id for result in run.rule_results}
     return [gap for gap in run.coverage_gaps if gap.rule_id not in with_result]
+
+
+def gap_id(code: CoverageGapCode, position: int) -> str:
+    """A gap's id within its run: its code and its place in the run's coverage_gaps. A stored run
+    is never changed, so the id stays the same for as long as the run is the current one."""
+    return f"{code.value}:{position}"
+
+
+def reviewable_gaps(run: StoredRun) -> list[tuple[str, CoverageGapCode, CoverageGap]]:
+    """The run's uncovered gaps a reviewer may acknowledge (REVIEWABLE_GAPS), with their ids.
+
+    A gap without a code (stored before codes existed) is never reviewable.
+    """
+    with_result = {result.rule_id for result in run.rule_results}
+    return [
+        (gap_id(gap.code, position), gap.code, gap)
+        for position, gap in enumerate(run.coverage_gaps)
+        if gap.rule_id not in with_result and gap.code is not None and gap.code in REVIEWABLE_GAPS
+    ]
+
+
+def _unread_codes(run: StoredRun) -> dict[str, CoverageGapCode]:
+    # The rules of an image run whose text was not read, and why (the code of the rule's gap).
+    return {
+        gap.rule_id: gap.code
+        for gap in run.coverage_gaps
+        if gap.rule_id is not None and gap.code is not None and gap.code in _UNREAD_MESSAGES
+    }
 
 
 def _authorization(upload: MediaUpload) -> ManifestMediaAuthorization:

@@ -21,14 +21,23 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from app.api.routes.publications import get_approval_guard
 from app.core.config import get_settings
 from app.db.session import bind_tenant
-from app.models import Approval, Asset, OutboxEvent, ValidationRun
+from app.models import (
+    Approval,
+    Asset,
+    Membership,
+    MembershipStudy,
+    OutboxEvent,
+    ValidationRun,
+)
 from app.models.enums import CheckType, ExecutionState, Outcome
+from app.schemas.validations import CoverageGapCode, RuleResultValue
+from app.services.image_validation_jobs import LOW_CONFIDENCE_GAP
 from app.services.providers.meta_publisher_simulator import SimulatedMetaPublisher
 from app.services.providers.ocr import OcrResult, OcrWord
 from app.services.providers.text_judge import JudgeReply, JudgeRequest
 from app.services.publication_approval import build_approval_guard
 from app.services.storage import StorageError
-from app.services.validations import IMAGE_JOB_KIND, VALIDATION_RUN_EVENT
+from app.services.validations import IMAGE_JOB_KIND, VALIDATION_RUN_EVENT, StoredResult
 from app.workers.connector import ImageValidationHandler, JobRunHandler, run_once
 from scripts.import_policy_graph import PolicyGraphImport
 from scripts.seed_simulated_page import seed_simulated_page
@@ -111,6 +120,24 @@ async def scene(
     api = Api(client, auth, world.a.tenant_id)
     group = await api.new_group("Brand North reviewers")
     await api.member(group, "reviewer-a")
+    # A reviewer who also writes or generates content, for the separation checks.
+    async with owner_session(connection, world.a.tenant_id) as db:
+        db.add(
+            Membership(
+                tenant_id=world.a.tenant_id,
+                user_sub="author-reviewer-a",
+                roles=["creator", "reviewer"],
+            )
+        )
+        await db.flush()
+        db.add(
+            MembershipStudy(
+                tenant_id=world.a.tenant_id,
+                user_sub="author-reviewer-a",
+                study_id=world.a.study_id,
+            )
+        )
+    await api.member(group, "author-reviewer-a")
     await api.grant(group, built.set_id, "view")
     return built
 
@@ -124,13 +151,19 @@ def _png(shade: int = 200) -> bytes:
 @dataclass
 class ScriptedOcr:
     # An OCR engine that reads the same two lines from every image; real unless told otherwise.
+    # The first low_words words are read with a confidence below the minimum (80 by default).
     is_simulated: bool = False
     engine_version: str = "scripted-ocr-1"
+    low_words: int = 0
 
     async def read(self, image: bytes) -> OcrResult:
         lines = tuple(
             tuple(
-                OcrWord(word, (0.1 * n, 0.2 * row, 0.1 * n + 0.08, 0.2 * row + 0.1), 99.0)
+                OcrWord(
+                    word,
+                    (0.1 * n, 0.2 * row, 0.1 * n + 0.08, 0.2 * row + 0.1),
+                    40.0 if (row, n) in self._low() else 99.0,
+                )
                 for n, word in enumerate(line.split(), start=1)
             )
             for row, line in enumerate(IMAGE_TEXT)
@@ -138,6 +171,15 @@ class ScriptedOcr:
         return OcrResult(
             lines=lines, engine_version=self.engine_version, is_simulated=self.is_simulated
         )
+
+    def _low(self) -> set[tuple[int, int]]:
+        # (line, word) positions of the first low_words words, in reading order.
+        positions = [
+            (row, n)
+            for row, line in enumerate(IMAGE_TEXT)
+            for n, _ in enumerate(line.split(), start=1)
+        ]
+        return set(positions[: self.low_words])
 
 
 @dataclass
@@ -184,10 +226,19 @@ class ValidatedImage:
     run_id: UUID
 
 
-async def _image(scene: Scene, storage: Storage, creative_id: str, content: bytes) -> UUID:
+async def _image(
+    scene: Scene,
+    storage: Storage,
+    creative_id: str,
+    content: bytes,
+    *,
+    generated_by: str = "creator-a",
+) -> UUID:
     """A generated image of version 1, stored under its own key and version."""
     async with owner_session(scene.connection, scene.tenant) as db:
-        asset_id, _ = await add_image(db, scene.world.a, creative_id, 1, content=content)
+        asset_id, _ = await add_image(
+            db, scene.world.a, creative_id, 1, content=content, generated_by=generated_by
+        )
         asset = await db.get(Asset, asset_id)
         assert asset is not None
         storage.objects[(asset.s3_key, asset.s3_version_id)] = content
@@ -238,9 +289,9 @@ async def _stored_run(scene: Scene, run_id: UUID) -> ValidationRun:
     return run
 
 
-async def _creative(scene: Scene) -> str:
+async def _creative(scene: Scene, *, author: str = "creator-a") -> str:
     """A creative whose brief and caption are validated by NRC-7's worker."""
-    creative = await create_creative(scene.client, scene.auth, scene.world.a)
+    creative = await create_creative(scene.client, scene.auth, scene.world.a, sub=author)
     for kind in ("brief", "text"):
         await validate(
             scene.client, scene.auth, scene.tenant, creative["id"], 1, kind, scene.sessions
@@ -248,10 +299,17 @@ async def _creative(scene: Scene) -> str:
     return str(creative["id"])
 
 
-async def _validated(scene: Scene, storage: Storage) -> ValidatedImage:
-    creative_id = await _creative(scene)
-    asset_id = await _image(scene, storage, creative_id, _png())
-    run_id = await _validate_image(scene, storage, creative_id, asset_id)
+async def _validated(
+    scene: Scene,
+    storage: Storage,
+    *,
+    ocr: ScriptedOcr | None = None,
+    author: str = "creator-a",
+    generated_by: str = "creator-a",
+) -> ValidatedImage:
+    creative_id = await _creative(scene, author=author)
+    asset_id = await _image(scene, storage, creative_id, _png(), generated_by=generated_by)
+    run_id = await _validate_image(scene, storage, creative_id, asset_id, ocr=ocr)
     return ValidatedImage(creative_id, asset_id, run_id)
 
 
@@ -453,3 +511,298 @@ async def test_an_expired_approval_is_refused_before_anything_is_sent(scene: Sce
     assert scene.meta.calls == []
     assert scene.media.signed == []
     assert datetime.now(UTC) < expires_at  # only the dispatcher's clock passed the expiry
+
+
+# ---- (5) NRC-12: a reviewer acknowledges a low OCR confidence gap, and nothing else.
+
+NOTE = "Read the image at full size: every word matches the OCR text, nothing else is written."
+# The gap's place in the run: after the gap of the optional rule no check covers in this graph.
+LOW_GAP_ID = "LOW_OCR_CONFIDENCE:1"
+
+
+def _acknowledge(run_id: UUID, gap_id: str = LOW_GAP_ID, note: str = NOTE) -> dict[str, str]:
+    return {"validation_run_id": str(run_id), "gap_id": gap_id, "note": note}
+
+
+async def _low_confidence(scene: Scene, storage: Storage, **who: str) -> ValidatedImage:
+    # The staging case: brief and caption pass, two words of the image are read below the
+    # minimum OCR confidence, every rule passes and nothing is found.
+    return await _validated(scene, storage, ocr=ScriptedOcr(low_words=2), **who)
+
+
+async def test_the_low_confidence_run_needs_only_an_acknowledgement(scene: Scene) -> None:
+    storage = Storage()
+    image = await _low_confidence(scene, storage)
+
+    run = await _stored_run(scene, image.run_id)
+    view = await get_manifest(
+        scene.client, scene.auth, scene.tenant, image.creative_id, account=scene.account
+    )
+
+    outcomes = {r["input_kind"]: r["outcome"] for r in view["manifest"]["validation_runs"]}
+    assert outcomes == {"brief": "PASS", "text": "PASS", "image": "NEEDS_REVIEW"}
+    result = StoredResult.model_validate(run.result)
+    assert result.findings == []
+    assert {r.result for r in result.rule_results if r.mandatory} == {RuleResultValue.PASS}
+    # One gap no rule result covers: the low confidence one.
+    assert [gap.code for gap in result.coverage_gaps if gap.rule_id is None] == [
+        CoverageGapCode.LOW_OCR_CONFIDENCE
+    ]
+    assert (view["approvable"], view["blockers"], view["adjudications_required"]) == (
+        True,
+        [],
+        [],
+    )
+    assert view["gap_acknowledgements_required"] == [
+        {
+            "validation_run_id": str(image.run_id),
+            "input_kind": "image",
+            "gap_id": LOW_GAP_ID,
+            "code": "LOW_OCR_CONFIDENCE",
+            "reason": LOW_CONFIDENCE_GAP.format(count=2),
+        }
+    ]
+
+
+async def test_approving_without_acknowledging_the_gap_is_refused(scene: Scene) -> None:
+    storage = Storage()
+    image = await _low_confidence(scene, storage)
+    view = await get_manifest(
+        scene.client, scene.auth, scene.tenant, image.creative_id, account=scene.account
+    )
+
+    silent = await decide(scene.client, scene.auth, scene.tenant, view)
+    wrong_gap = await decide(
+        scene.client,
+        scene.auth,
+        scene.tenant,
+        view,
+        gap_acknowledgements=[_acknowledge(image.run_id, "LOW_OCR_CONFIDENCE:0")],
+    )
+    no_note = await decide(
+        scene.client,
+        scene.auth,
+        scene.tenant,
+        view,
+        gap_acknowledgements=[_acknowledge(image.run_id, note="ok")],
+    )
+
+    assert silent.status_code == 409, silent.text
+    details = silent.json()["details"]
+    assert silent.json()["code"] == "APPROVAL_NOT_ALLOWED"
+    assert details["blockers"] == []
+    assert details["missing_gap_acknowledgements"] == view["gap_acknowledgements_required"]
+    assert wrong_gap.status_code == 409, wrong_gap.text
+    assert wrong_gap.json()["details"]["invalid_gap_acknowledgements"] == [
+        {"validation_run_id": str(image.run_id), "gap_id": "LOW_OCR_CONFIDENCE:0"}
+    ]
+    assert no_note.status_code == 422, no_note.text
+    async with owner_session(scene.connection, scene.tenant) as db:
+        assert await db.scalar(select(func.count()).select_from(Approval)) == 0
+
+
+async def test_the_acknowledgement_is_recorded_with_who_when_and_the_note(scene: Scene) -> None:
+    storage = Storage()
+    image = await _low_confidence(scene, storage)
+    view = await get_manifest(
+        scene.client, scene.auth, scene.tenant, image.creative_id, account=scene.account
+    )
+
+    decided = await decide(
+        scene.client,
+        scene.auth,
+        scene.tenant,
+        view,
+        gap_acknowledgements=[_acknowledge(image.run_id)],
+    )
+
+    assert decided.status_code == 201, decided.text
+    body = decided.json()
+    [acknowledged] = body["gap_acknowledgements"]
+    assert {**acknowledged, "acknowledged_at": None} == {
+        "validation_run_id": str(image.run_id),
+        "input_kind": "image",
+        "gap_id": LOW_GAP_ID,
+        "code": "LOW_OCR_CONFIDENCE",
+        "reason": LOW_CONFIDENCE_GAP.format(count=2),
+        "note": NOTE,
+        "acknowledged_by": "reviewer-a",
+        "acknowledged_at": None,
+    }
+    assert body["adjudications"] == []
+    # The audit record: the insert-only approval row holds the acknowledgement as it was given.
+    async with owner_session(scene.connection, scene.tenant) as db:
+        row = await db.get(Approval, UUID(body["approval_id"]))
+    assert row is not None
+    assert (row.approver_sub, row.manifest_sha256) == ("reviewer-a", view["manifest_sha256"])
+    assert row.adjudications == [{**acknowledged, "item": "coverage_gap"}]
+    stamped = datetime.fromisoformat(acknowledged["acknowledged_at"])
+    assert abs(stamped - row.created_at) < timedelta(minutes=1)
+    # The history shows it too.
+    history = await scene.client.get(
+        f"/v1/marketing/creatives/{image.creative_id}/approvals",
+        headers=scene.auth("reviewer-a", scene.tenant),
+    )
+    assert history.status_code == 200, history.text
+    [item] = history.json()["items"]
+    assert item["gap_acknowledgements"] == [acknowledged]
+    assert history.json()["effective"]["state"] == "APPROVED"
+
+
+@pytest.mark.parametrize(
+    "who",
+    [
+        pytest.param({"author": "author-reviewer-a"}, id="creator"),
+        pytest.param({"generated_by": "author-reviewer-a"}, id="image-generator"),
+    ],
+)
+async def test_the_creator_or_the_image_generator_cannot_acknowledge(
+    scene: Scene, who: dict[str, str]
+) -> None:
+    storage = Storage()
+    image = await _low_confidence(scene, storage, **who)
+    view = await get_manifest(
+        scene.client, scene.auth, scene.tenant, image.creative_id, account=scene.account
+    )
+
+    response = await decide(
+        scene.client,
+        scene.auth,
+        scene.tenant,
+        view,
+        sub="author-reviewer-a",
+        gap_acknowledgements=[_acknowledge(image.run_id)],
+    )
+
+    assert "author-reviewer-a" in view["manifest"]["creative"]["authors"]
+    assert response.status_code == 403, response.text
+    assert response.json()["code"] == "SELF_APPROVAL_NOT_ALLOWED"
+
+
+async def test_a_simulated_read_is_never_acknowledged_even_with_low_confidence(
+    scene: Scene,
+) -> None:
+    storage = Storage()
+    image = await _validated(scene, storage, ocr=ScriptedOcr(is_simulated=True, low_words=2))
+    view = await get_manifest(
+        scene.client, scene.auth, scene.tenant, image.creative_id, account=scene.account
+    )
+
+    refused = await decide(
+        scene.client,
+        scene.auth,
+        scene.tenant,
+        view,
+        gap_acknowledgements=[_acknowledge(image.run_id)],
+    )
+
+    # The low confidence gap is listed, but the simulated read keeps the run blocked: all or
+    # nothing.
+    assert _codes(view) == ["VALIDATION_INCOMPLETE", "VALIDATION_UNRESOLVED"]
+    assert [item["gap_id"] for item in view["gap_acknowledgements_required"]] == [LOW_GAP_ID]
+    assert refused.status_code == 409, refused.text
+    assert [b["code"] for b in refused.json()["details"]["blockers"]] == _codes(view)
+
+
+async def test_a_run_stored_before_gaps_had_codes_stays_blocked_until_validated_again(
+    scene: Scene,
+) -> None:
+    # The staging run was stored this way: its gap has no code, so it needs a new check.
+    storage = Storage()
+    image = await _low_confidence(scene, storage)
+
+    async def strip_codes(db: AsyncSession) -> None:
+        run = await db.get(ValidationRun, image.run_id)
+        assert run is not None
+        gaps = [
+            gap.model_dump(mode="json", exclude={"code"})
+            for gap in StoredResult.model_validate(run.result).coverage_gaps
+        ]
+        # Stored earlier, as it was: the next check is the newer run.
+        await db.execute(
+            update(ValidationRun)
+            .where(ValidationRun.id == image.run_id)
+            .values(
+                result={**run.result, "coverage_gaps": gaps},
+                created_at=run.created_at - timedelta(hours=1),
+            )
+        )
+
+    await scene.owner(strip_codes)
+    view = await get_manifest(
+        scene.client, scene.auth, scene.tenant, image.creative_id, account=scene.account
+    )
+    refused = await decide(
+        scene.client,
+        scene.auth,
+        scene.tenant,
+        view,
+        gap_acknowledgements=[_acknowledge(image.run_id)],
+    )
+
+    assert _codes(view) == ["VALIDATION_INCOMPLETE", "VALIDATION_UNRESOLVED"]
+    assert view["gap_acknowledgements_required"] == []
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["details"]["invalid_gap_acknowledgements"] == [
+        {"validation_run_id": str(image.run_id), "gap_id": LOW_GAP_ID}
+    ]
+
+    # Validating the image again stores a new run with the code: then it can be acknowledged.
+    rerun = await _validate_image(
+        scene, storage, image.creative_id, image.asset_id, ocr=ScriptedOcr(low_words=2)
+    )
+    again = await get_manifest(
+        scene.client, scene.auth, scene.tenant, image.creative_id, account=scene.account
+    )
+    assert rerun != image.run_id
+    assert _codes(again) == []
+    assert [item["validation_run_id"] for item in again["gap_acknowledgements_required"]] == [
+        str(rerun)
+    ]
+
+
+async def test_an_acknowledged_low_confidence_image_publishes_through_the_guard(
+    scene: Scene,
+) -> None:
+    settings = get_settings().model_copy(
+        update={
+            "app_env": "demo",
+            "publishing_mode": "simulator",
+            "token_encryption_key": SecretStr(KEY),
+        }
+    )
+    async with owner_session(scene.connection, scene.tenant) as db:
+        page, _ = await seed_simulated_page(db, settings, scene.tenant, by="ops-demo")
+    added = await Api(scene.client, scene.auth, scene.tenant).put_account(scene.set_id, page.id)
+    assert added.status_code == 200, added.text
+    storage = Storage()
+    image = await _low_confidence(scene, storage)
+    view = await get_manifest(
+        scene.client, scene.auth, scene.tenant, image.creative_id, account=page.id
+    )
+    decided = await decide(
+        scene.client,
+        scene.auth,
+        scene.tenant,
+        view,
+        gap_acknowledgements=[_acknowledge(image.run_id)],
+    )
+    assert decided.status_code == 201, decided.text
+    approved = {
+        **decided.json(),
+        "manifest": view["manifest"],
+        "manifest_sha256": view["manifest_sha256"],
+    }
+
+    created = await _post(scene, image, approved)
+    assert created.status_code == 202, created.text
+    simulator = scene.publishing(guard=build_approval_guard(), publisher=SimulatedMetaPublisher())
+    await scene.run(publishing=simulator)
+
+    body = await _read(scene, created.json()["publication_id"])
+    assert (body["state"], body["state_code"], body["simulated"]) == (
+        "PUBLISHED",
+        "SIMULATED",
+        True,
+    )
+    assert scene.guard.calls == []  # the real guard (assert_dispatch_allowed) ran, not the fake

@@ -11012,7 +11012,7 @@
           "approvals"
         ],
         "summary": "What a reviewer approves, and what blocks it",
-        "description": "The canonical manifest of one creative version (default: the current one): content, placement, image, study snapshot, active policy, latest validation runs and media authorizations, with its SHA-256. An approval covers one channel account: ask for the manifest with the account the post goes to, show it, and send channel_account_id, manifest_sha256 and latest_sequence back in POST /approvals. approvable is false while any blocker remains (PLACEMENT_MISSING without an account); every adjudications_required item must be answered with a reason to approve.",
+        "description": "The canonical manifest of one creative version (default: the current one): content, placement, image, study snapshot, active policy, latest validation runs and media authorizations, with its SHA-256. An approval covers one channel account: ask for the manifest with the account the post goes to, show it, and send channel_account_id, manifest_sha256 and latest_sequence back in POST /approvals. approvable is false while any blocker remains (PLACEMENT_MISSING without an account); every adjudications_required item must be answered with a reason, and every gap_acknowledgements_required item (a coverage gap that asks a person to look at the image, such as words read with low OCR confidence) acknowledged with a note, to approve.",
         "operationId": "get_approval_manifest",
         "security": [
           {
@@ -11222,7 +11222,7 @@
           "approvals"
         ],
         "summary": "Approve, reject or request changes on the exact version shown",
-        "description": "Reviewers only. The server rebuilds the manifest under a lock on the creative and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, details.current_sequence) or, for APPROVE, that names no channel account, has blockers or does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). The manifest hash covers the channel account, so a manifest loaded for one account cannot approve another (409 APPROVAL_MANIFEST_MISMATCH). Authors of the content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on the same manifest again, or the same Idempotency-Key, returns the recorded decision with Idempotent-Replayed: true.",
+        "description": "Reviewers only. The server rebuilds the manifest under a lock on the creative and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, details.current_sequence) or, for APPROVE, that names no channel account, has blockers or does not adjudicate exactly the adjudications_required items and acknowledge exactly the gap_acknowledgements_required items (409 APPROVAL_NOT_ALLOWED). The manifest hash covers the channel account, so a manifest loaded for one account cannot approve another (409 APPROVAL_MANIFEST_MISMATCH). Authors of the content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on the same manifest again, or the same Idempotency-Key, returns the recorded decision with Idempotent-Replayed: true.",
         "operationId": "create_approval",
         "security": [
           {
@@ -20912,6 +20912,15 @@
             "title": "Adjudications",
             "description": "APPROVE only: one per adjudications_required item."
           },
+          "gap_acknowledgements": {
+            "items": {
+              "$ref": "#/components/schemas/GapAcknowledgementCreate"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Gap Acknowledgements",
+            "description": "APPROVE only: one per gap_acknowledgements_required item."
+          },
           "expected_sequence": {
             "type": "integer",
             "minimum": 0.0,
@@ -21096,7 +21105,7 @@
           "approvable": {
             "type": "boolean",
             "title": "Approvable",
-            "description": "No blockers. Every adjudications_required item must still be answered."
+            "description": "No blockers. Every adjudications_required and gap_acknowledgements_required item must still be answered."
           },
           "blockers": {
             "items": {
@@ -21111,6 +21120,14 @@
             },
             "type": "array",
             "title": "Adjudications Required"
+          },
+          "gap_acknowledgements_required": {
+            "items": {
+              "$ref": "#/components/schemas/RequiredGapAcknowledgement"
+            },
+            "type": "array",
+            "title": "Gap Acknowledgements Required",
+            "description": "Coverage gaps the approver must acknowledge after looking at the image."
           },
           "latest_sequence": {
             "type": "integer",
@@ -21127,6 +21144,7 @@
           "approvable",
           "blockers",
           "adjudications_required",
+          "gap_acknowledgements_required",
           "latest_sequence"
         ],
         "title": "ApprovalManifestRead"
@@ -21382,6 +21400,13 @@
             "type": "array",
             "title": "Adjudications"
           },
+          "gap_acknowledgements": {
+            "items": {
+              "$ref": "#/components/schemas/GapAcknowledgement"
+            },
+            "type": "array",
+            "title": "Gap Acknowledgements"
+          },
           "permission_policy": {
             "$ref": "#/components/schemas/PermissionPolicy"
           },
@@ -21446,6 +21471,7 @@
           "approver_roles",
           "reason",
           "adjudications",
+          "gap_acknowledgements",
           "permission_policy",
           "expires_at",
           "created_at",
@@ -24059,6 +24085,17 @@
           "reason": {
             "type": "string",
             "title": "Reason"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoverageGapCode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What kind of gap it is. Null on most gaps of one rule (read its rule result) and on runs stored before gaps had codes."
           }
         },
         "type": "object",
@@ -24066,6 +24103,25 @@
           "reason"
         ],
         "title": "CoverageGap"
+      },
+      "CoverageGapCode": {
+        "type": "string",
+        "enum": [
+          "LOW_OCR_CONFIDENCE",
+          "SIMULATED_OCR",
+          "OCR_FAILED",
+          "IMAGE_READ_FAILED",
+          "OCR_TOO_LARGE",
+          "DEADLINE_PASSED",
+          "MEDIA_AUTHORIZATION",
+          "SIMULATED_REVIEW",
+          "NO_RULES_SELECTED",
+          "PHRASE_AND_FACT_ONLY",
+          "CONTEXT_UNAVAILABLE",
+          "DEMO_STUB"
+        ],
+        "title": "CoverageGapCode",
+        "description": "What kind of gap it is, set where the gap is made. Stored with the run, so a value is never\nrenamed. Runs stored before codes existed have none (null)."
       },
       "CoverageGapCount": {
         "properties": {
@@ -25853,6 +25909,86 @@
           "NEVER_SYNCED"
         ],
         "title": "FreshnessStatus"
+      },
+      "GapAcknowledgement": {
+        "properties": {
+          "validation_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Validation Run Id"
+          },
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          },
+          "gap_id": {
+            "type": "string",
+            "title": "Gap Id"
+          },
+          "code": {
+            "$ref": "#/components/schemas/CoverageGapCode"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "The gap's text, as the validation run stored it."
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "acknowledged_by": {
+            "type": "string",
+            "title": "Acknowledged By",
+            "description": "The approver's subject."
+          },
+          "acknowledged_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Acknowledged At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "validation_run_id",
+          "input_kind",
+          "gap_id",
+          "code",
+          "reason",
+          "note",
+          "acknowledged_by",
+          "acknowledged_at"
+        ],
+        "title": "GapAcknowledgement",
+        "description": "A coverage gap the approver acknowledged: who, when, and what they checked."
+      },
+      "GapAcknowledgementCreate": {
+        "properties": {
+          "validation_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Validation Run Id"
+          },
+          "gap_id": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{0,63}:[0-9]{1,4}$",
+            "title": "Gap Id"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Note",
+            "description": "What the reviewer checked in the image; at least 20 characters."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "validation_run_id",
+          "gap_id",
+          "note"
+        ],
+        "title": "GapAcknowledgementCreate"
       },
       "Gate": {
         "type": "string",
@@ -32458,6 +32594,41 @@
         ],
         "title": "RequiredAdjudication",
         "description": "A rule result a reviewer must explicitly accept, with a reason, to approve."
+      },
+      "RequiredGapAcknowledgement": {
+        "properties": {
+          "validation_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Validation Run Id"
+          },
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          },
+          "gap_id": {
+            "type": "string",
+            "title": "Gap Id",
+            "description": "Send it back with validation_run_id to acknowledge the gap."
+          },
+          "code": {
+            "$ref": "#/components/schemas/CoverageGapCode"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "The gap's text, as the validation run stored it."
+          }
+        },
+        "type": "object",
+        "required": [
+          "validation_run_id",
+          "input_kind",
+          "gap_id",
+          "code",
+          "reason"
+        ],
+        "title": "RequiredGapAcknowledgement",
+        "description": "A coverage gap a reviewer must explicitly acknowledge, with a note, to approve: the gap asks\na person to look at the image (code LOW_OCR_CONFIDENCE)."
       },
       "RetrievalMode": {
         "type": "string",

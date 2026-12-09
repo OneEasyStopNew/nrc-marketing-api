@@ -157,7 +157,8 @@
           "coverage_gaps": [
             {
               "rule_id": null,
-              "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
+              "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run.",
+              "code": "PHRASE_AND_FACT_ONLY"
             }
           ]
         },
@@ -331,7 +332,8 @@
           "coverage_gaps": [
             {
               "rule_id": null,
-              "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
+              "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run.",
+              "code": "PHRASE_AND_FACT_ONLY"
             }
           ]
         },
@@ -513,7 +515,8 @@
           "coverage_gaps": [
             {
               "rule_id": null,
-              "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
+              "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run.",
+              "code": "PHRASE_AND_FACT_ONLY"
             }
           ]
         },
@@ -813,7 +816,8 @@
             "coverage_gaps": [
               {
                 "rule_id": null,
-                "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
+                "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run.",
+                "code": "PHRASE_AND_FACT_ONLY"
               }
             ]
           },

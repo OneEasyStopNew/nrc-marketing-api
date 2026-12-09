@@ -20,7 +20,13 @@ from app.models.enums import PolicyContextReason, ValidationInputKind
 from app.models.validation_only import ComponentKind, ComponentStatus
 from app.schemas.policies import PolicyRule
 from app.schemas.tenancy import StudyFacts
-from app.schemas.validations import CoverageGap, Gate, RuleResult, RuleResultValue
+from app.schemas.validations import (
+    CoverageGap,
+    CoverageGapCode,
+    Gate,
+    RuleResult,
+    RuleResultValue,
+)
 from app.services import rules, validations
 from app.services.policy_context import PolicyContextProvider
 from app.services.validation_only.ports import (
@@ -170,7 +176,10 @@ def _target(subject: ValidationSubject, caption: str) -> validations.Target | No
 
 
 def _context_gap(reason: str) -> CoverageGap:
-    return CoverageGap(reason=validations.CONTEXT_UNAVAILABLE_GAP.format(reason=reason))
+    return CoverageGap(
+        reason=validations.CONTEXT_UNAVAILABLE_GAP.format(reason=reason),
+        code=CoverageGapCode.CONTEXT_UNAVAILABLE,
+    )
 
 
 @dataclass(frozen=True, slots=True)

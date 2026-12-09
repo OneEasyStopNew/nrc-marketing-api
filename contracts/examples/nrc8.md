@@ -46,6 +46,17 @@ validation is switched off for the environment.
 - `NEEDS_REVIEW`: nothing failed that must fail, but a person has to look. Read `coverage_gaps` and
   the `reason` of any `UNABLE_TO_ASSESS` rule. Typical reasons: text read with low confidence, a
   rule the model check could not settle, or the image's usage authorization (see below).
+- Each coverage gap has a `code`: `LOW_OCR_CONFIDENCE`, `SIMULATED_OCR`, `OCR_FAILED`,
+  `IMAGE_READ_FAILED`, `OCR_TOO_LARGE`, `DEADLINE_PASSED`, `MEDIA_AUTHORIZATION`,
+  `SIMULATED_REVIEW`, `NO_RULES_SELECTED`, `PHRASE_AND_FACT_ONLY`, `CONTEXT_UNAVAILABLE`,
+  `DEMO_STUB`. It is null on most gaps of one rule and on runs stored before codes existed.
+  Branch on the code, not the text.
+- `LOW_OCR_CONFIDENCE` is the only gap an approver can clear: the approval manifest lists it in
+  `gap_acknowledgements_required` and the approver acknowledges it with a note after reading the
+  image (docs/approvals.md, "Acknowledging a coverage gap"). When the text was not read at all
+  (`OCR_FAILED`, `IMAGE_READ_FAILED`, `OCR_TOO_LARGE`, `DEADLINE_PASSED`) no rule was checked:
+  validate the image again, with an image under 10 MB for `OCR_TOO_LARGE`. A run whose gap has
+  `code: null` was stored before codes existed and must be validated again to be approved.
 - `PASS`: every mandatory rule passed on both the text and the picture checks. It is not approval.
 - Gates: `media` holds the picture rules and the authorization. An image whose usage
   authorization is missing, expired, or does not cover the creative's channel gets

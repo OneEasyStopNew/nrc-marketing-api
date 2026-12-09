@@ -682,7 +682,9 @@ async def test_text_read_with_low_confidence_cannot_pass(
     done = await _read(client, auth, world, queued.run_id)
 
     assert done["outcome"] == "NEEDS_REVIEW"
-    assert any("minimum OCR confidence" in gap["reason"] for gap in done["coverage_gaps"])
+    # One whole-run gap, coded so the approval gate can let a reviewer acknowledge it (NRC-12).
+    [gap] = [gap for gap in done["coverage_gaps"] if "minimum OCR confidence" in gap["reason"]]
+    assert (gap["rule_id"], gap["code"]) == (None, "LOW_OCR_CONFIDENCE")
     # The rules themselves passed: the run is held back for a person, not failed.
     assert set(_results(done).values()) == {"PASS"}
 
@@ -717,7 +719,8 @@ async def test_simulated_ocr_text_is_labelled_and_cannot_pass(
     done = await _read(client, auth, world, queued.run_id)
 
     assert done["outcome"] in {"FAIL", "NEEDS_REVIEW"}
-    assert any("SIMULATED OCR" in gap["reason"] for gap in done["coverage_gaps"])
+    [gap] = [gap for gap in done["coverage_gaps"] if "SIMULATED OCR" in gap["reason"]]
+    assert gap["code"] == "SIMULATED_OCR"
 
 
 async def test_an_image_with_no_text_cannot_pass_and_the_text_judge_is_not_called(
@@ -757,6 +760,7 @@ async def test_an_ocr_failure_that_retrying_will_not_fix_stores_a_run_that_needs
 
     assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
     assert set(_results(done).values()) == {"UNABLE_TO_ASSESS"}
+    assert {gap["code"] for gap in done["coverage_gaps"]} == {"OCR_FAILED"}
     assert done["findings"] == []
     # Nothing was asked of a model without text to check.
     assert (rig.text_judge.requests, rig.image_judge.requests) == ([], [])
@@ -836,6 +840,7 @@ async def test_a_slow_storage_read_waits_then_gives_up_as_needs_review(
     assert (waiting["state"], waiting["outcome"]) == ("RUNNING", None)
     assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
     assert any("could not be read" in gap["reason"] for gap in done["coverage_gaps"])
+    assert {gap["code"] for gap in done["coverage_gaps"]} == {"IMAGE_READ_FAILED"}
     assert len(rig.storage.reads) == 2
     assert rig.ocr.images == []
 
@@ -1206,7 +1211,8 @@ async def test_an_authorization_that_leaves_this_channel_out_holds_the_media_gat
     done = await _read(client, auth, world, queued.run_id)
 
     assert (done["outcome"], _gates(done)["media"]) == ("NEEDS_REVIEW", "NEEDS_REVIEW")
-    assert any("does not cover this creative" in g["reason"] for g in done["coverage_gaps"])
+    [hold] = [g for g in done["coverage_gaps"] if "does not cover this creative" in g["reason"]]
+    assert hold["code"] == "MEDIA_AUTHORIZATION"
 
 
 async def test_a_failed_rule_stays_failed_under_an_authorization_hold(
@@ -1338,6 +1344,7 @@ async def test_a_job_past_its_deadline_says_so_and_reads_nothing(
     assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
     reasons = {r["reason"] for r in done["rule_results"]}
     assert reasons == {image_validation_jobs.DEADLINE_REASON}
+    assert {gap["code"] for gap in done["coverage_gaps"]} == {"DEADLINE_PASSED"}
     assert rig.ocr.images == []
     assert rig.storage.reads == []
 
@@ -1522,6 +1529,7 @@ async def test_an_image_over_the_ocr_size_limit_is_not_read_and_needs_review(
     assert {r["reason"] for r in done["rule_results"]} == {
         image_validation_jobs.OCR_TOO_LARGE_REASON
     }
+    assert {gap["code"] for gap in done["coverage_gaps"]} == {"OCR_TOO_LARGE"}
     # No paid call was made for an image no provider would read.
     assert rig.ocr.images == []
     assert rig.text_judge.requests == []
