@@ -34,6 +34,8 @@ PIXVERSE = "pixverse/v6/text-to-video"
 KLING_26 = "kling-video/v2.6/pro/text-to-video"
 KLING_3_PRO = "kling-video/v3.0/pro/text-to-video"
 WAN_26 = "wan/v2.6/text-to-video"
+WAN_30 = "alibaba/wan-3.0/text-to-video"
+KLING_40 = "kling-video/v4.0/text-to-video"
 SEEDANCE_25 = "bytedance/seedance-2.5/text-to-video"
 CAP = Decimal("2.50")
 EXAMPLES = Path(__file__).parent.parent / "contracts" / "examples"
@@ -167,6 +169,8 @@ def test_a_model_without_an_audio_price_refuses_to_quote_sound() -> None:
         (KLING_26, True, 10),  # fixed 5 or 10 s: $1.33 for 10 s
         (KLING_3_PRO, True, 15),  # 15 s with sound is $2.16
         (PIXVERSE, False, 15),
+        (WAN_30, False, 30),  # 30 s is $2.25
+        (KLING_40, False, 19),  # 20 s is $2.52
         (WAN_26, False, 15),
     ],
 )

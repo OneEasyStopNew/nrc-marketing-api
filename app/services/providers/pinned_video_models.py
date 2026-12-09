@@ -126,17 +126,17 @@ PINNED_VIDEO_MODELS: Final[Mapping[str, PinnedVideoModel]] = MappingProxyType(
         "kling-video/v2.6/pro/text-to-video": _model(
             "Kling 2.6 Pro", "1080p", _fixed(5, 10), "0.067", "0.133"
         ),
-        # Wan 3.0 accepted 16 s; its maximum above that was not probed, so 16 is our bound.
-        "alibaba/wan-3.0/text-to-video": _model("Wan 3.0", "720p", _range(2, 16), "0.075"),
+        # Longest lengths found with the free /estimate (9 Dec): the error text names the maximum.
+        "alibaba/wan-3.0/text-to-video": _model("Wan 3.0", "720p", _range(2, 30), "0.075"),
         "wan/v2.7/text-to-video": _model("Wan 2.7", "720p", _range(2, 15), "0.075"),
         "wan/v2.6/text-to-video": _model("Wan 2.6", "720p", _fixed(5, 10, 15), "0.075"),
-        "kling-video/v4.0/text-to-video": _model("Kling 4.0", "720p", _range(3, 16), "0.126"),
+        "kling-video/v4.0/text-to-video": _model("Kling 4.0", "720p", _range(3, 30), "0.126"),
         "kling-video/v4.0-flash/text-to-video": _model(
-            "Kling 4.0 Flash", "720p", _range(3, 16), "0.094"
+            "Kling 4.0 Flash", "720p", _range(3, 20), "0.094"
         ),
         # 10 s at 720p is $2.65, over the $2.50 cap: 9 s is the longest clip that fits.
         "bytedance/seedance-2.5/text-to-video": _model(
-            "Seedance 2.5", "720p", _range(4, 16), "0.265"
+            "Seedance 2.5", "720p", _range(4, 30), "0.265"
         ),
         "bytedance/seedance-2.0/text-to-video": _model(
             "Seedance 2.0", "720p", _range(4, 15), "0.174"
