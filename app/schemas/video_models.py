@@ -44,11 +44,15 @@ class VideoModel(ApiModel):
     is_default: bool = Field(description="True: used when a job names no model.")
     label: str = Field(description="Name to show in the model picker.")
     resolution: str
+    aspect_ratios: list[str] = Field(description="Ratios the model accepts, sorted as strings.")
     audio: VideoAudioSupport = Field(
         description="`optional`: the clip can carry sound, as a priced switch. `none`: no switch."
     )
     duration: VideoDuration
-    max_prompt_chars: int
+    max_prompt_chars: int = Field(description="Longest whole prompt (style template plus brief).")
+    max_brief_chars: int = Field(
+        description="Longest brief a job may carry; the rest is kept for the style template."
+    )
     usd_per_second: Decimal = Field(
         description="Provider estimate per second of silent video, as a decimal string. An "
         "estimate from rounded cent quotes (under a cent per second off), not the billed amount."

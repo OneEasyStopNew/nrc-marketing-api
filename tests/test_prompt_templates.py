@@ -3,6 +3,7 @@ import pytest
 from app.models.enums import FORMAT_SPECS, Channel, PostFormat
 from app.schemas.common import MAX_IMAGE_TEXT_CHARS, MAX_IMAGE_TEXT_LINES
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
+from app.services.providers.pinned_video_models import VIDEO_TEMPLATE_RESERVE_CHARS
 from app.services.providers.prompt_templates import (
     PromptTemplate,
     PromptTemplateError,
@@ -243,3 +244,9 @@ def test_video_templates_state_no_prohibitions_on_speech_or_camera() -> None:
         assert "no speech" not in prompt
         assert "no music" not in prompt
         assert "no cuts" not in prompt
+
+
+@pytest.mark.parametrize("version", [PromptTemplate.VIDEO_AUDIO_V1, PromptTemplate.VIDEO_SILENT_V1])
+def test_a_video_template_fits_the_room_kept_for_it(version: PromptTemplate) -> None:
+    # The brief gets what is left of the prompt limit; a longer template would break that.
+    assert len(build_prompt(version, "", "16:9")) <= VIDEO_TEMPLATE_RESERVE_CHARS

@@ -12,6 +12,11 @@
           "is_default": true,
           "label": "Kling 3.0 Std",
           "resolution": "720p",
+          "aspect_ratios": [
+            "16:9",
+            "1:1",
+            "9:16"
+          ],
           "audio": "optional",
           "duration": {
             "allowed_seconds": [
@@ -32,6 +37,7 @@
             "is_fixed_list": false
           },
           "max_prompt_chars": 5000,
+          "max_brief_chars": 3000,
           "usd_per_second": "0.0714",
           "usd_per_second_with_audio": "0.1071",
           "max_seconds_under_cap": 15,
@@ -44,6 +50,11 @@
           "is_default": false,
           "label": "Wan 2.6",
           "resolution": "720p",
+          "aspect_ratios": [
+            "16:9",
+            "1:1",
+            "9:16"
+          ],
           "audio": "none",
           "duration": {
             "allowed_seconds": [
@@ -54,6 +65,7 @@
             "is_fixed_list": true
           },
           "max_prompt_chars": 5000,
+          "max_brief_chars": 3000,
           "usd_per_second": "0.0752",
           "usd_per_second_with_audio": null,
           "max_seconds_under_cap": 15,
@@ -66,6 +78,11 @@
           "is_default": false,
           "label": "Kling 2.6 Pro",
           "resolution": "1080p",
+          "aspect_ratios": [
+            "16:9",
+            "1:1",
+            "9:16"
+          ],
           "audio": "optional",
           "duration": {
             "allowed_seconds": [
@@ -75,6 +92,7 @@
             "is_fixed_list": true
           },
           "max_prompt_chars": 5000,
+          "max_brief_chars": 3000,
           "usd_per_second": "0.0666",
           "usd_per_second_with_audio": "0.1332",
           "max_seconds_under_cap": 10,

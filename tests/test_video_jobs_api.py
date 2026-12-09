@@ -1,0 +1,427 @@
+# Admitting a video generation job (NRC-10): the model, the clip's options, the per-clip cost cap
+# and the video limits, which are separate from the image ones.
+
+from collections.abc import Iterator
+from typing import Any
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from app.core.config import get_settings
+from app.schemas.jobs import CreativeJobCreate, JobKind
+from app.services import idempotency
+from app.services.providers.pinned_video_models import PINNED_VIDEO_MODELS
+from tests.conftest import (
+    JOBS,
+    AuthHeaders,
+    Sessions,
+    World,
+    _creative,
+    _post_job,
+    owner_sql,
+)
+
+KLING_3_STD = "kling-video/v3.0/std/text-to-video"
+KLING_26 = "kling-video/v2.6/pro/text-to-video"
+WAN_26 = "wan/v2.6/text-to-video"
+SEEDANCE_25 = "bytedance/seedance-2.5/text-to-video"
+
+
+@pytest.fixture
+def video_models() -> Iterator[None]:
+    # Kling 3.0 Std is the default; the others cover fixed lengths, no audio and the cost cap.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("VIDEO_MODEL", KLING_3_STD)
+        patch.setenv("VIDEO_MODELS", f"{KLING_3_STD},{KLING_26},{WAN_26},{SEEDANCE_25}")
+        patch.setenv("VIDEO_MAX_ACTIVE_JOBS_PER_TENANT", "5")
+        get_settings.cache_clear()
+        yield
+    get_settings.cache_clear()
+
+
+def _body(creative_id: str, **fields: Any) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "creative_id": creative_id,
+        "creative_version": 1,
+        "kind": "video_generation",
+        "duration_seconds": 5,
+        "aspect_ratio": "16:9",
+    }
+    body.update(fields)
+    return {key: value for key, value in body.items() if value is not None}
+
+
+async def _post_video(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    body: dict[str, Any],
+    *,
+    key: str | None = None,
+) -> httpx.Response:
+    headers = auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": key or uuid4().hex})
+    return await client.post(JOBS, headers=headers, json=body)
+
+
+async def _job_row(connection: AsyncConnection, tenant_id: UUID, job_id: str) -> dict[str, Any]:
+    rows = await owner_sql(
+        connection,
+        tenant_id,
+        "SELECT j.kind, j.provider, j.model, j.duration_seconds, j.audio, j.aspect_ratio,"
+        " j.max_attempts, j.state, r.units_reserved"
+        " FROM jobs j JOIN credit_reservations r ON r.job_id = j.id WHERE j.id = :id",
+        {"id": job_id},
+    )
+    return dict(rows[0]._mapping)
+
+
+@pytest.mark.usefixtures("video_models")
+async def test_a_video_job_is_accepted_with_its_options_and_video_settings(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+
+    response = await _post_video(client, auth, world, _body(creative_id, audio=True))
+
+    assert response.status_code == 202, response.text
+    row = await _job_row(connection, world.a.tenant_id, response.json()["job_id"])
+    settings = get_settings()
+    assert row["kind"] == "video_generation"
+    # The test settings run the simulator: the job is simulated, whichever model was chosen.
+    assert (row["provider"], row["model"]) == ("simulator", "simulated-video-v1")
+    assert (row["duration_seconds"], row["audio"], row["aspect_ratio"]) == (5, True, "16:9")
+    assert row["max_attempts"] == settings.video_max_attempts
+    assert row["units_reserved"] == settings.video_credits_per_clip
+    job = await client.get(
+        f"{JOBS.rsplit('/', 1)[0]}/jobs/{response.json()['job_id']}",
+        headers=auth("creator-a", world.a.tenant_id),
+    )
+    assert job.json()["kind"] == "video_generation"
+    assert (job.json()["duration_seconds"], job.json()["audio"]) == (5, True)
+    assert job.json()["aspect_ratio"] == "16:9"
+
+
+@pytest.mark.usefixtures("video_models")
+async def test_audio_defaults_to_no_sound(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+
+    response = await _post_video(client, auth, world, _body(creative_id))
+
+    assert response.status_code == 202, response.text
+    row = await _job_row(connection, world.a.tenant_id, response.json()["job_id"])
+    assert row["audio"] is False
+
+
+@pytest.mark.usefixtures("video_models")
+@pytest.mark.parametrize(
+    ("fields", "reason", "extra"),
+    [
+        ({"model": "not/a-model"}, "MODEL_NOT_ENABLED", None),
+        ({"model": "pixverse/v6/text-to-video"}, "MODEL_NOT_ENABLED", None),
+        ({"duration_seconds": None}, "VIDEO_OPTION_MISSING", {"field": "duration_seconds"}),
+        ({"aspect_ratio": None}, "VIDEO_OPTION_MISSING", {"field": "aspect_ratio"}),
+        ({"duration_seconds": 2}, "DURATION_NOT_ALLOWED", None),
+        ({"duration_seconds": 16}, "DURATION_NOT_ALLOWED", None),
+        ({"model": KLING_26, "duration_seconds": 7}, "DURATION_NOT_ALLOWED", None),
+        ({"model": WAN_26, "audio": True}, "AUDIO_NOT_SUPPORTED", None),
+        ({"aspect_ratio": "4:5"}, "ASPECT_RATIO_NOT_SUPPORTED", None),
+        ({"aspect_ratio": "21:9"}, "ASPECT_RATIO_NOT_SUPPORTED", None),
+    ],
+)
+async def test_a_clip_the_model_refuses_is_422_with_a_reason_and_no_job(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    fields: dict[str, Any],
+    reason: str,
+    extra: dict[str, Any] | None,
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+
+    response = await _post_video(client, auth, world, _body(creative_id, **fields))
+
+    assert response.status_code == 422, response.text
+    body = response.json()
+    assert body["code"] == "GENERATION_REQUEST_INVALID"
+    assert body["details"]["reason"] == reason
+    for name, value in (extra or {}).items():
+        assert body["details"][name] == value
+    jobs = await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "SELECT count(*) AS n FROM jobs WHERE kind = :k",
+        {"k": "video_generation"},
+    )
+    assert jobs[0].n == 0
+
+
+@pytest.mark.usefixtures("video_models")
+async def test_a_refused_length_lists_the_lengths_the_model_accepts(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+
+    fixed = await _post_video(
+        client, auth, world, _body(creative_id, model=KLING_26, duration_seconds=7)
+    )
+    ranged = await _post_video(client, auth, world, _body(creative_id, duration_seconds=2))
+
+    assert fixed.json()["details"]["allowed_seconds"] == [5, 10]
+    assert ranged.json()["details"]["allowed_seconds"] == list(range(3, 16))
+
+
+@pytest.mark.usefixtures("video_models")
+async def test_a_ratio_the_model_refuses_lists_the_ratios_it_accepts(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+
+    response = await _post_video(client, auth, world, _body(creative_id, aspect_ratio="4:5"))
+
+    assert response.json()["details"]["aspect_ratios"] == ["16:9", "1:1", "9:16"]
+
+
+@pytest.mark.usefixtures("video_models")
+@pytest.mark.parametrize(("seconds", "status"), [(9, 202), (10, 422)])
+async def test_a_clip_over_the_cost_cap_is_refused_with_the_longest_that_fits(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    seconds: int,
+    status: int,
+) -> None:
+    # Seedance 2.5 at 720p: 9 s is $2.38, 10 s is $2.65, against the $2.50 cap.
+    creative_id = await _creative(client, auth, world.a, sessions)
+
+    response = await _post_video(
+        client, auth, world, _body(creative_id, model=SEEDANCE_25, duration_seconds=seconds)
+    )
+
+    assert response.status_code == status, response.text
+    if status == 422:
+        assert response.json()["details"] == {"reason": "COST_ABOVE_LIMIT", "max_seconds": 9}
+
+
+@pytest.mark.usefixtures("video_models")
+@pytest.mark.parametrize(("extra", "status"), [(0, 202), (1, 422)], ids=["at-limit", "one-over"])
+async def test_a_brief_may_fill_the_models_room_exactly(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    extra: int,
+    status: int,
+) -> None:
+    # 5,000 characters for the whole prompt, 2,000 kept for the style template.
+    room = PINNED_VIDEO_MODELS[KLING_3_STD].max_prompt_chars - 2000
+    creative_id = await _creative(client, auth, world.a, sessions, prompt="b" * (room + extra))
+
+    response = await _post_video(client, auth, world, _body(creative_id))
+
+    assert response.status_code == status, response.text
+    if status == 422:
+        assert response.json()["details"] == {"reason": "BRIEF_TOO_LONG", "max_brief_chars": room}
+
+
+@pytest.mark.usefixtures("video_models")
+async def test_a_video_needs_a_model_even_when_none_is_the_default(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("VIDEO_MODEL", "")
+        patch.setenv("VIDEO_MODELS", WAN_26)
+        get_settings.cache_clear()
+
+        omitted = await _post_video(client, auth, world, _body(creative_id))
+        named = await _post_video(client, auth, world, _body(creative_id, model=WAN_26))
+
+    assert omitted.json()["details"]["reason"] == "MODEL_NOT_ENABLED"
+    assert named.status_code == 202, named.text
+
+
+@pytest.mark.usefixtures("video_models")
+async def test_an_image_job_refuses_video_options(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+
+    for field in ({"duration_seconds": 5}, {"audio": False}, {"aspect_ratio": "16:9"}):
+        response = await client.post(
+            JOBS,
+            headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+            json={
+                "creative_id": creative_id,
+                "creative_version": 1,
+                "kind": "image_generation",
+                **field,
+            },
+        )
+
+        assert response.status_code == 422, response.text
+        assert response.json()["details"]["reason"] == "VIDEO_OPTION_NOT_FOR_IMAGE"
+    jobs = await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "SELECT count(*) AS n FROM jobs WHERE kind IN ('image_generation', 'video_generation')",
+    )
+    assert jobs[0].n == 0
+
+
+@pytest.mark.usefixtures("video_models")
+async def test_a_video_needs_the_same_passed_brief_as_an_image(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    creative_id = await _creative(
+        client, auth, world.a, sessions, prompt="Guaranteed results! Try this new drug for free."
+    )
+
+    response = await _post_video(client, auth, world, _body(creative_id))
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "VALIDATION_NOT_PASSED"
+
+
+@pytest.mark.usefixtures("video_models")
+async def test_another_tenants_draft_is_not_found_for_a_video_job(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+    headers = auth("creator-b", world.b.tenant_id, **{"Idempotency-Key": uuid4().hex})
+
+    response = await client.post(JOBS, headers=headers, json=_body(creative_id))
+
+    assert response.status_code == 404
+
+
+@pytest.mark.usefixtures("video_models")
+async def test_a_stale_creative_version_is_412_for_a_video_job(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+
+    response = await _post_video(client, auth, world, _body(creative_id, creative_version=2))
+
+    assert response.status_code == 412
+
+
+@pytest.mark.usefixtures("video_models")
+async def test_a_retry_with_the_same_key_replays_and_another_clip_is_a_key_reuse(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+    key = uuid4().hex
+
+    first = await _post_video(client, auth, world, _body(creative_id), key=key)
+    again = await _post_video(client, auth, world, _body(creative_id), key=key)
+    other = await _post_video(client, auth, world, _body(creative_id, duration_seconds=6), key=key)
+    sound = await _post_video(client, auth, world, _body(creative_id, audio=True), key=key)
+
+    assert first.status_code == again.status_code == 202
+    assert again.json()["job_id"] == first.json()["job_id"]
+    assert again.headers["Idempotent-Replayed"] == "true"
+    assert other.status_code == sound.status_code == 409
+    assert other.json()["code"] == "IDEMPOTENCY_KEY_REUSED"
+
+
+class _ImageBodyBeforeVideo(BaseModel):
+    # CreativeJobCreate as it was before the video fields were added.
+    creative_id: UUID
+    creative_version: int
+    kind: JobKind
+    model: str | None = None
+
+
+def test_an_image_requests_fingerprint_is_unchanged_by_the_video_fields() -> None:
+    # A retry sent across the deploy must replay its job, not fail as a key reuse.
+    creative_id = uuid4()
+    new = CreativeJobCreate(
+        creative_id=creative_id, creative_version=1, kind=JobKind.IMAGE_GENERATION
+    )
+    old = _ImageBodyBeforeVideo(
+        creative_id=creative_id, creative_version=1, kind=JobKind.IMAGE_GENERATION
+    )
+
+    assert idempotency.request_hash(
+        "sub", new, exclude={"duration_seconds", "audio", "aspect_ratio"}
+    ) == idempotency.request_hash("sub", old)
+    assert idempotency.request_hash("sub", new) != idempotency.request_hash("sub", old)
+
+
+@pytest.mark.usefixtures("video_models")
+async def test_video_credits_and_slots_are_apart_from_the_images(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("VIDEO_DAILY_CREDIT_CEILING_PER_TENANT", "1")
+        get_settings.cache_clear()
+
+        first_clip = await _post_video(client, auth, world, _body(creative_id))
+        second_clip = await _post_video(client, auth, world, _body(creative_id))
+        # The clip used the whole video allowance, not an image credit.
+        image = await _post_job(client, auth, world, creative_id)
+
+    assert first_clip.status_code == 202, first_clip.text
+    assert second_clip.status_code == 429
+    assert second_clip.json()["details"]["reason"] == "CREDIT_CEILING"
+    assert "video" in second_clip.json()["message"]
+    assert second_clip.json()["retryable"] is True
+    assert image.status_code == 202, image.text
+
+
+@pytest.mark.usefixtures("video_models")
+async def test_image_credits_do_not_use_up_the_video_allowance(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("GENERATION_DAILY_CREDIT_CEILING_PER_TENANT", "1")
+        get_settings.cache_clear()
+
+        first_image = await _post_job(client, auth, world, creative_id)
+        second_image = await _post_job(client, auth, world, creative_id)
+        clip = await _post_video(client, auth, world, _body(creative_id))
+
+    assert first_image.status_code == 202, first_image.text
+    assert second_image.status_code == 429
+    assert "image" in second_image.json()["message"]
+    assert clip.status_code == 202, clip.text
+
+
+@pytest.mark.usefixtures("video_models")
+async def test_the_video_active_job_limit_does_not_count_image_jobs(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("VIDEO_MAX_ACTIVE_JOBS_PER_TENANT", "1")
+        get_settings.cache_clear()
+
+        image = await _post_job(client, auth, world, creative_id)
+        first_clip = await _post_video(client, auth, world, _body(creative_id))
+        second_clip = await _post_video(client, auth, world, _body(creative_id))
+
+    assert image.status_code == first_clip.status_code == 202
+    assert second_clip.status_code == 429
+    assert second_clip.json()["details"]["reason"] == "ACTIVE_JOB_LIMIT"

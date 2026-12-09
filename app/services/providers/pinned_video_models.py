@@ -13,6 +13,11 @@ from typing import Final
 
 from app.models.enums import VideoAudioSupport
 
+LAUNCH_ASPECT_RATIOS: Final = frozenset({"16:9", "9:16", "1:1"})
+# Room kept in the prompt for the style template (video-audio-v1 is about 1,400 characters, so
+# there is headroom to grow it). The brief gets what is left of the model's prompt limit.
+VIDEO_TEMPLATE_RESERVE_CHARS: Final = 2000
+
 
 @dataclass(frozen=True, slots=True)
 class DurationRule:
@@ -72,6 +77,8 @@ class PinnedVideoModel:
     usd_per_second_with_audio: Decimal | None
     price_checked_at: date
     quality: VideoQuality | None = field(default=None)
+    # Ratios offered at launch (Firoz, 9 Dec): every model accepts these three (free probe).
+    aspect_ratios: frozenset[str] = LAUNCH_ASPECT_RATIOS
 
     def rate(self, *, audio: bool) -> Decimal:
         # Callers check `audio` against `self.audio` first; asking for sound a model has no
@@ -140,6 +147,10 @@ PINNED_VIDEO_MODELS: Final[Mapping[str, PinnedVideoModel]] = MappingProxyType(
         ),
     }
 )
+
+
+def max_video_brief_chars(model: PinnedVideoModel) -> int:
+    return model.max_prompt_chars - VIDEO_TEMPLATE_RESERVE_CHARS
 
 
 def unpinned_video_models(enabled: tuple[str, ...]) -> tuple[str, ...]:

@@ -15,6 +15,7 @@ from app.services.providers.pinned_video_models import (
     PINNED_VIDEO_MODELS,
     PinnedVideoModel,
     max_seconds_under_cap,
+    max_video_brief_chars,
 )
 
 
@@ -35,12 +36,14 @@ def _read(
         is_default=model == default,
         label=pinned.label,
         resolution=pinned.resolution,
+        aspect_ratios=sorted(pinned.aspect_ratios),
         audio=pinned.audio,
         duration=VideoDuration(
             allowed_seconds=list(pinned.durations.allowed()),
             is_fixed_list=bool(pinned.durations.fixed),
         ),
         max_prompt_chars=pinned.max_prompt_chars,
+        max_brief_chars=max_video_brief_chars(pinned),
         usd_per_second=pinned.usd_per_second,
         usd_per_second_with_audio=pinned.usd_per_second_with_audio,
         max_seconds_under_cap=max_seconds_under_cap(pinned, cap_usd, audio=False),

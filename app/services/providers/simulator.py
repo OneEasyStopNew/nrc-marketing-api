@@ -28,6 +28,7 @@ from app.services.providers.base import (
 
 SIMULATOR_NAME: Final = "simulator"
 SIMULATOR_MODEL: Final = "simulated-image-v1"
+SIMULATOR_VIDEO_MODEL: Final = "simulated-video-v1"
 IMAGE_SIZE_PX: Final = 1080
 
 

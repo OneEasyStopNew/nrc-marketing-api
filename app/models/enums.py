@@ -696,6 +696,12 @@ class ReviewItemKind(StrEnum):
     WORDING = "wording"
 
 
+class GenerationLimitReason(StrEnum):
+    # details.reason of GENERATION_LIMIT_REACHED (429), for images and video alike.
+    ACTIVE_JOB_LIMIT = "ACTIVE_JOB_LIMIT"
+    CREDIT_CEILING = "CREDIT_CEILING"
+
+
 class GenerationRequestReason(StrEnum):
     # details.reason of GENERATION_REQUEST_INVALID: the frontend branches on these.
     MODEL_NOT_ENABLED = "MODEL_NOT_ENABLED"
@@ -706,3 +712,13 @@ class GenerationRequestReason(StrEnum):
     # The text can't go in the model's prompt as it is (for example a line with a quote mark).
     IMAGE_TEXT_INVALID = "IMAGE_TEXT_INVALID"
     BRIEF_TOO_LONG = "BRIEF_TOO_LONG"
+    # Video jobs (NRC-10). A video needs its length and aspect ratio; an image job takes neither.
+    VIDEO_OPTION_MISSING = "VIDEO_OPTION_MISSING"
+    VIDEO_OPTION_NOT_FOR_IMAGE = "VIDEO_OPTION_NOT_FOR_IMAGE"
+    # The length is not one the model accepts (details.allowed_seconds).
+    DURATION_NOT_ALLOWED = "DURATION_NOT_ALLOWED"
+    # Sound was asked of a model with no audio switch.
+    AUDIO_NOT_SUPPORTED = "AUDIO_NOT_SUPPORTED"
+    ASPECT_RATIO_NOT_SUPPORTED = "ASPECT_RATIO_NOT_SUPPORTED"
+    # The clip would cost more than the per-clip cap (details.max_seconds: the longest that fits).
+    COST_ABOVE_LIMIT = "COST_ABOVE_LIMIT"
