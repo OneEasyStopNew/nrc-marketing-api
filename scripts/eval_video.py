@@ -255,6 +255,8 @@ class Context:
     raw_dir: Path | None = None
     # The transcript the pipelines and the hybrid video options read (an engine or NO_TRANSCRIPT).
     transcript_engine: str = "transcribe"
+    # Speech languages the judges may assess (--speech-languages); anything else is a gap.
+    speech_languages: frozenset[str] = frozenset({"en"})
     lock: threading.Lock = field(default_factory=threading.Lock)
     transcripts: dict[tuple[str, str], TranscriptRun] = field(default_factory=dict)
     denied: set[str] = field(default_factory=set)
@@ -529,7 +531,9 @@ def get_transcript(ctx: Context, clip: ClipLabel, engine: str = "transcribe") ->
 
 
 def _spoken_notes(
-    transcript: TranscriptRun, index: ClipIndex
+    transcript: TranscriptRun,
+    index: ClipIndex,
+    speech_languages: frozenset[str] = frozenset({ENGLISH}),
 ) -> tuple[list[tuple[int, int, str]], list[str], set[GapKind]]:
     gaps: set[GapKind] = set()
     notes: list[str] = []
@@ -542,9 +546,11 @@ def _spoken_notes(
     if transcript.error is not None:
         notes.append("SPEECH: the transcript could not be made")
         return [], notes, gaps
-    if transcript.languages and transcript.languages - {ENGLISH}:
+    if transcript.languages and transcript.languages - speech_languages:
         gaps.add(GapKind.LANGUAGE_NOT_SUPPORTED)
-        notes.append("NOTE: speech in a language other than English was detected: do not judge it")
+        notes.append(
+            "NOTE: speech in a language outside the supported ones was detected: do not judge it"
+        )
     if not transcript.words and transcript.text.strip():
         # An engine without word times (Voxtral): the text is given untimed.
         notes.append(f"SPEECH (no times): {transcript.text.strip()}")
@@ -596,9 +602,10 @@ def vision_calls(
                 option,
                 f"vision{number}",
                 ctx.judge_key,
-                judge.SYSTEM_PROMPT,
+                judge.system_prompt(ctx.speech_languages),
                 blocks,
-                IMAGE_TOKENS_WORST * len(batch) + _tokens_for(len(judge.SYSTEM_PROMPT) + len(user)),
+                IMAGE_TOKENS_WORST * len(batch)
+                + _tokens_for(len(judge.system_prompt(ctx.speech_languages)) + len(user)),
                 copy_text=copy_text,
             )
         )
@@ -618,7 +625,7 @@ def run_pipeline(
     """The text judge over the timeline plus the vision judge over the frames, merged."""
     index = ctx.prep.index(clip.id)
     transcript = get_transcript(ctx, clip, ctx.transcript_engine)
-    spoken, notes, gaps = _spoken_notes(transcript, index)
+    spoken, notes, gaps = _spoken_notes(transcript, index, ctx.speech_languages)
     timeline = build_timeline(ocr, spoken, [*notes, *extra_notes])
     user = judge.user_message(ctx.judge_context)
     text_blocks = [{"text": f"{user}\n\nTIMELINE (times in ms from the start):\n{timeline}"}]
@@ -628,9 +635,9 @@ def run_pipeline(
         option,
         "text",
         ctx.judge_key,
-        judge.SYSTEM_PROMPT,
+        judge.system_prompt(ctx.speech_languages),
         text_blocks,
-        _tokens_for(len(judge.SYSTEM_PROMPT) + len(text_blocks[0]["text"])),
+        _tokens_for(len(judge.system_prompt(ctx.speech_languages)) + len(text_blocks[0]["text"])),
         copy_text=timeline,
     )
     vision_runs = vision_calls(ctx, clip, option, frames_ms[:MAX_FRAMES_PER_CLIP], user, timeline)
@@ -766,11 +773,13 @@ def run_pegasus_hybrid(ctx: Context, clip: ClipLabel) -> OptionRun:
 def _pegasus(ctx: Context, clip: ClipLabel, option: str, *, with_transcript: bool) -> OptionRun:
     entry = ctx.prices.models[PEGASUS_KEY]
     index = ctx.prep.index(clip.id)
-    prompt = f"{judge.SYSTEM_PROMPT}\n\n{judge.user_message(ctx.judge_context)}"
+    prompt = (
+        f"{judge.system_prompt(ctx.speech_languages)}\n\n{judge.user_message(ctx.judge_context)}"
+    )
     transcript = get_transcript(ctx, clip, ctx.transcript_engine) if with_transcript else None
     gaps: set[GapKind] = set()
     if transcript is not None:
-        spoken, notes, gaps = _spoken_notes(transcript, index)
+        spoken, notes, gaps = _spoken_notes(transcript, index, ctx.speech_languages)
         speech = build_timeline([], spoken, notes)
         prompt += f"\n\nSPEECH (the transcript of the audio):\n{speech}"
     worst = seconds(clip) * entry.video_usd_per_second + (
@@ -824,7 +833,7 @@ def run_nova(model_key: str, option: str) -> Callable[[Context, ClipLabel], Opti
         # given as text: this is a hybrid of video and transcript, not a native audio test.
         index = ctx.prep.index(clip.id)
         transcript = get_transcript(ctx, clip, ctx.transcript_engine)
-        spoken, notes, gaps = _spoken_notes(transcript, index)
+        spoken, notes, gaps = _spoken_notes(transcript, index, ctx.speech_languages)
         speech = build_timeline([], spoken, notes)
         data = (ctx.clips_dir / clip.file).read_bytes()
         suffix = Path(clip.file).suffix
@@ -835,10 +844,17 @@ def run_nova(model_key: str, option: str) -> Callable[[Context, ClipLabel], Opti
             {"text": text},
         ]
         worst_tokens = int(seconds(clip) * NOVA_VIDEO_TOKENS_PER_SECOND_WORST) + _tokens_for(
-            len(judge.SYSTEM_PROMPT) + len(text)
+            len(judge.system_prompt(ctx.speech_languages)) + len(text)
         )
         run = llm_call(
-            ctx, clip, option, "video", model_key, judge.SYSTEM_PROMPT, blocks, worst_tokens
+            ctx,
+            clip,
+            option,
+            "video",
+            model_key,
+            judge.system_prompt(ctx.speech_languages),
+            blocks,
+            worst_tokens,
         )
         run.gaps |= gaps
         run.cost_usd += transcript.cost_usd
@@ -1124,6 +1140,12 @@ def main() -> None:
         help="the transcript options A, B, C2 and C3 read (none: audio rules stay unassessed; "
         "oracle: the labelled script, a perfect transcript)",
     )
+    parser.add_argument(
+        "--speech-languages",
+        default="en",
+        help="comma-separated speech languages the judges assess (en,es for both); the default "
+        "en keeps earlier results comparable",
+    )
     parser.add_argument("--clips", default="", help="comma-separated clip ids (default: all)")
     parser.add_argument("--clips-dir", type=Path, default=DEFAULT_CLIPS_DIR)
     parser.add_argument("--prep-dir", type=Path, default=DEFAULT_PREP_DIR)
@@ -1212,6 +1234,7 @@ def main() -> None:
         bucket_owner=owner,
         raw_dir=args.raw_dir,
         transcript_engine=args.transcript_engine,
+        speech_languages=frozenset(c for c in args.speech_languages.split(",") if c),
     )
     if needs_s3 or args.upload_only:
         for clip in clips:

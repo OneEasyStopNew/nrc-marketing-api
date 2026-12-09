@@ -368,6 +368,30 @@ def test_an_engine_without_word_times_gives_its_text_untimed() -> None:
     assert notes == ["SPEECH (no times): hello there"]
 
 
+def test_spanish_speech_is_a_gap_unless_the_run_judges_spanish() -> None:
+    index = ClipIndex(
+        video_codec="h264",
+        has_audio=True,
+        audio_decodes=True,
+        frame_ms=FRAMES,
+        scene_cuts_ms=[],
+        selection_a_ms=[0],
+    )
+    heard = TranscriptRun("transcribe", "c", text="hola", languages={"es"})
+
+    _, _, default_gaps = ev._spoken_notes(heard, index)
+    _, _, both_gaps = ev._spoken_notes(heard, index, frozenset({"en", "es"}))
+    _, _, french_gaps = ev._spoken_notes(
+        TranscriptRun("transcribe", "c", text="bonjour", languages={"fr"}),
+        index,
+        frozenset({"en", "es"}),
+    )
+
+    assert default_gaps == {GapKind.LANGUAGE_NOT_SUPPORTED}
+    assert both_gaps == set()
+    assert french_gaps == {GapKind.LANGUAGE_NOT_SUPPORTED}
+
+
 def test_a_validation_error_from_a_model_counts_as_the_file_being_refused(tmp_path: Path) -> None:
     clip = BY_ID["unsupported-codec"]
     (tmp_path / clip.file).write_bytes(b"mov bytes")

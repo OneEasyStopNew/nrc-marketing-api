@@ -9,7 +9,7 @@ exceptions are offered), and every quoted excerpt must really be in the clip's l
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -42,7 +42,8 @@ For every rule in "rules", decide:
 - PASS: you are confident the whole video does not break the rule.
 - UNABLE_TO_ASSESS: anything else, including text too small or faint to read, speech you could \
 not understand, or when you are unsure.
-Only English is supported. For speech in another language, do not judge it: list it under \
+Speech in <<LANGUAGES>> can be judged; judge it in its own language. For speech in any other \
+language, do not judge it: list it under \
 "not_assessed" with kind "language_not_supported". A video with no audio track is listed with \
 kind "no_audio"; audio that cannot be decoded with kind "audio_undecodable". A rule that needs \
 what you could not assess is UNABLE_TO_ASSESS, not PASS.
@@ -223,3 +224,12 @@ def merge(first: OptionRun, *rest: OptionRun) -> OptionRun:
             if found.result == PASS:
                 found.result = UNABLE
     return merged
+
+
+_LANGUAGE_NAMES: Final = {"en": "English", "es": "Spanish"}
+
+
+def system_prompt(speech_languages: Collection[str] = ("en",)) -> str:
+    """The prompt naming the speech languages the run can judge (the production wording)."""
+    named = " and ".join(_LANGUAGE_NAMES.get(code, code) for code in sorted(speech_languages))
+    return SYSTEM_PROMPT.replace("<<LANGUAGES>>", named)
