@@ -12,7 +12,8 @@
 #   3. first cutover, migration fails   -> refused after the migration, old API and worker untouched
 #   4. first cutover, new pods never ready -> release rolled back, old pods still serving through
 #      the same Service and binding; then restore puts the old Deployments back on the same pods
-#   5. first cutover succeeds           -> Service and binding adopted in place, old pods retired
+#   5. first cutover succeeds           -> Service and binding adopted in place, old pods retired,
+#      and Helm the only owner of their fields (no before-first-apply left, NRC-59)
 #   6. later upgrade, migration fails   -> Helm's pre-upgrade hook stops it, release keeps serving
 #   7. later upgrade succeeds           -> rolling update, no failed request
 # Throughout, another app in the same namespace (other-app.yaml) whose pods match the old API's
@@ -89,6 +90,13 @@ pod_ips() {  # <label selector>
 svc_selector() { k get service marketing-api -o json | jq -c '.spec.selector'; }
 helm_owned() {  # <resource>: "yes" when it carries Helm's ownership label
   k get "$1" -o json | jq -r 'if .metadata.labels["app.kubernetes.io/managed-by"] == "Helm" then "yes" else "no" end'
+}
+leftover_owners() {  # <resource>: field managers the old manifests left (NRC-59), comma separated
+  k get "$1" -o json | jq -r '[.metadata.managedFields[]?.manager
+    | select(. == "before-first-apply" or . == "kubectl-client-side-apply")] | unique | join(",")'
+}
+has_manager() {  # <resource> <manager>: "yes" when that field manager owns something on it
+  k get "$1" -o json | jq -r --arg m "$2" 'if any(.metadata.managedFields[]?; .manager == $m) then "yes" else "no" end'
 }
 release_state() { helm -n "$NAMESPACE" status "$RELEASE" -o json 2>/dev/null | jq -r '"\(.version) \(.info.status)"' || echo none; }
 backup_exists() { if [ -n "$(k get secret "$RELEASE-cutover-backup" --ignore-not-found -o name)" ]; then echo yes; else echo no; fi; }
@@ -290,12 +298,24 @@ expect_other_untouched "after restore"
 
 echo "== 5. First cutover succeeds"
 t="$(now)"
-run_deploy ok good CUTOVER=allow
+# A controller writes to each adopted object between the deploy reading it and dropping the old
+# field owners (NRC-59 review): the drop must notice, read again, and keep that writer's entry.
+# shellcheck disable=SC2016 # expanded later, by the deploy script running the hook
+RACE='kubectl -n "$NAMESPACE" annotate "$1" rehearsal.nrc/touched="$(date +%s%N)" --overwrite --field-manager=rehearsal-controller >/dev/null'
+run_deploy ok good CUTOVER=allow FIELD_OWNER_RACE_HOOK="$RACE"
+grep -q "service/marketing-api: changed while dropping the old field owners" "$LOG" \
+  || fail "the concurrent update on the Service was not noticed"
 expect "release deployed" "$(release_state)" "1 deployed"
 expect "Service adopted in place" "$(uid service/marketing-api)" "$SVC_UID"
 expect "Service now Helm's" "$(helm_owned service/marketing-api)" yes
 expect "binding adopted in place" "$(uid targetgroupbinding.elbv2.k8s.aws/marketing-api)" "$TGB_UID"
 expect "binding now Helm's" "$(helm_owned targetgroupbinding.elbv2.k8s.aws/marketing-api)" yes
+expect "Service has no field owner left by the old manifests" "$(leftover_owners service/marketing-api)" ""
+expect "binding has no field owner left by the old manifests" \
+  "$(leftover_owners targetgroupbinding.elbv2.k8s.aws/marketing-api)" ""
+expect "Service keeps the concurrent writer as an owner" "$(has_manager service/marketing-api rehearsal-controller)" yes
+expect "binding keeps the concurrent writer as an owner" \
+  "$(has_manager targetgroupbinding.elbv2.k8s.aws/marketing-api rehearsal-controller)" yes
 expect "binding spec unchanged" \
   "$(k get targetgroupbinding.elbv2.k8s.aws/marketing-api -o json | jq -c .spec)" "$(jq -c .spec <<<"$OLD_TGB")"
 expect "old API pods gone" "$(live_pods "$OLD_API_PODS_SEL")" ""

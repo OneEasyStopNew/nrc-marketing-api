@@ -319,6 +319,66 @@ mark_replicasets() {  # <deployment resource/name>: mark its ReplicaSets to reti
   done
 }
 
+# Field managers the old plain manifests leave on an adopted object. kubectl's client-side apply
+# records kubectl-client-side-apply; Helm 4's first server-side apply moves the last-applied
+# fields to before-first-apply. Either keeps co-owning fields Helm renders, and Helm applies
+# without forcing conflicts, so a later upgrade that changes one of them (the version label, the
+# chart label) fails and rolls back (NRC-59).
+LEFTOVER_MANAGERS='["before-first-apply","kubectl-client-side-apply"]'
+
+# <resource/name>: drop those managers from an object this release owns, so Helm is the only
+# owner of what it renders. Other managers (controllers, status writers) are kept.
+#
+# The patch replaces the whole managedFields list, so it only applies to the object as it was
+# read: a JSON patch "test" on metadata.resourceVersion makes the API server refuse it if anyone
+# (a controller, a status writer) changed the object in between. Then the object is read again
+# and the list worked out afresh, up to FIELD_OWNER_ATTEMPTS times, so a concurrent writer's
+# fresh ownership entry is never dropped or reverted. FIELD_OWNER_RACE_HOOK is for the cutover
+# rehearsal only: a command run once, between the first read and its patch, with the resource as
+# its argument, to make that concurrent update happen.
+FIELD_OWNER_ATTEMPTS="${FIELD_OWNER_ATTEMPTS:-5}"
+drop_leftover_field_owners() {
+  local json all kept rv attempt dropped err
+  for ((attempt = 1; attempt <= FIELD_OWNER_ATTEMPTS; attempt++)); do
+    json="$(get_json "$1")"
+    [ -n "$json" ] || return 0
+    owned_by_release <<<"$json" || return 0
+    all="$(jq -c '[.metadata.managedFields[]?]' <<<"$json")"
+    kept="$(jq -c --argjson drop "$LEFTOVER_MANAGERS" \
+      '[.metadata.managedFields[]? | select(.manager as $m | $drop | index($m) | not)]' <<<"$json")"
+    [ "$kept" != "$all" ] || return 0
+    dropped="$(jq -r --argjson drop "$LEFTOVER_MANAGERS" \
+      '[.metadata.managedFields[]?.manager | select(. as $m | $drop | index($m))] | unique | join(", ")' <<<"$json")"
+    # An empty list would be ignored; [{}] is the documented way to clear every owner.
+    [ "$kept" != "[]" ] || kept='[{}]'
+    rv="$(jq -r '.metadata.resourceVersion' <<<"$json")"
+    if [ "$attempt" -eq 1 ] && [ -n "${FIELD_OWNER_RACE_HOOK:-}" ]; then
+      bash -c "$FIELD_OWNER_RACE_HOOK" field-owner-race-hook "$1"
+    fi
+    if err="$(k patch "$1" --type=json -p "$(jq -cn --arg rv "$rv" --argjson kept "$kept" \
+      '[{op: "test", path: "/metadata/resourceVersion", value: $rv},
+        {op: "replace", path: "/metadata/managedFields", value: $kept}]')" 2>&1 >/dev/null)"; then
+      echo "$1: dropped field owners left by the old manifests ($dropped)"
+      return 0
+    fi
+    # Only a changed object is worth another try: anything else (no rights, a bad patch) is a
+    # real error.
+    if [ "$(get_json "$1" | jq -r '.metadata.resourceVersion // ""')" = "$rv" ]; then
+      die "$1: could not drop the old field owners: $err"
+    fi
+    echo "$1: changed while dropping the old field owners, reading it again (attempt $attempt)"
+  done
+  die "$1: kept changing, gave up dropping the old field owners after $FIELD_OWNER_ATTEMPTS tries"
+}
+
+# The adopted Service and the API's binding, when they exist and are this release's.
+drop_adopted_field_owners() {
+  drop_leftover_field_owners "service/$svc_name"
+  if [ -n "$tgb_name" ]; then
+    drop_leftover_field_owners "targetgroupbinding.elbv2.k8s.aws/$tgb_name"
+  fi
+}
+
 adopt() {  # <resource/name>: Helm ownership, so the release takes the object over in place
   k label "$1" app.kubernetes.io/managed-by=Helm --overwrite >/dev/null
   k annotate "$1" meta.helm.sh/release-name="$RELEASE" meta.helm.sh/release-namespace="$NAMESPACE" --overwrite >/dev/null
@@ -453,6 +513,9 @@ deploy() {
     handover
     plan >/dev/null
   fi
+  # An object adopted by an earlier cutover may still carry the old owners: clear them before
+  # Helm applies, so this upgrade can't conflict on them.
+  drop_adopted_field_owners
   if ! upgrade; then
     if [ "$CUTOVER_NEEDED" = true ]; then
       serving_report
@@ -460,6 +523,8 @@ deploy() {
     fi
     die "helm upgrade failed; Helm rolled the release back"
   fi
+  # The first server-side apply on an adopted object just created before-first-apply.
+  drop_adopted_field_owners
   if [ -n "$RETIRING" ]; then
     retire
   fi
