@@ -6,10 +6,12 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKeyConstraint,
     Index,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -91,6 +93,9 @@ class Job(Base):
             use_alter=True,
             name="fk_jobs_asset_id_assets",
         ),
+        CheckConstraint(
+            "duration_seconds IS NULL OR duration_seconds > 0", name="duration_seconds_positive"
+        ),
         Index("ix_jobs_tenant_id_state", "tenant_id", "state"),
         # The asset's foreign key is checked on every asset delete; never a full scan.
         Index("ix_jobs_tenant_id_asset_id", "tenant_id", "asset_id"),
@@ -141,6 +146,11 @@ class Job(Base):
     # this column, and any model without a template). A same-key resend reads it, so changing
     # GENERATION_PROMPT_TEMPLATES_ENABLED never changes the body of a request already priced.
     prompt_template_version: Mapped[str | None] = mapped_column(String(32))
+    # What a video job was accepted for (NRC-10), kept so a same-key resend builds the identical
+    # request. NULL on image jobs and on every job from before these columns.
+    duration_seconds: Mapped[int | None] = mapped_column(SmallInteger)
+    audio: Mapped[bool | None] = mapped_column(Boolean)
+    aspect_ratio: Mapped[str | None] = mapped_column(String(8))
     # The provider's reported cost, when its status response states one (micro-USD).
     provider_cost_actual_usd_micros: Mapped[int | None] = mapped_column(BigInteger)
     # Set with the reservation in provider_spend and changed only by app.services.spend.

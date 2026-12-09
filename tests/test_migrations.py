@@ -413,3 +413,31 @@ async def _approval_tables(test_env: IntegrationEnv) -> set[str]:
             return {row.tablename for row in rows}
     finally:
         await engine.dispose()
+
+
+async def test_job_video_options_are_nullable_and_the_duration_must_be_positive(
+    connection: AsyncConnection,
+) -> None:
+    # Image jobs and every earlier job leave the three columns NULL; a zero or negative clip
+    # length is refused by the table itself, not only by admission.
+    columns = await connection.execute(
+        text(
+            "SELECT column_name, is_nullable FROM information_schema.columns"
+            " WHERE table_name = 'jobs'"
+            " AND column_name IN ('duration_seconds', 'audio', 'aspect_ratio')"
+        )
+    )
+    constraint = await connection.scalar(
+        text(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint"
+            " WHERE conname LIKE '%duration_seconds_positive' AND conrelid = 'jobs'::regclass"
+        )
+    )
+
+    assert {row.column_name: row.is_nullable for row in columns} == {
+        "duration_seconds": "YES",
+        "audio": "YES",
+        "aspect_ratio": "YES",
+    }
+    assert constraint is not None
+    assert "duration_seconds > 0" in constraint
