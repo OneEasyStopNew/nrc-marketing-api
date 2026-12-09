@@ -54,6 +54,80 @@
       "updated_at": "2026-12-14T10:02:15Z"
     }
   },
+  "ad_run_link_ad": {
+    "request": "POST /v1/marketing/ad-runs  (study has apply_url; a text or single-image post)",
+    "status": 201,
+    "schema": "AdRunRead",
+    "body": {
+      "ad_run_id": "3f6b2c1e-8d4a-4c7b-9e2f-1a5d6c7b8e90",
+      "publication_id": "b2e4c6a8-1d3f-4a5b-8c7d-9e0f1a2b3c4d",
+      "study_id": "7d9e1f2a-3b4c-4d5e-8f6a-7b8c9d0e1f2a",
+      "approval_id": "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f",
+      "social_set_id": "e5f6a7b8-c9d0-4e1f-9a2b-3c4d5e6f7a8b",
+      "state": "PAUSED",
+      "state_code": null,
+      "state_message": null,
+      "pause_reason": null,
+      "pending_operation": null,
+      "pending_step": null,
+      "version": 6,
+      "objective": "OUTCOME_TRAFFIC",
+      "optimization_goal": "LINK_CLICKS",
+      "audience": {
+        "site_key": "doral",
+        "site_label": "Doral Clinical Research, Miami FL",
+        "latitude": "25.8195",
+        "longitude": "-80.3553",
+        "radius_miles": 15,
+        "age_min": 40,
+        "age_max": 65
+      },
+      "budget_type": "DAILY",
+      "budget_amount": 2000,
+      "currency": "USD",
+      "start_at": "2026-12-15T14:00:00Z",
+      "end_at": "2026-12-22T14:00:00Z",
+      "apply_url": "https://apply.example.org/studies/synthetic-0417",
+      "campaign_code": "nrc-3f6b2c1e8d4a",
+      "pending_budget": null,
+      "meta": {
+        "ad_account_id": "2235656277295249",
+        "campaign_id": "120215000000000101",
+        "ad_set_id": "120215000000000102",
+        "creative_id": "120215000000000103",
+        "ad_id": "120215000000000104",
+        "object_story_id": "104857600000001_122100000000000017"
+      },
+      "simulated": false,
+      "created_by": "publisher-sub-7f3a",
+      "created_at": "2026-12-14T10:02:11Z",
+      "activated_by": null,
+      "activated_at": null,
+      "paused_by": null,
+      "paused_at": null,
+      "updated_at": "2026-12-14T10:02:15Z"
+    }
+  },
+  "ad_run_results": {
+    "request": "GET /v1/marketing/ad-runs/3f6b2c1e-8d4a-4c7b-9e2f-1a5d6c7b8e90/results",
+    "status": 200,
+    "schema": "AdRunResultsRead",
+    "body": {
+      "ad_run_id": "3f6b2c1e-8d4a-4c7b-9e2f-1a5d6c7b8e90",
+      "publication_id": "b2e4c6a8-1d3f-4a5b-8c7d-9e0f1a2b3c4d",
+      "apply_url": "https://apply.example.org/studies/synthetic-0417",
+      "campaign_code": "nrc-3f6b2c1e8d4a",
+      "currency": "USD",
+      "spend": "10.35",
+      "impressions": 2200,
+      "clicks": 31,
+      "days_synced": 2,
+      "first_day": "2026-12-10",
+      "last_day": "2026-12-11",
+      "last_synced_at": "2026-12-11T21:05:00Z",
+      "leads": null
+    }
+  },
   "ad_run_active_with_budget_change_waiting": {
     "request": "GET /v1/marketing/ad-runs/3f6b2c1e-8d4a-4c7b-9e2f-1a5d6c7b8e90",
     "status": 200,
@@ -347,7 +421,7 @@
     }
   },
   "study_ad_settings": {
-    "request": "PUT /v1/marketing/studies/7d9e1f2a-3b4c-4d5e-8f6a-7b8c9d0e1f2a/ad-settings  If-Match: \"1\"  {\"irb_number\": \"IRB-2026-0417\", \"monthly_spend_cap\": 150000, \"currency\": \"USD\"}",
+    "request": "PUT /v1/marketing/studies/7d9e1f2a-3b4c-4d5e-8f6a-7b8c9d0e1f2a/ad-settings  If-Match: \"1\"  {\"irb_number\": \"IRB-2026-0417\", \"monthly_spend_cap\": 150000, \"currency\": \"USD\", \"apply_url\": \"https://apply.example.org/studies/synthetic-0417\"}",
     "status": 200,
     "schema": "StudyAdSettingsRead",
     "body": {
@@ -355,6 +429,7 @@
       "irb_number": "IRB-2026-0417",
       "monthly_spend_cap": 150000,
       "currency": "USD",
+      "apply_url": "https://apply.example.org/studies/synthetic-0417",
       "version": 2,
       "updated_by": "admin-sub-5b20",
       "updated_at": "2026-12-11T08:15:00Z"

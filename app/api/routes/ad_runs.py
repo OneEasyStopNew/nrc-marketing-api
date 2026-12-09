@@ -14,6 +14,7 @@ from app.api.deps import (
     DbSession,
     IdempotencyKey,
     IfMatch,
+    OptionalStorageDep,
     PublicationManager,
     SettingsDep,
     require_any_capability,
@@ -30,6 +31,7 @@ from app.schemas.ad_runs import (
     AdRunEventList,
     AdRunPage,
     AdRunRead,
+    AdRunResultsRead,
     AdStopCreate,
     StudyAdSettingsRead,
     StudyAdSettingsWrite,
@@ -83,7 +85,9 @@ _STATE: Final[dict[int | str, dict[str, Any]]] = {
 }
 
 
-async def get_ads_runtime(request: Request, settings: SettingsDep) -> ad_runs.AdsRuntime:
+async def get_ads_runtime(
+    request: Request, settings: SettingsDep, storage: OptionalStorageDep
+) -> ad_runs.AdsRuntime:
     """The Marketing API (live or the labelled simulator) and what changing ads needs."""
     api: MetaAdsApi | None = request.app.state.meta_ads_api
     if settings.ads_mode == "off" or api is None or settings.token_encryption_key is None:
@@ -94,6 +98,7 @@ async def get_ads_runtime(request: Request, settings: SettingsDep) -> ad_runs.Ad
         settings=settings,
         audience=build_audience_policy(settings),
         guard=request.app.state.approval_guard,
+        media=storage,
     )
 
 
@@ -175,6 +180,20 @@ async def get_ad_run(
     run = await ad_runs.get_run(db, ctx, ad_run_id)
     response.headers["ETag"] = f'"{run.version}"'
     return run
+
+
+@router.get(
+    "/ad-runs/{ad_run_id}/results",
+    summary="What one ad brought in: spend, impressions and clicks from Meta (NRC-63)",
+    description="From NRC-54's synced Meta figures for the run's ad; reading never calls Meta. "
+    "days_synced 0 means no figures yet (the ad isn't on Meta or the first sync hasn't run). "
+    "leads stays null until NRC's apply form passes the campaign code through.",
+    responses=_RUN,
+)
+async def get_ad_run_results(
+    ad_run_id: UUID, ctx: CreativeReader, db: DbSession
+) -> AdRunResultsRead:
+    return await ad_runs.get_results(db, ctx, ad_run_id)
 
 
 @router.get(
@@ -383,7 +402,7 @@ async def lift_ad_stop(ctx: AdsStopper, db: DbSession, settings: SettingsDep) ->
 
 @router.get(
     "/studies/{study_id}/ad-settings",
-    summary="A study's IRB number and monthly ad spend cap",
+    summary="A study's IRB number, monthly ad spend cap and apply page",
     responses={404: {"model": ErrorBody, "description": "Study or its ad settings not found."}},
 )
 async def get_study_ad_settings(
@@ -396,11 +415,17 @@ async def get_study_ad_settings(
 
 @router.put(
     "/studies/{study_id}/ad-settings",
-    summary="Set a study's IRB number and monthly ad spend cap (tenant admin)",
+    summary="Set a study's IRB number, monthly ad spend cap and apply page (tenant admin)",
     description="The first write needs no If-Match; changing them needs it. The cap is in the "
-    "ad account currency's basic unit (cents for USD) per calendar month (UTC).",
+    "ad account currency's basic unit (cents for USD) per calendar month (UTC). apply_url is "
+    "the study's page on NRC's Apply to Study site; its host must be in ADS_APPLY_HOSTS.",
     responses={
         404: {"model": ErrorBody, "description": "Study not found."},
+        409: {
+            "model": ErrorBody,
+            "description": "AD_NOT_ALLOWED with details.reason APPLY_LINK_NOT_ALLOWED: the apply "
+            "page's host is not allowed.",
+        },
         412: _VERSIONED[412],
         428: _VERSIONED[428],
     },
@@ -411,8 +436,9 @@ async def put_study_ad_settings(
     ctx: AdsAdmin,
     db: DbSession,
     response: Response,
+    settings: SettingsDep,
     if_match: IfMatch = None,
 ) -> StudyAdSettingsRead:
-    saved = await ad_runs.put_study_settings(db, ctx, study_id, body, _version(if_match))
+    saved = await ad_runs.put_study_settings(db, ctx, study_id, body, _version(if_match), settings)
     response.headers["ETag"] = f'"{saved.version}"'
     return saved

@@ -8743,6 +8743,97 @@
         }
       }
     },
+    "/v1/marketing/ad-runs/{ad_run_id}/results": {
+      "get": {
+        "tags": [
+          "ads"
+        ],
+        "summary": "What one ad brought in: spend, impressions and clicks from Meta (NRC-63)",
+        "description": "From NRC-54's synced Meta figures for the run's ad; reading never calls Meta. days_synced 0 means no figures yet (the ad isn't on Meta or the first sync hasn't run). leads stays null until NRC's apply form passes the campaign code through.",
+        "operationId": "get_ad_run_results",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ad_run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Ad Run Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdRunResultsRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ad run not found or not visible to you.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/ad-runs/{ad_run_id}/events": {
       "get": {
         "tags": [
@@ -10245,7 +10336,7 @@
         "tags": [
           "ads"
         ],
-        "summary": "A study's IRB number and monthly ad spend cap",
+        "summary": "A study's IRB number, monthly ad spend cap and apply page",
         "operationId": "get_study_ad_settings",
         "security": [
           {
@@ -10333,8 +10424,8 @@
         "tags": [
           "ads"
         ],
-        "summary": "Set a study's IRB number and monthly ad spend cap (tenant admin)",
-        "description": "The first write needs no If-Match; changing them needs it. The cap is in the ad account currency's basic unit (cents for USD) per calendar month (UTC).",
+        "summary": "Set a study's IRB number, monthly ad spend cap and apply page (tenant admin)",
+        "description": "The first write needs no If-Match; changing them needs it. The cap is in the ad account currency's basic unit (cents for USD) per calendar month (UTC). apply_url is the study's page on NRC's Apply to Study site; its host must be in ADS_APPLY_HOSTS.",
         "operationId": "put_study_ad_settings",
         "security": [
           {
@@ -10436,6 +10527,16 @@
           },
           "404": {
             "description": "Study not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "AD_NOT_ALLOWED with details.reason APPLY_LINK_NOT_ALLOWED: the apply page's host is not allowed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20410,7 +20511,7 @@
               }
             ],
             "title": "Campaign Code",
-            "description": "NRC-63: code added to clicks on the post's apply link (url_tags). Only for a post that carries an allow-listed apply link."
+            "description": "NRC-63: code added to clicks on the apply link (url_tags). Leave it out and the module makes one for a run with an apply link. Refused for a run without one."
           }
         },
         "additionalProperties": false,
@@ -20638,7 +20739,7 @@
               }
             ],
             "title": "Apply Url",
-            "description": "The post's own apply link (NRC-63), if any."
+            "description": "NRC-63: where the ad sends people (the post's own apply link, else the study's apply page). Null: the run promotes the post for engagement, without a link."
           },
           "campaign_code": {
             "anyOf": [
@@ -20649,7 +20750,8 @@
                 "type": "null"
               }
             ],
-            "title": "Campaign Code"
+            "title": "Campaign Code",
+            "description": "Added to every click on apply_url as ADS_CAMPAIGN_CODE_PARAM (nrc_cc)."
           },
           "pending_budget": {
             "anyOf": [
@@ -20766,6 +20868,124 @@
           "updated_at"
         ],
         "title": "AdRunRead"
+      },
+      "AdRunResultsRead": {
+        "properties": {
+          "ad_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Ad Run Id"
+          },
+          "publication_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Publication Id"
+          },
+          "apply_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apply Url"
+          },
+          "campaign_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campaign Code"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "spend": {
+            "type": "string",
+            "title": "Spend",
+            "description": "In the ad account currency, e.g. 12.34."
+          },
+          "impressions": {
+            "type": "integer",
+            "title": "Impressions"
+          },
+          "clicks": {
+            "type": "integer",
+            "title": "Clicks",
+            "description": "Clicks as Meta reports them for the ad (NRC-54 sync)."
+          },
+          "days_synced": {
+            "type": "integer",
+            "title": "Days Synced",
+            "description": "Days with figures; 0 before the first sync."
+          },
+          "first_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "last_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day"
+          },
+          "last_synced_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Synced At",
+            "description": "When Meta's figures for this ad were last read. Null: not synced yet."
+          },
+          "leads": {
+            "type": "null",
+            "title": "Leads",
+            "description": "Leads per campaign code come from NRC's apply form (NRC-54); null until the form passes the code through."
+          }
+        },
+        "type": "object",
+        "required": [
+          "ad_run_id",
+          "publication_id",
+          "apply_url",
+          "campaign_code",
+          "currency",
+          "spend",
+          "impressions",
+          "clicks",
+          "days_synced",
+          "first_day",
+          "last_day",
+          "last_synced_at"
+        ],
+        "title": "AdRunResultsRead",
+        "description": "NRC-63: what one ad brought in, from NRC-54's synced Meta figures for its ad id."
       },
       "AdRunState": {
         "type": "string",
@@ -35189,6 +35409,17 @@
             "type": "string",
             "title": "Currency"
           },
+          "apply_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apply Url"
+          },
           "version": {
             "type": "integer",
             "title": "Version"
@@ -35209,6 +35440,7 @@
           "irb_number",
           "monthly_spend_cap",
           "currency",
+          "apply_url",
           "version",
           "updated_by",
           "updated_at"
@@ -35235,6 +35467,21 @@
             "pattern": "^[A-Z]{3}$",
             "title": "Currency",
             "description": "Must be the ad account's currency."
+          },
+          "apply_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2048,
+                "minLength": 1,
+                "format": "uri"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Apply Url",
+            "description": "NRC-63: the study's page on NRC's Apply to Study site (https, host in ADS_APPLY_HOSTS). The study's ads send people there with their campaign code. Leave it out and the study's ads run without a link (engagement)."
           }
         },
         "additionalProperties": false,
