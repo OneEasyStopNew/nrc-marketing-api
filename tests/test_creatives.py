@@ -6,11 +6,13 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.db.session import bind_tenant
-from app.models import Asset, Job, Membership, MembershipStudy, ValidationRun
+from app.models import Asset, Job, Membership, MembershipStudy, OutboxEvent, ValidationRun
 from app.models.enums import ExecutionState, Outcome, ValidationInputKind
+from app.services.domain_events import DRAFT_CHANGED_EVENT
 from tests.conftest import (
     CREATOR_A_NAME,
     AuthHeaders,
@@ -907,3 +909,71 @@ async def test_another_tenant_cannot_read_an_older_version(
     )
 
     assert response.status_code == 404
+
+
+async def _draft_events(
+    connection: AsyncConnection, tenant: SeededTenant, creative_id: str
+) -> list[dict[str, Any]]:
+    async with owner_session(connection, tenant.tenant_id) as db:
+        rows = await db.scalars(
+            select(OutboxEvent)
+            .where(
+                OutboxEvent.event_type == DRAFT_CHANGED_EVENT,
+                OutboxEvent.payload["creative_id"].astext == creative_id,
+            )
+            .order_by(OutboxEvent.payload["version"].as_integer())
+        )
+        events = list(rows)
+    assert all(event.job_id is None for event in events)
+    return [
+        {key: value for key, value in event.payload.items() if key != "traceparent"}
+        for event in events
+    ]
+
+
+async def test_create_and_edit_each_write_one_draft_changed_event(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, connection: AsyncConnection
+) -> None:
+    created = await _create(client, auth, world, key="event-key-1")
+    await _create(client, auth, world, key="event-key-1")  # a replay writes nothing
+    url = f"{CREATIVES}/{created['id']}"
+    edited = await client.patch(
+        url,
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": '"1"'}),
+        json={"current_prompt": "Revised prompt."},
+    )
+
+    assert edited.status_code == 200
+    common = {
+        "event_version": 1,
+        "tenant_id": str(world.a.tenant_id),
+        "creative_id": created["id"],
+        "study_id": str(world.a.study_id),
+    }
+    assert await _draft_events(connection, world.a, created["id"]) == [
+        {**common, "version": 1, "change": "created"},
+        {**common, "version": 2, "change": "edited"},
+    ]
+
+
+async def test_a_refused_edit_writes_no_draft_changed_event(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, connection: AsyncConnection
+) -> None:
+    created = await _create(client, auth, world)
+    url = f"{CREATIVES}/{created['id']}"
+
+    stale = await client.patch(
+        url,
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": '"9"'}),
+        json={"current_prompt": "Too late."},
+    )
+    bad_link = await client.patch(
+        url,
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": '"1"'}),
+        json={"site": "not-a-site-of-this-study"},
+    )
+
+    assert stale.status_code == 412
+    assert bad_link.status_code == 422
+    events = await _draft_events(connection, world.a, created["id"])
+    assert [event["change"] for event in events] == ["created"]

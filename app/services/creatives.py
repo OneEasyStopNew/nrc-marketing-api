@@ -37,6 +37,7 @@ from app.schemas.creatives import (
 )
 from app.schemas.validations import ValidationRunSummary
 from app.services import approval_invalidations, briefs, idempotency, policies
+from app.services.domain_events import DraftChange, add_draft_changed
 
 CREATE_ROUTE: Final = "POST /creatives"
 # Columns of creative_versions that hold the brief fields, named like the API fields.
@@ -100,6 +101,14 @@ async def create_creative(
             post_format=data.post_format,
             created_by=ctx.principal.sub,
         )
+    )
+    add_draft_changed(
+        db,
+        tenant_id=ctx.tenant_id,
+        creative_id=creative_id,
+        study_id=data.study_id,
+        version=1,
+        change=DraftChange.CREATED,
     )
     await idempotency.complete(db, ctx.tenant_id, CREATE_ROUTE, idempotency_key, creative_id)
     await db.commit()
@@ -174,24 +183,27 @@ async def update_creative(
         NotFoundError: no such creative visible to the caller.
         VersionConflictError: someone saved a newer version first (details has current_version).
     """
-    new_version = await db.scalar(
-        update(Creative)
-        .where(
-            *visible_to(ctx),
-            Creative.id == creative_id,
-            Creative.current_version == expected_version,
+    bumped = (
+        await db.execute(
+            update(Creative)
+            .where(
+                *visible_to(ctx),
+                Creative.id == creative_id,
+                Creative.current_version == expected_version,
+            )
+            .values(current_version=Creative.current_version + 1, updated_at=func.now())
+            .returning(Creative.current_version, Creative.study_id)
+            .execution_options(synchronize_session=False)
         )
-        .values(current_version=Creative.current_version + 1, updated_at=func.now())
-        .returning(Creative.current_version)
-        .execution_options(synchronize_session=False)
-    )
-    if new_version is None:
+    ).one_or_none()
+    if bumped is None:
         current = await db.scalar(
             select(Creative.current_version).where(*visible_to(ctx), Creative.id == creative_id)
         )
         if current is None:
             raise NotFoundError("Creative not found.")
         raise VersionConflictError(details={"current_version": current})
+    new_version, study_id = bumped
 
     base = (
         await db.execute(
@@ -239,6 +251,14 @@ async def update_creative(
     )
     # Approvals of older versions no longer cover the content (NRC-12); recorded in this commit.
     await approval_invalidations.record_content_change(db, ctx.tenant_id, creative_id, new_version)
+    add_draft_changed(
+        db,
+        tenant_id=ctx.tenant_id,
+        creative_id=creative_id,
+        study_id=study_id,
+        version=new_version,
+        change=DraftChange.EDITED,
+    )
     await db.commit()
     return await get_creative(db, ctx, creative_id)
 
