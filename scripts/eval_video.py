@@ -74,6 +74,7 @@ OPTION_NAMES: Final = (
     "C4-haiku-frames",
     "C5-terra-5-6-frames",
     "C6-terra-6-1-frames",
+    "C7-sonnet-4-6-frames",
 )
 # The first full pass. The later arms (C1b, C4) are asked for by name: a default run must not pay
 # for them (C4 alone is estimated above the $5 cap's remaining room).
@@ -102,6 +103,7 @@ TRANSCRIPT_READERS: Final = frozenset(
         "C4-haiku-frames",
         "C5-terra-5-6-frames",
         "C6-terra-6-1-frames",
+        "C7-sonnet-4-6-frames",
     }
 )
 JUDGE_MODEL: Final = "mistral-large-3"
@@ -115,6 +117,9 @@ FRAME_JUDGE_KEYS: Final = {
     "C4-haiku-frames": HAIKU_KEY,
     "C5-terra-5-6-frames": "terra-5-6",
     "C6-terra-6-1-frames": "terra-6-1",
+    # 9 Dec: the NRC-Developer role has no InvokeModel policy for the Terra models (GPT-5.6 Terra
+    # was refused in a one-call check), so Sonnet 4.6 is the stronger Claude arm instead.
+    "C7-sonnet-4-6-frames": "sonnet-4-6",
 }
 # Pegasus 1.2 is Legacy in Bedrock (2K context, Prabhu 2 Dec); 1.5 has 256K. Its request body is
 # the one confirmed working in a live call (3 Dec).
@@ -853,6 +858,7 @@ OPTION_RUNNERS: Final[dict[str, OptionRunner]] = {
     "C4-haiku-frames": run_haiku_frames,
     "C5-terra-5-6-frames": run_terra_frames("C5-terra-5-6-frames"),
     "C6-terra-6-1-frames": run_terra_frames("C6-terra-6-1-frames"),
+    "C7-sonnet-4-6-frames": run_terra_frames("C7-sonnet-4-6-frames"),
     "B-rekognition": run_b,
     "C1-pegasus": run_pegasus,
     "C1b-pegasus-transcript": run_pegasus_hybrid,
