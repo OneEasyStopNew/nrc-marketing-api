@@ -10,7 +10,7 @@ NOT NULL. FORCE row level security is lifted around that UPDATE so the owner see
 tenant's rows, as in 8e41b6d0a7c3.
 
 Revision ID: 057e0b4c6512
-Revises: b5d2e8a4c6f1
+Revises: 46b9077ad6c3
 Create Date: 2026-12-09 10:00:00.000000
 """
 
@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "057e0b4c6512"
-down_revision: str | None = "b5d2e8a4c6f1"
+down_revision: str | None = "46b9077ad6c3"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
