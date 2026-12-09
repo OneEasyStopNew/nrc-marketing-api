@@ -15,4 +15,5 @@ scripts/*
 !scripts/__init__.py
 !scripts/seed_demo.py
 !scripts/grant_access.py
+!scripts/set_one_person_mode.py
 !scripts/ensure_db_roles.py
