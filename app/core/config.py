@@ -232,9 +232,10 @@ class Settings(RetrievalSettings):
     # wording in the PR: delete this setting and the gate where the video prompt is built, and keep
     # the tests of the off path.
     video_prompt_templates_enabled: bool = False
-    # Per-clip cost cap in USD ($2.50, Firoz, 9 Dec 2026). For now it only limits the clip lengths
-    # GET /video-models offers; the video job path will refuse a clip above it before submitting
-    # (NRC-10, next change). Ten dollars bounds a typo.
+    # Per-clip cost cap in USD ($2.50, Firoz, 9 Dec 2026). Admission refuses a clip above it
+    # (COST_ABOVE_LIMIT) from the catalogue rates, and GET /video-models offers only the lengths
+    # that fit. The video job path also checks the live estimate against it before submitting.
+    # Ten dollars bounds a typo.
     video_max_cost_usd_per_clip: Decimal = Field(default=Decimal("2.50"), gt=0, le=10)
     higgsfield_base_url: str = "https://api.higgsfield.ai"
     # The default image model, used when a job names none.

@@ -425,3 +425,32 @@ async def test_the_video_active_job_limit_does_not_count_image_jobs(
     assert image.status_code == first_clip.status_code == 202
     assert second_clip.status_code == 429
     assert second_clip.json()["details"]["reason"] == "ACTIVE_JOB_LIMIT"
+
+
+@pytest.mark.usefixtures("video_models")
+@pytest.mark.parametrize(
+    ("mode", "provider", "model"),
+    [("live", "higgsfield", WAN_26), ("simulator", "simulator", "simulated-video-v1")],
+)
+async def test_the_job_stores_the_provider_and_model_of_its_mode(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    mode: str,
+    provider: str,
+    model: str,
+) -> None:
+    # Live mode runs the chosen model at Higgsfield; the simulator runs its own labelled model
+    # whichever model was chosen, and never the other way round.
+    creative_id = await _creative(client, auth, world.a, sessions)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("GENERATION_MODE", mode)
+        get_settings.cache_clear()
+
+        response = await _post_video(client, auth, world, _body(creative_id, model=WAN_26))
+
+    assert response.status_code == 202, response.text
+    row = await _job_row(connection, world.a.tenant_id, response.json()["job_id"])
+    assert (row["provider"], row["model"]) == (provider, model)

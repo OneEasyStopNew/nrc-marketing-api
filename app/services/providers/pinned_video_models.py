@@ -165,9 +165,10 @@ _QUOTED_RATE = re.compile(r"\$(\d+\.\d+)")
 def quote_states_rates(model: PinnedVideoModel, quote_text: str) -> bool:
     """True when the model's pinned rates all appear as dollar amounts in its rate text.
 
-    A rate that changed (or moved to another resolution) makes the job fail closed instead of
-    running at a price the catalogue and the cap never saw. The audio rate counts only for a
-    model with an audio switch.
+    A rate that changed makes the job fail closed instead of running at a price the catalogue and
+    the cap never saw. The audio rate counts only for a model with an audio switch. It does not
+    tell which resolution a rate belongs to (a quote may list several): a model that ignores the
+    pinned resolution is caught by the billed amount, not by this check.
     """
     quoted = {Decimal(amount) for amount in _QUOTED_RATE.findall(quote_text)}
     pinned = {model.usd_per_second}
