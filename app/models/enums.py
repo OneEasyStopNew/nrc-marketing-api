@@ -59,6 +59,13 @@ class PostFormat(StrEnum):
     FEED_IMAGE = "feed_image"
     # Published as a Story on either network (content_type "story", NRC-32).
     STORY_IMAGE = "story_image"
+    # A Reel on either network (content_type "short_video"): an uploaded video (NRC-3), checked
+    # by video validation (NRC-9). Never generated.
+    SHORT_VIDEO = "short_video"
+
+
+# Formats whose media is a video, not an image (FormatSpec.media_kind says the same per channel).
+VIDEO_POST_FORMATS: Final = frozenset({PostFormat.SHORT_VIDEO})
 
 
 class ImageAdjustment(StrEnum):
@@ -634,6 +641,8 @@ LINK_BRIEF_FIELDS: Final = frozenset(
 # Instagram's content publishing API takes JPEG images only.
 JPEG: Final = "image/jpeg"
 PNG: Final = "image/png"
+# The one video type uploads take (VIDEO_EXTENSIONS) and both networks' Reels accept.
+MP4: Final = "video/mp4"
 
 
 @dataclass(frozen=True, slots=True)
@@ -649,6 +658,9 @@ class FormatSpec:
     mime_type: str
     # Brief fields the channel has no place for: refused on save (an Instagram post has no link).
     refused_fields: frozenset[BriefField] = frozenset()
+    # IMAGE: generated or attached, stored as mime_type. VIDEO: an uploaded video of mime_type,
+    # framed at aspect_ratio; its duration and shape limits are the channel's short_video rule.
+    media_kind: MediaKind = MediaKind.IMAGE
 
 
 # Keyed by (channel, post_format): the same post format can have another size and stored type on
@@ -695,6 +707,30 @@ FORMAT_SPECS: Final[Mapping[tuple[Channel, PostFormat], FormatSpec]] = MappingPr
             frozenset(),
             JPEG,
             LINK_BRIEF_FIELDS,
+        ),
+        # Facebook Page Reel (capability record, short_video): MP4, 9:16 only, 3-90 s. The record
+        # names no link for a Reel, so the link fields are refused.
+        (Channel.FACEBOOK, PostFormat.SHORT_VIDEO): FormatSpec(
+            Channel.FACEBOOK,
+            "9:16",
+            1080,
+            1920,
+            frozenset(),
+            MP4,
+            LINK_BRIEF_FIELDS,
+            MediaKind.VIDEO,
+        ),
+        # Instagram Reel (capability record, short_video): MP4 or MOV, 300 MB, 3-900 s, 9:16
+        # recommended. Uploads take MP4 only. No link, as for every Instagram post.
+        (Channel.INSTAGRAM, PostFormat.SHORT_VIDEO): FormatSpec(
+            Channel.INSTAGRAM,
+            "9:16",
+            1080,
+            1920,
+            frozenset(),
+            MP4,
+            LINK_BRIEF_FIELDS,
+            MediaKind.VIDEO,
         ),
     }
 )

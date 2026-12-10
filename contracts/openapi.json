@@ -30826,7 +30826,8 @@
         "type": "string",
         "enum": [
           "feed_image",
-          "story_image"
+          "story_image",
+          "short_video"
         ],
         "title": "PostFormat"
       },
@@ -30869,7 +30870,35 @@
           "mime_type": {
             "type": "string",
             "title": "Mime Type",
-            "description": "The type generated images are stored as: image/png, or image/jpeg on Instagram (it takes JPEG only)."
+            "description": "Image formats: the type generated images are stored as (image/png, or image/jpeg on Instagram, which takes JPEG only). Video formats: the type the uploaded video must be (video/mp4)."
+          },
+          "media_kind": {
+            "$ref": "#/components/schemas/MediaKind",
+            "description": "image: the version's image is generated or attached. video: the version takes an uploaded video and is never generated."
+          },
+          "min_duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Duration Seconds",
+            "description": "Video formats: the shortest video the channel takes. Null for images."
+          },
+          "max_duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Duration Seconds",
+            "description": "Video formats: the longest video the channel takes; uploads have their own limit too (GET /assets/upload-limits). Null for images."
           }
         },
         "type": "object",
@@ -30881,7 +30910,10 @@
           "height_px",
           "link_fields",
           "refused_fields",
-          "mime_type"
+          "mime_type",
+          "media_kind",
+          "min_duration_seconds",
+          "max_duration_seconds"
         ],
         "title": "PostFormatOption"
       },

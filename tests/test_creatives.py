@@ -776,6 +776,9 @@ async def test_story_format_is_offered_and_accepted(
         "link_fields": ["call_to_action", "destination_url"],
         "refused_fields": [],
         "mime_type": "image/png",
+        "media_kind": "image",
+        "min_duration_seconds": None,
+        "max_duration_seconds": None,
     }
     assert created.status_code == 201
     assert created.json()["post_format"] == "story_image"

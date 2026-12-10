@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.access import TenantContext
 from app.core.errors import GenerationNotEligibleError, VersionConflictError
 from app.models import StudySnapshot
-from app.models.enums import PostFormat, format_spec
+from app.models.enums import MediaKind, PostFormat, format_spec
 from app.models.studies import RECRUITMENT_OVER
 from app.services import creatives
 from app.services.eligibility import assert_generation_allowed
@@ -40,7 +40,8 @@ async def assert_generation_eligible(
     Raises:
         NotFoundError: no such creative visible to the caller (tenant and study access).
         VersionConflictError: creative_version is not the current one (details.current_version).
-        GenerationNotEligibleError: details.reason names the failed check.
+        GenerationNotEligibleError: details.reason names the failed check (a video format is
+            VIDEO_FORMAT_NOT_GENERATED).
         ValidationNotPassedError: the brief of this version has not passed validation.
     """
     creative = await creatives.get_creative(db, ctx, creative_id)
@@ -64,8 +65,12 @@ async def assert_generation_eligible(
         _not_eligible("STUDY_CLOSED")
     if creative.language != latest.language:
         _not_eligible("LANGUAGE_NOT_ALLOWED")
-    if format_spec(creative.channel, creative.post_format) is None:
+    spec = format_spec(creative.channel, creative.post_format)
+    if spec is None:
         _not_eligible("FORMAT_NOT_ALLOWED")
+    if spec.media_kind is MediaKind.VIDEO:
+        # A video format takes an uploaded video (NRC-3); no image is generated for it.
+        _not_eligible("VIDEO_FORMAT_NOT_GENERATED")
     await assert_generation_allowed(db, ctx.tenant_id, creative_id, creative_version)
     return EligibleCreative(
         creative.study_snapshot_id, creative.study_snapshot_version, creative.post_format

@@ -20,7 +20,7 @@ from app.api.routes.publications import get_approval_guard
 from app.core.config import Settings, get_settings
 from app.models import ChannelAccount, CreativeVersion, MediaUpload, PublicationAccountBackoff
 from app.models.channel_accounts import AccountState
-from app.models.enums import FORMAT_SPECS, Channel, PostFormat, format_spec
+from app.models.enums import FORMAT_SPECS, Channel, MediaKind, PostFormat, format_spec
 from app.schemas.channel_capabilities import ContentType, Network
 from app.services.channel_capabilities import RECORDS, format_rule
 from app.services.providers.instagram_publisher import (
@@ -901,10 +901,10 @@ def test_every_channel_offers_both_post_formats_with_a_matching_spec() -> None:
             assert spec is not None
             assert spec.channel is channel
             assert Fraction(spec.width_px, spec.height_px) == _ratio(spec.aspect_ratio)
-    # Instagram posts carry no link; Facebook keeps its link fields.
-    assert {spec.channel for spec in FORMAT_SPECS.values() if spec.refused_fields} == {
-        Channel.INSTAGRAM
-    }
+    # Instagram posts carry no link; Facebook keeps its link fields on images. A Reel has no
+    # link on either channel (tests/test_video_post_format.py).
+    images = [spec for spec in FORMAT_SPECS.values() if spec.media_kind is MediaKind.IMAGE]
+    assert {spec.channel for spec in images if spec.refused_fields} == {Channel.INSTAGRAM}
 
 
 def test_every_pinned_image_model_can_make_every_format() -> None:

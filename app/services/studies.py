@@ -13,7 +13,15 @@ from sqlalchemy.orm import aliased
 from app.auth.access import TenantContext
 from app.core.errors import NotFoundError
 from app.models import Study, StudySnapshot
-from app.models.enums import FORMAT_SPECS, BriefField, CallToAction, Language, RecruitmentPhase
+from app.models.enums import (
+    FORMAT_SPECS,
+    BriefField,
+    CallToAction,
+    FormatSpec,
+    Language,
+    PostFormat,
+    RecruitmentPhase,
+)
 from app.schemas.common import (
     MAX_AUDIENCE_CHARS,
     MAX_CAPTION_CHARS,
@@ -34,6 +42,7 @@ from app.schemas.studies import (
     TextLimits,
 )
 from app.schemas.tenancy import PostFormatOption, StudyFacts, StudySnapshotRead
+from app.services.video_formats import video_rule
 
 STUDY_NOT_FOUND = "Study not found."
 
@@ -134,19 +143,25 @@ def platform_capabilities() -> PlatformCapabilities:
 
 
 def post_format_options() -> list[PostFormatOption]:
-    return [
-        PostFormatOption(
-            channel=spec.channel,
-            post_format=post_format,
-            aspect_ratio=spec.aspect_ratio,
-            width_px=spec.width_px,
-            height_px=spec.height_px,
-            link_fields=[field for field in BriefField if field in spec.link_fields],
-            refused_fields=[field for field in BriefField if field in spec.refused_fields],
-            mime_type=spec.mime_type,
-        )
-        for (_, post_format), spec in FORMAT_SPECS.items()
-    ]
+    return [_format_option(post_format, spec) for (_, post_format), spec in FORMAT_SPECS.items()]
+
+
+def _format_option(post_format: PostFormat, spec: FormatSpec) -> PostFormatOption:
+    # A video format also shows its channel's duration limits (None for an image format).
+    rule = video_rule(spec.channel, post_format)
+    return PostFormatOption(
+        channel=spec.channel,
+        post_format=post_format,
+        aspect_ratio=spec.aspect_ratio,
+        width_px=spec.width_px,
+        height_px=spec.height_px,
+        link_fields=[field for field in BriefField if field in spec.link_fields],
+        refused_fields=[field for field in BriefField if field in spec.refused_fields],
+        mime_type=spec.mime_type,
+        media_kind=spec.media_kind,
+        min_duration_seconds=None if rule is None else rule.min_duration_seconds,
+        max_duration_seconds=None if rule is None else rule.max_duration_seconds,
+    )
 
 
 def snapshot_read(snapshot: StudySnapshot, ref: str | None) -> StudySnapshotRead:
