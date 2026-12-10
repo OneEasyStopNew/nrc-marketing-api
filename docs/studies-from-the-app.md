@@ -4,7 +4,8 @@ Admins (capability `membership:manage`) add and update studies in the app. The s
 eClinPro export are NRC-73. Every path uses `app.services.study_import.save_snapshot`, the same
 rules as `scripts.import_study_snapshot`:
 
-- a study is found by its source id (`external_ref`, the eClinPro study id);
+- a study is found by its source id (`external_ref`, the study's protocol number in eClinPro, the key
+  the import matches on);
 - each save is one snapshot version, and snapshots never change: drafts, validation runs and jobs
   keep the snapshot they were made with;
 - the same facts saved again are `unchanged` (nothing is written);
@@ -37,7 +38,7 @@ e-mail, address, subject, patient, MRN, SSN) is listed in `details.patient_data_
 
 | Column | Required | Format |
 | --- | --- | --- |
-| `external_ref` | yes | eClinPro study id |
+| `external_ref` | yes | the study's protocol number in eClinPro (the key the import matches on) |
 | `title` | yes | |
 | `recruitment_status` | yes | `recruiting` or `closed` |
 | `condition` | yes | |

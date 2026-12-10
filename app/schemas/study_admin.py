@@ -64,8 +64,9 @@ class StudySnapshotWrite(RequestModel):
 class StudyCreate(StudySnapshotWrite):
     external_ref: ExternalRef | None = Field(
         default=None,
-        description="The study's id at the source (eClinPro). Leave out for a study that is not "
-        "in eClinPro; the server then gives it one starting with 'app-'.",
+        description="The study's protocol number in eClinPro (the key the import matches on). "
+        "Leave out for a study that is not in eClinPro; the server then gives it one starting "
+        "with 'app-'.",
     )
 
 
