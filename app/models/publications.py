@@ -268,6 +268,9 @@ class PublicationAttempt(Base):
     # NRC-32's Facebook multi-photo feed post and Page Story publish): from then on the post may
     # be live, so this attempt is reconciled, never sent again. Null means nothing is visible yet.
     publish_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Threads, LinkedIn and X (NRC-34/36/71): the publisher's step progress (provider ids, the
+    # "post requested" mark), stored after every step and before the next provider call.
+    provider_progress: Mapped[dict[str, object] | None] = mapped_column(JSONB)
     # x-fb-trace-id of the last provider answer, for redacted traces and Meta support.
     provider_trace_id: Mapped[str | None] = mapped_column(String(PROVIDER_ID_MAX_CHARS))
     # True when this attempt was sent to the labelled simulator, not to Facebook.

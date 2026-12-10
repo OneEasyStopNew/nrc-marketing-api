@@ -207,6 +207,14 @@ class MediaObject:
     key: str
     version_id: str | None
     mime_type: str
+    # What the Threads, LinkedIn and X publishers bind a post to (and X re-checks the bytes
+    # against): the asset's id, size, SHA-256 and pixel size, and whether it was AI-generated.
+    asset_id: UUID | None = None
+    size_bytes: int | None = None
+    checksum_sha256: str | None = None
+    width_px: int | None = None
+    height_px: int | None = None
+    generated: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -507,6 +515,12 @@ def _check_item(
         key=asset.s3_key,
         version_id=asset.s3_version_id,
         mime_type=asset.mime_type,
+        asset_id=asset.id,
+        size_bytes=asset.size_bytes,
+        checksum_sha256=asset.checksum_sha256,
+        width_px=asset.width_px,
+        height_px=asset.height_px,
+        generated=asset.origin == AssetOrigin.GENERATED.value,
     )
 
 

@@ -113,7 +113,8 @@ MAY_BE_LIVE: Final = frozenset(
         PublicationState.PUBLISHED,
     }
 )
-# Channels this app publishes to (NRC-14 Facebook Pages, NRC-15 Instagram), from the registry so
+# Channels this app publishes to (NRC-14 Facebook Pages, NRC-15 Instagram, NRC-34 Threads, NRC-36
+# LinkedIn, NRC-71 X), from the registry so
 # publishing_available on accounts always agrees. One publication per creative version and
 # account: a post to both is two publications with separate attempts.
 PUBLISHING_CHANNELS: Final = frozenset(
@@ -1195,13 +1196,15 @@ async def reconcile(
 
 
 def has_provider_id(attempt: PublicationAttempt) -> bool:
-    """Whether the attempt recorded an id Meta can be asked about (post, media or container)."""
+    """Whether the attempt recorded an id the provider can be asked about (post, media or
+    container), or a Threads, LinkedIn or X step progress its publisher reconciles from."""
     return any(
         value is not None
         for value in (
             attempt.provider_post_id,
             attempt.provider_media_id,
             attempt.provider_container_id,
+            attempt.provider_progress,
         )
     )
 
