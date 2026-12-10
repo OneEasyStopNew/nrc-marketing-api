@@ -16,14 +16,14 @@ from app.core.config import Settings, get_settings
 from app.db.session import bind_tenant
 from app.models import PostInsightCollection, PostInsightMetric
 from app.models.channel_accounts import AccountChannel, AccountState
-from app.models.post_insights import (
-    CollectionError,
-    MetricStatus,
-    MetricUnavailableReason,
-    PostStatus,
-)
+from app.models.post_insights import MetricStatus
 from app.models.publications import PublicationState
-from app.schemas.analytics import CanonicalMetric
+from app.schemas.analytics import (
+    CanonicalMetric,
+    CollectionError,
+    InsightPostStatus,
+    MetricUnavailableReason,
+)
 from app.schemas.channel_capabilities import ContentType
 from app.services.post_insights import AccountCallBudget, CollectOutcome, collect_post
 from app.services.providers.meta_insights import (
@@ -336,7 +336,7 @@ async def test_a_deleted_post_stops_and_keeps_its_figures(insights: Insights) ->
 
     collection = await insights.collection(fb)
     assert collection is not None
-    assert collection.post_status is PostStatus.DELETED
+    assert collection.post_status is InsightPostStatus.DELETED
     assert collection.next_attempt_at is None
     assert (await insights.metrics(fb))[CanonicalMetric.VIEWS].value == 1200
     # Not due any more.
@@ -360,7 +360,7 @@ async def test_an_expired_story_keeps_what_was_collected(insights: Insights) -> 
     )
     collection = await insights.collection(story)
     assert collection is not None
-    assert collection.post_status is PostStatus.STORY_EXPIRED
+    assert collection.post_status is InsightPostStatus.STORY_EXPIRED
     assert len(insights.meta.calls) == 1
     assert (await insights.metrics(story))[CanonicalMetric.REACH].value == 1900
 

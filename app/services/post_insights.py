@@ -32,15 +32,17 @@ from app.models.channel_accounts import AccountChannel, AccountState
 from app.models.post_insights import (
     ERROR_MESSAGE_MAX_CHARS,
     LIFETIME,
-    CollectionError,
     MetricStatus,
-    MetricUnavailableReason,
     PostInsightCollection,
     PostInsightMetric,
-    PostStatus,
 )
 from app.models.publications import PublicationState
-from app.schemas.analytics import CanonicalMetric
+from app.schemas.analytics import (
+    CanonicalMetric,
+    CollectionError,
+    InsightPostStatus,
+    MetricUnavailableReason,
+)
 from app.schemas.channel_capabilities import ContentType
 from app.services.channel_accounts import decrypt_account_token
 from app.services.providers.meta_insights import (
@@ -146,7 +148,7 @@ class _Failed(Exception):
 
 
 class _Stop(Exception):
-    def __init__(self, status: PostStatus) -> None:
+    def __init__(self, status: InsightPostStatus) -> None:
         super().__init__(status.value)
         self.status = status
 
@@ -261,10 +263,10 @@ def _check_format(publication: Publication, now: datetime) -> None:
         return
     if publication.channel is AccountChannel.FACEBOOK:
         # Page Stories have no post insights edge this collector reads.
-        raise _Stop(PostStatus.UNSUPPORTED)
+        raise _Stop(InsightPostStatus.UNSUPPORTED)
     published = publication.published_at
     if published is not None and now >= published + STORY_LIFETIME:
-        raise _Stop(PostStatus.STORY_EXPIRED)
+        raise _Stop(InsightPostStatus.STORY_EXPIRED)
 
 
 def _next_due(publication: Publication, now: datetime, settings: Settings) -> datetime:
@@ -409,7 +411,7 @@ async def collect_post(
             publication,
             {
                 **common,
-                "post_status": PostStatus.ACTIVE,
+                "post_status": InsightPostStatus.ACTIVE,
                 "last_complete": previous.last_complete if previous is not None else False,
                 "last_error_code": failed.code,
                 "last_error_message": failed.message,
@@ -426,7 +428,7 @@ async def collect_post(
         publication,
         {
             **common,
-            "post_status": PostStatus.ACTIVE,
+            "post_status": InsightPostStatus.ACTIVE,
             "last_collected_at": now,
             "last_complete": all(reading.reason is None for reading in readings),
             "last_error_code": None,
@@ -464,7 +466,7 @@ async def _read(
         return await reader.instagram(post_id, publication.content_type)
     except MetaInsightsError as error:
         if error.failure is InsightsFailure.NOT_FOUND:
-            raise _Stop(PostStatus.DELETED) from None
+            raise _Stop(InsightPostStatus.DELETED) from None
         if error.failure is InsightsFailure.THROTTLED:
             budget.exhaust(account.id)
         raise _Failed(_FAILURE_CODES[error.failure], error.message) from None

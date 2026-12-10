@@ -17011,8 +17011,8 @@
         "tags": [
           "analytics"
         ],
-        "summary": "Social posts: publications, engagement and per-post usage (not available yet)",
-        "description": "Every section is unavailable with the tickets it waits on; channel_capabilities lists which metrics each network's official API provides.",
+        "summary": "Social posts: approvals, confirmed publications and Meta engagement",
+        "description": "Approvals decided and posts confirmed inside the window, and the lifetime engagement of confirmed Facebook and Instagram posts as the post insights job last collected it, per post, account, network and local publish day. No figure is summed across networks, reach is never summed, and a metric Meta didn't give is unavailable with a reason. Per-post usage waits on the usage ledger (NRC-42).",
         "operationId": "get_social_analytics",
         "security": [
           {
@@ -19274,6 +19274,42 @@
         ],
         "title": "AccountChannel"
       },
+      "AccountEngagement": {
+        "properties": {
+          "channel_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Channel Account Id"
+          },
+          "account_name": {
+            "type": "string",
+            "title": "Account Name"
+          },
+          "network": {
+            "$ref": "#/components/schemas/AnalyticsNetwork"
+          },
+          "posts": {
+            "type": "integer",
+            "title": "Posts"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MetricTotal"
+            },
+            "type": "array",
+            "title": "Metrics"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel_account_id",
+          "account_name",
+          "network",
+          "posts",
+          "metrics"
+        ],
+        "title": "AccountEngagement"
+      },
       "AccountSelection": {
         "properties": {
           "channel": {
@@ -20875,6 +20911,49 @@
         ],
         "title": "ApprovalCheck",
         "description": "A queue entry's check: its outcome, or STALE when it is not for the current version and\nactive policy."
+      },
+      "ApprovalCounts": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "available",
+            "title": "Status",
+            "default": "available"
+          },
+          "approved": {
+            "type": "integer",
+            "title": "Approved",
+            "description": "APPROVE decisions."
+          },
+          "approved_creatives": {
+            "type": "integer",
+            "title": "Approved Creatives",
+            "description": "Creatives with at least one APPROVE decision."
+          },
+          "fresh": {
+            "type": "integer",
+            "title": "Fresh",
+            "description": "Approvals not expired at as_of and with no recorded invalidation (an edit, a newer decision, a changed rule). Dispatch re-checks freshness in full before sending."
+          },
+          "rejected": {
+            "type": "integer",
+            "title": "Rejected"
+          },
+          "changes_requested": {
+            "type": "integer",
+            "title": "Changes Requested"
+          }
+        },
+        "type": "object",
+        "required": [
+          "approved",
+          "approved_creatives",
+          "fresh",
+          "rejected",
+          "changes_requested"
+        ],
+        "title": "ApprovalCounts",
+        "description": "Reviewer decisions recorded inside the window, in your studies."
       },
       "ApprovalCreate": {
         "properties": {
@@ -22903,7 +22982,7 @@
           "collecting": {
             "type": "boolean",
             "title": "Collecting",
-            "description": "False until the connector and its insights poll ship."
+            "description": "True when the post insights job collects this network (Facebook, Instagram)."
           },
           "metrics": {
             "items": {
@@ -23265,6 +23344,19 @@
           "checksum_sha256"
         ],
         "title": "ClientMediaRead"
+      },
+      "CollectionError": {
+        "type": "string",
+        "enum": [
+          "PERMISSION_MISSING",
+          "TOKEN_INVALID",
+          "TOKEN_UNREADABLE",
+          "ACCOUNT_NOT_CONNECTED",
+          "THROTTLED",
+          "META_ERROR"
+        ],
+        "title": "CollectionError",
+        "description": "Why the last collection of a post gave no figures. Earlier figures stay."
       },
       "Command": {
         "type": "string",
@@ -24915,6 +25007,38 @@
         ],
         "title": "CreditTotals",
         "description": "Generation credits (integer units, not money) held for the jobs in scope."
+      },
+      "DayEngagement": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day",
+            "description": "Local publish day in the window's time_zone."
+          },
+          "network": {
+            "$ref": "#/components/schemas/AnalyticsNetwork"
+          },
+          "posts": {
+            "type": "integer",
+            "title": "Posts"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MetricTotal"
+            },
+            "type": "array",
+            "title": "Metrics"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "network",
+          "posts",
+          "metrics"
+        ],
+        "title": "DayEngagement"
       },
       "DiffOp": {
         "properties": {
@@ -26584,6 +26708,16 @@
         ],
         "title": "InputKindOutcomes"
       },
+      "InsightPostStatus": {
+        "type": "string",
+        "enum": [
+          "ACTIVE",
+          "DELETED",
+          "STORY_EXPIRED",
+          "UNSUPPORTED"
+        ],
+        "title": "InsightPostStatus"
+      },
       "InvalidationSource": {
         "type": "string",
         "enum": [
@@ -28139,6 +28273,79 @@
         ],
         "title": "MetricSupport"
       },
+      "MetricTotal": {
+        "properties": {
+          "metric": {
+            "$ref": "#/components/schemas/CanonicalMetric"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/MetricUnit"
+          },
+          "additive": {
+            "type": "boolean",
+            "title": "Additive",
+            "description": "False for reach: people reached by two posts are not added up, so total is null."
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total",
+            "description": "Sum over posts_reporting; null when not additive."
+          },
+          "posts_reporting": {
+            "type": "integer",
+            "title": "Posts Reporting"
+          },
+          "posts_unavailable": {
+            "type": "integer",
+            "title": "Posts Unavailable",
+            "description": "Posts in the group without this metric."
+          }
+        },
+        "type": "object",
+        "required": [
+          "metric",
+          "unit",
+          "additive",
+          "total",
+          "posts_reporting",
+          "posts_unavailable"
+        ],
+        "title": "MetricTotal"
+      },
+      "MetricUnavailableReason": {
+        "type": "string",
+        "enum": [
+          "UNSUPPORTED_METRIC",
+          "DATA_DELAYED",
+          "NOT_COLLECTED_YET",
+          "PERMISSION_MISSING",
+          "TOKEN_INVALID",
+          "TOKEN_UNREADABLE",
+          "ACCOUNT_NOT_CONNECTED",
+          "THROTTLED",
+          "META_ERROR",
+          "POST_DELETED",
+          "STORY_EXPIRED",
+          "UNSUPPORTED_FORMAT"
+        ],
+        "title": "MetricUnavailableReason",
+        "description": "Why one metric of one post has no value. A value is never stored as 0 for these."
+      },
+      "MetricUnit": {
+        "type": "string",
+        "enum": [
+          "count",
+          "milliseconds"
+        ],
+        "title": "MetricUnit"
+      },
       "MissingContextCode": {
         "type": "string",
         "enum": [
@@ -28254,6 +28461,48 @@
         ],
         "title": "Network",
         "description": "Every network the product plans to publish to.\n\nA channel's AccountChannel value (app/models/channel_accounts.py) must be one of these, with\nthe same spelling, and must have a record in app/services/channel_capabilities/."
+      },
+      "NetworkCount": {
+        "properties": {
+          "network": {
+            "$ref": "#/components/schemas/AnalyticsNetwork"
+          },
+          "published": {
+            "type": "integer",
+            "title": "Published"
+          }
+        },
+        "type": "object",
+        "required": [
+          "network",
+          "published"
+        ],
+        "title": "NetworkCount"
+      },
+      "NetworkEngagement": {
+        "properties": {
+          "network": {
+            "$ref": "#/components/schemas/AnalyticsNetwork"
+          },
+          "posts": {
+            "type": "integer",
+            "title": "Posts"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MetricTotal"
+            },
+            "type": "array",
+            "title": "Metrics"
+          }
+        },
+        "type": "object",
+        "required": [
+          "network",
+          "posts",
+          "metrics"
+        ],
+        "title": "NetworkEngagement"
       },
       "NextAction": {
         "type": "string",
@@ -30567,6 +30816,83 @@
         ],
         "title": "PolicyWordingRead"
       },
+      "PostEngagement": {
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Publication Id"
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "channel_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Channel Account Id"
+          },
+          "account_name": {
+            "type": "string",
+            "title": "Account Name"
+          },
+          "network": {
+            "$ref": "#/components/schemas/AnalyticsNetwork"
+          },
+          "content_type": {
+            "$ref": "#/components/schemas/ContentType"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Published At"
+          },
+          "published_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Published Day",
+            "description": "Local day of published_at in the window's zone."
+          },
+          "permalink_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permalink Url"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/PostFreshness"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/PostMetric"
+            },
+            "type": "array",
+            "title": "Metrics",
+            "description": "Every canonical metric, in a fixed order."
+          }
+        },
+        "type": "object",
+        "required": [
+          "publication_id",
+          "creative_id",
+          "channel_account_id",
+          "account_name",
+          "network",
+          "content_type",
+          "published_at",
+          "published_day",
+          "permalink_url",
+          "freshness",
+          "metrics"
+        ],
+        "title": "PostEngagement"
+      },
       "PostFormat": {
         "type": "string",
         "enum": [
@@ -30629,6 +30955,165 @@
           "mime_type"
         ],
         "title": "PostFormatOption"
+      },
+      "PostFreshness": {
+        "properties": {
+          "period": {
+            "type": "string",
+            "const": "lifetime",
+            "title": "Period",
+            "default": "lifetime"
+          },
+          "post_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InsightPostStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until the first collection."
+          },
+          "collected_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collected At",
+            "description": "Last collection that stored figures."
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollectionError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Version",
+            "description": "Graph API version of the last collection."
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "description": "The last collection had every collected metric."
+          }
+        },
+        "type": "object",
+        "required": [
+          "post_status",
+          "collected_at",
+          "last_attempt_at",
+          "last_error",
+          "api_version",
+          "complete"
+        ],
+        "title": "PostFreshness"
+      },
+      "PostMetric": {
+        "properties": {
+          "metric": {
+            "$ref": "#/components/schemas/CanonicalMetric"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/MetricUnit"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "available",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "Meta's lifetime value; null when unavailable."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricUnavailableReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider_metric": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Metric",
+            "description": "Meta's name for it, e.g. post_media_view."
+          },
+          "collected_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collected At",
+            "description": "When this value was read from Meta."
+          }
+        },
+        "type": "object",
+        "required": [
+          "metric",
+          "unit",
+          "status",
+          "value",
+          "reason",
+          "provider_metric",
+          "collected_at"
+        ],
+        "title": "PostMetric"
       },
       "PrivacyLevel": {
         "type": "string",
@@ -30919,6 +31404,59 @@
         ],
         "title": "PublicationContentType",
         "description": "What this app can publish now (values of NRC-31's ContentType). Which ones a given account\ntakes is in its capabilities: Facebook Pages text, image, short video, multi-photo posts and\nPage Stories; Instagram image, short video (a Reel), carousels and Stories."
+      },
+      "PublicationCounts": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "available",
+            "title": "Status",
+            "default": "available"
+          },
+          "published": {
+            "type": "integer",
+            "title": "Published",
+            "description": "Confirmed by the network (PUBLISHED), not simulated, published inside the window. Scheduled, processing, unknown and simulated posts never count."
+          },
+          "published_by_network": {
+            "items": {
+              "$ref": "#/components/schemas/NetworkCount"
+            },
+            "type": "array",
+            "title": "Published By Network"
+          },
+          "simulated": {
+            "type": "integer",
+            "title": "Simulated",
+            "description": "Sent to the demo simulator inside the window; excluded."
+          },
+          "unknown": {
+            "type": "integer",
+            "title": "Unknown",
+            "description": "Due inside the window; outcome unknown (may be live)."
+          },
+          "in_progress": {
+            "type": "integer",
+            "title": "In Progress",
+            "description": "Due inside the window; scheduled or still sending."
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed",
+            "description": "Due inside the window; failed, blocked or cancelled."
+          }
+        },
+        "type": "object",
+        "required": [
+          "published",
+          "published_by_network",
+          "simulated",
+          "unknown",
+          "in_progress",
+          "failed"
+        ],
+        "title": "PublicationCounts",
+        "description": "Publications to your visible accounts, of creatives in your studies."
       },
       "PublicationCreate": {
         "properties": {
@@ -33200,13 +33738,58 @@
             "title": "Sources"
           },
           "approvals": {
-            "$ref": "#/components/schemas/Unavailable"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalCounts"
+              },
+              {
+                "$ref": "#/components/schemas/Unavailable"
+              }
+            ],
+            "title": "Approvals",
+            "discriminator": {
+              "propertyName": "status",
+              "mapping": {
+                "available": "#/components/schemas/ApprovalCounts",
+                "unavailable": "#/components/schemas/Unavailable"
+              }
+            }
           },
           "publications": {
-            "$ref": "#/components/schemas/Unavailable"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PublicationCounts"
+              },
+              {
+                "$ref": "#/components/schemas/Unavailable"
+              }
+            ],
+            "title": "Publications",
+            "discriminator": {
+              "propertyName": "status",
+              "mapping": {
+                "available": "#/components/schemas/PublicationCounts",
+                "unavailable": "#/components/schemas/Unavailable"
+              }
+            }
           },
           "engagement": {
-            "$ref": "#/components/schemas/Unavailable"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SocialEngagement"
+              },
+              {
+                "$ref": "#/components/schemas/Unavailable"
+              }
+            ],
+            "title": "Engagement",
+            "discriminator": {
+              "propertyName": "status",
+              "mapping": {
+                "available": "#/components/schemas/SocialEngagement",
+                "unavailable": "#/components/schemas/Unavailable"
+              }
+            }
           },
           "per_post_usage": {
             "$ref": "#/components/schemas/Unavailable"
@@ -33234,6 +33817,69 @@
           "channel_capabilities"
         ],
         "title": "SocialAnalytics"
+      },
+      "SocialEngagement": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "available",
+            "title": "Status",
+            "default": "available"
+          },
+          "networks_collected": {
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsNetwork"
+            },
+            "type": "array",
+            "title": "Networks Collected"
+          },
+          "posts_total": {
+            "type": "integer",
+            "title": "Posts Total",
+            "description": "Posts counted, also beyond the ones listed."
+          },
+          "posts": {
+            "items": {
+              "$ref": "#/components/schemas/PostEngagement"
+            },
+            "type": "array",
+            "title": "Posts",
+            "description": "At most 100, newest first."
+          },
+          "by_account": {
+            "items": {
+              "$ref": "#/components/schemas/AccountEngagement"
+            },
+            "type": "array",
+            "title": "By Account"
+          },
+          "by_network": {
+            "items": {
+              "$ref": "#/components/schemas/NetworkEngagement"
+            },
+            "type": "array",
+            "title": "By Network"
+          },
+          "by_day": {
+            "items": {
+              "$ref": "#/components/schemas/DayEngagement"
+            },
+            "type": "array",
+            "title": "By Day",
+            "description": "Days with posts only, per network."
+          }
+        },
+        "type": "object",
+        "required": [
+          "networks_collected",
+          "posts_total",
+          "posts",
+          "by_account",
+          "by_network",
+          "by_day"
+        ],
+        "title": "SocialEngagement",
+        "description": "Lifetime engagement of confirmed posts published inside the window, as last collected.\n\nFigures are per network: there is no total across networks (views and reach mean different\nthings on each). A metric Meta didn't give is unavailable with a reason, never 0."
       },
       "SocialLimits": {
         "properties": {

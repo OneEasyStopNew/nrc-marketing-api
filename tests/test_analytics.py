@@ -730,21 +730,29 @@ async def test_image_validation_is_unavailable_not_zero(
 # ---- Social
 
 
-async def test_social_sections_are_unavailable_with_their_tickets(
+async def test_social_sections_without_data_are_zero_counts_or_unavailable(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, members: None
 ) -> None:
+    # Live sections count nothing in an empty window; NRC-42's sections stay unavailable.
+    # tests/test_social_analytics.py covers the figures.
     body = (await _get(client, auth, SOCIAL, "publisher-a", world.a)).json()
 
-    for section in ("approvals", "publications", "engagement", "per_post_usage"):
-        assert body[section]["status"] == "unavailable"
-        assert body[section]["depends_on"]
+    assert body["approvals"]["status"] == "available"
+    assert body["approvals"]["approved"] == 0
+    assert body["publications"]["published"] == 0
+    assert body["engagement"]["posts"] == []
+    assert body["engagement"]["networks_collected"] == ["facebook", "instagram"]
     assert body["per_post_usage"]["depends_on"] == ["NRC-42"]
-    assert set(body["publications"]["depends_on"]) == {"NRC-14", "NRC-15"}
-    assert body["engagement"]["reason"] == "PROVIDER_ACCESS_PENDING"
-    assert {"NRC-42", "NRC-14"} <= set(body["cost_per_published_post"]["depends_on"])
-    assert all(source["status"] == "unavailable" for source in body["sources"])
+    assert body["cost_per_published_post"]["depends_on"] == ["NRC-42"]
+    sources = {source["source"]: source["status"] for source in body["sources"]}
+    assert sources == {
+        "approvals": "live",
+        "publications": "live",
+        "social_insights": "live",
+        "usage_ledger": "unavailable",
+    }
     # No number anywhere in the unavailable sections.
-    for section in ("approvals", "publications", "engagement", "per_post_usage"):
+    for section in ("per_post_usage", "cost_per_published_post"):
         assert not any(isinstance(value, int | float) for value in body[section].values())
 
 
@@ -760,7 +768,7 @@ async def test_every_network_maps_every_metric(
     ]
     for channel in channels:
         assert [m["metric"] for m in channel["metrics"]] == [m.value for m in CanonicalMetric]
-        assert channel["collecting"] is False
+        assert channel["collecting"] is (channel["network"] in ("facebook", "instagram"))
         assert channel["docs"]
         for metric in channel["metrics"]:
             # Supported metrics name the provider field; unsupported ones name none.
