@@ -14,6 +14,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import lru_cache
 from typing import Final, Protocol
 from uuid import UUID
 
@@ -219,6 +220,12 @@ class StudyAudiencePolicy:
                     )
 
 
+@lru_cache(maxsize=8)
+def _deny_patterns(terms: tuple[str, ...]) -> tuple[tuple[str, re.Pattern[str]], ...]:
+    # The policy is built per request; the terms only change with the settings.
+    return tuple((term, re.compile(rf"\b{re.escape(term)}\b", re.IGNORECASE)) for term in terms)
+
+
 def build_audience_policy(settings: Settings) -> AudiencePolicy:
     return StudyAudiencePolicy(
         presets=dict(settings.ads_site_presets),
@@ -227,8 +234,5 @@ def build_audience_policy(settings: Settings) -> AudiencePolicy:
         min_radius_miles=settings.ads_audience_min_radius_miles,
         max_radius_miles=settings.ads_audience_max_radius_miles,
         interests_allowed=settings.ads_interests_allowed,
-        deny_terms=tuple(
-            (term, re.compile(rf"\b{re.escape(term)}\b", re.IGNORECASE))
-            for term in settings.ads_interest_deny_terms
-        ),
+        deny_terms=_deny_patterns(settings.ads_interest_deny_terms),
     )
