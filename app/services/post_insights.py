@@ -333,7 +333,7 @@ async def _store_readings(
 
 
 async def _save_collection(
-    db: AsyncSession, publication: Publication, values: dict[str, object]
+    db: AsyncSession, publication: Publication, values: dict[str, object], *, failed: bool = False
 ) -> None:
     insert = pg_insert(PostInsightCollection).values(
         tenant_id=publication.tenant_id,
@@ -342,11 +342,12 @@ async def _save_collection(
         channel=publication.channel,
         **values,
     )
+    update: dict[str, object] = {**values, "updated_at": insert.excluded.last_attempt_at}
+    if failed:
+        # Counted in the row itself, so an overlapping run can't lose a failure.
+        update["consecutive_failures"] = PostInsightCollection.consecutive_failures + 1
     await db.execute(
-        insert.on_conflict_do_update(
-            index_elements=["tenant_id", "publication_id"],
-            set_={**values, "updated_at": insert.excluded.last_attempt_at},
-        )
+        insert.on_conflict_do_update(index_elements=["tenant_id", "publication_id"], set_=update)
     )
 
 
@@ -415,9 +416,10 @@ async def collect_post(
                 "last_complete": previous.last_complete if previous is not None else False,
                 "last_error_code": failed.code,
                 "last_error_message": failed.message,
-                "consecutive_failures": failures + 1,
+                "consecutive_failures": 1,
                 "next_attempt_at": now + _backoff(failures + 1, settings),
             },
+            failed=True,
         )
         await db.commit()
         logger.info("post insights failed publication=%s code=%s", publication.id, failed.code)
