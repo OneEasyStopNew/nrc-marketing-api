@@ -311,6 +311,16 @@ async def test_the_route_needs_a_signed_in_member(client: httpx.AsyncClient, wor
     assert response.status_code == 401
 
 
+async def test_the_route_refuses_a_member_of_another_tenant(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+) -> None:
+    # Every role reads the list (it is the same for every tenant), so the tenant check is the one
+    # thing that keeps it private: a token for tenant A naming tenant B is refused.
+    response = await client.get(VIDEO_MODELS, headers=auth("creator-a", world.b.tenant_id))
+
+    assert response.status_code == 403
+
+
 @pytest.mark.usefixtures("three_video_models")
 async def test_the_published_video_model_example_is_what_the_api_returns(
     client: httpx.AsyncClient, world: World, auth: AuthHeaders
