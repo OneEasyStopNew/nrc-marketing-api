@@ -46,7 +46,49 @@ sets and accounts answer 404, never 403, so they cannot be probed.
 | not_built | the network's connector has not shipped any content type yet |
 
 `capability_stale` is true when the network record's version changed after the account was
-connected or refreshed. A channel icon alone never means "can publish"; only `can_publish` does.
+connected or refreshed.
+
+## Connection state and "publishing available" (go-live, 9 Dec)
+
+Every account read (`GET /channel-accounts`, the provider account endpoints, and
+`GET /channel-accounts/{id}/capabilities`) carries two fields that work the same for every
+channel. Nothing new is stored: both come from the account's `state` and its channel.
+
+| connection_state | when |
+|---|---|
+| ready | CONNECTED, and this app publishes to the channel now (Facebook, Instagram) |
+| connected | CONNECTED, but this app does not send posts to the channel yet |
+| test_only | TEST_ONLY: only the provider app's test accounts |
+| waiting_for_platform_approval | PENDING_APP_REVIEW, or the channel itself is waiting (X) |
+| scope_missing / expired / revoked / disconnected | PERMISSION_MISSING / EXPIRED / REVOKED / DISCONNECTED |
+
+`publishing_available` is true only for ready or test_only accounts on a channel the publication
+flow sends to. It is the only field that means a post can go out: a channel icon, `can_publish`
+(kept for older clients; it only looks at the account state) or `enabled` formats do not.
+
+"Waiting for platform approval" is the existing `PENDING_APP_REVIEW` state shown under the new
+name, not a new stored state, so no migration and no change to `state` or `availability`
+(`app_review_pending`). Publishing is refused while waiting, and the refusal carries
+`details.connection_state = "waiting_for_platform_approval"`: `ACCOUNT_NOT_PUBLISHABLE` from
+`POST /publish-checks` and `POST /publications`, or `CHANNEL_NOT_SUPPORTED` from
+`POST /publications` for a channel it does not send to (X).
+
+`GET /channel-capabilities` adds, per channel, `status` (`ready`, `waiting_for_platform_approval`
+or `not_built`), `publishing_available`, `status_reason` and `publishable_content_types`, next to
+the formats and limits. These sit outside the versioned record, so they never make approvals
+stale. Only Facebook and Instagram are ready today (`PUBLISH_FLOW_NETWORKS` in
+`app/services/channel_capabilities/__init__.py`, which `POST /publications` also uses). Threads,
+TikTok, LinkedIn and YouTube have publish clients, but nothing routes publications to them yet,
+so they show `not_built` and their connected accounts show `connected`.
+
+X (NRC-31 record, connector NRC-71): `x` is a network and an account channel. Until the X
+developer app and its credentials are approved, the channel is `waiting_for_platform_approval`
+and any X account shows that state and never publishes. NRC-71 removes X from
+`WAITING_FOR_PLATFORM_APPROVAL` when it ships, enables text and single image, and bumps the
+record version.
+
+To see the waiting state on staging, connect a test account while its provider app is in review,
+e.g. Threads with `THREADS_APP_MODE=in_review` or Meta with `META_APP_MODE=in_review`.
 
 ## History
 
@@ -88,13 +130,13 @@ uv run python -m scripts.set_social_limits --tenant-id <uuid> \
 
 `POST /publish-checks` runs the same check for the composer.
 
-## How a new channel plugs in (Threads NRC-34, TikTok NRC-35, LinkedIn NRC-36, YouTube NRC-37, Pinterest NRC-33, Snapchat NRC-38)
+## How a new channel plugs in (Threads NRC-34, TikTok NRC-35, LinkedIn NRC-36, YouTube NRC-37, Pinterest NRC-33, Snapchat NRC-38, X NRC-71)
 
 No schema change per channel:
 
 1. Add the channel's value to `AccountChannel` with the same spelling as `Network` in
    `app/schemas/channel_capabilities.py` (`threads`, `tiktok`, `linkedin`, `youtube`,
-   `pinterest`, `snapchat`). `channel_accounts.channel` is a VARCHAR, so no migration.
+   `pinterest`, `snapchat`, `x`). `channel_accounts.channel` is a VARCHAR, so no migration.
 2. Update the channel's record in `app/services/channel_capabilities/<network>.py` with the
    values you verified, set `enabled=True` on each content type you actually publish, bump
    `version`, and update its fingerprint in `tests/test_channel_capabilities.py`.
@@ -107,6 +149,8 @@ No schema change per channel:
    where the provider supports it (TikTok: required for non-web clients).
 6. Publish only through the NRC-14 scheduler and `dispatch_gate`. Sets, groups and permissions
    need nothing from the connector: new accounts appear outside any set until an admin adds them.
+7. When `POST /publications` routes the channel, add it to `PUBLISH_FLOW_NETWORKS`; only then do
+   its accounts show `ready` and `publishing_available: true`.
 
 ## Format matrix
 
@@ -125,13 +169,15 @@ the registry; `tests/test_channel_capabilities.py` checks this table matches it.
 | youtube | restricted | restricted | unsupported | supported, built | supported, built | unsupported | unsupported |
 | pinterest | unsupported | supported | supported | supported | supported | unsupported | supported |
 | snapchat | unsupported | restricted | unsupported | restricted | restricted | restricted | restricted |
+| x | supported | supported | supported | supported | supported | unsupported | supported |
 <!-- matrix:end -->
 
 Sources and API versions (checked 1 Dec 2026) are in each record's `evidence`, `api_version` and
 `verified_on` (`GET /channel-capabilities`). Meta: Graph API v27.0 is current; the app still pins
 v26.0 (`META_GRAPH_VERSION`). Values the docs do not state are null. Unverified items: Facebook
 text and video limits, LinkedIn post text limit, Pinterest media limits, TikTok minimum video
-length, YouTube Analytics API details. YouTube (NRC-37): see docs/youtube.md.
+length, YouTube Analytics API details. YouTube (NRC-37): see docs/youtube.md. X was checked on
+9 Dec 2026 against X API v2: X now allows up to 20 photos per post, not 4.
 
 ## Pending (not done here)
 
@@ -145,8 +191,11 @@ length, YouTube Analytics API details. YouTube (NRC-37): see docs/youtube.md.
   client, driven by the NRC-14 scheduler) are also `enabled`. TikTok (NRC-35: photo,
   multi-photo and video, see docs/tiktok-accounts.md) and LinkedIn text, image and multi-image
   (NRC-36, `docs/linkedin-accounts.md`) are `enabled` in the matrix, but their sends still wait
-  for the scheduler to call their publishers. Until they ship, only Facebook Page, Instagram and
-  YouTube accounts can pass the gate.
+  for the scheduler to call their publishers. The gate itself allows Threads, LinkedIn, TikTok and
+  YouTube formats that are `enabled`, but `POST /publications` accepts only Facebook and
+  Instagram, so only those show `publishing_available: true`.
+- X connect and publishing: NRC-71, after the X developer app is approved. X analytics are not in
+  `GET /analytics/social` yet.
 - Invalidating unsent approvals when capabilities change: NRC-12 / NRC-14 act on
   `CAPABILITY_CHANGED`. This ticket provides the version and the block, not the approval records.
 - Provider app review, audits and allowlists (Meta App Review, TikTok audit, LinkedIn Community
