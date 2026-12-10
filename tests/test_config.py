@@ -516,12 +516,13 @@ def test_video_prompt_templates_are_off_by_default_and_apart_from_the_image_swit
     )
 
 
-def test_video_limits_have_their_own_small_defaults() -> None:
+def test_video_limits_have_their_own_defaults() -> None:
     settings = _settings()
 
     assert settings.video_max_active_jobs_per_tenant == 1
-    assert settings.video_daily_credit_ceiling_per_tenant == 3
-    assert settings.video_credits_per_clip == 1
+    assert settings.video_daily_credit_ceiling_per_tenant == 30
+    assert settings.video_credits_per_clip == 10
+    assert settings.video_max_in_flight_per_provider == 2
     assert settings.video_max_attempts == 3
     assert settings.video_deadline_seconds == 1800
 
@@ -556,8 +557,9 @@ def test_video_limits_do_not_follow_the_image_limits() -> None:
     )
 
     assert settings.video_max_active_jobs_per_tenant == 1
-    assert settings.video_daily_credit_ceiling_per_tenant == 3
-    assert settings.video_credits_per_clip == 1
+    assert settings.video_daily_credit_ceiling_per_tenant == 30
+    assert settings.video_credits_per_clip == 10
+    assert settings.video_max_in_flight_per_provider == 2
     assert settings.video_max_attempts == 3
     assert settings.video_deadline_seconds == 1800
 
