@@ -25,9 +25,11 @@ class FieldValidationError(AppError):
     code = "VALIDATION_FAILED"
     default_message = "The request has invalid fields."
 
-    def __init__(self, field: str, msg: str, error_type: str) -> None:
+    def __init__(self, field: str | tuple[str, ...], msg: str, error_type: str) -> None:
+        # A tuple names a nested field: ("irb", "approval_date") is body.irb.approval_date.
+        path = [field] if isinstance(field, str) else list(field)
         super().__init__(
-            details={"fields": [{"loc": ["body", field], "msg": msg, "type": error_type}]}
+            details={"fields": [{"loc": ["body", *path], "msg": msg, "type": error_type}]}
         )
 
 
@@ -150,6 +152,17 @@ class DecisionConflictError(ConflictError):
     # details: current_sequence.
     code = "DECISION_CONFLICT"
     default_message = "Someone else decided on this creative first. Reload the history."
+
+
+class AdDetailsConflictError(ConflictError):
+    # The same decision on the same manifest is already recorded with other post-for-ad or IRB
+    # details. Decisions are never changed, so the new details are refused, not dropped.
+    # details: approval_id and recorded ({post_for_ad, irb}).
+    code = "AD_DETAILS_CONFLICT"
+    default_message = (
+        "This decision is already recorded with different post-for-ad or IRB details. Reload the "
+        "history to see them."
+    )
 
 
 class ApprovalNotFreshError(ConflictError):
