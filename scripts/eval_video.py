@@ -41,7 +41,7 @@ from typing import Any, Final
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.config import Settings
-from app.services import judging
+from app.services import judging, video_judging
 from scripts import eval_video_aws as aws
 from scripts import eval_video_judge as judge
 from scripts import eval_video_scoring as scoring
@@ -551,6 +551,9 @@ def _spoken_notes(
         notes.append(
             "NOTE: speech in a language outside the supported ones was detected: do not judge it"
         )
+    elif transcript.languages and (transcript.words or transcript.text.strip()):
+        # The production note (one function), so the evaluation judges what the product sends.
+        notes.append(video_judging.speech_language_note(transcript.languages))
     if not transcript.words and transcript.text.strip():
         # An engine without word times (Voxtral): the text is given untimed.
         notes.append(f"SPEECH (no times): {transcript.text.strip()}")

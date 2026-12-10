@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
 
-from app.services import judging
+from app.services import judging, video_judging
 from scripts import eval_video as ev
 from scripts import eval_video_aws as aws
 from scripts import eval_video_judge as judge_module
@@ -390,6 +390,44 @@ def test_spanish_speech_is_a_gap_unless_the_run_judges_spanish() -> None:
     assert default_gaps == {GapKind.LANGUAGE_NOT_SUPPORTED}
     assert both_gaps == set()
     assert french_gaps == {GapKind.LANGUAGE_NOT_SUPPORTED}
+
+
+def _language_notes(text: str, languages: set[str]) -> list[str]:
+    index = ClipIndex(
+        video_codec="h264",
+        has_audio=True,
+        audio_decodes=True,
+        frame_ms=FRAMES,
+        scene_cuts_ms=[],
+        selection_a_ms=[0],
+    )
+    heard = TranscriptRun("transcribe", "c", text=text, languages=languages)
+    _, notes, _ = ev._spoken_notes(heard, index, frozenset({"en", "es"}))
+    # The untimed-text note ("SPEECH (no times)") is not the language note.
+    return [n for n in notes if n.startswith("NOTE: the transcription service")]
+
+
+def test_the_judge_gets_the_production_language_note_when_words_were_heard() -> None:
+    assert _language_notes("hola", {"es"}) == [video_judging.speech_language_note({"es"})]
+
+
+def test_the_language_note_is_neutral_so_the_judge_can_still_report_another_language() -> None:
+    note = video_judging.speech_language_note({"en"})
+
+    assert "labelled the speech English" in note
+    assert "another language, as not assessed" in note
+    assert "judge it" not in note
+
+
+def test_no_language_note_for_sound_without_speech_or_without_a_language() -> None:
+    # Transcribe labels tones and noise too (an empty transcript with languages={"en"}).
+    assert _language_notes("", {"en"}) == []
+    assert _language_notes("hola", set()) == []
+
+
+def test_no_language_note_when_a_language_outside_the_supported_ones_was_heard() -> None:
+    assert _language_notes("bonjour", {"fr"}) == []
+    assert _language_notes("hola bonjour", {"es", "fr"}) == []
 
 
 def test_a_validation_error_from_a_model_counts_as_the_file_being_refused(tmp_path: Path) -> None:

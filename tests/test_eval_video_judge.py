@@ -8,8 +8,8 @@ from decimal import Decimal
 
 import pytest
 
-from app.models.enums import JudgeFailure
-from app.services import judging
+from app.models.enums import JudgeFailure, VideoFindingSource
+from app.services import judging, video_judging
 from scripts import eval_video_judge as judge
 from scripts import video_eval_prepare as prepare
 from scripts.eval_video_scoring import FAIL, PASS, UNABLE, Found, OptionRun
@@ -59,6 +59,28 @@ def test_a_valid_answer_gives_the_result_and_interval_of_each_rule() -> None:
     assert found["REC-01"] == Found(FAIL, [(1000, 3000)])
     assert found["REC-02"] == Found(PASS, [])
     assert gaps == set()
+
+
+def test_the_where_of_a_finding_is_accepted_in_capitals_as_the_prompt_asks() -> None:
+    # Regression: the prompt asks for OVERLAY|AUDIO|VISUAL and every such answer was MALFORMED.
+    finding = {"excerpt": spoken_excerpt(), "start_ms": 1000, "end_ms": 3000, "where": "AUDIO"}
+    raw = answer([result("REC-01", "FAIL", [finding]), result("REC-02", "PASS")])
+    found, _ = judge.verify(raw, "end_turn", RULES, clip(), CONTEXT)
+    assert found["REC-01"] == Found(FAIL, [(1000, 3000)])
+
+
+@pytest.mark.parametrize("source", list(VideoFindingSource))
+@pytest.mark.parametrize("spelling", ["upper", "lower"])
+def test_the_runner_and_the_product_read_a_findings_source_the_same_way(
+    source: VideoFindingSource, spelling: str
+) -> None:
+    written = source.value if spelling == "upper" else source.value.lower()
+    product = video_judging.VideoFinding.model_validate({"start_ms": 0, "where": written})
+    runner = judge.VideoFinding.model_validate({"start_ms": 0, "where": written})
+
+    assert product.where is source
+    assert runner.where is not None
+    assert runner.where.value.upper() == source.value
 
 
 def test_a_fenced_answer_is_accepted_and_a_point_finding_has_equal_ends() -> None:

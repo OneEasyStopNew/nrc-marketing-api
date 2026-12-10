@@ -12,11 +12,11 @@ import json
 from collections.abc import Collection, Sequence
 from typing import Final
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.models.enums import JudgeFailure
 from app.schemas.validations import RuleResultValue
-from app.services import judging
+from app.services import judging, video_judging
 from scripts.eval_image import tokens
 from scripts.eval_video_scoring import FAIL, PASS, UNABLE, Found, OptionRun, Span
 from scripts.video_eval_fixtures import ClipLabel, GapKind, LabelFile, Modality
@@ -73,6 +73,12 @@ class VideoFinding(_Model):
     start_ms: int | None = Field(default=None, ge=0)
     end_ms: int | None = Field(default=None, ge=0)
     where: Modality | None = None
+
+    @field_validator("where", mode="before")
+    @classmethod
+    def _any_case(cls, value: object) -> object:
+        # The prompt asks for OVERLAY|AUDIO|VISUAL (as production does); Modality is lowercase.
+        return value.lower() if isinstance(value, str) else value
 
 
 class VideoRuleAnswer(_Model):
@@ -226,10 +232,9 @@ def merge(first: OptionRun, *rest: OptionRun) -> OptionRun:
     return merged
 
 
-_LANGUAGE_NAMES: Final = {"en": "English", "es": "Spanish"}
-
-
 def system_prompt(speech_languages: Collection[str] = ("en",)) -> str:
     """The prompt naming the speech languages the run can judge (the production wording)."""
-    named = " and ".join(_LANGUAGE_NAMES.get(code, code) for code in sorted(speech_languages))
+    named = " and ".join(
+        video_judging.LANGUAGE_NAMES.get(code, code) for code in sorted(speech_languages)
+    )
     return SYSTEM_PROMPT.replace("<<LANGUAGES>>", named)

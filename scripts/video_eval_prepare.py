@@ -197,8 +197,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("clips", nargs="?", type=Path, default=DEFAULT_CLIPS_DIR)
     parser.add_argument("prep", nargs="?", type=Path, default=DEFAULT_PREP_DIR)
+    parser.add_argument("--labels", type=Path, default=LABELS_FILE)
     args = parser.parse_args()
-    labels = LabelFile.model_validate_json(LABELS_FILE.read_text(encoding="utf-8"))
+    labels = LabelFile.model_validate_json(args.labels.read_text(encoding="utf-8"))
     for clip in labels.clips:
         index = prepare_clip(args.clips / clip.file, args.prep / clip.id)
         audio = "decodes" if index.audio_decodes else ("broken" if index.has_audio else "none")
