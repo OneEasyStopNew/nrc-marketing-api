@@ -50,10 +50,13 @@ env:
   EMBEDDING_MODE: "off"
   # Validation (NRC-7 text, NRC-8 image) runs live in the connector worker: simulated runs can't
   # be approved, and production refuses the simulator modes.
+  # Go-live stack (Prabhu's cost check, 10 Dec): text on Mistral Large 3 with Sonnet 4.6 as the
+  # fallback, images on Sonnet 4.6 plus Textract. Haiku is not used in production.
   VALIDATION_MODEL_MODE: live
   BEDROCK_VALIDATION_MODEL_ID: mistral.mistral-large-3-675b-instruct
+  BEDROCK_VALIDATION_FALLBACK_MODEL_ID: us.anthropic.claude-sonnet-4-6
   IMAGE_VALIDATION_MODE: live
-  BEDROCK_IMAGE_MODEL_ID: mistral.mistral-large-3-675b-instruct
+  BEDROCK_IMAGE_MODEL_ID: us.anthropic.claude-sonnet-4-6
   # APPROVAL_VALIDITY_DAYS is left at the app's default (30 days); the one-day value was only for
   # demos.
   # Live for Facebook and Instagram (NRC-14, NRC-15): the connector worker posts approved

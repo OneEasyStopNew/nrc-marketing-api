@@ -494,8 +494,11 @@ def test_production_validates_live_and_generates_live(monkeypatch: pytest.Monkey
     assert settings.generation_mode == "live"
     assert settings.validation_model_mode == "live"
     assert settings.image_validation_mode == "live"
-    # The same Bedrock model as before go-live.
-    assert image_judge_model_id(settings) == STAGING_MODEL
+    # Go-live stack (10 Dec): text on Mistral with Sonnet 4.6 behind it, images on Sonnet 4.6.
+    assert settings.bedrock_validation_model_id == STAGING_MODEL
+    assert settings.bedrock_validation_fallback_model_id == "us.anthropic.claude-sonnet-4-6"
+    assert image_judge_model_id(settings) == "us.anthropic.claude-sonnet-4-6"
+    assert "haiku" not in str(settings.model_dump()).lower()
     assert set(settings.enabled_image_models) <= PINNED_MODELS.keys()
     assert settings.generation_prompt_templates_enabled is True
 
