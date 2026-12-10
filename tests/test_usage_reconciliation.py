@@ -133,11 +133,35 @@ def test_a_generation_counted_in_the_next_hour_matches_the_pair() -> None:
 
 
 @pytest.mark.parametrize(
+    ("now", "last_hour_read"),
+    [
+        # An hour is read once the lag (90 minutes) has passed since it ended, not a second sooner.
+        (datetime(2026, 12, 10, 11, 30, tzinfo=UTC), datetime(2026, 12, 10, 9, tzinfo=UTC)),
+        (datetime(2026, 12, 10, 11, 29, 59, tzinfo=UTC), datetime(2026, 12, 10, 8, tzinfo=UTC)),
+    ],
+)
+def test_hours_younger_than_the_lag_are_not_read_yet(
+    now: datetime, last_hour_read: datetime
+) -> None:
+    settings = get_settings()
+    assert (settings.usage_reconcile_lag_minutes, settings.usage_reconcile_lookback_hours) == (
+        90,
+        48,
+    )
+
+    start, end = usage_reconciliation.window(now, settings)
+
+    assert end == last_hour_read + timedelta(hours=1)
+    assert start == end - timedelta(hours=48)
+
+
+@pytest.mark.parametrize(
     ("rows", "jobs"),
     [
         # Provider usage we did not record (a laptop or demo on the same key).
         ([_row(SOUL, H1, 1, 5_600)], []),
-        # Our billed job, absent from the report.
+        # Our billed job, absent from the report though the lag has passed: logged as a
+        # mismatch, left unconfirmed and read again by every run while it is in the window.
         ([], [_job(SOUL, H1 + timedelta(minutes=5))]),
     ],
 )
