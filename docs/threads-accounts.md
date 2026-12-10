@@ -118,8 +118,8 @@ Enter in the App Dashboard (Use cases > Access the Threads API > Settings), with
 
 | Dashboard field | URL |
 |---|---|
-| Uninstall (deauthorize) callback URL | `<api base>/v1/marketing/threads/uninstall` |
-| Delete (data deletion) callback URL | `<api base>/v1/marketing/threads/data-deletion` |
+| Uninstall (deauthorize) callback URL | `<api base>/webhooks/threads/uninstall` |
+| Delete (data deletion) callback URL | `<api base>/webhooks/threads/data-deletion` |
 
 Same format, checks, logging and answers as the Meta callbacks, signed with
 `THREADS_APP_SECRET` (a request signed with the Meta secret is refused). The user id is the
@@ -133,7 +133,7 @@ accounts are found too.
   username and name are replaced on the account (`deleted-<random>`, "Deleted Threads profile")
   and in its history rows, and cleared from login sessions. Publications and approvals that name
   the account stay; their `permalink_url` (a public post link) is kept as part of the record.
-  The answer and status URL work as for Meta, under `/v1/marketing/threads/data-deletion/{code}`.
+  The answer and status URL work as for Meta, under `/webhooks/threads/data-deletion/{code}`.
 
 Meta's Threads docs name the two dashboard fields but not the payload; this assumes the
 Facebook Login `signed_request` format, signed with the Threads app secret. Check it once with a
@@ -155,7 +155,7 @@ Threads tester removing the app.
 - **Insights and delete:** need `threads_manage_insights` / `threads_delete` and App Review; not
   requested.
 - **Uninstall and data deletion callbacks:** built (see above); the URLs go in the app's
-  Threads settings, and API Gateway must route them without Cognito.
+  Threads settings; they are under `/webhooks`, which API Gateway already routes without Cognito.
 - **Frontend (NRC-39, Praneeth):** connect/confirm screens, states and capabilities.
 
 ## Rollback

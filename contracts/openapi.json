@@ -18790,7 +18790,7 @@
         }
       }
     },
-    "/v1/marketing/meta/deauthorize": {
+    "/webhooks/meta/deauthorize": {
       "post": {
         "tags": [
           "provider-callbacks"
@@ -18845,7 +18845,7 @@
         }
       }
     },
-    "/v1/marketing/meta/data-deletion": {
+    "/webhooks/meta/data-deletion": {
       "post": {
         "tags": [
           "provider-callbacks"
@@ -18907,7 +18907,7 @@
         }
       }
     },
-    "/v1/marketing/meta/data-deletion/{confirmation_code}": {
+    "/webhooks/meta/data-deletion/{confirmation_code}": {
       "get": {
         "tags": [
           "provider-callbacks"
@@ -18961,7 +18961,7 @@
         }
       }
     },
-    "/v1/marketing/threads/uninstall": {
+    "/webhooks/threads/uninstall": {
       "post": {
         "tags": [
           "provider-callbacks"
@@ -19016,7 +19016,7 @@
         }
       }
     },
-    "/v1/marketing/threads/data-deletion": {
+    "/webhooks/threads/data-deletion": {
       "post": {
         "tags": [
           "provider-callbacks"
@@ -19078,7 +19078,7 @@
         }
       }
     },
-    "/v1/marketing/threads/data-deletion/{confirmation_code}": {
+    "/webhooks/threads/data-deletion/{confirmation_code}": {
       "get": {
         "tags": [
           "provider-callbacks"

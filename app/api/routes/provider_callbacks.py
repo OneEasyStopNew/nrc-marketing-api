@@ -145,7 +145,7 @@ async def _status(
 
 
 @router.post(
-    "/meta/deauthorize",
+    "/webhooks/meta/deauthorize",
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
     summary="Meta Deauthorize Callback (Facebook Login)",
@@ -162,7 +162,7 @@ async def meta_deauthorize(
 
 
 @router.post(
-    "/meta/data-deletion",
+    "/webhooks/meta/data-deletion",
     summary="Meta Data Deletion Request Callback (Facebook Login)",
     description="Called by Meta when someone asks for their data to be deleted. Does what "
     "deauthorize does, removes their personal data and answers with a status URL and a "
@@ -181,7 +181,7 @@ async def meta_data_deletion(
 
 
 @router.get(
-    "/meta/data-deletion/{confirmation_code}",
+    "/webhooks/meta/data-deletion/{confirmation_code}",
     name="meta_data_deletion_status",
     summary="Status of a Meta data deletion request",
     description="Public: the code is the credential. Returns the status only.",
@@ -194,7 +194,7 @@ async def meta_data_deletion_status(
 
 
 @router.post(
-    "/threads/uninstall",
+    "/webhooks/threads/uninstall",
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
     summary="Threads Uninstall (Deauthorize) Callback",
@@ -211,7 +211,7 @@ async def threads_uninstall(
 
 
 @router.post(
-    "/threads/data-deletion",
+    "/webhooks/threads/data-deletion",
     summary="Threads Data Deletion Request Callback",
     description="Like the Meta one, for Threads: disconnects the account, removes the person's "
     "Threads id, username and name, and answers with a status URL and a confirmation code.",
@@ -229,7 +229,7 @@ async def threads_data_deletion(
 
 
 @router.get(
-    "/threads/data-deletion/{confirmation_code}",
+    "/webhooks/threads/data-deletion/{confirmation_code}",
     name="threads_data_deletion_status",
     summary="Status of a Threads data deletion request",
     description="Public: the code is the credential. Returns the status only.",

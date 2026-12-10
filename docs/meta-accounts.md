@@ -68,12 +68,12 @@ Request URL). Staging, where `<api base>` is
 
 | Dashboard field | URL |
 |---|---|
-| Deauthorize callback URL | `<api base>/v1/marketing/meta/deauthorize` |
-| Data Deletion Request URL | `<api base>/v1/marketing/meta/data-deletion` |
+| Deauthorize callback URL | `<api base>/webhooks/meta/deauthorize` |
+| Data Deletion Request URL | `<api base>/webhooks/meta/data-deletion` |
 
-They are public (no Cognito): API Gateway must send these paths, and
-`GET /v1/marketing/meta/data-deletion/{code}`, to the API without the JWT authorizer, like
-`/webhooks/*`. Set `PUBLIC_API_BASE_URL` to the same `<api base>`; the deletion answer builds its
+They are public (no Cognito) and served outside `/v1`, like the OAuth callback: API Gateway
+already sends `/webhooks/*` (these paths and `GET /webhooks/meta/data-deletion/{code}`) to the
+API through the `nrc-stg-webhooks` target group, so no gateway change is needed. Set `PUBLIC_API_BASE_URL` to the same `<api base>`; the deletion answer builds its
 status URL from it. Without `META_APP_SECRET` both answer 501; without `PUBLIC_API_BASE_URL` the
 deletion callback does.
 
@@ -105,7 +105,7 @@ unbound. History records `ACCOUNT_DISCONNECTED` / `AD_ACCOUNT_UNBOUND` with acto
 | Login sessions' granted permissions and candidate lists (Page names, Instagram usernames) | Page and Instagram professional account names and ids: the business, not the person |
 | | Publications, approvals, ad runs, social access history (`ACCOUNT_DATA_DELETED` is added) |
 
-The answer is what Meta requires, `{"url": "<api base>/v1/marketing/meta/data-deletion/<code>",
+The answer is what Meta requires, `{"url": "<api base>/webhooks/meta/data-deletion/<code>",
 "confirmation_code": "<32 hex>"}`. `GET` on that URL returns `{"confirmation_code", "status"}`
 with status `received` or `completed`, nothing else. Requests are kept in
 `data_deletion_requests` (no tenant, no personal data: `user_ref` is an HMAC of the id); the API

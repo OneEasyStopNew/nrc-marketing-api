@@ -52,8 +52,8 @@ USER: Final = "10229000000000001"
 OTHER_USER: Final = "10229000000000002"
 THREADS_USER: Final = "26000000000000001"
 OTHER_THREADS_USER: Final = "26000000000000002"
-META = "/v1/marketing/meta"
-THREADS = "/v1/marketing/threads"
+META = "/webhooks/meta"
+THREADS = "/webhooks/threads"
 
 
 def _b64(data: bytes) -> str:
@@ -532,7 +532,7 @@ async def test_meta_data_deletion_removes_personal_data_and_keeps_business_recor
     assert response.headers["cache-control"] == "no-store"
     body = response.json()
     code = body["confirmation_code"]
-    assert body["url"] == f"{PUBLIC_BASE}/v1/marketing/meta/data-deletion/{code}"
+    assert body["url"] == f"{PUBLIC_BASE}/webhooks/meta/data-deletion/{code}"
     assert len(code) == 32
     assert code.isalnum()
 
@@ -599,7 +599,7 @@ async def test_threads_data_deletion_removes_the_profile_from_accounts_and_histo
 
     assert response.status_code == 200, response.text
     code = response.json()["confirmation_code"]
-    assert response.json()["url"] == f"{PUBLIC_BASE}/v1/marketing/threads/data-deletion/{code}"
+    assert response.json()["url"] == f"{PUBLIC_BASE}/webhooks/threads/data-deletion/{code}"
     (account,) = await _rows(connection, world.a.tenant_id, ChannelAccount, people["a_threads"])
     assert account.provider_account_id.startswith("deleted-")
     assert account.page_id == account.provider_account_id
