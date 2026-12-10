@@ -494,6 +494,16 @@ class Settings(RetrievalSettings):
     validation_job_deadline_seconds: int = Field(default=600, ge=60, le=86_400)
     # Brief and caption validations queued or running at once per tenant; each may call the model.
     validation_max_active_jobs_per_tenant: int = Field(default=20, ge=1, le=200)
+    # Spend caps on policy validation (Prabhu's go-live figures, 10 Dec 2026). A model or OCR
+    # call whose worst-case estimate is above the per-check cap is never made (the run needs
+    # review, VALIDATION_COST_LIMIT). Upper bounds stop a typo (an extra zero) lifting a cap.
+    validation_max_cost_usd_per_check: Decimal = Field(default=Decimal("0.05"), ge=0, le=1)
+    # Recorded validation spend per tenant in the last 24 hours (the generation credit window)
+    # plus the new jobs' worst case; past it a request gets 429 VALIDATION_DAILY_BUDGET_REACHED.
+    validation_daily_budget_usd_per_tenant: Decimal = Field(default=Decimal(15), ge=0, le=1000)
+    # Video validation cap per minute of video. Validated only: nothing enforces it until video
+    # validation (Firoz's #57) is merged and wired to it.
+    video_validation_max_cost_usd_per_minute: Decimal = Field(default=Decimal("0.50"), ge=0, le=10)
     # Client uploads (NRC-3). Final limits come from the product owner; these are the defaults.
     # Presigned upload URLs share the 15-minute S3 cap above.
     upload_url_ttl_seconds: int = Field(default=600, ge=60, le=900)

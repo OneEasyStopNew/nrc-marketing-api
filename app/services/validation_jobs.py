@@ -28,6 +28,7 @@ from app.services.jobs import transition
 from app.services.policy_context import PolicyContextProvider, StoredManifest
 from app.services.providers.base import ProviderError
 from app.services.providers.text_judge import TextJudge
+from app.services.providers.validation_cost import ValidationCostLimitError
 
 _ACTIVE: Final = frozenset({ExecutionState.QUEUED, ExecutionState.RUNNING})
 
@@ -214,7 +215,11 @@ async def retry_or_give_up(
 ) -> float | ModelCheckFailure | None:
     """What a provider error (the judge, or OCR) means for the job: the seconds before it should
     run again (a retryable error with tries left), why to give up and store the run as needing
-    review, or None when another path finished the job meanwhile."""
+    review (VALIDATION_COST_LIMIT for a call the cost cap refused), or None when another path
+    finished the job meanwhile."""
+    if isinstance(error, ValidationCostLimitError):
+        # Never called: the same request is priced the same on every try.
+        return ModelCheckFailure.VALIDATION_COST_LIMIT
     attempts = job.attempt_count + 1
     if error.retryable and attempts < job.max_attempts:
         if not await transition(

@@ -37,11 +37,29 @@ def test_asset_url_ttl_is_at_most_fifteen_minutes() -> None:
         ("generation_global_budget_usd", Decimal("10000.01")),
         ("max_generated_image_bytes", 52_428_801),
         ("max_image_pixels", 100_000_001),
+        # NRC-26 validation spend caps (Prabhu, 10 Dec 2026).
+        ("validation_max_cost_usd_per_check", Decimal("1.01")),
+        ("validation_daily_budget_usd_per_tenant", Decimal("1000.01")),
+        ("video_validation_max_cost_usd_per_minute", Decimal("10.01")),
     ],
 )
 def test_operator_limits_have_an_upper_bound(field: str, too_high: object) -> None:
     with pytest.raises(ValidationError, match=field):
         _settings(**{field: too_high})
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "validation_max_cost_usd_per_check",
+        "validation_daily_budget_usd_per_tenant",
+        "video_validation_max_cost_usd_per_minute",
+    ],
+)
+def test_validation_spend_caps_are_never_negative(field: str) -> None:
+    assert getattr(_settings(**{field: 0}), field) == 0
+    with pytest.raises(ValidationError, match=field):
+        _settings(**{field: Decimal("-0.01")})
 
 
 def test_cancel_lock_timeout_never_rounds_to_postgres_no_timeout() -> None:

@@ -71,6 +71,7 @@ from app.services.providers.text_judge import (
     SuggestField,
     TextJudge,
 )
+from app.services.providers.validation_cost import ValidationCostLimitError
 from app.services.text_sets import FieldRuns, StoredSuggestions
 from app.services.validations import Judged
 
@@ -578,6 +579,8 @@ async def _retry_or_give_up(
 ) -> _Outcome | float | None:
     # As for the field runs (validation_jobs._review): a transient error waits and tries again
     # within the job's attempts; otherwise the suggestions are UNAVAILABLE.
+    if isinstance(error, ValidationCostLimitError):
+        return _unavailable(SuggestionFailure.VALIDATION_COST_LIMIT, judged)
     attempts = job.attempt_count + 1
     if error.retryable and attempts < job.max_attempts:
         if not await transition(

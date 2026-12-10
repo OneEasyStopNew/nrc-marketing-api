@@ -205,6 +205,9 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # One-click text validation: the worker reads the set and stores its suggestions once.
         "text_validation_sets": {"SELECT"},
         "text_suggestions": {"SELECT", "INSERT"},
+        # NRC-26 cost caps: what each paid validation call cost, insert-only (SELECT for the
+        # ORM's RETURNING).
+        "validation_spend": {"SELECT", "INSERT"},
         # The media worker (NRC-3) moves uploads through inspection; the API creates them.
         "media_uploads": {"SELECT", "UPDATE"},
         # The policy worker (NRC-4) reads the graph, writes clauses, embeddings and builds, and

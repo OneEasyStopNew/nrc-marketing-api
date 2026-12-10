@@ -361,6 +361,9 @@ class ModelCheckFailure(StrEnum):
     MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
     # Refused in a way retrying can't fix (configuration, rejected request); the log has the code.
     MODEL_REJECTED = "MODEL_REJECTED"
+    # The call's worst-case cost was above VALIDATION_MAX_COST_USD_PER_CHECK (or the model has
+    # no known price), so it was never made.
+    VALIDATION_COST_LIMIT = "VALIDATION_COST_LIMIT"
 
 
 class SuggestionState(StrEnum):
@@ -390,6 +393,17 @@ class SuggestionFailure(StrEnum):
     MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
     MODEL_REJECTED = "MODEL_REJECTED"
     DEADLINE_PASSED = "DEADLINE_PASSED"
+    # The suggestion call's worst-case cost was above the per-check cap; it was never made.
+    VALIDATION_COST_LIMIT = "VALIDATION_COST_LIMIT"
+
+
+class ValidationSpendPurpose(StrEnum):
+    """Which paid call of a validation job a validation_spend row records."""
+
+    JUDGE = "judge"
+    SUGGEST = "suggest"
+    IMAGE = "image"
+    OCR = "ocr"
 
 
 class CheckType(StrEnum):
