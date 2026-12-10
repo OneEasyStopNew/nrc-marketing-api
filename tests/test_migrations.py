@@ -6,7 +6,7 @@ import re
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any, Final
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
@@ -576,11 +576,8 @@ async def test_data_deletion_revision_backfills_who_connected_accounts(
             await conn.execute(
                 text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(ids["tenant"])}
             )
-            backfilled = dict(
-                (
-                    await conn.execute(text("SELECT id, provider_user_id FROM channel_accounts"))
-                ).all()
-            )
+            rows = await conn.execute(text("SELECT id, provider_user_id FROM channel_accounts"))
+            backfilled: dict[UUID, str | None] = {row[0]: row[1] for row in rows}
         await asyncio.to_thread(_downgrade, scratch_database, DATA_DELETION_DOWN_REVISION)
         async with owner.begin() as conn:
             table = await conn.scalar(text("SELECT to_regclass('data_deletion_requests')"))
