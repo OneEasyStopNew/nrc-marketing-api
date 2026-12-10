@@ -210,6 +210,8 @@ async def _figures(ads: Ads, run: dict[str, Any]) -> dict[str, Any]:
     )
     assert response.status_code == 200, response.text
     figures: dict[str, Any] = response.json()["recruitment"]
+    # The deprecated top-level leads Web #27 reads is always a copy: null while unknown, never 0.
+    assert response.json()["leads"] == figures["leads"]
     return figures
 
 
@@ -932,6 +934,22 @@ async def test_zero_enrolled_is_reported_with_no_cost_per_enrolled(
 
     assert (figures["status"], figures["leads"], figures["enrolled"]) == ("REPORTED", 6, 0)
     assert (figures["spend"], figures["cost_per_enrolled"]) == ("4.10", None)
+
+
+async def test_the_deprecated_top_level_leads_tells_a_reported_zero_from_not_reported(
+    ads: Ads, connection: AsyncConnection
+) -> None:
+    run = await _run(ads, "doral-dec-01")
+    url = f"{API}/ad-runs/{run['ad_run_id']}/results"
+
+    before = (await ads.client.get(url, headers=ads.headers())).json()
+    imported = await _post_csv(ads, _csv("doral-dec-01,2026-12-01,0,0,0,0,0,0"))
+    after = (await ads.client.get(url, headers=ads.headers())).json()
+
+    assert imported.status_code == 200, imported.text
+    assert (before["leads"], before["recruitment"]["status"]) == (None, "NOT_REPORTED")
+    assert (after["leads"], after["recruitment"]["status"]) == (0, "REPORTED")
+    assert after["recruitment"]["leads"] == 0
 
 
 async def test_campaigns_and_ads_of_the_ad_spend_pages_carry_their_codes_totals(

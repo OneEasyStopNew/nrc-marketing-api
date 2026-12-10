@@ -320,6 +320,10 @@ async def get_results(db: AsyncSession, ctx: TenantContext, run_id: UUID) -> AdR
     by_code = await recruitment_figures.totals_by_code(
         db, run.tenant_id, [run.campaign_code] if run.campaign_code else [], None
     )
+    recruitment = recruitment_figures.figures(
+        by_code.get(run.campaign_code) if run.campaign_code else None,
+        spend if days else None,
+    )
     return AdRunResultsRead(
         ad_run_id=run.id,
         publication_id=run.publication_id,
@@ -333,10 +337,9 @@ async def get_results(db: AsyncSession, ctx: TenantContext, run_id: UUID) -> AdR
         first_day=None if totals is None else totals.first_day,
         last_day=None if totals is None else totals.last_day,
         last_synced_at=None if totals is None else totals.synced_at,
-        recruitment=recruitment_figures.figures(
-            by_code.get(run.campaign_code) if run.campaign_code else None,
-            spend if days else None,
-        ),
+        # Deprecated copy for Web #27: null while NOT_REPORTED, never 0 for unknown.
+        leads=recruitment.leads,
+        recruitment=recruitment,
     )
 
 

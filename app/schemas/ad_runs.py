@@ -186,10 +186,25 @@ class AdRunResultsRead(ApiModel):
     last_synced_at: datetime | None = Field(
         description="When Meta's figures for this ad were last read. Null: not synced yet."
     )
+    leads: int | None = Field(
+        ge=0,
+        description="Deprecated: kept for Web #27 through the recruitment rollout; read "
+        "recruitment.leads instead. Leads for the run's campaign code: the recorded lead "
+        "total (0 is a real zero) once reported, null while recruitment is NOT_REPORTED. "
+        "Never 0 for unknown. Always equal to recruitment.leads.",
+        json_schema_extra={"deprecated": True},
+    )
     recruitment: RecruitmentFigures = Field(
         description="NRC-54: leads, screened and enrolled recorded for the run's campaign "
         "code (every day), and spend / enrolled. NOT_REPORTED until totals are recorded."
     )
+
+    @model_validator(mode="after")
+    def _leads_match_recruitment(self) -> Self:
+        # The deprecated top-level figure is only ever a copy of recruitment.leads.
+        if self.leads != self.recruitment.leads:
+            raise ValueError("leads must equal recruitment.leads (null while NOT_REPORTED)")
+        return self
 
 
 class AdRunPage(ApiModel):

@@ -21592,6 +21592,20 @@
             "title": "Last Synced At",
             "description": "When Meta's figures for this ad were last read. Null: not synced yet."
           },
+          "leads": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leads",
+            "description": "Deprecated: kept for Web #27 through the recruitment rollout; read recruitment.leads instead. Leads for the run's campaign code: the recorded lead total (0 is a real zero) once reported, null while recruitment is NOT_REPORTED. Never 0 for unknown. Always equal to recruitment.leads.",
+            "deprecated": true
+          },
           "recruitment": {
             "$ref": "#/components/schemas/RecruitmentFigures",
             "description": "NRC-54: leads, screened and enrolled recorded for the run's campaign code (every day), and spend / enrolled. NOT_REPORTED until totals are recorded."
@@ -21611,6 +21625,7 @@
           "first_day",
           "last_day",
           "last_synced_at",
+          "leads",
           "recruitment"
         ],
         "title": "AdRunResultsRead",

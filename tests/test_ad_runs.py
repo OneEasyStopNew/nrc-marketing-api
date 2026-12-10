@@ -782,6 +782,7 @@ async def test_results_show_what_the_ad_brought_in_from_the_synced_figures(
     assert before.json()["clicks"] == 0
     assert before.json()["recruitment"]["status"] == "NOT_REPORTED"
     assert before.json()["recruitment"]["leads"] is None
+    assert before.json()["leads"] is None
     ad_id, campaign_id = run["meta"]["ad_id"], run["meta"]["campaign_id"]
     async with owner_session(connection, ads.tenant) as db:
         for day, (spend, impressions, clicks) in enumerate(

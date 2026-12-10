@@ -1,5 +1,5 @@
 {
-  "_note": "NRC-52 sample responses for running a published Page post as a Meta ad. Validated against the API schemas by tests/test_contract.py. Every id, name and time is synthetic. Money is in the currency's basic unit (cents for USD). Flow: PUT /studies/{id}/ad-settings (admin: IRB number, monthly cap) -> POST /ad-runs (publisher, Idempotency-Key) creates campaign, ad set, creative and ad, all PAUSED -> POST /ad-runs/{id}/activate (a second person with approval:decide, If-Match) -> pause / resume / budget-change. See docs/ads.md.",
+  "_note": "NRC-52 sample responses for running a published Page post as a Meta ad. Validated against the API schemas by tests/test_contract.py. Every id, name and time is synthetic. Money is in the currency's basic unit (cents for USD). Flow: PUT /studies/{id}/ad-settings (admin: IRB number, monthly cap) -> POST /ad-runs (publisher, Idempotency-Key) creates campaign, ad set, creative and ad, all PAUSED -> POST /ad-runs/{id}/activate (a second person with approval:decide, If-Match) -> pause / resume / budget-change. See docs/ads.md. The three ad_run_results examples pair the deprecated top-level leads (kept for Web #27 through the rollout) with recruitment: null while NOT_REPORTED, the reported number once recorded, and a reported 0 that is not null.",
   "ad_run_created_paused": {
     "request": "POST /v1/marketing/ad-runs  Idempotency-Key: 6f1d...  {\"publication_id\": \"b2e4c6a8-1d3f-4a5b-8c7d-9e0f1a2b3c4d\", \"audience\": {\"site_key\": \"doral\", \"radius_miles\": 15, \"age_min\": 40, \"age_max\": 65}, \"budget_type\": \"DAILY\", \"budget_amount\": 2000, \"start_at\": \"2026-12-15T14:00:00Z\", \"end_at\": \"2026-12-22T14:00:00Z\"}",
     "status": 201,
@@ -125,6 +125,7 @@
       "first_day": "2026-12-10",
       "last_day": "2026-12-11",
       "last_synced_at": "2026-12-11T21:05:00Z",
+      "leads": 23,
       "recruitment": {
         "status": "REPORTED",
         "leads": 23,
@@ -136,6 +137,70 @@
         "first_day": "2026-12-10",
         "last_day": "2026-12-11",
         "last_recorded_at": "2026-12-12T08:40:00Z"
+      }
+    }
+  },
+  "ad_run_results_not_reported": {
+    "request": "GET /v1/marketing/ad-runs/3f6b2c1e-8d4a-4c7b-9e2f-1a5d6c7b8e90/results",
+    "status": 200,
+    "schema": "AdRunResultsRead",
+    "body": {
+      "ad_run_id": "3f6b2c1e-8d4a-4c7b-9e2f-1a5d6c7b8e90",
+      "publication_id": "b2e4c6a8-1d3f-4a5b-8c7d-9e0f1a2b3c4d",
+      "apply_url": "https://apply.example.org/studies/synthetic-0417",
+      "campaign_code": "nrc-3f6b2c1e8d4a",
+      "currency": "USD",
+      "spend": "10.35",
+      "impressions": 2200,
+      "clicks": 31,
+      "days_synced": 2,
+      "first_day": "2026-12-10",
+      "last_day": "2026-12-11",
+      "last_synced_at": "2026-12-11T21:05:00Z",
+      "leads": null,
+      "recruitment": {
+        "status": "NOT_REPORTED",
+        "leads": null,
+        "screened": null,
+        "enrolled": null,
+        "spend": "10.35",
+        "cost_per_enrolled": null,
+        "days_reported": 0,
+        "first_day": null,
+        "last_day": null,
+        "last_recorded_at": null
+      }
+    }
+  },
+  "ad_run_results_reported_zero": {
+    "request": "GET /v1/marketing/ad-runs/3f6b2c1e-8d4a-4c7b-9e2f-1a5d6c7b8e90/results",
+    "status": 200,
+    "schema": "AdRunResultsRead",
+    "body": {
+      "ad_run_id": "3f6b2c1e-8d4a-4c7b-9e2f-1a5d6c7b8e90",
+      "publication_id": "b2e4c6a8-1d3f-4a5b-8c7d-9e0f1a2b3c4d",
+      "apply_url": "https://apply.example.org/studies/synthetic-0417",
+      "campaign_code": "nrc-3f6b2c1e8d4a",
+      "currency": "USD",
+      "spend": "10.35",
+      "impressions": 2200,
+      "clicks": 31,
+      "days_synced": 2,
+      "first_day": "2026-12-10",
+      "last_day": "2026-12-11",
+      "last_synced_at": "2026-12-11T21:05:00Z",
+      "leads": 0,
+      "recruitment": {
+        "status": "REPORTED",
+        "leads": 0,
+        "screened": 0,
+        "enrolled": 0,
+        "spend": "10.35",
+        "cost_per_enrolled": null,
+        "days_reported": 1,
+        "first_day": "2026-12-10",
+        "last_day": "2026-12-10",
+        "last_recorded_at": "2026-12-11T08:40:00Z"
       }
     }
   },
