@@ -61,7 +61,7 @@ class ValidationRun(Base):
             ["client_creative_id", "client_creative_version"],
             ["client_creative_versions.creative_id", "client_creative_versions.version"],
         ),
-        CheckConstraint(one_creative_check("input_kind = 'IMAGE'"), name="one_creative"),
+        CheckConstraint(one_creative_check("input_kind = 'image'"), name="one_creative"),
         Index(
             "ix_validation_runs_tenant_id_client_creative",
             "tenant_id",

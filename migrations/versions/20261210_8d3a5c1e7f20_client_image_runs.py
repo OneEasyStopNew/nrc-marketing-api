@@ -5,7 +5,7 @@ An image validation job and its run may now belong to a validation-only creative
 validation_runs get client_creative_id and client_creative_version (nullable, composite foreign
 keys to client_creatives and client_creative_versions), creative_id and creative_version become
 nullable, and a CHECK keeps exactly one owner per row: a generated creative version, or a
-validation-only one for image validation only (job kind image_validation, run input kind IMAGE).
+validation-only one for image validation only (job kind image_validation, run input kind image).
 Every existing row has a creative, so the CHECK holds without a backfill.
 
 marketing_worker gets SELECT on client_creative_versions: the image validation worker reads the
@@ -36,7 +36,7 @@ depends_on: str | Sequence[str] | None = None
 # Which rows may belong to a validation-only creative, per table. Constants, never input.
 CLIENT_ONLY: dict[str, str] = {
     "jobs": "kind = 'image_validation'",
-    "validation_runs": "input_kind = 'IMAGE'",
+    "validation_runs": "input_kind = 'image'",
 }
 
 
