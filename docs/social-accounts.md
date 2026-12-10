@@ -85,7 +85,8 @@ X (NRC-31 record, connector NRC-71, see docs/x-accounts.md): `x` is a network an
 channel. NRC-71 built the connector and enabled text and text with one image (record
 `x-api-v2-2026-12-10-nrc71`), but NRC's X app has no X API access yet, so the channel stays in
 `WAITING_FOR_PLATFORM_APPROVAL`: any X account shows `waiting_for_platform_approval` and never
-publishes. When X access is granted, remove X from that map and set `X_ACCESS_MODE`.
+publishes. The one exception is staging with `X_ACCESS_MODE=test_only`: accounts listed in
+`X_TEST_USER_IDS` are `TEST_ONLY` and publish; every other X account still waits.
 
 To see the waiting state on staging, connect a test account while its provider app is in review,
 e.g. Threads with `THREADS_APP_MODE=in_review` or Meta with `META_APP_MODE=in_review`.

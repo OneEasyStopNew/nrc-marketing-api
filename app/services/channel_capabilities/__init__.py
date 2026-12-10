@@ -74,7 +74,8 @@ RECORDS: Final[Mapping[Network, CapabilityRecord]] = MappingProxyType(
 # Instagram). Other connectors have publish clients, but nothing routes a publication to them yet.
 PUBLISH_FLOW_NETWORKS: Final = frozenset({Network.FACEBOOK, Network.INSTAGRAM})
 # Networks whose provider has not given this app access yet (no approved developer app, so no
-# credentials and no connector). Their accounts show waiting_for_platform_approval.
+# credentials and no connector). Their accounts show waiting_for_platform_approval, except a
+# TEST_ONLY account: X stores that only for a listed test account in X_ACCESS_MODE=test_only.
 WAITING_FOR_PLATFORM_APPROVAL: Final[Mapping[Network, str]] = MappingProxyType(
     {
         Network.X: "Waiting for platform access: the X connector (NRC-71) is built, but NRC's "
@@ -82,6 +83,9 @@ WAITING_FOR_PLATFORM_APPROVAL: Final[Mapping[Network, str]] = MappingProxyType(
     }
 )
 _NOT_BUILT_REASON: Final = "This app does not send posts to this channel yet."
+_TEST_ONLY_REASON: Final = (
+    "Test accounts only: staging publishes to X only from the test X accounts."
+)
 
 # Account states that say why publishing is blocked, before the registry is consulted.
 _BLOCKING_STATES: Final[Mapping[AccountState, Availability]] = MappingProxyType(
@@ -118,11 +122,15 @@ def format_rule(record: CapabilityRecord, content_type: ContentType) -> FormatRu
     return next((rule for rule in record.formats if rule.content_type is content_type), None)
 
 
+def _waiting(state: AccountState, record: CapabilityRecord) -> bool:
+    return record.network in WAITING_FOR_PLATFORM_APPROVAL and state is not AccountState.TEST_ONLY
+
+
 def availability(state: AccountState, record: CapabilityRecord | None) -> Availability:
     blocked = _BLOCKING_STATES.get(state)
     if blocked is not None:
         return blocked
-    if record is not None and record.network in WAITING_FOR_PLATFORM_APPROVAL:
+    if record is not None and _waiting(state, record):
         return Availability.APP_REVIEW_PENDING
     if record is None or not any(rule.enabled for rule in record.formats):
         return Availability.NOT_BUILT
@@ -149,8 +157,11 @@ def channel_status(record: CapabilityRecord) -> ChannelStatus:
 
 
 def publishing_available(state: AccountState, record: CapabilityRecord | None) -> bool:
-    # True only when the account's state allows it and the publish flow sends to its channel.
-    if record is None or channel_status(record) is not ChannelStatus.READY:
+    # True only when the account's state allows it and the publish flow sends to its channel. A
+    # test account of a waiting channel counts once the flow sends to that channel.
+    if record is None or _waiting(state, record):
+        return False
+    if record.network not in PUBLISH_FLOW_NETWORKS:
         return False
     return bool(publishable_types(state, record))
 
@@ -164,10 +175,14 @@ def connection_state(state: AccountState, record: CapabilityRecord | None) -> Co
     return ConnectionState.CONNECTED
 
 
-def channel_read(record: CapabilityRecord) -> ChannelCapabilityRead:
+def channel_read(record: CapabilityRecord, *, x_test_only: bool = False) -> ChannelCapabilityRead:
+    # x_test_only: X_ACCESS_MODE=test_only. X stays waiting for everyone else, so only the reason
+    # changes; each account's publishing_available says whether it can publish.
     status = channel_status(record)
     ready = status is ChannelStatus.READY
     reason = WAITING_FOR_PLATFORM_APPROVAL.get(record.network, _NOT_BUILT_REASON)
+    if x_test_only and record.network is Network.X:
+        reason = _TEST_ONLY_REASON
     types = publishable_types(AccountState.CONNECTED, record) if ready else []
     return ChannelCapabilityRead(
         **record.model_dump(),

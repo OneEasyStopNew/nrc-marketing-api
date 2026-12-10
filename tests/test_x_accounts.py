@@ -39,7 +39,8 @@ CALLBACK = "/webhooks/x/oauth/callback"
 REDIRECT = f"https://api.example.org{CALLBACK}"
 
 
-def _config(mode: str = "test_only") -> XConfig:
+def _config(mode: str = "test_only", test_users: frozenset[str] = frozenset({USER_ID})) -> XConfig:
+    # The fake X's account is the listed test account unless test_users says otherwise.
     return XConfig(
         client_id=CLIENT_ID,
         redirect_uri=REDIRECT,
@@ -48,6 +49,7 @@ def _config(mode: str = "test_only") -> XConfig:
         ttl=timedelta(minutes=10),
         mode=mode,
         cipher=TokenCipher(SecretStr(KEY)),
+        test_user_ids=test_users,
     )
 
 
@@ -184,7 +186,8 @@ async def test_an_admin_connects_an_x_account_without_exposing_tokens(
     assert account["permissions"] == sorted(RECORD.scopes)
     assert account["capabilities"]["version"] == RECORD.version
     # NRC-31: X waits for platform access whatever the account's own state.
-    assert account["connection_state"] == "waiting_for_platform_approval"
+    # The fake X's account is a listed test account in test_only (staging).
+    assert account["connection_state"] == "test_only"
     assert account["publishing_available"] is False
     assert [a["id"] for a in listed.json()["items"]] == [account["id"]]
     secrets_seen = [*fake.access_tokens, *fake.refresh_tokens, *fake.revoked, CLIENT_SECRET]
@@ -368,11 +371,36 @@ async def test_a_confirm_that_x_interrupts_can_be_retried(
 
 
 @pytest.mark.parametrize(
-    ("mode", "state", "reason"),
+    ("mode", "test_users", "state", "reason", "shown"),
     [
-        ("waiting", "PENDING_APP_REVIEW", "Waiting for platform access"),
-        ("test_only", "TEST_ONLY", "test"),
-        ("live", "CONNECTED", None),
+        pytest.param(
+            "waiting",
+            {USER_ID},
+            "PENDING_APP_REVIEW",
+            "Waiting for platform access",
+            "waiting_for_platform_approval",
+            id="waiting",
+        ),
+        pytest.param(
+            "test_only", {USER_ID}, "TEST_ONLY", "test X account", "test_only", id="test-account"
+        ),
+        pytest.param(
+            "test_only",
+            {"42"},
+            "PENDING_APP_REVIEW",
+            "not one of them",
+            "waiting_for_platform_approval",
+            id="not-a-test-account",
+        ),
+        # live is not enabled in this release: it waits like production.
+        pytest.param(
+            "live",
+            {USER_ID},
+            "PENDING_APP_REVIEW",
+            "Waiting for platform access",
+            "waiting_for_platform_approval",
+            id="live-still-waits",
+        ),
     ],
 )
 async def test_the_access_mode_decides_the_account_state(
@@ -382,19 +410,20 @@ async def test_the_access_mode_decides_the_account_state(
     fake: FakeX,
     config: list[XConfig | None],
     mode: str,
+    test_users: set[str],
     state: str,
-    reason: str | None,
+    reason: str,
+    shown: str,
 ) -> None:
-    config[0] = _config(mode)
+    config[0] = _config(mode, frozenset(test_users))
 
     account = (await _connect(client, auth, world, fake)).json()
 
     assert account["state"] == state
-    if reason is None:
-        assert account["state_reason"] is None
-    else:
-        assert reason in account["state_reason"]
-    assert account["connection_state"] == "waiting_for_platform_approval"
+    assert reason in account["state_reason"]
+    assert account["connection_state"] == shown
+    # The flow does not send to X in this branch (NRC-34/36/71 wiring), so nothing shows ready.
+    assert account["publishing_available"] is False
 
 
 async def test_a_declined_permission_blocks_publishing_with_a_reason(
@@ -671,13 +700,36 @@ async def test_the_sessions_table_is_tenant_isolated_with_least_privilege(
 # ---- publishing is refused while X waits for platform access
 
 
-async def test_publish_checks_refuse_x_while_it_waits_for_platform_access(
+@pytest.mark.parametrize(
+    ("mode", "test_users", "content_type", "allowed", "shown"),
+    [
+        pytest.param(
+            "waiting", {USER_ID}, "text", False, "waiting_for_platform_approval", id="waiting"
+        ),
+        pytest.param("live", {USER_ID}, "text", False, "waiting_for_platform_approval", id="live"),
+        pytest.param(
+            "test_only", {"42"}, "text", False, "waiting_for_platform_approval", id="not-a-tester"
+        ),
+        pytest.param("test_only", {USER_ID}, "text", True, None, id="tester-text"),
+        pytest.param("test_only", {USER_ID}, "image", True, None, id="tester-image"),
+    ],
+)
+async def test_publish_checks_let_only_a_test_account_publish_to_x(
     client: httpx.AsyncClient,
     connection: AsyncConnection,
     world: World,
     auth: AuthHeaders,
     fake: FakeX,
+    config: list[XConfig | None],
+    mode: str,
+    test_users: set[str],
+    content_type: str,
+    allowed: bool,
+    shown: str | None,
 ) -> None:
+    # Production waits (waiting, and live until it is enabled); staging test_only lets only the
+    # listed test accounts through, for text and text with one image.
+    config[0] = _config(mode, frozenset(test_users))
     account_id = UUID((await _connect(client, auth, world, fake)).json()["id"])
     async with owner_session(connection, world.a.tenant_id) as db:
         db.add(Membership(tenant_id=world.a.tenant_id, user_sub="publisher-a", roles=["publisher"]))
@@ -695,15 +747,36 @@ async def test_publish_checks_refuse_x_while_it_waits_for_platform_access(
         headers=api.headers("publisher-a"),
         json={
             "account_id": str(account_id),
-            "content_type": "text",
+            "content_type": content_type,
             "study_id": str(world.a.study_id),
         },
     )
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert (body["allowed"], body["reason"]) == (False, "ACCOUNT_NOT_PUBLISHABLE")
-    assert body["details"]["connection_state"] == "waiting_for_platform_approval"
+    assert body["allowed"] is allowed, body
+    if not allowed:
+        assert body["reason"] == "ACCOUNT_NOT_PUBLISHABLE"
+        assert body["details"]["connection_state"] == shown
+
+
+async def test_the_publish_target_refuses_x_unless_it_is_a_listed_test_account(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    fake: FakeX,
+    x_api: HttpXApi,
+) -> None:
+    # Checked again right before a send: a mode or test-list change since connecting wins.
+    account_id = UUID((await _connect(client, auth, world, fake)).json()["id"])
+    for changed in (_config("waiting"), _config("live"), _config("test_only", frozenset({"42"}))):
+        async with app_session(connection) as db:
+            await bind_tenant(db, world.a.tenant_id)
+            with pytest.raises(AccountNotPublishableError) as refused:
+                await load_publish_target(db, world.a.tenant_id, account_id, changed, x_api)
+        assert refused.value.details is not None
+        assert refused.value.details["reason"] == "waiting_for_platform_access"
 
 
 # ---- the pre-dispatch check the NRC-14 worker calls

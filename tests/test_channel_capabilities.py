@@ -237,15 +237,28 @@ def test_x_waits_for_platform_approval_although_its_connector_is_built() -> None
 
     assert Network.X in WAITING_FOR_PLATFORM_APPROVAL
     assert channel_status(record) is ChannelStatus.WAITING_FOR_PLATFORM_APPROVAL
-    # NRC-71 built text and text with one image; nothing is publishable until X access lands.
+    # NRC-71 built text and text with one image. Only a TEST_ONLY account publishes (staging's
+    # X_ACCESS_MODE=test_only puts the listed test accounts there); every other one waits.
     assert {rule.content_type for rule in record.formats if rule.enabled} == {
         ContentType.TEXT,
         ContentType.IMAGE,
     }
-    for state in (AccountState.CONNECTED, AccountState.TEST_ONLY):
+    for state in (AccountState.CONNECTED, AccountState.PENDING_APP_REVIEW):
         assert availability(state, record) is Availability.APP_REVIEW_PENDING
         assert connection_state(state, record) is ConnectionState.WAITING_FOR_PLATFORM_APPROVAL
         assert publishable_types(state, record) == []
+    assert availability(AccountState.TEST_ONLY, record) is Availability.TEST_ONLY
+    assert set(publishable_types(AccountState.TEST_ONLY, record)) == {
+        ContentType.TEXT,
+        ContentType.IMAGE,
+    }
+    # The registry row stays waiting in every mode; staging only changes the reason text.
+    assert channel_read(record).status is ChannelStatus.WAITING_FOR_PLATFORM_APPROVAL
+    test_only = channel_read(record, x_test_only=True)
+    assert test_only.status is ChannelStatus.WAITING_FOR_PLATFORM_APPROVAL
+    assert test_only.status_reason is not None
+    assert "test X accounts" in test_only.status_reason
+    assert test_only.publishing_available is False
     # An expired or revoked X account still says so first: that needs the user, not X.
     assert connection_state(AccountState.EXPIRED, record) is ConnectionState.EXPIRED
     assert record.text_max_chars == 280

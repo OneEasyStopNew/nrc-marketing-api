@@ -428,8 +428,12 @@ class Settings(RetrievalSettings):
     # This API's /webhooks/x/oauth/callback, exactly as in the X app's callback URLs.
     x_oauth_redirect_uri: HttpUrl | None = None
     # waiting: no X platform access yet, accounts show waiting_for_platform_approval and nothing
-    # is published. test_only: a test X account only. live: X access granted.
+    # is published. test_only (staging): only the X accounts in X_TEST_USER_IDS publish. live is
+    # not enabled yet and behaves as waiting until NRC's own X app and release evidence exist.
     x_access_mode: Literal["waiting", "test_only", "live"] = "waiting"
+    # X user ids (numeric, as X returns them) of the test accounts, comma separated. Only read in
+    # test_only; any other account that connects stays waiting.
+    x_test_user_ids: Annotated[tuple[str, ...], NoDecode] = ()
     x_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
 
     # Running a published Page post as a Meta ad (NRC-52). See docs/ads.md.
@@ -638,6 +642,7 @@ class Settings(RetrievalSettings):
         "upload_video_types",
         "tiktok_verified_url_prefixes",
         "policy_supported_languages",
+        "x_test_user_ids",
         mode="before",
     )
     @classmethod
@@ -814,6 +819,14 @@ class Settings(RetrievalSettings):
                 "set APP_ENV=local (or demo) for development"
             )
         return self
+
+    @field_validator("x_test_user_ids")
+    @classmethod
+    def _x_test_users_are_ids(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for user_id in value:
+            if not user_id.isascii() or not user_id.isdigit():
+                raise ValueError(f"X_TEST_USER_IDS: {user_id!r} is not an X user id")
+        return value
 
     @field_validator("ads_apply_hosts")
     @classmethod

@@ -65,6 +65,9 @@ WAITING_REASON: Final = (
     "Waiting for platform access: NRC's X app has no X API access yet, so nothing is "
     "published to this account until it does."
 )
+NOT_A_TEST_ACCOUNT_REASON: Final = (
+    "X access is for testing: only the test X accounts can publish, and this is not one of them."
+)
 # The reason a send is refused for an account in that state (AccountNotPublishableError).
 WAITING_FOR_PLATFORM_ACCESS: Final = "waiting_for_platform_access"
 
@@ -79,6 +82,11 @@ class XConfig:
     ttl: timedelta
     mode: str
     cipher: TokenCipher
+    test_user_ids: frozenset[str] = frozenset()
+
+    def is_test_account(self, x_user_id: str) -> bool:
+        # Only in test_only: a listed test account (live is not enabled yet, see config).
+        return self.mode == "test_only" and x_user_id in self.test_user_ids
 
 
 def x_config(settings: Settings) -> XConfig | None:
@@ -98,6 +106,7 @@ def x_config(settings: Settings) -> XConfig | None:
         ttl=timedelta(seconds=settings.x_connect_ttl_seconds),
         mode=settings.x_access_mode,
         cipher=TokenCipher(settings.token_encryption_key),
+        test_user_ids=frozenset(settings.x_test_user_ids),
     )
 
 
@@ -137,21 +146,23 @@ def missing_scopes(granted: Iterable[str]) -> list[str]:
     return [scope for scope in REQUIRED_SCOPES if scope not in granted]
 
 
-def derive_state(missing: list[str], mode: str) -> tuple[AccountState, str | None]:
+def derive_state(
+    missing: list[str], mode: str, *, test_account: bool
+) -> tuple[AccountState, str | None]:
     if missing:
         return (
             AccountState.PERMISSION_MISSING,
             f"X did not grant: {', '.join(missing)}. Reconnect and allow them.",
         )
-    if mode == "waiting":
-        # Shown as waiting_for_platform_approval (NRC-31).
-        return AccountState.PENDING_APP_REVIEW, WAITING_REASON
-    if mode == "test_only":
+    if mode == "test_only" and test_account:
         return (
             AccountState.TEST_ONLY,
             "X access is for testing: publish only to the test X account.",
         )
-    return AccountState.CONNECTED, None
+    if mode == "test_only":
+        return AccountState.PENDING_APP_REVIEW, NOT_A_TEST_ACCOUNT_REASON
+    # waiting, and live until it is enabled: shown as waiting_for_platform_approval (NRC-31).
+    return AccountState.PENDING_APP_REVIEW, WAITING_REASON
 
 
 # ---- starting the login and the callback
@@ -354,7 +365,9 @@ def _apply_profile(
     granted = frozenset(session.granted_scopes or ())
     missing = missing_scopes(granted)
     now = _now()
-    account.state, account.state_reason = derive_state(missing, config.mode)
+    account.state, account.state_reason = derive_state(
+        missing, config.mode, test_account=config.is_test_account(account.provider_account_id)
+    )
     account.granted_scopes = sorted(granted & set(REQUIRED_SCOPES))
     account.missing_permissions = missing
     account.name = session.profile_name or session.username or account.provider_account_id
@@ -635,7 +648,11 @@ async def check_account(
                 _lose_access(account)
             else:
                 missing = missing_scopes(tokens.scopes)
-                account.state, account.state_reason = derive_state(missing, config.mode)
+                account.state, account.state_reason = derive_state(
+                    missing,
+                    config.mode,
+                    test_account=config.is_test_account(account.provider_account_id),
+                )
                 account.missing_permissions = missing
                 account.granted_scopes = sorted(tokens.scopes & set(REQUIRED_SCOPES))
                 account.name = user.name or user.username
@@ -697,8 +714,9 @@ async def load_publish_target(
         )
         await db.rollback()
         raise AccountNotPublishableError(details={"reason": reason})
-    if config.mode == "waiting":
-        # Connected while X access was granted, but the access is gone again.
+    if not config.is_test_account(account.provider_account_id):
+        # Checked again at send time: the mode or the test accounts may have changed since the
+        # account connected, and live is not enabled yet.
         await db.rollback()
         raise AccountNotPublishableError(details={"reason": WAITING_FOR_PLATFORM_ACCESS})
     missing = missing_scopes(account.granted_scopes)
@@ -715,7 +733,9 @@ async def load_publish_target(
     if missing:
         # The owner took a permission back since the last check.
         account.missing_permissions = missing
-        account.state, account.state_reason = derive_state(missing, config.mode)
+        account.state, account.state_reason = derive_state(
+            missing, config.mode, test_account=config.is_test_account(account.provider_account_id)
+        )
         account.updated_at = _now()
         await db.commit()
         raise AccountNotPublishableError(
