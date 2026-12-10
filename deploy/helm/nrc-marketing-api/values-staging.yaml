@@ -83,8 +83,9 @@ env:
   LINKEDIN_OAUTH_REDIRECT_URI: https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/linkedin/oauth/callback
   LINKEDIN_APP_MODE: development
   X_OAUTH_REDIRECT_URI: https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg/webhooks/x/oauth/callback
-  # waiting: X accounts show waiting_for_platform_approval and nothing is posted to X.
-  X_ACCESS_MODE: waiting
+  # test_only: OctavoLab's staging X app and the test account @NRCConnectStg (Prabhu, 10 Dec).
+  # Production runs on NRC's own X app.
+  X_ACCESS_MODE: test_only
   # Ad spend sync (NRC-54, adSpendSync below): on, so the CronJob reads spend and results of the
   # ad accounts bound to social sets, and admins can ask for a sync. Until an ad account is bound
   # the job finds nothing due and exits 0. NRC's sandbox ad account has no payment method, so its

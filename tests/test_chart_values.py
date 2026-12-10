@@ -405,7 +405,7 @@ def test_staging_channel_callbacks_are_served_by_the_api(monkeypatch: pytest.Mon
         assert config.redirect_uri.startswith(STAGING_CALLBACK.split("/webhooks/")[0])
         assert urlsplit(config.redirect_uri).path == STAGE_PREFIX + callback
         assert app.url_path_for(route) == callback
-    assert settings.x_access_mode == "waiting"
+    assert settings.x_access_mode == "test_only"
 
 
 async def test_staging_without_channel_secrets_keeps_them_off_and_still_starts(
