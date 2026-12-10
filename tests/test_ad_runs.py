@@ -2,6 +2,7 @@
 # labelled simulator (FakeMetaAds, with scripted refusals and lost answers) and NRC-12's guard
 # is NRC-14's FakeGuard; nothing calls the network or can spend.
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -33,7 +34,7 @@ from app.models.ad_runs import AdOperation, AdRunState, AdStep, BudgetType, Paus
 from app.models.channel_accounts import AccountState
 from app.models.enums import Language, RecruitmentStatus
 from app.services import ad_runs
-from app.services.ad_audience import PresetAudiencePolicy
+from app.services.ad_audience import build_audience_policy
 from app.services.providers.meta_ads_api import (
     AdSetSpec,
     AdSpec,
@@ -51,7 +52,10 @@ AD_RUNS = f"{API}/ad-runs"
 AD_TOKEN = "ad-token-SECRET-nrc52"  # noqa: S105  fake, sealed with the test key only
 AD_ACCOUNT = "900000000000001"
 SITE = AdSitePreset(
-    label="[SYNTHETIC] Doral site", latitude=Decimal("25.819500"), longitude=Decimal("-80.355300")
+    # The label must equal a site of the study's facts (SYNTHETIC_FACTS["sites"]).
+    label="Synthetic Staging Site",
+    latitude=Decimal("25.819500"),
+    longitude=Decimal("-80.355300"),
 )
 
 
@@ -176,7 +180,7 @@ def runtime(
         api=fake_ads,
         cipher=CIPHER,
         settings=ads_settings,
-        audience=PresetAudiencePolicy({"doral": SITE}),
+        audience=build_audience_policy(ads_settings),
         guard=guard,
         clock=clock,
     )
@@ -283,6 +287,29 @@ class Ads:
         assert response.status_code == 200, response.text
         items: list[dict[str, Any]] = response.json()["items"]
         return items
+
+    async def change_study_facts(self, patch: dict[str, Any], drop: tuple[str, ...] = ()) -> str:
+        """Edit the facts of the study's only snapshot, which the publication's creative pins.
+
+        Returns the snapshot id.
+        """
+        async with owner_session(self.scene.connection, self.tenant) as db:
+            snapshot_id = await db.scalar(
+                text(
+                    "UPDATE study_snapshots SET facts = (facts - CAST(:drop AS text[])) "
+                    "|| CAST(:patch AS jsonb) WHERE study_id = :study RETURNING id"
+                ),
+                {
+                    "drop": list(drop),
+                    "patch": json.dumps(patch),
+                    "study": self.scene.world.a.study_id,
+                },
+            )
+        return str(snapshot_id)
+
+    async def run_count(self) -> int:
+        async with owner_session(self.scene.connection, self.tenant) as db:
+            return int(await db.scalar(text("SELECT count(*) FROM ad_runs")) or 0)
 
     async def close_study(self) -> None:
         async with owner_session(self.scene.connection, self.tenant) as db:
@@ -514,8 +541,91 @@ async def test_an_unknown_site_is_refused_with_the_rule(ads: Ads) -> None:
     assert response.json()["details"] == {
         "reason": "AUDIENCE_NOT_ALLOWED",
         "rule": "SITE_PRESET_UNKNOWN",
-        "evidence": {"site_key": "tamarac"},
+        "evidence": {"site_key": "tamarac", "known_site_keys": ["doral"]},
     }
+
+
+async def test_ages_wider_than_the_studys_pinned_range_are_refused_and_nothing_is_created(
+    ads: Ads,
+) -> None:
+    await ads.change_study_facts({"min_age": 30, "max_age": 50})
+    publication_id = await ads.published()
+
+    response = await ads.create(publication_id)
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert details["reason"] == "AUDIENCE_NOT_ALLOWED"
+    assert details["rule"] == "AGE_OUTSIDE_STUDY"
+    assert details["evidence"] == {
+        "age_min": 18,
+        "age_max": 65,
+        "study_min_age": 30,
+        "study_max_age": 50,
+        "allowed_min": 30,
+        "allowed_max": 50,
+        "meta_min": 18,
+        "meta_max": 65,
+    }
+    assert ads.fake.calls == []
+    assert await ads.run_count() == 0
+
+    # The same post, inside the range: the stored run and the ad set carry the requested ages.
+    audience = {"site_key": "doral", "radius_miles": 15, "age_min": 30, "age_max": 50}
+    created = await ads.create(publication_id, audience=audience)
+    assert created.status_code == 201, created.text
+    assert (created.json()["audience"]["age_min"], created.json()["audience"]["age_max"]) == (
+        30,
+        50,
+    )
+
+
+async def test_a_study_without_ages_is_refused_with_its_snapshot(ads: Ads) -> None:
+    snapshot_id = await ads.change_study_facts({}, drop=("min_age", "max_age"))
+
+    response = await ads.create(await ads.published())
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert details["rule"] == "STUDY_AGE_RANGE_MISSING"
+    assert details["evidence"] == {
+        "study_id": str(ads.scene.world.a.study_id),
+        "snapshot_id": snapshot_id,
+    }
+    assert ads.fake.calls == []
+    assert await ads.run_count() == 0
+
+
+async def test_a_site_that_is_not_one_of_the_studys_sites_is_refused(ads: Ads) -> None:
+    await ads.change_study_facts({"sites": ["Miami Bird Rd"]})
+
+    response = await ads.create(await ads.published())
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert details["rule"] == "SITE_NOT_IN_STUDY"
+    assert details["evidence"] == {
+        "site_key": "doral",
+        "site_label": "Synthetic Staging Site",
+        "study_sites": ["Miami Bird Rd"],
+    }
+    assert ads.fake.calls == []
+    assert await ads.run_count() == 0
+
+
+async def test_a_replayed_create_does_not_run_the_audience_check_again(ads: Ads) -> None:
+    publication_id = await ads.published()
+    first = await ads.create(publication_id, key="same-key")
+    assert first.status_code == 201, first.text
+    # A study edit after the first answer must not change what the same key returns.
+    await ads.change_study_facts({"min_age": 60, "max_age": 65})
+
+    replay = await ads.create(publication_id, key="same-key")
+
+    assert replay.status_code == 201, replay.text
+    assert replay.headers["Idempotent-Replayed"] == "true"
+    assert replay.json() == first.json()
+    assert ads.fake.calls.count("create_campaign") == 1
 
 
 async def test_a_budget_that_could_pass_the_monthly_cap_is_refused(ads: Ads) -> None:

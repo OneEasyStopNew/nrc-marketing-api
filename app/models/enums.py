@@ -698,3 +698,25 @@ class GenerationRequestReason(StrEnum):
     # The text can't go in the model's prompt as it is (for example a line with a quote mark).
     IMAGE_TEXT_INVALID = "IMAGE_TEXT_INVALID"
     BRIEF_TOO_LONG = "BRIEF_TOO_LONG"
+
+
+class AdRefusalReason(StrEnum):
+    # details.reason of AD_NOT_ALLOWED for the audience and ad-copy checks (NRC-53); details.rule
+    # then says which rule (AudienceRule, AdCopyRule) and details.evidence why. The other reasons
+    # (POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, ...) are still plain strings in ad_runs.
+    AUDIENCE_NOT_ALLOWED = "AUDIENCE_NOT_ALLOWED"
+    AD_COPY_NOT_ALLOWED = "AD_COPY_NOT_ALLOWED"
+
+
+class AudienceRule(StrEnum):
+    # details.rule when details.reason is AUDIENCE_NOT_ALLOWED: the frontend branches on these.
+    SITE_PRESET_UNKNOWN = "SITE_PRESET_UNKNOWN"
+    SITE_NOT_IN_STUDY = "SITE_NOT_IN_STUDY"
+    RADIUS = "RADIUS"
+    AGE_RANGE = "AGE_RANGE"
+    STUDY_AGE_RANGE_MISSING = "STUDY_AGE_RANGE_MISSING"
+    # The study's age range, cut to the ages NRC may target, holds no age at all.
+    AGE_RANGE_EMPTY = "AGE_RANGE_EMPTY"
+    AGE_OUTSIDE_STUDY = "AGE_OUTSIDE_STUDY"
+    AUDIENCE_INTERESTS_NOT_ALLOWED = "AUDIENCE_INTERESTS_NOT_ALLOWED"
+    AUDIENCE_INTEREST_DENIED = "AUDIENCE_INTEREST_DENIED"

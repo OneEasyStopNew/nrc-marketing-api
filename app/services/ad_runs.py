@@ -88,7 +88,12 @@ from app.schemas.ad_runs import (
     StudyAdSettingsWrite,
 )
 from app.services import account_access, idempotency, meta_ads, publications
-from app.services.ad_audience import AudiencePolicy, AudienceRequest, build_audience_policy
+from app.services.ad_audience import (
+    AudiencePolicy,
+    AudienceRequest,
+    build_audience_policy,
+    study_audience_facts,
+)
 from app.services.ad_budget import RunBudget, cap_breach
 from app.services.paging import newest_first_page
 from app.services.providers.meta_ads_api import (
@@ -663,7 +668,11 @@ async def create_run(
 
     version = (
         await db.execute(
-            select(Creative.study_id, CreativeVersion.destination_url)
+            select(
+                Creative.study_id,
+                CreativeVersion.destination_url,
+                CreativeVersion.study_snapshot_id,
+            )
             .join(
                 CreativeVersion,
                 (CreativeVersion.tenant_id == Creative.tenant_id)
@@ -708,6 +717,14 @@ async def create_run(
             "AD_ACCOUNT_MISSING", "The Page's social set has no ad account (NRC-51)."
         )
     _require_manage(account)
+    # The facts the creative's version was approved with, not the study's latest snapshot.
+    facts = await db.scalar(
+        select(StudySnapshot.facts).where(
+            StudySnapshot.tenant_id == ctx.tenant_id,
+            StudySnapshot.id == version.study_snapshot_id,
+        )
+    )
+    study_min_age, study_max_age, study_sites = study_audience_facts(facts or {})
     audience = await rt.audience.check(
         ctx.tenant_id,
         study_id,
@@ -716,6 +733,10 @@ async def create_run(
             radius_miles=data.audience.radius_miles,
             age_min=data.audience.age_min,
             age_max=data.audience.age_max,
+            study_min_age=study_min_age,
+            study_max_age=study_max_age,
+            study_sites=study_sites,
+            study_snapshot_id=version.study_snapshot_id,
         ),
     )
     # Locked until commit: two runs of one study cannot both pass the cap. It also serialises
