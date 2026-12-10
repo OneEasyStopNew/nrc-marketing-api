@@ -1290,10 +1290,14 @@ async def _send_live(
                 db, rt, run, PAUSE_UNCONFIRMED, _STOP_RETRYING, actor, meta=_meta_details(error)
             )
             return None
-        # Refusing to stop a run that may be spending keeps it UNKNOWN and visible for a person.
-        stop_refused = operation is AdOperation.PAUSE and run.state is AdRunState.UNKNOWN
+        # Refusing to stop a run that may be spending keeps it UNKNOWN and visible for a person:
+        # a stop already unconfirmed, or the worker's own stop (the sweep must not resend it).
+        stop_refused = operation is AdOperation.PAUSE and (
+            run.state is AdRunState.UNKNOWN or actor is None
+        )
         _clear_pending(run)
         if stop_refused:
+            run.state = AdRunState.UNKNOWN
             run.state_code = PAUSE_REFUSED
             run.state_message = _stop_refused_message(error)
         else:

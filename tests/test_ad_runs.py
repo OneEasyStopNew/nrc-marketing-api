@@ -1160,6 +1160,44 @@ async def test_an_unconfirmed_stop_is_retried_through_throttling_and_outages_unt
 
 
 @pytest.mark.parametrize("ended", ["emergency_stop", "recruitment_ended"])
+async def test_an_active_run_whose_sweep_stop_meta_refuses_waits_for_the_operator(
+    ads: Ads, runtime: ad_runs.AdsRuntime, connection: AsyncConnection, ended: str
+) -> None:
+    # A delivering run: the sweep's stop is refused for good, so the run turns UNKNOWN with
+    # PAUSE_REFUSED and later sweeps leave it to the operator instead of resending every time.
+    refusal = MetaAdsError("(#200) Permissions error", code=200)
+    run = await ads.active_run()
+    # One refusal per stop sent: the stop-all and the first sweep, or only the first sweep.
+    ads.fake.errors["set_status:PAUSED"] = [refusal] * (2 if ended == "emergency_stop" else 1)
+    if ended == "emergency_stop":
+        stopped = await ads.client.post(
+            f"{API}/ad-controls/stop",
+            headers=ads.headers("admin-a"),
+            json={"reason": "Sponsor asked to halt all recruitment ads"},
+        )
+        assert stopped.status_code == 200, stopped.text
+    else:
+        await ads.close_study()
+    swept = []
+    for _ in range(3):
+        ads.clock.now += timedelta(minutes=5)
+        swept.append(await ad_runs.pause_due_runs(worker_sessions(connection), runtime))
+    sent_by_sweeps = _pauses(ads)
+    held = await ads.read(run["ad_run_id"])
+    paused = await ads.client.post(f"{AD_RUNS}/{run['ad_run_id']}/pause", headers=ads.headers())
+
+    assert swept == [0, 0, 0]
+    # The stop-all sends once and the first sweep once; a closed study only the sweep.
+    assert sent_by_sweeps == (2 if ended == "emergency_stop" else 1)
+    assert (held["state"], held["state_code"]) == ("UNKNOWN", "PAUSE_REFUSED")
+    assert held["may_be_spending"] is True
+    assert held["operator_action"] == "PAUSE_IN_ADS_MANAGER"
+    assert "Permissions error" in held["state_message"]
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["state"] == "PAUSED"
+
+
+@pytest.mark.parametrize("ended", ["emergency_stop", "recruitment_ended"])
 async def test_a_refused_stop_is_not_sent_again_by_the_sweep_when_ads_must_stop(
     ads: Ads, runtime: ad_runs.AdsRuntime, connection: AsyncConnection, ended: str
 ) -> None:

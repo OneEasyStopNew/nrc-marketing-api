@@ -68,7 +68,8 @@ Meta's answer:
   together, until Meta confirms. Then it is `PAUSED` and the `PAUSED` event has
   `confirmed_after: PAUSE_UNCONFIRMED`.
 - **Refused for good** (any other Meta error, for example a permission or parameter error, or an
-  invalid token): the run stays `UNKNOWN` with `state_code` `PAUSE_REFUSED`, no pending
+  invalid token), on a stop that was already unconfirmed or on the worker's own stop (stop-all or
+  ended recruitment, even while the run was `ACTIVE`): the run is `UNKNOWN` with `state_code` `PAUSE_REFUSED`, no pending
   operation, `operator_action` `PAUSE_IN_ADS_MANAGER`, and a `state_message` that starts with
   what to do and ends with Meta's reason (for an invalid token it says to reconnect the ad
   account first). The worker stops retrying it, also while the tenant's ads are stopped or the
