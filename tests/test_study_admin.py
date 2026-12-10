@@ -246,6 +246,45 @@ async def test_an_edit_is_a_new_version_and_drafts_keep_their_snapshot(
     assert versions == [(1, "api"), (2, "api"), (3, "api")]
 
 
+async def test_every_save_from_the_app_leaves_who_when_and_what(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, admin: dict[str, str]
+) -> None:
+    # The audit trail is the snapshot (who, how, when, approved by) plus its study.changed event.
+    created = (await client.post(STUDIES, headers=admin, json=_study())).json()
+    url = f"{STUDIES}/{created['study_id']}/snapshots"
+    edited = (await client.post(url, headers=admin, json=_edit(_study(title="New")))).json()
+    await client.post(url, headers=admin, json=_edit(_study(title="New")))  # unchanged
+    imported = (await client.post(IMPORT, headers=admin, json=_import(THREE, commit=True))).json()
+
+    saved = await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "SELECT s.id, s.version, s.recorded_via, s.recorded_by, s.approved_by, s.created_at, "
+        "e.payload ->> 'change' AS change "
+        "FROM study_snapshots s "
+        "JOIN outbox_events e ON e.event_type = :event "
+        " AND (e.payload ->> 'study_snapshot_id')::uuid = s.id "
+        "WHERE s.tenant_id = :t AND s.recorded_via IS NOT NULL",
+        {"event": STUDY_CHANGED_EVENT, "t": world.a.tenant_id},
+    )
+
+    # Create, edit and 3 imported rows, one event each; the unchanged save adds none.
+    trail = sorted((r.recorded_via, r.version, r.change) for r in saved)
+    assert trail == [
+        ("api", 1, "created"),
+        ("api", 2, "new_version"),
+        ("import", 1, "created"),
+        ("import", 1, "created"),
+        ("import", 1, "created"),
+    ]
+    by_id = {str(row.id): row.change for row in saved}
+    assert by_id[created["study_snapshot_id"]] == "created"
+    assert by_id[edited["study_snapshot_id"]] == "new_version"
+    assert imported["created"] == 3
+    assert all(r.recorded_by == "admin-a" and r.approved_by == APPROVER for r in saved)
+    assert all(r.created_at is not None for r in saved)
+
+
 async def test_edits_need_a_study_the_admin_can_see_with_a_source_id(
     client: httpx.AsyncClient, world: World, admin: dict[str, str]
 ) -> None:
