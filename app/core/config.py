@@ -494,7 +494,20 @@ class Settings(RetrievalSettings):
     video_transcript_s3_prefix: str = "video-transcripts/"
     # How long one transcription may take, polling included. A job still running at the deadline
     # fails retryably, and the retry finds the same Transcribe job by its name.
-    video_transcribe_timeout_seconds: int = Field(default=300, ge=30, le=1800)
+    video_transcribe_timeout_seconds: int = Field(default=240, ge=30, le=1800)
+    # The language floor (Vishnu, 10 Dec): Transcribe is offered only English and Spanish, so
+    # speech in another language can come back as English words. The speech counts as clearly in a
+    # supported language only when it has at least this many words, their mean confidence is at
+    # least the second value, and no more than the fourth share of them is below the third. Else a
+    # second Transcribe job with no language restriction names the languages, and the run says
+    # UNABLE_TO_ASSESS when that job names an unsupported one or fails. The defaults are strict on
+    # purpose: they are a first guess until measured on the staging clips (unsupported, mixed,
+    # silent and accented speech). Owner Firoz; each one decides a result, so each is in the
+    # video reuse key and the transcript checkpoint's tool version.
+    video_language_min_words: int = Field(default=5, ge=1, le=1000)
+    video_language_min_mean_confidence: float = Field(default=0.90, gt=0, le=1)
+    video_language_low_word_confidence: float = Field(default=0.50, gt=0, le=1)
+    video_language_max_low_word_share: float = Field(default=0.10, ge=0, lt=1)
     # Connect and read timeout per video model call (one attempt: the job retries), and the cap on
     # the answer's tokens. The job renews its lease before the call, so in live mode the timeout
     # must be below WORKER_LEASE_SECONDS (default 60) or the worker refuses to start; 45 fits.
@@ -768,10 +781,12 @@ class Settings(RetrievalSettings):
         model = info.data.get("video_model_timeout_seconds")
         if info.data.get("video_validation_mode") == "off" or transcribe is None or model is None:
             return value
-        if value < transcribe + model:
+        # Twice the transcription: the language check can start a second Transcribe job.
+        if value < 2 * transcribe + model:
             raise ValueError(
-                "validation_job_deadline_seconds must be at least video_transcribe_timeout_seconds "
-                "plus video_model_timeout_seconds while video validation is on"
+                "validation_job_deadline_seconds must be at least twice "
+                "video_transcribe_timeout_seconds plus video_model_timeout_seconds while video "
+                "validation is on"
             )
         return value
 

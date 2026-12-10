@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 
 from app.core.config import Settings, get_settings
-from app.models.enums import Channel, Language, PostFormat, ValidationInputKind
+from app.models.enums import Channel, Language, PolicyLanguage, PostFormat, ValidationInputKind
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
 from app.services import judging, rules, validations, video_judging
@@ -352,6 +352,15 @@ VIDEO_CHANGES: dict[str, Callable[[], str]] = {
     # What the video model is asked and how its answer is read.
     "video model": lambda: _video_key(bedrock_video_model_id="us.twelvelabs.pegasus-next-v1:0"),
     "video model max output tokens": lambda: _video_key(video_model_max_output_tokens=2000),
+    # The languages the speech may be in: a PASS stored while Spanish was off is not reused once on.
+    "speech languages": lambda: _video_key(
+        policy_supported_languages=(PolicyLanguage.EN, PolicyLanguage.ES)
+    ),
+    # What decides whether the speech's language is confirmed.
+    "language min words": lambda: _video_key(video_language_min_words=20),
+    "language min mean confidence": lambda: _video_key(video_language_min_mean_confidence=0.95),
+    "language low word confidence": lambda: _video_key(video_language_low_word_confidence=0.7),
+    "language max low word share": lambda: _video_key(video_language_max_low_word_share=0.0),
     # How the frames are read.
     "keyframe interval": lambda: _video_key(video_keyframe_interval_ms=500),
     "keyframe max count": lambda: _video_key(video_keyframe_max_count=60),
@@ -400,8 +409,8 @@ def test_a_new_video_prompt_transcript_or_ocr_engine_version_changes_the_key(
     assert len({base, prompt, transcript, ocr}) == 4
 
 
-def test_the_video_pipeline_version_is_v4() -> None:
-    assert validations.VIDEO_PIPELINE_VERSION == "video-pipeline-v4"
+def test_the_video_pipeline_version_is_v5() -> None:
+    assert validations.VIDEO_PIPELINE_VERSION == "video-pipeline-v5"
 
 
 def test_the_same_bytes_in_another_asset_row_give_the_same_video_key() -> None:
@@ -433,6 +442,8 @@ def test_every_part_of_a_video_key_has_a_test_above(monkeypatch: pytest.MonkeyPa
         "max_output_tokens",
         "prompt",
         "transcript_engine",
+        "speech_languages",
+        "language_floor",
         "keyframe_interval_ms",
         "keyframe_max_count",
         "frame_long_edge_px",

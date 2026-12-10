@@ -143,8 +143,10 @@ MEDIA_INPUT_BY_JOB_KIND: Final = MappingProxyType(
 # container a little longer than its picture is covered. v3: a verified judge gap about the
 # language or the decoding of the speech makes the speech unchecked, as a transcript in another
 # language does. v4: a quoted finding is placed where the quote is shown or spoken, and each
-# required wording of the study is looked for by itself.
-VIDEO_PIPELINE_VERSION: Final = "video-pipeline-v4"
+# required wording of the study is looked for by itself. v5: speech counts as in a supported
+# language only above the language floor, or when a transcription with no language restriction
+# names the languages; else the speech's language is unverified.
+VIDEO_PIPELINE_VERSION: Final = "video-pipeline-v5"
 # The job of a text set that proposes rewrites once its fields are checked (app.services.
 # text_suggestions); its id is the set's id. It runs on the same event and counts toward the
 # same per-tenant limit.
@@ -747,6 +749,18 @@ def reuse_key(
             "max_output_tokens": settings.video_model_max_output_tokens,
             "prompt": VIDEO_PROMPT_TEMPLATE_VERSION,
             "transcript_engine": transcribe_engine_version_for(settings),
+            # The languages the speech may be in, told to the judge and checked by the coverage: a
+            # PASS stored while Spanish was off must not be reused once it is on, or the reverse.
+            "speech_languages": sorted(
+                language.value for language in settings.policy_supported_languages
+            ),
+            # What decides whether the speech's language is confirmed (video_language.py).
+            "language_floor": [
+                settings.video_language_min_words,
+                settings.video_language_min_mean_confidence,
+                settings.video_language_low_word_confidence,
+                settings.video_language_max_low_word_share,
+            ],
             "keyframe_interval_ms": settings.video_keyframe_interval_ms,
             "keyframe_max_count": settings.video_keyframe_max_count,
             # The frames are shrunk to this, so it changes what the OCR reads.

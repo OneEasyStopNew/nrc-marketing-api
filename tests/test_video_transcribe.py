@@ -23,6 +23,7 @@ from app.services.providers.transcribe import (
     MAX_TRANSCRIPT_BYTES,
     AwsTranscriber,
     job_name_for,
+    parse_transcript_details,
     parse_transcript_file,
 )
 from app.services.providers.video import (
@@ -575,3 +576,99 @@ def test_a_transcriber_without_a_bucket_is_a_config_error() -> None:
 
     with pytest.raises(ProviderConfigError, match="AWS_S3_BUCKET"):
         AwsTranscriber.from_settings(settings)
+
+
+# ---- word confidences and the language check (Vishnu's review of api#57, 10 Dec)
+
+
+def test_each_spoken_words_confidence_is_read_and_a_missing_one_is_none() -> None:
+    items = [
+        _word("Hello", "0.04", "0.5"),
+        {"type": "punctuation", "alternatives": [{"confidence": "0.0", "content": ","}]},
+        {
+            "type": "pronunciation",
+            "start_time": "0.52",
+            "end_time": "1.2",
+            "alternatives": [{"content": "world"}],
+        },
+    ]
+
+    details = parse_transcript_details(json.dumps(_result(items)).encode())
+
+    assert details[3] == (0.99, None)
+
+
+@pytest.mark.parametrize("confidence", ["1.5", "-0.1", "NaN", "high"])
+def test_a_confidence_that_is_not_a_number_from_0_to_1_is_refused(confidence: str) -> None:
+    word = _word("Hello", "0.04", "0.5")
+    word["alternatives"][0]["confidence"] = confidence
+
+    with pytest.raises(ProviderOutputError):
+        parse_transcript_details(json.dumps(_result([word])).encode())
+
+
+async def test_the_transcription_carries_its_word_confidences() -> None:
+    result = await _transcriber(FakeTranscribe()).transcribe(MEDIA, TOKEN)
+
+    assert result.word_confidences == (0.99, 0.99)
+    assert result.language_checked is False
+
+
+async def test_the_language_check_starts_a_job_with_no_language_restriction() -> None:
+    transcribe = FakeTranscribe()
+    s3 = FakeS3(json.dumps(_result(language_codes=[{"language_code": "fr-FR"}])).encode())
+
+    heard = await _transcriber(transcribe, s3).identify_languages(MEDIA, TOKEN + ":language")
+
+    [start] = transcribe.start_calls
+    assert heard == {"fr"}
+    assert start["IdentifyMultipleLanguages"] is True
+    # The transcription job is restricted to the offered languages; this one must not be.
+    assert "LanguageOptions" not in start
+    assert start["TranscriptionJobName"] == job_name_for(TOKEN + ":language")
+    assert s3.gets[0]["Key"] == f"{PREFIX}{job_name_for(TOKEN + ':language')}.json"
+
+
+async def test_the_language_check_names_every_language_of_mixed_speech() -> None:
+    codes = [{"language_code": "en-US"}, {"language_code": "hi-IN"}, {"language_code": "fr-FR"}]
+    s3 = FakeS3(json.dumps(_result(language_codes=codes)).encode())
+
+    heard = await _transcriber(FakeTranscribe(), s3).identify_languages(MEDIA, TOKEN + ":language")
+
+    assert heard == {"en", "hi", "fr"}
+
+
+async def test_a_language_check_that_heard_no_speech_names_no_language() -> None:
+    s3 = FakeS3(json.dumps(_result([], transcripts=[], language_codes=[])).encode())
+
+    heard = await _transcriber(FakeTranscribe(), s3).identify_languages(MEDIA, TOKEN + ":language")
+
+    assert heard == frozenset()
+
+
+async def test_the_language_check_resumes_its_job_and_never_starts_a_second_one() -> None:
+    transcribe = FakeTranscribe()
+    transcriber = _transcriber(transcribe)
+
+    await transcriber.identify_languages(MEDIA, TOKEN + ":language")
+    await transcriber.identify_languages(MEDIA, TOKEN + ":language")
+
+    assert len(transcribe.start_calls) == 1
+
+
+async def test_the_language_check_and_the_transcription_are_different_jobs() -> None:
+    transcribe = FakeTranscribe()
+    transcriber = _transcriber(transcribe)
+
+    await transcriber.transcribe(MEDIA, TOKEN)
+    await transcriber.identify_languages(MEDIA, TOKEN + ":language")
+
+    names = {call["TranscriptionJobName"] for call in transcribe.start_calls}
+    assert len(names) == 2
+
+
+async def test_a_language_check_that_outlives_its_timeout_fails_retryably() -> None:
+    transcribe = FakeTranscribe(polls_until_done=10**6)
+
+    with pytest.raises(ProviderUnavailableError, match="still running"):
+        await _transcriber(transcribe, timeout=0.05).identify_languages(MEDIA, TOKEN + ":lang")

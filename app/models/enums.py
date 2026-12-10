@@ -377,6 +377,9 @@ class AudioStatus(StrEnum):
     # No audio track: nothing unknown hides behind it, so it is reported but does not block PASS.
     NO_AUDIO = "NO_AUDIO"
     LANGUAGE_NOT_SUPPORTED = "LANGUAGE_NOT_SUPPORTED"
+    # The speech's language could not be confirmed as a supported one (low confidence and no
+    # independent language answer): it blocks PASS like an unsupported language.
+    LANGUAGE_UNVERIFIED = "LANGUAGE_UNVERIFIED"
     TRANSCRIPT_FAILED = "TRANSCRIPT_FAILED"
     # The audio track exists but does not decode (corrupt or truncated stream).
     AUDIO_UNDECODABLE = "AUDIO_UNDECODABLE"
@@ -395,6 +398,7 @@ class VideoCoverageReason(StrEnum):
 
     TRANSCRIPT_FAILED = "TRANSCRIPT_FAILED"
     LANGUAGE_NOT_SUPPORTED = "LANGUAGE_NOT_SUPPORTED"
+    LANGUAGE_UNVERIFIED = "LANGUAGE_UNVERIFIED"
     AUDIO_UNDECODABLE = "AUDIO_UNDECODABLE"
     NO_FRAMES = "NO_FRAMES"
     OCR_FAILED = "OCR_FAILED"

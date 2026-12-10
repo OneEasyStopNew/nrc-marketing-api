@@ -997,3 +997,78 @@ def test_without_a_verified_answer_the_findings_are_unchanged() -> None:
     applied = video_findings(evaluation, nothing, frame_ms=[], transcript=None, sightings=[])
 
     assert applied is evaluation
+
+
+# ---- the language floor (Vishnu's review of api#57, 10 Dec): a language is confirmed, not assumed
+
+SPOKEN = (TimedWord("take", 0, 300), TimedWord("part", 400, 700))
+
+
+def spoken(*languages: str, checked: bool, words: tuple[TimedWord, ...] = SPOKEN) -> Transcript:
+    return Transcript(
+        text=" ".join(word.text for word in words),
+        languages=frozenset(languages),
+        words=words,
+        engine_version="synthetic-engine-v1",
+        latency_ms=1,
+        language_checked=checked,
+    )
+
+
+def test_unsure_words_with_no_language_check_leave_the_language_unverified_and_block_pass() -> None:
+    # French speech can come back from a restricted job as English words: "en" proves nothing.
+    infos = rule_map(DISCLOSURE, OTHER)
+    audio = AudioInput(has_audio=True, transcript=spoken("en", checked=False), language_clear=False)
+
+    coverage = coverage_of(audio=audio)
+    applied = apply_video_coverage(passing(infos), coverage, infos)
+
+    assert coverage.audio.status is AudioStatus.LANGUAGE_UNVERIFIED
+    assert results(applied) == dict.fromkeys(infos, RuleResultValue.UNABLE_TO_ASSESS)
+    assert all(
+        VideoCoverageReason.LANGUAGE_UNVERIFIED.value in gap.reason for gap in applied.coverage_gaps
+    )
+
+
+def test_sure_words_confirm_the_language_without_a_language_check() -> None:
+    audio = AudioInput(has_audio=True, transcript=spoken("en", checked=False), language_clear=True)
+
+    assert coverage_of(audio=audio).audio.status is AudioStatus.PROCESSED
+
+
+def test_a_language_check_that_names_only_supported_languages_confirms_unsure_words() -> None:
+    audio = AudioInput(has_audio=True, transcript=spoken("en", checked=True), language_clear=False)
+
+    assert coverage_of(audio=audio).audio.status is AudioStatus.PROCESSED
+
+
+@pytest.mark.parametrize("named", [("en", "hi"), ("fr",), ("es", "fr")])
+def test_a_language_check_that_names_an_unsupported_language_blocks_pass(
+    named: tuple[str, ...],
+) -> None:
+    # Mixed speech counts: one unsupported language among supported ones is enough.
+    infos = rule_map(DISCLOSURE, OTHER)
+    audio = AudioInput(
+        has_audio=True, transcript=spoken(*named, checked=True), language_clear=False
+    )
+
+    coverage = coverage_of(audio=audio, supported=frozenset({"en", "es"}))
+    applied = apply_video_coverage(passing(infos), coverage, infos)
+
+    assert coverage.audio.status is AudioStatus.LANGUAGE_NOT_SUPPORTED
+    assert results(applied) == dict.fromkeys(infos, RuleResultValue.UNABLE_TO_ASSESS)
+
+
+def test_a_language_check_that_heard_words_but_named_no_language_confirms_nothing() -> None:
+    audio = AudioInput(has_audio=True, transcript=spoken(checked=True), language_clear=False)
+
+    assert coverage_of(audio=audio).audio.status is AudioStatus.LANGUAGE_UNVERIFIED
+
+
+def test_a_language_check_that_heard_no_words_has_no_language_to_confirm() -> None:
+    # Music or silence over an audio track: nothing was said, so nothing is unchecked.
+    audio = AudioInput(
+        has_audio=True, transcript=spoken(checked=True, words=()), language_clear=False
+    )
+
+    assert coverage_of(audio=audio).audio.status is AudioStatus.PROCESSED

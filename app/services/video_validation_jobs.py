@@ -74,6 +74,7 @@ from app.services import (
     validations,
     video_cost,
     video_judging,
+    video_language,
 )
 from app.services.jobs import transition
 from app.services.media import MediaRejectedError
@@ -180,6 +181,10 @@ def _has_word(text: str) -> bool:
 # A retry re-reads at most one batch of frames (each frame is a paid Textract page).
 _OCR_BATCH_FRAMES: Final = 10
 _BATCH_HASH_CHARS: Final = 32
+# Added to the transcript's job token: the language check is its own Transcribe job.
+LANGUAGE_CHECK_PURPOSE: Final = "language-check"
+# Hash characters of the language floor kept in the transcript stage's tool version (64 at most).
+_FLOOR_HASH_CHARS: Final = 12
 
 DEADLINE_REASON: Final = (
     "The check ran past its deadline before the video was read; a person must review it."
@@ -758,6 +763,7 @@ async def _transcript_stage(
         location.key,
         location.s3_version_id,
     )
+    floor = video_language.LanguageFloor.from_settings(ctx.settings)
 
     async def compute() -> StageSummary:
         if ctx.expired():
@@ -765,12 +771,32 @@ async def _transcript_stage(
         transcript = await tools.transcriber.transcribe(
             ctx.video.location, token, on_wait=lambda: tools.heartbeat(db)
         )
+        if not tools.transcriber.is_simulated and not video_language.language_is_clear(
+            transcript, floor
+        ):
+            # Transcribe was offered only some languages and can force other speech into one of
+            # them, so unsure words get a second job that names the languages (api#57, Vishnu).
+            # Its own token: a retry resumes it, and it never reuses the transcript's job. An
+            # error here fails the stage, never reads as a clear language.
+            if ctx.expired():
+                raise _DeadlinePassed
+            heard = await tools.transcriber.identify_languages(
+                ctx.video.location,
+                _digest(token, LANGUAGE_CHECK_PURPOSE),
+                on_wait=lambda: tools.heartbeat(db),
+            )
+            transcript = replace(
+                transcript, languages=transcript.languages | heard, language_checked=True
+            )
         return transcript_summary(transcript, is_simulated=tools.transcriber.is_simulated), None
 
     try:
         stage = await run_stage(
             StageStore(db),
-            ctx.stage_key(VideoStage.TRANSCRIPT, f"{engine}:{TRANSCRIPT_STAGE_FORMAT}"),
+            ctx.stage_key(
+                VideoStage.TRANSCRIPT,
+                f"{engine}:{TRANSCRIPT_STAGE_FORMAT}:{_digest(floor.tag())[:_FLOOR_HASH_CHARS]}",
+            ),
             compute,
             heartbeat=tools.heartbeat,
         )
@@ -1051,6 +1077,10 @@ def _assemble(
                 decodable=checkpoint.audio_decodable is not False,
                 transcript=evidence.transcript,
                 judge_gaps=_judge_gaps(judgement),
+                language_clear=evidence.transcript is None
+                or video_language.language_is_clear(
+                    evidence.transcript, video_language.LanguageFloor.from_settings(ctx.settings)
+                ),
             ),
             supported_languages=_speech_languages(ctx.settings),
             disclosure=check,

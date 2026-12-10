@@ -291,6 +291,7 @@ def test_the_video_fields_are_optional_in_the_contract() -> None:
         "PROCESSED",
         "NO_AUDIO",
         "LANGUAGE_NOT_SUPPORTED",
+        "LANGUAGE_UNVERIFIED",
         "TRANSCRIPT_FAILED",
         "AUDIO_UNDECODABLE",
     ]

@@ -175,11 +175,12 @@ def test_the_short_edge_cannot_be_above_the_long_edge() -> None:
 
 
 def test_the_job_deadline_must_fit_the_transcript_and_the_model_call_when_video_is_on() -> None:
-    # 300 s of transcription plus a 45 s model call: 345 fits, 344 does not.
+    # Two transcriptions of 240 s (the language check can start a second) plus a 45 s model call:
+    # 525 fits, 524 does not.
     on = {"app_env": "local", "video_validation_mode": "simulator"}
-    assert _settings(**on, validation_job_deadline_seconds=345)
+    assert _settings(**on, validation_job_deadline_seconds=525)
     with pytest.raises(ValidationError, match="validation_job_deadline_seconds must be at least"):
-        _settings(**on, validation_job_deadline_seconds=344)
+        _settings(**on, validation_job_deadline_seconds=524)
 
 
 def test_the_job_deadline_is_not_tied_to_video_settings_while_video_is_off() -> None:
@@ -478,9 +479,16 @@ def test_video_provider_defaults() -> None:
 
     assert settings.bedrock_video_model_id is None
     assert settings.video_transcript_s3_prefix == "video-transcripts/"
-    assert settings.video_transcribe_timeout_seconds == 300
+    assert settings.video_transcribe_timeout_seconds == 240
     assert settings.video_model_timeout_seconds == 45
     assert settings.video_model_max_output_tokens == 4000
+    # Strict first guesses for the language floor, until measured on the staging clips.
+    assert (
+        settings.video_language_min_words,
+        settings.video_language_min_mean_confidence,
+        settings.video_language_low_word_confidence,
+        settings.video_language_max_low_word_share,
+    ) == (5, 0.90, 0.50, 0.10)
 
 
 @pytest.mark.parametrize(
@@ -489,6 +497,11 @@ def test_video_provider_defaults() -> None:
         ("video_transcribe_timeout_seconds", (30, 1800), (29, 1801)),
         ("video_model_timeout_seconds", (0.001, 300), (0, 300.001)),
         ("video_model_max_output_tokens", (256, 8000), (255, 8001)),
+        # The language floor (Vishnu's review of api#57).
+        ("video_language_min_words", (1, 1000), (0, 1001)),
+        ("video_language_min_mean_confidence", (0.001, 1), (0, 1.001)),
+        ("video_language_low_word_confidence", (0.001, 1), (0, 1.001)),
+        ("video_language_max_low_word_share", (0, 0.999), (-0.001, 1)),
     ],
 )
 def test_video_provider_limits_accept_exactly_their_limits(

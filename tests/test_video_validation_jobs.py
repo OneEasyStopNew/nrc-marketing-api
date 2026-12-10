@@ -158,12 +158,16 @@ def _transcript(
     languages: frozenset[str] = frozenset({"en"}),
     start_ms: int = 0,
     step_ms: int = 400,
+    confidence: float | None = 0.99,
 ) -> Transcript:
     words = tuple(
         TimedWord(word, start_ms + i * step_ms, start_ms + i * step_ms + 300)
         for i, word in enumerate(text_.split())
     )
-    return Transcript(text_, languages, words, "test-transcribe", 0)
+    # Sure of every word by default, so the language floor is met and no language check runs.
+    return Transcript(
+        text_, languages, words, "test-transcribe", 0, word_confidences=(confidence,) * len(words)
+    )
 
 
 Lines = Callable[[int], "tuple[str, ...] | ProviderError"]
@@ -212,6 +216,11 @@ class ScriptedTranscriber:
         self.finished = False
         self.guard: Guard | None = None
         self.delay = 0.0
+        # The language check (a second job with no language restriction).
+        self.identified: frozenset[str] | None = None
+        self.language_errors: list[Exception] = []
+        self.language_calls = 0
+        self.language_jobs: set[str] = set()
 
     async def transcribe(
         self, media: VideoLocation, job_token: str, *, on_wait: BeforeCall | None = None
@@ -231,6 +240,18 @@ class ScriptedTranscriber:
             raise self.errors.pop(0)
         self.finished = True
         return self.transcript
+
+    async def identify_languages(
+        self, media: VideoLocation, job_token: str, *, on_wait: BeforeCall | None = None
+    ) -> frozenset[str]:
+        self.language_calls += 1
+        self.language_jobs.add(job_token)
+        if on_wait is not None:
+            await on_wait()
+        if self.language_errors:
+            raise self.language_errors.pop(0)
+        # By default the service names what the transcript already says it heard.
+        return self.identified if self.identified is not None else self.transcript.languages
 
 
 @dataclass
@@ -1827,10 +1848,206 @@ async def test_the_judge_is_sent_the_prompt_that_names_every_supported_speech_la
     assert "Speech in English and Spanish can be judged" in rig.judge.prompts[0].system
 
 
+# ---- the language floor and the language check (Vishnu's review of api#57, 10 Dec)
+
+
+async def _speech_run(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    **settings: Any,
+) -> tuple[dict[str, Any], Queued]:
+    queued = await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig, **settings)
+    return await _read(client, auth, world, queued.run_id), queued
+
+
+async def test_sure_words_are_confirmed_without_a_language_check(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert rig.transcriber.language_calls == 0
+    assert done["video_coverage"]["audio"]["status"] == "PROCESSED"
+    assert done["outcome"] == "PASS"
+
+
+async def test_unsure_words_start_a_language_check_that_confirms_a_supported_language(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript(confidence=0.6)
+    rig.transcriber.identified = frozenset({"en"})
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert rig.transcriber.language_calls == 1
+    # Its own Transcribe job, never the transcript's.
+    assert rig.transcriber.language_jobs.isdisjoint(rig.transcriber.jobs)
+    assert done["video_coverage"]["audio"]["status"] == "PROCESSED"
+    assert done["outcome"] == "PASS"
+
+
+@pytest.mark.parametrize("heard", [{"fr"}, {"en", "hi"}])
+async def test_a_language_check_that_names_an_unsupported_language_blocks_every_pass(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    heard: set[str],
+) -> None:
+    # French speech Transcribe forced into English words, alone or mixed with English: the words
+    # read as English, but they are not sure, and the second job names what was spoken.
+    rig.transcriber.transcript = _transcript(confidence=0.6)
+    rig.transcriber.identified = frozenset(heard)
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert done["video_coverage"]["audio"]["status"] == "LANGUAGE_NOT_SUPPORTED"
+    assert "PASS" not in {r["result"] for r in done["rule_results"] if r["mandatory"]}
+
+
+async def test_the_judge_saying_nothing_about_language_does_not_confirm_unsure_words(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # The judge reports no gap (ScriptedJudge default), and the second job names French: the
+    # judge's silence is not evidence of English.
+    rig.transcriber.transcript = _transcript(confidence=0.5)
+    rig.transcriber.identified = frozenset({"fr"})
+    assert rig.judge.not_assessed == []
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert done["video_coverage"]["audio"]["status"] == "LANGUAGE_NOT_SUPPORTED"
+
+
+async def test_a_language_check_that_fails_for_good_leaves_the_speech_unchecked(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript(confidence=0.6)
+    rig.transcriber.language_errors = [ProviderRejectedError("could not process")]
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert done["video_coverage"]["audio"]["status"] == "TRANSCRIPT_FAILED"
+    assert "PASS" not in {r["result"] for r in done["rule_results"] if r["mandatory"]}
+
+
+async def test_a_language_check_that_fails_retryably_stores_no_run_and_is_not_a_pass(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript(confidence=0.6)
+    rig.transcriber.language_errors = [ProviderUnavailableError("still running")]
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+
+    job = await _job(sessions, queued.run_id)
+    assert job.state is not ExecutionState.SUCCEEDED
+    assert await _run_row(sessions, queued.run_id) is None
+    assert rig.judge.prompts == []
+
+
+async def test_speech_the_engine_could_not_read_is_checked_for_a_language(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # An audio track and no words: music, or speech in a language the engine could not read.
+    rig.transcriber.transcript = _transcript("")
+    rig.transcriber.identified = frozenset({"hi"})
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert rig.transcriber.language_calls == 1
+    assert done["video_coverage"]["audio"]["status"] == "LANGUAGE_NOT_SUPPORTED"
+
+
+async def test_a_silent_audio_track_is_processed_when_the_language_check_hears_nothing(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript("", languages=frozenset())
+    rig.transcriber.identified = frozenset()
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert done["video_coverage"]["audio"]["status"] == "PROCESSED"
+    assert done["outcome"] == "PASS"
+
+
+async def test_the_transcript_checkpoint_is_keyed_by_the_language_floor(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # A transcript judged sure under one floor is not read back under a stricter one.
+    await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig)
+    await _queued(client, auth, world, connection, rig, data=b"another synthetic clip")
+    await _work(sessions, rig, video_language_min_mean_confidence=0.995)
+
+    async with sessions() as db:
+        await bind_tenant(db, world.a.tenant_id)
+        versions = list(
+            await db.scalars(
+                select(VideoStageResult.tool_version).where(
+                    VideoStageResult.stage == VideoStage.TRANSCRIPT
+                )
+            )
+        )
+
+    assert len(versions) == 2
+    assert len(set(versions)) == 2
+    assert all(len(version) <= 64 for version in versions)
+
+
 # ---- go-live cost cap per video minute (NRC-9, F85)
 
 # Prices chosen so each part is a round figure: a 4 s clip is 5 frames x 0.002 = 0.010, speech is
-# billed for at least 15 s x 0.001 = 0.015, and the model's estimate is 0.025 (ScriptedJudge).
+# billed for at least 15 s x 0.001 = 0.015 a job and at worst twice (the language check), and the
+# model's estimate is 0.025 (ScriptedJudge).
 _CAP_PRICES = {
     "video_textract_usd_per_page": Decimal("0.002"),
     "video_transcribe_usd_per_second": Decimal("0.001"),
@@ -1841,14 +2058,14 @@ _CAP_PRICES = {
     ("duration_ms", "audio_codec", "cap", "refused"),
     [
         # A clip under a minute is priced as a whole minute, so rounding can't trip the cap.
-        (4000, "aac", Decimal("0.050"), False),  # at the cap
-        (4000, "aac", Decimal("0.049"), True),  # a cent under
+        (4000, "aac", Decimal("0.065"), False),  # at the cap
+        (4000, "aac", Decimal("0.064"), True),  # a mill under
         (4000, "aac", Decimal("0.500"), False),  # the go-live cap
         (4000, None, Decimal("0.035"), False),  # no sound: no transcription cost, at the cap
         (4000, None, Decimal("0.034"), True),
-        # 90 s: 91 frames 0.182 + speech 0.090 + model 0.025 = 0.297 over 1.5 minutes = 0.198.
-        (90_000, "aac", Decimal("0.198"), False),
-        (90_000, "aac", Decimal("0.197"), True),
+        # 90 s: 91 frames 0.182 + speech 2 x 0.090 + model 0.025 = 0.387 over 1.5 minutes = 0.258.
+        (90_000, "aac", Decimal("0.258"), False),
+        (90_000, "aac", Decimal("0.257"), True),
     ],
 )
 async def test_a_video_above_the_cost_cap_per_minute_is_refused_before_any_paid_call(

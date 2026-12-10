@@ -87,6 +87,7 @@ DISCLOSURE_UNDETERMINED: Final = (
 _GAP_DETAILS: Final[Mapping[VideoCoverageReason, str]] = {
     VideoCoverageReason.TRANSCRIPT_FAILED: "the speech could not be transcribed",
     VideoCoverageReason.LANGUAGE_NOT_SUPPORTED: "speech in a language that is not supported",
+    VideoCoverageReason.LANGUAGE_UNVERIFIED: "the language of the speech could not be confirmed",
     VideoCoverageReason.AUDIO_UNDECODABLE: "the audio could not be decoded",
     VideoCoverageReason.NO_FRAMES: "no frame was sampled",
     VideoCoverageReason.OCR_FAILED: "the text of some frames could not be read",
@@ -95,6 +96,7 @@ _GAP_DETAILS: Final[Mapping[VideoCoverageReason, str]] = {
 _AUDIO_REASONS: Final[Mapping[AudioStatus, VideoCoverageReason]] = {
     AudioStatus.TRANSCRIPT_FAILED: VideoCoverageReason.TRANSCRIPT_FAILED,
     AudioStatus.LANGUAGE_NOT_SUPPORTED: VideoCoverageReason.LANGUAGE_NOT_SUPPORTED,
+    AudioStatus.LANGUAGE_UNVERIFIED: VideoCoverageReason.LANGUAGE_UNVERIFIED,
     AudioStatus.AUDIO_UNDECODABLE: VideoCoverageReason.AUDIO_UNDECODABLE,
 }
 
@@ -111,6 +113,11 @@ class AudioInput:
     # only offered English and Spanish, so speech in another language comes back as junk English
     # and is marked processed; the judge's verified language or decoding gap catches it.
     judge_gaps: frozenset[VideoGapKind] = frozenset()
+    # The transcript met the language floor (video_language.language_is_clear): enough confident
+    # words to say the speech is in a language the transcription was offered. Without it, only a
+    # completed language check (transcript.language_checked) can confirm the language. The judge's
+    # gap above is not independent: it is a net, never the evidence.
+    language_clear: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +144,15 @@ def _merged(spans: Iterable[tuple[int, int]]) -> list[TimeSpan]:
     return [TimeSpan(start_ms=start, end_ms=end) for start, end in merged]
 
 
+def _language_confirmed(audio: AudioInput, transcript: Transcript) -> bool:
+    # Clear by the floor, or named by the language check: that check found some language, or heard
+    # no words at all (a silent or music-only sound has no language to confirm). A check that
+    # heard words and named none confirms nothing.
+    if audio.language_clear:
+        return True
+    return transcript.language_checked and (bool(transcript.languages) or not transcript.words)
+
+
 def _audio(audio: AudioInput, duration_ms: int, supported: Collection[str]) -> AudioCoverage:
     transcript = audio.transcript
     languages = [] if transcript is None else sorted(transcript.languages)
@@ -153,6 +169,8 @@ def _audio(audio: AudioInput, duration_ms: int, supported: Collection[str]) -> A
         status = AudioStatus.LANGUAGE_NOT_SUPPORTED
     elif VideoGapKind.AUDIO_UNDECODABLE in audio.judge_gaps:
         status = AudioStatus.AUDIO_UNDECODABLE
+    elif not _language_confirmed(audio, transcript):
+        status = AudioStatus.LANGUAGE_UNVERIFIED
     else:
         # A judge gap "no_audio" on a clip that has sound changes nothing: the probe decides that.
         status = AudioStatus.PROCESSED

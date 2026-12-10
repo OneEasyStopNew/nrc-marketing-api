@@ -26,7 +26,7 @@ from app.services.providers.base import (
 
 # Recorded on each video job and run and part of the reuse key, so a transcript can be traced to
 # the engine and the way its output is used. Change it when the call or the parsing changes.
-TRANSCRIBE_ENGINE_VERSION: Final = "transcribe-batch-lang-id-v1"
+TRANSCRIBE_ENGINE_VERSION: Final = "transcribe-batch-lang-id-v2"
 SIMULATED_TRANSCRIBE_ENGINE_VERSION: Final = "simulator:transcribe-v1"
 SIMULATED_VIDEO_JUDGE_MODEL_ID: Final = "simulator:video-judge-v1"
 # TwelveLabs Pegasus 1.5 through the US inference profile: in the live tests of 3 Dec 2026 it took
@@ -154,6 +154,12 @@ class Transcript:
     words: tuple[TimedWord, ...]
     engine_version: str
     latency_ms: int
+    # The engine's confidence (0 to 1) in each word, in the order of `words`; None where it gave
+    # none. Empty when the engine reports none at all (the language floor then can't be met).
+    word_confidences: tuple[float | None, ...] = ()
+    # True once a second job with no language restriction named the languages: they are then
+    # part of `languages`, so a language outside the supported ones shows there.
+    language_checked: bool = False
 
 
 class VideoJudge(Protocol):
@@ -193,6 +199,16 @@ class Transcriber(Protocol):
         second call with it resumes or reuses the first and never starts (or bills) another, so
         the token must change when the file or the engine's settings change. on_wait is awaited at
         every poll while the engine works, so the caller renews its lease through a long wait.
+        Raises a ProviderError subclass."""
+        ...
+
+    async def identify_languages(
+        self, media: VideoLocation, job_token: str, *, on_wait: BeforeCall | None = None
+    ) -> frozenset[str]:
+        """The primary language subtags ("en", "fr") spoken in one video, found with no language
+        restriction, so speech outside the languages transcribe() is offered is named instead of
+        being forced into one of them. Empty when no speech was found. The same job_token means
+        the same job, as in transcribe(), and the token must differ from transcribe()'s.
         Raises a ProviderError subclass."""
         ...
 

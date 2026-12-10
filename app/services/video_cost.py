@@ -16,6 +16,8 @@ _MS_PER_SECOND: Final = 1000
 _MS_PER_MINUTE: Final = 60_000
 # Transcribe bills each job for at least this many seconds.
 TRANSCRIBE_MIN_BILLED_SECONDS: Final = 15
+# The transcription, and the language check when the words are not sure (video_language.py).
+TRANSCRIBE_JOBS_PER_VIDEO: Final = 2
 
 
 def estimated_cost_usd_per_minute(
@@ -34,7 +36,8 @@ def estimated_cost_usd_per_minute(
     total = model_cost_usd + frames * settings.video_textract_usd_per_page
     if has_audio:
         seconds = max(math.ceil(duration_ms / _MS_PER_SECOND), TRANSCRIBE_MIN_BILLED_SECONDS)
-        total += seconds * settings.video_transcribe_usd_per_second
+        # Worst case: the language check starts a second job over the same sound.
+        total += TRANSCRIBE_JOBS_PER_VIDEO * seconds * settings.video_transcribe_usd_per_second
     minutes = Decimal(max(duration_ms, _MS_PER_MINUTE)) / _MS_PER_MINUTE
     return total / minutes
 

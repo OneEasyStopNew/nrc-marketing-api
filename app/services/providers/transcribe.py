@@ -106,6 +106,9 @@ class _JobResponse(_Loose):
 
 class _Alternative(_Loose):
     content: str = Field(min_length=1, max_length=MAX_WORD_CHARS)
+    # Written as a string ("0.9987"); absent on some items. Anything outside 0 to 1 is not a
+    # confidence, so the result is refused.
+    confidence: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)] | None = None
 
 
 class _Pronunciation(_Loose):
@@ -155,8 +158,25 @@ class _ObjectResponse(BaseModel):
     ContentLength: int = Field(default=0, ge=0)
 
 
-def parse_transcript_file(data: bytes) -> tuple[str, frozenset[str], tuple[TimedWord, ...]]:
-    """The text, languages and timed words of a Transcribe result file.
+def _parse_results(data: bytes) -> _Results:
+    if len(data) > MAX_TRANSCRIPT_BYTES:
+        raise ProviderOutputError("The transcription result is too large")
+    return validated(
+        _ResultFile, load_strict_json(data, "transcription result"), "transcription result"
+    ).results
+
+
+def _language_subtags(parsed: _Results) -> frozenset[str]:
+    codes = {item.language_code.split("-")[0].lower() for item in parsed.language_codes}
+    if parsed.language_code:
+        codes.add(parsed.language_code.split("-")[0].lower())
+    return frozenset(codes)
+
+
+def parse_transcript_details(
+    data: bytes,
+) -> tuple[str, frozenset[str], tuple[TimedWord, ...], tuple[float | None, ...]]:
+    """The text, languages, timed words and each word's confidence of a Transcribe result file.
 
     Words keep Transcribe's own timebase: seconds times 1000, rounded, never re-timed.
 
@@ -164,25 +184,36 @@ def parse_transcript_file(data: bytes) -> tuple[str, frozenset[str], tuple[Timed
         ProviderOutputError: over the byte cap, not JSON, or not the documented shape. Another
             try reads the same file, so the job fails at once.
     """
-    if len(data) > MAX_TRANSCRIPT_BYTES:
-        raise ProviderOutputError("The transcription result is too large")
-    parsed = validated(
-        _ResultFile, load_strict_json(data, "transcription result"), "transcription result"
-    ).results
-    codes = {item.language_code.split("-")[0].lower() for item in parsed.language_codes}
-    if parsed.language_code:
-        codes.add(parsed.language_code.split("-")[0].lower())
+    parsed = _parse_results(data)
+    spoken = [item for item in parsed.items if isinstance(item, _Pronunciation)]
     words = tuple(
         TimedWord(
             text=item.alternatives[0].content,
             start_ms=round(item.start_time * _MS_PER_SECOND),
             end_ms=round(item.end_time * _MS_PER_SECOND),
         )
-        for item in parsed.items
-        if isinstance(item, _Pronunciation)
+        for item in spoken
     )
+    confidences = tuple(item.alternatives[0].confidence for item in spoken)
     text = parsed.transcripts[0].transcript if parsed.transcripts else ""
-    return text, frozenset(codes), words
+    return text, _language_subtags(parsed), words, confidences
+
+
+def parse_transcript_file(data: bytes) -> tuple[str, frozenset[str], tuple[TimedWord, ...]]:
+    """The text, languages and timed words of a Transcribe result file (see
+    parse_transcript_details, which also gives the confidences)."""
+    text, languages, words, _ = parse_transcript_details(data)
+    return text, languages, words
+
+
+def parse_identified_languages(data: bytes) -> frozenset[str]:
+    """The primary language subtags a language-identification result names (empty when it heard
+    no speech), from the same file layout as a transcript.
+
+    Raises:
+        ProviderOutputError: as parse_transcript_details.
+    """
+    return _language_subtags(_parse_results(data))
 
 
 class AwsTranscriber:
@@ -235,8 +266,35 @@ class AwsTranscriber:
     async def transcribe(
         self, media: VideoLocation, job_token: str, *, on_wait: BeforeCall | None = None
     ) -> Transcript:
-        name = job_name_for(job_token)
         started = time.monotonic()
+        data = await self._result_of_job(media, job_token, on_wait, identify_all=False)
+        text, languages, words, confidences = parse_transcript_details(data)
+        return Transcript(
+            text=text,
+            languages=languages,
+            words=words,
+            engine_version=self.engine_version,
+            latency_ms=round((time.monotonic() - started) * _MS_PER_SECOND),
+            word_confidences=confidences,
+        )
+
+    async def identify_languages(
+        self, media: VideoLocation, job_token: str, *, on_wait: BeforeCall | None = None
+    ) -> frozenset[str]:
+        # No LanguageOptions: Transcribe names the languages it hears instead of the closest
+        # allowed one. The job also transcribes (billed by the second); only its languages are used.
+        data = await self._result_of_job(media, job_token, on_wait, identify_all=True)
+        return parse_identified_languages(data)
+
+    async def _result_of_job(
+        self,
+        media: VideoLocation,
+        job_token: str,
+        on_wait: BeforeCall | None,
+        *,
+        identify_all: bool,
+    ) -> bytes:
+        name = job_name_for(job_token)
         try:
             # One bound over the checks, the polling and the read. A thread can't be stopped, so
             # a call past it finishes unseen; the retry finds the job by its name.
@@ -245,26 +303,18 @@ class AwsTranscriber:
                 # this check is not seen; assets are immutable and it needs write access to the
                 # bucket. Upgrade: copy the pinned version to a fixed key first.
                 await asyncio.to_thread(confirm_pinned_version, self._s3, media)
-                name = await self._ensure_started(media, name)
+                name = await self._ensure_started(media, name, identify_all=identify_all)
                 await self._wait_until_done(name, on_wait)
-                data = await asyncio.to_thread(self._read_result, self._output_key(name))
+                return await asyncio.to_thread(self._read_result, self._output_key(name))
         except TimeoutError:
             raise ProviderUnavailableError(
                 "The transcription is still running; a retry resumes the same job"
             ) from None
-        text, languages, words = parse_transcript_file(data)
-        return Transcript(
-            text=text,
-            languages=languages,
-            words=words,
-            engine_version=self.engine_version,
-            latency_ms=round((time.monotonic() - started) * _MS_PER_SECOND),
-        )
 
     def _output_key(self, name: str) -> str:
         return f"{self._output_prefix}{name}.json"
 
-    async def _ensure_started(self, media: VideoLocation, name: str) -> str:
+    async def _ensure_started(self, media: VideoLocation, name: str, *, identify_all: bool) -> str:
         """The name of the job to wait for: the token's job, started unless one exists.
 
         A job that ended FAILED stays failed under its name (and a name can't be started twice), so
@@ -276,7 +326,7 @@ class AwsTranscriber:
             candidate = name if generation == 0 else f"{name}-r{generation}"
             status = await asyncio.to_thread(self._job_status, candidate, media)
             if status is None:
-                await asyncio.to_thread(self._start, media, candidate)
+                await asyncio.to_thread(self._start, media, candidate, identify_all)
                 return candidate
             if status != _FAILED:
                 return candidate
@@ -301,7 +351,9 @@ class AwsTranscriber:
             raise ProviderRejectedError("The transcription job token belongs to another file")
         return job.TranscriptionJobStatus
 
-    def _start(self, media: VideoLocation, name: str) -> None:
+    def _start(self, media: VideoLocation, name: str, identify_all: bool) -> None:
+        # Restricted to LANGUAGE_OPTIONS for the transcript; unrestricted to name the languages.
+        options: dict[str, Any] = {} if identify_all else {"LanguageOptions": LANGUAGE_OPTIONS}
         call_aws(
             self._transcribe.start_transcription_job,
             "The transcription service",
@@ -313,7 +365,7 @@ class AwsTranscriber:
             OutputBucketName=self._output_bucket,
             OutputKey=self._output_key(name),
             IdentifyMultipleLanguages=True,
-            LanguageOptions=LANGUAGE_OPTIONS,
+            **options,
         )
 
     async def _wait_until_done(self, name: str, on_wait: BeforeCall | None) -> None:
