@@ -193,6 +193,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
 ) -> None:
     expected = {
         "creative_versions": {"SELECT"},
+        # The image check of a validation-only version reads its client version (NRC-40).
+        "client_creative_versions": {"SELECT"},
         "jobs": {"SELECT", "UPDATE"},
         "credit_reservations": {"SELECT", "UPDATE"},
         "outbox_events": {"SELECT", "INSERT", "UPDATE"},

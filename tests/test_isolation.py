@@ -30,6 +30,9 @@ FOREIGN_KEYS_WITHOUT_TENANT: Final = {
     # Same for validation-only (NRC-40): (tenant_id, creative_id) -> client_creatives.
     "fk_validation_reports_creative_id_client_creative_versions",
     "fk_correction_proposals_creative_id_client_creative_versions",
+    # And for a validation-only image job and its run: (tenant_id, client_creative_id).
+    "fk_jobs_client_creative_id_client_creative_versions",
+    "fk_validation_runs_client_creative_id_client_creative_versions",
 }
 INSERT_CREATIVE: Final = text(
     "INSERT INTO creatives (id, tenant_id, study_id, original_prompt, current_version,"
