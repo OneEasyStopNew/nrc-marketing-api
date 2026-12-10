@@ -96,9 +96,8 @@ from app.services.approval_placement import (
 from app.services.image_run_pins import ImageRunPin
 from app.services.validations import input_hash
 
-# Formats published as an image: the version needs a validated image to be approved. A Story
-# image is checked like a feed image (NRC-32).
-IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE})
+# Formats published as an image: the version needs a validated image to be approved.
+IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE})
 _KIND_ORDER: Final = tuple(ValidationInputKind)
 # NRC-68: from this many accounts on, a manifest is approval-manifest-v2.
 MIN_MULTI_ACCOUNTS: Final = 2
