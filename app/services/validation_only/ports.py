@@ -19,6 +19,7 @@ from app.models.enums import Channel, Language, Outcome, PostFormat
 from app.models.validation_only import ComponentKind, ComponentStatus, MediaKind, ProposalTarget
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
+from app.schemas.validation_only import MediaCheck
 from app.schemas.validations import CoverageGap, Finding, RuleResult
 
 
@@ -94,6 +95,8 @@ class ComponentResult:
     extracted_text: str | None = None
     # What did the work, for the usage log (e.g. "nrc7-rules").
     provider: str | None = None
+    # Each media item's own result (the image component: one per image).
+    media_checks: tuple[MediaCheck, ...] = ()
 
     def __post_init__(self) -> None:
         if (self.status is ComponentStatus.COMPLETED) != (self.outcome is not None):

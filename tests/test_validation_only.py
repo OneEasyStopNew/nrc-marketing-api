@@ -18,7 +18,7 @@ from sqlalchemy import insert, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
-from app.api.deps import ContextProviderDep, ContextTimeoutDep
+from app.api.deps import ContextProviderDep, ContextTimeoutDep, SettingsDep
 from app.api.routes.client_creatives import get_validation_only_ports
 from app.models import (
     Asset,
@@ -202,9 +202,11 @@ def _media_checks_pass(ports: Ports) -> None:
 @pytest.fixture
 def app_overrides(ports: Ports) -> dict[Callable[..., object], Callable[..., object]]:
     async def build(
-        context_provider: ContextProviderDep, context_timeout: ContextTimeoutDep
+        context_provider: ContextProviderDep,
+        context_timeout: ContextTimeoutDep,
+        settings: SettingsDep,
     ) -> ValidationOnlyPorts:
-        validators = default_validators(context_provider, context_timeout)
+        validators = default_validators(context_provider, context_timeout, settings)
         validators.update(ports.validators)
         return ValidationOnlyPorts(
             validators=validators,
@@ -431,7 +433,7 @@ async def test_a_passing_report_is_not_an_approval(
     assert as_draft.status_code == 404
 
 
-async def test_uploaded_image_blocks_readiness_until_image_validation_is_wired(
+async def test_uploaded_image_is_not_available_while_image_validation_is_off(
     client: httpx.AsyncClient, world: World, auth: AuthHeaders, connection: AsyncConnection
 ) -> None:
     asset = await _upload(connection, world.a.tenant_id, world.a.study_id)
@@ -441,8 +443,10 @@ async def test_uploaded_image_blocks_readiness_until_image_validation_is_wired(
 
     components = _components(report)
     assert created["current"]["media"][0]["asset_id"] == str(asset)
+    # IMAGE_VALIDATION_MODE is off by default: the image is never checked, so never passed.
     assert components["image"]["status"] == "NOT_AVAILABLE"
-    assert "NRC-8" in components["image"]["waits_on"]
+    assert "IMAGE_VALIDATION_MODE=off" in components["image"]["detail"]
+    assert components["image"]["media_checks"] == []
     assert components["cross_media"]["status"] == "NOT_AVAILABLE"
     # The caption alone carries the disclosure, so that component still completes.
     assert components["disclosures"]["outcome"] == "PASS"

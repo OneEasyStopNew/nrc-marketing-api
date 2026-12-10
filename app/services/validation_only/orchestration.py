@@ -191,6 +191,7 @@ def to_stored(
             rule_results=list(result.rule_results),
             findings=list(result.findings),
             coverage_gaps=list(result.coverage_gaps),
+            media_checks=list(result.media_checks),
             extracted_text=result.extracted_text,
             provider=result.provider,
         ).model_dump(mode="json")
@@ -213,6 +214,7 @@ def from_stored(stored: Sequence[Mapping[str, object]]) -> dict[ComponentKind, C
             coverage_gaps=tuple(entry.coverage_gaps),
             extracted_text=entry.extracted_text,
             provider=entry.provider,
+            media_checks=tuple(entry.media_checks),
         )
         for entry in entries
     }

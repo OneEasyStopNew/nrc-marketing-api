@@ -5,8 +5,8 @@
   check of semantic rules runs on the worker only, so those rules need review here.
 - disclosures: the policy's disclosure rules (those citing the study's required_disclosures)
   run over every text the other components read; media that could not be read keeps it open.
-- image, video, cross-media: not wired (NotAvailableValidator) until NRC-8 / NRC-9 give a
-  stable interface for an uploaded asset without a creative.
+- image: NRC-8's image validation job on each uploaded image (validation_only.images).
+- video, cross-media: not wired (NotAvailableValidator) until NRC-9 and media text exist.
 """
 
 from collections.abc import Mapping
@@ -16,6 +16,7 @@ from typing import Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings
 from app.models.enums import PolicyContextReason, ValidationInputKind
 from app.models.validation_only import ComponentKind, ComponentStatus
 from app.schemas.policies import PolicyRule
@@ -23,6 +24,7 @@ from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import CoverageGap, Gate, RuleResult, RuleResultValue
 from app.services import rules, validations
 from app.services.policy_context import PolicyContextProvider
+from app.services.validation_only.images import UploadedImageValidator
 from app.services.validation_only.ports import (
     ComponentResult,
     ComponentValidator,
@@ -204,12 +206,17 @@ class DisclosureCoverageValidator:
 
         texts: list[str] = []
         unread: list[ComponentResult] = []
+        found_in_media = False
         for kind in _EXTRACTORS:
             result = earlier.get(kind)
             if result is None or result.status is ComponentStatus.NOT_APPLICABLE:
                 continue
+            judged = _disclosure_judged(result, checkable)
             if result.status is ComponentStatus.COMPLETED and result.extracted_text is not None:
                 texts.append(result.extracted_text)
+            elif judged is not None:
+                # NRC-8 keeps no image text, but its run judged the same disclosure rules on it.
+                found_in_media = found_in_media or judged
             elif result.status is ComponentStatus.COMPLETED:
                 # Completed without reporting its text: treat as unreadable, never as clean.
                 unread.append(
@@ -224,7 +231,7 @@ class DisclosureCoverageValidator:
                 unread.append(result)
 
         facts = subject.study_facts or _NO_FACTS
-        found = any(
+        found = found_in_media or any(
             all(not rules.TEXT_CHECKS[rule.rule_id](text, facts) for rule in checkable)
             for text in texts
         )
@@ -259,6 +266,27 @@ class DisclosureCoverageValidator:
         )
 
 
+def _disclosure_judged(result: ComponentResult, checkable: list[PolicyRule]) -> bool | None:
+    """Whether a media component that keeps no text found the disclosure, from its own results.
+
+    Each media item is judged on its own (a carousel needs it in one image, like one text).
+    True: every checkable disclosure rule passed on some item. False: each item was judged on
+    each rule (PASS or FAIL) and none had them all. None: it has text, did not complete, or left
+    a rule unjudged (then it counts as unread).
+    """
+    if result.status is not ComponentStatus.COMPLETED or result.extracted_text is not None:
+        return None
+    items = [check.rule_results for check in result.media_checks] or [list(result.rule_results)]
+    found = False
+    for rule_results in items:
+        judged = {item.rule_id: item.result for item in rule_results}
+        values = [judged.get(rule.rule_id) for rule in checkable]
+        if any(value not in {RuleResultValue.PASS, RuleResultValue.FAIL} for value in values):
+            return None
+        found = found or all(value is RuleResultValue.PASS for value in values)
+    return found
+
+
 def _results(
     disclosure_rules: list[PolicyRule], checkable: list[PolicyRule], value: RuleResultValue
 ) -> list[RuleResult]:
@@ -280,22 +308,17 @@ def _rules_missing(component: ComponentKind, detail: str) -> ComponentResult:
     return ComponentResult(component=component, status=ComponentStatus.RULES_MISSING, detail=detail)
 
 
-IMAGE_WAITS_ON: Final = "NRC-8 image validation, PR #36 (Firoz)"
 VIDEO_WAITS_ON: Final = "NRC-9 video validation (Firoz)"
 CROSS_MEDIA_WAITS_ON: Final = "NRC-8 OCR text (PR #36) and NRC-9 transcripts (Firoz)"
 
 
 def default_validators(
-    context_provider: PolicyContextProvider, context_timeout_seconds: float
+    context_provider: PolicyContextProvider, context_timeout_seconds: float, settings: Settings
 ) -> dict[ComponentKind, ComponentValidator]:
     """What main can run today; the rest answers NOT_AVAILABLE, which blocks readiness."""
     return {
         ComponentKind.CAPTION: CaptionRulesValidator(context_provider, context_timeout_seconds),
-        ComponentKind.IMAGE: NotAvailableValidator(
-            ComponentKind.IMAGE,
-            IMAGE_WAITS_ON,
-            "Image OCR and visual checks are not wired to validation-only content yet.",
-        ),
+        ComponentKind.IMAGE: UploadedImageValidator(settings),
         ComponentKind.VIDEO: NotAvailableValidator(
             ComponentKind.VIDEO,
             VIDEO_WAITS_ON,

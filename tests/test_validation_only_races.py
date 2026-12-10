@@ -14,7 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.api.deps import ContextProviderDep, ContextTimeoutDep, get_signing_keys
+from app.api.deps import ContextProviderDep, ContextTimeoutDep, SettingsDep, get_signing_keys
 from app.api.routes.client_creatives import get_validation_only_ports
 from app.main import create_app
 from app.models.validation_only import ProposalTarget
@@ -63,10 +63,12 @@ async def http(
     committed_tenant: SeededTenant, signing_key: RSAPrivateKey
 ) -> AsyncIterator[httpx.AsyncClient]:
     async def ports(
-        context_provider: ContextProviderDep, context_timeout: ContextTimeoutDep
+        context_provider: ContextProviderDep,
+        context_timeout: ContextTimeoutDep,
+        settings: SettingsDep,
     ) -> ValidationOnlyPorts:
         return ValidationOnlyPorts(
-            validators=default_validators(context_provider, context_timeout),
+            validators=default_validators(context_provider, context_timeout, settings),
             corrections=TwoCaptionFixes(),
         )
 

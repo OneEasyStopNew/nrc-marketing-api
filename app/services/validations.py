@@ -989,10 +989,14 @@ async def joinable(
     or whose event's lease ran out with no worker holding the row (crashed or hung), is not
     joined. A worker renews its lease inside its open transaction, which this session never
     sees, so the lease column alone can't tell a slow healthy run from a dead one: a locked event
-    row means a live worker. client: the version is a validation-only one (NRC-40).
+    row means a live worker.
+
+    client: a validation-only creative (NRC-40), any of its versions. Its only jobs are image
+    checks keyed by the exact stored image, so an edit that kept the image joins the check
+    already running (the result is copied to the new version once stored).
     """
     owner = (
-        (Job.client_creative_id == creative_id, Job.client_creative_version == creative_version)
+        (Job.client_creative_id == creative_id,)
         if client
         else (Job.creative_id == creative_id, Job.creative_version == creative_version)
     )

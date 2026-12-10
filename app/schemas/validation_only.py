@@ -190,6 +190,36 @@ class ClientCreativeVersionRead(ApiModel):
     created_at: datetime
 
 
+class MediaCheck(ApiModel):
+    """One media item's own check inside a component: each image of the content, by position."""
+
+    position: int
+    asset_id: UUID
+    storage_version_id: str | None = Field(description=_STORAGE_VERSION_DESCRIPTION)
+    checksum_sha256: str
+    status: ComponentStatus
+    outcome: Outcome | None = Field(description="Set only when status is COMPLETED.")
+    detail: str | None = None
+    job_id: UUID | None = Field(
+        default=None, description="The NRC-8 image validation job while it runs, or that failed."
+    )
+    validation_run_id: UUID | None = Field(
+        default=None,
+        description="The stored NRC-8 image validation run, pinned to this asset, storage version "
+        "and checksum. Set when COMPLETED.",
+    )
+    ocr_engine_version: str | None = Field(
+        default=None, description="The engine that read the image's text."
+    )
+    rule_results: list[RuleResult] = Field(default_factory=list)
+    findings: list[Finding] = Field(
+        default_factory=list,
+        description="Text read from the image is evidence here: offending_excerpt, with "
+        "image_region and region_source ocr (or model_estimate for a vision finding).",
+    )
+    coverage_gaps: list[CoverageGap] = Field(default_factory=list)
+
+
 class ComponentReport(ApiModel):
     component: ComponentKind
     mandatory: bool
@@ -200,6 +230,11 @@ class ComponentReport(ApiModel):
     rule_results: list[RuleResult]
     findings: list[Finding]
     coverage_gaps: list[CoverageGap]
+    media_checks: list[MediaCheck] = Field(
+        default_factory=list,
+        description="Per media item results (image: one per image, carousel order). The "
+        "component's outcome is the strictest of them.",
+    )
 
 
 class ReportBlocker(ApiModel):

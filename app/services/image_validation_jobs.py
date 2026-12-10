@@ -1,7 +1,8 @@
 """The worker's half of image validation (NRC-8): one image validation job, start to end.
 
 POST /validations queued the job with everything pinned (creative version, study snapshot,
-policy bundle version, the asset's id, hash and S3 version, the OCR engine). Here the worker:
+policy bundle version, the asset's id, hash and S3 version, the OCR engine); a validation-only
+report (NRC-40) queues the same job for a client creative version's upload. Here the worker:
 
 1. reads exactly the pinned stored version and checks its sha256 against the pin (a mismatch is
    a durable failure, never a result for another image), and its header against the pixel cap;
