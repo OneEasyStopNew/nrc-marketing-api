@@ -399,7 +399,7 @@ async def test_media_without_a_usable_authorization_is_refused(scene: Scene) -> 
     too_large = await scene.add_upload(size_bytes=10 * 1024 * 1024 + 1)
     reasons = []
     for asset in (missing, other_channel, expired, video_as_image, too_large):
-        creative = await scene.creative()
+        creative = await scene.creative(post_format="feed_image")
         response = await scene.post(
             scene.body(
                 creative,

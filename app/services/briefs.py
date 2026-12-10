@@ -10,7 +10,14 @@ import unicodedata
 from collections.abc import Mapping
 
 from app.core.errors import FieldValidationError
-from app.models.enums import BriefField, Channel, FormatSpec, PostFormat, format_spec
+from app.models.enums import (
+    BriefField,
+    Channel,
+    FormatSpec,
+    PostFormat,
+    TextFormatSpec,
+    brief_spec,
+)
 from app.schemas.creatives import BriefIssue, BriefIssueCode
 from app.schemas.tenancy import StudyFacts
 
@@ -18,8 +25,8 @@ SITE_NOT_APPROVED = "site_not_approved"
 NOT_ON_CHANNEL = "not_on_channel"
 
 
-def _spec(channel: Channel, post_format: PostFormat) -> FormatSpec:
-    spec = format_spec(channel, post_format)
+def _spec(channel: Channel, post_format: PostFormat) -> FormatSpec | TextFormatSpec:
+    spec = brief_spec(channel, post_format)
     if spec is None:
         # Stored versions passed CreativeCreate's check, so this is a data or code bug.
         raise ValueError(f"no format spec for {channel.value!r} {post_format.value!r}")

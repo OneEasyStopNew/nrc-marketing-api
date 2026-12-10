@@ -21,7 +21,8 @@ accounts with one approval: [publication-batches.md](publication-batches.md) (NR
 | `POST /publications/{id}/reconcile` | UNKNOWN: `lookup`, `confirmed_published` (+ post id, verified with Meta), `confirmed_not_published`. See the runbook. |
 | `GET /publishing-controls`, `POST .../pause`, `POST .../resume` | Tenant emergency pause. |
 
-At scheduling the API runs, in order: visibility of the account, the approval guard (NRC-12) for
+At scheduling the API runs, in order: visibility of the account, that `content_type` fits the
+version's post format (`CONTENT_TYPE_MISMATCH`, below), the approval guard (NRC-12) for
 this account, visibility of the creative, the time (refused: unknown zone, a time skipped or repeated by a DST change, under
 `PUBLICATION_MIN_LEAD_SECONDS` or over `PUBLICATION_MAX_SCHEDULE_DAYS`), the content checks
 (current version, study recruiting, brief PASS against the active policy, caption for text, media
@@ -102,7 +103,7 @@ person to retry instead of posting late.
 
 | Content | Calls |
 |---|---|
-| text | `POST /{page}/feed` (`message`) |
+| text | `POST /{page}/feed` (`message` = the version's caption; no photo call) |
 | image | `POST /{page}/photos` (`url` = 15-minute signed S3 URL, `caption`); JPEG/PNG, 10 MB |
 | short video | Page Reel: `POST /{page}/video_reels` start, `rupload.facebook.com` hosted `file_url`, finish `video_state=PUBLISHED`, then `GET /{video}?fields=status`; MP4, 3-90 s, 9:16; 30 API reels per Page per 24 h |
 | confirm | `GET /{post}?fields=id,permalink_url,is_published` |
@@ -157,14 +158,21 @@ publication is BLOCKED with that `state_code` and nothing is sent. A clearance c
 approved media in order (`asset_ids`): a `feed_image` approval covers the image post, not a
 caption-only text post of the same version.
 
+`content_type` must fit the version's `post_format`: `text` goes with the `text` post format
+only (Facebook), and a `text` version goes out only as `text`. Anything else is
+`CONTENT_TYPE_MISMATCH` (`details.content_type`, `details.post_format`), checked before the
+guard at scheduling and again in the worker.
+
 Consequences to know for the demo:
-- Published creatives are `feed_image` (Facebook or Instagram), so an approval always includes
-  its image and the publication must be an `image` post of that image. The approval is for one
+- An image creative (`feed_image`, `story_image`) is approved with its image and published as an
+  `image` (or `story`) post of that image. A Facebook `text` creative is approved without an image
+  (brief and caption runs only; no caption is `CAPTION_MISSING`) and published as a `text` post
+  with no `asset_id`. The approval is for one
   account on the version's channel: a Facebook approval never covers Instagram and the other way
-  round (`APPROVAL_PLACEMENT_MISMATCH`, `fields: ["channel", "channel_account_id"]`). A `text` post of an approved creative is
-  refused (`APPROVAL_MISMATCH`) until a text post format exists (NRC-32).
+  round (`APPROVAL_PLACEMENT_MISMATCH`, `fields: ["channel", "channel_account_id"]`).
 - A version with a `destination_url` is refused (`APPROVAL_PLACEMENT_MISMATCH`, `fields:
-  ["destination_url"]`) because the post would go out without the approved link. Leave the link
+  ["destination_url"]`) because the post would go out without the approved link. This holds for
+  text posts too: the feed call sends `message` only, no `link`. Leave the link
   empty for demo creatives, or build link posting.
 - Approving an image needs its stored image validation (NRC-8, `IMAGE_NOT_VALIDATED` otherwise).
 

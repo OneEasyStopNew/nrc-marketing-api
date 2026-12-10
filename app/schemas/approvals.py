@@ -184,6 +184,8 @@ class BlockerCode(StrEnum):
     # simulated model check). Not adjudicable: the evidence is missing.
     VALIDATION_INCOMPLETE = "VALIDATION_INCOMPLETE"
     IMAGE_MISSING = "IMAGE_MISSING"
+    # A text post (post_format "text") with no caption: the caption is the whole post.
+    CAPTION_MISSING = "CAPTION_MISSING"
     # No stored image validation for this exact image under the active policy.
     IMAGE_NOT_VALIDATED = "IMAGE_NOT_VALIDATED"
     MEDIA_AUTHORIZATION_MISSING = "MEDIA_AUTHORIZATION_MISSING"

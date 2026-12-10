@@ -21,9 +21,10 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.db.session import TenantSession, bind_tenant
-from app.models import MembershipStudy, Study, StudySnapshot
+from app.models import MembershipStudy, OutboxEvent, Study, StudySnapshot
 from app.models.enums import Language, RecruitmentStatus, TitleSource
 from app.schemas.tenancy import ApprovedWording, StudyFacts
+from app.services.domain_events import STUDY_CHANGED_EVENT
 from scripts.grant_access import UnknownTenantError
 from scripts.import_study_snapshot import (
     MAX_FILE_BYTES,
@@ -945,3 +946,46 @@ async def test_the_database_refuses_an_unknown_title_source(
                     text("UPDATE study_snapshots SET title_source = 'guessed' WHERE id = :id"),
                     {"id": world.a.snapshot_id},
                 )
+
+
+async def test_each_new_snapshot_writes_one_study_changed_event(
+    connection: AsyncConnection,
+) -> None:
+    async with _owner_session(connection) as db:
+        tenant = await _tenant(db)
+        first = await import_snapshot(db, tenant.tenant_id, _doc())
+        await import_snapshot(db, tenant.tenant_id, _doc())  # unchanged: no event
+        second = await import_snapshot(
+            db, tenant.tenant_id, _doc(source_ref=f"study-management:{SOURCE_ID}:v8")
+        )
+
+        events = list(
+            await db.scalars(
+                select(OutboxEvent)
+                .where(OutboxEvent.event_type == STUDY_CHANGED_EVENT)
+                .order_by(OutboxEvent.payload["snapshot_version"].as_integer())
+            )
+        )
+    assert all(event.job_id is None for event in events)
+    common = {
+        "event_version": 1,
+        "tenant_id": str(tenant.tenant_id),
+        "study_id": str(first.study_id),
+    }
+    assert [
+        {key: value for key, value in event.payload.items() if key != "traceparent"}
+        for event in events
+    ] == [
+        {
+            **common,
+            "study_snapshot_id": str(first.snapshot_id),
+            "snapshot_version": 1,
+            "change": "created",
+        },
+        {
+            **common,
+            "study_snapshot_id": str(second.snapshot_id),
+            "snapshot_version": 2,
+            "change": "new_version",
+        },
+    ]
