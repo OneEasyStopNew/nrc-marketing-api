@@ -11265,7 +11265,7 @@
           "approvals"
         ],
         "summary": "Approve, reject or request changes on the exact version shown",
-        "description": "Reviewers only. The server rebuilds the manifest under a lock on the creative and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, details.current_sequence) or, for APPROVE, that names no channel account, has blockers or does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). The manifest hash covers the channel account, so a manifest loaded for one account cannot approve another (409 APPROVAL_MANIFEST_MISMATCH). NRC-68: send channel_account_ids instead of channel_account_id (never both) with the same accounts, in the same order, as the manifest; the decision then covers every one of them (channel_account_ids in the answer). Authors of the content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on the same manifest again, or the same Idempotency-Key, returns the recorded decision with Idempotent-Replayed: true.",
+        "description": "Reviewers only. The server rebuilds the manifest under a lock on the creative and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, details.current_sequence) or, for APPROVE, that names no channel account, has blockers or does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). The manifest hash covers the channel account, so a manifest loaded for one account cannot approve another (409 APPROVAL_MANIFEST_MISMATCH). NRC-68: send channel_account_ids instead of channel_account_id (never both) with the same accounts, in the same order, as the manifest; the decision then covers every one of them (channel_account_ids in the answer). Authors of the content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on the same manifest again, or the same Idempotency-Key, returns the recorded decision with Idempotent-Replayed: true; the same decision with other post-for-ad or IRB details is refused (409 AD_DETAILS_CONFLICT). post_for_ad answers 'Post for ad?' and irb holds the optional IRB approval (APPROVE only; irb only with post_for_ad true; an approval_date after the UTC date of the decision is 422). They are stored with the decision, never block it and are not part of the manifest or its hash.",
         "operationId": "create_approval",
         "security": [
           {
@@ -11362,7 +11362,7 @@
             }
           },
           "409": {
-            "description": "APPROVAL_MANIFEST_MISMATCH, DECISION_CONFLICT, APPROVAL_NOT_ALLOWED or IDEMPOTENCY_KEY_REUSED.",
+            "description": "APPROVAL_MANIFEST_MISMATCH, DECISION_CONFLICT, APPROVAL_NOT_ALLOWED, AD_DETAILS_CONFLICT or IDEMPOTENCY_KEY_REUSED.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21743,6 +21743,23 @@
             "minimum": 0.0,
             "title": "Expected Sequence",
             "description": "latest_sequence from the manifest the reviewer looked at."
+          },
+          "post_for_ad": {
+            "type": "boolean",
+            "title": "Post For Ad",
+            "description": "The reviewer's answer to 'Post for ad?'. APPROVE only. Stored with the decision; not part of the manifest or its hash, and never blocks the approval.",
+            "default": false
+          },
+          "irb": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IrbApprovalCreate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional IRB approval of the ad. Only with post_for_ad true."
           }
         },
         "additionalProperties": false,
@@ -22269,6 +22286,22 @@
             "type": "array",
             "title": "Invalidations",
             "description": "Recorded evidence of why it went stale, oldest first."
+          },
+          "post_for_ad": {
+            "type": "boolean",
+            "title": "Post For Ad",
+            "description": "The reviewer marked the approval as an ad (always false for REJECT and REQUEST_CHANGES). Not part of the manifest or its hash."
+          },
+          "irb": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IrbApproval"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "IRB approval details recorded by the reviewer; null when none were given."
           }
         },
         "type": "object",
@@ -22291,7 +22324,9 @@
           "created_at",
           "fresh",
           "stale_reasons",
-          "invalidations"
+          "invalidations",
+          "post_for_ad",
+          "irb"
         ],
         "title": "ApprovalRead"
       },
@@ -22393,6 +22428,11 @@
             ],
             "title": "Reason"
           },
+          "post_for_ad": {
+            "type": "boolean",
+            "title": "Post For Ad",
+            "description": "The latest decision is an approval the reviewer marked as an ad; false for a version waiting for its first decision. IRB details are in the history."
+          },
           "is_own": {
             "type": "boolean",
             "title": "Is Own",
@@ -22416,6 +22456,7 @@
           "decided_by",
           "decided_at",
           "reason",
+          "post_for_ad",
           "is_own"
         ],
         "title": "ApprovalRequest"
@@ -27613,6 +27654,124 @@
           "dispatch"
         ],
         "title": "InvalidationSource"
+      },
+      "IrbApproval": {
+        "properties": {
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "board_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board Name"
+          },
+          "approval_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Date"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reference",
+          "board_name",
+          "approval_date",
+          "note"
+        ],
+        "title": "IrbApproval",
+        "description": "IRB approval details recorded with an approval marked for ad; null fields were not given."
+      },
+      "IrbApprovalCreate": {
+        "properties": {
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference",
+            "description": "The IRB's approval or protocol reference, one line, any format."
+          },
+          "board_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board Name",
+            "description": "The board that approved the ad, one line."
+          },
+          "approval_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Date",
+            "description": "When the IRB approved the ad, YYYY-MM-DD. On or before the review date: the UTC date the decision is recorded (422 VALIDATION_FAILED otherwise)."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note",
+            "description": "Anything else worth recording."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "IrbApprovalCreate",
+        "description": "The IRB approval of an ad, as the reviewer records it. Every field is optional.\n\nText is trimmed and a blank value is stored as null. The details are stored on the approval\nonly: they are not part of the manifest or its hash and never block the approval."
       },
       "JobAccepted": {
         "properties": {

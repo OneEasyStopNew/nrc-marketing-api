@@ -10,12 +10,12 @@
 Same tenant pattern as the other tables: RLS ENABLE + FORCE with the tenant_isolation policy.
 The new table is empty and the column is nullable without a default, so nothing is rewritten.
 
-BEFORE MERGE: down_revision points at 46b9077ad6c3, main's head when this was written, so the
-branch's tests run. Re-point it to the end of the release chain (after 578e64c25f2e and the
-NRC-43 migration) when rebasing onto it, so there is a single head.
+BEFORE MERGE: down_revision points at b5d2e8a4c6f1 (NRC-12 ad IRB), main's head when main was
+merged into the NRC-26 branch, so there is a single head and the tests run. Re-point it to the
+end of the release chain (after 578e64c25f2e and the NRC-43 migration) when rebasing onto it.
 
 Revision ID: 3d8bbc19d42b
-Revises: 46b9077ad6c3
+Revises: b5d2e8a4c6f1
 Create Date: 2026-12-10 10:00:00.000000
 """
 
@@ -26,7 +26,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "3d8bbc19d42b"
-down_revision: str | None = "46b9077ad6c3"
+down_revision: str | None = "b5d2e8a4c6f1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
