@@ -24,7 +24,7 @@ from app.models.enums import (
     ValidationInputKind,
     enum_column,
 )
-from app.models.jobs import one_creative_check
+from app.models.jobs import CLIENT_RUN_KINDS, one_creative_check
 
 
 class ValidationRun(Base):
@@ -51,8 +51,8 @@ class ValidationRun(Base):
             name="fk_validation_runs_asset_id_assets",
         ),
         Index("ix_validation_runs_tenant_id_asset_id", "tenant_id", "asset_id"),
-        # An image run of a validation-only creative (NRC-40) has a client creative version
-        # instead; exactly one of the two is set.
+        # An image or caption run of a validation-only creative (NRC-40) has a client creative
+        # version instead; exactly one of the two is set.
         ForeignKeyConstraint(
             ["tenant_id", "client_creative_id"],
             ["client_creatives.tenant_id", "client_creatives.id"],
@@ -61,7 +61,7 @@ class ValidationRun(Base):
             ["client_creative_id", "client_creative_version"],
             ["client_creative_versions.creative_id", "client_creative_versions.version"],
         ),
-        CheckConstraint(one_creative_check("input_kind = 'image'"), name="one_creative"),
+        CheckConstraint(one_creative_check(CLIENT_RUN_KINDS), name="one_creative"),
         Index(
             "ix_validation_runs_tenant_id_client_creative",
             "tenant_id",
@@ -90,7 +90,7 @@ class ValidationRun(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID]
-    # NULL only for a validation-only creative's image validation (client_creative_* set).
+    # NULL only for a validation-only creative's image or caption run (client_creative_* set).
     creative_id: Mapped[UUID | None]
     creative_version: Mapped[int | None]
     client_creative_id: Mapped[UUID | None]

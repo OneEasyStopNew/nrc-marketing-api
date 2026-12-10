@@ -654,6 +654,35 @@ def owner_columns(creative_id: UUID, version: int, *, client: bool) -> dict[str,
     return {"creative_id": creative_id, "creative_version": version}
 
 
+@dataclass(frozen=True, slots=True)
+class Owner:
+    # The creative version a validation job checks: a generated one, or a validation-only one
+    # (client, NRC-40) whose caption or upload is checked the same way.
+    creative_id: UUID
+    version: int
+    client: bool
+
+
+def owner_of(job: Job) -> Owner:
+    if job.client_creative_id is not None and job.client_creative_version is not None:
+        return Owner(job.client_creative_id, job.client_creative_version, client=True)
+    creative_id, version = creative_of(job)
+    return Owner(creative_id, version, client=False)
+
+
+async def load_owner_target(db: AsyncSession, tenant_id: UUID, owner: Owner) -> Target:
+    """The job's creative version and its study snapshot, generated or validation-only.
+
+    Raises:
+        NotFoundError: no such version in the tenant (or, validation-only, no snapshot on it).
+    """
+    if owner.client:
+        return await load_client_target(db, tenant_id, owner.creative_id, owner.version)
+    return await load_target(
+        db, (Creative.tenant_id == tenant_id,), owner.creative_id, owner.version
+    )
+
+
 async def load_asset_pin(
     db: AsyncSession,
     ctx: TenantContext,
@@ -1004,9 +1033,10 @@ async def joinable(
     sees, so the lease column alone can't tell a slow healthy run from a dead one: a locked event
     row means a live worker.
 
-    client: a validation-only creative (NRC-40), any of its versions. Its only jobs are image
-    checks keyed by the exact stored image, so an edit that kept the image joins the check
-    already running (the result is copied to the new version once stored).
+    client: a validation-only creative (NRC-40), any of its versions. Its jobs are image checks
+    keyed by the exact stored image and caption checks keyed by the caption text, so an edit that
+    kept the image or the caption joins the check already running (the result is copied to the
+    new version once stored).
     """
     owner = (
         (Job.client_creative_id == creative_id,)

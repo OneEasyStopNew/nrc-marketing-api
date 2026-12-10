@@ -40,7 +40,6 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from typing import Final, Literal, Protocol
-from uuid import UUID
 
 from PIL import Image
 from sqlalchemy import and_, select
@@ -48,7 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.errors import AppError, ValidationJobError
-from app.models import Asset, Creative, Job, MediaUpload
+from app.models import Asset, Job, MediaUpload
 from app.models.enums import (
     ExecutionState,
     Gate,
@@ -130,19 +129,10 @@ class AssetReader(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class _Owner:
-    # The creative version the job checks for: a generated one, or a validation-only one
-    # (client, NRC-40) whose upload is checked the same way.
-    creative_id: UUID
-    version: int
-    client: bool
-
-
-@dataclass(frozen=True, slots=True)
 class _JobContext:
     # What every step of one job needs, so no path can leave one out (the media hold, the pin).
     job: Job
-    owner: _Owner
+    owner: validations.Owner
     target: validations.Target
     policy: PolicyBundleRead
     pin: validations.AssetPin
@@ -295,16 +285,9 @@ async def _prepare(
 ) -> tuple[_JobContext, Asset]:
     """The pinned creative version, policy version and asset row, checked against the pin, and the
     state of the asset's usage authorization. Database reads only; the transaction ends here."""
-    owner = _owner_of(job)
+    owner = validations.owner_of(job)
     try:
-        if owner.client:
-            target = await validations.load_client_target(
-                db, job.tenant_id, owner.creative_id, owner.version
-            )
-        else:
-            target = await validations.load_target(
-                db, (Creative.tenant_id == job.tenant_id,), owner.creative_id, owner.version
-            )
+        target = await validations.load_owner_target(db, job.tenant_id, owner)
         policy = await policies.get_policy_version(db, job.tenant_id, version)
     except AppError:
         raise ValidationJobError(
@@ -343,13 +326,6 @@ async def _prepare(
         started=started,
         hold=None if authorization is None else authorization.hold,
     ), asset
-
-
-def _owner_of(job: Job) -> _Owner:
-    if job.client_creative_id is not None and job.client_creative_version is not None:
-        return _Owner(job.client_creative_id, job.client_creative_version, client=True)
-    creative_id, version = validations.creative_of(job)
-    return _Owner(creative_id, version, client=False)
 
 
 def _size_limit(settings: Settings) -> int:

@@ -23367,6 +23367,32 @@
             "type": "array",
             "title": "Media Checks",
             "description": "Per media item results (image: one per image, carousel order). The component's outcome is the strictest of them."
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id",
+            "description": "Caption: the NRC-7 caption validation job that runs the model check of its semantic rules, while it runs or once it stopped. Null when no model check was needed."
+          },
+          "validation_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Run Id",
+            "description": "Caption: the stored NRC-7 caption validation run it reports. Set when COMPLETED from a worker run."
           }
         },
         "type": "object",

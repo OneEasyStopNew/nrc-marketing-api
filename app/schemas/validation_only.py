@@ -236,6 +236,16 @@ class ComponentReport(ApiModel):
         description="Per media item results (image: one per image, carousel order). The "
         "component's outcome is the strictest of them.",
     )
+    job_id: UUID | None = Field(
+        default=None,
+        description="Caption: the NRC-7 caption validation job that runs the model check of its "
+        "semantic rules, while it runs or once it stopped. Null when no model check was needed.",
+    )
+    validation_run_id: UUID | None = Field(
+        default=None,
+        description="Caption: the stored NRC-7 caption validation run it reports. Set when "
+        "COMPLETED from a worker run.",
+    )
 
 
 class ReportBlocker(ApiModel):

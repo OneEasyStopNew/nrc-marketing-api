@@ -1,5 +1,5 @@
 {
-  "_note": "Synthetic examples for NRC-40 validation-only creatives (frontend: NRC-41). Each uploaded image is checked by an NRC-8 image validation job; image.media_checks holds one result per image (job_id while it runs, validation_run_id once stored). cross_media reads the caption with the text each image's run kept and reports only what no text shows alone (a phrase or study fact split across them, age ranges that differ); with a video it is NOT_AVAILABLE until NRC-9. With IMAGE_VALIDATION_MODE=off the image component answers NOT_AVAILABLE. Correction examples show the NRC-11 shape (proposals are unavailable until NRC-11 is wired).",
+  "_note": "Synthetic examples for NRC-40 validation-only creatives (frontend: NRC-41). Each uploaded image is checked by an NRC-8 image validation job; image.media_checks holds one result per image (job_id while it runs, validation_run_id once stored). cross_media reads the caption with the text each image's run kept and reports only what no text shows alone (a phrase or study fact split across them, age ranges that differ); with a video it is NOT_AVAILABLE until NRC-9. With IMAGE_VALIDATION_MODE=off the image component answers NOT_AVAILABLE. The caption's code checks run in the request; the semantic rules they leave open are checked by an NRC-7 caption validation job on the worker (caption job_id while it runs, validation_run_id once stored); a caption the code checks already fail, or VALIDATION_MODEL_MODE=off, queues no job. Correction examples show the NRC-11 shape (proposals are unavailable until NRC-11 is wired).",
   "client_creative_created": {
     "request": "POST /v1/marketing/client-creatives",
     "status": 201,
@@ -75,7 +75,7 @@
           "mandatory": true,
           "status": "COMPLETED",
           "outcome": "FAIL",
-          "detail": "Checked by NRC-7's code checks against the rules the policy context selected (no model check in a request). Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "detail": "Checked by NRC-7's code checks against the rules the policy context selected. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
           "waits_on": null,
           "rule_results": [
             {
@@ -160,7 +160,9 @@
               "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
             }
           ],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "image",
@@ -172,7 +174,9 @@
           "rule_results": [],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "video",
@@ -184,7 +188,9 @@
           "rule_results": [],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "disclosures",
@@ -196,7 +202,9 @@
           "rule_results": [],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "cross_media",
@@ -208,7 +216,9 @@
           "rule_results": [],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         }
       ],
       "blockers": [
@@ -272,7 +282,7 @@
           "mandatory": true,
           "status": "COMPLETED",
           "outcome": "PASS",
-          "detail": "Checked by NRC-7's code checks against the rules the policy context selected (no model check in a request). Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "detail": "Checked by NRC-7's code checks against the rules the policy context selected. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
           "waits_on": null,
           "rule_results": [
             {
@@ -339,7 +349,9 @@
               "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
             }
           ],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "image",
@@ -367,7 +379,9 @@
               "findings": [],
               "coverage_gaps": []
             }
-          ]
+          ],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "video",
@@ -379,7 +393,9 @@
           "rule_results": [],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "disclosures",
@@ -399,7 +415,9 @@
           ],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "cross_media",
@@ -411,7 +429,9 @@
           "rule_results": [],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         }
       ],
       "blockers": [
@@ -465,7 +485,7 @@
           "mandatory": true,
           "status": "COMPLETED",
           "outcome": "PASS",
-          "detail": "Checked by NRC-7's code checks against the rules the policy context selected (no model check in a request). Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "detail": "Checked by NRC-7's code checks against the rules the policy context selected. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
           "waits_on": null,
           "rule_results": [
             {
@@ -532,7 +552,9 @@
               "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
             }
           ],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "image",
@@ -646,7 +668,9 @@
               "findings": [],
               "coverage_gaps": []
             }
-          ]
+          ],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "video",
@@ -658,7 +682,9 @@
           "rule_results": [],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "disclosures",
@@ -678,7 +704,9 @@
           ],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "cross_media",
@@ -751,7 +779,9 @@
             }
           ],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         }
       ],
       "blockers": [
@@ -805,7 +835,9 @@
           "rule_results": [],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "image",
@@ -1009,7 +1041,9 @@
               ],
               "coverage_gaps": []
             }
-          ]
+          ],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "video",
@@ -1021,7 +1055,9 @@
           "rule_results": [],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "disclosures",
@@ -1041,7 +1077,9 @@
           ],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "cross_media",
@@ -1053,7 +1091,9 @@
           "rule_results": [],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         }
       ],
       "blockers": [
@@ -1067,6 +1107,278 @@
       "corrections_available": false,
       "created_by": "creator.demo",
       "completed_at": "2026-12-02T09:31:10Z",
+      "invalidated_at": null,
+      "invalidation_reason": null
+    }
+  },
+  "report_running_waits_for_caption_job": {
+    "request": "POST /v1/marketing/client-creatives/{id}/validation-reports",
+    "status": 201,
+    "schema": "ValidationReportRead",
+    "body": {
+      "report_id": "d4a7c2e9-6b18-4f53-8e0d-1c9b5a3f7e62",
+      "creative_version": 1,
+      "state": "RUNNING",
+      "outcome": null,
+      "ready_for_approval": false,
+      "is_current": true,
+      "created_at": "2026-12-10T10:15:04Z",
+      "creative_id": "a2f6d9c3-5e81-4b47-9d2a-6c0e8f4b1d93",
+      "content_sha256": "6d2a9f4c1e8b7035a4d6c2e9f1b8a7d3c5e0f9b2a6d4c8e1f7b3a5d9c2e6f0a4",
+      "media": [],
+      "policy_bundle_version": 1,
+      "study_snapshot_version": 1,
+      "components": [
+        {
+          "component": "caption",
+          "mandatory": true,
+          "status": "PENDING",
+          "outcome": null,
+          "detail": "The code checks ran; waiting for the worker's model check of the semantic rules they left open.",
+          "waits_on": "NRC-7 caption validation job (worker)",
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": "b8e1f4c7-2d65-4a93-9c0e-5f7a3d1b6e28",
+          "validation_run_id": null
+        },
+        {
+          "component": "image",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
+        },
+        {
+          "component": "video",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
+        },
+        {
+          "component": "disclosures",
+          "mandatory": true,
+          "status": "PENDING",
+          "outcome": null,
+          "detail": "The required disclosure was not found in the text read so far, and the caption content could not be read.",
+          "waits_on": "NRC-7 caption validation job (worker)",
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
+        },
+        {
+          "component": "cross_media",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
+        }
+      ],
+      "blockers": [
+        {
+          "code": "COMPONENT_PENDING",
+          "component": "caption",
+          "message": "The caption check is still running."
+        },
+        {
+          "code": "COMPONENT_PENDING",
+          "component": "disclosures",
+          "message": "The disclosures check is still running."
+        }
+      ],
+      "approval_status": "NOT_REQUESTED",
+      "corrections_available": false,
+      "created_by": "creator.demo",
+      "completed_at": null,
+      "invalidated_at": null,
+      "invalidation_reason": null
+    }
+  },
+  "report_refreshed_caption_checked_by_job": {
+    "request": "POST /v1/marketing/client-creatives/{id}/validation-reports/{report_id}/refresh",
+    "status": 200,
+    "schema": "ValidationReportRead",
+    "body": {
+      "report_id": "d4a7c2e9-6b18-4f53-8e0d-1c9b5a3f7e62",
+      "creative_version": 1,
+      "state": "SUCCEEDED",
+      "outcome": "PASS",
+      "ready_for_approval": true,
+      "is_current": true,
+      "created_at": "2026-12-10T10:15:04Z",
+      "creative_id": "a2f6d9c3-5e81-4b47-9d2a-6c0e8f4b1d93",
+      "content_sha256": "6d2a9f4c1e8b7035a4d6c2e9f1b8a7d3c5e0f9b2a6d4c8e1f7b3a5d9c2e6f0a4",
+      "media": [],
+      "policy_bundle_version": 1,
+      "study_snapshot_version": 1,
+      "components": [
+        {
+          "component": "caption",
+          "mandatory": true,
+          "status": "COMPLETED",
+          "outcome": "PASS",
+          "detail": "Checked by an NRC-7 caption validation job: the code checks and the model check of the semantic rules. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "waits_on": null,
+          "rule_results": [
+            {
+              "rule_id": "REC-01",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-02",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-03",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-04",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-05",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-06",
+              "rule_version": 1,
+              "mandatory": false,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-07",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-08",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            }
+          ],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": "b8e1f4c7-2d65-4a93-9c0e-5f7a3d1b6e28",
+          "validation_run_id": "b8e1f4c7-2d65-4a93-9c0e-5f7a3d1b6e28"
+        },
+        {
+          "component": "image",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
+        },
+        {
+          "component": "video",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
+        },
+        {
+          "component": "disclosures",
+          "mandatory": true,
+          "status": "COMPLETED",
+          "outcome": "PASS",
+          "detail": "Required disclosure found.",
+          "waits_on": null,
+          "rule_results": [
+            {
+              "rule_id": "REC-07",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            }
+          ],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
+        },
+        {
+          "component": "cross_media",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
+        }
+      ],
+      "blockers": [],
+      "approval_status": "NOT_REQUESTED",
+      "corrections_available": false,
+      "created_by": "creator.demo",
+      "completed_at": "2026-12-10T10:16:12Z",
       "invalidated_at": null,
       "invalidation_reason": null
     }
@@ -1094,7 +1406,7 @@
           "mandatory": true,
           "status": "COMPLETED",
           "outcome": "FAIL",
-          "detail": "Checked by NRC-7's code checks against the rules the policy context selected (no model check in a request). Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "detail": "Checked by NRC-7's code checks against the rules the policy context selected. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
           "waits_on": null,
           "rule_results": [
             {
@@ -1179,7 +1491,9 @@
               "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
             }
           ],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "image",
@@ -1191,7 +1505,9 @@
           "rule_results": [],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "video",
@@ -1203,7 +1519,9 @@
           "rule_results": [],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "disclosures",
@@ -1223,7 +1541,9 @@
           ],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         },
         {
           "component": "cross_media",
@@ -1235,7 +1555,9 @@
           "rule_results": [],
           "findings": [],
           "coverage_gaps": [],
-          "media_checks": []
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null
         }
       ],
       "blockers": [
@@ -1417,7 +1739,7 @@
             "mandatory": true,
             "status": "COMPLETED",
             "outcome": "PASS",
-            "detail": "Checked by NRC-7's code checks against the rules the policy context selected (no model check in a request). Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+            "detail": "Checked by NRC-7's code checks against the rules the policy context selected. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
             "waits_on": null,
             "rule_results": [
               {
@@ -1484,7 +1806,9 @@
                 "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
               }
             ],
-            "media_checks": []
+            "media_checks": [],
+            "job_id": null,
+            "validation_run_id": null
           },
           {
             "component": "image",
@@ -1496,7 +1820,9 @@
             "rule_results": [],
             "findings": [],
             "coverage_gaps": [],
-            "media_checks": []
+            "media_checks": [],
+            "job_id": null,
+            "validation_run_id": null
           },
           {
             "component": "video",
@@ -1508,7 +1834,9 @@
             "rule_results": [],
             "findings": [],
             "coverage_gaps": [],
-            "media_checks": []
+            "media_checks": [],
+            "job_id": null,
+            "validation_run_id": null
           },
           {
             "component": "disclosures",
@@ -1528,7 +1856,9 @@
             ],
             "findings": [],
             "coverage_gaps": [],
-            "media_checks": []
+            "media_checks": [],
+            "job_id": null,
+            "validation_run_id": null
           },
           {
             "component": "cross_media",
@@ -1540,7 +1870,9 @@
             "rule_results": [],
             "findings": [],
             "coverage_gaps": [],
-            "media_checks": []
+            "media_checks": [],
+            "job_id": null,
+            "validation_run_id": null
           }
         ],
         "blockers": [],

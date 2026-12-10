@@ -1,10 +1,11 @@
 """The worker's half of brief and caption validation (NRC-7): one validation job, start to end.
 
 POST /validations queued the job with everything pinned (creative version, study snapshot,
-policy bundle version). Here the worker gathers the policy context, runs the code checks, asks
-the model about the semantic rules the code left open, and inserts the finished run under the
-job's id. Runs are insert-only, so a run is written exactly once, with the job's move to
-SUCCEEDED, in one transaction.
+policy bundle version); a validation-only report (NRC-40) queues the same caption job for a
+client creative version whose caption has semantic rules the code left open. Here the worker
+gathers the policy context, runs the code checks, asks the model about the semantic rules the
+code left open, and inserts the finished run under the job's id. Runs are insert-only, so a run
+is written exactly once, with the job's move to SUCCEEDED, in one transaction.
 
 Throttling and timeouts are retried with backoff until the job's attempts or deadline run out;
 then the run is stored with those rules UNABLE_TO_ASSESS (NEEDS_REVIEW), never PASS. A model
@@ -21,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.errors import AppError, ValidationJobError
-from app.models import Creative, Job
+from app.models import Job
 from app.models.enums import ExecutionState, JobStage, ModelCheckFailure, ValidationInputKind
 from app.services import judging, policies, rules, validations
 from app.services.jobs import transition
@@ -61,11 +62,10 @@ async def run(
     ):
         # Another path finished the job since it was read: nothing left to do.
         return None
-    creative_id, creative_version = validations.creative_of(job)
+    # A generated creative version, or the caption of a validation-only one (NRC-40).
+    owner = validations.owner_of(job)
     try:
-        target = await validations.load_target(
-            db, (Creative.tenant_id == job.tenant_id,), creative_id, creative_version
-        )
+        target = await validations.load_owner_target(db, job.tenant_id, owner)
         policy = await policies.get_policy_version(db, job.tenant_id, version)
     except AppError:
         raise ValidationJobError(
@@ -133,8 +133,9 @@ async def run(
         validations.new_run(
             run_id=job.id,
             tenant_id=job.tenant_id,
-            creative_id=creative_id,
-            creative_version=creative_version,
+            creative_id=owner.creative_id,
+            creative_version=owner.version,
+            client=owner.client,
             kind=kind,
             text=text,
             target=target,

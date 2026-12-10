@@ -97,6 +97,9 @@ class ComponentResult:
     provider: str | None = None
     # Each media item's own result (the image component: one per image).
     media_checks: tuple[MediaCheck, ...] = ()
+    # The worker job checking it (the caption's model check, NRC-7) and the run it stored.
+    job_id: UUID | None = None
+    validation_run_id: UUID | None = None
 
     def __post_init__(self) -> None:
         if (self.status is ComponentStatus.COMPLETED) != (self.outcome is not None):

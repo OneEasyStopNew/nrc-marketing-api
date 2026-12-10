@@ -6,8 +6,9 @@ Examples: `contracts/examples/nrc40.json`. All data there is synthetic.
 
 ## Setup
 
-Run `uv run alembic upgrade head` (revisions `6c2f8e4a9d31` and `8d3a5c1e7f20`). The image
-check uses NRC-8's settings as they are: `IMAGE_VALIDATION_MODE` (`off`, `simulator` outside
+Run `uv run alembic upgrade head` (revisions `6c2f8e4a9d31`, `8d3a5c1e7f20` and
+`f3c7a1d9e5b2`). The caption's model check uses NRC-7's `VALIDATION_MODEL_MODE` and the worker's
+judge settings as they are (see `.env.example`). The image check uses NRC-8's settings as they are: `IMAGE_VALIDATION_MODE` (`off`, `simulator` outside
 production, `live`) and the worker's OCR, judge and storage settings (see `nrc8.md`). The
 regeneration estimate reuses `GENERATION_MAX_COST_USD_PER_IMAGE`.
 
@@ -39,17 +40,14 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
 
 | Component | Mandatory when | Today |
 |---|---|---|
-| caption | there is a caption | Wired: NRC-5 policy context + NRC-7 code checks of the rules it selects |
+| caption | there is a caption | Wired: NRC-5 policy context + NRC-7 code checks in the request, and an NRC-7 caption validation job for the semantic rules they leave open (see Caption) |
 | image | an image is attached | Wired: one NRC-8 image validation job per image (see Images). NOT_AVAILABLE while `IMAGE_VALIDATION_MODE=off` |
 | video | a video is attached | NOT_AVAILABLE (NRC-9). NRC-3 accepts MP4 since #54; a video is never read as an image |
 | disclosures | always | Wired: disclosure rules over every text read |
 | cross_media | caption + media, or 2+ media | Wired for images: the caption and each image's OCR text read together (see Cross-media). NOT_AVAILABLE with a video (NRC-9 transcripts) |
 
-- The caption goes through the same helpers as a caption validation job in main
-  (`validations.gather_context`, `validations.graph_rules`, `rules.evaluate_graph_rules`), but
-  inside the request. The model check of semantic rules runs only on the worker, so here a
-  semantic rule with no prohibited phrase stays UNABLE_TO_ASSESS and the caption needs review.
-  Without policy context the legacy bundle rules decide and the caption can't pass.
+- The caption's code checks run in the request; its semantic rules go to the worker (see
+  Caption). Without policy context the legacy bundle rules decide and the caption can't pass.
 - Disclosure rules are the policy rules citing the snapshot clause `required_disclosures`
   (REC-07). Found in any text read: PASS. For an image its NRC-8 rule results count, not its
   text: REC-07 passed on one image is found. Not in the caption while an image is unread: it
@@ -63,6 +61,36 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
 - No active policy: `RULES_MISSING` on caption and disclosures.
 - `ready_for_approval` is true only for PASS with no blockers. A report is never an approval:
   `approval_status` stays `NOT_REQUESTED`.
+
+## Caption (NRC-7)
+
+The code checks run in the request through the same helpers a caption validation job uses
+(`validations.gather_context`, `validations.graph_rules`, `rules.evaluate_graph_rules`). The
+semantic rules they leave open (no prohibited phrase or wording hit) need the model, which runs
+only on the worker: the report queues the same caption validation job (`text_validation`, outbox
+event `validation.run`) a generated creative's caption gets, owned by the validation-only
+version (`client_creative_id`, `client_creative_version`). The worker gathers the context again,
+runs the code checks and the judge, and stores a `validation_runs` row (input kind `text`).
+
+1. `POST .../validation-reports`: the caption is `PENDING`, `components[caption].job_id` names
+   the job, `waits_on` is "NRC-7 caption validation job (worker)" and the report is `RUNNING`.
+   The disclosures component waits for the caption's text too.
+2. The worker runs the job. `POST .../refresh` then reads it: the stored run becomes the caption
+   result (`validation_run_id`, outcome, rule results, findings, coverage gaps).
+
+- No job when nothing needs the model: no semantic rule left open, no policy context, no
+  approved snapshot, `VALIDATION_MODEL_MODE=off` (those rules stay UNABLE_TO_ASSESS and the
+  caption needs review, as before), or the code checks already FAIL the caption (FAIL wins, so
+  no model call is paid for).
+- Reuse: a finished run with an equal NRC-7 reuse key (same caption, target, policy version,
+  study snapshot, judge setup and day) is copied to this version at once (`source_run_id`), with
+  no job. A job still running for this creative with an equal key is joined.
+- Limits: NRC-7's per-tenant active validation limit applies. At the limit the caption stays
+  `PENDING` with no job and a later refresh tries again.
+- A job that stops without a run (failed, cancelled, gone): the code checks' result stands, held
+  at NEEDS_REVIEW at best, with a coverage gap saying the model check did not finish. Never a pass.
+- `GET /validations/{id}` and `GET /jobs/{id}` serve generated creatives only, so they answer 404
+  for these jobs and runs.
 
 ## Images (NRC-8)
 
@@ -168,7 +196,8 @@ are different content: another hash, never matched.
 
 ## Usage
 
-`usage_events` is insert-only, by category: `validation` (per component that ran; the image
+`usage_events` is insert-only, by category: `validation` (per component that ran; the caption's
+code checks as `nrc7-rules+nrc5-context` and its stored job run as `nrc7-caption-job`; the image
 component as `nrc8-image`, on the report and on each refresh that read its jobs), `correction`
 (proposals, accepts) and `generation` (only after a confirmed opt-in). The validation-only flow
 never writes `generation`. The image jobs' OCR and judge calls are bounded by NRC-8's limits.
@@ -192,6 +221,12 @@ run or a job still running) is invalidated (`invalidated_at`, an `invalidation_r
 "Image checks removed by a rollback") and those ids are cleared from it, so no report points
 at a deleted row. Its media pins stay: after upgrading again, request a new report for the
 version. Reports that used no image check are left as they were.
+
+`f3c7a1d9e5b2` widens the `one_creative` CHECKs so a validation-only owner may also have a
+caption validation job (`text_validation`) and run (input kind `text`). Rolling it back first
+invalidates every report naming one of them (`components[].job_id` or `validation_run_id`, an
+`invalidation_reason` starting "Caption checks removed by a rollback") and clears those ids,
+then deletes those jobs, their outbox events and their runs, and restores the image-only CHECKs.
 
 ## What is simulated
 
