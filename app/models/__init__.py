@@ -27,6 +27,7 @@ from app.models.publications import (
     Publication,
     PublicationAccountBackoff,
     PublicationAttempt,
+    PublicationBatch,
     PublicationItem,
     TenantPublishingPause,
 )
@@ -108,6 +109,7 @@ __all__ = [
     "Publication",
     "PublicationAccountBackoff",
     "PublicationAttempt",
+    "PublicationBatch",
     "PublicationItem",
     "SocialAccessEvent",
     "SocialEntitlement",
