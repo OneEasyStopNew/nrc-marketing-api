@@ -426,6 +426,18 @@ class Settings(RetrievalSettings):
     # Site presets by key (JSON object): {"doral": {"label": "...", "latitude": .., "longitude":
     # ..}}. Empty means no ad can be targeted. NRC-53 replaces this with checked presets.
     ads_site_presets: dict[str, AdSitePreset] = Field(default_factory=dict)
+    # Audience bounds (NRC-53). Ages: Meta's range is 13..65 (65 means 65+); NRC allows adults
+    # only. Radius: Meta takes 0.63..50 miles, whole miles here. The database checks `ages` (18..65)
+    # and `radius` (1..50) on ad_runs, so a setting cannot go outside them.
+    ads_audience_min_age: int = Field(default=18, ge=18, le=65)
+    ads_audience_max_age: int = Field(default=65, ge=18, le=65)
+    ads_audience_min_radius_miles: int = Field(default=1, ge=1, le=50)
+    ads_audience_max_radius_miles: int = Field(default=50, ge=1, le=50)
+    # Interest targeting is closed: no interest is accepted until Vishnu supplies the deny list.
+    # When opened, a request interest matching one of the deny terms (whole words, lower case,
+    # comma separated) is still refused.
+    ads_interests_allowed: bool = False
+    ads_interest_deny_terms: Annotated[tuple[str, ...], NoDecode] = ()
     # Hosts an ad's apply link may point to (NRC-63 seam), comma separated, e.g.
     # apply.example.org. Empty: no apply link and no campaign code is accepted.
     ads_apply_hosts: Annotated[tuple[str, ...], NoDecode] = ()
@@ -618,6 +630,7 @@ class Settings(RetrievalSettings):
         "cognito_client_ids",
         "cors_origins",
         "ads_apply_hosts",
+        "ads_interest_deny_terms",
         "higgsfield_output_hosts",
         "higgsfield_models",
         "upload_image_types",
@@ -806,6 +819,37 @@ class Settings(RetrievalSettings):
             if not _HOSTNAME.fullmatch(host):
                 raise ValueError(f"ADS_APPLY_HOSTS: {host!r} is not a host name")
         return hosts
+
+    # Field checks reading the earlier field from info.data, not model validators: pydantic echoes
+    # a model validator's whole input in its error (see _enabled_models_are_consistent).
+    @field_validator("ads_audience_max_age")
+    @classmethod
+    def _audience_ages_in_order(cls, value: int, info: ValidationInfo) -> int:
+        if "ads_audience_min_age" in info.data and info.data["ads_audience_min_age"] > value:
+            raise ValueError("ADS_AUDIENCE_MIN_AGE must not exceed ADS_AUDIENCE_MAX_AGE")
+        return value
+
+    @field_validator("ads_audience_max_radius_miles")
+    @classmethod
+    def _audience_radii_in_order(cls, value: int, info: ValidationInfo) -> int:
+        if (
+            "ads_audience_min_radius_miles" in info.data
+            and info.data["ads_audience_min_radius_miles"] > value
+        ):
+            raise ValueError(
+                "ADS_AUDIENCE_MIN_RADIUS_MILES must not exceed ADS_AUDIENCE_MAX_RADIUS_MILES"
+            )
+        return value
+
+    @field_validator("ads_interest_deny_terms")
+    @classmethod
+    def _interest_deny_terms_are_clean(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        terms = tuple(term.strip().lower() for term in value)
+        if any(not term for term in terms):
+            raise ValueError("ADS_INTEREST_DENY_TERMS has a blank term")
+        if len(set(terms)) != len(terms):
+            raise ValueError("ADS_INTEREST_DENY_TERMS lists a term twice")
+        return terms
 
     @model_validator(mode="after")
     def _ad_budget_bounds_in_order(self) -> Self:
