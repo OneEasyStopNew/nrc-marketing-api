@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import insert, text, update
+from sqlalchemy import insert, select, text, update
 from sqlalchemy.exc import IntegrityError, StatementError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
@@ -1596,6 +1596,50 @@ async def test_a_job_exactly_at_the_tenant_allocation_is_sent(
     job, _ = await _load(sessions, world, job_id)
     assert job.state is ExecutionState.SUCCEEDED
     assert len(provider.submits) == 1
+
+
+async def test_a_job_created_last_month_is_checked_against_last_months_allocation(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    # Created a second before this month began and reserved now: it counts in last month, so
+    # last month's use decides. That month already billed $0.000001 of the $0.084 allocation.
+    start = allocations.month_start(datetime.now(UTC))
+    await _allocate(connection, world, 84_000)
+    async with as_tenant_owner(connection, world.a.tenant_id):
+        await connection.execute(
+            update(Job).where(Job.id == job_id).values(created_at=start - timedelta(seconds=1))
+        )
+        # A billed job of last month on the same draft.
+        source = (await connection.execute(select(Job).where(Job.id == job_id))).one()
+        await connection.execute(
+            insert(Job).values(
+                id=uuid4(),
+                tenant_id=world.a.tenant_id,
+                kind=source.kind,
+                creative_id=source.creative_id,
+                creative_version=source.creative_version,
+                study_snapshot_id=source.study_snapshot_id,
+                study_snapshot_version=source.study_snapshot_version,
+                state=ExecutionState.SUCCEEDED,
+                attempt_count=0,
+                max_attempts=3,
+                deadline_at=start,
+                provider="simulator",
+                model=source.model,
+                created_by="creator-a",
+                created_at=start - timedelta(days=1),
+                updated_at=start - timedelta(days=1),
+                provider_spend_state=SpendState.COMMITTED,
+                provider_cost_estimate_usd_micros=1,
+            )
+        )
+    provider = _priced("0.084")
+
+    await _run(sessions, provider, FakeSink())
+
+    job, _ = await _load(sessions, world, job_id)
+    assert (job.state, job.failure_code) == (ExecutionState.FAILED, "ALLOCATION_EXHAUSTED")
+    assert not provider.submits
 
 
 async def test_a_job_holding_its_reservation_is_not_counted_against_itself(

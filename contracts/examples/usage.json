@@ -266,17 +266,17 @@
           "status": "AVAILABLE",
           "reason": null,
           "unit_price": "0.025000",
-          "unit_price_max": "0.050000",
+          "unit_price_max": "0.090000",
           "price_source": "USAGE",
           "price_as_of": "2026-12-10T07:41:09Z",
           "cost": "0.750000",
-          "cost_max": "1.500000",
-          "affordable_min": 16,
+          "cost_max": "2.700000",
+          "affordable_min": 8,
           "affordable_max": 32
         }
       ],
       "total_cost": "1.110000",
-      "total_cost_max": "1.860000",
+      "total_cost_max": "3.060000",
       "fit": "MAY_FIT"
     }
   }

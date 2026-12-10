@@ -15,6 +15,7 @@ generation:<tenant>, the one app.services.jobs.create takes):
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Final
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -24,12 +25,15 @@ from app.auth.access import TenantContext
 from app.core.config import Settings
 from app.core.errors import GenerationLimitError
 from app.models import Job, TenantAllocation
-from app.models.enums import AllocationPeriod, GenerationLimitReason
+from app.models.enums import AllocationPeriod, ExecutionState, GenerationLimitReason
 from app.models.jobs import SpendState
 from app.schemas.usage import BalanceAllocation, TenantAllocationRead, TenantAllocationSet
 from app.services.analytics.common import usd_from_micros
 from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.spend import usd_micros
+
+# A generation in these states with no spend state has been admitted but not reserved yet.
+NOT_YET_RESERVED: Final = (ExecutionState.QUEUED, ExecutionState.RUNNING)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,11 +103,44 @@ async def use(db: AsyncSession, tenant_id: UUID, provider: str, now: datetime) -
 def worst_case_usd_micros(settings: Settings, model: str) -> int:
     # The most one image of this model can be priced at when the worker estimates it.
     pinned = PINNED_MODELS.get(model)
+    cap = usd_micros(settings.generation_max_cost_usd_per_image)
     if pinned is None:
-        return usd_micros(settings.generation_max_cost_usd_per_image)
+        return cap
     if pinned.price_is_fixed:
         return usd_micros(pinned.estimated_usd_per_image)
-    return usd_micros(settings.generation_unpriced_reserve_usd_per_image)
+    # Token-priced: the reserve when the provider quotes no dollar price, but a quote can be
+    # anything up to the per-image cap (app.workers.connector._estimate_usd_micros).
+    return max(cap, usd_micros(settings.generation_unpriced_reserve_usd_per_image))
+
+
+async def _admitted(
+    db: AsyncSession, tenant_id: UUID, provider: str, period_start: datetime, settings: Settings
+) -> int:
+    # Generations created this period that have not reserved their spend yet (queued, or running
+    # up to the reservation), at their estimate if priced, else their model's highest price.
+    rows = (
+        await db.execute(
+            select(
+                Job.model,
+                func.count(),
+                func.coalesce(func.sum(Job.provider_cost_estimate_usd_micros), 0),
+                func.count(Job.provider_cost_estimate_usd_micros),
+            )
+            .where(
+                Job.tenant_id == tenant_id,
+                Job.provider == provider,
+                Job.created_at >= period_start,
+                Job.provider_spend_state.is_(None),
+                Job.state.in_(NOT_YET_RESERVED),
+            )
+            .group_by(Job.model)
+        )
+    ).all()
+    total = 0
+    for model, jobs, priced, with_estimate in rows:
+        unpriced = int(jobs) - int(with_estimate)
+        total += int(priced or 0) + unpriced * worst_case_usd_micros(settings, model or "")
+    return total
 
 
 async def check_admission(
@@ -116,11 +153,19 @@ async def check_admission(
 ) -> None:
     """Refuse a new generation the allocation can't cover. Call under the admission lock.
 
+    Generations admitted earlier and not priced yet hold nothing, so they are counted here at
+    their estimate, else their model's highest price: a burst of requests gets 429s, not jobs
+    the worker then fails ALLOCATION_EXHAUSTED.
+
     Raises:
         GenerationLimitError: details.reason ALLOCATION_EXHAUSTED.
     """
-    remaining = (await use(db, tenant_id, provider, now)).remaining
-    if remaining is not None and worst_case_usd_micros(settings, model) > remaining:
+    current = await use(db, tenant_id, provider, now)
+    remaining = current.remaining
+    if remaining is None:
+        return
+    remaining -= await _admitted(db, tenant_id, provider, current.period_start, settings)
+    if worst_case_usd_micros(settings, model) > remaining:
         raise GenerationLimitError(
             "This month's image generation allocation is used up.",
             details={"reason": GenerationLimitReason.ALLOCATION_EXHAUSTED},
@@ -128,19 +173,26 @@ async def check_admission(
 
 
 async def admits(
-    db: AsyncSession, tenant_id: UUID, job_id: UUID, provider: str, estimate: int, now: datetime
+    db: AsyncSession,
+    tenant_id: UUID,
+    job_id: UUID,
+    provider: str,
+    estimate: int,
+    created_at: datetime,
 ) -> bool:
     """Whether the allocation covers this job's exact estimate. Takes the admission lock.
 
     Called in the transaction that reserves the job (app.workers.connector), before
     app.services.spend.reserve. A job that already holds its reservation (a retry before the
-    provider accepted it) is admitted again without counting itself twice.
+    provider accepted it) is admitted again without counting itself twice. The job's creation
+    time picks the month, as use() counts it: a job created on the last day and reserved after
+    midnight is checked against the month it is counted in.
     """
     await lock(db, tenant_id)
     state = await db.scalar(select(Job.provider_spend_state).where(Job.id == job_id))
     if state is SpendState.RESERVED:
         return True
-    remaining = (await use(db, tenant_id, provider, now)).remaining
+    remaining = (await use(db, tenant_id, provider, created_at)).remaining
     return remaining is None or estimate <= remaining
 
 

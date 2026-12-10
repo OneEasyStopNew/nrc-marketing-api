@@ -9,7 +9,8 @@ of the monthly allocation. Prices per attempt:
 - a fixed-price model: the latest price the provider's usage report confirmed for this
   organisation within USAGE_PRICE_MAX_AGE_DAYS (USAGE_FLAT), else the pinned estimate (PINNED);
 - a token-priced model (Marketing Studio): a range from the average confirmed single-image cost
-  (USAGE_SINGLE), else the pinned estimate, up to the reserve a job of it is held at.
+  (USAGE_SINGLE), else the pinned estimate, up to the per-image cap a quote of it can reach
+  (allocations.worst_case_usd_micros).
 Every planned image counts 1 + USAGE_REGENERATION_ALLOWANCE attempts.
 """
 

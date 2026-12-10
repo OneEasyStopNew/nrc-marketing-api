@@ -254,9 +254,10 @@ class BillingAlertRead(ApiModel):
         "low_threshold. STALE_SNAPSHOT: the latest console figure is older than "
         "USAGE_SNAPSHOT_MAX_AGE_HOURS; record a new one. RECHARGE_NEEDED: the provider refused a "
         "generation for lack of funds since the latest figure or top-up; add funds in its "
-        "console, then record the top-up. UNCONFIRMED_USAGE: billed generations the provider's "
-        "usage report has not confirmed after USAGE_UNCONFIRMED_ALERT_HOURS; they stay counted "
-        "at their estimate."
+        "console, then record the top-up. UNCONFIRMED_USAGE: billed generations of a fixed-price "
+        "model the provider's usage report has not confirmed after "
+        "USAGE_UNCONFIRMED_ALERT_HOURS; they stay counted at their estimate. Token-priced models "
+        "often stay estimated and never raise it."
     )
     opened_at: datetime
     cleared_at: datetime | None = Field(description="Null while the alert is open.")
@@ -334,7 +335,8 @@ class ForecastItem(ApiModel):
     )
     unit_price_max: UsdAmount | None = Field(
         description="Highest price per attempt: unit_price for a fixed-price model, the "
-        "configured reserve for a token-priced one."
+        "per-image cost cap (GENERATION_MAX_COST_USD_PER_IMAGE) for a token-priced one, whose "
+        "quote can be anything up to it."
     )
     price_source: ForecastPriceSource | None = Field(
         description="Where unit_price comes from: USAGE (provider-confirmed generations of this "

@@ -386,6 +386,45 @@ async def test_changed_figures_for_an_hour_are_kept_beside_the_first(
     )
 
 
+async def test_two_identical_rows_in_one_report_are_stored_once_and_both_count(
+    connection: AsyncConnection, world: World, sessions: Sessions, live: Settings
+) -> None:
+    # Split by a dimension the report request doesn't expand: same model, hour and figures.
+    jobs = [await _billed(connection, world.a, H1 + timedelta(minutes=m)) for m in (10, 20)]
+    report = FakeUsage([_row(SOUL, H1, 1, 5_600), _row(SOUL, H1, 1, 5_600)])
+
+    summary = await reconcile(sessions, report, live, NOW)
+
+    run = await _run_row(connection, summary.run_id)
+    assert (run.status, run.jobs_confirmed) == (ReconciliationStatus.SUCCEEDED, 2)
+    for job in jobs:
+        assert (await _job_row(connection, world.a, job)).provider_cost_actual_usd_micros == 5_600
+    assert (
+        await _owner_scalar(connection, select(func.count()).select_from(ProviderUsageBucket)) == 1
+    )
+
+
+async def test_a_report_of_the_longest_window_is_stored_in_batches(
+    connection: AsyncConnection, sessions: Sessions, live: Settings
+) -> None:
+    # 744 hours x 5 models = 3,720 rows: 40,920 parameters in one statement, over asyncpg's
+    # 32,767. The run still stores every figure.
+    longest = live.model_copy(update={"usage_reconcile_lookback_hours": 744})
+    start, end = usage_reconciliation.window(NOW, longest)
+    hours = [start + timedelta(hours=n) for n in range(int((end - start) / timedelta(hours=1)))]
+    models = [SOUL, STUDIO, "ideogram/v4.0", "other/one", "other/two"]
+    rows = [_row(model, hour, 1, 5_600) for hour in hours for model in models]
+    assert len(rows) == 3_720 > usage_reconciliation.STORE_BATCH_ROWS
+
+    summary = await reconcile(sessions, FakeUsage(rows), longest, NOW)
+
+    assert (await _run_row(connection, summary.run_id)).status is ReconciliationStatus.SUCCEEDED
+    assert (
+        await _owner_scalar(connection, select(func.count()).select_from(ProviderUsageBucket))
+        == 3_720
+    )
+
+
 async def test_a_mismatched_hour_confirms_nothing(
     connection: AsyncConnection, world: World, sessions: Sessions, live: Settings
 ) -> None:
@@ -605,6 +644,14 @@ async def test_billed_jobs_left_unconfirmed_open_an_alert_but_reserve_jobs_do_no
         NOW - timedelta(hours=7),
         model=STUDIO,
         provider_estimate_basis=EstimateBasis.RESERVE_CEILING,
+    )
+    # Token-priced at a dollar quote: stays estimated when it shares its hour, so no alert.
+    await _billed(
+        connection,
+        world.a,
+        NOW - timedelta(hours=7),
+        model=STUDIO,
+        provider_estimate_basis=EstimateBasis.QUOTE,
     )
     # Too recent to alert on.
     await _billed(connection, world.a, NOW - timedelta(hours=5))

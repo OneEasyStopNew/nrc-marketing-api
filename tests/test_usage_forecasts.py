@@ -226,7 +226,8 @@ async def test_a_token_priced_model_gets_a_range_from_its_confirmed_average_to_t
     members: None,
     usage_settings: Settings,
 ) -> None:
-    assert usage_settings.generation_unpriced_reserve_usd_per_image == Decimal("0.05")
+    # A quote of a token-priced model can reach the per-image cap: its highest price.
+    assert usage_settings.generation_max_cost_usd_per_image == Decimal("0.09")
     single = ActualCostSource.USAGE_SINGLE
     await _confirmed(connection, world.a, STUDIO, 20_000, single, confirmed_days_ago=3)
     await _confirmed(connection, world.a, STUDIO, 30_001, single, confirmed_days_ago=2)
@@ -240,13 +241,13 @@ async def test_a_token_priced_model_gets_a_range_from_its_confirmed_average_to_t
     assert (item["price_source"], item["unit_price"], item["unit_price_max"]) == (
         "USAGE",
         "0.025001",
-        "0.050000",
+        "0.090000",
     )
     assert datetime.fromisoformat(item["price_as_of"]) == NOW - timedelta(days=2)
-    assert (item["affordable_min"], item["affordable_max"]) == (20, 39)
+    assert (item["affordable_min"], item["affordable_max"]) == (11, 39)
     assert (body["total_cost"], body["total_cost_max"], body["fit"]) == (
         "0.750030",
-        "1.500000",
+        "2.700000",
         "MAY_FIT",
     )
 
@@ -266,7 +267,7 @@ async def test_a_token_priced_model_without_confirmed_usage_starts_from_its_pinn
     assert (item["price_source"], item["unit_price"], item["unit_price_max"]) == (
         "PINNED",
         "0.028000",
-        "0.050000",
+        "0.090000",
     )
 
 
@@ -544,8 +545,8 @@ def test_no_price_never_divides() -> None:
 
 
 def test_the_expected_price_never_exceeds_the_highest() -> None:
-    # A confirmed average above the reserve (the reserve was lowered since) is capped at it.
+    # A confirmed average above the cap (the cap was lowered since) is capped at it.
     settings = get_settings()
-    confirmed = forecasts._Confirmed(90_000, NOW)
+    confirmed = forecasts._Confirmed(120_000, NOW)
     price = forecasts.unit_price(STUDIO, settings, {}, {STUDIO: confirmed})
-    assert (price.expected, price.highest) == (50_000, 50_000)
+    assert (price.expected, price.highest) == (90_000, 90_000)

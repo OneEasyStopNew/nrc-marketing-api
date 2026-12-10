@@ -394,7 +394,7 @@ class ImageGenerationHandler:
         # budget, nothing is sent.
         estimate = job.provider_cost_estimate_usd_micros
         if estimate is not None and not await allocations.admits(
-            db, job.tenant_id, job.id, str(job.provider), estimate, datetime.now(UTC)
+            db, job.tenant_id, job.id, str(job.provider), estimate, job.created_at
         ):
             await _fail_with(
                 db,

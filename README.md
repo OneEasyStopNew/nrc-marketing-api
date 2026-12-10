@@ -213,7 +213,8 @@ storage.
   `GENERATION_MAX_COST_USD_PER_IMAGE` the job fails `COST_ABOVE_LIMIT`. It then reserves the estimate
   against `GENERATION_GLOBAL_BUDGET_USD` (default 40, across all tenants, table `provider_spend`) in
   the same transaction that marks it submitting; past the budget it fails `BUDGET_EXHAUSTED` and
-  nothing is sent. Failed, rejected and canceled requests give the amount back, completed ones commit
+  nothing is sent. Past the tenant's monthly allocation (`docs/usage.md`) it fails
+  `ALLOCATION_EXHAUSTED` the same way. Failed, rejected and canceled requests give the amount back, completed ones commit
   it (the actual cost if Higgsfield ever reports one, else the estimate), and `UNKNOWN` jobs keep it
   until reconciled.
 - **Output host not allowed.** Images are downloaded only from `HIGGSFIELD_OUTPUT_HOSTS`. If

@@ -29,8 +29,8 @@ Grants, each only to the role whose code uses it:
 Two SECURITY DEFINER functions, EXECUTE for the worker only, ids and amounts only: the worker
 sees one tenant at a time, so usage_billed_jobs() lists billed jobs of every tenant in a time
 range, and usage_tenants() lists the tenants a run computes a balance and alerts for. The first
-reads jobs through the owner's existing provider_in_flight policy; an owner-only SELECT policy on
-provider_balance_entries (usage_tenants) serves the second.
+reads jobs through the owner's existing provider_in_flight policy; owner-only SELECT policies on
+provider_balance_entries and billing_alerts (usage_tenants) serve the second.
 
 Revision ID: b7e41c9a5d38
 Revises: 8985eefe38a6
@@ -100,8 +100,9 @@ AS $$
     LIMIT LEAST(GREATEST(p_limit, 1), 100000)
 $$
 """
-# Tenants with a recorded balance figure for the provider, or with a priced job of it created
-# since p_since (alerts about refused or unconfirmed generations need no figure).
+# Tenants with a recorded balance figure for the provider, with a priced job of it created
+# since p_since (alerts about refused or unconfirmed generations need no figure), or with an open
+# alert (so it is cleared once its condition is gone, however long the tenant has been idle).
 CREATE_TENANTS_FUNCTION = """
 CREATE FUNCTION usage_tenants(p_provider text, p_since timestamptz)
 RETURNS TABLE (tenant_id uuid)
@@ -114,6 +115,9 @@ AS $$
     WHERE j.provider = p_provider
       AND j.provider_spend_state IS NOT NULL
       AND j.created_at >= p_since
+    UNION
+    SELECT a.tenant_id FROM public.billing_alerts AS a
+    WHERE a.provider = p_provider AND a.cleared_at IS NULL
 $$
 """
 BACKFILL = """
@@ -323,11 +327,12 @@ def upgrade() -> None:
     _tenant_tables()
     for table, grant in WORKER_GRANTS.items():
         op.execute(f"GRANT {grant} ON {table} TO {WORKER_ROLE}")
-    # FORCE RLS applies to the owner too; this lets the function owner list tenants with figures.
-    op.execute(
-        f"CREATE POLICY {TENANTS_POLICY} ON {BALANCE_ENTRIES} FOR SELECT TO CURRENT_USER "
-        "USING (true)"
-    )
+    # FORCE RLS applies to the owner too; these let the function owner list tenants with figures
+    # or open alerts. The app roles are not members of the owner role, so they never match.
+    for table in (BALANCE_ENTRIES, ALERTS):
+        op.execute(
+            f"CREATE POLICY {TENANTS_POLICY} ON {table} FOR SELECT TO CURRENT_USER USING (true)"
+        )
     for function, body in (
         (BILLED_FUNCTION, CREATE_BILLED_FUNCTION),
         (TENANTS_FUNCTION, CREATE_TENANTS_FUNCTION),

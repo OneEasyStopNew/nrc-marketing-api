@@ -284,6 +284,33 @@ async def test_a_new_generation_needs_the_models_highest_price_left_in_the_alloc
         assert response.json()["details"] == {"reason": "ALLOCATION_EXHAUSTED"}
 
 
+@pytest.mark.parametrize(("allocated", "second"), [("0.180000", 202), ("0.179999", 429)])
+async def test_generations_admitted_but_not_priced_yet_count_against_the_allocation(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    sessions: Sessions,
+    members: None,
+    allocated: str,
+    second: int,
+) -> None:
+    # Two requests in a row, the first still queued (no reservation yet): it is counted at its
+    # model's highest price ($0.09), so the second needs $0.18 in all.
+    first_draft = await _creative(client, auth, world.a, sessions)
+    second_draft = await _creative(client, auth, world.a, sessions)
+    await as_role(connection, "marketing_app")
+    assert (await _set(client, auth, world, allocated)).status_code == 200
+
+    first = await _post_job(client, auth, world, first_draft)
+    response = await _post_job(client, auth, world, second_draft)
+
+    assert first.status_code == 202, first.text
+    assert response.status_code == second, response.text
+    if second == 429:
+        assert response.json()["details"] == {"reason": "ALLOCATION_EXHAUSTED"}
+
+
 async def test_only_an_administrator_sets_the_allocation(
     client: httpx.AsyncClient,
     auth: AuthHeaders,

@@ -2307,7 +2307,7 @@
             }
           },
           "429": {
-            "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits (retryable).",
+            "description": "GENERATION_LIMIT_REACHED: details.reason is ACTIVE_JOB_LIMIT (retry when a generation finishes), CREDIT_CEILING (the daily allowance; retry tomorrow) or ALLOCATION_EXHAUSTED (this month's allocation, GET /usage/allocation, can't cover the model's highest price with the generations already admitted; an administrator raises it or it resets next month).",
             "content": {
               "application/json": {
                 "schema": {
@@ -19235,7 +19235,7 @@
           "usage"
         ],
         "summary": "This organisation's monthly cap on image generation spend, and its use",
-        "description": "Separate from the provider balance. No cap (amount null) until an administrator sets one. While one is set, POST /creative-jobs answers 429 with details.reason ALLOCATION_EXHAUSTED when the model's highest price is more than what remains, and a job the worker prices above what remains fails ALLOCATION_EXHAUSTED, unbilled.",
+        "description": "Separate from the provider balance. No cap (amount null) until an administrator sets one. While one is set, POST /creative-jobs answers 429 with details.reason ALLOCATION_EXHAUSTED when the model's highest price is more than what remains after the generations already admitted and not priced yet, and a job the worker prices above what remains fails ALLOCATION_EXHAUSTED, unbilled.",
         "operationId": "get_allocation",
         "security": [
           {
@@ -23631,7 +23631,7 @@
           },
           "kind": {
             "$ref": "#/components/schemas/BillingAlertKind",
-            "description": "LOW_BALANCE: what is left after running generations is at or below low_threshold. STALE_SNAPSHOT: the latest console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS; record a new one. RECHARGE_NEEDED: the provider refused a generation for lack of funds since the latest figure or top-up; add funds in its console, then record the top-up. UNCONFIRMED_USAGE: billed generations the provider's usage report has not confirmed after USAGE_UNCONFIRMED_ALERT_HOURS; they stay counted at their estimate."
+            "description": "LOW_BALANCE: what is left after running generations is at or below low_threshold. STALE_SNAPSHOT: the latest console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS; record a new one. RECHARGE_NEEDED: the provider refused a generation for lack of funds since the latest figure or top-up; add funds in its console, then record the top-up. UNCONFIRMED_USAGE: billed generations of a fixed-price model the provider's usage report has not confirmed after USAGE_UNCONFIRMED_ALERT_HOURS; they stay counted at their estimate. Token-priced models often stay estimated and never raise it."
           },
           "opened_at": {
             "type": "string",
@@ -27600,7 +27600,7 @@
               }
             ],
             "title": "Unit Price Max",
-            "description": "Highest price per attempt: unit_price for a fixed-price model, the configured reserve for a token-priced one."
+            "description": "Highest price per attempt: unit_price for a fixed-price model, the per-image cost cap (GENERATION_MAX_COST_USD_PER_IMAGE) for a token-priced one, whose quote can be anything up to it."
           },
           "price_source": {
             "anyOf": [

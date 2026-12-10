@@ -136,8 +136,8 @@ async def list_billing_alerts(
     description="Separate from the provider balance. No cap (amount null) until an "
     "administrator sets one. While one is set, POST /creative-jobs answers 429 with "
     "details.reason ALLOCATION_EXHAUSTED when the model's highest price is more than what "
-    "remains, and a job the worker prices above what remains fails ALLOCATION_EXHAUSTED, "
-    "unbilled.",
+    "remains after the generations already admitted and not priced yet, and a job the worker "
+    "prices above what remains fails ALLOCATION_EXHAUSTED, unbilled.",
 )
 async def get_allocation(
     ctx: SpendReader, db: DbSession, settings: SettingsDep, now: RequestTime

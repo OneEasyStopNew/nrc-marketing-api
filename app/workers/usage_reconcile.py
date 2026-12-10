@@ -80,7 +80,10 @@ def main() -> None:
         logger.error("usage reconciliation refused to start: %s", error)
         raise SystemExit(1) from error
     if summary is not None and summary.status is not ReconciliationStatus.SUCCEEDED:
-        logger.warning("usage reconciliation ended %s code=%s", summary.status, summary.error_code)
+        logger.error("usage reconciliation ended %s code=%s", summary.status, summary.error_code)
+        # A failed Job in Kubernetes, not a Completed one (backoffLimit 0: no retry; the next
+        # hourly run reads the same hours).
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

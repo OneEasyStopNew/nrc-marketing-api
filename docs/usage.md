@@ -101,7 +101,7 @@ next run.
 | `LOW_BALANCE` | balance less reserved is at or below `USAGE_LOW_BALANCE_USD` | it is above again |
 | `STALE_SNAPSHOT` | the console figure is older than `USAGE_SNAPSHOT_MAX_AGE_HOURS` | a new figure is recorded |
 | `RECHARGE_NEEDED` | the provider refused a generation for lack of funds after the latest figure or top-up | a new figure or top-up is recorded |
-| `UNCONFIRMED_USAGE` | billed generations still unconfirmed after `USAGE_UNCONFIRMED_ALERT_HOURS` | the report confirms them or they leave the window |
+| `UNCONFIRMED_USAGE` | billed generations of a fixed-price model still unconfirmed after `USAGE_UNCONFIRMED_ALERT_HOURS` (token-priced ones often stay estimated, so they never alert) | the report confirms them or they leave the window |
 
 ## Monthly allocation (NRC-43)
 
@@ -110,9 +110,11 @@ An admin can cap this organisation's image generation spend per UTC calendar mon
 this month = billed (confirmed cost, else estimate) plus what running generations hold.
 
 - `POST /creative-jobs` answers 429 `GENERATION_LIMIT_REACHED` with `details.reason`
-  `ALLOCATION_EXHAUSTED` when the model's highest price is more than what remains.
-- The worker checks the job's exact estimate again when it reserves it; a job that no longer fits
-  fails `ALLOCATION_EXHAUSTED`, unbilled.
+  `ALLOCATION_EXHAUSTED` when the model's highest price is more than what remains, after
+  counting generations already admitted and not priced yet (at their model's highest price).
+  A token-priced model's highest price is `GENERATION_MAX_COST_USD_PER_IMAGE`.
+- The worker checks the job's exact estimate again when it reserves it, against the month the
+  job was created in; a job that no longer fits fails `ALLOCATION_EXHAUSTED`, unbilled.
 
 Both checks run under the organisation's generation admission lock, so two jobs never take the
 last of the allocation together.
@@ -126,7 +128,8 @@ reserved, and every generation is priced and reserved again when it is submitted
 - Price per attempt: this organisation's provider-confirmed generations within
   `USAGE_PRICE_MAX_AGE_DAYS` (`price_source` `USAGE`: the latest flat price, or the average
   single-image cost of a token-priced model), else the checked estimate (`PINNED`). A
-  token-priced model gets a range up to `GENERATION_UNPRICED_RESERVE_USD_PER_IMAGE`.
+  token-priced model gets a range up to `GENERATION_MAX_COST_USD_PER_IMAGE` (its quote can be
+  anything up to the cap; admission uses the same highest price).
 - Each planned image counts `1 + USAGE_REGENERATION_ALLOWANCE` attempts.
 - Per line: `affordable_min`/`affordable_max` (images of that model alone, rounded down).
   For the plan: `fit` is `FITS`, `MAY_FIT` (only at the expected price) or `DOES_NOT_FIT`.

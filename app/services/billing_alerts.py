@@ -19,12 +19,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.access import TenantContext
 from app.core.config import Settings
 from app.models import BillingAlert, Job, ProviderBalanceEntry
-from app.models.enums import BillingAlertKind, EstimateBasis
+from app.models.enums import BillingAlertKind
 from app.models.jobs import SpendState
 from app.models.usage import BalanceEntryKind
 from app.schemas.usage import BillingAlertList, BillingAlertRead
 from app.services.analytics.common import usd_from_micros
 from app.services.providers.higgsfield import HiggsfieldInsufficientBalanceError
+from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.spend import usd_micros
 from app.services.usage import BalanceFigures, is_stale, provider_name, snapshot_age_seconds
 
@@ -32,6 +33,8 @@ logger = logging.getLogger(__name__)
 
 INSUFFICIENT_BALANCE: Final = HiggsfieldInsufficientBalanceError.code
 ALERTS_SHOWN: Final = 50
+# The models the usage report can confirm image by image (app.services.usage_reconciliation).
+FIXED_PRICE_MODELS: Final = tuple(m for m, p in PINNED_MODELS.items() if p.price_is_fixed)
 
 
 def _billed_at() -> ColumnElement[datetime]:
@@ -66,17 +69,18 @@ async def _last_figure(db: AsyncSession, tenant_id: UUID, provider: str) -> date
 async def _unconfirmed(
     db: AsyncSession, tenant_id: UUID, provider: str, settings: Settings, now: datetime
 ) -> int:
-    # Billed at a quote, old enough that the report should have confirmed it, and still inside
-    # the window the reconciliation reads. Jobs at the reserve (token-priced, several an hour)
-    # are expected to stay estimated and are labelled as such in the balance instead.
+    # A fixed-price model's job, old enough that the report should have confirmed it, and still
+    # inside the window the reconciliation reads. Token-priced models (at the reserve or at a
+    # quote) stay estimated whenever several images share an hour, which is normal, so they
+    # never alert; the balance labels them instead.
     return int(
         await db.scalar(
             select(func.count()).where(
                 Job.tenant_id == tenant_id,
                 Job.provider == provider,
+                Job.model.in_(FIXED_PRICE_MODELS),
                 Job.provider_spend_state == SpendState.COMMITTED,
                 Job.provider_cost_actual_usd_micros.is_(None),
-                Job.provider_estimate_basis.is_distinct_from(EstimateBasis.RESERVE_CEILING),
                 _billed_at() < now - timedelta(hours=settings.usage_unconfirmed_alert_hours),
                 _billed_at() >= now - timedelta(hours=settings.usage_reconcile_lookback_hours),
             )

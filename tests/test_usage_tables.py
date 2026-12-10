@@ -237,6 +237,32 @@ async def test_the_worker_lists_tenants_with_figures_or_priced_jobs(
     assert {row.tenant_id for row in rows} == {world.a.tenant_id, world.b.tenant_id}
 
 
+async def test_the_worker_lists_tenants_with_an_open_alert_however_idle(
+    connection: AsyncConnection, world: World
+) -> None:
+    # No figure and no recent job: only A's open alert keeps it listed, so a later run can clear
+    # it. B's alert is cleared already.
+    for tenant, cleared_at in ((world.a, None), (world.b, NOW)):
+        async with as_tenant_owner(connection, tenant.tenant_id):
+            await connection.execute(
+                insert(BillingAlert).values(
+                    tenant_id=tenant.tenant_id,
+                    provider=PROVIDER,
+                    kind=BillingAlertKind.RECHARGE_NEEDED,
+                    opened_at=NOW - timedelta(days=40),
+                    cleared_at=cleared_at,
+                )
+            )
+    await as_role(connection, WORKER_ROLE)
+
+    rows = await connection.execute(
+        text("SELECT tenant_id FROM usage_tenants(:p, :since)"),
+        {"p": PROVIDER, "since": NOW},
+    )
+
+    assert {row.tenant_id for row in rows} == {world.a.tenant_id}
+
+
 @pytest.mark.parametrize(
     "call",
     [

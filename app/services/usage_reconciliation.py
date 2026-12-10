@@ -54,6 +54,8 @@ MAX_BILLED_JOBS: Final = 100_000
 # Tenants with a priced generation this recent get alerts even without a recorded figure.
 RECENT_TENANT_DAYS: Final = 31
 HOUR: Final = timedelta(hours=1)
+# Usage rows per INSERT: 11 parameters each stays far below asyncpg's 32,767.
+STORE_BATCH_ROWS: Final = 1_000
 
 _BILLED = text(
     "SELECT tenant_id, job_id, model, billed_at, estimate_usd_micros, actual_usd_micros"
@@ -295,33 +297,37 @@ async def _finish(sessions: async_sessionmaker[AsyncSession], summary: RunSummar
 async def _store(
     db: AsyncSession, run_id: UUID, provider: str, report: UsageReport, now: datetime
 ) -> None:
-    # Every figure seen is kept; the same figures again only move last_seen_at.
-    if not report.rows:
-        return
-    statement = insert(ProviderUsageBucket).values(
-        [
-            {
-                "id": uuid4(),
-                "run_id": run_id,
-                "provider": provider,
-                "key_ref": report.key_ref,
-                "model": row.model,
-                "hour": row.hour,
-                "quantity": row.quantity,
-                "unit_price_usd_micros": row.unit_price_usd_micros,
-                "cost_usd_micros": row.cost_usd_micros,
-                "first_seen_at": now,
-                "last_seen_at": now,
-            }
-            for row in report.rows
-        ]
-    )
-    await db.execute(
-        statement.on_conflict_do_update(
-            constraint="uq_provider_usage_buckets_figures",
-            set_={"last_seen_at": statement.excluded.last_seen_at},
+    # Every distinct figure seen is kept; the same figures again only move last_seen_at.
+    # Identical rows in one report (split by a dimension not expanded) are one stored figure:
+    # one upsert statement may not touch the same row twice. Matching still adds them up.
+    distinct = list(dict.fromkeys(report.rows))
+    for start in range(0, len(distinct), STORE_BATCH_ROWS):
+        # Batched: asyncpg takes at most 32,767 bind parameters per statement (11 per row).
+        batch = distinct[start : start + STORE_BATCH_ROWS]
+        statement = insert(ProviderUsageBucket).values(
+            [
+                {
+                    "id": uuid4(),
+                    "run_id": run_id,
+                    "provider": provider,
+                    "key_ref": report.key_ref,
+                    "model": row.model,
+                    "hour": row.hour,
+                    "quantity": row.quantity,
+                    "unit_price_usd_micros": row.unit_price_usd_micros,
+                    "cost_usd_micros": row.cost_usd_micros,
+                    "first_seen_at": now,
+                    "last_seen_at": now,
+                }
+                for row in batch
+            ]
         )
-    )
+        await db.execute(
+            statement.on_conflict_do_update(
+                constraint="uq_provider_usage_buckets_figures",
+                set_={"last_seen_at": statement.excluded.last_seen_at},
+            )
+        )
 
 
 async def _billed(
@@ -439,9 +445,19 @@ async def _tenants(
         # One tenant's failure must not hold back the others' balance and alerts.
         try:
             await _tenant_step(sessions, tenant_id, run_id, settings, now)
-        except Exception:
-            logger.exception("usage reconciliation tenant step failed tenant=%s", tenant_id)
+        except Exception as error:
+            logger.exception(
+                "usage reconciliation tenant step failed tenant=%s sqlstate=%s",
+                tenant_id,
+                _sqlstate(error),
+            )
             summary.tenants_failed += 1
+
+
+def _sqlstate(error: BaseException) -> str | None:
+    # A database error's SQLSTATE (None for others): tells a grant problem from a lock timeout.
+    state = getattr(getattr(error, "orig", None), "sqlstate", None)
+    return state if isinstance(state, str) else None
 
 
 def _hours(span: tuple[datetime, datetime]) -> list[datetime]:
@@ -486,8 +502,10 @@ async def reconcile(
         logger.error("usage reconciliation window holds too many jobs run=%s", summary.run_id)
         summary.status = ReconciliationStatus.FAILED
         summary.error_code = ReconciliationFailure.TOO_MANY_JOBS
-    except Exception:
-        logger.exception("usage reconciliation crashed run=%s", summary.run_id)
+    except Exception as error:
+        logger.exception(
+            "usage reconciliation crashed run=%s sqlstate=%s", summary.run_id, _sqlstate(error)
+        )
         summary.status = ReconciliationStatus.FAILED
         summary.error_code = ReconciliationFailure.INTERNAL_ERROR
         await _finish(sessions, summary)
