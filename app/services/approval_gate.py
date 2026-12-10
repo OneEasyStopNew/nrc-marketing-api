@@ -939,8 +939,8 @@ def evaluate(state: VersionState, now: datetime) -> Evaluation:
 
 
 def _items_gate(state: VersionState) -> tuple[list[ApprovalBlocker], list[RequiredAdjudication]]:
-    """NRC-32: an image list must suit the draft's network as one post, and each image needs its
-    own current image run, judged like a single image's. Blockers name the image and its place."""
+    # NRC-32: an image list must suit the draft's network as one post, and each image needs its
+    # own current image run, judged like a single image's. Blockers name the image and its place.
     manifest = state.manifest
     items = manifest.assets or []
     if not items:

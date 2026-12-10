@@ -174,8 +174,8 @@ def draft_fits_network(
 
 
 def multi_image_rule(channel: Channel, post_format: PostFormat) -> FormatRule | None:
-    """The network's enabled multi_image rule, when a version of this kind may list images
-    (NRC-32: feed images only; a Story is one image)."""
+    # The network's enabled multi_image rule, when a version of this kind may list images
+    # (NRC-32: feed images only; a Story is one image).
     if post_format is not PostFormat.FEED_IMAGE:
         return None
     record = capability_record(channel.value)
@@ -184,7 +184,7 @@ def multi_image_rule(channel: Channel, post_format: PostFormat) -> FormatRule | 
 
 
 def item_count_refusal(rule: FormatRule, count: int) -> dict[str, object] | None:
-    """count, min_items and max_items when the rule does not take that many images."""
+    # count, min_items and max_items when the rule does not take that many images.
     low = rule.min_items or MIN_MULTI_IMAGES
     high = rule.max_items
     if count < low or (high is not None and count > high):
