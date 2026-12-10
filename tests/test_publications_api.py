@@ -16,9 +16,11 @@ from app.api.routes.publications import get_approval_guard
 from app.core.config import Settings, get_settings
 from app.core.errors import ApprovalNotFreshError
 from app.models import Job, OutboxEvent, PolicyBundle
+from app.models.channel_accounts import AccountChannel
 from app.models.enums import Channel
 from app.models.publications import PUBLICATION_JOB_KIND
 from app.services.approval_placement import DispatchPlacement
+from app.services.channel_capabilities import x as x_record
 from app.services.publications import PUBLICATION_EVENT
 from tests.conftest import AuthHeaders, Sessions, World, bind_test_tenant
 from tests.publication_world import (
@@ -29,6 +31,7 @@ from tests.publication_world import (
     FakeMeta,
     Scene,
 )
+from tests.social_world import Api, add_account
 
 NEW_YORK = ZoneInfo("America/New_York")
 
@@ -450,6 +453,31 @@ async def test_instagram_takes_no_text_only_posts(scene: Scene) -> None:
 
     assert response.status_code == 409
     assert response.json()["details"]["reason"] == "CONTENT_TYPE_NOT_AVAILABLE"
+
+
+async def test_an_x_account_is_refused_while_x_waits_for_platform_approval(scene: Scene) -> None:
+    # NRC-31: X accounts fit the model, but nothing is sent to X until NRC-71 ships.
+    x_account = await add_account(
+        scene.connection,
+        scene.tenant,
+        name="Synthetic X",
+        channel=AccountChannel.X,
+        capability_version=x_record.RECORD.version,
+    )
+    api = Api(scene.client, scene.auth, scene.tenant)
+    assert (await api.put_account(scene.set_id, x_account)).status_code == 200
+    creative = await scene.creative()
+
+    response = await scene.post(
+        scene.body(creative, await scene.approve(creative), account=x_account)
+    )
+
+    assert response.status_code == 409
+    assert response.json()["details"] == {
+        "reason": "CHANNEL_NOT_SUPPORTED",
+        "channel": "x",
+        "connection_state": "waiting_for_platform_approval",
+    }
 
 
 async def test_reads_are_tenant_and_group_scoped(

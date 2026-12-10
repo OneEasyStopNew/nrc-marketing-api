@@ -122,6 +122,7 @@ async def search_approvals(
             decided_by=row.decided_by,
             decided_at=row.decided_at,
             reason=row.reason,
+            post_for_ad=row.post_for_ad,
             is_own=row.is_own,
         )
         for row in rows
@@ -198,6 +199,7 @@ def _queue(scope: StatusScope) -> Subquery:
             decisions.c.approver_sub.label("decided_by"),
             decisions.c.created_at.label("decided_at"),
             decisions.c.reason,
+            decisions.c.post_for_ad,
         )
         .select_from(CreativeVersion)
         .join(decisions, decisions.c.creative_id == CreativeVersion.creative_id),
@@ -224,6 +226,7 @@ def _queue(scope: StatusScope) -> Subquery:
             cast(null(), String).label("decided_by"),
             cast(null(), DateTime(timezone=True)).label("decided_at"),
             cast(null(), Text).label("reason"),
+            false().label("post_for_ad"),
         )
         .select_from(CreativeVersion),
         Creative.current_version,
