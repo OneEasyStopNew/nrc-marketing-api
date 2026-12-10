@@ -4396,7 +4396,7 @@
           "channel-accounts"
         ],
         "summary": "Stop publishing to an account and forget its token",
-        "description": "The account stays listed as DISCONNECTED. Posts already live are not removed. For a YouTube channel the Google grant is also revoked (best effort).",
+        "description": "The account stays listed as DISCONNECTED. Posts already live are not removed. For a YouTube channel the Google grant, and for an X account its X token, is also revoked (best effort).",
         "operationId": "disconnect_channel_account",
         "security": [
           {
@@ -16697,6 +16697,541 @@
           },
           "501": {
             "description": "Google sign-in is not configured here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/x/connect": {
+      "post": {
+        "tags": [
+          "x"
+        ],
+        "summary": "Start an X login to connect an X account",
+        "description": "Send the browser to authorization_url (OAuth 2.0 with PKCE). X returns it to this API, which redirects to return_path with ?x_connection=<id>&x_connect=confirm_account (or failed). Then read the connection and confirm the account it shows.",
+        "operationId": "start_x_connect",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/XConnectStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XConnectStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "X is not configured here (waiting for platform access).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/x/connections/{connection_id}": {
+      "get": {
+        "tags": [
+          "x"
+        ],
+        "summary": "The X account a finished login can bind",
+        "description": "Only the admin who started the login can read it.",
+        "operationId": "get_x_connection",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XConnectionRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/x/connections/{connection_id}/confirm": {
+      "post": {
+        "tags": [
+          "x"
+        ],
+        "summary": "Bind the X account the admin confirmed",
+        "description": "Nothing is bound without this step. x_user_id must be the account the login returned. A login binds once.",
+        "operationId": "confirm_x_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/XConfirmRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Login closed, another account, or SOCIAL_LIMIT_REACHED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "X did not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "X is not configured here (waiting for platform access).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/x/accounts/{account_id}/reconnect": {
+      "post": {
+        "tags": [
+          "x"
+        ],
+        "summary": "Start an X login that refreshes one account",
+        "description": "Same browser flow as connect; the callback refreshes this account directly when the same X account logs in (x_connect=reconnected), otherwise failed with reason account_mismatch.",
+        "operationId": "reconnect_x_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/XConnectStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XConnectStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "501": {
+            "description": "X is not configured here (waiting for platform access).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/x/accounts/{account_id}/check": {
+      "post": {
+        "tags": [
+          "x"
+        ],
+        "summary": "Ask X for the account's access and permissions now",
+        "description": "Refreshes the token (X rotates it) and reads the account. Marks the account REVOKED when X no longer accepts it.",
+        "operationId": "check_x_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "description": "X did not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "X is not configured here (waiting for platform access).",
             "content": {
               "application/json": {
                 "schema": {
@@ -37077,6 +37612,173 @@
           "VALIDATION_ONLY"
         ],
         "title": "WorkflowMode"
+      },
+      "XConfirmRequest": {
+        "properties": {
+          "x_user_id": {
+            "type": "string",
+            "pattern": "^[0-9]{1,32}$",
+            "title": "X User Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "x_user_id"
+        ],
+        "title": "XConfirmRequest"
+      },
+      "XConnectStart": {
+        "properties": {
+          "return_path": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^(/[A-Za-z0-9_-]+)*/?$",
+            "title": "Return Path",
+            "description": "Web app path to land on after X, e.g. /accounts. Paths only, no hosts.",
+            "default": "/accounts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "XConnectStart"
+      },
+      "XConnectStarted": {
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Connection Id"
+          },
+          "authorization_url": {
+            "type": "string",
+            "title": "Authorization Url",
+            "description": "Send the browser here (top-level navigation)."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "connection_id",
+          "authorization_url",
+          "expires_at"
+        ],
+        "title": "XConnectStarted"
+      },
+      "XConnectStatus": {
+        "type": "string",
+        "enum": [
+          "WAITING_FOR_X",
+          "AWAITING_SELECTION",
+          "COMPLETED",
+          "FAILED"
+        ],
+        "title": "XConnectStatus"
+      },
+      "XConnectionRead": {
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Connection Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/XConnectStatus",
+            "description": "WAITING_FOR_X until X returns, AWAITING_SELECTION while the admin confirms the profile, then COMPLETED or FAILED."
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code",
+            "description": "Set when status is FAILED: login_cancelled, state_expired, x_error, no_refresh_token, account_mismatch or account_limit_reached."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/XProfileCandidate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The X account the login returned, while AWAITING_SELECTION."
+          }
+        },
+        "type": "object",
+        "required": [
+          "connection_id",
+          "status",
+          "error_code",
+          "expires_at",
+          "profile"
+        ],
+        "title": "XConnectionRead"
+      },
+      "XProfileCandidate": {
+        "properties": {
+          "x_user_id": {
+            "type": "string",
+            "title": "X User Id"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username",
+            "description": "The @handle, without the @."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "can_publish": {
+            "type": "boolean",
+            "title": "Can Publish",
+            "description": "False when a required permission was declined."
+          },
+          "missing_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Permissions"
+          },
+          "already_connected": {
+            "type": "boolean",
+            "title": "Already Connected",
+            "description": "Already connected in this workspace."
+          }
+        },
+        "type": "object",
+        "required": [
+          "x_user_id",
+          "username",
+          "name",
+          "can_publish",
+          "missing_permissions",
+          "already_connected"
+        ],
+        "title": "XProfileCandidate"
       },
       "YouTubeBindRequest": {
         "properties": {
