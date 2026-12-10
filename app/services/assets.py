@@ -3,6 +3,7 @@
 
 import asyncio
 import logging
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Final
 from uuid import UUID
@@ -216,6 +217,17 @@ def not_archived() -> ColumnElement[bool]:
     return func.coalesce(_latest_archive_action(), ArchiveAction.RESTORED.value) != (
         ArchiveAction.ARCHIVED.value
     )
+
+
+async def lock_archive_state(db: AsyncSession, asset_ids: Iterable[UUID]) -> None:
+    # Until commit, archive, restore and a new use of these files wait for each other, so each
+    # reads the other's committed outcome. Sorted, so two callers never wait on each other.
+    for asset_id in sorted(set(asset_ids)):
+        await db.execute(
+            select(
+                func.pg_advisory_xact_lock(func.hashtextextended(f"asset-archive:{asset_id}", 0))
+            )
+        )
 
 
 async def archived_states(

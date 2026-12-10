@@ -34,7 +34,7 @@ from app.models.enums import Channel
 from app.schemas.assets import AssetOrigin
 from app.schemas.creatives import MediaItemsRead, MediaItemsSet
 from app.services.approval_placement import item_count_refusal, multi_image_rule
-from app.services.assets import archived_states
+from app.services.assets import archived_states, lock_archive_state
 from app.services.creatives import visible_to
 
 # Networks that take an upload as it was uploaded; Instagram needs this service's JPEG copy.
@@ -134,6 +134,9 @@ async def set_media_items(
                     "mime_type": mime_type,
                 }
             )
+    # After the creative lock, as archiving never takes it: an archive of one of these images
+    # either committed first (refused here) or waits and then sees this list as a use.
+    await lock_archive_state(db, body.asset_ids)
     if await archived_states(db, ctx.tenant_id, list(body.asset_ids)):
         raise AssetArchivedError()
     now = await _read(db, ctx.tenant_id, creative_id, expected_version)
