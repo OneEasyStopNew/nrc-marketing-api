@@ -133,6 +133,12 @@ class ManifestValidationRun(ApiModel):
     outcome: Outcome | None
     input_hash: str
     policy_bundle_version: int
+    asset_id: UUID | None = Field(
+        default=None,
+        exclude_if=_absent,
+        description="NRC-32, image runs of a manifest with assets only: the image this run "
+        "checked. Absent (not null) otherwise, so single-image manifests hash as before.",
+    )
 
 
 class ManifestMediaAuthorization(ApiModel):
@@ -154,15 +160,28 @@ class ApprovalManifest(ApiModel):
     creative: ManifestCreative
     content: ManifestContent
     placement: ManifestPlacement
-    asset: ManifestAsset | None = Field(description="The version's image; null when none yet.")
+    asset: ManifestAsset | None = Field(
+        description="The version's image; null when none yet. With assets, the first of them."
+    )
+    assets: list[ManifestAsset] | None = Field(
+        default=None,
+        exclude_if=_absent,
+        min_length=2,
+        description="NRC-32: the images of a carousel or multi-photo post in the order they are "
+        "shown (PUT /creatives/{id}/media-items). A dispatch must publish exactly these, in this "
+        "order. Absent (not null) for a single-image post, so its canonical JSON and hash stay "
+        "as before.",
+    )
     study: ManifestStudy
     policy: ManifestPolicy | None = Field(description="The active policy; null when none.")
     validation_runs: list[ManifestValidationRun] = Field(
-        description="Latest stored run per required input kind (brief, caption text, image)."
+        description="Latest stored run per required input kind (brief, caption text, image). "
+        "With assets, one image run per image, in the images' order, each naming its asset_id."
     )
     media_authorizations: list[ManifestMediaAuthorization] = Field(
         description="Usage authorizations of uploaded media in the version: the upload behind "
-        "an attached image (POST /creatives/{id}/media). Empty for a generated image."
+        "an attached image (POST /creatives/{id}/media), or behind each image of assets. Empty "
+        "for a generated image."
     )
 
 
@@ -204,6 +223,12 @@ class BlockerCode(StrEnum):
     # NRC-34/36/71: the caption is over the limit of this account's network, counted as it
     # counts (X weighted 280, Threads 500). channel_account_id names the account.
     CAPTION_TOO_LONG = "CAPTION_TOO_LONG"
+    # NRC-32: the network takes no multi-image post of this many images (or of this image type:
+    # asset_id, position).
+    MEDIA_ITEMS_NOT_SUPPORTED = "MEDIA_ITEMS_NOT_SUPPORTED"
+    # NRC-32: an image of the list was removed from the library (asset_id, position), the code
+    # a single archived image gets as an error (409 ASSET_ARCHIVED).
+    ASSET_ARCHIVED = "ASSET_ARCHIVED"
 
 
 class ApprovalBlocker(ApiModel):
@@ -216,6 +241,17 @@ class ApprovalBlocker(ApiModel):
         default=None,
         description="The account this blocker is about (ACCOUNT_FORMAT_NOT_SUPPORTED, "
         "CHANNEL_RULES_NOT_CHECKED, CAPTION_TOO_LONG); null when it concerns the draft itself.",
+    )
+    asset_id: UUID | None = Field(
+        default=None,
+        exclude_if=_absent,
+        description="NRC-32: the image of a multi-image manifest this blocker is about (for "
+        "example IMAGE_NOT_VALIDATED); absent otherwise.",
+    )
+    position: int | None = Field(
+        default=None,
+        exclude_if=_absent,
+        description="That image's place in assets, from 0; absent with asset_id.",
     )
 
 

@@ -131,6 +131,18 @@ def _batch_refused(
     return PublicationBatchNotAllowedError(details={"accounts": accounts})
 
 
+async def _replay_after_wait(
+    db: AsyncSession, ctx: TenantContext, idempotency_key: str, fingerprint: str
+) -> PublicationBatchRead | None:
+    # A same-key request can commit while this one waits on the approval locks; its publications
+    # then read as duplicates here. Answer with its batch instead of refusing (read committed).
+    replayed = await find_replay(db, ctx.tenant_id, CREATE_ROUTE, idempotency_key, fingerprint)
+    if replayed is None:
+        return None
+    await db.rollback()
+    return await get_batch(db, ctx, replayed)
+
+
 async def create_batch(
     db: AsyncSession,
     ctx: TenantContext,
@@ -181,6 +193,8 @@ async def create_batch(
             continue
         cleared[account_id] = (account, blocked_by)
     if not cleared:
+        if replay := await _replay_after_wait(db, ctx, idempotency_key, fingerprint):
+            return replay, True
         await db.rollback()
         raise _batch_refused(order, refusals)
     creative = await creatives.get_creative(db, ctx, data.creative_id)
@@ -205,6 +219,8 @@ async def create_batch(
             )
         )
     if refusals:
+        if replay := await _replay_after_wait(db, ctx, idempotency_key, fingerprint):
+            return replay, True
         await db.rollback()
         raise _batch_refused(order, refusals)
 

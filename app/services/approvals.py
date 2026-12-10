@@ -125,7 +125,11 @@ class DispatchClearance:
         cls, approval: Approval, manifest: ApprovalManifest, account_id: UUID | None = None
     ) -> Self:
         # placement is the approved one for account_id (the account the dispatch goes to).
-        asset_ids = () if manifest.asset is None else (manifest.asset.asset_id,)
+        # A carousel or multi-photo post (NRC-32) clears its images in the approved order.
+        if manifest.assets:
+            asset_ids = tuple(asset.asset_id for asset in manifest.assets)
+        else:
+            asset_ids = () if manifest.asset is None else (manifest.asset.asset_id,)
         return cls(
             approval_id=approval.id,
             creative_id=approval.creative_id,
@@ -416,8 +420,11 @@ async def assert_dispatch_allowed(
     }
     if approval.decision is not ApprovalDecision.APPROVE:
         raise ApprovalNotFreshError("This decision is not an approval.", details=details)
+    # Staleness only (no evaluate): the dispatching worker can't read the media archive.
     current = await _version_state(
-        StateLoader(db, tenant_id), approval.creative_id, creative.current_version
+        StateLoader(db, tenant_id, read_archive=False),
+        approval.creative_id,
+        creative.current_version,
     )
     latest = await _latest_decision(db, tenant_id, approval.creative_id)
     recorded = (await _invalidations(db, tenant_id, [approval.id])).get(approval.id, [])
@@ -465,7 +472,7 @@ async def reconcile_approvals(
     Returns the number of invalidations recorded.
     """
     now = utc_now() if now is None else now
-    loader = StateLoader(db, tenant_id)
+    loader = StateLoader(db, tenant_id, read_archive=False)
     recorded = 0
     after: UUID | None = None
     while True:

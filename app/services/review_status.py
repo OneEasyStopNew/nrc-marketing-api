@@ -9,7 +9,9 @@ Per creative version, "checks" are the newest succeeded run of each input kind w
 preferring one against the active policy, as the gate picks them. A version is ready for review
 when no validation job of it is still open, its required kinds (brief; caption text when it has
 a caption; image for an image format) each have a run against the active policy, none FAILED,
-and its study is recruiting with the snapshot the version was written against.
+and its study is recruiting with the snapshot the version was written against. A version with an
+image list (NRC-32) also needs, for every image in its current list, a run that clears that image
+now (approval_gate.current_image_run) whose newest one did not FAIL.
 """
 
 from dataclasses import dataclass
@@ -28,10 +30,11 @@ from sqlalchemy import (
     exists,
     false,
     func,
+    literal_column,
     or_,
     select,
 )
-from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.dialects.postgresql import aggregate_order_by, distinct_on
 from sqlalchemy.orm import InstrumentedAttribute, aliased
 
 from app.auth.access import TenantContext
@@ -40,6 +43,7 @@ from app.models import (
     ApprovalInvalidation,
     Asset,
     Creative,
+    CreativeMediaItem,
     CreativeVersion,
     Job,
     StudySnapshot,
@@ -55,7 +59,7 @@ from app.models.enums import (
 )
 from app.schemas.policies import PolicySummary
 from app.schemas.workspace_search import ApprovalCheck, DraftValidation, ReviewStatus
-from app.services.approval_gate import IMAGE_POST_FORMATS
+from app.services.approval_gate import IMAGE_POST_FORMATS, current_image_run
 from app.services.creatives import visible_to
 from app.services.validations import IMAGE_JOB_KIND, INPUT_BY_JOB_KIND
 
@@ -109,11 +113,44 @@ def _on_policy(
     return and_(bundle_id == policy.policy_bundle_id, version == policy.version)
 
 
+def current_list(
+    tenant_id: UUID, creative_id: Column[UUID], version: Column[int], name: str
+) -> tuple[type[CreativeMediaItem], ColumnElement[bool]]:
+    """The rows of a version's current image list (NRC-32: its highest revision), as an alias
+    of creative_media_items named name, and the condition that selects them."""
+    item = aliased(CreativeMediaItem, name=name)
+    newer = aliased(CreativeMediaItem, name=f"{name}_newer")
+    return item, and_(
+        item.tenant_id == tenant_id,
+        item.creative_id == creative_id,
+        item.creative_version == version,
+        ~exists().where(
+            newer.tenant_id == item.tenant_id,
+            newer.creative_id == item.creative_id,
+            newer.creative_version == item.creative_version,
+            newer.revision > item.revision,
+        ),
+    )
+
+
 def latest_runs(scope: StatusScope) -> CTE:
     """Per visible creative version and input kind, the run the gate would pick: the newest
-    succeeded one with an outcome, preferring one against the active policy."""
+    succeeded one with an outcome, preferring one against the active policy. For a version
+    with an image list, only runs of the images in its current list count as its image run."""
     on_policy = _on_policy(
         ValidationRun.policy_bundle_id, ValidationRun.policy_bundle_version, scope.policy
+    )
+    item, in_list = current_list(
+        scope.ctx.tenant_id,
+        ValidationRun.creative_id,
+        ValidationRun.creative_version,
+        "run_list_items",
+    )
+    # A removed image's run says nothing about the list now (the gate never reads it).
+    listed_or_single = or_(
+        ValidationRun.input_kind != ValidationInputKind.IMAGE,
+        ~exists().where(in_list),
+        exists().where(in_list, item.asset_id == ValidationRun.asset_id),
     )
     return (
         select(
@@ -138,6 +175,7 @@ def latest_runs(scope: StatusScope) -> CTE:
             *visible_to(scope.ctx),
             ValidationRun.state == ExecutionState.SUCCEEDED,
             ValidationRun.outcome.is_not(None),
+            listed_or_single,
         )
         .ext(
             distinct_on(
@@ -222,6 +260,50 @@ def open_validation(
     )
 
 
+def listed_image_not_cleared(
+    creative_id: Column[UUID],
+    version: Column[int],
+    ctx: TenantContext,
+    policy: PolicySummary,
+) -> ColumnElement[bool]:
+    """An image in the version's current list (its highest revision) has no run that clears it
+    now, or the newest such run FAILED. Never true for a version without a list.
+
+    The approval gate judges each listed image by its newest current run (_item_runs); this is
+    the same rule in SQL, so a list with one unchecked image never waits for a reviewer.
+    """
+    # Own aliases: the caller's query may already select from these tables.
+    item, in_list = current_list(ctx.tenant_id, creative_id, version, "listed_items")
+    image = aliased(Asset, name="listed_assets")
+    newest_outcome = (
+        select(ValidationRun.outcome)
+        .where(
+            ValidationRun.tenant_id == item.tenant_id,
+            ValidationRun.creative_id == item.creative_id,
+            ValidationRun.creative_version == item.creative_version,
+            ValidationRun.input_kind == ValidationInputKind.IMAGE,
+            ValidationRun.state == ExecutionState.SUCCEEDED,
+            current_image_run(
+                policy,
+                checksum=image.checksum_sha256,
+                asset_id=image.id,
+                s3_version_id=image.s3_version_id,
+            ),
+        )
+        .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
+        .limit(1)
+        .correlate_except(ValidationRun)
+        .scalar_subquery()
+    )
+    cleared = func.coalesce(newest_outcome.in_((Outcome.PASS, Outcome.NEEDS_REVIEW)), false())
+    return exists().where(
+        in_list,
+        image.tenant_id == item.tenant_id,
+        image.id == item.asset_id,
+        ~cleared,
+    )
+
+
 def ready_for_review(
     checks: CTE, studies: CTE, scope: StatusScope, *, running: ColumnElement[bool]
 ) -> ColumnElement[bool]:
@@ -240,6 +322,9 @@ def ready_for_review(
                 CreativeVersion.caption.is_not(None),
             ),
             or_(CreativeVersion.post_format.not_in(IMAGE_POST_FORMATS), checks.c.has_image),
+            ~listed_image_not_cleared(
+                CreativeVersion.creative_id, CreativeVersion.version, scope.ctx, scope.policy
+            ),
             studies.c.recruiting,
             studies.c.snapshot_id == CreativeVersion.study_snapshot_id,
         ),
@@ -271,7 +356,8 @@ def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
     An approval is APPROVED while nothing in stale_findings would mark it: it is the creative's
     latest decision, of its current version, not expired, with no recorded invalidation, under the
     active policy, with the study still recruiting on the approved snapshot, the version's newest
-    image the approved one, and every run the gate would pick now one the approval recorded.
+    image the approved one (with an image list: the same list in order), and every run the gate
+    would pick now one the approval recorded.
     """
     ranked = (
         select(
@@ -288,6 +374,10 @@ def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
             Approval.manifest["policy"]["version"].astext.label("policy_version"),
             Approval.manifest["study"]["snapshot_id"].astext.label("snapshot_id"),
             Approval.manifest["asset"]["asset_id"].astext.label("asset_id"),
+            # NRC-32: the approved image list's ids in order; NULL for a single image.
+            func.jsonb_path_query_array(
+                Approval.manifest["assets"], literal_column("'$[*].asset_id'")
+            ).label("approved_list"),
             Approval.manifest["validation_runs"].label("approved_runs"),
             func.max(Approval.sequence)
             .over(partition_by=Approval.creative_id)
@@ -323,6 +413,15 @@ def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
         .limit(1)
         .scalar_subquery()
     )
+    # The version's current image list as the same JSON array of ids; NULL without a list.
+    item, in_list = current_list(
+        tenant_id, ranked.c.creative_id, ranked.c.creative_version, "decided_list_items"
+    )
+    current_ids = (
+        select(func.jsonb_agg(aggregate_order_by(cast(item.asset_id, String), item.position)))
+        .where(in_list)
+        .scalar_subquery()
+    )
     fresh = func.coalesce(
         and_(
             ranked.c.decision == ApprovalDecision.APPROVE,
@@ -336,7 +435,10 @@ def version_decisions(scope: StatusScope, studies: CTE, latest: CTE) -> CTE:
                 ApprovalInvalidation.tenant_id == tenant_id,
                 ApprovalInvalidation.approval_id == ranked.c.id,
             ),
-            ranked.c.asset_id.is_not_distinct_from(newest_image),
+            # The gate's ASSET_CHANGED: the same list in the same order, or with no list the
+            # version's newest image.
+            ranked.c.approved_list.is_not_distinct_from(current_ids),
+            or_(current_ids.is_not(None), ranked.c.asset_id.is_not_distinct_from(newest_image)),
             ~exists().where(
                 latest.c.creative_id == ranked.c.creative_id,
                 latest.c.creative_version == ranked.c.creative_version,
