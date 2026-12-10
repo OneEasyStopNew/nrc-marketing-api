@@ -83,6 +83,16 @@ image's `asset_id` and `position` (from 0). `MEDIA_ITEMS_NOT_SUPPORTED` blocks a
 network's multi_image rule does not take (count, or an image type). For several accounts
 (NRC-68), every other network must take the whole list too (`ACCOUNT_FORMAT_NOT_SUPPORTED`).
 
+Archived images: like a draft's current single image, an image in a draft's current list can't be
+archived (409 `ASSET_IN_USE`, `details.creatives`); change the list first. If one is archived
+anyway (an older event), the gate blocks with `ASSET_ARCHIVED` and its `asset_id` and `position`.
+
+Review queue and drafts list (`app.services.review_status`): a version with a list waits for
+review only when every image in its current list has a run that clears it now (the gate's rule,
+`approval_gate.current_image_run`) and that image's newest such run did not `FAIL`. One unchecked
+image keeps it out of the queue (`NOT_SUBMITTED` in the drafts list). Versions without a list are
+judged as before.
+
 Hash stability: `assets`, a run's `asset_id` and a blocker's `asset_id`/`position` are left out
 (not null) when unused, so a single-image manifest serializes and hashes exactly as before and
 `manifest_schema` stays v1 (v2 only for several accounts).

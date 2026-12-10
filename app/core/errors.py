@@ -354,7 +354,8 @@ class MediaNotConvertibleError(AppError):
 
 
 class AssetInUseError(ConflictError):
-    # details.creatives: the drafts showing this file as their current image.
+    # details.creatives: the drafts showing this file as their current image or listing it in
+    # their current image list (NRC-32).
     code = "ASSET_IN_USE"
     default_message = "This file is in use. Remove it from the drafts that use it first."
 

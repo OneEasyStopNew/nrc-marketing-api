@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.api.routes.publications import get_approval_guard
 from app.core.errors import ApprovalNotFreshError
 from app.db.session import bind_tenant
-from app.models import Asset
-from app.models.enums import Channel, Outcome
+from app.models import Asset, AssetArchiveEvent
+from app.models.enums import ArchiveAction, Channel, Outcome
 from app.schemas.approvals import ApprovalManifest
 from app.services import approvals
 from app.services.approval_gate import manifest_sha256
@@ -510,3 +510,68 @@ async def test_a_facebook_list_may_use_an_uploaded_image_of_the_study(scene: Sce
     assert [(b["code"], b.get("position")) for b in view["blockers"]] == [
         ("IMAGE_NOT_VALIDATED", 0)
     ]
+
+
+# ---- Archived images (NRC-3's library) in a list.
+
+
+async def test_an_image_a_draft_lists_cannot_be_archived(scene: Scene) -> None:
+    # As a draft's current single image: 409 ASSET_IN_USE naming the draft. An uploaded image
+    # belongs to no version, so only the list holds it.
+    creative_id, assets = await _draft(scene, channel="facebook", images=2)
+    upload = await scene.add_upload(mime_type="image/png", channels=["facebook"])
+    await _set_items(scene, creative_id, [upload, assets[0]])
+
+    in_use = await scene.client.post(
+        f"{API}/assets/{upload}/archive", headers=scene.auth("creator-a", scene.tenant), json={}
+    )
+    changed = await _set_items(scene, creative_id, assets)
+    dropped = await scene.client.post(
+        f"{API}/assets/{upload}/archive", headers=scene.auth("creator-a", scene.tenant), json={}
+    )
+
+    assert in_use.status_code == 409, in_use.text
+    assert (in_use.json()["code"], in_use.json()["details"]) == (
+        "ASSET_IN_USE",
+        {"creatives": [creative_id]},
+    )
+    # Once the list no longer holds it, nothing does.
+    assert changed.status_code == 200, changed.text
+    assert dropped.status_code == 200, dropped.text
+
+
+async def test_an_archived_image_in_the_list_blocks_naming_its_position(scene: Scene) -> None:
+    creative_id, assets = await _draft(scene)
+    await _set_items(scene, creative_id, assets)
+    # Archived anyway: an event stored before this list existed, or by an older build.
+    async with owner_session(scene.connection, scene.tenant) as db:
+        db.add(
+            AssetArchiveEvent(
+                tenant_id=scene.tenant,
+                asset_id=assets[1],
+                action=ArchiveAction.ARCHIVED,
+                actor="creator-a",
+                reason="Wrong study photo",
+            )
+        )
+
+    view = await get_manifest(
+        scene.client, scene.auth, scene.tenant, creative_id, account=scene.ig_account
+    )
+
+    assert view["approvable"] is False
+    assert view["blockers"] == [
+        {
+            "code": "ASSET_ARCHIVED",
+            "message": "This image was removed from the library. Restore it or change the image "
+            "list.",
+            "input_kind": None,
+            "validation_run_id": None,
+            "rule_id": None,
+            "channel_account_id": None,
+            "asset_id": str(assets[1]),
+            "position": 1,
+        }
+    ]
+    refused = await decide(scene.client, scene.auth, scene.tenant, view)
+    assert refused.status_code == 409, refused.text

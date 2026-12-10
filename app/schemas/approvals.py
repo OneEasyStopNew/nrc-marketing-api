@@ -219,6 +219,9 @@ class BlockerCode(StrEnum):
     # NRC-32: the network takes no multi-image post of this many images (or of this image type:
     # asset_id, position).
     MEDIA_ITEMS_NOT_SUPPORTED = "MEDIA_ITEMS_NOT_SUPPORTED"
+    # NRC-32: an image of the list was removed from the library (asset_id, position), the code
+    # a single archived image gets as an error (409 ASSET_ARCHIVED).
+    ASSET_ARCHIVED = "ASSET_ARCHIVED"
 
 
 class ApprovalBlocker(ApiModel):

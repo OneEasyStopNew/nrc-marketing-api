@@ -93,6 +93,7 @@ from app.services.approval_placement import (
     missing_fields,
     multi_image_rule,
 )
+from app.services.assets import archived_states
 from app.services.image_run_pins import ImageRunPin, PinColumn
 from app.services.validations import input_hash
 
@@ -142,6 +143,8 @@ BLOCKER_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
         "for that network.",
         BlockerCode.MEDIA_ITEMS_NOT_SUPPORTED: "This network does not take these images as one "
         "post. Change the image list.",
+        BlockerCode.ASSET_ARCHIVED: "This image was removed from the library. Restore it or "
+        "change the image list.",
     }
 )
 
@@ -203,6 +206,9 @@ class VersionState:
     # NRC-32, a version with an image list: each image's run, by asset id (runs then holds no
     # IMAGE run).
     item_runs: Mapping[UUID, StoredRun] = MappingProxyType({})
+    # NRC-32: the listed images that are archived (removed from the library) now; None when the
+    # loader did not read the archive (StateLoader read_archive=False).
+    archived_items: frozenset[UUID] | None = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,11 +258,16 @@ class StateLoader:
     for the whole set, so reconciling a batch takes the same few statements whatever its size.
     A single version (the API paths) goes through the same code. The active policy and each
     study's latest snapshot are read once per loader.
+
+    read_archive=False skips which listed images are archived: for the staleness checks of
+    dispatch and reconciliation (stale_findings), whose worker role can't read
+    asset_archive_events. evaluate() refuses such a state for a version with an image list.
     """
 
-    def __init__(self, db: AsyncSession, tenant_id: UUID) -> None:
+    def __init__(self, db: AsyncSession, tenant_id: UUID, *, read_archive: bool = True) -> None:
         self._db = db
         self._tenant_id = tenant_id
+        self._read_archive = read_archive
         self._policy: PolicySummary | None = None
         self._policy_loaded = False
         self._snapshots: dict[UUID, LatestSnapshot | None] = {}
@@ -295,6 +306,17 @@ class StateLoader:
             policy,
         )
         item_runs = await self._item_runs(lists, policy)
+        archived = (
+            frozenset(
+                await archived_states(
+                    self._db,
+                    self._tenant_id,
+                    sorted({item.asset_id for image in lists.values() for item in image.items}),
+                )
+            )
+            if self._read_archive
+            else None
+        )
         snapshots = await self._latest_snapshots({row.study_id for row in rows.values()})
         return {
             key: _version_state(
@@ -306,6 +328,7 @@ class StateLoader:
                 policy,
                 snapshots[row.study_id],
                 item_runs.get(key, {}),
+                archived,
             )
             for key, row in rows.items()
         }
@@ -738,6 +761,7 @@ def _version_state(
     policy: PolicySummary | None,
     latest_snapshot: LatestSnapshot | None,
     item_runs: Mapping[UUID, StoredRun],
+    archived: frozenset[UUID] | None,
 ) -> VersionState:
     # The one place a version's rows become its manifest, for single and batch loads alike.
     # An image list (NRC-32) replaces the image run by one run per image, in the list's order.
@@ -792,6 +816,9 @@ def _version_state(
         runs=required_runs,
         latest_snapshot=latest_snapshot,
         item_runs=MappingProxyType(listed_runs),
+        archived_items=None
+        if archived is None
+        else frozenset(item.asset_id for item in items if item.asset_id in archived),
     )
 
 
@@ -956,12 +983,17 @@ def evaluate(state: VersionState, now: datetime) -> Evaluation:
 
 
 def _items_gate(state: VersionState) -> tuple[list[ApprovalBlocker], list[RequiredAdjudication]]:
-    # NRC-32: an image list must suit the draft's network as one post, and each image needs its
-    # own current image run, judged like a single image's. Blockers name the image and its place.
+    # NRC-32: an image list must suit the draft's network as one post, no image may be archived,
+    # and each image needs its own current image run, judged like a single image's. Blockers
+    # name the image and its place.
     manifest = state.manifest
     items = manifest.assets or []
     if not items:
         return [], []
+    archived = state.archived_items
+    if archived is None:
+        # Fail closed: a list is never judged without knowing which images are archived.
+        raise AppError("The approval gate needs the archive state of the listed images.")
     placement = manifest.placement
     blockers = [
         _for_item(blocker, item, position)
@@ -971,6 +1003,8 @@ def _items_gate(state: VersionState) -> tuple[list[ApprovalBlocker], list[Requir
     ]
     adjudications: list[RequiredAdjudication] = []
     for position, item in enumerate(items):
+        if item.asset_id in archived:
+            blockers.append(_for_item(_blocker(BlockerCode.ASSET_ARCHIVED), item, position))
         run_blockers, run_items = _run_gate(
             ValidationInputKind.IMAGE,
             state.item_runs.get(item.asset_id),

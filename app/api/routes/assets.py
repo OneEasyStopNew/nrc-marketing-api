@@ -185,7 +185,8 @@ _ARCHIVE_FORBIDDEN = {
     "point at it keep working, and "
     "POST /assets/{asset_id}/restore brings it back. Safe to repeat. Creators may remove files "
     "they added; admins any file in the studies they can access. 409 ASSET_IN_USE "
-    "(details.creatives) while a draft shows it as its current image.",
+    "(details.creatives) while a draft shows it as its current image or lists it in its "
+    "current image list (carousel, multi-photo post).",
     responses={
         403: _ARCHIVE_FORBIDDEN,
         404: _ARCHIVE_NOT_FOUND,

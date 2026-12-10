@@ -10,8 +10,9 @@ the latest row is the current state. Repeating either changes nothing.
 import logging
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, and_, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.auth.access import Role, TenantContext
 from app.core.errors import (
@@ -20,7 +21,7 @@ from app.core.errors import (
     NotFoundError,
     PermissionDeniedError,
 )
-from app.models import Asset, AssetArchiveEvent, Creative
+from app.models import Asset, AssetArchiveEvent, Creative, CreativeMediaItem
 from app.models.enums import ArchiveAction
 from app.schemas.assets import ArchiveState
 from app.services.assets import archived_states, visible_assets
@@ -60,22 +61,56 @@ async def _current(db: AsyncSession, ctx: TenantContext, asset_id: UUID) -> Arch
 async def blocking_uses(db: AsyncSession, asset: Asset) -> dict[str, list[str]]:
     """What stops archiving this file now, by kind; empty when nothing does.
 
-    Today: drafts showing it as the current image of their current version (an older version's
-    image is history). Approvals (NRC-12) and unsent dispatches (NRC-14) add their checks here
-    when they exist. Historical records (past validations, finished jobs) never block.
+    Today: drafts showing it as the current image of their current version, or listing it in
+    their current version's image list (NRC-32); an older version's image is history.
+    Approvals (NRC-12) and unsent dispatches (NRC-14) add their checks here when they exist.
+    Historical records (past validations, finished jobs) never block.
     """
-    if asset.creative_id is None:
-        return {}
-    creatives = (
-        await db.scalars(
-            select(Creative.id).where(
-                Creative.tenant_id == asset.tenant_id,
-                Creative.id == asset.creative_id,
-                current_asset_id() == asset.id,
+    creatives: list[UUID] = []
+    if asset.creative_id is not None:
+        creatives.extend(
+            await db.scalars(
+                select(Creative.id).where(
+                    Creative.tenant_id == asset.tenant_id,
+                    Creative.id == asset.creative_id,
+                    current_asset_id() == asset.id,
+                )
             )
         )
-    ).all()
+    creatives.extend(
+        creative_id
+        for creative_id in await db.scalars(_listing_creatives(asset))
+        if creative_id not in creatives
+    )
     return {"creatives": [str(creative_id) for creative_id in creatives]} if creatives else {}
+
+
+def _listing_creatives(asset: Asset) -> Select[UUID]:
+    # Creatives whose current version lists the asset in its current image list (the highest
+    # revision), in id order. An uploaded image may be listed by several drafts of its study.
+    newer = aliased(CreativeMediaItem, name="newer_items")
+    return (
+        select(CreativeMediaItem.creative_id)
+        .join(
+            Creative,
+            and_(
+                Creative.tenant_id == CreativeMediaItem.tenant_id,
+                Creative.id == CreativeMediaItem.creative_id,
+                Creative.current_version == CreativeMediaItem.creative_version,
+            ),
+        )
+        .where(
+            CreativeMediaItem.tenant_id == asset.tenant_id,
+            CreativeMediaItem.asset_id == asset.id,
+            ~exists().where(
+                newer.tenant_id == CreativeMediaItem.tenant_id,
+                newer.creative_id == CreativeMediaItem.creative_id,
+                newer.creative_version == CreativeMediaItem.creative_version,
+                newer.revision > CreativeMediaItem.revision,
+            ),
+        )
+        .order_by(CreativeMediaItem.creative_id)
+    )
 
 
 async def archive_asset(

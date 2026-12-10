@@ -3562,7 +3562,7 @@
           "assets"
         ],
         "summary": "Remove a file from the media library (soft delete)",
-        "description": "Hides the file from GET /media; image validation and attachments will refuse it (409 ASSET_ARCHIVED) once they use library files. Nothing is deleted: records that point at it keep working, and POST /assets/{asset_id}/restore brings it back. Safe to repeat. Creators may remove files they added; admins any file in the studies they can access. 409 ASSET_IN_USE (details.creatives) while a draft shows it as its current image.",
+        "description": "Hides the file from GET /media; image validation and attachments will refuse it (409 ASSET_ARCHIVED) once they use library files. Nothing is deleted: records that point at it keep working, and POST /assets/{asset_id}/restore brings it back. Safe to repeat. Creators may remove files they added; admins any file in the studies they can access. 409 ASSET_IN_USE (details.creatives) while a draft shows it as its current image or lists it in its current image list (carousel, multi-photo post).",
         "operationId": "archive_asset",
         "security": [
           {
@@ -22674,7 +22674,8 @@
           "PLACEMENT_MISSING",
           "ACCOUNT_FORMAT_NOT_SUPPORTED",
           "CHANNEL_RULES_NOT_CHECKED",
-          "MEDIA_ITEMS_NOT_SUPPORTED"
+          "MEDIA_ITEMS_NOT_SUPPORTED",
+          "ASSET_ARCHIVED"
         ],
         "title": "BlockerCode"
       },
