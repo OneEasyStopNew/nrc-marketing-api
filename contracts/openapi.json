@@ -19324,7 +19324,7 @@
           "can_deliver": {
             "type": "boolean",
             "title": "Can Deliver",
-            "description": "manage_ads, and Meta reports the account ACTIVE."
+            "description": "manage_ads, Meta reports the account ACTIVE, and its spending limit in Meta is not used up (as of the last check)."
           },
           "reasons": {
             "items": {

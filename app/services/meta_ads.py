@@ -110,6 +110,10 @@ CLOSED_STATUSES: Final = frozenset({100, 101})
 BILLING_URL: Final = (
     "https://business.facebook.com/billing_hub/payment_settings/?asset_id={account}"
 )
+SPEND_CAP_REACHED: Final = (
+    "The account spending limit set in Meta is used up; Meta pauses every campaign of the "
+    "account until it is raised or reset there."
+)
 # Graph error 100: the object does not exist or this token can no longer load it.
 OBJECT_NOT_REACHABLE: Final = 100
 READ_SCOPE: Final = "ads_read"
@@ -196,12 +200,23 @@ def capabilities(row: SocialSetAdAccount) -> AdAccountCapabilities:
     if row.account_status != ACTIVE:
         status = _name(ACCOUNT_STATUS, row.account_status)
         reasons.append(f"Meta reports the ad account as {status}; ads will not deliver.")
+    capped = spend_cap_reached(row)
+    if capped:
+        reasons.append(SPEND_CAP_REACHED)
     return AdAccountCapabilities(
         read_ads=usable and READ_SCOPE in granted,
         manage_ads=manage,
-        can_deliver=manage and row.account_status == ACTIVE,
+        can_deliver=manage and row.account_status == ACTIVE and not capped,
         reasons=reasons,
     )
+
+
+def spend_cap_reached(row: SocialSetAdAccount) -> bool:
+    """The account spending limit set in Meta is used up, as of the last check: Meta pauses every
+    campaign of the account, even an ACTIVE one, until the limit is raised or reset there."""
+    # Meta reports spend_cap 0 for an account without a limit.
+    cap = row.spend_cap
+    return cap is not None and cap > 0 and row.amount_spent >= cap
 
 
 def payment(row: SocialSetAdAccount) -> AdAccountPaymentRead:
@@ -239,11 +254,8 @@ def payment(row: SocialSetAdAccount) -> AdAccountPaymentRead:
     remaining = None if cap is None else max(0, cap - row.amount_spent)
     used_pct = None if cap is None else (row.amount_spent * 100) // cap
     near = used_pct is not None and used_pct >= NEAR_CAP_PCT
-    if state is PaymentState.OK and remaining == 0:
-        message = (
-            "The account spending limit set in Meta is used up; Meta pauses every campaign of "
-            "the account until it is raised or reset there."
-        )
+    if state is PaymentState.OK and spend_cap_reached(row):
+        message = SPEND_CAP_REACHED
     return AdAccountPaymentRead(
         state=state,
         message=message,

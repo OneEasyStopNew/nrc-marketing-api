@@ -18,6 +18,7 @@ from app.api.routes.channel_accounts import get_meta_config, get_meta_graph
 from app.core.config import MetaAdsAccess
 from app.core.crypto import TokenCipher
 from app.models import Membership, MetaConnectSession, SocialAccessEvent, SocialSetAdAccount
+from app.models.channel_accounts import AccountState
 from app.models.social_access import AccessEventAction
 from app.services import meta_ads
 from app.services.channel_accounts import MetaConfig, require_config
@@ -812,3 +813,32 @@ def test_payment_shows_spend_against_the_account_limit() -> None:
     assert view(100_000, 80_000) == (100_000, 20_000, 80, True, True)
     # Used up: Meta pauses the whole account, so the message says so even though it is ACTIVE.
     assert view(100_000, 100_000) == (100_000, 0, 100, True, False)
+
+
+@pytest.mark.parametrize(
+    ("cap", "spent", "delivers"),
+    [
+        (100_000, 100_000, False),
+        (100_000, 150_000, False),
+        (100_000, 99_999, True),
+        (0, 10**9, True),
+    ],
+)
+def test_an_active_account_at_its_spending_limit_does_not_deliver(
+    cap: int, spent: int, delivers: bool
+) -> None:
+    row = SocialSetAdAccount(
+        state=AccountState.CONNECTED,
+        granted_scopes=["ads_read", "ads_management"],
+        account_status=1,
+        disable_reason=0,
+        spend_cap=cap,
+        amount_spent=spent,
+        ad_account_id="900000000000001",
+    )
+
+    caps = meta_ads.capabilities(row)
+
+    assert caps.manage_ads is True
+    assert caps.can_deliver is delivers
+    assert (meta_ads.SPEND_CAP_REACHED in caps.reasons) is not delivers

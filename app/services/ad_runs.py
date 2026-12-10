@@ -519,7 +519,8 @@ def _require_manage(row: SocialSetAdAccount) -> None:
 
 def _require_deliverable(row: SocialSetAdAccount) -> None:
     # Turning ads on (activate, resume) needs an account Meta will deliver on: refused while a
-    # payment failed, or the account is disabled, under review or closed. Creating paused ads and
+    # payment failed, the account is disabled, under review or closed, or its spending limit in
+    # Meta is used up (an ACTIVE account at its cap delivers nothing). Creating paused ads and
     # pausing stay allowed, so nothing waits on a fix to stop spending.
     _require_manage(row)
     capabilities = meta_ads.capabilities(row)
@@ -530,6 +531,7 @@ def _require_deliverable(row: SocialSetAdAccount) -> None:
             state.message or "Meta will not deliver ads on this account now.",
             reasons=capabilities.reasons,
             payment_state=state.state.value,
+            spend_cap_reached=meta_ads.spend_cap_reached(row),
             billing_url=state.billing_url,
         )
 

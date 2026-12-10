@@ -57,7 +57,10 @@ class AdAccountCapabilities(ApiModel):
 
     read_ads: bool = Field(description="Ads, statuses and review feedback can be read.")
     manage_ads: bool = Field(description="ads_management is granted and the account is usable.")
-    can_deliver: bool = Field(description="manage_ads, and Meta reports the account ACTIVE.")
+    can_deliver: bool = Field(
+        description="manage_ads, Meta reports the account ACTIVE, and its spending limit in Meta "
+        "is not used up (as of the last check)."
+    )
     reasons: list[str] = Field(description="Why a capability is false, in plain words.")
 
 
