@@ -174,6 +174,70 @@ The run refuses to deploy while `values-staging.yaml` still has a `replace-with`
 Test users (one per role, NRC Demo tenant) sign in only through the hosted login (code + PKCE);
 `USER_PASSWORD_AUTH` is off for the web client. Passwords are shared directly, never in the repo.
 
+## Production
+
+Same AWS account and Terraform module as staging with `env="prod"` (Prabhu, 10 Dec): every
+staging name with `nrc-stg` becomes `nrc-prod` and `nrc/stg/` becomes `nrc/prod/`. Values are in
+`deploy/helm/nrc-marketing-api/values-production.yaml`; the deploy is
+`.github/workflows/deploy-production.yml`.
+
+How it runs: Actions > **Deploy production** > Run workflow, from `main`. Manual only, never on
+push. The deploy job runs in the GitHub environment `production`, so its required reviewers
+approve every run before it gets AWS credentials (set them in the repository's environment
+settings). Order: placeholder check, full CI (including a render of the production values), then
+the same build, Secrets and `deploy/helm-deploy.sh deploy` steps as staging, with no cutover
+(production has no old manifests; the script stops if it finds any).
+
+| What | Production name |
+|---|---|
+| Account, region | `694702802041`, `us-east-1` |
+| EKS cluster, namespace | `nrc-prod`, `nrc-marketing` |
+| Images | `694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-prod/marketing-api`, `.../nrc-prod/media-worker` |
+| Buckets | `nrc-prod-media-694702802041`, `nrc-prod-policy-694702802041`, `nrc-prod-evidence-694702802041` |
+| Secrets Manager | `nrc/prod/db-app`, `nrc/prod/db-worker`, `nrc/prod/meta`, `nrc/prod/higgsfield` (`HIGGSFIELD_SECRET_ID`); `nrc/prod/threads` and `nrc/prod/x` exist but nothing on `main` reads them yet |
+| ServiceAccounts (existing) | `marketing-api`, `connector-worker`, `media-worker`, `policy-worker`, Pod Identity roles `nrc-prod-pod-<service>` |
+| Target groups | `nrc-prod-api`, `nrc-prod-webhooks` |
+| Deploy roles | `nrc-prod-gha-api-deploy` (this repo, hard-coded in the workflow), `nrc-prod-gha-web-deploy` (web repo) |
+| ALB subnets (`forwardedAllowIps`, `networkPolicy.apiIngressCIDRs`) | `10.41.64.0/19`, `10.41.96.0/19`, `10.41.128.0/19` |
+| DB subnets (`networkPolicy.postgres.cidrs`) | `10.41.224.0/22`, `10.41.228.0/22`, `10.41.232.0/22` |
+
+### Placeholders (Prabhu fills them after the Terraform apply on Sat 12 Dec)
+
+Each is a `REPLACE_AFTER_TF_APPLY_<name>` value. `scripts/check_placeholders.py` stops the
+deploy, before CI and again in the deploy job, while any is left, and names the file and line.
+
+| Placeholder | Where | Terraform output |
+|---|---|---|
+| `COGNITO_USER_POOL_ID` | `env.COGNITO_USER_POOL_ID` | the prod user pool id (`us-east-1_...`) |
+| `COGNITO_WEB_CLIENT_ID` | `env.COGNITO_CLIENT_IDS` | the web app's public client id |
+| `CLOUDFRONT_DOMAIN` | `env.CORS_ORIGINS`, `env.WEB_APP_URL` | the web app's CloudFront domain (`xxxx.cloudfront.net`) |
+| `API_GATEWAY_ID` | `env.META_OAUTH_REDIRECT_URI` | the API Gateway id; stage `prod`, so the URI is `https://<id>.execute-api.us-east-1.amazonaws.com/prod/webhooks/meta/oauth/callback`. Register the same URI in the production Meta app |
+| `API_TARGET_GROUP_ID`, `WEBHOOKS_TARGET_GROUP_ID` | `api.targetGroupBinding`, `api.webhookTargetGroupBinding` | the last part of the `nrc-prod-api` and `nrc-prod-webhooks` ARNs |
+| `RDS_PROXY_ID` | workflow `DB_HOST` | the RDS Proxy endpoint (`nrc-prod.proxy-....us-east-1.rds.amazonaws.com`) |
+| `RDS_ADMIN_SECRET_NAME` | workflow `ADMIN_SECRET` | the RDS-managed admin secret (`rds!cluster-...`), used for `marketing-db-admin` |
+
+### Production choices (reviewed by Prabhu in the PR)
+
+- `APP_ENV=production`: the app refuses every simulator, `DEMO_STUBS` and `DEV_JWKS_FILE`.
+  Generation, text and image validation run live on the staging models; malware scanning is
+  `live` (the default).
+- Publishing live to Facebook and Instagram (`PUBLISHING_MODE=live`, `META_APP_MODE=development`
+  until the production Meta app passes App Review: only people with a role on the app can connect).
+  `off` stops all publishing; a tenant's pause needs no deploy.
+- Threads and X are left out: their Secret wiring is on `feature/NRC-26-channel-secrets-alerts`,
+  not `main`, and X isn't on `main`. LinkedIn and TikTok have no credentials (connecting answers
+  501) and stay in test mode (`LINKEDIN_APP_MODE=development`, `TIKTOK_APP_AUDIT=unaudited`).
+- Ads off (`ADS_MODE=off`, no site presets) and the ad spend sync off until NRC's real ad account
+  (NRC-56). `RECRUITMENT_IMPORT_ENABLED` isn't a setting on `main` yet, so it isn't set.
+- `GENERATION_DAILY_CREDIT_CEILING_PER_TENANT=20` (the app's default, staging has 100) and
+  `APPROVAL_VALIDITY_DAYS` at the default 30 (staging's 1 was for demos).
+- Replicas: API 2 with its PDB; connector worker 1 and policy worker 1, as in staging (leases
+  make a second connector worker safe if the backlog needs it); media worker 0 until GuardDuty
+  Malware Protection for S3 is confirmed on the prod media and policy buckets. Until then uploads
+  and policy sources stay `QUARANTINED`. Resources are the chart defaults, as in staging.
+- Network policies off until the VPC CNI network policy agent is confirmed on in `nrc-prod`; the
+  CIDRs are set.
+
 ## Checking a deploy
 
 ```powershell
