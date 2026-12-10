@@ -507,7 +507,7 @@ class Settings(RetrievalSettings):
     video_language_min_words: int = Field(default=5, ge=1, le=1000)
     video_language_min_mean_confidence: float = Field(default=0.90, gt=0, le=1)
     video_language_low_word_confidence: float = Field(default=0.50, gt=0, le=1)
-    video_language_max_low_word_share: float = Field(default=0.10, ge=0, lt=1)
+    video_language_max_low_word_share: float = Field(default=0.0, ge=0, lt=1)
     # Connect and read timeout per video model call (one attempt: the job retries), and the cap on
     # the answer's tokens. The job renews its lease before the call, so in live mode the timeout
     # must be below WORKER_LEASE_SECONDS (default 60) or the worker refuses to start; 45 fits.

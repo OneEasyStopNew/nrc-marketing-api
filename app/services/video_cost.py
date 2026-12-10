@@ -11,13 +11,15 @@ from typing import Final
 
 from app.core.config import Settings
 from app.core.errors import VideoCostAboveLimitError
+from app.services.providers.video import TRANSCRIBE_MAX_RESTARTS
 
 _MS_PER_SECOND: Final = 1000
 _MS_PER_MINUTE: Final = 60_000
 # Transcribe bills each job for at least this many seconds.
 TRANSCRIBE_MIN_BILLED_SECONDS: Final = 15
-# The transcription, and the language check when the words are not sure (video_language.py).
-TRANSCRIBE_JOBS_PER_VIDEO: Final = 2
+# The transcription, and the language check when the words are not sure (video_language.py); a
+# FAILED language job is started again under a new name up to TRANSCRIBE_MAX_RESTARTS times.
+TRANSCRIBE_JOBS_PER_VIDEO: Final = 1 + (1 + TRANSCRIBE_MAX_RESTARTS)
 
 
 def estimated_cost_usd_per_minute(
@@ -36,7 +38,7 @@ def estimated_cost_usd_per_minute(
     total = model_cost_usd + frames * settings.video_textract_usd_per_page
     if has_audio:
         seconds = max(math.ceil(duration_ms / _MS_PER_SECOND), TRANSCRIBE_MIN_BILLED_SECONDS)
-        # Worst case: the language check starts a second job over the same sound.
+        # Worst case: the transcription, then a language job that is restarted until it gives up.
         total += TRANSCRIBE_JOBS_PER_VIDEO * seconds * settings.video_transcribe_usd_per_second
     minutes = Decimal(max(duration_ms, _MS_PER_MINUTE)) / _MS_PER_MINUTE
     return total / minutes

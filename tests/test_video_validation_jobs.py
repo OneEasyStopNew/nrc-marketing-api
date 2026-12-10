@@ -8,7 +8,7 @@ import asyncio
 import hashlib
 import json
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from io import BytesIO
@@ -1997,6 +1997,46 @@ async def test_speech_the_engine_could_not_read_is_checked_for_a_language(
     assert done["video_coverage"]["audio"]["status"] == "LANGUAGE_NOT_SUPPORTED"
 
 
+async def test_a_short_unsupported_phrase_among_sure_english_words_starts_the_language_check(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # 25 words, 23 of them sure and 2 (a Hindi sentence forced into English) not: the mean stays
+    # high, but one doubtful word is enough to ask the second job (default floor, share 0).
+    heard = _transcript(" ".join(f"word{i}" for i in range(25)))
+    rig.transcriber.transcript = replace(heard, word_confidences=(0.99,) * 23 + (0.4, 0.4))
+    rig.transcriber.identified = frozenset({"en", "hi"})
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert rig.transcriber.language_calls == 1
+    assert done["video_coverage"]["audio"]["status"] == "LANGUAGE_NOT_SUPPORTED"
+    assert "PASS" not in {r["result"] for r in done["rule_results"] if r["mandatory"]}
+
+
+async def test_a_language_job_that_fails_for_good_on_a_track_with_no_words_means_no_speech(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # Music over an audio track: the service has no speech to identify and may end the job FAILED.
+    rig.transcriber.transcript = _transcript("", languages=frozenset())
+    rig.transcriber.language_errors = [ProviderRejectedError("could not process")]
+
+    done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
+
+    assert rig.transcriber.language_calls == 1
+    assert done["video_coverage"]["audio"]["status"] == "PROCESSED"
+    assert done["outcome"] == "PASS"
+
+
 async def test_a_silent_audio_track_is_processed_when_the_language_check_hears_nothing(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
@@ -2046,8 +2086,8 @@ async def test_the_transcript_checkpoint_is_keyed_by_the_language_floor(
 # ---- go-live cost cap per video minute (NRC-9, F85)
 
 # Prices chosen so each part is a round figure: a 4 s clip is 5 frames x 0.002 = 0.010, speech is
-# billed for at least 15 s x 0.001 = 0.015 a job and at worst twice (the language check), and the
-# model's estimate is 0.025 (ScriptedJudge).
+# billed for at least 15 s x 0.001 = 0.015 a job and at worst four jobs (the language check
+# restarts), and the model's estimate is 0.025 (ScriptedJudge).
 _CAP_PRICES = {
     "video_textract_usd_per_page": Decimal("0.002"),
     "video_transcribe_usd_per_second": Decimal("0.001"),
@@ -2058,14 +2098,14 @@ _CAP_PRICES = {
     ("duration_ms", "audio_codec", "cap", "refused"),
     [
         # A clip under a minute is priced as a whole minute, so rounding can't trip the cap.
-        (4000, "aac", Decimal("0.065"), False),  # at the cap
-        (4000, "aac", Decimal("0.064"), True),  # a mill under
+        (4000, "aac", Decimal("0.095"), False),  # at the cap
+        (4000, "aac", Decimal("0.094"), True),  # a mill under
         (4000, "aac", Decimal("0.500"), False),  # the go-live cap
         (4000, None, Decimal("0.035"), False),  # no sound: no transcription cost, at the cap
         (4000, None, Decimal("0.034"), True),
-        # 90 s: 91 frames 0.182 + speech 2 x 0.090 + model 0.025 = 0.387 over 1.5 minutes = 0.258.
-        (90_000, "aac", Decimal("0.258"), False),
-        (90_000, "aac", Decimal("0.257"), True),
+        # 90 s: 91 frames 0.182 + speech 4 x 0.090 + model 0.025 = 0.567 over 1.5 minutes = 0.378.
+        (90_000, "aac", Decimal("0.378"), False),
+        (90_000, "aac", Decimal("0.377"), True),
     ],
 )
 async def test_a_video_above_the_cost_cap_per_minute_is_refused_before_any_paid_call(

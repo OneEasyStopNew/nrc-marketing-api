@@ -780,11 +780,19 @@ async def _transcript_stage(
             # error here fails the stage, never reads as a clear language.
             if ctx.expired():
                 raise _DeadlinePassed
-            heard = await tools.transcriber.identify_languages(
-                ctx.video.location,
-                _digest(token, LANGUAGE_CHECK_PURPOSE),
-                on_wait=lambda: tools.heartbeat(db),
-            )
+            try:
+                heard = await tools.transcriber.identify_languages(
+                    ctx.video.location,
+                    _digest(token, LANGUAGE_CHECK_PURPOSE),
+                    on_wait=lambda: tools.heartbeat(db),
+                )
+            except ProviderRejectedError:
+                # The service ended the job for good. With no words heard (a silent or music-only
+                # track) it most likely found no speech to identify, so there is no language to
+                # confirm; with words, nothing confirmed them, and the failure stands.
+                if transcript.words:
+                    raise
+                heard = frozenset()
             transcript = replace(
                 transcript, languages=transcript.languages | heard, language_checked=True
             )

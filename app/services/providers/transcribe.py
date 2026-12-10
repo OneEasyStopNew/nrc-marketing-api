@@ -30,6 +30,7 @@ from app.services.providers.base import (
 from app.services.providers.video import (
     MAX_JOB_TOKEN_CHARS,
     TRANSCRIBE_ENGINE_VERSION,
+    TRANSCRIBE_MAX_RESTARTS,
     BeforeCall,
     TimedWord,
     Transcript,
@@ -65,7 +66,7 @@ _LANGUAGE_PATTERN: Final = r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$"
 _RUNNING: Final = frozenset({"QUEUED", "IN_PROGRESS"})
 _FAILED: Final = "FAILED"
 # New job names tried after a FAILED one for the same token (each is a billed job when it runs).
-_MAX_RESTARTS: Final = 2
+_MAX_RESTARTS: Final = TRANSCRIBE_MAX_RESTARTS
 
 
 def job_name_for(job_token: str) -> str:

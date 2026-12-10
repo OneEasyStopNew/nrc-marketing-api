@@ -488,7 +488,7 @@ def test_video_provider_defaults() -> None:
         settings.video_language_min_mean_confidence,
         settings.video_language_low_word_confidence,
         settings.video_language_max_low_word_share,
-    ) == (5, 0.90, 0.50, 0.10)
+    ) == (5, 0.90, 0.50, 0.0)
 
 
 @pytest.mark.parametrize(

@@ -360,7 +360,7 @@ VIDEO_CHANGES: dict[str, Callable[[], str]] = {
     "language min words": lambda: _video_key(video_language_min_words=20),
     "language min mean confidence": lambda: _video_key(video_language_min_mean_confidence=0.95),
     "language low word confidence": lambda: _video_key(video_language_low_word_confidence=0.7),
-    "language max low word share": lambda: _video_key(video_language_max_low_word_share=0.0),
+    "language max low word share": lambda: _video_key(video_language_max_low_word_share=0.2),
     # How the frames are read.
     "keyframe interval": lambda: _video_key(video_keyframe_interval_ms=500),
     "keyframe max count": lambda: _video_key(video_keyframe_max_count=60),

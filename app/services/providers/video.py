@@ -41,6 +41,9 @@ _ACCOUNT_ID: Final = re.compile(r"[0-9]{12}")
 MAX_S3_KEY_BYTES: Final = 1024
 MAX_VERSION_ID_CHARS: Final = 1024
 MAX_JOB_TOKEN_CHARS: Final = 512
+# New job names tried after a FAILED one for the same token, each a billed job when it runs (the
+# cost cap counts them).
+TRANSCRIBE_MAX_RESTARTS: Final = 2
 
 
 # Renews the job's lease before a paid call or during a long wait; the same shape the other judges
