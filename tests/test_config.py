@@ -71,6 +71,19 @@ def test_an_unconfirmed_alert_waits_past_the_lag() -> None:
 
 
 @pytest.mark.parametrize(
+    "bad", [{"usage_reconcile_lookback_hours": 3}, {"usage_unconfirmed_alert_hours": 2}]
+)
+def test_a_usage_timing_error_never_echoes_the_provider_key(bad: dict[str, int]) -> None:
+    marker = "synthetic-key-not-a-secret"
+
+    with pytest.raises(ValidationError, match="USAGE_") as caught:
+        _settings(higgsfield_api_key=marker, **bad)
+
+    assert marker not in str(caught.value)
+    assert marker not in repr(caught.value.errors())
+
+
+@pytest.mark.parametrize(
     ("field", "bad"),
     [
         ("usage_reconcile_lookback_hours", 24 * 31 + 1),

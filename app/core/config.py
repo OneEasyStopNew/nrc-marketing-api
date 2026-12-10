@@ -259,8 +259,8 @@ class Settings(RetrievalSettings):
     # A billed generation still unconfirmed after this many hours opens an UNCONFIRMED_USAGE
     # alert for its tenant. Above the lag, so a normal delay alerts nobody.
     usage_unconfirmed_alert_hours: int = Field(default=6, ge=2, le=24 * 31)
-    # Forecasts (NRC-43) price a model at its latest confirmed per-image price from the usage
-    # report when it is at most this old, else at its pinned estimate.
+    # Forecasts (NRC-43) price a model from the tenant's generations the usage report confirmed
+    # at most this long ago (app.services.forecasts.unit_price), else at its pinned estimate.
     usage_price_max_age_days: int = Field(default=14, ge=1, le=366)
     # Extra attempts a forecast expects per usable image (0.5: one regeneration in two). 0 means
     # none: the product owner sets it.
@@ -859,21 +859,31 @@ class Settings(RetrievalSettings):
             )
         return self
 
-    @model_validator(mode="after")
-    def _usage_reconcile_timings_consistent(self) -> Self:
-        # The window must reach past the lag by at least an hour plus its neighbour, or a run
-        # reads nothing; and an alert must not fire before the report could have confirmed it.
-        if self.usage_reconcile_lookback_hours * 60 < self.usage_reconcile_lag_minutes + 120:
+    # Field validators reading the earlier field, not a model validator: pydantic puts a model
+    # validator's whole input (HIGGSFIELD_API_KEY included) in its error.
+    @field_validator("usage_reconcile_lookback_hours")
+    @classmethod
+    def _usage_window_past_the_lag(cls, hours: int, info: ValidationInfo) -> int:
+        # The window must reach past the lag by an hour plus its neighbour, or a run reads nothing.
+        lag = info.data.get("usage_reconcile_lag_minutes")
+        if lag is not None and hours * 60 < lag + 120:
             raise ValueError(
                 "USAGE_RECONCILE_LOOKBACK_HOURS must cover USAGE_RECONCILE_LAG_MINUTES plus two "
                 "hours"
             )
-        if self.usage_unconfirmed_alert_hours * 60 <= self.usage_reconcile_lag_minutes + 60:
+        return hours
+
+    @field_validator("usage_unconfirmed_alert_hours")
+    @classmethod
+    def _unconfirmed_alert_past_the_lag(cls, hours: int, info: ValidationInfo) -> int:
+        # An alert must not fire before the usage report could have confirmed the generation.
+        lag = info.data.get("usage_reconcile_lag_minutes")
+        if lag is not None and hours * 60 <= lag + 60:
             raise ValueError(
                 "USAGE_UNCONFIRMED_ALERT_HOURS must be over USAGE_RECONCILE_LAG_MINUTES plus an "
                 "hour"
             )
-        return self
+        return hours
 
     @model_validator(mode="after")
     def _ad_spend_timings_consistent(self) -> Self:
