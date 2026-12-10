@@ -63,7 +63,15 @@ from app.schemas.publications import (
     ScheduleInput,
 )
 from app.schemas.social_access import DispatchAuthorization
-from app.services import account_access, creatives, dispatch_gate, idempotency, jobs, scheduling
+from app.services import (
+    account_access,
+    channel_capabilities,
+    creatives,
+    dispatch_gate,
+    idempotency,
+    jobs,
+    scheduling,
+)
 from app.services.approval_placement import DispatchPlacement, placement_refusal
 from app.services.paging import newest_first_page
 from app.services.publication_approval import ApprovalGuard
@@ -102,9 +110,12 @@ MAY_BE_LIVE: Final = frozenset(
         PublicationState.PUBLISHED,
     }
 )
-# Channels this app publishes to (NRC-14 Facebook Pages, NRC-15 Instagram). One publication per
-# creative version and account: a post to both is two publications with separate attempts.
-PUBLISHING_CHANNELS: Final = frozenset({AccountChannel.FACEBOOK, AccountChannel.INSTAGRAM})
+# Channels this app publishes to (NRC-14 Facebook Pages, NRC-15 Instagram), from the registry so
+# publishing_available on accounts always agrees. One publication per creative version and
+# account: a post to both is two publications with separate attempts.
+PUBLISHING_CHANNELS: Final = frozenset(
+    AccountChannel(network.value) for network in channel_capabilities.PUBLISH_FLOW_NETWORKS
+)
 RESIDUAL_RISK: Final = (
     "Meta may already show this post. It cannot be withdrawn from this app (removal is not built "
     "yet); remove it on the Facebook Page if needed."
@@ -374,7 +385,16 @@ async def create_publication(
     # Reads only before the guard: on a stale approval it commits its own evidence.
     account = await _visible_account(db, ctx, data.channel_account_id)
     if account.channel not in PUBLISHING_CHANNELS:
-        raise _not_allowed(blocked(BlockReason.CHANNEL_NOT_SUPPORTED, channel=account.channel))
+        # connection_state says why too, e.g. waiting_for_platform_approval for X (NRC-31).
+        record = channel_capabilities.capability_record(account.channel)
+        shown = channel_capabilities.connection_state(account.state, record)
+        raise _not_allowed(
+            blocked(
+                BlockReason.CHANNEL_NOT_SUPPORTED,
+                channel=account.channel,
+                connection_state=shown.value,
+            )
+        )
     blocked_by: PublicationBlockedError | None = None
     if guard is None:
         blocked_by = blocked(BlockReason.APPROVAL_GUARD_UNAVAILABLE)

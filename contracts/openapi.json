@@ -4507,7 +4507,7 @@
           "channel-capabilities"
         ],
         "summary": "What each network's API allows and what this app has built",
-        "description": "One versioned record per network, with evidence links. A network appearing here does not mean an account can publish: check the account's capabilities.",
+        "description": "One versioned record per network, with evidence links, plus whether this app publishes to the channel now (status, publishing_available). A network appearing here does not mean an account can publish: check the account's publishing_available.",
         "operationId": "list_channel_capabilities",
         "security": [
           {
@@ -19184,10 +19184,18 @@
           "availability": {
             "$ref": "#/components/schemas/Availability"
           },
+          "connection_state": {
+            "$ref": "#/components/schemas/ConnectionState"
+          },
           "can_publish": {
             "type": "boolean",
             "title": "Can Publish",
-            "description": "Availability allows publishing and at least one content type is enabled."
+            "description": "Availability allows publishing and at least one content type is enabled. Kept for older clients; use publishing_available."
+          },
+          "publishing_available": {
+            "type": "boolean",
+            "title": "Publishing Available",
+            "description": "This app publishes to this account now: ready or test_only, on a channel whose publish flow is built. The only field that means a post can be sent."
           },
           "granted_scopes": {
             "items": {
@@ -19249,7 +19257,9 @@
           "network",
           "account_state",
           "availability",
+          "connection_state",
           "can_publish",
+          "publishing_available",
           "granted_scopes",
           "missing_permissions",
           "capability_version",
@@ -19270,7 +19280,8 @@
           "threads",
           "tiktok",
           "linkedin",
-          "youtube"
+          "youtube",
+          "x"
         ],
         "title": "AccountChannel"
       },
@@ -22600,7 +22611,7 @@
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/CapabilityRecord"
+              "$ref": "#/components/schemas/ChannelCapabilityRead"
             },
             "type": "array",
             "title": "Items"
@@ -22717,6 +22728,15 @@
             "title": "Can Publish",
             "description": "True only in CONNECTED, or TEST_ONLY (Meta, Threads and LinkedIn: the app's test accounts only; TikTok: posts stay private to the creator and never count as published)."
           },
+          "connection_state": {
+            "$ref": "#/components/schemas/ConnectionState",
+            "description": "The state every channel shows (NRC-31): ready, connected, test_only, waiting_for_platform_approval, scope_missing, expired, revoked or disconnected."
+          },
+          "publishing_available": {
+            "type": "boolean",
+            "title": "Publishing Available",
+            "description": "This app publishes to this account now (NRC-31). can_publish only says the account's own state allows it; a channel icon alone never means publishing works."
+          },
           "permissions": {
             "items": {
               "type": "string"
@@ -22792,6 +22812,8 @@
           "state",
           "state_reason",
           "can_publish",
+          "connection_state",
+          "publishing_available",
           "permissions",
           "missing_permissions",
           "connected_by",
@@ -22981,6 +23003,173 @@
           "docs"
         ],
         "title": "ChannelCapability"
+      },
+      "ChannelCapabilityRead": {
+        "properties": {
+          "network": {
+            "$ref": "#/components/schemas/Network"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Changes whenever a value here changes. Scheduling records it; dispatch refuses a post scheduled under another version."
+          },
+          "api_version": {
+            "type": "string",
+            "title": "Api Version",
+            "description": "Provider API version this record was checked against."
+          },
+          "verified_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Verified On",
+            "description": "When the evidence links were last checked."
+          },
+          "account_types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Account Types"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Scopes",
+            "description": "Permissions publishing needs, exact names."
+          },
+          "pkce": {
+            "$ref": "#/components/schemas/PkceSupport"
+          },
+          "access_expiry": {
+            "type": "string",
+            "title": "Access Expiry",
+            "description": "How long provider access lasts and how it renews."
+          },
+          "text_max_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text Max Chars",
+            "description": "Caption or post text limit."
+          },
+          "daily_post_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Post Cap",
+            "description": "Provider cap per account per 24 hours."
+          },
+          "formats": {
+            "items": {
+              "$ref": "#/components/schemas/FormatRule"
+            },
+            "type": "array",
+            "title": "Formats"
+          },
+          "operations": {
+            "$ref": "#/components/schemas/Operations"
+          },
+          "restrictions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Restrictions",
+            "description": "App review, audits, allowlists, caveats."
+          },
+          "connector_ticket": {
+            "type": "string",
+            "title": "Connector Ticket",
+            "description": "Jira ticket that builds publishing here."
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Evidence",
+            "description": "Official documentation URLs."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ChannelStatus"
+          },
+          "publishing_available": {
+            "type": "boolean",
+            "title": "Publishing Available",
+            "description": "This app publishes to this channel now. False means every post to it is refused, whatever the formats say; a channel icon alone never means publishing works."
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason",
+            "description": "Why publishing is not available; null if it is."
+          },
+          "publishable_content_types": {
+            "items": {
+              "$ref": "#/components/schemas/ContentType"
+            },
+            "type": "array",
+            "title": "Publishable Content Types",
+            "description": "Content types this app publishes to this channel now (empty unless publishing_available). Each account's own state can still block them."
+          }
+        },
+        "type": "object",
+        "required": [
+          "network",
+          "display_name",
+          "version",
+          "api_version",
+          "verified_on",
+          "account_types",
+          "scopes",
+          "pkce",
+          "access_expiry",
+          "text_max_chars",
+          "daily_post_cap",
+          "formats",
+          "operations",
+          "restrictions",
+          "connector_ticket",
+          "evidence",
+          "status",
+          "publishing_available",
+          "status_reason",
+          "publishable_content_types"
+        ],
+        "title": "ChannelCapabilityRead",
+        "description": "A network's record plus whether this app publishes to that channel now.\n\nThe extra fields are not part of the versioned record, so changing them never makes\napproved posts stale."
+      },
+      "ChannelStatus": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "waiting_for_platform_approval",
+          "not_built"
+        ],
+        "title": "ChannelStatus"
       },
       "CheckCode": {
         "type": "string",
@@ -23496,6 +23685,21 @@
           "FAILED"
         ],
         "title": "ConnectStatus"
+      },
+      "ConnectionState": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "connected",
+          "test_only",
+          "waiting_for_platform_approval",
+          "scope_missing",
+          "expired",
+          "revoked",
+          "disconnected"
+        ],
+        "title": "ConnectionState",
+        "description": "The one connection state every channel's accounts show (NRC-31).\n\nDerived from the stored AccountState and the channel; nothing new is stored. Only\npublishing_available says whether this app publishes to the account now."
       },
       "ContentStatus": {
         "type": "string",
@@ -28409,7 +28613,8 @@
           "linkedin",
           "youtube",
           "pinterest",
-          "snapchat"
+          "snapchat",
+          "x"
         ],
         "title": "Network",
         "description": "Every network the product plans to publish to.\n\nA channel's AccountChannel value (app/models/channel_accounts.py) must be one of these, with\nthe same spelling, and must have a record in app/services/channel_capabilities/."

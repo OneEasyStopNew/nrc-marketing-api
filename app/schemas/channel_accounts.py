@@ -8,6 +8,7 @@ from pydantic import Field, StringConstraints
 
 from app.models.channel_accounts import AccountChannel, AccountState, ConnectStatus
 from app.models.enums import PostFormat
+from app.schemas.channel_capabilities import ConnectionState
 from app.schemas.common import ApiModel, RequestModel
 
 
@@ -50,6 +51,14 @@ class ChannelAccountRead(ApiModel):
         description="True only in CONNECTED, or TEST_ONLY (Meta, Threads and LinkedIn: the app's "
         "test accounts only; TikTok: posts stay private to the creator and never count as "
         "published)."
+    )
+    connection_state: ConnectionState = Field(
+        description="The state every channel shows (NRC-31): ready, connected, test_only, "
+        "waiting_for_platform_approval, scope_missing, expired, revoked or disconnected."
+    )
+    publishing_available: bool = Field(
+        description="This app publishes to this account now (NRC-31). can_publish only says the "
+        "account's own state allows it; a channel icon alone never means publishing works."
     )
     permissions: list[str] = Field(
         description="Provider permissions, or TikTok scopes, granted for this account."
