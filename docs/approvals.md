@@ -116,6 +116,7 @@ Approvals are never updated. Staleness is computed on every read and recorded in
 | Edit (new version: text, caption, later channel/format/language) | `CONTENT_CHANGED` | the edit, in its own transaction |
 | New image for the version | `ASSET_CHANGED` | reconcile, dispatch guard |
 | New validation run for the version | `VALIDATION_CHANGED` | reconcile, dispatch guard |
+| Image format approved without an image check (a Story approved before NRC-32) | `IMAGE_NOT_VALIDATED` | reconcile, dispatch guard |
 | Policy activated or retracted | `POLICY_CHANGED` | reconcile, dispatch guard |
 | New study snapshot | `STUDY_CHANGED` | reconcile, dispatch guard |
 | Study closed, or its approved recruitment end date passed (`details.recruitment`: `closed`, `past`, `future`) | `STUDY_CLOSED` | reconcile, dispatch guard (its clock after the locks) |
