@@ -42,10 +42,9 @@ from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import ContentType, Network
 from app.schemas.creatives import AttachedMedia, MediaAttach
 from app.services import archive, idempotency, media
-from app.services.channel_capabilities import RECORDS, format_rule, instagram
+from app.services.channel_capabilities import RECORDS, format_rule, instagram, parse_aspect_ratio
 from app.services.creatives import visible_to
 from app.services.media import ConvertedImage, JpegTarget, MediaRejectedError
-from app.services.publication_checks import parse_aspect_ratio
 from app.services.storage import ObjectStorage, StorageError
 
 logger = logging.getLogger(__name__)

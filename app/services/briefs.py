@@ -20,9 +20,13 @@ SITE_NOT_APPROVED = "site_not_approved"
 NOT_ON_CHANNEL = "not_on_channel"
 NOT_ON_FORMAT = "not_on_format"
 # Content fields that belong to one kind of media: the words drawn into a generated image, or the
-# script of a video (NRC-9).
+# script and the uploaded file of a video (NRC-9).
 _MEDIA_FIELDS: Final = MappingProxyType(
-    {"image_text": MediaKind.IMAGE, "video_script": MediaKind.VIDEO}
+    {
+        "image_text": MediaKind.IMAGE,
+        "video_script": MediaKind.VIDEO,
+        "video_asset_id": MediaKind.VIDEO,
+    }
 )
 
 
@@ -101,5 +105,5 @@ def check_format_fields(
     for name, kind in _MEDIA_FIELDS.items():
         if kind is not media and values.get(name) is not None:
             raise FieldValidationError(
-                name, f"{post_format.value} posts have no {name.replace('_', ' ')}", NOT_ON_FORMAT
+                name, f"only {kind.value} post formats take this field", NOT_ON_FORMAT
             )

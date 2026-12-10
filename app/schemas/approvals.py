@@ -79,6 +79,12 @@ class ManifestAsset(ApiModel):
     size_bytes: int
     width_px: int
     height_px: int
+    # Left out (not null) for images, so an image manifest and its hash stay as they were.
+    duration_ms: int | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Videos only (NRC-9): the inspected duration in milliseconds.",
+    )
 
 
 class ManifestStudy(ApiModel):
@@ -115,11 +121,16 @@ class ApprovalManifest(ApiModel):
     creative: ManifestCreative
     content: ManifestContent
     placement: ManifestPlacement
-    asset: ManifestAsset | None = Field(description="The version's image; null when none yet.")
+    asset: ManifestAsset | None = Field(
+        description="The version's image, or for a video format its uploaded video "
+        "(video_asset_id); null when none yet."
+    )
     study: ManifestStudy
     policy: ManifestPolicy | None = Field(description="The active policy; null when none.")
     validation_runs: list[ManifestValidationRun] = Field(
-        description="Latest stored run per required input kind (brief, caption text, image)."
+        description="Latest stored run per required input kind (brief, caption text, and the "
+        "image, or the video for a video format: the video run is the reference to the NRC-9 "
+        "validation that cleared asset)."
     )
     media_authorizations: list[ManifestMediaAuthorization] = Field(
         description="Usage authorizations of uploaded media in the version: the upload behind "

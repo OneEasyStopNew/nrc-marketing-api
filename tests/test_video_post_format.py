@@ -19,7 +19,7 @@ from app.models.enums import (
     format_spec,
 )
 from app.schemas.channel_capabilities import ContentType
-from app.services.publication_checks import parse_aspect_ratio
+from app.services.channel_capabilities import parse_aspect_ratio
 from app.services.video_formats import CONTENT_TYPE_BY_FORMAT, video_rule
 from tests.conftest import AuthHeaders, Sessions, World, _creative, _post_job
 

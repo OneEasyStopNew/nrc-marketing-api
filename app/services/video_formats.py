@@ -2,12 +2,27 @@
 # the capability registry (NRC-31), so a Reel's type, duration and shape are stated once there.
 
 from collections.abc import Mapping
+from dataclasses import dataclass
+from fractions import Fraction
 from types import MappingProxyType
 from typing import Final
+from uuid import UUID
 
-from app.models.enums import Channel, PostFormat
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.access import TenantContext
+from app.core.errors import AssetArchivedError, FieldValidationError, NotFoundError
+from app.core.media_types import VIDEO_EXTENSIONS
+from app.models import Asset, AssetArchiveEvent
+from app.models.enums import ArchiveAction, Channel, PostFormat
+from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import ContentType, FormatRule, Network
-from app.services.channel_capabilities import RECORDS, format_rule
+from app.services.channel_capabilities import RECORDS, format_rule, parse_aspect_ratio
+
+VIDEO_FIELD: Final = "video_asset_id"
+VIDEO_NOT_ACCEPTED: Final = "video_not_accepted"
+_MS_PER_SECOND: Final = 1000
 
 # The registry content type each video format is published as.
 CONTENT_TYPE_BY_FORMAT: Final[Mapping[PostFormat, ContentType]] = MappingProxyType(
@@ -23,3 +38,70 @@ def video_rule(channel: Channel, post_format: PostFormat) -> FormatRule | None:
     if content_type is None or record is None:
         return None
     return format_rule(record, content_type)
+
+
+@dataclass(frozen=True, slots=True)
+class VideoChoice:
+    # The uploaded video a save names for a version of this study, channel and format.
+    asset_id: UUID
+    study_id: UUID
+    channel: Channel
+    post_format: PostFormat
+
+
+async def check_video_asset(db: AsyncSession, ctx: TenantContext, choice: VideoChoice) -> None:
+    """Refuse a video a version of this format can't use.
+
+    It must be an uploaded video of the creative's study that the caller can see, still in the
+    library, and inside the channel's rule for the format (type, duration, width:height).
+
+    Raises:
+        NotFoundError: no such uploaded video in the study (another tenant's or study's, an
+            image, a generated file).
+        AssetArchivedError: the video was removed from the library.
+        FieldValidationError: the channel does not take it (type video_not_accepted).
+    """
+    asset = await db.scalar(
+        select(Asset).where(
+            Asset.tenant_id == ctx.tenant_id,
+            Asset.id == choice.asset_id,
+            Asset.origin == AssetOrigin.UPLOADED.value,
+            Asset.study_id == choice.study_id,
+            Asset.study_id.in_(ctx.study_ids),
+            Asset.mime_type.in_(tuple(VIDEO_EXTENSIONS)),
+        )
+    )
+    if asset is None:
+        raise NotFoundError("Uploaded video not found in this creative's study.")
+    # The latest archive event decides, as app.services.assets.archived_states reads it.
+    latest = await db.scalar(
+        select(AssetArchiveEvent.action)
+        .where(AssetArchiveEvent.tenant_id == ctx.tenant_id, AssetArchiveEvent.asset_id == asset.id)
+        .order_by(AssetArchiveEvent.created_at.desc(), AssetArchiveEvent.id.desc())
+        .limit(1)
+    )
+    if latest is ArchiveAction.ARCHIVED:
+        raise AssetArchivedError()
+    problem = video_problem(asset, video_rule(choice.channel, choice.post_format))
+    if problem is not None:
+        raise FieldValidationError(VIDEO_FIELD, problem, VIDEO_NOT_ACCEPTED)
+
+
+def video_problem(asset: Asset, rule: FormatRule | None) -> str | None:
+    # Why the channel's rule refuses this video, or None when it takes it.
+    if rule is None:
+        return "this channel takes no video for this post format"
+    if asset.mime_type not in rule.mime_types:
+        return f"the channel takes {', '.join(rule.mime_types)} for this post format"
+    duration_ms = 0 if asset.duration_ms is None else asset.duration_ms
+    shortest, longest = rule.min_duration_seconds, rule.max_duration_seconds
+    if shortest is not None and duration_ms < shortest * _MS_PER_SECOND:
+        return f"must be at least {shortest} seconds long"
+    if longest is not None and duration_ms > longest * _MS_PER_SECOND:
+        return f"must be at most {longest} seconds long"
+    shape = Fraction(max(asset.width_px, 1), max(asset.height_px, 1))
+    narrowest = None if rule.min_aspect_ratio is None else parse_aspect_ratio(rule.min_aspect_ratio)
+    widest = None if rule.max_aspect_ratio is None else parse_aspect_ratio(rule.max_aspect_ratio)
+    if (narrowest is not None and shape < narrowest) or (widest is not None and shape > widest):
+        return f"width:height must be between {rule.min_aspect_ratio} and {rule.max_aspect_ratio}"
+    return None

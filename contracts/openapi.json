@@ -21027,7 +21027,7 @@
                 "type": "null"
               }
             ],
-            "description": "The version's image; null when none yet."
+            "description": "The version's image, or for a video format its uploaded video (video_asset_id); null when none yet."
           },
           "study": {
             "$ref": "#/components/schemas/ManifestStudy"
@@ -21049,7 +21049,7 @@
             },
             "type": "array",
             "title": "Validation Runs",
-            "description": "Latest stored run per required input kind (brief, caption text, image)."
+            "description": "Latest stored run per required input kind (brief, caption text, and the image, or the video for a video format: the video run is the reference to the NRC-9 validation that cleared asset)."
           },
           "media_authorizations": {
             "items": {
@@ -24227,6 +24227,19 @@
             "title": "Video Script",
             "description": "Video formats only (media_kind video): what the video says and shows, in order. Refused on image formats (422, type not_on_format), as image_text is refused on video formats."
           },
+          "video_asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Asset Id",
+            "description": "Video formats only: an uploaded video of the creative's study that passed inspection (an asset_id from GET /media) and meets the channel's limits for the format (type, duration, width:height). Refused on image formats (422, type not_on_format)."
+          },
           "language": {
             "$ref": "#/components/schemas/Language"
           },
@@ -24499,6 +24512,19 @@
             "title": "Video Script",
             "description": "Video formats: the script; null when none."
           },
+          "video_asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Asset Id",
+            "description": "Video formats: the uploaded video of this version; null until one is chosen."
+          },
           "language": {
             "$ref": "#/components/schemas/Language"
           },
@@ -24577,6 +24603,7 @@
           "caption",
           "image_text",
           "video_script",
+          "video_asset_id",
           "language",
           "channel",
           "post_format",
@@ -24643,6 +24670,19 @@
             ],
             "title": "Video Script",
             "description": "Video formats only (media_kind video): what the video says and shows, in order. Refused on image formats (422, type not_on_format), as image_text is refused on video formats."
+          },
+          "video_asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Asset Id",
+            "description": "Video formats only: an uploaded video of the creative's study that passed inspection (an asset_id from GET /media) and meets the channel's limits for the format (type, duration, width:height). Refused on image formats (422, type not_on_format)."
           },
           "headline": {
             "anyOf": [
@@ -24867,6 +24907,19 @@
             "title": "Video Script",
             "description": "Video formats: the script; null when none."
           },
+          "video_asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Asset Id",
+            "description": "Video formats: the uploaded video of this version; null until one is chosen."
+          },
           "study_snapshot_id": {
             "type": "string",
             "format": "uuid",
@@ -24929,6 +24982,7 @@
           "caption",
           "image_text",
           "video_script",
+          "video_asset_id",
           "study_snapshot_id",
           "language",
           "channel",
@@ -27433,6 +27487,18 @@
           "height_px": {
             "type": "integer",
             "title": "Height Px"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms",
+            "description": "Videos only (NRC-9): the inspected duration in milliseconds."
           }
         },
         "type": "object",

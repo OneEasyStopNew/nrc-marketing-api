@@ -33,6 +33,11 @@ from app.schemas.validations import ValidationRunSummary
 
 _SITE_HELP = "One of the study snapshot's sites, exactly; leave out when not tied to one site."
 _LINK_HELP = "https only."
+_VIDEO_ASSET_HELP = (
+    "Video formats only: an uploaded video of the creative's study that passed inspection (an "
+    "asset_id from GET /media) and meets the channel's limits for the format (type, duration, "
+    "width:height). Refused on image formats (422, type not_on_format)."
+)
 _VIDEO_SCRIPT_HELP = (
     "Video formats only (media_kind video): what the video says and shows, in order. Refused "
     "on image formats (422, type not_on_format), as image_text is refused on video formats."
@@ -47,6 +52,7 @@ class CreativeCreate(RequestModel):
         default=None, description="Leave out for an image without text. Image formats only."
     )
     video_script: VideoScriptText | None = Field(default=None, description=_VIDEO_SCRIPT_HELP)
+    video_asset_id: UUID | None = Field(default=None, description=_VIDEO_ASSET_HELP)
     language: Language
     channel: Channel
     post_format: PostFormat
@@ -74,6 +80,7 @@ class CreativeUpdate(RequestModel):
     caption: CaptionText | None = None
     image_text: ImageText | None = None
     video_script: VideoScriptText | None = Field(default=None, description=_VIDEO_SCRIPT_HELP)
+    video_asset_id: UUID | None = Field(default=None, description=_VIDEO_ASSET_HELP)
     headline: HeadlineText | None = None
     call_to_action: CallToAction | None = None
     destination_url: DestinationUrl | None = Field(default=None, description=_LINK_HELP)
@@ -120,6 +127,9 @@ class CreativeRead(_BriefFields):
     caption: str | None
     image_text: str | None = Field(description="Null when the image has no text.")
     video_script: str | None = Field(description="Video formats: the script; null when none.")
+    video_asset_id: UUID | None = Field(
+        description="Video formats: the uploaded video of this version; null until one is chosen."
+    )
     language: Language
     channel: Channel
     post_format: PostFormat
@@ -153,6 +163,9 @@ class CreativeVersionRead(_BriefFields):
     caption: str | None
     image_text: str | None
     video_script: str | None = Field(description="Video formats: the script; null when none.")
+    video_asset_id: UUID | None = Field(
+        description="Video formats: the uploaded video of this version; null until one is chosen."
+    )
     study_snapshot_id: UUID
     language: Language
     channel: Channel

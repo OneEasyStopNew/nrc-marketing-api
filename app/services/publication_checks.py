@@ -15,7 +15,6 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from fractions import Fraction
 from types import MappingProxyType
@@ -31,7 +30,12 @@ from app.models.enums import IdentifiablePerson, MediaKind, RecruitmentStatus, m
 from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import CapabilityRecord, ContentType, FormatRule, Network
 from app.schemas.uploads import AuthorizationStatus
-from app.services.channel_capabilities import capability_record, format_rule, instagram
+from app.services.channel_capabilities import (
+    capability_record,
+    format_rule,
+    instagram,
+    parse_aspect_ratio,
+)
 from app.services.eligibility import assert_generation_allowed
 from app.services.uploads import authorization_status
 
@@ -508,15 +512,6 @@ def check_caption(network: Network, caption: str | None) -> None:
     mentions = len(_MENTION.findall(caption))
     if mentions > max_mentions:
         raise blocked(BlockReason.CAPTION_TOO_MANY_MENTIONS, count=mentions, max=max_mentions)
-
-
-def parse_aspect_ratio(value: str) -> Fraction:
-    # "4:5", "1.91:1", "0.01:1" as exact fractions. Registry values, so a bad one is a bug.
-    try:
-        width, height = (Decimal(part) for part in value.split(":"))
-        return Fraction(width) / Fraction(height)
-    except (InvalidOperation, ValueError, ZeroDivisionError) as error:
-        raise ValueError(f"invalid aspect ratio in the capability registry: {value!r}") from error
 
 
 def _check_shape(limits: ItemLimits, width: int, height: int) -> None:

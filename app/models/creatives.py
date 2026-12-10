@@ -40,6 +40,7 @@ class CreativeVersion(Base):
             ["tenant_id", "study_snapshot_id"],
             ["study_snapshots.tenant_id", "study_snapshots.id"],
         ),
+        ForeignKeyConstraint(["tenant_id", "video_asset_id"], ["assets.tenant_id", "assets.id"]),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -52,6 +53,9 @@ class CreativeVersion(Base):
     image_text: Mapped[str | None] = mapped_column(Text)
     # Video formats only (NRC-9): what the video says and shows, in order. Null for images.
     video_script: Mapped[str | None] = mapped_column(Text)
+    # Video formats only: the uploaded video (an asset of the creative's study). Null until one is
+    # chosen, and always for images. Choosing another video makes a new version.
+    video_asset_id: Mapped[UUID | None]
     # Brief fields (NRC-2); null when not filled in. headline is the link headline under the image.
     headline: Mapped[str | None] = mapped_column(Text)
     call_to_action: Mapped[CallToAction | None] = mapped_column(enum_column(CallToAction))

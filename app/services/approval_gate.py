@@ -52,6 +52,7 @@ from app.models import (
     ValidationRun,
 )
 from app.models.enums import (
+    VIDEO_POST_FORMATS,
     Channel,
     ExecutionState,
     IdentifiablePerson,
@@ -87,8 +88,11 @@ from app.services.approval_placement import DispatchPlacement, missing_fields
 from app.services.image_run_pins import ImageRunPin
 from app.services.validations import input_hash
 
-# Formats published as an image: the version needs a validated image to be approved.
+# Formats published as an image: the version needs a validated image to be approved. Video
+# formats (VIDEO_POST_FORMATS) need a validated video instead (NRC-9).
 IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE})
+# Kinds whose run checks a stored file, pinned by asset, stored version and checksum.
+MEDIA_KINDS: Final = frozenset({ValidationInputKind.IMAGE, ValidationInputKind.VIDEO})
 _KIND_ORDER: Final = tuple(ValidationInputKind)
 # Outcomes from least to most strict, and the rule results a person must still settle (as in
 # app.services.rules).
@@ -144,7 +148,8 @@ class StoredRun:
     policy_bundle_version: int
     rule_results: tuple[RuleResult, ...]
     coverage_gaps: tuple[CoverageGap, ...] = ()
-    # Image runs: the stored image the run checked (None: it names none, so it clears nothing).
+    # Image and video runs: the stored file the run checked (None: it names none, so it clears
+    # nothing).
     image_pin: ImageRunPin | None = None
 
 
@@ -194,8 +199,9 @@ class Evaluation:
 VersionKey = tuple[UUID, int]
 # (creative_id, version, input kind, input_hash): what a current brief or caption run checked.
 _ExpectedRun = tuple[UUID, int, ValidationInputKind, str]
-# (creative_id, version, checksum, stored image): what a current image run has checked.
-_ExpectedImage = tuple[UUID, int, str, ImageRunPin]
+# (creative_id, version, image or video, checksum, stored file): what a current media run has
+# checked.
+_ExpectedMedia = tuple[UUID, int, ValidationInputKind, str, ImageRunPin]
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,6 +219,7 @@ class _VersionRow:
     destination_url: str | None
     snapshot_id: UUID
     snapshot_version: int
+    video_asset_id: UUID | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,10 +269,10 @@ class StateLoader:
             return {}
         found = sorted(rows)
         authors = await self._authors(found)
-        images = await self._images(found)
+        images = await self._media(rows)
         policy = await self.policy()
         runs = await self._latest_runs(
-            found, _expected_runs(rows), _expected_images(images), policy
+            found, _expected_runs(rows), _expected_media(rows, images), policy
         )
         snapshots = await self._latest_snapshots({row.study_id for row in rows.values()})
         return {
@@ -301,6 +308,7 @@ class StateLoader:
                 CreativeVersion.destination_url,
                 StudySnapshot.id.label("snapshot_id"),
                 StudySnapshot.version.label("snapshot_version"),
+                CreativeVersion.video_asset_id,
             )
             .join(
                 CreativeVersion,
@@ -336,6 +344,7 @@ class StateLoader:
                 destination_url=row.destination_url,
                 snapshot_id=row.snapshot_id,
                 snapshot_version=row.snapshot_version,
+                video_asset_id=row.video_asset_id,
             )
             for row in result
         }
@@ -365,11 +374,47 @@ class StateLoader:
             for creative_id, version in keys
         }
 
+    async def _media(self, rows: Mapping[VersionKey, _VersionRow]) -> dict[VersionKey, _Image]:
+        # The file each version is published with: the chosen upload of a video version (NRC-9),
+        # or the newest image of any other version. A video version never takes an image.
+        videos = {key: row for key, row in rows.items() if row.post_format in VIDEO_POST_FORMATS}
+        images = await self._images(sorted(rows.keys() - videos.keys()))
+        chosen = {row.video_asset_id for row in videos.values() if row.video_asset_id is not None}
+        uploads = await self._videos(chosen)
+        for key, row in videos.items():
+            video = None if row.video_asset_id is None else uploads.get(row.video_asset_id)
+            if video is not None:
+                images[key] = video
+        return images
+
+    async def _videos(self, asset_ids: set[UUID]) -> dict[UUID, _Image]:
+        # Uploaded videos by id, each with its upload's usage authorization and its uploader.
+        if not asset_ids:
+            return {}
+        result = await self._db.execute(
+            select(Asset, MediaUpload)
+            .outerjoin(
+                MediaUpload,
+                and_(MediaUpload.tenant_id == Asset.tenant_id, MediaUpload.id == Asset.upload_id),
+            )
+            .where(Asset.tenant_id == self._tenant_id, Asset.id.in_(asset_ids))
+        )
+        return {
+            asset.id: _Image(
+                asset=_manifest_asset(asset),
+                media=[] if upload is None else [_authorization(upload)],
+                generated_by=asset.created_by,
+            )
+            for asset, upload in result
+        }
+
     async def _images(self, keys: Sequence[VersionKey]) -> dict[VersionKey, _Image]:
         # The newest image stored for each version (as GET /creatives shows it), the usage
         # authorization of its upload if it came from one, and who generated or attached it.
         # Generated images and uploads' Instagram copies (NRC-15) belong to a version; an
         # upload's copy carries the upload's authorization through upload_id.
+        if not keys:
+            return {}
         result = await self._db.execute(
             select(Asset, MediaUpload)
             .outerjoin(
@@ -393,15 +438,7 @@ class StateLoader:
             if asset.creative_id is None or asset.creative_version is None:
                 continue
             images[(asset.creative_id, asset.creative_version)] = _Image(
-                asset=ManifestAsset(
-                    asset_id=asset.id,
-                    checksum_sha256=asset.checksum_sha256,
-                    s3_version_id=asset.s3_version_id,
-                    mime_type=asset.mime_type,
-                    size_bytes=asset.size_bytes,
-                    width_px=asset.width_px,
-                    height_px=asset.height_px,
-                ),
+                asset=_manifest_asset(asset),
                 media=[] if upload is None else [_authorization(upload)],
                 generated_by=asset.created_by,
             )
@@ -411,23 +448,23 @@ class StateLoader:
         self,
         keys: Sequence[VersionKey],
         expected: Sequence[_ExpectedRun],
-        expected_images: Sequence[_ExpectedImage],
+        expected_media: Sequence[_ExpectedMedia],
         policy: PolicySummary | None,
     ) -> dict[VersionKey, dict[ValidationInputKind, StoredRun]]:
         # Per version and input kind, the newest succeeded run that is current (the active
-        # policy's bundle and version, the content's input_hash now and, for the image, the
-        # exact stored image); without one, the newest succeeded run, which the gate reports as
-        # stale.
+        # policy's bundle and version, the content's input_hash now and, for the image or video,
+        # the exact stored file); without one, the newest succeeded run, which the gate reports
+        # as stale.
         pins = image_run_pins.IMAGE_RUN_PINS
         content: list[ColumnElement[bool]] = [
             and_(
                 ValidationRun.creative_id == creative_id,
                 ValidationRun.creative_version == version,
-                ValidationRun.input_kind == ValidationInputKind.IMAGE,
+                ValidationRun.input_kind == kind,
                 ValidationRun.input_hash == checksum,
                 pins.pinned_to(pin),
             )
-            for creative_id, version, checksum, pin in expected_images
+            for creative_id, version, kind, checksum, pin in expected_media
         ]
         if expected:
             content.append(
@@ -482,7 +519,7 @@ class StateLoader:
                 policy_bundle_version=run.policy_bundle_version,
                 rule_results=tuple(stored.rule_results),
                 coverage_gaps=tuple(stored.coverage_gaps),
-                image_pin=pins.pin_of(run) if run.input_kind is ValidationInputKind.IMAGE else None,
+                image_pin=pins.pin_of(run) if run.input_kind in MEDIA_KINDS else None,
             )
         return runs
 
@@ -531,15 +568,38 @@ def _expected_runs(rows: Mapping[VersionKey, _VersionRow]) -> list[_ExpectedRun]
     return expected
 
 
-def _expected_images(images: Mapping[VersionKey, _Image]) -> list[_ExpectedImage]:
-    # The image of each version, when it has a stored object version (an image without one is
-    # never cleared, so no run of it is current).
-    expected: list[_ExpectedImage] = []
-    for (creative_id, version), image in images.items():
+def _expected_media(
+    rows: Mapping[VersionKey, _VersionRow], images: Mapping[VersionKey, _Image]
+) -> list[_ExpectedMedia]:
+    # The image or video of each version, when it has a stored object version (a file without
+    # one is never cleared, so no run of it is current).
+    expected: list[_ExpectedMedia] = []
+    for key, image in images.items():
         pin = _image_pin(image.asset)
         if pin is not None:
-            expected.append((creative_id, version, image.asset.checksum_sha256, pin))
+            kind = _media_kind(rows[key].post_format)
+            expected.append((*key, kind, image.asset.checksum_sha256, pin))
     return expected
+
+
+def _media_kind(post_format: PostFormat) -> ValidationInputKind:
+    # Which validation checks a version's file: video for a video format, else image.
+    if post_format in VIDEO_POST_FORMATS:
+        return ValidationInputKind.VIDEO
+    return ValidationInputKind.IMAGE
+
+
+def _manifest_asset(asset: Asset) -> ManifestAsset:
+    return ManifestAsset(
+        asset_id=asset.id,
+        checksum_sha256=asset.checksum_sha256,
+        s3_version_id=asset.s3_version_id,
+        mime_type=asset.mime_type,
+        size_bytes=asset.size_bytes,
+        width_px=asset.width_px,
+        height_px=asset.height_px,
+        duration_ms=asset.duration_ms,
+    )
 
 
 def _version_state(
@@ -635,6 +695,8 @@ def required_kinds(
         kinds.add(ValidationInputKind.TEXT)
     if post_format in IMAGE_POST_FORMATS:
         kinds.add(ValidationInputKind.IMAGE)
+    if post_format in VIDEO_POST_FORMATS:
+        kinds.add(ValidationInputKind.VIDEO)
     return frozenset(kinds)
 
 
@@ -840,8 +902,8 @@ def _content_hash(
     kind: ValidationInputKind, *, prompt: str, caption: str | None, checksum: str | None
 ) -> str | None:
     # What a current run of this kind must have checked. None: nothing to check (no caption or
-    # no image yet). Brief and caption hashes are the ones the validation worker stores.
-    if kind is ValidationInputKind.IMAGE:
+    # no image or video yet). Brief and caption hashes are the ones the validation worker stores.
+    if kind in MEDIA_KINDS:
         return checksum
     if kind is ValidationInputKind.TEXT:
         return None if caption is None else input_hash(kind, caption)
@@ -867,6 +929,7 @@ def _run_gate(
     policy: ManifestPolicy | None,
 ) -> tuple[list[ApprovalBlocker], list[RequiredAdjudication]]:
     is_image = kind is ValidationInputKind.IMAGE
+    is_media = kind in MEDIA_KINDS
     if run is None:
         code = BlockerCode.IMAGE_NOT_VALIDATED if is_image else BlockerCode.VALIDATION_MISSING
         return [_blocker(code, kind=kind)], []
@@ -878,7 +941,7 @@ def _run_gate(
         or run.policy_bundle_version != policy.version
         or run.input_hash != expected_hash
         # Equal bytes are not enough: the run must have checked this asset's stored version.
-        or (is_image and (expected_pin is None or run.image_pin != expected_pin))
+        or (is_media and (expected_pin is None or run.image_pin != expected_pin))
     ):
         code = BlockerCode.IMAGE_NOT_VALIDATED if is_image else BlockerCode.VALIDATION_STALE
         return [_blocker(code, kind=kind, run_id=run.id)], []

@@ -10,6 +10,8 @@ How a channel plugs in (no schema change per channel):
 """
 
 from collections.abc import Mapping
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from types import MappingProxyType
 from typing import Final
 
@@ -38,6 +40,7 @@ __all__ = [
     "availability",
     "capability_record",
     "format_rule",
+    "parse_aspect_ratio",
     "publishable_types",
     "render_matrix",
 ]
@@ -81,6 +84,15 @@ def capability_record(network: str) -> CapabilityRecord | None:
 
 def format_rule(record: CapabilityRecord, content_type: ContentType) -> FormatRule | None:
     return next((rule for rule in record.formats if rule.content_type is content_type), None)
+
+
+def parse_aspect_ratio(value: str) -> Fraction:
+    # "4:5", "1.91:1", "0.01:1" as exact fractions. Registry values, so a bad one is a bug.
+    try:
+        width, height = (Decimal(part) for part in value.split(":"))
+        return Fraction(width) / Fraction(height)
+    except (InvalidOperation, ValueError, ZeroDivisionError) as error:
+        raise ValueError(f"invalid aspect ratio in the capability registry: {value!r}") from error
 
 
 def availability(state: AccountState, record: CapabilityRecord | None) -> Availability:

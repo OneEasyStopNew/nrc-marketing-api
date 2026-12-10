@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import TenantContext
 from app.core.errors import (
+    AppError,
     FieldValidationError,
     NotFoundError,
     StudyClosedError,
@@ -36,7 +37,8 @@ from app.schemas.creatives import (
     CreativeVersionRead,
 )
 from app.schemas.validations import ValidationRunSummary
-from app.services import approval_invalidations, briefs, idempotency, policies
+from app.services import approval_invalidations, briefs, idempotency, policies, video_formats
+from app.services.video_formats import VideoChoice
 
 CREATE_ROUTE: Final = "POST /creatives"
 # Columns of creative_versions that hold the brief fields, named like the API fields.
@@ -72,10 +74,11 @@ async def create_creative(
     briefs.check_site(brief["site"], snapshot.facts)
     briefs.check_channel_fields(data.channel, data.post_format, brief)
     briefs.check_format_fields(
-        data.channel,
-        data.post_format,
-        {"image_text": data.image_text, "video_script": data.video_script},
+        data.channel, data.post_format, {name: getattr(data, name) for name in MEDIA_FIELDS}
     )
+    if data.video_asset_id is not None:
+        choice = VideoChoice(data.video_asset_id, data.study_id, data.channel, data.post_format)
+        await video_formats.check_video_asset(db, ctx, choice)
     creative_id = uuid4()
     db.add(
         Creative(
@@ -99,6 +102,7 @@ async def create_creative(
             caption=data.caption,
             image_text=data.image_text,
             video_script=data.video_script,
+            video_asset_id=data.video_asset_id,
             **brief,
             study_snapshot_id=snapshot.id,
             language=data.language,
@@ -123,6 +127,7 @@ async def get_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) 
             CreativeVersion.caption,
             CreativeVersion.image_text,
             CreativeVersion.video_script,
+            CreativeVersion.video_asset_id,
             *BRIEF_COLUMNS,
             CreativeVersion.language,
             CreativeVersion.channel,
@@ -169,24 +174,27 @@ async def update_creative(
         NotFoundError: no such creative visible to the caller.
         VersionConflictError: someone saved a newer version first (details has current_version).
     """
-    new_version = await db.scalar(
-        update(Creative)
-        .where(
-            *visible_to(ctx),
-            Creative.id == creative_id,
-            Creative.current_version == expected_version,
+    bumped = (
+        await db.execute(
+            update(Creative)
+            .where(
+                *visible_to(ctx),
+                Creative.id == creative_id,
+                Creative.current_version == expected_version,
+            )
+            .values(current_version=Creative.current_version + 1, updated_at=func.now())
+            .returning(Creative.current_version, Creative.study_id)
+            .execution_options(synchronize_session=False)
         )
-        .values(current_version=Creative.current_version + 1, updated_at=func.now())
-        .returning(Creative.current_version)
-        .execution_options(synchronize_session=False)
-    )
-    if new_version is None:
+    ).one_or_none()
+    if bumped is None:
         current = await db.scalar(
             select(Creative.current_version).where(*visible_to(ctx), Creative.id == creative_id)
         )
         if current is None:
             raise NotFoundError("Creative not found.")
         raise VersionConflictError(details={"current_version": current})
+    new_version, study_id = bumped
 
     base = (
         await db.execute(
@@ -210,13 +218,19 @@ async def update_creative(
         except FieldValidationError:
             await db.rollback()  # undo the version bump above
             raise
+    # Read from the request model, not the JSON dump: video_asset_id stays a UUID.
     media_fields = {
-        name: fields.get(name, getattr(base, name)) for name in ("image_text", "video_script")
+        name: getattr(changes if name in changes.model_fields_set else base, name)
+        for name in MEDIA_FIELDS
     }
+    new_video = changes.video_asset_id if "video_asset_id" in fields else None
     try:
         briefs.check_channel_fields(base.channel, base.post_format, brief)
         briefs.check_format_fields(base.channel, base.post_format, media_fields)
-    except FieldValidationError:
+        if new_video is not None:
+            choice = VideoChoice(new_video, study_id, base.channel, base.post_format)
+            await video_formats.check_video_asset(db, ctx, choice)
+    except AppError:
         await db.rollback()  # undo the version bump above
         raise
     db.add(
@@ -227,8 +241,7 @@ async def update_creative(
             version=new_version,
             prompt=fields.get("current_prompt", base.prompt),
             caption=fields.get("caption", base.caption),
-            image_text=media_fields["image_text"],
-            video_script=media_fields["video_script"],
+            **media_fields,
             **brief,
             study_snapshot_id=base.study_snapshot_id,
             language=base.language,
@@ -260,6 +273,7 @@ async def list_versions(
             CreativeVersion.caption,
             CreativeVersion.image_text,
             CreativeVersion.video_script,
+            CreativeVersion.video_asset_id,
             *BRIEF_COLUMNS,
             CreativeVersion.study_snapshot_id,
             CreativeVersion.language,
@@ -361,6 +375,8 @@ _RECRUITMENT_OVER_MESSAGES: Final = MappingProxyType(
 
 
 _BRIEF_NAMES: Final = frozenset(field.value for field in BriefField)
+# Content fields of one kind of media (app.services.briefs refuses them on the other kind).
+MEDIA_FIELDS: Final = ("image_text", "video_script", "video_asset_id")
 _KIND_ORDER: Final = MappingProxyType(
     {kind: index for index, kind in enumerate(ValidationInputKind)}
 )
