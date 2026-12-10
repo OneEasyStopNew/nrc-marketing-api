@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import boto3
 from botocore.config import Config
@@ -44,6 +44,10 @@ _MISSING_OBJECT_CODES = frozenset({"404", "NoSuchKey", "NoSuchVersion", "NotFoun
 # The only folders the upload cleanup job (app.workers.cleanup) may list or delete in. Anything
 # else in the bucket (policy sources, evidence) is never touched.
 CLEANUP_PREFIXES: Final = (f"{UPLOAD_FOLDER}/", f"{GENERATED_IMAGE_FOLDER}/")
+# Analytics exports (NRC-45): one key per export, deleted with every version when it expires.
+ANALYTICS_EXPORT_FOLDER: Final = "analytics-exports"
+ANALYTICS_EXPORT_DOC_TYPE: Final = "analytics-export"
+ANALYTICS_EXPORT_RETENTION: Final = "short-lived"
 # S3 DeleteObjects takes at most this many keys per call.
 DELETE_BATCH_MAX: Final = 1000
 # download_to reads and writes in chunks of this size.
@@ -159,6 +163,17 @@ def _full_object_sha256(checksum: str | None) -> str | None:
     return digest.hex() if len(digest) == hashlib.sha256().digest_size else None
 
 
+def analytics_export_key(tenant_id: UUID, export_id: UUID, extension: str) -> str:
+    # Fixed per export, so a retried run overwrites its own key instead of adding another file.
+    return f"{ANALYTICS_EXPORT_FOLDER}/{tenant_id}/{export_id}.{extension}"
+
+
+def _check_export_scope(key: str) -> None:
+    # A programming-error guard: the export methods never touch keys outside their folder.
+    if not key.startswith(f"{ANALYTICS_EXPORT_FOLDER}/"):
+        raise ValueError("Key is outside the analytics export folder")
+
+
 def new_upload_key(content_type: str) -> str:
     # Callers validate the type first; this guards a programming error, not a job path.
     ext = UPLOAD_EXTENSIONS.get(content_type)
@@ -245,21 +260,83 @@ class ObjectStorage:
         )
 
     async def presigned_get(
-        self, key: str, *, version_id: str | None = None, expires_in: int
+        self,
+        key: str,
+        *,
+        version_id: str | None = None,
+        expires_in: int,
+        download_name: str | None = None,
     ) -> str:
+        # download_name: the browser saves the file under it (an attachment), e.g. exports.
         ttl = min(expires_in, self._max_url_ttl)
-        return await asyncio.to_thread(self._presign, key, version_id, ttl)
+        return await asyncio.to_thread(self._presign, key, version_id, ttl, download_name)
 
-    def _presign(self, key: str, version_id: str | None, expires_in: int) -> str:
+    def _presign(
+        self, key: str, version_id: str | None, expires_in: int, download_name: str | None = None
+    ) -> str:
         params: dict[str, Any] = {"Bucket": self._bucket, "Key": key}
         if version_id:
             params["VersionId"] = version_id
+        if download_name:
+            params["ResponseContentDisposition"] = f'attachment; filename="{download_name}"'
         try:
             return self._client.generate_presigned_url(
                 "get_object", Params=params, ExpiresIn=expires_in
             )
         except BotoCoreError, ClientError:
             raise StorageError from None
+
+    async def save_analytics_export(
+        self, key: str, content: bytes, *, content_type: str
+    ) -> StoredObject:
+        """Store one export file under its fixed key (analytics_export_key).
+
+        Raises:
+            ValueError: the key is outside the export folder.
+            StorageError: storage could not be reached.
+        """
+        _check_export_scope(key)
+        digest = hashlib.sha256(content).digest()
+        tagging = f"doc-type={ANALYTICS_EXPORT_DOC_TYPE}&retention={ANALYTICS_EXPORT_RETENTION}"
+        try:
+            response = await asyncio.to_thread(
+                self._client.put_object,
+                Bucket=self._bucket,
+                Key=key,
+                Body=content,
+                ContentType=content_type,
+                ChecksumSHA256=base64.b64encode(digest).decode("ascii"),
+                Tagging=tagging,
+            )
+        except BotoCoreError, ClientError:
+            raise StorageError from None
+        return StoredObject(
+            bucket=self._bucket,
+            key=key,
+            version_id=response.get("VersionId"),
+            size_bytes=len(content),
+            checksum_sha256=digest.hex(),
+            content_type=content_type,
+        )
+
+    async def delete_analytics_export(self, key: str) -> bool:
+        """Permanently delete every version and delete marker of exactly this export key.
+
+        Returns True when none is left (also when there was none), False when storage refused
+        some, which the next sweep tries again.
+
+        Raises:
+            ValueError: the key is outside the export folder.
+            StorageError: storage could not be reached.
+        """
+        _check_export_scope(key)
+        page = await asyncio.to_thread(self._list_versions, key, None, None, DELETE_BATCH_MAX)
+        # The prefix also matches longer keys; only this exact key is deleted.
+        versions = [version for version in page.versions if version.key == key]
+        if not versions:
+            return page.next_key_marker is None
+        result = await asyncio.to_thread(self._delete_versions, versions)
+        return not result.failed and page.next_key_marker is None
 
     async def read(self, key: str, *, version_id: str | None = None) -> bytes:
         return await asyncio.to_thread(self._read, key, version_id)

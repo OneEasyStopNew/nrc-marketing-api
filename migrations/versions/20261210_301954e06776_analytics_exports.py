@@ -11,12 +11,12 @@ prefix. The new CHECK is looser than the old one, so every existing row still pa
 outbox_events once under its lock, as 8e41b6d0a7c3 did.
 
 Grants: marketing_app requests and reads exports (SELECT, INSERT); marketing_worker builds and
-expires them (SELECT, and UPDATE of the state and file columns only). analytics_exports_to_sweep() is the expiry sweep's only
-cross-tenant read: a SECURITY DEFINER function returning ids of stored files past their expiry,
-with the same deployment requirements as lease_outbox_events() (20261109_ffd6ebe6b868): the
-function owner (the role running this migration) owns the table, neither login role is a member
-of it, and only marketing_worker gets EXECUTE. The owner-only SELECT policy lets it see every
-tenant's rows.
+expires them (SELECT, and UPDATE of the state and file columns only).
+analytics_exports_to_sweep() is the expiry sweep's only cross-tenant read: a SECURITY DEFINER
+function returning ids of stored files past their expiry, with the same deployment requirements
+as lease_outbox_events() (20261109_ffd6ebe6b868): the function owner (the role running this
+migration) owns the table, neither login role is a member of it, and only marketing_worker gets
+EXECUTE. The owner-only SELECT policy lets it see every tenant's rows.
 
 Revision ID: 301954e06776
 Revises: b5d2e8a4c6f1
