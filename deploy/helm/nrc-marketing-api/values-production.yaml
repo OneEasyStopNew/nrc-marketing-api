@@ -1,0 +1,168 @@
+# Production (AWS account 694702802041, us-east-1, EKS nrc-prod, namespace nrc-marketing).
+# Same account and Terraform module as the pre-production environment, with env="prod" (Prabhu,
+# 10 Dec). Values that exist only after the Terraform apply on Sat 12 Dec are placeholders in
+# capitals, starting REPLACE_AFTER_TF_APPLY_; the production deploy refuses to run while any is
+# left (scripts/check_placeholders.py). Prabhu fills them after the apply.
+# Each app role reads the three buckets nrc-prod-media-694702802041, nrc-prod-policy-694702802041
+# and nrc-prod-evidence-694702802041 and the nrc/prod/* secrets it needs.
+
+image:
+  # The API image, also run by the connector worker, the policy worker and the migration job;
+  # tags are immutable (the git commit). The media worker has its own repository below.
+  repository: 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-prod/marketing-api
+
+env:
+  APP_ENV: production
+  LOG_LEVEL: INFO
+  # The API is private to the web app: no /docs or /openapi.json.
+  ENABLE_DOCS: "false"
+  PYTHONDONTWRITEBYTECODE: "1"
+  COGNITO_REGION: us-east-1
+  COGNITO_USER_POOL_ID: REPLACE_AFTER_TF_APPLY_COGNITO_USER_POOL_ID
+  # The web app's public client (code + PKCE, scopes openid email profile marketing/api).
+  COGNITO_CLIENT_IDS: REPLACE_AFTER_TF_APPLY_COGNITO_WEB_CLIENT_ID
+  REQUIRED_SCOPE: marketing/api
+  # The web app's CloudFront domain, the only browser origin.
+  CORS_ORIGINS: https://REPLACE_AFTER_TF_APPLY_CLOUDFRONT_DOMAIN
+  WEB_APP_URL: https://REPLACE_AFTER_TF_APPLY_CLOUDFRONT_DOMAIN
+  AWS_REGION: us-east-1
+  AWS_S3_BUCKET: nrc-prod-media-694702802041
+  # Policy source files (NRC-4) have their own bucket.
+  POLICY_SOURCE_BUCKET: nrc-prod-policy-694702802041
+  # Live: production refuses simulated data, and live generation refuses to start without the
+  # Higgsfield key, the media bucket and live validation.
+  GENERATION_MODE: live
+  # The app's default. Each image costs real money; raise it once NRC agrees a daily budget.
+  GENERATION_DAILY_CREDIT_CEILING_PER_TENANT: "20"
+  HIGGSFIELD_MODEL: higgsfield-ai/soul/v2/standard
+  # The models the picker lists, in this order (each has approved settings in PINNED_MODELS).
+  # Soul 2 is the default; Ideogram 4.0 is the only one that writes words in the image.
+  HIGGSFIELD_MODELS: higgsfield-ai/soul/v2/standard,marketing-studio/image,ideogram/v4.0
+  # Needed by Ideogram 4.0 and Marketing Studio (NRC-10): while off, a draft with image text is
+  # refused with IMAGE_TEXT_NOT_SUPPORTED, so the words-in-image model would be listed but unusable.
+  GENERATION_PROMPT_TEMPLATES_ENABLED: "true"
+  # Higgsfield's own output CDN (not ours), the only host generated images are fetched from.
+  HIGGSFIELD_OUTPUT_HOSTS: d3u0tzju9qaucj.cloudfront.net
+  # The worker reads the key at startup through its Pod Identity role; the API never needs it.
+  HIGGSFIELD_SECRET_ID: nrc/prod/higgsfield
+  # Off: policy search stays lexical. Turning embeddings on needs the embedding model settings
+  # and a rebuild of every bundle, so it is not a values-only change.
+  EMBEDDING_MODE: "off"
+  # Validation (NRC-7 text, NRC-8 image) runs live in the connector worker: simulated runs can't
+  # be approved, and production refuses the simulator modes.
+  VALIDATION_MODEL_MODE: live
+  BEDROCK_VALIDATION_MODEL_ID: mistral.mistral-large-3-675b-instruct
+  IMAGE_VALIDATION_MODE: live
+  BEDROCK_IMAGE_MODEL_ID: mistral.mistral-large-3-675b-instruct
+  # APPROVAL_VALIDITY_DAYS is left at the app's default (30 days); the one-day value was only for
+  # demos.
+  # Live for Facebook and Instagram (NRC-14, NRC-15): the connector worker posts approved
+  # creatives through the approval guard, and refuses to start live without the guard, the Meta
+  # Secret (marketing-meta) and the media bucket. "off" stops all publishing; a tenant's
+  # emergency pause (POST /publishing-controls/pause) needs no deploy.
+  PUBLISHING_MODE: live
+  # Meta (NRC-13): development until the production Meta app passes App Review, so only people
+  # with a role on the app can connect (accounts show TEST_ONLY and can still publish). App id,
+  # secret and token key come from Secret marketing-meta (nrc/prod/meta). API Gateway drops the
+  # stage name (/prod) before the pods; this is the URI to register in the Meta app.
+  META_OAUTH_REDIRECT_URI: https://REPLACE_AFTER_TF_APPLY_API_GATEWAY_ID.execute-api.us-east-1.amazonaws.com/prod/webhooks/meta/oauth/callback
+  META_APP_MODE: development
+  # Off until NRC's real ad account exists (NRC-56): creating or changing ads answers 501 and
+  # nothing is sent to the Marketing API. No ad site presets either.
+  ADS_MODE: "off"
+  # Off with ADS_MODE: no ad account to read spend from yet (adSpendSync below is off too).
+  AD_SPEND_SYNC_ENABLED: "false"
+  # LinkedIn and TikTok stay in test mode until after go-live. They have no credentials here, so
+  # connecting answers 501; the modes are pinned so adding credentials later can't post publicly.
+  LINKEDIN_APP_MODE: development
+  TIKTOK_APP_AUDIT: unaudited
+  # Threads and X are left out: their Secrets (nrc/prod/threads, nrc/prod/x) are not wired into
+  # the chart or the deploy on main yet, and X publishing is not on main.
+
+# Built by the production deploy workflow from Secrets Manager before each upgrade
+# (docs/deploy.md, "Production"):
+#   marketing-db-app     DATABASE_URL                       from nrc/prod/db-app
+#   marketing-db-worker  DATABASE_URL, WORKER_DATABASE_URL  from nrc/prod/db-worker
+#   marketing-db-admin   MIGRATION_DATABASE_URL, APP_DB_PASSWORD, WORKER_DB_PASSWORD
+#                        from the RDS-managed admin secret (rotated) and the two above
+#   marketing-meta       META_APP_ID, META_APP_SECRET, TOKEN_ENCRYPTION_KEY from nrc/prod/meta
+secrets:
+  api: [marketing-db-app, marketing-meta]
+  worker: [marketing-db-worker, marketing-meta]
+  # The media and policy workers need no provider credentials.
+  mediaWorker: [marketing-db-worker]
+  policyWorker: [marketing-db-worker]
+  migrations: [marketing-db-admin]
+
+api:
+  # The ALB's TargetGroupBinding points at Service marketing-api:8000 (target type ip, health
+  # check /readyz).
+  name: marketing-api
+  # Two pods in different zones with a PDB of 1, so a node drain or a rollout never takes the
+  # API down.
+  replicas: 2
+  # The internal ALB sits in the private subnets the pods use: uvicorn trusts X-Forwarded-* only
+  # from them. Same CIDRs as networkPolicy.apiIngressCIDRs below.
+  forwardedAllowIps: "10.41.64.0/19,10.41.96.0/19,10.41.128.0/19"
+  serviceAccount:
+    # Existing account with the Pod Identity association nrc-prod-pod-marketing-api.
+    create: false
+    name: marketing-api
+  targetGroupBinding:
+    enabled: true
+    targetGroupARN: arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-prod-api/REPLACE_AFTER_TF_APPLY_API_TARGET_GROUP_ID
+  # The second target group, nrc-prod-webhooks: API Gateway sends /webhooks/... (the Meta OAuth
+  # callback) there, to the same Service.
+  webhookTargetGroupBinding:
+    enabled: true
+    targetGroupARN: arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-prod-webhooks/REPLACE_AFTER_TF_APPLY_WEBHOOKS_TARGET_GROUP_ID
+
+worker:
+  name: connector-worker
+  # One, as before go-live. Each outbox event is leased by one worker at a time, with a fencing
+  # heartbeat before every provider call, so a second replica is safe if the backlog needs it;
+  # it doubles the worker's database connections (docs/capacity.md). A crashed pod's lease
+  # expires and the restarted pod picks the work up.
+  replicas: 1
+  serviceAccount:
+    # Existing account with the Pod Identity association nrc-prod-pod-connector-worker.
+    create: false
+    name: connector-worker
+
+mediaWorker:
+  name: media-worker
+  image:
+    # Its own ECR repository, tagged <commit>-worker; the deploy workflow stops if it differs
+    # from its WORKER_REPOSITORY.
+    repository: 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-prod/media-worker
+  # 0, as before go-live, until GuardDuty Malware Protection for S3 is confirmed on the media and
+  # policy buckets: the worker passes a file only on GuardDuty's clean tag. While 0, uploads and
+  # policy sources stay QUARANTINED. Set 1 once Prabhu confirms the scans.
+  replicas: 0
+  serviceAccount:
+    # Existing account with the Pod Identity association nrc-prod-pod-media-worker.
+    create: false
+    name: media-worker
+
+policyWorker:
+  name: policy-worker
+  # One: it extracts only sources the media worker has made READY, so it waits while that is 0.
+  replicas: 1
+  serviceAccount:
+    # Existing account with the Pod Identity association nrc-prod-pod-policy-worker.
+    create: false
+    name: policy-worker
+
+# Off with ADS_MODE (NRC-56): no ad account to read spend from.
+adSpendSync:
+  enabled: false
+
+# Off until the VPC CNI network policy agent is confirmed on in nrc-prod; without it the policies
+# are accepted and silently ignored. The CIDRs are set, so turning it on is one line.
+networkPolicy:
+  enabled: false
+  # The internal ALB's subnets (also the pods' private subnets), the only source of API traffic.
+  apiIngressCIDRs: ["10.41.64.0/19", "10.41.96.0/19", "10.41.128.0/19"]
+  postgres:
+    # The DB subnets behind the RDS Proxy.
+    cidrs: ["10.41.224.0/22", "10.41.228.0/22", "10.41.232.0/22"]
