@@ -340,12 +340,24 @@ async def _run(judge: FakeJudge, timeline: str = TIMELINE, **kwargs: Any) -> Any
         judge,
         VIDEO,
         CONTEXT,
+        prompt=kwargs.pop("prompt", None) or build_prompt(CONTEXT, timeline, 2000, ("en",)),
         timeline=timeline,
         duration_ms=DURATION_MS,
-        max_output_tokens=2000,
         max_attempts=kwargs.pop("max_attempts", 2),
         **kwargs,
     )
+
+
+async def test_the_judge_receives_the_prompt_it_was_given_with_every_language() -> None:
+    # api#57: the worker's prompt named English and Spanish, but the judge was sent a prompt the
+    # judging module rebuilt for English only.
+    prompt = build_prompt(CONTEXT, TIMELINE, 2000, ("en", "es"))
+    judge = FakeJudge(_reply(_answer()))
+
+    await _run(judge, prompt=prompt)
+
+    assert judge.prompts == [prompt]
+    assert "Speech in English and Spanish can be judged" in judge.prompts[0].system
 
 
 async def test_an_invalid_answer_is_unable_to_assess_for_every_rule_and_never_pass() -> None:
@@ -420,13 +432,14 @@ async def test_too_many_rules_make_no_call() -> None:
     rules = tuple(JudgedRule(f"R-{i}", f"R-{i}", "t", "r") for i in range(51))
     judge = FakeJudge()
 
+    many = JudgeContext(rules=rules, evidence={})
     judgement = await run_video_judge(
         judge,
         VIDEO,
-        JudgeContext(rules=rules, evidence={}),
+        many,
+        prompt=build_prompt(many, TIMELINE, 2000, ("en",)),
         timeline=TIMELINE,
         duration_ms=DURATION_MS,
-        max_output_tokens=2000,
         max_attempts=2,
     )
 
@@ -461,7 +474,7 @@ async def test_a_fail_stands_when_the_timeline_addresses_the_checker() -> None:
 
 
 def test_the_prompt_carries_the_rules_the_timeline_and_no_exceptions() -> None:
-    prompt = build_prompt(CONTEXT, TIMELINE, 1234)
+    prompt = build_prompt(CONTEXT, TIMELINE, 1234, ("en",))
 
     assert prompt.rule_ids == RULE_IDS
     assert prompt.max_output_tokens == 1234
@@ -474,14 +487,14 @@ def test_the_prompt_carries_the_rules_the_timeline_and_no_exceptions() -> None:
 
 
 def test_an_empty_timeline_says_so_instead_of_leaving_a_blank() -> None:
-    assert "(nothing recognised)" in build_prompt(CONTEXT, "  ", 100).user
+    assert "(nothing recognised)" in build_prompt(CONTEXT, "  ", 100, ("en",)).user
 
 
 # ---- the simulator's answer verifies and is labelled
 
 
 async def test_the_simulated_judge_says_pass_with_the_label_and_verifies() -> None:
-    prompt = build_prompt(CONTEXT, TIMELINE, 100)
+    prompt = build_prompt(CONTEXT, TIMELINE, 100, ("en",))
 
     reply = await SimulatedVideoJudge().judge(VIDEO, prompt, duration_ms=DURATION_MS)
 
@@ -508,7 +521,7 @@ def test_the_judge_may_answer_the_source_in_any_case(given: str) -> None:
 
 
 def test_the_prompt_names_the_languages_the_deployment_supports() -> None:
-    english = build_prompt(CONTEXT, TIMELINE, 100).system
+    english = build_prompt(CONTEXT, TIMELINE, 100, ("en",)).system
     both = build_prompt(CONTEXT, TIMELINE, 100, ("es", "en")).system
 
     assert "Speech in English can be judged" in english
@@ -518,6 +531,6 @@ def test_the_prompt_names_the_languages_the_deployment_supports() -> None:
 
 
 def test_the_prompt_asks_for_the_sources_the_api_uses() -> None:
-    user = build_prompt(CONTEXT, TIMELINE, 100).system
+    user = build_prompt(CONTEXT, TIMELINE, 100, ("en",)).system
 
     assert '"where": "OVERLAY|AUDIO|VISUAL"' in user

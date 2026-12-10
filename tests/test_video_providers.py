@@ -162,7 +162,7 @@ def test_a_live_pegasus_client_makes_one_attempt_and_has_timeouts() -> None:
     judge = video_judge_from_settings(_live(video_model_timeout_seconds=42))
 
     assert isinstance(judge, PegasusVideoJudge)
-    config = judge._bedrock.meta.config
+    config: Any = judge._bedrock.meta.config
     assert config.retries["total_max_attempts"] == 1
     assert config.read_timeout == 42
     assert config.connect_timeout == 10
@@ -172,7 +172,7 @@ def test_a_live_transcribe_client_makes_one_attempt() -> None:
     transcriber = transcriber_from_settings(_live())
 
     assert isinstance(transcriber, AwsTranscriber)
-    config = transcriber._transcribe.meta.config
+    config: Any = transcriber._transcribe.meta.config
     assert config.retries["total_max_attempts"] == 1
     assert config.read_timeout == 5
 

@@ -5,7 +5,7 @@
 import io
 import json
 import re
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from botocore.exceptions import ClientError, ReadTimeoutError
@@ -151,8 +151,8 @@ def _transcriber(
     transcribe: FakeTranscribe, s3: FakeS3 | None = None, *, timeout: float = 5.0
 ) -> AwsTranscriber:
     return AwsTranscriber(
-        transcribe_client=transcribe,
-        s3_client=s3 or FakeS3(),
+        transcribe_client=cast(Any, transcribe),
+        s3_client=cast(Any, s3 or FakeS3()),
         output_bucket="nrc-test-media",
         output_prefix=PREFIX,
         timeout_seconds=timeout,

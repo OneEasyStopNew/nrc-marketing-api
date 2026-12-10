@@ -18,9 +18,13 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field
+
+if TYPE_CHECKING:
+    from mypy_boto3_bedrock_runtime import BedrockRuntimeClient
+    from mypy_boto3_s3 import S3Client
 
 from app.core.config import Settings
 from app.services.providers.base import (
@@ -95,8 +99,8 @@ class PegasusVideoJudge:
         self,
         *,
         model_id: str,
-        bedrock_client: Any,
-        s3_client: Any,
+        bedrock_client: BedrockRuntimeClient,
+        s3_client: S3Client,
         max_output_tokens: int,
         call_budget_seconds: float,
         max_duration_ms: int,

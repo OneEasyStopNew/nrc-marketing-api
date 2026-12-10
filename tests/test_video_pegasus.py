@@ -5,7 +5,7 @@
 import io
 import json
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from botocore.exceptions import (
@@ -97,8 +97,8 @@ def _judge(
 ) -> PegasusVideoJudge:
     return PegasusVideoJudge(
         model_id=PEGASUS_1_5_MODEL_ID,
-        bedrock_client=bedrock,
-        s3_client=s3 or FakeS3(),
+        bedrock_client=cast(Any, bedrock),
+        s3_client=cast(Any, s3 or FakeS3()),
         max_output_tokens=3000,
         call_budget_seconds=budget,
         max_duration_ms=MAX_MS,
@@ -346,8 +346,8 @@ def test_an_unsupported_model_is_a_config_error() -> None:
     with pytest.raises(ProviderConfigError, match="not a supported model"):
         PegasusVideoJudge(
             model_id="amazon.nova-pro-v1:0",
-            bedrock_client=FakeBedrock(),
-            s3_client=FakeS3(),
+            bedrock_client=cast(Any, FakeBedrock()),
+            s3_client=cast(Any, FakeS3()),
             max_output_tokens=100,
             call_budget_seconds=1,
             max_duration_ms=1000,

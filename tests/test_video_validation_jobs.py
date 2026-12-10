@@ -31,7 +31,6 @@ from app.models.enums import (
     ExecutionState,
     Language,
     PolicyLanguage,
-    ValidationInputKind,
     VideoStage,
 )
 from app.schemas.tenancy import ApprovedWording
@@ -98,22 +97,9 @@ INTERVAL_MS = 1000
 @pytest.fixture
 def graph() -> PolicyGraphImport:
     # The real synthetic graph: REC-01 to REC-06 and REC-09 are semantic (the video model decides
-    # them), REC-07 and REC-08 are checked by code. No rule of the shipped graph names video among
-    # its input kinds (which kinds a rule applies to is a policy decision), so this test copy adds
-    # video to every rule that names any kind: without it the context selects no rule.
-    base = load_synthetic_graph()
-    return base.model_copy(
-        update={
-            "nodes": [
-                node.model_copy(
-                    update={"input_kinds": [*node.input_kinds, ValidationInputKind.VIDEO]}
-                )
-                if node.input_kinds
-                else node
-                for node in base.nodes
-            ]
-        }
-    )
+    # them), REC-07 and REC-08 are checked by code. Its rules already name video among their input
+    # kinds (the policy decision of NRC-9), so the context selects them as shipped.
+    return load_synthetic_graph()
 
 
 @pytest.fixture(autouse=True)
@@ -1820,6 +1806,25 @@ async def test_a_lost_model_answer_is_never_asked_for_again(
     assert _results(done)["REC-01"] == "UNABLE_TO_ASSESS"
     assert any("MODEL_UNAVAILABLE" in r["reason"] for r in done["rule_results"] if r["reason"])
     assert _results(done)["REC-07"] == "PASS"
+
+
+async def test_the_judge_is_sent_the_prompt_that_names_every_supported_speech_language(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # api#57: the job hashed a prompt that named Spanish, while the judge was sent one that named
+    # English only, so Spanish speech could never be judged.
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig, policy_supported_languages=(PolicyLanguage.EN, PolicyLanguage.ES))
+
+    assert (await _job(sessions, queued.run_id)).state is ExecutionState.SUCCEEDED
+    assert len(rig.judge.prompts) == 1
+    assert "Speech in English and Spanish can be judged" in rig.judge.prompts[0].system
 
 
 # ---- go-live cost cap per video minute (NRC-9, F85)

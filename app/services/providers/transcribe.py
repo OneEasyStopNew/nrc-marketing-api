@@ -12,9 +12,13 @@ Runs only in workers; access comes from the default credential chain.
 import asyncio
 import hashlib
 import time
-from typing import Annotated, Any, Final, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+if TYPE_CHECKING:
+    from mypy_boto3_s3 import S3Client
+    from mypy_boto3_transcribe import TranscribeServiceClient
 
 from app.core.config import Settings
 from app.services.providers.base import (
@@ -188,8 +192,8 @@ class AwsTranscriber:
     def __init__(
         self,
         *,
-        transcribe_client: Any,
-        s3_client: Any,
+        transcribe_client: TranscribeServiceClient,
+        s3_client: S3Client,
         output_bucket: str,
         output_prefix: str,
         timeout_seconds: float,

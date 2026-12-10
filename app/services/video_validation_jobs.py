@@ -980,9 +980,9 @@ async def _judge_stage(
             tools.judge,
             ctx.video.location,
             context,
+            prompt=prompt,
             timeline=timeline,
             duration_ms=ctx.video.duration_ms,
-            max_output_tokens=settings.video_model_max_output_tokens,
             max_attempts=settings.validation_model_max_attempts,
             before_call=lambda: tools.heartbeat(db),
         )

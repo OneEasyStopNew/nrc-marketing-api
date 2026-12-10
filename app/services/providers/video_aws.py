@@ -8,7 +8,7 @@ own text can echo the request, which holds the prompt or the media location.
 import json
 import re
 from collections.abc import Callable
-from typing import Any, Final, overload
+from typing import TYPE_CHECKING, Any, Final, Literal, overload
 
 import boto3
 from botocore.config import Config
@@ -19,6 +19,13 @@ from botocore.exceptions import (
     ReadTimeoutError,
 )
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+if TYPE_CHECKING:
+    from botocore.client import BaseClient
+    from mypy_boto3_bedrock_runtime import BedrockRuntimeClient
+    from mypy_boto3_s3 import S3Client
+    from mypy_boto3_sts import STSClient
+    from mypy_boto3_transcribe import TranscribeServiceClient
 
 from app.core.config import Settings
 from app.services.providers.aws_errors import (
@@ -90,19 +97,55 @@ _SAFE_CODE: Final = re.compile(r"[A-Za-z0-9_.]{1,64}")
 _MAY_HAVE_BEEN_SENT: Final = (ReadTimeoutError, ConnectionClosedError)
 
 
+@overload
 def build_client(
-    service: str, settings: Settings, *, connect_timeout: float, read_timeout: float
-) -> Any:
+    service: Literal["bedrock-runtime"],
+    settings: Settings,
+    *,
+    connect_timeout: float,
+    read_timeout: float,
+) -> BedrockRuntimeClient: ...
+
+
+@overload
+def build_client(
+    service: Literal["s3"], settings: Settings, *, connect_timeout: float, read_timeout: float
+) -> S3Client: ...
+
+
+@overload
+def build_client(
+    service: Literal["transcribe"],
+    settings: Settings,
+    *,
+    connect_timeout: float,
+    read_timeout: float,
+) -> TranscribeServiceClient: ...
+
+
+@overload
+def build_client(
+    service: Literal["sts"], settings: Settings, *, connect_timeout: float, read_timeout: float
+) -> STSClient: ...
+
+
+def build_client(
+    service: Literal["bedrock-runtime", "s3", "transcribe", "sts"],
+    settings: Settings,
+    *,
+    connect_timeout: float,
+    read_timeout: float,
+) -> BaseClient:
     """A boto3 client that makes one attempt: the job's backoff owns retries, and retries at both
     layers would multiply calls under throttling. Real AWS only (no local endpoint): Transcribe
-    and Bedrock can't reach a laptop's SeaweedFS."""
+    and Bedrock can't reach a laptop's SeaweedFS. Each service the adapters use has an overload,
+    so the client comes back typed with its stub."""
     config = Config(
         connect_timeout=connect_timeout,
         read_timeout=read_timeout,
         retries={"total_max_attempts": 1, "mode": "standard"},
     )
-    session: Any = boto3.Session()
-    return session.client(service, region_name=settings.aws_region, config=config)
+    return boto3.Session().client(service, region_name=settings.aws_region, config=config)
 
 
 def error_code(error: ClientError) -> str:
