@@ -284,16 +284,22 @@ async def _job_check(
 
 
 def _completed(item: MediaInput, run: ValidationRun, *, job_id: UUID | None) -> MediaCheck:
-    # Only a run of exactly this item's bytes and storage version counts.
+    # Only a finished run of exactly this item's bytes and storage version counts.
     if (
         run.asset_checksum_sha256 != item.checksum_sha256
         or run.asset_s3_version_id != item.s3_version_id
-        or run.outcome is None
     ):
         return _check(
             item,
             ComponentStatus.EXTRACTION_FAILED,
             detail="The stored image check is for other bytes than this image.",
+            job_id=job_id,
+        )
+    if run.outcome is None:
+        return _check(
+            item,
+            ComponentStatus.EXTRACTION_FAILED,
+            detail="The stored image check has no result.",
             job_id=job_id,
         )
     result = validations.StoredResult.model_validate(run.result)

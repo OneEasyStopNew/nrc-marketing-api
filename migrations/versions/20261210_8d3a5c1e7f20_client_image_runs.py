@@ -6,7 +6,9 @@ validation_runs get client_creative_id and client_creative_version (nullable, co
 keys to client_creatives and client_creative_versions), creative_id and creative_version become
 nullable, and a CHECK keeps exactly one owner per row: a generated creative version, or a
 validation-only one for image validation only (job kind image_validation, run input kind image).
-Every existing row has a creative, so the CHECK holds without a backfill.
+Every existing row has a creative, so the CHECK holds without a backfill. The keys, CHECK and
+indexes are added plainly (a short lock and a scan): no production data exists yet, as for
+NRC-8's pins (c5a8e3f7b1d2).
 
 marketing_worker gets SELECT on client_creative_versions: the image validation worker reads the
 version's language, channel, post format and study snapshot, as it reads creative_versions for a
