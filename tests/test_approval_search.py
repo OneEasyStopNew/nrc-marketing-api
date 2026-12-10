@@ -72,6 +72,7 @@ async def _queue_world(connection: AsyncConnection, world: World) -> dict[str, A
         )
         await add_run(db, a, found["waiting"], outcome=Outcome.NEEDS_REVIEW, findings=2)
         await add_run(db, a, found["waiting"], kind=ValidationInputKind.TEXT)
+        await add_run(db, a, found["waiting"], kind=ValidationInputKind.IMAGE)
 
         found["approved"] = await add_draft(db, a, created_at=BASE_TIME + timedelta(hours=1))
         await add_run(db, a, found["approved"])
@@ -85,6 +86,7 @@ async def _queue_world(connection: AsyncConnection, world: World) -> dict[str, A
         await add_run(db, a, found["edited"], version=1)
         found["edited_approval"] = await add_decision(db, a, found["edited"], version=1)
         await add_run(db, a, found["edited"], version=2)
+        await add_run(db, a, found["edited"], version=2, kind=ValidationInputKind.IMAGE)
 
         found["rejected"] = await add_draft(db, a, created_at=BASE_TIME + timedelta(hours=3))
         await add_run(db, a, found["rejected"], outcome=Outcome.FAIL)
@@ -222,12 +224,14 @@ async def test_is_own_follows_the_versions_authors_and_image_generator(
     async with owner_session(connection, a.tenant_id) as db:
         co_written = await add_draft(db, a, versions=2, version_authors=["reviewer-a"])
         await add_run(db, a, co_written, version=2)
+        await add_run(db, a, co_written, version=2, kind=ValidationInputKind.IMAGE)
         illustrated = await add_draft(db, a, post_format=PostFormat.FEED_IMAGE)
         await add_run(db, a, illustrated)
         await add_run(db, a, illustrated, kind=ValidationInputKind.IMAGE)
         await add_image(db, a, illustrated, generated_by="reviewer-a")
         clean = await add_draft(db, a)
         await add_run(db, a, clean)
+        await add_run(db, a, clean, kind=ValidationInputKind.IMAGE)
 
     page = await _search(client, auth, a.tenant_id)
     others = await _search(client, auth, a.tenant_id, exclude_own=True)
@@ -247,6 +251,7 @@ async def test_sorts_with_approval_id_tiebreak_and_pages(
         for index in range(11):
             creative = await add_draft(db, a, created_at=BASE_TIME + timedelta(minutes=index))
             await add_run(db, a, creative)
+            await add_run(db, a, creative, kind=ValidationInputKind.IMAGE)
             made.append(creative)
 
     newest = await _search(client, auth, a.tenant_id, page_size=10)
