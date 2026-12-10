@@ -17,11 +17,18 @@ EM_SPACE = chr(0x2003)
 
 
 def _evidence(
-    rule: AdCopyRule, *, caption: str | None = None, headline: str | None = None, match: str
+    rule: AdCopyRule,
+    *,
+    caption: str | None = None,
+    headline: str | None = None,
+    image_text: str | None = None,
+    match: str,
 ) -> dict[str, Any]:
     """The refusal's evidence, after checking it is this rule and the copy reason."""
     with pytest.raises(AdNotAllowedError, match=match) as refused:
-        check_ad_copy(caption=caption, headline=headline, condition=CONDITION)
+        check_ad_copy(
+            caption=caption, headline=headline, image_text=image_text, condition=CONDITION
+        )
     details = refused.value.details
     assert details is not None
     assert details["reason"] == AdRefusalReason.AD_COPY_NOT_ALLOWED
@@ -31,8 +38,18 @@ def _evidence(
     return evidence
 
 
-def _passes(caption: str | None = None, headline: str | None = None, **kw: Any) -> None:
-    check_ad_copy(caption=caption, headline=headline, condition=kw.get("condition", CONDITION))
+def _passes(
+    caption: str | None = None,
+    headline: str | None = None,
+    image_text: str | None = None,
+    **kw: Any,
+) -> None:
+    check_ad_copy(
+        caption=caption,
+        headline=headline,
+        image_text=image_text,
+        condition=kw.get("condition", CONDITION),
+    )
 
 
 # ---- Personal attributes (CH-01)
@@ -45,8 +62,8 @@ def _passes(caption: str | None = None, headline: str | None = None, **kw: Any) 
             "Do you have high blood pressure? Join a research study.",
             "Do you have high blood pressure",
         ),
-        # The excerpt is the text with its whitespace collapsed to single spaces.
-        ("do you have a high  blood pressure?", "do you have a high blood pressure"),
+        # The excerpt is the author's own text, double space included (api#109).
+        ("do you have a high  blood pressure?", "do you have a high  blood pressure"),
         ("Join today. Your high blood pressure may qualify you.", "Your high blood pressure"),
         ("Are you struggling with depression?", "Are you struggling with"),
         ("Have you been diagnosed with asthma?", "Have you been diagnosed with"),
@@ -99,7 +116,8 @@ def test_payment_emphasis_is_found_across_a_line_break() -> None:
         AdCopyRule.AD_COPY_PAYMENT_EMPHASIS, caption="Join today and get\npaid", match=PAYMENT
     )
 
-    assert evidence["excerpt"] == "get paid"
+    # The match is found on the canonical text; the reviewer sees the original, line break and all.
+    assert evidence["excerpt"] == "get\npaid"
 
 
 @pytest.mark.parametrize(
@@ -112,13 +130,14 @@ def test_payment_emphasis_is_found_across_a_line_break() -> None:
 )
 def test_a_condition_that_ends_in_a_symbol_is_still_matched(condition: str, caption: str) -> None:
     with pytest.raises(AdNotAllowedError, match=PERSONAL):
-        check_ad_copy(caption=caption, headline=None, condition=condition)
+        check_ad_copy(caption=caption, headline=None, image_text=None, condition=condition)
 
 
 def test_a_condition_ending_in_a_symbol_does_not_match_inside_a_longer_word() -> None:
     check_ad_copy(
         caption="Do you have type 2 diabetes (T2D)s of data?",
         headline=None,
+        image_text=None,
         condition="Type 2 diabetes (T2D)",
     )
 
@@ -177,7 +196,9 @@ def test_a_phrase_inside_a_longer_word_does_not_match(caption: str) -> None:
 def test_without_a_known_condition_only_the_condition_free_wording_is_refused() -> None:
     _passes(caption="Your high blood pressure may qualify.", condition=None)
     with pytest.raises(AdNotAllowedError, match=PERSONAL):
-        check_ad_copy(caption="Are you struggling with it?", headline=None, condition=None)
+        check_ad_copy(
+            caption="Are you struggling with it?", headline=None, image_text=None, condition=None
+        )
 
 
 def test_a_phrase_at_the_end_of_a_full_length_caption_is_found() -> None:
@@ -230,6 +251,181 @@ def test_payment_in_the_headline_is_refused_and_named() -> None:
     )
 
     assert evidence["field"] == "headline"
+
+
+# ---- The text on the image
+
+# api#109: the image's words are part of the ad, so they get the same checks as the caption.
+
+
+def test_a_personal_attribute_in_the_image_text_is_refused_and_named() -> None:
+    evidence = _evidence(
+        AdCopyRule.AD_COPY_PERSONAL_ATTRIBUTE,
+        caption="Join a research study.",
+        headline="Learn more",
+        image_text="Do you have high blood pressure?",
+        match=PERSONAL,
+    )
+
+    assert evidence["field"] == "image_text"
+    assert evidence["excerpt"] == "Do you have high blood pressure"
+
+
+def test_payment_emphasis_in_the_image_text_is_refused_and_named() -> None:
+    evidence = _evidence(
+        AdCopyRule.AD_COPY_PAYMENT_EMPHASIS,
+        caption="Join a research study.",
+        image_text="$500 for joining",
+        match=PAYMENT,
+    )
+
+    assert evidence["field"] == "image_text"
+    assert evidence["policy_rule"] == "REC-06"
+
+
+def test_image_text_on_two_lines_is_matched_across_the_line_break() -> None:
+    _evidence(
+        AdCopyRule.AD_COPY_PERSONAL_ATTRIBUTE,
+        image_text="Do you have\nhigh blood pressure?",
+        match=PERSONAL,
+    )
+
+
+def test_a_personal_attribute_in_the_caption_is_reported_before_one_in_the_image_text() -> None:
+    evidence = _evidence(
+        AdCopyRule.AD_COPY_PERSONAL_ATTRIBUTE,
+        caption="Your diagnosis matters.",
+        image_text="Do you have high blood pressure?",
+        match=PERSONAL,
+    )
+
+    assert evidence["field"] == "caption"
+
+
+def test_ordinary_image_text_passes() -> None:
+    _passes(caption="Join a research study.", image_text="Adults with high blood pressure")
+
+
+# ---- Hidden characters (api#109): the same words, typed so a plain pattern misses them
+
+ZERO_WIDTH_SPACE = chr(0x200B)
+SOFT_HYPHEN = chr(0x00AD)
+FULLWIDTH_CAPITAL_D = chr(0xFF24)
+FULLWIDTH_DOLLAR = chr(0xFF04)
+FULLWIDTH_FIVE = chr(0xFF15)
+SMALL_DOLLAR = chr(0xFE69)
+ARABIC_INDIC_FIVE = chr(0x0665)
+ARABIC_INDIC_ZERO = chr(0x0660)
+FIELDS = ("caption", "headline", "image_text")
+
+
+# Each case is run in the caption, the headline and the image text, and the reviewer gets the
+# original wording back, hidden character and all.
+@pytest.mark.parametrize(
+    ("copy", "excerpt"),
+    [
+        (
+            f"Do you have high blood pre{ZERO_WIDTH_SPACE}ssure?",
+            f"Do you have high blood pre{ZERO_WIDTH_SPACE}ssure",
+        ),
+        (
+            f"Do{ZERO_WIDTH_SPACE} you have high blood pressure?",
+            f"Do{ZERO_WIDTH_SPACE} you have high blood pressure",
+        ),
+        (
+            f"Do you have high blood pre{SOFT_HYPHEN}ssure?",
+            f"Do you have high blood pre{SOFT_HYPHEN}ssure",
+        ),
+        (
+            f"{FULLWIDTH_CAPITAL_D}o you have high blood pressure?",
+            f"{FULLWIDTH_CAPITAL_D}o you have high blood pressure",
+        ),
+        (
+            f"Do you have high{NBSP}blood{EM_SPACE}pressure?",
+            f"Do you have high{NBSP}blood{EM_SPACE}pressure",
+        ),
+        (
+            f"Are you struggling{ZERO_WIDTH_SPACE} with it?",
+            f"Are you struggling{ZERO_WIDTH_SPACE} with",
+        ),
+    ],
+    ids=[
+        "zero-width in word",
+        "zero-width at word end",
+        "soft hyphen",
+        "full-width",
+        "spaces",
+        "always",
+    ],
+)
+def test_hidden_characters_do_not_hide_a_personal_attribute(copy: str, excerpt: str) -> None:
+    for field in FIELDS:
+        evidence = _evidence(AdCopyRule.AD_COPY_PERSONAL_ATTRIBUTE, match=PERSONAL, **{field: copy})
+        assert evidence["field"] == field
+        assert evidence["excerpt"] == excerpt
+
+
+@pytest.mark.parametrize(
+    ("copy", "excerpt"),
+    [
+        (f"Get pa{ZERO_WIDTH_SPACE}id for joining", f"Get pa{ZERO_WIDTH_SPACE}id"),
+        (
+            f"Earn {FULLWIDTH_DOLLAR}{FULLWIDTH_FIVE}00 a visit",
+            f"{FULLWIDTH_DOLLAR}{FULLWIDTH_FIVE}00",
+        ),
+        (f"Earn {SMALL_DOLLAR}500 a visit", f"{SMALL_DOLLAR}500"),
+        (
+            f"Earn ${ARABIC_INDIC_FIVE}{ARABIC_INDIC_ZERO}{ARABIC_INDIC_ZERO} a visit",
+            f"${ARABIC_INDIC_FIVE}{ARABIC_INDIC_ZERO}{ARABIC_INDIC_ZERO}",
+        ),
+        (f"Earn{NBSP}$500", "$500"),
+        (f"Earn $\n{FULLWIDTH_FIVE}00", f"$\n{FULLWIDTH_FIVE}00"),
+    ],
+    ids=[
+        "zero-width",
+        "full-width sign and digit",
+        "small dollar sign",
+        "arabic-indic digits",
+        "no-break space",
+        "line break and full-width digit",
+    ],
+)
+def test_hidden_characters_do_not_hide_payment_emphasis(copy: str, excerpt: str) -> None:
+    for field in FIELDS:
+        evidence = _evidence(AdCopyRule.AD_COPY_PAYMENT_EMPHASIS, match=PAYMENT, **{field: copy})
+        assert evidence["field"] == field
+        assert evidence["excerpt"] == excerpt
+        assert evidence["policy_rule"] == "REC-06"
+
+
+# The approved neutral wording: reimbursement and travel support are not payment emphasis.
+@pytest.mark.parametrize(
+    "copy",
+    [
+        "Participants may be reimbursed for travel and parking.",
+        "Travel reimbursement is available.",
+        "Compensation for your time and travel is provided.",
+        f"Participants may be reimbursed for{NBSP}parking{ZERO_WIDTH_SPACE}.",
+    ],
+)
+def test_neutral_reimbursement_wording_passes_in_every_field(copy: str) -> None:
+    for field in FIELDS:
+        _passes(**{field: copy})
+
+
+def test_a_condition_with_hidden_characters_is_matched_too() -> None:
+    with pytest.raises(AdNotAllowedError, match=PERSONAL):
+        check_ad_copy(
+            caption="Do you have high blood pressure?",
+            headline=None,
+            image_text=None,
+            condition=f"High{ZERO_WIDTH_SPACE} blood{NBSP}pressure",
+        )
+
+
+def test_a_phrase_across_a_hidden_character_that_is_not_a_phrase_still_passes() -> None:
+    # Dropping the zero-width space must not create a match where the words never read as one.
+    _passes(caption=f"Do you hav{ZERO_WIDTH_SPACE}e a question about high blood pressure studies?")
 
 
 # ---- Order, empties, bookkeeping

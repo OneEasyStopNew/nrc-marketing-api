@@ -17,7 +17,6 @@ from app.services.ad_audience import (
     AudiencePolicy,
     AudienceRequest,
     build_audience_policy,
-    study_audience_facts,
 )
 
 # The settings every test needs (as in tests/test_config.py; test modules do not import each other).
@@ -48,7 +47,7 @@ def _request(**overrides: Any) -> AudienceRequest:
         site_key="doral",
         radius_miles=15,
         age_min=40,
-        age_max=65,
+        age_max=64,
         study_min_age=18,
         study_max_age=75,
         study_sites=("Doral Site",),
@@ -92,7 +91,7 @@ async def test_an_allowed_request_returns_exactly_what_the_ad_set_will_target() 
         longitude=Decimal("-80.355300"),
         radius_miles=15,
         age_min=40,
-        age_max=65,
+        age_max=64,
     )
 
 
@@ -108,7 +107,7 @@ async def test_ages_outside_the_adult_range_or_out_of_order_are_refused(
     assert evidence == {"age_min": age_min, "age_max": age_max, "meta_min": 18, "meta_max": 65}
 
 
-@pytest.mark.parametrize(("age_min", "age_max"), [(18, 18), (18, 65), (65, 65)])
+@pytest.mark.parametrize(("age_min", "age_max"), [(18, 18), (18, 64), (64, 64)])
 async def test_the_edges_of_the_adult_range_pass(age_min: int, age_max: int) -> None:
     audience = await _passes(_request(age_min=age_min, age_max=age_max))
 
@@ -155,20 +154,34 @@ async def test_exactly_the_study_range_passes() -> None:
     assert (audience.age_min, audience.age_max) == (30, 50)
 
 
-async def test_a_study_range_above_meta_stops_at_65_and_the_request_is_not_narrowed() -> None:
-    # Study 18-75: Meta's last age is 65+, so 65 is allowed and the limit reported is 65.
-    assert (await _passes(_request(age_min=60, age_max=65))).age_max == 65
-    request = _request(age_min=30, age_max=65, study_min_age=40, study_max_age=75)
+# api#109: Meta reads 65 as "65 and over", so an ad that sends 65 reaches people above the study's
+# top age. A study always states both ages, so no study is open-ended: 64 is the highest age sent.
+@pytest.mark.parametrize(
+    ("study_min", "study_max", "allowed_min", "allowed_max"),
+    [(18, 65, 18, 64), (40, 70, 40, 64), (18, 75, 18, 64), (30, 64, 30, 64), (30, 63, 30, 63)],
+    ids=["18-65", "40-70", "18-75", "top is 64", "top is 63"],
+)
+async def test_a_study_range_at_or_above_65_stops_at_64_and_the_request_is_not_narrowed(
+    study_min: int, study_max: int, allowed_min: int, allowed_max: int
+) -> None:
+    study = {"study_min_age": study_min, "study_max_age": study_max}
 
+    # The widest request that fits is accepted exactly as sent.
+    widest = await _passes(_request(age_min=allowed_min, age_max=allowed_max, **study))
+    assert (widest.age_min, widest.age_max) == (allowed_min, allowed_max)
+
+    # 65 is refused whatever the study says, and the evidence names the limit that applies.
+    request = _request(age_min=allowed_min, age_max=65, **study)
     evidence = await _refusal(request, AudienceRule.AGE_OUTSIDE_STUDY)
-
-    assert (evidence["allowed_min"], evidence["allowed_max"]) == (40, 65)
+    assert (evidence["allowed_min"], evidence["allowed_max"]) == (allowed_min, allowed_max)
+    assert (evidence["study_min_age"], evidence["study_max_age"]) == (study_min, study_max)
+    assert evidence["meta_max"] == 65
 
 
 @pytest.mark.parametrize(
     ("study_min", "study_max"),
-    [(10, 17), (66, 80), (50, 30)],
-    ids=["below 18", "above 65", "inverted"],
+    [(10, 17), (66, 80), (65, 80), (50, 30)],
+    ids=["below 18", "above 65", "starts at 65", "inverted"],
 )
 async def test_a_study_range_with_no_targetable_age_is_refused(
     study_min: int, study_max: int
@@ -337,19 +350,3 @@ def test_every_audience_message_can_be_filled_from_its_evidence() -> None:
 
     for message in _MESSAGES.values():
         assert message.format(**evidence)
-
-
-@pytest.mark.parametrize(
-    ("facts", "expected"),
-    [
-        ({"min_age": 18, "max_age": 75, "sites": ["A", "B"]}, (18, 75, ("A", "B"))),
-        ({}, (None, None, ())),
-        ({"min_age": "18", "max_age": 75.0, "sites": "A"}, (None, None, ())),
-        ({"min_age": True, "max_age": None, "sites": [1, "A", None]}, (None, None, ("A",))),
-    ],
-    ids=["valid", "empty", "wrong types", "bool and mixed list"],
-)
-def test_study_facts_that_are_malformed_count_as_missing(
-    facts: dict[str, object], expected: tuple[object, ...]
-) -> None:
-    assert study_audience_facts(facts) == expected

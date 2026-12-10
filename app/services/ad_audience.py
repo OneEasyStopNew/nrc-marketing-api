@@ -22,6 +22,9 @@ from app.core.config import AdSitePreset, Settings
 from app.core.errors import AdNotAllowedError
 from app.models.enums import AdRefusalReason, AudienceRule
 
+# Meta's top age value: it means "this age and over", not "exactly this age" (Marketing API).
+META_OPEN_ENDED_AGE: Final = 65
+
 # One message per rule, filled from the rule's evidence. Every AudienceRule has one (tested).
 _MESSAGES: Final[Mapping[AudienceRule, str]] = {
     AudienceRule.SITE_PRESET_UNKNOWN: "This site has no preset; ask an admin to add it.",
@@ -37,7 +40,8 @@ _MESSAGES: Final[Mapping[AudienceRule, str]] = {
         "The study's age range has no age that ads may target ({meta_min} to {meta_max})."
     ),
     AudienceRule.AGE_OUTSIDE_STUDY: (
-        "The ages must be within the study's range: {allowed_min} to {allowed_max}."
+        "The ages must be within the study's range: {allowed_min} to {allowed_max}. An ad cannot "
+        "send {meta_max}, which Meta reads as {meta_max} and over."
     ),
     AudienceRule.AUDIENCE_INTERESTS_NOT_ALLOWED: "Ads cannot target interests.",
     AudienceRule.AUDIENCE_INTEREST_DENIED: "This interest cannot be targeted.",
@@ -81,20 +85,6 @@ class AudiencePolicy(Protocol):
                 details.evidence.
         """
         ...
-
-
-def study_audience_facts(
-    facts: Mapping[str, object],
-) -> tuple[int | None, int | None, tuple[str, ...]]:
-    """The age range and site names of a snapshot's facts; anything malformed counts as missing."""
-
-    def age(key: str) -> int | None:
-        value = facts.get(key)
-        return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-    sites = facts.get("sites")
-    names = tuple(s for s in sites if isinstance(s, str)) if isinstance(sites, list) else ()
-    return age("min_age"), age("max_age"), names
 
 
 def _normal(name: str) -> str:
@@ -184,11 +174,14 @@ class StudyAudiencePolicy:
                 if request.study_snapshot_id is None
                 else str(request.study_snapshot_id),
             )
-        # A study can reach beyond what Meta targets (max 75, Meta stops at 65+): the limit is the
-        # overlap. The request must sit inside it; it is refused, never narrowed, so the stored
-        # run and the Meta ad set are what the user asked for and saw.
+        # The limit is the overlap of the study's range and what an ad may target. Meta reads 65 as
+        # "65 and over", so sending it would reach people above the study's top age (a study of
+        # 18 to 75, or 18 to 65): the top an ad may send is one below it. A study always states
+        # both ages (refused above otherwise), so there is no open-ended study to justify 65.
+        # The request must sit inside the limit; it is refused, never narrowed, so the stored run
+        # and the Meta ad set are what the user asked for and saw.
         allowed_min = max(study_min, self.min_age)
-        allowed_max = min(study_max, self.max_age)
+        allowed_max = min(study_max, self.max_age, META_OPEN_ENDED_AGE - 1)
         study_evidence = {
             "age_min": request.age_min,
             "age_max": request.age_max,

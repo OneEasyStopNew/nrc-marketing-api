@@ -124,8 +124,9 @@ def _answer(request: Request, response: Response, run: AdRunRead) -> AdRunRead:
     description="Creates a campaign, ad set, creative (the existing post, object_story_id) and "
     "ad on the social set's ad account (NRC-51), all PAUSED: nothing delivers until a second "
     "person activates it. Checks first: post PUBLISHED, NRC-12 approval still fresh, study "
-    "recruiting with an IRB number and monthly cap, ad account manageable, the post's caption "
-    "and headline (NRC-53), audience (NRC-53: the study's sites and approved ages), budget and "
+    "recruiting with an IRB number and monthly cap, ad account manageable, the post's caption, "
+    "headline and image text (NRC-53), audience (NRC-53: the study's sites and approved ages), "
+    "budget and "
     "dates, cap. A failed or unknown Meta step is returned as state FAILED "
     "or UNKNOWN (retry or reconcile). The same Idempotency-Key and body return the original "
     "with Idempotent-Replayed: true and call Meta again never.",
@@ -198,7 +199,9 @@ async def list_ad_run_events(ad_run_id: UUID, ctx: CreativeReader, db: DbSession
     "/ad-runs/{ad_run_id}/activate",
     summary="Activate a PAUSED ad (second person, approval:decide)",
     description="Requires If-Match. Not the person who created it (403 SECOND_PERSON_REQUIRED). "
-    "Re-checks the stop, the approval, recruitment, IRB number, cap and ad account, then sets "
+    "Re-checks the stop, the approval, the copy and audience rules (NRC-53: 409 AD_NOT_ALLOWED "
+    "with details.reason AD_COPY_NOT_ALLOWED or AUDIENCE_NOT_ALLOWED, details.rule and "
+    "details.evidence, as on create), recruitment, IRB number, cap and ad account, then sets "
     "ad, ad set and campaign ACTIVE on Meta. Who and when are recorded.",
     responses={**_VERSIONED, **_STATE, **_META},
 )
@@ -219,7 +222,9 @@ async def activate_ad_run(
     "/ad-runs/{ad_run_id}/resume",
     summary="Resume a paused ad (same rules as activate)",
     description="A paused ad only spends again when a second person with approval:decide "
-    "resumes it; every activation check runs again.",
+    "resumes it; every activation check runs again, including the copy and audience rules "
+    "(409 AD_NOT_ALLOWED with details.reason AD_COPY_NOT_ALLOWED or AUDIENCE_NOT_ALLOWED, "
+    "details.rule and details.evidence).",
     responses={**_VERSIONED, **_STATE, **_META},
 )
 async def resume_ad_run(

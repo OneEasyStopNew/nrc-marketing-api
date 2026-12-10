@@ -8,7 +8,8 @@ paraphrases. It refuses only what is certain enough to refuse:
 
 - Copy that asks or asserts the viewer's health condition ("Do you have diabetes?", "Are you
   struggling with ...", "your high blood pressure").
-- Payment emphasis (REC-06: an amount or "get paid"), by the same pattern validation uses.
+- Payment emphasis (REC-06: an amount or "get paid"), by the same pattern validation uses, on the
+  same canonical form of the text (canonical_text.py), so both agree.
 
 Copy that merely describes who the study is for in the third person ("Adults with high blood
 pressure can join") is not refused: that wording is the study's own approved text. Whether to
@@ -23,6 +24,7 @@ from typing import Final
 
 from app.core.errors import AdNotAllowedError
 from app.models.enums import AdCopyRule, AdRefusalReason
+from app.services.canonical_text import canonicalise
 from app.services.rules import PAYMENT_CHECK
 
 # Policy bundle rule behind the personal-attribute refusal.
@@ -62,18 +64,13 @@ _SECOND_PERSON: Final = (
 @lru_cache(maxsize=256)
 def _condition_patterns(condition: str | None) -> tuple[re.Pattern[str], ...]:
     # Built once per condition: a study's condition does not change between its ads.
-    words = (condition or "").split()
+    # The condition is canonicalised like the copy, so the two compare in the same form.
+    words = canonicalise(condition or "").text.split()
     if not words:
         return ()
     term = r"\s+".join(re.escape(word) for word in words)
     # (?!\w), not \b: a condition may end in a symbol ("Type 2 diabetes (T2D)"), where \b fails.
     return tuple(re.compile(rf"{lead}{term}(?!\w)", _FLAGS) for lead in _SECOND_PERSON)
-
-
-def study_condition(facts: Mapping[str, object]) -> str | None:
-    """The approved condition of a snapshot's facts; anything but text counts as unknown."""
-    condition = facts.get("condition")
-    return condition if isinstance(condition, str) else None
 
 
 def _refuse(rule: AdCopyRule, field: str, excerpt: str, policy_rule: str) -> AdNotAllowedError:
@@ -92,12 +89,19 @@ def _refuse(rule: AdCopyRule, field: str, excerpt: str, policy_rule: str) -> AdN
     )
 
 
-def check_ad_copy(*, caption: str | None, headline: str | None, condition: str | None) -> None:
+def check_ad_copy(
+    *,
+    caption: str | None,
+    headline: str | None,
+    image_text: str | None,
+    condition: str | None,
+) -> None:
     """Refuse the first copy that asks the viewer's condition or emphasises payment.
 
     Args:
         caption: the post's caption (the ad's primary text).
         headline: the link headline under the image.
+        image_text: the words rendered inside the image (a viewer reads them as part of the ad).
         condition: the study's approved condition (facts.condition), which "Do you have <it>"
             and "your <it>" are checked against.
 
@@ -106,24 +110,28 @@ def check_ad_copy(*, caption: str | None, headline: str | None, condition: str |
             (field, excerpt, explanation, policy_rule).
     """
     health = [_ALWAYS_HEALTH, *_condition_patterns(condition)]
-    # One space between words whatever the separator (newline, tab, no-break space, em space):
-    # str.split() splits on all Unicode whitespace, which re.ASCII's \s would not.
+    # Matched on the canonical form, the same one validation uses; the excerpt shown to the
+    # reviewer is the original text behind the match.
     fields = tuple(
-        (name, " ".join(text.split()) if text else text)
-        for name, text in (("caption", caption), ("headline", headline))
+        (name, canonicalise(text))
+        for name, text in (("caption", caption), ("headline", headline), ("image_text", image_text))
+        if text
     )
-    # Personal attributes first, across both fields: it is the rule the audience check exists for.
-    for field, text in fields:
+    # Personal attributes first, across every field: it is the rule the audience check exists for.
+    for field, canonical in fields:
         for pattern in health:
-            if text and (match := pattern.search(text)):
+            if match := pattern.search(canonical.text):
                 raise _refuse(
                     AdCopyRule.AD_COPY_PERSONAL_ATTRIBUTE,
                     field,
-                    match.group(),
+                    canonical.source(match.start(), match.end()),
                     PERSONAL_ATTRIBUTE_RULE,
                 )
-    for field, text in fields:
-        if text and (match := PAYMENT_CHECK.pattern.search(text)):
+    for field, canonical in fields:
+        if match := PAYMENT_CHECK.pattern.search(canonical.text):
             raise _refuse(
-                AdCopyRule.AD_COPY_PAYMENT_EMPHASIS, field, match.group(), PAYMENT_CHECK.rule_id
+                AdCopyRule.AD_COPY_PAYMENT_EMPHASIS,
+                field,
+                canonical.source(match.start(), match.end()),
+                PAYMENT_CHECK.rule_id,
             )

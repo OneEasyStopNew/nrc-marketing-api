@@ -42,6 +42,7 @@ from app.schemas.validations import (
     SourceReference,
     TextSpan,
 )
+from app.services.canonical_text import canonicalise
 from app.services.policy_context.manifest import ContextManifest
 from app.services.providers.text_judge import JudgeRuleAnswer
 
@@ -113,7 +114,8 @@ class _PhraseCheck:
 
 
 # Every pattern is linear (no nested quantifiers) and inputs are capped at 4000 characters.
-# re.ASCII keeps \b and [0-9] to ASCII, so look-alike digits never count as an amount or age.
+# re.ASCII keeps \b and [0-9] to ASCII; the phrase checks run on the canonical text, where
+# look-alike signs and digits are already plain (canonical_text.py).
 _FLAGS: Final = re.IGNORECASE | re.ASCII
 PHRASE_CHECKS: Final[tuple[_PhraseCheck, ...]] = (
     _PhraseCheck(
@@ -232,15 +234,21 @@ class _NotApplicable:
 
 def _phrase_check(check: _PhraseCheck) -> _Check:
     def run(text: str, facts: StudyFacts) -> list[Hit]:
-        return [
-            Hit(
-                check.explanation,
-                span=TextSpan(start=match.start(), end=match.end()),
-                excerpt=match.group(),
-                correction=check.suggested_correction,
+        # Matched on the canonical form (hidden characters, look-alike letters, signs and digits
+        # folded: api#109), reported against the original text the author wrote.
+        canonical = canonicalise(text)
+        hits: list[Hit] = []
+        for match in check.pattern.finditer(canonical.text):
+            start, end = canonical.source_span(match.start(), match.end())
+            hits.append(
+                Hit(
+                    check.explanation,
+                    span=TextSpan(start=start, end=end),
+                    excerpt=text[start:end],
+                    correction=check.suggested_correction,
+                )
             )
-            for match in check.pattern.finditer(text)
-        ]
+        return hits
 
     return run
 

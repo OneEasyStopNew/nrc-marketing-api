@@ -103,17 +103,22 @@ Rules, checked in this order (`AudienceRule`):
 | `RADIUS` | outside `ADS_AUDIENCE_MIN/MAX_RADIUS_MILES` (1–50 whole miles) | `radius_miles`, `min`, `max` |
 | `AGE_RANGE` | outside `ADS_AUDIENCE_MIN/MAX_AGE` (18–65, 65 means 65+) or min above max | `age_min`, `age_max`, `meta_min`, `meta_max` |
 | `STUDY_AGE_RANGE_MISSING` | the study's facts have no `min_age` or `max_age` | `study_id`, `snapshot_id` |
-| `AGE_RANGE_EMPTY` | the study's range holds no age ads may target (for example 10–17) | the study and allowed ranges |
-| `AGE_OUTSIDE_STUDY` | the request is wider than the study's range cut to 18–65 | the request, the study range, `allowed_min`, `allowed_max` |
+| `AGE_RANGE_EMPTY` | the study's range holds no age ads may target (for example 10–17, or a study that starts at 65) | the study and allowed ranges |
+| `AGE_OUTSIDE_STUDY` | the request is wider than the study's range cut to 18–64 (an ad cannot send 65, see below) | the request, the study range, `allowed_min`, `allowed_max` |
 | `AUDIENCE_INTERESTS_NOT_ALLOWED` | any interest is supplied (the API takes none: this is the closed default) | `interest_count` only |
 | `AUDIENCE_INTEREST_DENIED` | only when `ADS_INTERESTS_ALLOWED=true`: an interest holds a deny term as a whole word | `interest`, `matched_term` |
 
 - **Study facts are those of the creative version being run** (its `study_snapshot_id`), not the
   study's latest snapshot, so a later edit of the study cannot widen what was approved.
 - **A request outside the range is refused, never narrowed**, so the stored run and the Meta ad
-  set are exactly what the user asked for and saw. A study reaching 75 is limited to 65 (Meta's
-  last age is 65+): older participants cannot be reached by age.
-- **A study without an approved age range is refused**, not given 18–65.
+  set are exactly what the user asked for and saw.
+- **An ad never sends 65.** Meta reads 65 as "65 and over", so sending it would reach people above
+  the study's top age. The highest age an ad sends is 64 (or the study's top age when that is
+  lower), for a study of 18–65, 40–70 or 18–75 alike. Participants of 65 and over cannot be
+  reached by age, and a study that starts at 65 cannot be advertised (`AGE_RANGE_EMPTY`). Needs
+  confirmation with Vishnu (Dinesh's review of this PR).
+- **A study without an approved age range is refused**, not given 18–64. A study states both
+  ages, so there is no open-ended study that would justify sending 65.
 - **Site names must match.** An `ADS_SITE_PRESETS` label must equal a site name in the study's
   facts (`sites`) or the preset cannot be used for that study. NRC supplies the coordinates for
   Miami Bird Rd, Doral, West Palm Beach and Tamarac; nothing is invented here.
@@ -122,7 +127,8 @@ Rules, checked in this order (`AudienceRule`):
 
 ## Ad copy (NRC-53)
 
-The ad is the published Page post, so its copy is the approved caption and headline. When an ad is
+The ad is the published Page post, so its copy is the approved caption and headline, and the words
+rendered on the image (`image_text`), which a viewer reads as part of the ad. When an ad is
 created, after the approval check and before anything is written, `app/services/ad_copy.py`
 checks that copy again and refuses with `details.reason = AD_COPY_NOT_ALLOWED`, `details.rule` and
 `details.evidence` `{field, excerpt, explanation, policy_rule}`:
@@ -132,14 +138,24 @@ checks that copy again and refuses with `details.reason = AD_COPY_NOT_ALLOWED`, 
 | `AD_COPY_PERSONAL_ATTRIBUTE` | CH-01 (Meta personal attributes, NRC control CTRL-02) | the copy asks or states the viewer's condition: "Do you have `<the study's condition>`", "your `<condition>`", "are you struggling with ...", "diagnosed with ..." |
 | `AD_COPY_PAYMENT_EMPHASIS` | REC-06 | an amount ("$500") or "get paid" / "earn paid": the same pattern validation uses |
 
-This is a floor, not the compliance review: it catches clear wording and misses paraphrases. It
+The text is matched in one canonical form (`app/services/canonical_text.py`): NFKC, format
+characters such as the zero-width space dropped, other-script decimal digits written as ASCII
+digits, any whitespace run read as one space. So hidden characters, full-width or small-form
+currency signs and look-alike letters and digits do not hide a phrase. Validation's phrase rules
+(`rules.py`, REC-01 to REC-06) use the same form, so validation and the paid-copy check agree.
+`evidence.excerpt` (and a validation finding's `text_span` and excerpt) is always the original
+text the author wrote, hidden characters included, never the canonical form. This is a floor, not
+the compliance review: it catches clear wording and misses
+paraphrases, synonyms ("hypertension" for "high blood pressure") and a shorter name than the
+study's ("diabetes" for "Type 2 diabetes"). It
 does **not** refuse the third person ("Adults with high blood pressure can join"), which is the
 study's own approved wording; whether paid use should refuse it is a product decision for Vishnu
 (needs confirmation). English only: Spanish copy needs an approved Spanish bundle first.
 
-Activate and resume already run the approval check again (`activate(resume=True)`), so an
-approval that went stale after creation stops them. The copy check runs at creation only: the
-pinned version's copy cannot change afterwards (a new version is a stale approval).
+Activate and resume run the approval check again (`activate(resume=True)`), so an approval that
+went stale after creation stops them, and they run the copy check and the audience rules again on
+the stored run: a run made before these rules existed, or under NRC-52's preset policy, is refused
+at activation with the same `details.reason` and `details.rule`, and stays paused.
 
 **Not closed here:** the ad runs the post **as it is on Facebook**. A Page admin who edits the
 caption on Facebook after publishing changes what runs and NRC never sees it; closing that needs
