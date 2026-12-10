@@ -85,8 +85,9 @@ env:
   # real sites come with their study data. Radius and ages are set on each ad.
   ADS_MODE: live
   ADS_SITE_PRESETS: '{"doral": {"label": "Doral, FL (test site)", "latitude": 25.8195, "longitude": -80.3553}}'
-  # Empty until NRC gives us their apply page (NRC-63): ads run without a link until then.
-  ADS_APPLY_HOSTS: ""
+  # NRC's study and apply pages live on www.nrcinc.com (decided 10 Dec): the only host an ad's
+  # apply link may point to. Comma separated if more are added.
+  ADS_APPLY_HOSTS: www.nrcinc.com
 
 # Built by the deploy workflow from Secrets Manager before each upgrade (see docs/deploy.md):
 #   marketing-db-app     DATABASE_URL                       from nrc/stg/db-app

@@ -90,6 +90,8 @@ def test_staging_env_is_accepted_by_the_settings(monkeypatch: pytest.MonkeyPatch
     # Ads run live with the Doral test site (NRC-52).
     assert settings.ads_mode == "live"
     assert list(settings.ads_site_presets) == ["doral"]
+    # Apply links may only point at NRC's study and apply pages.
+    assert settings.ads_apply_hosts == ("www.nrcinc.com",)
 
 
 def _staging_settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
