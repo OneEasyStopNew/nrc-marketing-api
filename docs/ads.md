@@ -15,7 +15,7 @@ Money is in the currency's basic unit (cents for USD). Commands that change a ru
 | `GET /studies/{id}/ad-settings` | readers of the study | |
 | `POST /ad-runs` | publisher | `publication_id`, `audience` (`site_key`, `radius_miles`, `age_min`, `age_max`), `budget_type` (`DAILY`/`LIFETIME`), `budget_amount`, `start_at`, `end_at`, optional `campaign_code`. `201` with the run, PAUSED (or FAILED/UNKNOWN, see below). |
 | `GET /ad-runs`, `GET /ad-runs/{id}`, `GET /ad-runs/{id}/events` | readers | Only runs of visible studies; others are 404. Reading never calls Meta. |
-| `GET /ad-runs/{id}/results` | readers | NRC-63: spend, impressions and clicks of the run's ad from NRC-54's synced figures, with its `apply_url` and `campaign_code`. `days_synced: 0` before the first sync; `leads` null until NRC's form passes the code through. |
+| `GET /ad-runs/{id}/results` | readers | NRC-63: spend, impressions and clicks of the run's ad from NRC-54's synced figures, with its `apply_url` and `campaign_code`. `days_synced: 0` before the first sync. `recruitment`: NRC's imported leads, screened and enrolled for the run's code (every day) and cost per enrolled, `NOT_REPORTED` until imported (see Recruitment results). |
 | `POST /ad-runs/{id}/activate`, `.../resume` | approver, not the creator | Sets ad, ad set, then campaign ACTIVE. |
 | `POST /ad-runs/{id}/pause` | publisher or approver | No `If-Match`: stopping spend never waits for a reload. Pauses the campaign. |
 | `POST /ad-runs/{id}/budget-change` | publisher | Asks for a new amount (same type). Nothing changes on Meta yet. |
@@ -125,8 +125,70 @@ engagement. With a link the run is `OUTCOME_TRAFFIC` / `LINK_CLICKS`.
 - `campaign_code` is sent as the creative's `url_tags` (`nrc_cc=<code>`, param from
   `ADS_CAMPAIGN_CODE_PARAM`), which Meta appends to clicked links. Without one in the request the
   module makes `nrc-<first 12 hex of the run id>`. A code without a link is refused.
-- Leads per code: NRC's apply form has to keep `nrc_cc`; until it does, `results.leads` is null
-  and NRC reports leads by code from its side (NRC-54 shows them as pending).
+- Leads per code: NRC sends leads, screened and enrolled per code and day, imported as described
+  under Recruitment results. Whether NRC's numbers come from eClinPro or the apply form (which
+  has to keep `nrc_cc`) is still open with NRC; the import takes either.
+
+## Recruitment results (NRC-54, NRC-63)
+
+NRC's totals per campaign code (`nrc_cc`) and day: leads, screened, enrolled. Totals only: no
+name, contact detail, birth date, MRN or any other patient field is accepted or stored.
+Examples: `contracts/examples/recruitment_results.json`.
+
+| Call | Who | What it does |
+|---|---|---|
+| `POST /recruitment-results/import/csv?source=...&dry_run=true` | publisher or admin | The CSV file is the request body, `Content-Type: text/csv`, UTF-8, at most 512 KiB / 5000 rows. Returns the import report. |
+| `POST /recruitment-results/import` | publisher or admin | The same as JSON: `{"source": "...", "dry_run": true, "rows": [{"campaign_code": ..., "date": ..., "leads": ..., "screened": ..., "enrolled": ...}]}`. Counts may be numbers or strings. |
+| `GET /recruitment-results/imports?before&limit` | publisher or admin | Audit of every run, newest first: applied, dry runs and refused files, who and when. |
+| `GET /recruitment-results?from_date&to_date&campaign_code&cursor&limit` | readers | Stored totals of the codes on runs you can see, by day then code, with source, version, who recorded them and the import. |
+| `GET /recruitment-results/summary?from_date&to_date&study_id` | readers | Per study and per site (the run's site preset): spend of the runs' ads, totals of their codes, cost per enrolled. One item per currency. |
+
+CSV format (header names in any order, case and spaces ignored; nothing else allowed):
+
+```
+campaign_code,date,leads,screened,enrolled
+nrc-3f6b2c1e8d4a,2026-12-15,14,6,2
+nrc-3f6b2c1e8d4a,2026-12-16,9,4,1
+```
+
+- `date` is `YYYY-MM-DD`, the day the people came in, in the ad account's time zone (the same
+  days as spend). Not in the future.
+- Counts are whole numbers from 0 to 10,000,000 with `enrolled <= screened <= leads`.
+- A row **replaces** that code's totals for that day (it never adds), so the same file twice
+  reports every row `unchanged` and writes nothing. Days not in the file stay as they are.
+- `source` labels where the figures come from (e.g. `eClinPro export`, `Apply form`).
+
+Dry run first: `dry_run` defaults to true and reports each row as `created`, `updated` (with
+`previous`), `unchanged` or `refused` (with `reasons`), saving nothing. With `dry_run=false` the
+rows are saved only when none is refused, all or nothing.
+
+| Result | When |
+|---|---|
+| 200 `outcome: APPLIED` | Saved (also when every row was unchanged). |
+| 200 `outcome: DRY_RUN` | Checked, nothing saved. |
+| 200 `outcome: REFUSED` | A row was refused: unknown campaign code (listed in `unknown_campaign_codes`: not on an ad run you can see), invalid date or count, counts out of order, or the same code and day twice. Nothing saved. |
+| 422 `RECRUITMENT_FILE_REJECTED` | The whole file: `details.reason` is `PATIENT_DATA_COLUMNS` (a column whose name looks like patient data: name, birth, DOB, phone, e-mail, address, zip, subject, patient, participant, MRN, SSN, ...; listed in `patient_data_columns`), `COLUMNS_NOT_AGREED` (`unknown_columns`, `missing_columns`, `duplicate_columns`), `NOT_CSV` (not UTF-8 CSV or not `text/csv`), `NO_HEADER`, `ROW_LENGTH`, `EMPTY`, `TOO_MANY_ROWS` or `TOO_LARGE`. `details.import_id` is its audit entry. |
+| 403 | Not a publisher or admin. Readers can't import. |
+
+Every run, dry runs and refused files included, adds an audit entry (who, when, CSV or JSON, the
+file's SHA-256, counts, unknown codes, row problems; never cell values). Every change to a day's
+totals adds a revision with the totals before and after, who, when and the import.
+
+Where the totals show (`recruitment` object, the same shape everywhere):
+
+- `GET /ad-runs/{id}/results`: the run's code, every day; cost per enrolled over the ad's spend.
+- `GET /social-sets/{set}/ad-spend`, `.../ad-campaigns`, `.../ads` (admin): the codes of the ad
+  runs on that ad account, campaign or ad, over the window's days. On the summary, spend counts
+  only the campaigns of those runs.
+- `GET /recruitment-results/summary`: per study and per site.
+
+`status: NOT_REPORTED` (counts and cost null) means nothing was imported for those codes and
+days: show "not reported yet", never 0. `cost_per_enrolled` is `spend / enrolled`, null with 0
+enrolled or no synced spend. A code shared by two runs counts once in a study or site.
+
+Web: a file picker that sends the file to `.../import/csv` with `dry_run=true`, shows the report
+(refused rows with their reasons, unknown codes), then sends the same file with `dry_run=false`;
+the imports list as history; `recruitment` next to spend on the ad run, campaign and ad screens.
 
 ## Meta calls (Marketing API, pinned `META_GRAPH_VERSION=v26.0`; v27.0 is current)
 
@@ -188,12 +250,17 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
   signed S3 URL is accepted and shows the approved image; `APPLY_NOW` with `OUTCOME_TRAFFIC`;
   `url_tags` reach the apply page as `nrc_cc`. If Meta refuses `picture`, switch to uploading the
   image to `act_<id>/adimages` and sending `image_hash`.
-- **NRC to confirm:** the Apply to Study host for `ADS_APPLY_HOSTS`, and whether their form keeps
-  `nrc_cc`.
+- **NRC to confirm:** the Apply to Study host for `ADS_APPLY_HOSTS`, whether their form keeps
+  `nrc_cc`, and where their leads, screened and enrolled come from (eClinPro or the apply form).
+  The import is ready for either.
 - **Pending elsewhere:** the web (apply page field on the study's ad settings, results on the ad
   screen), audiences (NRC-53), spend reporting (NRC-54).
 
 ## Rollback
+
+NRC-54's recruitment results migration `5c2f8e1a9d34` downgrades to `b7e3c91d4a52` and drops its
+three tables (imported totals, revisions and the import audit); the figures read `NOT_REPORTED`
+until NRC's files are imported again.
 
 NRC-63's migration `b7e3c91d4a52` downgrades to `8985eefe38a6` and drops `study_ad_settings.apply_url`
 and the link-ad columns on `ad_runs`; existing link ads keep running on Meta as created.

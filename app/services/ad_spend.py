@@ -25,7 +25,7 @@ AHEAD or OVER_BUDGET, and AD_PACING_CLEARED when it leaves them.
 import asyncio
 import logging
 import secrets
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -69,6 +69,7 @@ from app.models import (
     AdCampaign,
     AdCampaignAd,
     AdDailyMetric,
+    AdRun,
     AdSpendSync,
     SocialSet,
     SocialSetAdAccount,
@@ -97,13 +98,14 @@ from app.schemas.ad_spend import (
     FreshnessStatus,
     PacingAlertRead,
     PacingRead,
-    PendingFigure,
+    RecruitmentFigures,
     SpendDay,
     SpendMetrics,
     SpendPageQuery,
     SpendWindow,
     SpendWindowQuery,
 )
+from app.services import recruitment_figures
 from app.services.account_access import record_event
 from app.services.channel_accounts import PUBLISHABLE
 from app.services.meta_ads import READ_SCOPE
@@ -144,15 +146,6 @@ _UPSERT_CHUNK: Final = 1000
 # the flight (lifetime), so the first minutes of delivery don't raise alerts on cents.
 _DAILY_FLOOR_SECONDS: Final = 3600
 _LIFETIME_FLOOR: Final = timedelta(days=1)
-_AFTER_DEC_15: Final = (
-    "Comes after 15 Dec: needs a campaign code on every lead and screened and enrolled counts "
-    "per campaign."
-)
-PENDING_FIGURES: Final = (
-    PendingFigure(figure="cost_per_enrolled", message=_AFTER_DEC_15, depends_on=["NRC-54"]),
-    PendingFigure(figure="screened_per_campaign", message=_AFTER_DEC_15, depends_on=["NRC-54"]),
-    PendingFigure(figure="enrolled_per_campaign", message=_AFTER_DEC_15, depends_on=["NRC-54"]),
-)
 _ERROR_CODES: Final[Mapping[type[MetaGraphError], SyncErrorCode]] = MappingProxyType(
     {
         MetaThrottledError: SyncErrorCode.THROTTLED,
@@ -1376,6 +1369,91 @@ def _pacing_read(campaign: AdCampaign, settings: Settings) -> PacingRead:
     )
 
 
+async def _codes_of(
+    db: AsyncSession,
+    account: SocialSetAdAccount,
+    level: MetricLevel,
+    object_ids: Collection[str],
+) -> dict[str, set[str]]:
+    # The campaign codes of the ad runs on each Meta campaign (or ad) of this ad account.
+    if not object_ids:
+        return {}
+    column = AdRun.meta_campaign_id if level is MetricLevel.CAMPAIGN else AdRun.meta_ad_id
+    rows = await db.execute(
+        select(column.label("object_id"), AdRun.campaign_code).where(
+            AdRun.tenant_id == account.tenant_id,
+            AdRun.social_set_id == account.social_set_id,
+            AdRun.meta_ad_account_id == account.ad_account_id,
+            AdRun.campaign_code.is_not(None),
+            column.in_(object_ids),
+        )
+    )
+    codes: dict[str, set[str]] = {}
+    for row in rows:
+        codes.setdefault(row.object_id, set()).add(row.campaign_code)
+    return codes
+
+
+async def _recruitment_by_object(
+    db: AsyncSession,
+    account: SocialSetAdAccount,
+    level: MetricLevel,
+    object_ids: Collection[str],
+    window: SpendWindowQuery,
+) -> tuple[dict[str, set[str]], dict[str, recruitment_figures.Totals]]:
+    codes = await _codes_of(db, account, level, object_ids)
+    every_code = {code for found in codes.values() for code in found}
+    by_code = await recruitment_figures.totals_by_code(
+        db, account.tenant_id, every_code, (window.from_date, window.to_date)
+    )
+    return codes, by_code
+
+
+def _object_recruitment(
+    codes: Mapping[str, set[str]],
+    by_code: Mapping[str, recruitment_figures.Totals],
+    object_id: str,
+    spend: Decimal | None,
+) -> RecruitmentFigures:
+    found = codes.get(object_id, set())
+    return recruitment_figures.figures(recruitment_figures.combined(by_code, found), spend)
+
+
+async def _account_recruitment(
+    db: AsyncSession,
+    account: SocialSetAdAccount,
+    where: Sequence[ColumnElement[bool]],
+    window: SpendWindowQuery,
+) -> RecruitmentFigures:
+    # Every ad run with a campaign code on this ad account; spend counts their campaigns only,
+    # so campaigns made outside the module don't lower the cost per enrolled.
+    runs = (
+        await db.execute(
+            select(AdRun.campaign_code, AdRun.meta_campaign_id).where(
+                AdRun.tenant_id == account.tenant_id,
+                AdRun.social_set_id == account.social_set_id,
+                AdRun.meta_ad_account_id == account.ad_account_id,
+                AdRun.campaign_code.is_not(None),
+            )
+        )
+    ).all()
+    codes = {run.campaign_code for run in runs}
+    campaign_ids = {run.meta_campaign_id for run in runs if run.meta_campaign_id is not None}
+    spend = (
+        await db.scalar(
+            select(func.sum(AdDailyMetric.spend)).where(
+                *where, AdDailyMetric.meta_object_id.in_(campaign_ids)
+            )
+        )
+        if campaign_ids
+        else None
+    )
+    by_code = await recruitment_figures.totals_by_code(
+        db, account.tenant_id, codes, (window.from_date, window.to_date)
+    )
+    return recruitment_figures.figures(recruitment_figures.combined(by_code, codes), spend)
+
+
 async def spend_summary(
     db: AsyncSession, tenant_id: UUID, set_id: UUID, window: SpendWindowQuery, settings: Settings
 ) -> AdSpendSummaryRead:
@@ -1420,6 +1498,7 @@ async def spend_summary(
             .limit(MAX_PACING_ALERTS)
         )
     ).all()
+    recruitment = await _account_recruitment(db, account, where, window)
     first, last = fresh.synced_from_date, fresh.synced_to_date
     days: list[SpendDay] = []
     day = window.from_date
@@ -1459,7 +1538,8 @@ async def spend_summary(
             )
             for c in alerts
         ],
-        pending=list(PENDING_FIGURES),
+        recruitment=recruitment,
+        pending=[],
     )
 
 
@@ -1490,6 +1570,9 @@ async def list_campaigns(
         statement = statement.where(AdCampaign.meta_campaign_id > query.cursor)
     rows = (await db.execute(statement)).all()
     page = rows[: query.limit]
+    codes, by_code = await _recruitment_by_object(
+        db, account, MetricLevel.CAMPAIGN, [row[0].meta_campaign_id for row in page], query
+    )
     return AdCampaignPage(
         window=SpendWindow(
             from_date=query.from_date, to_date=query.to_date, time_zone=account.timezone_name
@@ -1513,6 +1596,7 @@ async def list_campaigns(
                 lifetime_spend=_money(c.lifetime_spend),
                 pacing=_pacing_read(c, settings),
                 metrics=_metrics(spend, impressions, clicks, results),
+                recruitment=_object_recruitment(codes, by_code, c.meta_campaign_id, spend),
                 last_seen_at=c.last_seen_at,
             )
             for c, spend, impressions, clicks, results in page
@@ -1569,6 +1653,9 @@ async def list_ads(
         statement = statement.where(AdCampaignAd.meta_ad_id > query.cursor)
     rows = (await db.execute(statement)).all()
     page = rows[: query.limit]
+    codes, by_code = await _recruitment_by_object(
+        db, account, MetricLevel.AD, [row[0].meta_ad_id for row in page], query
+    )
     return AdPage(
         window=SpendWindow(
             from_date=query.from_date, to_date=query.to_date, time_zone=account.timezone_name
@@ -1583,6 +1670,7 @@ async def list_ads(
                 configured_status=ad.configured_status,
                 effective_status=ad.effective_status,
                 metrics=_metrics(spend, impressions, clicks, results),
+                recruitment=_object_recruitment(codes, by_code, ad.meta_ad_id, spend),
                 last_seen_at=ad.last_seen_at,
             )
             for ad, spend, impressions, clicks, results in page

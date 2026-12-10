@@ -8748,8 +8748,8 @@
         "tags": [
           "ads"
         ],
-        "summary": "What one ad brought in: spend, impressions and clicks from Meta (NRC-63)",
-        "description": "From NRC-54's synced Meta figures for the run's ad; reading never calls Meta. days_synced 0 means no figures yet (the ad isn't on Meta or the first sync hasn't run). leads stays null until NRC's apply form passes the campaign code through.",
+        "summary": "What one ad brought in: spend, clicks, leads, screened, enrolled (NRC-63, NRC-54)",
+        "description": "From NRC-54's synced Meta figures for the run's ad; reading never calls Meta. days_synced 0 means no figures yet (the ad isn't on Meta or the first sync hasn't run). recruitment has NRC's imported totals for the run's campaign code (every day) and the cost per enrolled; status NOT_REPORTED (null counts) until NRC's figures are imported.",
         "operationId": "get_ad_run_results",
         "security": [
           {
@@ -10574,7 +10574,7 @@
           "ad-spend"
         ],
         "summary": "Spend, results and pacing alerts of the set's ad account for a date range",
-        "description": "Totals and a daily series of the synced Meta figures, freshness of the last sync, campaigns whose spend runs ahead of budget, and the figures that come after 15 Dec. Days are in the ad account's time zone. Nothing here calls Meta.",
+        "description": "Totals and a daily series of the synced Meta figures, freshness of the last sync, campaigns whose spend runs ahead of budget, and NRC's imported leads, screened and enrolled with the cost per enrolled (recruitment; NOT_REPORTED until imported). Days are in the ad account's time zone. Nothing here calls Meta.",
         "operationId": "get_social_set_ad_spend",
         "security": [
           {
@@ -10688,7 +10688,7 @@
         "tags": [
           "ad-spend"
         ],
-        "summary": "Campaigns of the set's ad account with spend, results, budget and pacing",
+        "summary": "Campaigns of the set's ad account with spend, results, budget, pacing and recruitment",
         "description": "As Meta reported them at the last sync, ordered by Meta campaign id.",
         "operationId": "list_social_set_ad_campaigns",
         "security": [
@@ -19329,6 +19329,574 @@
           }
         }
       }
+    },
+    "/v1/marketing/recruitment-results/import": {
+      "post": {
+        "tags": [
+          "recruitment-results"
+        ],
+        "summary": "Import recruitment totals per campaign code and day, as JSON rows (dry run first)",
+        "description": "Publishers and admins. Columns: exactly campaign_code, date (YYYY-MM-DD, the ad account's day), leads, screened, enrolled. Totals only: a column that looks like patient data (name, birth date, phone, e-mail, address, MRN, ...) or any other column refuses the whole file (422). Each row needs a campaign code on an ad run you can see (others are listed in unknown_campaign_codes), a date not in the future and whole counts with enrolled <= screened <= leads. dry_run (the default) reports what would change and saves nothing; otherwise the rows are saved only when none is refused (outcome REFUSED). A row replaces that day's totals for its code, so the same file again reports every row unchanged. Every run is audited (GET /recruitment-results/imports).",
+        "operationId": "import_recruitment_results",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecruitmentImportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecruitmentImportReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "RECRUITMENT_FILE_REJECTED: nothing saved; details.reason (NOT_CSV, NO_HEADER, PATIENT_DATA_COLUMNS, COLUMNS_NOT_AGREED, ROW_LENGTH, EMPTY, TOO_MANY_ROWS, TOO_LARGE), the column lists and details.import_id (the audit entry). Or an invalid body (VALIDATION_FAILED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE: over the API's body limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/recruitment-results/import/csv": {
+      "post": {
+        "tags": [
+          "recruitment-results"
+        ],
+        "summary": "Import recruitment totals per campaign code and day from a CSV file (dry run first)",
+        "description": "The file is the request body, Content-Type text/csv (UTF-8, at most 512 KiB, header row first). Publishers and admins. Columns: exactly campaign_code, date (YYYY-MM-DD, the ad account's day), leads, screened, enrolled. Totals only: a column that looks like patient data (name, birth date, phone, e-mail, address, MRN, ...) or any other column refuses the whole file (422). Each row needs a campaign code on an ad run you can see (others are listed in unknown_campaign_codes), a date not in the future and whole counts with enrolled <= screened <= leads. dry_run (the default) reports what would change and saves nothing; otherwise the rows are saved only when none is refused (outcome REFUSED). A row replaces that day's totals for its code, so the same file again reports every row unchanged. Every run is audited (GET /recruitment-results/imports).",
+        "operationId": "import_recruitment_results_csv",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "source",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+              "description": "Where the figures come from.",
+              "title": "Source"
+            },
+            "description": "Where the figures come from."
+          },
+          {
+            "name": "dry_run",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "true: check and report, save nothing.",
+              "default": true,
+              "title": "Dry Run"
+            },
+            "description": "true: check and report, save nothing."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecruitmentImportReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "RECRUITMENT_FILE_REJECTED: nothing saved; details.reason (NOT_CSV, NO_HEADER, PATIENT_DATA_COLUMNS, COLUMNS_NOT_AGREED, ROW_LENGTH, EMPTY, TOO_MANY_ROWS, TOO_LARGE), the column lists and details.import_id (the audit entry). Or an invalid body (VALIDATION_FAILED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE: over the API's body limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "text/csv": {
+              "schema": {
+                "type": "string"
+              },
+              "example": "campaign_code,date,leads,screened,enrolled\nnrc-3f6b2c1e8d4a,2026-12-15,14,6,2\n"
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/recruitment-results/imports": {
+      "get": {
+        "tags": [
+          "recruitment-results"
+        ],
+        "summary": "Import runs, newest first: applied, dry runs and refused files",
+        "description": "Publishers and admins. Who imported what and when, with the outcome and counts.",
+        "operationId": "list_recruitment_imports",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_before from the last page.",
+              "title": "Before"
+            },
+            "description": "next_before from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecruitmentImportPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/recruitment-results": {
+      "get": {
+        "tags": [
+          "recruitment-results"
+        ],
+        "summary": "Imported totals per campaign code and day",
+        "description": "Codes of the ad runs you can see, ordered by day then code. A day without a row was not reported (not zero).",
+        "operationId": "list_recruitment_results",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "First day counted, e.g. 2026-12-01.",
+              "title": "From Date"
+            },
+            "description": "First day counted, e.g. 2026-12-01."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Last day counted (inclusive).",
+              "title": "To Date"
+            },
+            "description": "Last day counted (inclusive)."
+          },
+          {
+            "name": "campaign_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Campaign Code"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}\\.[A-Za-z0-9_-]{1,64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecruitmentResultPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/recruitment-results/summary": {
+      "get": {
+        "tags": [
+          "recruitment-results"
+        ],
+        "summary": "Spend, leads, screened, enrolled and cost per enrolled per study and per site",
+        "description": "Over the ad runs you can see that have a campaign code: each run's ad spend (synced from Meta) and NRC's imported totals for the window's days. Sites are the runs' site presets. recruitment.status NOT_REPORTED means nothing imported yet (never 0).",
+        "operationId": "get_recruitment_summary",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "from_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "First day counted, e.g. 2026-12-01.",
+              "title": "From Date"
+            },
+            "description": "First day counted, e.g. 2026-12-01."
+          },
+          {
+            "name": "to_date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "description": "Last day counted (inclusive).",
+              "title": "To Date"
+            },
+            "description": "Last day counted (inclusive)."
+          },
+          {
+            "name": "study_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this study's ad runs.",
+              "title": "Study Id"
+            },
+            "description": "Only this study's ad runs."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecruitmentSummaryRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -20222,6 +20790,10 @@
             "$ref": "#/components/schemas/SpendMetrics",
             "description": "Totals of the window's synced days."
           },
+          "recruitment": {
+            "$ref": "#/components/schemas/RecruitmentFigures",
+            "description": "NRC's imported totals for the campaign codes of the ad runs on this campaign, same days; cost_per_enrolled is metrics.spend / enrolled."
+          },
           "last_seen_at": {
             "type": "string",
             "format": "date-time",
@@ -20241,6 +20813,7 @@
           "lifetime_spend",
           "pacing",
           "metrics",
+          "recruitment",
           "last_seen_at"
         ],
         "title": "AdCampaignRead"
@@ -20429,6 +21002,10 @@
           "metrics": {
             "$ref": "#/components/schemas/SpendMetrics"
           },
+          "recruitment": {
+            "$ref": "#/components/schemas/RecruitmentFigures",
+            "description": "NRC's imported totals for the campaign code of the ad run of this ad."
+          },
           "last_seen_at": {
             "type": "string",
             "format": "date-time",
@@ -20444,6 +21021,7 @@
           "configured_status",
           "effective_status",
           "metrics",
+          "recruitment",
           "last_seen_at"
         ],
         "title": "AdRead"
@@ -20963,10 +21541,9 @@
             "title": "Last Synced At",
             "description": "When Meta's figures for this ad were last read. Null: not synced yet."
           },
-          "leads": {
-            "type": "null",
-            "title": "Leads",
-            "description": "Leads per campaign code come from NRC's apply form (NRC-54); null until the form passes the code through."
+          "recruitment": {
+            "$ref": "#/components/schemas/RecruitmentFigures",
+            "description": "NRC-54: leads, screened and enrolled imported for the run's campaign code (every day), and spend / enrolled. NOT_REPORTED until NRC's figures are imported."
           }
         },
         "type": "object",
@@ -20982,10 +21559,11 @@
           "days_synced",
           "first_day",
           "last_day",
-          "last_synced_at"
+          "last_synced_at",
+          "recruitment"
         ],
         "title": "AdRunResultsRead",
-        "description": "NRC-63: what one ad brought in, from NRC-54's synced Meta figures for its ad id."
+        "description": "NRC-63: what one ad brought in: NRC-54's synced Meta figures for its ad id, and NRC's\nimported recruitment totals for its campaign code."
       },
       "AdRunState": {
         "type": "string",
@@ -21221,13 +21799,17 @@
             "title": "Pacing Alerts",
             "description": "Campaigns AHEAD or OVER_BUDGET, by Meta campaign id, at most 50; pacing_alert_count has the total."
           },
+          "recruitment": {
+            "$ref": "#/components/schemas/RecruitmentFigures",
+            "description": "NRC's imported totals for the campaign codes of every ad run on this ad account, same days; spend and cost_per_enrolled count those runs' campaigns only."
+          },
           "pending": {
             "items": {
               "$ref": "#/components/schemas/PendingFigure"
             },
             "type": "array",
             "title": "Pending",
-            "description": "Figures that come after 15 Dec."
+            "description": "Figures the API can't give yet; empty since recruitment results are imported (NRC-54)."
           }
         },
         "type": "object",
@@ -21242,6 +21824,7 @@
           "campaigns",
           "pacing_alert_count",
           "pacing_alerts",
+          "recruitment",
           "pending"
         ],
         "title": "AdSpendSummaryRead"
@@ -27832,6 +28415,35 @@
         "title": "ImageRegion",
         "description": "Fractions (0..1) of the stored image's original width and height, top-left origin."
       },
+      "ImportOutcome": {
+        "type": "string",
+        "enum": [
+          "APPLIED",
+          "DRY_RUN",
+          "REFUSED"
+        ],
+        "title": "ImportOutcome",
+        "description": "What one import run did. Shown to the UI, so the values are part of the API.\n\nAPPLIED: the totals were saved (a file whose rows all match the stored totals is APPLIED\nwith nothing changed). DRY_RUN: checked and reported, nothing saved. REFUSED: the file or\none of its rows was refused, nothing saved."
+      },
+      "ImportRowResult": {
+        "type": "string",
+        "enum": [
+          "created",
+          "updated",
+          "unchanged",
+          "refused"
+        ],
+        "title": "ImportRowResult"
+      },
+      "ImportVia": {
+        "type": "string",
+        "enum": [
+          "CSV",
+          "JSON"
+        ],
+        "title": "ImportVia",
+        "description": "How the figures came in: a CSV file upload, or rows in a JSON body."
+      },
       "InputKindOutcomes": {
         "properties": {
           "runs": {
@@ -30268,7 +30880,7 @@
           "depends_on"
         ],
         "title": "PendingFigure",
-        "description": "A figure the API can't give yet (after 15 Dec). Show the message, never a zero."
+        "description": "A figure the API can't give yet. Show the message, never a zero.\n\nNone are pending since NRC-54's recruitment results import: pending is an empty list, kept\nso a figure that depends on something not built yet can be listed again."
       },
       "PermissionPolicy": {
         "properties": {
@@ -33655,6 +34267,593 @@
         ],
         "title": "ReconcileResolution"
       },
+      "RecruitmentCounts": {
+        "properties": {
+          "leads": {
+            "type": "integer",
+            "title": "Leads"
+          },
+          "screened": {
+            "type": "integer",
+            "title": "Screened"
+          },
+          "enrolled": {
+            "type": "integer",
+            "title": "Enrolled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "leads",
+          "screened",
+          "enrolled"
+        ],
+        "title": "RecruitmentCounts"
+      },
+      "RecruitmentFigures": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/ReportStatus",
+            "description": "NOT_REPORTED: nothing imported for these campaign codes and days yet; the counts and cost are then null (show 'not reported yet', never 0)."
+          },
+          "leads": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leads"
+          },
+          "screened": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screened"
+          },
+          "enrolled": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enrolled"
+          },
+          "spend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Amount in the ad account currency, as a decimal string, e.g. \"12.34\".",
+                "examples": [
+                  "12.34"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spend",
+            "description": "The spend cost_per_enrolled is worked out from (the same days); null before Meta's figures are synced."
+          },
+          "cost_per_enrolled": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Amount in the ad account currency, as a decimal string, e.g. \"12.34\".",
+                "examples": [
+                  "12.34"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Per Enrolled",
+            "description": "spend / enrolled; null when not reported, no spend synced or 0 enrolled."
+          },
+          "days_reported": {
+            "type": "integer",
+            "title": "Days Reported",
+            "description": "Days with imported totals; 0 when NOT_REPORTED."
+          },
+          "first_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Day"
+          },
+          "last_day": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Day"
+          },
+          "last_recorded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Recorded At",
+            "description": "When the latest totals were imported."
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "leads",
+          "screened",
+          "enrolled",
+          "spend",
+          "cost_per_enrolled",
+          "days_reported",
+          "first_day",
+          "last_day",
+          "last_recorded_at"
+        ],
+        "title": "RecruitmentFigures",
+        "description": "Leads, screened and enrolled from NRC's imported totals, and the cost per enrolled."
+      },
+      "RecruitmentImportPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecruitmentImportRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_before"
+        ],
+        "title": "RecruitmentImportPage"
+      },
+      "RecruitmentImportRead": {
+        "properties": {
+          "import_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Import Id"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ImportOutcome"
+          },
+          "refusal_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refusal Reason",
+            "description": "Why the whole file was refused, e.g. PATIENT_DATA_COLUMNS; null otherwise."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "via": {
+            "$ref": "#/components/schemas/ImportVia"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "file_sha256": {
+            "type": "string",
+            "title": "File Sha256"
+          },
+          "row_count": {
+            "type": "integer",
+            "title": "Row Count"
+          },
+          "created": {
+            "type": "integer",
+            "title": "Created"
+          },
+          "updated": {
+            "type": "integer",
+            "title": "Updated"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged"
+          },
+          "refused": {
+            "type": "integer",
+            "title": "Refused"
+          },
+          "unknown_campaign_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unknown Campaign Codes"
+          },
+          "actor": {
+            "type": "string",
+            "title": "Actor",
+            "description": "Who ran the import (the token's sub)."
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Occurred At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "import_id",
+          "outcome",
+          "refusal_reason",
+          "dry_run",
+          "via",
+          "source",
+          "file_sha256",
+          "row_count",
+          "created",
+          "updated",
+          "unchanged",
+          "refused",
+          "unknown_campaign_codes",
+          "actor",
+          "occurred_at"
+        ],
+        "title": "RecruitmentImportRead",
+        "description": "One import run, as audited: applied, dry run or refused."
+      },
+      "RecruitmentImportReport": {
+        "properties": {
+          "import_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Import Id",
+            "description": "The audit entry of this run (GET .../imports)."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ImportOutcome",
+            "description": "APPLIED (saved), DRY_RUN (checked, nothing saved) or REFUSED (a row was refused, nothing saved)."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "applied": {
+            "type": "boolean",
+            "title": "Applied",
+            "description": "true only when the totals were saved."
+          },
+          "via": {
+            "$ref": "#/components/schemas/ImportVia"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "file_sha256": {
+            "type": "string",
+            "title": "File Sha256",
+            "description": "SHA-256 of the file (CSV) or of the rows (JSON)."
+          },
+          "row_count": {
+            "type": "integer",
+            "title": "Row Count"
+          },
+          "created": {
+            "type": "integer",
+            "title": "Created"
+          },
+          "updated": {
+            "type": "integer",
+            "title": "Updated"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged"
+          },
+          "refused": {
+            "type": "integer",
+            "title": "Refused"
+          },
+          "unknown_campaign_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unknown Campaign Codes",
+            "description": "Codes not on any ad run you can see; their rows are refused."
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/RecruitmentImportRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "import_id",
+          "outcome",
+          "dry_run",
+          "applied",
+          "via",
+          "source",
+          "file_sha256",
+          "row_count",
+          "created",
+          "updated",
+          "unchanged",
+          "refused",
+          "unknown_campaign_codes",
+          "rows"
+        ],
+        "title": "RecruitmentImportReport"
+      },
+      "RecruitmentImportRequest": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+            "title": "Source",
+            "description": "Where the figures come from, e.g. 'eClinPro export' or 'Apply form'."
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "description": "true (the default) checks every row and reports what would change; nothing is saved. false saves the rows, only when no row is refused.",
+            "default": true
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "propertyNames": {
+                "maxLength": 200
+              },
+              "type": "object",
+              "maxProperties": 20
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "title": "Rows",
+            "description": "Each row has exactly campaign_code, date (YYYY-MM-DD), leads, screened and enrolled. Any other key refuses the whole request (422 RECRUITMENT_FILE_REJECTED)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source",
+          "rows"
+        ],
+        "title": "RecruitmentImportRequest",
+        "description": "Recruitment totals as JSON: the same columns as the CSV, one object per row."
+      },
+      "RecruitmentImportRow": {
+        "properties": {
+          "row": {
+            "type": "integer",
+            "title": "Row",
+            "description": "CSV: the row number a spreadsheet shows (the header is 1). JSON: the row's position, from 1."
+          },
+          "campaign_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campaign Code",
+            "description": "Null when the cell is not a valid code."
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "result": {
+            "$ref": "#/components/schemas/ImportRowResult"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecruitmentCounts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The row's totals; null if unreadable."
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecruitmentCounts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The stored totals this row replaces (updated, unchanged); null otherwise."
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons",
+            "description": "Why the row is refused; empty otherwise."
+          }
+        },
+        "type": "object",
+        "required": [
+          "row",
+          "campaign_code",
+          "date",
+          "result",
+          "counts",
+          "previous",
+          "reasons"
+        ],
+        "title": "RecruitmentImportRow"
+      },
+      "RecruitmentResultPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecruitmentResultRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "RecruitmentResultPage"
+      },
+      "RecruitmentResultRead": {
+        "properties": {
+          "campaign_code": {
+            "type": "string",
+            "title": "Campaign Code"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "title": "Date"
+          },
+          "leads": {
+            "type": "integer",
+            "title": "Leads"
+          },
+          "screened": {
+            "type": "integer",
+            "title": "Screened"
+          },
+          "enrolled": {
+            "type": "integer",
+            "title": "Enrolled"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "1 for the day's first totals, then +1 per change."
+          },
+          "recorded_by": {
+            "type": "string",
+            "title": "Recorded By"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Recorded At"
+          },
+          "import_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Import Id",
+            "description": "The import that set these totals."
+          }
+        },
+        "type": "object",
+        "required": [
+          "campaign_code",
+          "date",
+          "leads",
+          "screened",
+          "enrolled",
+          "source",
+          "version",
+          "recorded_by",
+          "recorded_at",
+          "import_id"
+        ],
+        "title": "RecruitmentResultRead"
+      },
       "RecruitmentStatus": {
         "type": "string",
         "enum": [
@@ -33662,6 +34861,43 @@
           "closed"
         ],
         "title": "RecruitmentStatus"
+      },
+      "RecruitmentSummaryRead": {
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date",
+            "title": "To Date"
+          },
+          "studies": {
+            "items": {
+              "$ref": "#/components/schemas/StudyRecruitmentRead"
+            },
+            "type": "array",
+            "title": "Studies"
+          },
+          "sites": {
+            "items": {
+              "$ref": "#/components/schemas/SiteRecruitmentRead"
+            },
+            "type": "array",
+            "title": "Sites"
+          }
+        },
+        "type": "object",
+        "required": [
+          "from_date",
+          "to_date",
+          "studies",
+          "sites"
+        ],
+        "title": "RecruitmentSummaryRead",
+        "description": "Per study and per site: spend of their ad runs' ads and NRC's totals for their codes.\n\nA study (or site) whose runs spend in two currencies has one item per currency."
       },
       "RegenerationAccepted": {
         "properties": {
@@ -33882,6 +35118,15 @@
           "version"
         ],
         "title": "ReportCreate"
+      },
+      "ReportStatus": {
+        "type": "string",
+        "enum": [
+          "REPORTED",
+          "NOT_REPORTED"
+        ],
+        "title": "ReportStatus",
+        "description": "Whether NRC's figures were imported for these campaign codes and days."
       },
       "RequiredAdjudication": {
         "properties": {
@@ -34608,6 +35853,39 @@
           "minor"
         ],
         "title": "Severity"
+      },
+      "SiteRecruitmentRead": {
+        "properties": {
+          "site_key": {
+            "type": "string",
+            "title": "Site Key",
+            "description": "The ad run's site preset (NRC-53)."
+          },
+          "site_label": {
+            "type": "string",
+            "title": "Site Label"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "ad_runs": {
+            "type": "integer",
+            "title": "Ad Runs"
+          },
+          "recruitment": {
+            "$ref": "#/components/schemas/RecruitmentFigures"
+          }
+        },
+        "type": "object",
+        "required": [
+          "site_key",
+          "site_label",
+          "currency",
+          "ad_runs",
+          "recruitment"
+        ],
+        "title": "SiteRecruitmentRead"
       },
       "SocialAnalytics": {
         "properties": {
@@ -35689,6 +36967,40 @@
           "latest_snapshot"
         ],
         "title": "StudyRead"
+      },
+      "StudyRecruitmentRead": {
+        "properties": {
+          "study_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Study Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "ad_runs": {
+            "type": "integer",
+            "title": "Ad Runs",
+            "description": "Ad runs of the study with a campaign code."
+          },
+          "recruitment": {
+            "$ref": "#/components/schemas/RecruitmentFigures"
+          }
+        },
+        "type": "object",
+        "required": [
+          "study_id",
+          "title",
+          "currency",
+          "ad_runs",
+          "recruitment"
+        ],
+        "title": "StudyRecruitmentRead"
       },
       "StudySnapshotPage": {
         "properties": {

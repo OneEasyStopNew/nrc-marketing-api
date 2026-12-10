@@ -17,6 +17,7 @@ from app.models.ad_runs import (
     BudgetType,
     PauseReason,
 )
+from app.schemas.ad_spend import RecruitmentFigures
 from app.schemas.common import ApiModel, DestinationUrl, RequestModel
 
 MAX_BUDGET = 100_000_000
@@ -168,7 +169,8 @@ class AdRunRead(ApiModel):
 
 
 class AdRunResultsRead(ApiModel):
-    """NRC-63: what one ad brought in, from NRC-54's synced Meta figures for its ad id."""
+    """NRC-63: what one ad brought in: NRC-54's synced Meta figures for its ad id, and NRC's
+    imported recruitment totals for its campaign code."""
 
     ad_run_id: UUID
     publication_id: UUID
@@ -184,10 +186,9 @@ class AdRunResultsRead(ApiModel):
     last_synced_at: datetime | None = Field(
         description="When Meta's figures for this ad were last read. Null: not synced yet."
     )
-    leads: None = Field(
-        default=None,
-        description="Leads per campaign code come from NRC's apply form (NRC-54); null until "
-        "the form passes the code through.",
+    recruitment: RecruitmentFigures = Field(
+        description="NRC-54: leads, screened and enrolled imported for the run's campaign "
+        "code (every day), and spend / enrolled. NOT_REPORTED until NRC's figures are imported."
     )
 
 

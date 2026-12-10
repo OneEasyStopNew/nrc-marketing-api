@@ -125,7 +125,18 @@
       "first_day": "2026-12-10",
       "last_day": "2026-12-11",
       "last_synced_at": "2026-12-11T21:05:00Z",
-      "leads": null
+      "recruitment": {
+        "status": "REPORTED",
+        "leads": 23,
+        "screened": 10,
+        "enrolled": 3,
+        "spend": "10.35",
+        "cost_per_enrolled": "3.45",
+        "days_reported": 2,
+        "first_day": "2026-12-10",
+        "last_day": "2026-12-11",
+        "last_recorded_at": "2026-12-12T08:40:00Z"
+      }
     }
   },
   "ad_run_active_with_budget_change_waiting": {

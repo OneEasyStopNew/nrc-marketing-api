@@ -329,11 +329,11 @@ async def test_a_sync_shows_spend_results_status_and_freshness_per_campaign_and_
     assert fresh["last_error_code"] is None
     assert fresh["sync_paused_reason"] is None
     assert data["campaigns"] == 2
-    assert [p["figure"] for p in data["pending"]] == [
-        "cost_per_enrolled",
-        "screened_per_campaign",
-        "enrolled_per_campaign",
-    ]
+    # NRC-54: no figure is pending any more; these campaigns have no ad run with a campaign
+    # code, so nothing is reported for them (never zeros).
+    assert data["pending"] == []
+    assert data["recruitment"]["status"] == "NOT_REPORTED"
+    assert data["recruitment"]["enrolled"] is None
 
     by_id = {c["meta_campaign_id"]: c for c in campaigns.json()["items"]}
     awareness, leads = by_id[AWARENESS.campaign_id], by_id[LEADS.campaign_id]
@@ -373,6 +373,8 @@ async def test_a_sync_shows_spend_results_status_and_freshness_per_campaign_and_
     assert (first["effective_status"], first["meta_adset_id"]) == ("ACTIVE", "120000000000202")
     assert first["metrics"]["spend"] == "70.00"
     assert first["metrics"]["results"] == 14
+    assert first["recruitment"]["status"] == "NOT_REPORTED"
+    assert awareness["recruitment"]["cost_per_enrolled"] is None
     for response in (asked, summary, campaigns, ads):
         assert USER_TOKEN not in response.text
 

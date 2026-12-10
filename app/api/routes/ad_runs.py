@@ -184,10 +184,11 @@ async def get_ad_run(
 
 @router.get(
     "/ad-runs/{ad_run_id}/results",
-    summary="What one ad brought in: spend, impressions and clicks from Meta (NRC-63)",
+    summary="What one ad brought in: spend, clicks, leads, screened, enrolled (NRC-63, NRC-54)",
     description="From NRC-54's synced Meta figures for the run's ad; reading never calls Meta. "
     "days_synced 0 means no figures yet (the ad isn't on Meta or the first sync hasn't run). "
-    "leads stays null until NRC's apply form passes the campaign code through.",
+    "recruitment has NRC's imported totals for the run's campaign code (every day) and the cost "
+    "per enrolled; status NOT_REPORTED (null counts) until NRC's figures are imported.",
     responses=_RUN,
 )
 async def get_ad_run_results(

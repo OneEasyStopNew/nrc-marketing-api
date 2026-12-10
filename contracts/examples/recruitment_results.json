@@ -1,0 +1,402 @@
+{
+  "_note": "NRC-54 / NRC-63 sample responses for importing NRC's recruitment totals per campaign code (nrc_cc) and day, and reading them. Totals only: never a name, contact detail, birth date or MRN. Validated against the API schemas by tests/test_contract.py; every id, code and figure is synthetic. Flow: POST .../import/csv (or .../import with JSON rows) with dry_run=true, show the report, then the same file with dry_run=false. See docs/ads.md, Recruitment results.",
+  "import_dry_run": {
+    "request": "POST /v1/marketing/recruitment-results/import/csv?source=eClinPro%20export&dry_run=true  Content-Type: text/csv  (campaign_code,date,leads,screened,enrolled\\nnrc-3f6b2c1e8d4a,2026-12-15,14,6,2\\nnrc-3f6b2c1e8d4a,2026-12-16,9,4,1\\n)",
+    "status": 200,
+    "schema": "RecruitmentImportReport",
+    "body": {
+      "import_id": "0e9d8c7b-6a5f-4e3d-9c2b-1a0f9e8d7c6b",
+      "outcome": "DRY_RUN",
+      "dry_run": true,
+      "applied": false,
+      "via": "CSV",
+      "source": "eClinPro export",
+      "file_sha256": "9f2c6a1e4b7d3c8f0a5e2d1b6c9f4a7e3d0b8c5f2a6e9d1c4b7f0a3e6d9c2b5f",
+      "row_count": 2,
+      "created": 1,
+      "updated": 1,
+      "unchanged": 0,
+      "refused": 0,
+      "unknown_campaign_codes": [],
+      "rows": [
+        {
+          "row": 2,
+          "campaign_code": "nrc-3f6b2c1e8d4a",
+          "date": "2026-12-15",
+          "result": "created",
+          "counts": {
+            "leads": 14,
+            "screened": 6,
+            "enrolled": 2
+          },
+          "previous": null,
+          "reasons": []
+        },
+        {
+          "row": 3,
+          "campaign_code": "nrc-3f6b2c1e8d4a",
+          "date": "2026-12-16",
+          "result": "updated",
+          "counts": {
+            "leads": 9,
+            "screened": 4,
+            "enrolled": 1
+          },
+          "previous": {
+            "leads": 8,
+            "screened": 4,
+            "enrolled": 1
+          },
+          "reasons": []
+        }
+      ]
+    }
+  },
+  "import_applied": {
+    "request": "POST /v1/marketing/recruitment-results/import/csv?source=eClinPro%20export&dry_run=false  Content-Type: text/csv  (campaign_code,date,leads,screened,enrolled\\nnrc-3f6b2c1e8d4a,2026-12-15,14,6,2\\nnrc-3f6b2c1e8d4a,2026-12-16,9,4,1\\n)",
+    "status": 200,
+    "schema": "RecruitmentImportReport",
+    "body": {
+      "import_id": "5b1c9e2d-4f3a-4e6b-8c7d-1a2b3c4d5e6f",
+      "outcome": "APPLIED",
+      "dry_run": false,
+      "applied": true,
+      "via": "CSV",
+      "source": "eClinPro export",
+      "file_sha256": "9f2c6a1e4b7d3c8f0a5e2d1b6c9f4a7e3d0b8c5f2a6e9d1c4b7f0a3e6d9c2b5f",
+      "row_count": 2,
+      "created": 1,
+      "updated": 1,
+      "unchanged": 0,
+      "refused": 0,
+      "unknown_campaign_codes": [],
+      "rows": [
+        {
+          "row": 2,
+          "campaign_code": "nrc-3f6b2c1e8d4a",
+          "date": "2026-12-15",
+          "result": "created",
+          "counts": {
+            "leads": 14,
+            "screened": 6,
+            "enrolled": 2
+          },
+          "previous": null,
+          "reasons": []
+        },
+        {
+          "row": 3,
+          "campaign_code": "nrc-3f6b2c1e8d4a",
+          "date": "2026-12-16",
+          "result": "updated",
+          "counts": {
+            "leads": 9,
+            "screened": 4,
+            "enrolled": 1
+          },
+          "previous": {
+            "leads": 8,
+            "screened": 4,
+            "enrolled": 1
+          },
+          "reasons": []
+        }
+      ]
+    }
+  },
+  "import_same_file_again": {
+    "request": "POST /v1/marketing/recruitment-results/import/csv?source=eClinPro%20export&dry_run=false  Content-Type: text/csv  (campaign_code,date,leads,screened,enrolled\\nnrc-3f6b2c1e8d4a,2026-12-15,14,6,2\\nnrc-3f6b2c1e8d4a,2026-12-16,9,4,1\\n)  (the same file again)",
+    "status": 200,
+    "schema": "RecruitmentImportReport",
+    "body": {
+      "import_id": "6c5d4e3f-2a1b-4c9d-8e7f-6a5b4c3d2e1f",
+      "outcome": "APPLIED",
+      "dry_run": false,
+      "applied": true,
+      "via": "CSV",
+      "source": "eClinPro export",
+      "file_sha256": "9f2c6a1e4b7d3c8f0a5e2d1b6c9f4a7e3d0b8c5f2a6e9d1c4b7f0a3e6d9c2b5f",
+      "row_count": 2,
+      "created": 0,
+      "updated": 0,
+      "unchanged": 2,
+      "refused": 0,
+      "unknown_campaign_codes": [],
+      "rows": [
+        {
+          "row": 2,
+          "campaign_code": "nrc-3f6b2c1e8d4a",
+          "date": "2026-12-15",
+          "result": "unchanged",
+          "counts": {
+            "leads": 14,
+            "screened": 6,
+            "enrolled": 2
+          },
+          "previous": {
+            "leads": 14,
+            "screened": 6,
+            "enrolled": 2
+          },
+          "reasons": []
+        },
+        {
+          "row": 3,
+          "campaign_code": "nrc-3f6b2c1e8d4a",
+          "date": "2026-12-16",
+          "result": "unchanged",
+          "counts": {
+            "leads": 9,
+            "screened": 4,
+            "enrolled": 1
+          },
+          "previous": {
+            "leads": 9,
+            "screened": 4,
+            "enrolled": 1
+          },
+          "reasons": []
+        }
+      ]
+    }
+  },
+  "import_json_rows_refused": {
+    "request": "POST /v1/marketing/recruitment-results/import  {\"source\": \"Apply form\", \"dry_run\": false, \"rows\": [{\"campaign_code\": \"doral-dec-01\", \"date\": \"2026-12-15\", \"leads\": 5, \"screened\": 6, \"enrolled\": 0}, {\"campaign_code\": \"nrc-000000000000\", \"date\": \"2026-12-15\", \"leads\": 3, \"screened\": 1, \"enrolled\": 0}]}",
+    "status": 200,
+    "schema": "RecruitmentImportReport",
+    "body": {
+      "import_id": "8f7e6d5c-4b3a-4291-8f7e-6d5c4b3a2918",
+      "outcome": "REFUSED",
+      "dry_run": false,
+      "applied": false,
+      "via": "JSON",
+      "source": "Apply form",
+      "file_sha256": "9f2c6a1e4b7d3c8f0a5e2d1b6c9f4a7e3d0b8c5f2a6e9d1c4b7f0a3e6d9c2b5f",
+      "row_count": 2,
+      "created": 0,
+      "updated": 0,
+      "unchanged": 0,
+      "refused": 2,
+      "unknown_campaign_codes": [
+        "nrc-000000000000"
+      ],
+      "rows": [
+        {
+          "row": 1,
+          "campaign_code": "doral-dec-01",
+          "date": "2026-12-15",
+          "result": "refused",
+          "counts": {
+            "leads": 5,
+            "screened": 6,
+            "enrolled": 0
+          },
+          "previous": null,
+          "reasons": [
+            "screened (6) is more than leads (5)"
+          ]
+        },
+        {
+          "row": 2,
+          "campaign_code": "nrc-000000000000",
+          "date": "2026-12-15",
+          "result": "refused",
+          "counts": {
+            "leads": 3,
+            "screened": 1,
+            "enrolled": 0
+          },
+          "previous": null,
+          "reasons": [
+            "campaign code nrc-000000000000 is not on any ad run you can see"
+          ]
+        }
+      ]
+    }
+  },
+  "import_patient_data_columns": {
+    "request": "POST /v1/marketing/recruitment-results/import/csv?source=eClinPro%20export  (header: campaign_code,date,leads,screened,enrolled,Patient Name,DOB)",
+    "status": 422,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "RECRUITMENT_FILE_REJECTED",
+      "message": "The file has columns that look like patient data. Send totals only.",
+      "request_id": "4d3c2b1a-0f9e-4d8c-8b7a-6f5e4d3c2b1a",
+      "details": {
+        "reason": "PATIENT_DATA_COLUMNS",
+        "patient_data_columns": [
+          "dob",
+          "patient_name"
+        ],
+        "unknown_columns": [],
+        "duplicate_columns": [],
+        "missing_columns": [],
+        "import_id": "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d"
+      },
+      "retryable": false
+    }
+  },
+  "imports_page": {
+    "request": "GET /v1/marketing/recruitment-results/imports?limit=50",
+    "status": 200,
+    "schema": "RecruitmentImportPage",
+    "body": {
+      "items": [
+        {
+          "import_id": "5b1c9e2d-4f3a-4e6b-8c7d-1a2b3c4d5e6f",
+          "outcome": "APPLIED",
+          "refusal_reason": null,
+          "dry_run": false,
+          "via": "CSV",
+          "source": "eClinPro export",
+          "file_sha256": "9f2c6a1e4b7d3c8f0a5e2d1b6c9f4a7e3d0b8c5f2a6e9d1c4b7f0a3e6d9c2b5f",
+          "row_count": 2,
+          "created": 1,
+          "updated": 1,
+          "unchanged": 0,
+          "refused": 0,
+          "unknown_campaign_codes": [],
+          "actor": "publisher-sub-1f2e",
+          "occurred_at": "2026-12-17T10:05:00Z"
+        },
+        {
+          "import_id": "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d",
+          "outcome": "REFUSED",
+          "refusal_reason": "PATIENT_DATA_COLUMNS",
+          "dry_run": true,
+          "via": "CSV",
+          "source": "eClinPro export",
+          "file_sha256": "1b4e7a0d3c6f9b2e5a8d1c4f7b0e3a6d9c2f5b8e1a4d7c0f3b6e9a2d5c8f1b4e",
+          "row_count": 0,
+          "created": 0,
+          "updated": 0,
+          "unchanged": 0,
+          "refused": 0,
+          "unknown_campaign_codes": [],
+          "actor": "publisher-sub-1f2e",
+          "occurred_at": "2026-12-17T09:58:00Z"
+        }
+      ],
+      "next_before": null
+    }
+  },
+  "results_page": {
+    "request": "GET /v1/marketing/recruitment-results?from_date=2026-12-15&to_date=2026-12-21&campaign_code=nrc-3f6b2c1e8d4a",
+    "status": 200,
+    "schema": "RecruitmentResultPage",
+    "body": {
+      "items": [
+        {
+          "campaign_code": "nrc-3f6b2c1e8d4a",
+          "date": "2026-12-15",
+          "leads": 14,
+          "screened": 6,
+          "enrolled": 2,
+          "source": "eClinPro export",
+          "version": 1,
+          "recorded_by": "publisher-sub-1f2e",
+          "recorded_at": "2026-12-17T10:05:00Z",
+          "import_id": "5b1c9e2d-4f3a-4e6b-8c7d-1a2b3c4d5e6f"
+        },
+        {
+          "campaign_code": "nrc-3f6b2c1e8d4a",
+          "date": "2026-12-16",
+          "leads": 9,
+          "screened": 4,
+          "enrolled": 1,
+          "source": "eClinPro export",
+          "version": 2,
+          "recorded_by": "publisher-sub-1f2e",
+          "recorded_at": "2026-12-17T10:05:00Z",
+          "import_id": "5b1c9e2d-4f3a-4e6b-8c7d-1a2b3c4d5e6f"
+        }
+      ],
+      "next_cursor": null
+    }
+  },
+  "summary_per_study_and_site": {
+    "request": "GET /v1/marketing/recruitment-results/summary?from_date=2026-12-15&to_date=2026-12-21",
+    "status": 200,
+    "schema": "RecruitmentSummaryRead",
+    "body": {
+      "from_date": "2026-12-15",
+      "to_date": "2026-12-21",
+      "studies": [
+        {
+          "study_id": "7d9e1f2a-3b4c-4d5e-8f6a-7b8c9d0e1f2a",
+          "title": "[SYNTHETIC] Knee osteoarthritis study",
+          "currency": "USD",
+          "ad_runs": 2,
+          "recruitment": {
+            "status": "REPORTED",
+            "leads": 23,
+            "screened": 10,
+            "enrolled": 3,
+            "spend": "84.60",
+            "cost_per_enrolled": "28.20",
+            "days_reported": 2,
+            "first_day": "2026-12-15",
+            "last_day": "2026-12-16",
+            "last_recorded_at": "2026-12-17T10:05:00Z"
+          }
+        },
+        {
+          "study_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+          "title": "[SYNTHETIC] Migraine prevention study",
+          "currency": "USD",
+          "ad_runs": 1,
+          "recruitment": {
+            "status": "NOT_REPORTED",
+            "leads": null,
+            "screened": null,
+            "enrolled": null,
+            "spend": "40.00",
+            "cost_per_enrolled": null,
+            "days_reported": 0,
+            "first_day": null,
+            "last_day": null,
+            "last_recorded_at": null
+          }
+        }
+      ],
+      "sites": [
+        {
+          "site_key": "doral",
+          "site_label": "[SYNTHETIC] Doral site",
+          "currency": "USD",
+          "ad_runs": 2,
+          "recruitment": {
+            "status": "REPORTED",
+            "leads": 23,
+            "screened": 10,
+            "enrolled": 3,
+            "spend": "84.60",
+            "cost_per_enrolled": "28.20",
+            "days_reported": 2,
+            "first_day": "2026-12-15",
+            "last_day": "2026-12-16",
+            "last_recorded_at": "2026-12-17T10:05:00Z"
+          }
+        },
+        {
+          "site_key": "hialeah",
+          "site_label": "[SYNTHETIC] Hialeah site",
+          "currency": "USD",
+          "ad_runs": 1,
+          "recruitment": {
+            "status": "NOT_REPORTED",
+            "leads": null,
+            "screened": null,
+            "enrolled": null,
+            "spend": "40.00",
+            "cost_per_enrolled": null,
+            "days_reported": 0,
+            "first_day": null,
+            "last_day": null,
+            "last_recorded_at": null
+          }
+        }
+      ]
+    }
+  }
+}

@@ -92,7 +92,13 @@ from app.schemas.ad_runs import (
     StudyAdSettingsWrite,
 )
 from app.schemas.channel_capabilities import ContentType, Network
-from app.services import account_access, idempotency, meta_ads, publications
+from app.services import (
+    account_access,
+    idempotency,
+    meta_ads,
+    publications,
+    recruitment_figures,
+)
 from app.services.ad_audience import AudiencePolicy, AudienceRequest, build_audience_policy
 from app.services.ad_budget import RunBudget, cap_breach
 from app.services.paging import newest_first_page
@@ -179,6 +185,11 @@ def _visible(ctx: TenantContext) -> tuple[ColumnElement[bool], ...]:
         )
     )
     return (AdRun.tenant_id == ctx.tenant_id, AdRun.study_id.in_(ctx.study_ids), account_visible)
+
+
+def visible_runs(ctx: TenantContext) -> tuple[ColumnElement[bool], ...]:
+    # The ad runs ctx may see, for readers outside this module (NRC-54's recruitment results).
+    return _visible(ctx)
 
 
 async def _find(db: AsyncSession, ctx: TenantContext, run_id: UUID, *, lock: bool = False) -> AdRun:
@@ -278,7 +289,9 @@ async def get_results(db: AsyncSession, ctx: TenantContext, run_id: UUID) -> AdR
     """What one ad brought in (NRC-63): NRC-54's synced Meta figures for the run's ad id.
 
     Zeros with days_synced 0 before the ad exists on Meta or before the first sync, never a
-    guess. Leads stay null until NRC's apply form passes the campaign code through.
+    guess. Leads, screened and enrolled are NRC's imported totals for the run's campaign code
+    (every day), NOT_REPORTED until some are imported; cost per enrolled is the ad's spend over
+    them.
     """
     run = await _find(db, ctx, run_id)
     totals = None
@@ -302,19 +315,28 @@ async def get_results(db: AsyncSession, ctx: TenantContext, run_id: UUID) -> AdR
                 )
             )
         ).one()
+    days = 0 if totals is None else int(totals.days)
+    spend = Decimal(0) if totals is None else Decimal(totals.spend)
+    by_code = await recruitment_figures.totals_by_code(
+        db, run.tenant_id, [run.campaign_code] if run.campaign_code else [], None
+    )
     return AdRunResultsRead(
         ad_run_id=run.id,
         publication_id=run.publication_id,
         apply_url=run.apply_url,
         campaign_code=run.campaign_code,
         currency=run.currency,
-        spend=Decimal(0) if totals is None else Decimal(totals.spend),
+        spend=spend,
         impressions=0 if totals is None else int(totals.impressions),
         clicks=0 if totals is None else int(totals.clicks),
-        days_synced=0 if totals is None else int(totals.days),
+        days_synced=days,
         first_day=None if totals is None else totals.first_day,
         last_day=None if totals is None else totals.last_day,
         last_synced_at=None if totals is None else totals.synced_at,
+        recruitment=recruitment_figures.figures(
+            by_code.get(run.campaign_code) if run.campaign_code else None,
+            spend if days else None,
+        ),
     )
 
 

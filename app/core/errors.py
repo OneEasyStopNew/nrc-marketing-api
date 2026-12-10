@@ -72,6 +72,14 @@ class ContextNotAvailableError(NotFoundError):
     default_message = "No policy context was stored for this validation run."
 
 
+class RecruitmentFileRejectedError(AppError):
+    # The recruitment results file can't be imported at all (NRC-54): not CSV, a patient-data,
+    # unknown, missing or repeated column, no rows or too many. details: reason and the columns.
+    # The run is still audited; nothing is saved.
+    code = "RECRUITMENT_FILE_REJECTED"
+    default_message = "The file cannot be imported."
+
+
 class ConflictError(AppError):
     code = "CONFLICT"
     default_message = "The request conflicts with the current state."

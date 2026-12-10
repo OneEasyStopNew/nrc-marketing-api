@@ -30,6 +30,11 @@ from app.models.publications import (
     PublicationItem,
     TenantPublishingPause,
 )
+from app.models.recruitment_results import (
+    RecruitmentResult,
+    RecruitmentResultImport,
+    RecruitmentResultRevision,
+)
 from app.models.social_access import (
     AccessGroup,
     AccessGroupGrant,
@@ -111,6 +116,9 @@ __all__ = [
     "PublicationAccountBackoff",
     "PublicationAttempt",
     "PublicationItem",
+    "RecruitmentResult",
+    "RecruitmentResultImport",
+    "RecruitmentResultRevision",
     "SocialAccessEvent",
     "SocialEntitlement",
     "SocialSet",

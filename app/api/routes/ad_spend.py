@@ -32,8 +32,9 @@ _404: dict[int | str, dict[str, Any]] = {
     "/social-sets/{set_id}/ad-spend",
     summary="Spend, results and pacing alerts of the set's ad account for a date range",
     description="Totals and a daily series of the synced Meta figures, freshness of the last "
-    "sync, campaigns whose spend runs ahead of budget, and the figures that come after 15 Dec. "
-    "Days are in the ad account's time zone. Nothing here calls Meta.",
+    "sync, campaigns whose spend runs ahead of budget, and NRC's imported leads, screened and "
+    "enrolled with the cost per enrolled (recruitment; NOT_REPORTED until imported). Days are "
+    "in the ad account's time zone. Nothing here calls Meta.",
     responses=_404,
 )
 async def get_social_set_ad_spend(
@@ -48,7 +49,7 @@ async def get_social_set_ad_spend(
 
 @router.get(
     "/social-sets/{set_id}/ad-campaigns",
-    summary="Campaigns of the set's ad account with spend, results, budget and pacing",
+    summary="Campaigns of the set's ad account with spend, results, budget, pacing and recruitment",
     description="As Meta reported them at the last sync, ordered by Meta campaign id.",
     responses=_404,
 )
