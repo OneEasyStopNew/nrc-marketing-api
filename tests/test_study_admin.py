@@ -391,15 +391,41 @@ async def test_a_refused_row_saves_nothing(
         _row("ECP-301103", "Psoriasis study", claims="no key here"),
         _row("ECP-301101", "Migraine study again"),
     )
+    before = await _footprint(connection, world.a.tenant_id)
 
     report = (await client.post(IMPORT, headers=admin, json=_import(csv, commit=True))).json()
 
     assert report["committed"] is False
+    assert await _footprint(connection, world.a.tenant_id) == before
     assert [r["result"] for r in report["rows"]] == ["created", "refused", "refused", "refused"]
     assert any("approved_claims" in reason for reason in report["rows"][1]["reasons"])
     assert report["rows"][2]["reasons"] == ["approved_claims line 1 must be 'key: text'"]
     assert "earlier row" in report["rows"][3]["reasons"][0]
     assert await _snapshots(connection, world) == []
+
+
+async def test_a_mixed_csv_over_saved_studies_is_refused_whole(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, admin: dict[str, str]
+) -> None:
+    await client.post(IMPORT, headers=admin, json=_import(THREE, commit=True))
+    before = await _footprint(connection, world.a.tenant_id)
+    # A valid edit and a valid new study, refused with the bad last row.
+    mixed = _csv(
+        _row("ECP-301102", "Asthma study (adults)"),
+        _row("ECP-301104", "Eczema study"),
+        _row("ECP-301105", "Gout study", claims="no key here"),
+    )
+
+    refused = await client.post(IMPORT, headers=admin, json=_import(mixed, commit=True))
+
+    assert refused.status_code == 200, refused.text
+    report = refused.json()
+    assert (report["committed"], report["refused"]) == (False, 1)
+    assert [r["result"] for r in report["rows"]] == ["new_version", "created", "refused"]
+    assert report["rows"][1]["study_id"] is None
+    assert await _footprint(connection, world.a.tenant_id) == before
+    versions = {(r.external_ref, r.version) for r in await _snapshots(connection, world)}
+    assert versions == {("ECP-301101", 1), ("ECP-301102", 1), ("ECP-301103", 1)}
 
 
 async def test_files_that_are_not_study_csvs_are_refused(
