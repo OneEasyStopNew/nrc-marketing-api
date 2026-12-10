@@ -21,7 +21,7 @@ version's audience, site and link. An account outside the list is a mismatch. Wh
 draft may cover at all is draft_fits_network.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
@@ -30,7 +30,7 @@ from uuid import UUID
 
 from app.models.enums import BriefField, Channel, PostFormat, format_spec
 from app.schemas.approvals import ManifestPlacement
-from app.schemas.channel_capabilities import ContentType
+from app.schemas.channel_capabilities import ContentType, FormatRule
 from app.services.channel_capabilities import capability_record, format_rule
 
 
@@ -52,6 +52,10 @@ REQUIRED_FIELDS: Final = frozenset({PlacementField.CHANNEL_ACCOUNT_ID})
 _CONTENT_TYPES: Final[Mapping[PostFormat, ContentType]] = MappingProxyType(
     {PostFormat.FEED_IMAGE: ContentType.IMAGE, PostFormat.STORY_IMAGE: ContentType.STORY}
 )
+
+
+# A multi-image post has at least two images, whatever a rule leaves unsaid.
+MIN_MULTI_IMAGES: Final = 2
 
 
 class MissingFrom(StrEnum):
@@ -134,13 +138,17 @@ def draft_fits_network(
     *,
     mime_type: str | None,
     has_link: bool,
+    item_mime_types: Sequence[str] | None = None,
 ) -> bool:
     """Whether a draft made for channel can also be posted as is to an account on network
     (NRC-68). Conservative: the same post format must exist on that network with the same pixel
     size, the draft's image type (as generated, and as stored when known) must be one the
     network takes for that post, and the draft must carry no link field the network refuses.
     An Instagram image draft therefore fits a Facebook Page; a Facebook draft never fits
-    Instagram (PNG, and link fields Instagram has no place for)."""
+    Instagram (PNG, and link fields Instagram has no place for).
+
+    item_mime_types (NRC-32): the stored types of a carousel's images, in order. The network's
+    multi_image rule must then take that many images and each of their types."""
     if network is channel:
         return True
     draft, target = format_spec(channel, post_format), format_spec(network, post_format)
@@ -152,9 +160,33 @@ def draft_fits_network(
         return False
     if has_link and BriefField.DESTINATION_URL in target.refused_fields:
         return False
+    if item_mime_types is not None:
+        rule = multi_image_rule(network, post_format)
+        if rule is None or item_count_refusal(rule, len(item_mime_types)) is not None:
+            return False
+        return {draft.mime_type, *item_mime_types} <= set(rule.mime_types)
     record = capability_record(network.value)
     rule = None if record is None else format_rule(record, _CONTENT_TYPES[post_format])
     if rule is None or not rule.enabled:
         return False
     types = {draft.mime_type} if mime_type is None else {draft.mime_type, mime_type}
     return types <= set(rule.mime_types)
+
+
+def multi_image_rule(channel: Channel, post_format: PostFormat) -> FormatRule | None:
+    """The network's enabled multi_image rule, when a version of this kind may list images
+    (NRC-32: feed images only; a Story is one image)."""
+    if post_format is not PostFormat.FEED_IMAGE:
+        return None
+    record = capability_record(channel.value)
+    rule = None if record is None else format_rule(record, ContentType.MULTI_IMAGE)
+    return rule if rule is not None and rule.enabled else None
+
+
+def item_count_refusal(rule: FormatRule, count: int) -> dict[str, object] | None:
+    """count, min_items and max_items when the rule does not take that many images."""
+    low = rule.min_items or MIN_MULTI_IMAGES
+    high = rule.max_items
+    if count < low or (high is not None and count > high):
+        return {"count": count, "min_items": low, "max_items": high}
+    return None

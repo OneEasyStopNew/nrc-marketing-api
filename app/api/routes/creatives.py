@@ -27,10 +27,18 @@ from app.schemas.creatives import (
     CreativeUpdate,
     CreativeVersionPage,
     MediaAttach,
+    MediaItemsRead,
+    MediaItemsSet,
 )
 from app.schemas.policies import GenerationEligibility
 from app.schemas.workspace_search import DraftPage, DraftQuery
-from app.services import creative_media, creatives, draft_search, eligibility
+from app.services import (
+    creative_media,
+    creative_media_items,
+    creatives,
+    draft_search,
+    eligibility,
+)
 
 router = APIRouter(prefix="/creatives", tags=["creatives"])
 
@@ -161,6 +169,62 @@ async def attach_media(
     if replayed:
         response.headers["Idempotent-Replayed"] = "true"
     return attached
+
+
+@router.put(
+    "/{creative_id}/media-items",
+    summary="Set the images of a carousel or multi-photo post, in order",
+    description='Requires If-Match: "<current version>". NRC-32: a feed_image version on '
+    "Instagram (carousel) or Facebook (multi-photo post) may list 2 to 10 images in the order "
+    "they are shown; the list is sent whole every time. Each image must be one of this "
+    "version's (generated for it, or attached with POST /creatives/{id}/media) or, on "
+    "Facebook, an uploaded image of the study. Validate every image (POST /validations, "
+    "input_kind image, one run per asset_id) before asking for the approval manifest: it lists "
+    "the images in this order and any change of the list (order, an image added or removed) "
+    "makes an approval stale. Publish with content_type multi_image and exactly these asset_ids "
+    "in this order. Sending the list it already has changes nothing.",
+    responses={
+        404: {
+            "model": ErrorBody,
+            "description": "Creative not found, or an image this version can't list "
+            "(details.asset_ids).",
+        },
+        409: {
+            "model": ErrorBody,
+            "description": "MEDIA_ITEMS_NOT_SUPPORTED (details.reason POST_FORMAT, "
+            "MEDIA_ITEM_COUNT or MEDIA_TYPE_MISMATCH) or ASSET_ARCHIVED.",
+        },
+        412: {"model": ErrorBody, "description": "The version is no longer the current one."},
+        428: {"model": ErrorBody, "description": "If-Match missing or malformed."},
+    },
+)
+async def set_media_items(
+    creative_id: UUID,
+    body: MediaItemsSet,
+    ctx: CreativeWriter,
+    db: DbSession,
+    response: Response,
+    if_match: IfMatch = None,
+) -> MediaItemsRead:
+    expected = expected_version(if_match)
+    items = await creative_media_items.set_media_items(db, ctx, creative_id, expected, body)
+    response.headers["ETag"] = etag(items.creative_version)
+    return items
+
+
+@router.get(
+    "/{creative_id}/media-items",
+    summary="The images of a carousel or multi-photo post, in order",
+    description="Defaults to the current version. Empty (revision 0) for a single-image post.",
+    responses={404: {"model": ErrorBody}},
+)
+async def get_media_items(
+    creative_id: UUID,
+    ctx: CreativeReader,
+    db: DbSession,
+    version: Annotated[int | None, Query(ge=1, description="Defaults to the current one.")] = None,
+) -> MediaItemsRead:
+    return await creative_media_items.get_media_items(db, ctx, creative_id, version)
 
 
 @router.get(

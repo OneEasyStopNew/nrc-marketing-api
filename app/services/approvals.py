@@ -121,7 +121,11 @@ class DispatchClearance:
         cls, approval: Approval, manifest: ApprovalManifest, account_id: UUID | None = None
     ) -> Self:
         # placement is the approved one for account_id (the account the dispatch goes to).
-        asset_ids = () if manifest.asset is None else (manifest.asset.asset_id,)
+        # A carousel or multi-photo post (NRC-32) clears its images in the approved order.
+        if manifest.assets:
+            asset_ids = tuple(asset.asset_id for asset in manifest.assets)
+        else:
+            asset_ids = () if manifest.asset is None else (manifest.asset.asset_id,)
         return cls(
             approval_id=approval.id,
             creative_id=approval.creative_id,
