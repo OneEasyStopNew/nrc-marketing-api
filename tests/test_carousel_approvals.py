@@ -17,7 +17,7 @@ from app.api.routes.publications import get_approval_guard
 from app.core.errors import ApprovalNotFreshError
 from app.db.session import bind_tenant
 from app.models import Asset
-from app.models.enums import Channel
+from app.models.enums import Channel, Outcome
 from app.schemas.approvals import ApprovalManifest
 from app.services import approvals
 from app.services.approval_gate import manifest_sha256
@@ -256,6 +256,68 @@ async def test_removing_an_image_after_approval_makes_it_stale(scene: Scene) -> 
     reasons = stale.value.details["stale_reasons"]
     assert isinstance(reasons, list)
     assert "ASSET_CHANGED" in reasons
+
+
+# ---- The review queue and the drafts list (app.services.review_status).
+
+
+async def _review_states(scene: Scene, creative_id: str) -> tuple[str | None, str]:
+    # The version's state in the review queue (None: not listed) and in the drafts list.
+    queue = await scene.client.post(
+        f"{API}/approvals/search",
+        headers=scene.auth("reviewer-a", scene.tenant),
+        json={"sort": "submitted_at", "direction": "desc", "page": 1, "page_size": 50},
+    )
+    drafts = await scene.client.post(
+        f"{API}/creatives/search",
+        headers=scene.auth("creator-a", scene.tenant),
+        json={"sort": "updated_at", "direction": "desc", "page": 1, "page_size": 50},
+    )
+    assert queue.status_code == 200, queue.text
+    assert drafts.status_code == 200, drafts.text
+    queued = {
+        (item["creative_id"], item["creative_version"]): item["state"]
+        for item in queue.json()["items"]
+    }
+    review = {item["id"]: item["review"] for item in drafts.json()["items"]}
+    return queued.get((creative_id, 1)), review[creative_id]
+
+
+async def test_a_list_with_one_unchecked_image_does_not_wait_for_review(scene: Scene) -> None:
+    creative_id, assets = await _draft(scene, validated=(0, 2))
+    alone = await _review_states(scene, creative_id)
+
+    await _set_items(scene, creative_id, assets)
+    listed = await _review_states(scene, creative_id)
+    async with owner_session(scene.connection, scene.tenant) as db:
+        checksum = await db.scalar(select(Asset.checksum_sha256).where(Asset.id == assets[1]))
+        assert checksum is not None
+        pin = await image_pin(db, assets[1])
+        db.add(image_run(scene.world.a, creative_id, 1, checksum, pin=pin))
+    checked = await _review_states(scene, creative_id)
+
+    # Without a list the newest image's run is enough; the list needs one per image.
+    assert alone == ("PENDING", "PENDING")
+    assert listed == (None, "NOT_SUBMITTED")
+    assert checked == ("PENDING", "PENDING")
+
+
+async def test_a_list_image_whose_newest_run_failed_does_not_wait_for_review(
+    scene: Scene,
+) -> None:
+    creative_id, assets = await _draft(scene)
+    await _set_items(scene, creative_id, assets)
+    # The third image fails again, then the first passes again: the version's newest image run
+    # passed, but the third image's newest run did not.
+    async with owner_session(scene.connection, scene.tenant) as db:
+        for asset_id, outcome in ((assets[2], Outcome.FAIL), (assets[0], Outcome.PASS)):
+            checksum = await db.scalar(select(Asset.checksum_sha256).where(Asset.id == asset_id))
+            assert checksum is not None
+            pin = await image_pin(db, asset_id)
+            db.add(image_run(scene.world.a, creative_id, 1, checksum, pin=pin, outcome=outcome))
+            await db.flush()
+
+    assert await _review_states(scene, creative_id) == (None, "NOT_SUBMITTED")
 
 
 # ---- What blocks approving a list.

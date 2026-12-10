@@ -93,7 +93,7 @@ from app.services.approval_placement import (
     missing_fields,
     multi_image_rule,
 )
-from app.services.image_run_pins import ImageRunPin
+from app.services.image_run_pins import ImageRunPin, PinColumn
 from app.services.validations import input_hash
 
 # Formats published as an image: the version needs a validated image to be approved.
@@ -488,7 +488,6 @@ class StateLoader:
         # one, the newest succeeded run of it, which the gate reports as not validated.
         if not lists:
             return {}
-        pins = image_run_pins.IMAGE_RUN_PINS
         content: list[ColumnElement[bool]] = []
         listed: list[ColumnElement[bool]] = []
         for (creative_id, version), image in lists.items():
@@ -498,25 +497,22 @@ class StateLoader:
             listed.append(
                 and_(of_version, ValidationRun.asset_id.in_([a.asset_id for a in image.items]))
             )
-            for item in image.items:
-                pin = _image_pin(item)
-                if pin is not None:
-                    content.append(
-                        and_(
-                            of_version,
-                            ValidationRun.input_hash == item.checksum_sha256,
-                            pins.pinned_to(pin),
-                        )
-                    )
-        is_current = (
-            false()
-            if policy is None or not content
-            else and_(
-                ValidationRun.policy_bundle_id == policy.policy_bundle_id,
-                ValidationRun.policy_bundle_version == policy.version,
-                or_(*content),
+            if policy is None:
+                continue
+            content.extend(
+                and_(
+                    of_version,
+                    current_image_run(
+                        policy,
+                        checksum=item.checksum_sha256,
+                        asset_id=item.asset_id,
+                        s3_version_id=item.s3_version_id,
+                    ),
+                )
+                for item in image.items
+                if item.s3_version_id is not None
             )
-        )
+        is_current = or_(*content) if content else false()
         result = await self._db.scalars(
             select(ValidationRun)
             .where(
@@ -565,7 +561,7 @@ class StateLoader:
                 ValidationRun.creative_version == version,
                 ValidationRun.input_kind == ValidationInputKind.IMAGE,
                 ValidationRun.input_hash == checksum,
-                pins.pinned_to(pin),
+                pins.pinned_to(pin.asset_id, pin.s3_version_id),
             )
             for creative_id, version, checksum, pin in expected_images
         ]
@@ -647,6 +643,27 @@ class StateLoader:
             for study_id in missing:
                 self._snapshots[study_id] = found.get(study_id)
         return {study_id: self._snapshots[study_id] for study_id in study_ids}
+
+
+def current_image_run(
+    policy: PolicySummary,
+    *,
+    checksum: str | PinColumn[str],
+    asset_id: UUID | PinColumn[UUID],
+    s3_version_id: str | PinColumn[str | None],
+) -> ColumnElement[bool]:
+    """SQL condition on ValidationRun: an image run that clears this image now, checked under
+    the active policy against the image's checksum and exactly its stored object version.
+
+    The gate's per-image freshness rule (NRC-32), shared with the review queue
+    (app.services.review_status), which passes the columns of each listed image instead.
+    """
+    return and_(
+        ValidationRun.policy_bundle_id == policy.policy_bundle_id,
+        ValidationRun.policy_bundle_version == policy.version,
+        ValidationRun.input_hash == checksum,
+        image_run_pins.IMAGE_RUN_PINS.pinned_to(asset_id, s3_version_id),
+    )
 
 
 def _stored_run(run: ValidationRun) -> StoredRun:

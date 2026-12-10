@@ -9,7 +9,9 @@ Per creative version, "checks" are the newest succeeded run of each input kind w
 preferring one against the active policy, as the gate picks them. A version is ready for review
 when no validation job of it is still open, its required kinds (brief; caption text when it has
 a caption; image for an image format) each have a run against the active policy, none FAILED,
-and its study is recruiting with the snapshot the version was written against.
+and its study is recruiting with the snapshot the version was written against. A version with an
+image list (NRC-32) also needs, for every image in its current list, a run that clears that image
+now (approval_gate.current_image_run) whose newest one did not FAIL.
 """
 
 from dataclasses import dataclass
@@ -40,6 +42,7 @@ from app.models import (
     ApprovalInvalidation,
     Asset,
     Creative,
+    CreativeMediaItem,
     CreativeVersion,
     Job,
     StudySnapshot,
@@ -54,7 +57,7 @@ from app.models.enums import (
 )
 from app.schemas.policies import PolicySummary
 from app.schemas.workspace_search import ApprovalCheck, DraftValidation, ReviewStatus
-from app.services.approval_gate import IMAGE_POST_FORMATS
+from app.services.approval_gate import IMAGE_POST_FORMATS, current_image_run
 from app.services.creatives import visible_to
 from app.services.validations import IMAGE_JOB_KIND, INPUT_BY_JOB_KIND
 
@@ -221,6 +224,59 @@ def open_validation(
     )
 
 
+def listed_image_not_cleared(
+    creative_id: Column[UUID],
+    version: Column[int],
+    ctx: TenantContext,
+    policy: PolicySummary,
+) -> ColumnElement[bool]:
+    """An image in the version's current list (its highest revision) has no run that clears it
+    now, or the newest such run FAILED. Never true for a version without a list.
+
+    The approval gate judges each listed image by its newest current run (_item_runs); this is
+    the same rule in SQL, so a list with one unchecked image never waits for a reviewer.
+    """
+    # Own aliases: the caller's query may already select from these tables.
+    item = aliased(CreativeMediaItem, name="listed_items")
+    newer = aliased(CreativeMediaItem, name="newer_listed_items")
+    image = aliased(Asset, name="listed_assets")
+    newest_outcome = (
+        select(ValidationRun.outcome)
+        .where(
+            ValidationRun.tenant_id == item.tenant_id,
+            ValidationRun.creative_id == item.creative_id,
+            ValidationRun.creative_version == item.creative_version,
+            ValidationRun.input_kind == ValidationInputKind.IMAGE,
+            ValidationRun.state == ExecutionState.SUCCEEDED,
+            current_image_run(
+                policy,
+                checksum=image.checksum_sha256,
+                asset_id=image.id,
+                s3_version_id=image.s3_version_id,
+            ),
+        )
+        .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
+        .limit(1)
+        .correlate_except(ValidationRun)
+        .scalar_subquery()
+    )
+    cleared = func.coalesce(newest_outcome.in_((Outcome.PASS, Outcome.NEEDS_REVIEW)), false())
+    return exists().where(
+        item.tenant_id == ctx.tenant_id,
+        item.creative_id == creative_id,
+        item.creative_version == version,
+        ~exists().where(
+            newer.tenant_id == item.tenant_id,
+            newer.creative_id == item.creative_id,
+            newer.creative_version == item.creative_version,
+            newer.revision > item.revision,
+        ),
+        image.tenant_id == item.tenant_id,
+        image.id == item.asset_id,
+        ~cleared,
+    )
+
+
 def ready_for_review(
     checks: CTE, studies: CTE, scope: StatusScope, *, running: ColumnElement[bool]
 ) -> ColumnElement[bool]:
@@ -235,6 +291,9 @@ def ready_for_review(
             checks.c.has_brief,
             or_(CreativeVersion.caption.is_(None), checks.c.has_text),
             or_(CreativeVersion.post_format.not_in(IMAGE_POST_FORMATS), checks.c.has_image),
+            ~listed_image_not_cleared(
+                CreativeVersion.creative_id, CreativeVersion.version, scope.ctx, scope.policy
+            ),
             studies.c.recruiting,
             studies.c.snapshot_id == CreativeVersion.study_snapshot_id,
         ),
