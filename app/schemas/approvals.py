@@ -340,6 +340,17 @@ class PermissionPolicy(ApiModel):
     approver_roles: list[str]
     separation_required: bool = Field(description="Authors of the content may not approve it.")
     validity_days: int
+    # Defaults keep decisions stored before NRC-65 readable.
+    one_person_mode: bool = Field(
+        default=False,
+        description="The approver acted alone in one-person mode (NRC-65), so separation was "
+        "not required of them.",
+    )
+    self_approved: bool = Field(
+        default=False,
+        description="APPROVE by one of the content's authors: only possible in one-person mode, "
+        "or where separation is switched off (local and demo).",
+    )
 
 
 class ApprovalInvalidationRead(ApiModel):

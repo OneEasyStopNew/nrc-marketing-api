@@ -1,0 +1,198 @@
+# Generation usage, balance and prices (NRC-42, NRC-62): the web's Usage page.
+#
+# Shapes follow the contract proposed in the web app (src/api/usage.ts) so the page reads them
+# unchanged. Money is a USD decimal string with six places, never a float; estimated, reserved,
+# confirmed and refunded amounts stay separate and are never added together.
+
+from datetime import datetime
+from decimal import Decimal
+from enum import StrEnum
+from typing import Literal
+from uuid import UUID
+
+from pydantic import AwareDatetime, Field
+
+from app.models.usage import NOTE_MAX_CHARS, BalanceEntryKind
+from app.schemas.analytics import UsdAmount
+from app.schemas.common import ApiModel, RequestModel
+
+
+class BalanceSource(StrEnum):
+    # LIVE: current as far as the module can know: the last console figure an administrator
+    # recorded, plus recorded top-ups, less every generation the module billed since.
+    LIVE = "LIVE"
+    # SNAPSHOT: a figure from the provider without the spending since (not produced today; kept so
+    # the web's enum stays the same).
+    SNAPSHOT = "SNAPSHOT"
+    # UNAVAILABLE: nothing recorded yet.
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+class BalanceBasis(StrEnum):
+    # How a LIVE amount was worked out. The provider reports no balance through its API, so the
+    # module keeps it from the console figure and its own records.
+    LEDGER = "LEDGER"
+
+
+class BalanceAllocation(ApiModel):
+    allocated: UsdAmount
+    confirmed_used: UsdAmount
+    reserved: UsdAmount
+    remaining: UsdAmount
+
+
+class BalanceSnapshotRead(ApiModel):
+    amount: UsdAmount = Field(description="The figure the provider console showed.")
+    as_of: datetime = Field(description="When the console showed it.")
+    recorded_by: str
+
+
+class Balance(ApiModel):
+    provider: str
+    currency: Literal["USD"] = "USD"
+    source: BalanceSource
+    amount: UsdAmount | None = Field(
+        description="Balance now; null when nothing is recorded. Never below zero: the provider "
+        "refuses requests at zero."
+    )
+    as_of: datetime | None = Field(
+        description="Time of the latest figure the amount includes: the console figure, a top-up "
+        "or a billed generation."
+    )
+    reserved: UsdAmount = Field(
+        description="Held for this organisation's generations that are running and not billed yet."
+    )
+    allocation: BalanceAllocation | None = Field(
+        default=None, description="This organisation's share of a shared balance; none is set."
+    )
+    low_threshold: UsdAmount
+    recharge_url: str | None = Field(
+        description="The provider console's billing page. Funds are never added from the module."
+    )
+    provider_tokens: int | None = Field(
+        default=None, description="Only when the provider reports tokens itself; it does not."
+    )
+    basis: BalanceBasis | None = Field(
+        description="LEDGER: worked out from the recorded console figure and the module's own "
+        "records, because the provider has no balance API. Null when unavailable."
+    )
+    snapshot: BalanceSnapshotRead | None = Field(
+        description="The latest console figure the amount starts from."
+    )
+    billed_since_snapshot: UsdAmount = Field(
+        description="Generations billed since that figure (provider-reported cost, else estimate)."
+    )
+    top_ups_since_snapshot: UsdAmount
+
+
+class BalanceEntryCreate(RequestModel):
+    kind: BalanceEntryKind = Field(
+        description="SNAPSHOT: the balance the provider console shows now (replaces earlier "
+        "figures). TOP_UP: funds added after the latest snapshot."
+    )
+    amount: Decimal = Field(ge=0, le=Decimal(1_000_000), max_digits=13, decimal_places=6)
+    as_of: AwareDatetime | None = Field(
+        default=None, description="When the console showed it; now when omitted. Not in the future."
+    )
+    note: str | None = Field(default=None, max_length=NOTE_MAX_CHARS)
+
+
+class BalanceEntryRead(ApiModel):
+    id: UUID
+    provider: str
+    kind: BalanceEntryKind
+    amount: UsdAmount
+    as_of: datetime
+    note: str | None
+    recorded_by: str
+    created_at: datetime
+
+
+class BalanceEntryList(ApiModel):
+    items: list[BalanceEntryRead]
+
+
+class AttemptStatus(StrEnum):
+    RESERVED = "RESERVED"
+    CONFIRMED = "CONFIRMED"
+    REFUNDED = "REFUNDED"
+    FAILED = "FAILED"
+    UNKNOWN = "UNKNOWN"
+
+
+class AttemptOutcome(StrEnum):
+    USED = "USED"
+    REJECTED_BY_VALIDATION = "REJECTED_BY_VALIDATION"
+    REPLACED = "REPLACED"
+    DISCARDED = "DISCARDED"
+    NO_OUTPUT = "NO_OUTPUT"
+
+
+class ConfirmedFrom(StrEnum):
+    # The provider's status response stated the cost.
+    PROVIDER = "PROVIDER"
+    # The provider's exact estimate for this request; Higgsfield documents the estimate for the
+    # account as the amount a successful request is charged.
+    ESTIMATE = "ESTIMATE"
+
+
+class AttemptSettings(ApiModel):
+    resolution: str
+    count: int
+    duration_s: int | None
+    audio: bool
+
+
+class Attempt(ApiModel):
+    attempt_id: UUID
+    created_at: datetime
+    creative_id: UUID
+    creative_version: int
+    study_title: str
+    workflow: Literal["AI_CREATE", "VALIDATION_ONLY"]
+    kind: Literal["image", "video"]
+    model: str
+    model_label: str
+    settings: AttemptSettings
+    status: AttemptStatus
+    estimated: UsdAmount
+    confirmed: UsdAmount | None
+    confirmed_from: ConfirmedFrom | None
+    refunded: UsdAmount | None
+    reconciled_at: datetime | None
+    outcome: AttemptOutcome
+    requested_by: str
+
+
+class AttemptTotals(ApiModel):
+    attempts: int
+    estimated: UsdAmount
+    reserved: UsdAmount
+    confirmed: UsdAmount
+    refunded: UsdAmount
+    unknown: int = Field(description="Attempts whose billed amount is not known yet.")
+
+
+class AttemptPage(ApiModel):
+    items: list[Attempt]
+    next_cursor: str | None
+    totals: AttemptTotals = Field(description="For the whole filtered range, not only this page.")
+
+
+class Price(ApiModel):
+    model: str
+    label: str
+    kind: Literal["image", "video"]
+    resolution: str
+    unit_price: UsdAmount = Field(description="Per image, or per second of video.")
+    audio_unit_price: UsdAmount | None
+    durations_s: list[int] | None
+    price_is_fixed: bool = Field(
+        description="False: token-priced, so each request's exact price comes from its estimate."
+    )
+
+
+class PriceList(ApiModel):
+    currency: Literal["USD"] = "USD"
+    as_of: datetime = Field(description="When the prices were last checked with the provider.")
+    items: list[Price]

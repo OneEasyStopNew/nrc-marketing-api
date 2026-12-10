@@ -1468,6 +1468,74 @@ async def test_activation_replaces_the_active_bundle_and_tells_consumers(
     assert (policy.policy_bundle_id, [r.rule_id for r in policy.rules]) == (draft.id, ["REC-07"])
 
 
+async def test_one_person_mode_approves_and_activates_its_own_bundle(
+    connection: AsyncConnection, env: Env
+) -> None:
+    # NRC-65: one login holding every role uploads, approves and activates the same bundle.
+    solo = TenantContext(
+        tenant_id=env.tenant_id,
+        principal=Principal(sub="solo-a", username="solo-a", scopes=frozenset()),
+        roles=frozenset(Role),
+        capabilities=capabilities_for(Role),
+        study_ids=frozenset(),
+        one_person_mode=True,
+    )
+    assert solo.acts_alone
+    env.admin = env.approver = solo
+    draft = await ready(connection, env)
+
+    bundle = await env.move(draft, Command.ACTIVATE, solo, because())
+
+    assert (bundle.lifecycle_state, bundle.approved_by, bundle.activated_by) == (
+        BundleLifecycleState.ACTIVE,
+        "solo-a",
+        "solo-a",
+    )
+    audit = {
+        action: (actor, details)
+        for action, actor, details in await env.db.execute(
+            select(PolicyAuditEvent.action, PolicyAuditEvent.actor, PolicyAuditEvent.details).where(
+                PolicyAuditEvent.policy_bundle_id == draft.id,
+                PolicyAuditEvent.action.in_(
+                    [PolicyAuditAction.APPROVE, PolicyAuditAction.ACTIVATE]
+                ),
+            )
+        )
+    }
+    approve_actor, approve_details = audit[PolicyAuditAction.APPROVE]
+    activate_actor, activate_details = audit[PolicyAuditAction.ACTIVATE]
+    assert approve_actor == activate_actor == "solo-a"
+    assert approve_details["one_person_mode"] is True
+    assert activate_details["one_person_mode"] is True
+    assert activate_details["approved_by"] == "solo-a"
+    # The outbox payload carries no user ids, one-person mode or not.
+    (payload,) = await events(env)
+    assert set(payload) == {
+        "event_version",
+        "tenant_id",
+        "policy_bundle_id",
+        "version",
+        "action",
+        "audit_event_id",
+        "previous_bundle_id",
+    }
+    assert "solo-a" not in str(payload)
+
+
+async def test_separate_roles_leave_no_one_person_mark(
+    connection: AsyncConnection, env: Env
+) -> None:
+    draft = await ready(connection, env)
+    await env.move(draft, Command.ACTIVATE, env.admin, because())
+
+    details = (
+        await env.db.scalars(
+            select(PolicyAuditEvent.details).where(PolicyAuditEvent.policy_bundle_id == draft.id)
+        )
+    ).all()
+    assert not any("one_person_mode" in item or "approved_by" in item for item in details)
+
+
 async def test_activation_needs_a_reason_and_the_activate_capability(
     connection: AsyncConnection, env: Env
 ) -> None:

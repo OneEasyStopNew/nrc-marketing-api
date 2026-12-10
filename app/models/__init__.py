@@ -40,7 +40,7 @@ from app.models.social_access import (
     SocialSetAccount,
 )
 from app.models.studies import Study, StudySnapshot
-from app.models.tenancy import Membership, MembershipStudy, Tenant
+from app.models.tenancy import Membership, MembershipStudy, OnePersonModeEvent, Tenant
 from app.models.threads import ThreadsConnectSession
 from app.models.tiktok import TikTokAccountProfile, TikTokConnectSession
 from app.models.uploads import (
@@ -49,6 +49,7 @@ from app.models.uploads import (
     StorageCleanupCursor,
     StorageCleanupIntent,
 )
+from app.models.usage import ProviderBalanceEntry
 from app.models.validation_only import (
     ClientCreative,
     ClientCreativeMedia,
@@ -93,6 +94,7 @@ __all__ = [
     "Membership",
     "MembershipStudy",
     "MetaConnectSession",
+    "OnePersonModeEvent",
     "OutboxEvent",
     "PolicyAuditEvent",
     "PolicyBundle",
@@ -104,6 +106,7 @@ __all__ = [
     "PolicyRuleWording",
     "PolicySource",
     "PolicySourceClause",
+    "ProviderBalanceEntry",
     "ProviderSpend",
     "Publication",
     "PublicationAccountBackoff",
