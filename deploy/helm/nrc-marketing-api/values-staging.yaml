@@ -58,6 +58,11 @@ env:
   BEDROCK_VALIDATION_MODEL_ID: mistral.mistral-large-3-675b-instruct
   IMAGE_VALIDATION_MODE: live
   BEDROCK_IMAGE_MODEL_ID: mistral.mistral-large-3-675b-instruct
+  # Validation spend caps (Prabhu's cost check, 10 Dec): a check estimated above $0.05 isn't
+  # sent (needs review), $15 per tenant per day, and $0.50 per video minute (not enforced yet).
+  VALIDATION_MAX_COST_USD_PER_CHECK: "0.05"
+  VALIDATION_DAILY_BUDGET_USD_PER_TENANT: "15"
+  VIDEO_VALIDATION_MAX_COST_USD_PER_MINUTE: "0.50"
   # Approvals (NRC-12) last one day on staging, so an approval given over the weekend shows as
   # expired (blocked before anything is sent) in Monday's demo.
   APPROVAL_VALIDITY_DAYS: "1"

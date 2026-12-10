@@ -57,6 +57,11 @@ env:
   BEDROCK_VALIDATION_FALLBACK_MODEL_ID: us.anthropic.claude-sonnet-4-6
   IMAGE_VALIDATION_MODE: live
   BEDROCK_IMAGE_MODEL_ID: us.anthropic.claude-sonnet-4-6
+  # Validation spend caps (Prabhu's cost check, 10 Dec): a check estimated above $0.05 isn't
+  # sent (needs review), $15 per tenant per day, and $0.50 per video minute (not enforced yet).
+  VALIDATION_MAX_COST_USD_PER_CHECK: "0.05"
+  VALIDATION_DAILY_BUDGET_USD_PER_TENANT: "15"
+  VIDEO_VALIDATION_MAX_COST_USD_PER_MINUTE: "0.50"
   # APPROVAL_VALIDITY_DAYS is left at the app's default (30 days); the one-day value was only for
   # demos.
   # Live for Facebook and Instagram (NRC-14, NRC-15): the connector worker posts approved

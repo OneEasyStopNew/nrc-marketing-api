@@ -6,6 +6,7 @@ import base64
 import importlib.util
 import itertools
 import re
+from decimal import Decimal
 from pathlib import Path
 from typing import Final
 from urllib.parse import urlsplit
@@ -501,6 +502,21 @@ def test_production_validates_live_and_generates_live(monkeypatch: pytest.Monkey
     assert "haiku" not in str(settings.model_dump()).lower()
     assert set(settings.enabled_image_models) <= PINNED_MODELS.keys()
     assert settings.generation_prompt_templates_enabled is True
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_validation_spend_caps_are_prabhus_go_live_figures(
+    monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    # Prabhu's cost check, 10 Dec: the same caps on staging, which validates live too.
+    if environment == "staging":
+        settings = _staging_settings(monkeypatch)
+    else:
+        settings = _production_settings(monkeypatch)
+
+    assert settings.validation_max_cost_usd_per_check == Decimal("0.05")
+    assert settings.validation_daily_budget_usd_per_tenant == Decimal(15)
+    assert settings.video_validation_max_cost_usd_per_minute == Decimal("0.50")
 
 
 def test_production_meta_callback_is_on_the_prod_stage(monkeypatch: pytest.MonkeyPatch) -> None:
