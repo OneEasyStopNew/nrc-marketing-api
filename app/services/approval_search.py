@@ -10,7 +10,9 @@ Two statements after the active policy lookup: the counts per state (which also 
 and the page.
 """
 
+from collections.abc import Mapping
 from datetime import datetime
+from types import MappingProxyType
 from typing import Final
 
 from sqlalchemy import (
@@ -61,11 +63,14 @@ from app.services.review_status import (
 
 # Separates the creative id and version in a waiting entry's approval_id.
 PENDING_ID_SEPARATOR: Final = ":v"
+# Format names that read wrong from the value alone ("Text" says nothing about the post).
+_FORMAT_LABELS: Final[Mapping[PostFormat, str]] = MappingProxyType({PostFormat.TEXT: "Text post"})
 
 
 def channel_label(channel: Channel, post_format: PostFormat) -> str:
-    # "Facebook · Feed image", as the web app writes it.
-    return f"{channel.value.capitalize()} · {post_format.value.replace('_', ' ').capitalize()}"
+    # "Facebook · Feed image" or "Facebook · Text post", as the web app writes it.
+    name = _FORMAT_LABELS.get(post_format, post_format.value.replace("_", " ").capitalize())
+    return f"{channel.value.capitalize()} · {name}"
 
 
 async def search_approvals(

@@ -74,6 +74,7 @@ from app.services.publication_checks import (
     PublicationBlockedError,
     blocked,
     check_content,
+    check_version_format,
 )
 
 logger = logging.getLogger(__name__)
@@ -375,18 +376,27 @@ async def create_publication(
     account = await _visible_account(db, ctx, data.channel_account_id)
     if account.channel not in PUBLISHING_CHANNELS:
         raise _not_allowed(blocked(BlockReason.CHANNEL_NOT_SUPPORTED, channel=account.channel))
+    content_type = ContentType(data.content_type.value)
     blocked_by: PublicationBlockedError | None = None
     if guard is None:
         blocked_by = blocked(BlockReason.APPROVAL_GUARD_UNAVAILABLE)
     else:
         try:
             placement = await publication_placement(db, ctx.tenant_id, data, account.channel)
+            # Before the guard: a text post sent as an image (or the reverse) would otherwise
+            # read as APPROVAL_MISMATCH, since its media differ from the approved ones.
+            await check_version_format(
+                db,
+                data.creative_id,
+                data.creative_version,
+                content_type,
+                creatives.visible_to(ctx),
+            )
             await check_approval(db, guard, ctx.tenant_id, data, placement, now, media)
         except PublicationBlockedError as error:
             raise _not_allowed(error) from None
     creative = await creatives.get_creative(db, ctx, data.creative_id)
     dispatch_at = resolve_dispatch_at(data, settings, now)
-    content_type = ContentType(data.content_type.value)
     target = ContentTarget(
         ctx.tenant_id,
         data.creative_id,

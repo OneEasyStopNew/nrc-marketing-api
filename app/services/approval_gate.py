@@ -52,6 +52,7 @@ from app.models import (
     ValidationRun,
 )
 from app.models.enums import (
+    TEXT_POST_FORMATS,
     Channel,
     ExecutionState,
     IdentifiablePerson,
@@ -115,6 +116,7 @@ BLOCKER_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
         "result covers (for example no policy context, or a simulated model check). It cannot be "
         "adjudicated: validate again once the evidence can be gathered.",
         BlockerCode.IMAGE_MISSING: "Generate an image for this version.",
+        BlockerCode.CAPTION_MISSING: "A text post is its caption. Add a caption, then validate it.",
         BlockerCode.IMAGE_NOT_VALIDATED: "This image has no stored validation under the active "
         "policy.",
         BlockerCode.MEDIA_AUTHORIZATION_MISSING: "Uploaded media shows a person without a usage "
@@ -658,6 +660,8 @@ def evaluate(state: VersionState, now: datetime) -> Evaluation:
     )
     if ValidationInputKind.IMAGE in kinds and manifest.asset is None:
         blockers.append(_blocker(BlockerCode.IMAGE_MISSING))
+    if manifest.placement.post_format in TEXT_POST_FORMATS and manifest.content.caption is None:
+        blockers.append(_blocker(BlockerCode.CAPTION_MISSING))
     adjudications: list[RequiredAdjudication] = []
     for kind in sorted(kinds, key=_KIND_ORDER.index):
         expected = _expected_hash(kind, manifest)

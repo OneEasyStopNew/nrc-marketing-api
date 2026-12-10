@@ -169,3 +169,15 @@ generated image or an upload's Instagram copy from `POST /creatives/{id}/media` 
 attached to the version). An upload as uploaded is refused `MEDIA_NOT_INSTAGRAM_READY` with its
 `position`. Videos are sent as uploaded. An Instagram `story_image` creative (9:16 JPEG) is
 published with `content_type: "story"`, like a Facebook `story_image` creative.
+
+## Facebook text posts (NRC-14)
+
+A creative with `post_format: "text"` (Facebook only; an Instagram one is a 422) has no image:
+image generation is refused (`GENERATION_NOT_ELIGIBLE`, `FORMAT_NOT_ALLOWED`) and so is
+attaching media (`MEDIA_ATTACH_NOT_SUPPORTED`). It is approved on its brief and caption runs
+(`CAPTION_MISSING` without a caption) and published with `content_type: "text"` and no
+`asset_id`: `POST /{page}/feed` with the caption as `message`. Any other content type for it, or
+`text` for an image creative, is `CONTENT_TYPE_MISMATCH`. Link fields follow `feed_image`
+(headline, call to action and destination URL together or none), and like an image post the
+link is not sent yet, so a version with one is refused at publishing
+(`APPROVAL_PLACEMENT_MISMATCH`).

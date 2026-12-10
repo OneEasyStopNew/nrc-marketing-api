@@ -59,10 +59,11 @@
       ],
       "languages": ["en"],
       "post_formats": [
-        {"channel": "facebook", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": ["headline", "call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
-        {"channel": "facebook", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": ["call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
-        {"channel": "instagram", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"},
-        {"channel": "instagram", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"}
+        {"channel": "facebook", "post_format": "feed_image", "has_image": true, "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": ["headline", "call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
+        {"channel": "facebook", "post_format": "story_image", "has_image": true, "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": ["call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
+        {"channel": "instagram", "post_format": "feed_image", "has_image": true, "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"},
+        {"channel": "instagram", "post_format": "story_image", "has_image": true, "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"},
+        {"channel": "facebook", "post_format": "text", "has_image": false, "aspect_ratio": null, "width_px": null, "height_px": null, "link_fields": ["headline", "call_to_action", "destination_url"], "refused_fields": [], "mime_type": null}
       ],
       "call_to_actions": ["learn_more", "sign_up", "apply_now", "contact_us"],
       "active_policy": {"policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06", "version": 1, "name": "[SYNTHETIC] Demo recruitment advertising rules", "is_synthetic": true, "rule_count": 9}
@@ -272,10 +273,11 @@
     "body": {
       "languages": ["en"],
       "post_formats": [
-        {"channel": "facebook", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": ["headline", "call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
-        {"channel": "facebook", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": ["call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
-        {"channel": "instagram", "post_format": "feed_image", "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"},
-        {"channel": "instagram", "post_format": "story_image", "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"}
+        {"channel": "facebook", "post_format": "feed_image", "has_image": true, "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": ["headline", "call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
+        {"channel": "facebook", "post_format": "story_image", "has_image": true, "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": ["call_to_action", "destination_url"], "refused_fields": [], "mime_type": "image/png"},
+        {"channel": "instagram", "post_format": "feed_image", "has_image": true, "aspect_ratio": "1:1", "width_px": 1080, "height_px": 1080, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"},
+        {"channel": "instagram", "post_format": "story_image", "has_image": true, "aspect_ratio": "9:16", "width_px": 1080, "height_px": 1920, "link_fields": [], "refused_fields": ["headline", "call_to_action", "destination_url"], "mime_type": "image/jpeg"},
+        {"channel": "facebook", "post_format": "text", "has_image": false, "aspect_ratio": null, "width_px": null, "height_px": null, "link_fields": ["headline", "call_to_action", "destination_url"], "refused_fields": [], "mime_type": null}
       ],
       "call_to_actions": ["learn_more", "sign_up", "apply_now", "contact_us"],
       "text_limits": {
@@ -562,5 +564,40 @@
     "status": 503,
     "schema": "ErrorBody",
     "body": {"code": "DEPENDENCY_UNAVAILABLE", "message": "The identity provider is unavailable.", "request_id": "5f0c2b8e-6a1d-4b3c-9e7f-0a1b2c3d4e20", "details": null, "retryable": true}
+  },
+  "creative_created_text_post": {
+    "request": "POST /v1/marketing/creatives  (Idempotency-Key: 7a1d3f5b9c2e4a60)  {\"post_format\": \"text\", \"channel\": \"facebook\", ...}: a Facebook text post (NRC-14). No image to generate or attach; the caption is the post, so approval needs it (CAPTION_MISSING otherwise). post_format \"text\" on instagram is a 422.",
+    "status": 201,
+    "headers": {
+      "ETag": "\"1\"",
+      "Location": "/v1/marketing/creatives/9f4b2c1e-7d6a-4e8b-a3c5-1d2e3f4a5b11"
+    },
+    "schema": "CreativeRead",
+    "body": {
+      "id": "9f4b2c1e-7d6a-4e8b-a3c5-1d2e3f4a5b11",
+      "study_id": "c3a1f9d2-5b7e-4f10-8d2a-6e9b4c7a2b02",
+      "version": 1,
+      "original_prompt": "Invite adults with high blood pressure to learn about our research study.",
+      "current_prompt": "Invite adults with high blood pressure to learn about our research study.",
+      "caption": "This is a research study. Taking part is voluntary. Ask the study team if you qualify.",
+      "image_text": null,
+      "headline": null,
+      "call_to_action": null,
+      "destination_url": null,
+      "site": "Synthetic Demo Site",
+      "audience": "Adults 18 to 75 told they have high blood pressure",
+      "visual_instructions": null,
+      "language": "en",
+      "channel": "facebook",
+      "post_format": "text",
+      "study_snapshot_id": "e5d2a8c4-1f3b-4a6d-9c7e-8b2f5d1a3c03",
+      "study_snapshot_version": 1,
+      "asset_id": null,
+      "created_by": "3c8f1a2b-4d5e-4f60-8a7b-9c0d1e2f3a05",
+      "created_at": "2026-11-04T10:15:00Z",
+      "updated_at": "2026-11-04T10:15:00Z",
+      "validation_runs": [],
+      "brief_issues": []
+    }
   }
 }

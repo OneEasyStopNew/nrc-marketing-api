@@ -75,6 +75,7 @@ async def create_creative(
     prompt: str = CLEAN_PROMPT,
     caption: str | None = CAPTION,
     channel: str = "facebook",
+    post_format: str = "feed_image",
 ) -> dict[str, Any]:
     response = await http.post(
         f"{API}/creatives",
@@ -85,7 +86,7 @@ async def create_creative(
             "caption": caption,
             "language": "en",
             "channel": channel,
-            "post_format": "feed_image",
+            "post_format": post_format,
         },
     )
     assert response.status_code == 201, response.text
