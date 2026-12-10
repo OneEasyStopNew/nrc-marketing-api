@@ -23,11 +23,13 @@
       },
       "billed_since_snapshot": "8.690000",
       "top_ups_since_snapshot": "0.000000",
-      "billed_confirmed_since_snapshot": "0.000000",
-      "billed_estimated_since_snapshot": "7.940000",
+      "billed_confirmed_since_snapshot": "6.720000",
+      "billed_estimated_since_snapshot": "1.220000",
       "billed_at_reserve_since_snapshot": "0.750000",
       "snapshot_age_seconds": 63607,
       "stale": false,
+      "reconciled_at": "2026-12-10T09:41:12Z",
+      "unconfirmed_since_snapshot": 34,
       "safety_reserve": "1.000000",
       "available_to_spend": "40.250000"
     }
@@ -56,6 +58,8 @@
       "billed_at_reserve_since_snapshot": "0.000000",
       "snapshot_age_seconds": null,
       "stale": null,
+      "reconciled_at": null,
+      "unconfirmed_since_snapshot": 0,
       "safety_reserve": "1.000000",
       "available_to_spend": null
     }
@@ -180,6 +184,31 @@
           "audio_unit_price": null,
           "durations_s": null,
           "price_is_fixed": true
+        }
+      ]
+    }
+  },
+  "alerts": {
+    "request": "GET /v1/marketing/usage/alerts  (an admin: has spend:read)",
+    "status": 200,
+    "schema": "BillingAlertList",
+    "body": {
+      "items": [
+        {
+          "id": "2b6e8c1a-4f3d-4a7e-9c2b-7d1e5f8a3c40",
+          "kind": "LOW_BALANCE",
+          "opened_at": "2026-12-10T09:41:12Z",
+          "cleared_at": null,
+          "amount": "3.500000",
+          "count": null
+        },
+        {
+          "id": "8d4a2f6c-1e9b-4c3d-a7f5-0b6e2c9d1a84",
+          "kind": "STALE_SNAPSHOT",
+          "opened_at": "2026-12-09T15:41:10Z",
+          "cleared_at": "2026-12-10T07:41:09Z",
+          "amount": null,
+          "count": null
         }
       ]
     }
