@@ -85,7 +85,7 @@ from app.services import image_run_pins, policies
 from app.services.approval_invalidations import StaleFinding
 from app.services.approval_placement import DispatchPlacement, missing_fields
 from app.services.image_run_pins import ImageRunPin
-from app.services.validations import input_hash
+from app.services.validations import creative_of, input_hash
 
 # Formats published as an image: the version needs a validated image to be approved.
 IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE})
@@ -470,7 +470,8 @@ class StateLoader:
         runs: defaultdict[VersionKey, dict[ValidationInputKind, StoredRun]] = defaultdict(dict)
         for run in result:
             stored = _StoredResult.model_validate(run.result)
-            runs[(run.creative_id, run.creative_version)][run.input_kind] = StoredRun(
+            # Filtered by creative version above, so it has one.
+            runs[creative_of(run)][run.input_kind] = StoredRun(
                 id=run.id,
                 input_kind=run.input_kind,
                 outcome=run.outcome,

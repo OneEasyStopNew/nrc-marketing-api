@@ -42,11 +42,13 @@ from app.core.errors import (
     NoActivePolicyError,
     NotFoundError,
     PolicyContextUnavailableError,
+    ValidationJobError,
     ValidationLimitError,
 )
 from app.core.media_types import IMAGE_EXTENSIONS
 from app.models import (
     Asset,
+    ClientCreativeVersion,
     Creative,
     CreativeVersion,
     Job,
@@ -384,15 +386,17 @@ async def get_validation(
     if row is None:
         return await _pending_read(db, ctx, validation_run_id, active_version)
     run, current_version = row
+    # Joined to its creative, so it has one.
+    _, run_version = creative_of(run)
     result = StoredResult.model_validate(run.result)
     return ValidationRunRead(
         validation_run_id=run.id,
         input_kind=run.input_kind,
-        creative_version=run.creative_version,
+        creative_version=run_version,
         state=run.state,
         outcome=run.outcome,
         is_current=_is_current(
-            run.creative_version,
+            run_version,
             run.policy_bundle_version,
             current_version,
             active_version=active_version,
@@ -499,11 +503,11 @@ async def latest_summary(
     return ValidationRunSummary(
         validation_run_id=run.id,
         input_kind=run.input_kind,
-        creative_version=run.creative_version,
+        creative_version=version,
         state=run.state,
         outcome=run.outcome,
         is_current=_is_current(
-            run.creative_version,
+            version,
             run.policy_bundle_version,
             version,
             active_version=None if active is None else active.version,
@@ -570,6 +574,73 @@ async def load_target(
         snapshot_id=row.snapshot_id,
         snapshot_version=row.version,
     )
+
+
+async def load_client_target(
+    db: AsyncSession, tenant_id: UUID, creative_id: UUID, version: int
+) -> Target:
+    """A validation-only creative version (NRC-40) and its study snapshot, as load_target.
+
+    It has no prompt; the snapshot is the approved one recorded on the version.
+
+    Raises:
+        NotFoundError: no such version in the tenant, or it has no study snapshot.
+    """
+    row = (
+        await db.execute(
+            select(
+                ClientCreativeVersion.caption,
+                ClientCreativeVersion.language,
+                ClientCreativeVersion.channel,
+                ClientCreativeVersion.post_format,
+                StudySnapshot.facts,
+                StudySnapshot.id.label("snapshot_id"),
+                StudySnapshot.version,
+            )
+            .join(
+                StudySnapshot,
+                and_(
+                    StudySnapshot.tenant_id == ClientCreativeVersion.tenant_id,
+                    StudySnapshot.id == ClientCreativeVersion.study_snapshot_id,
+                ),
+            )
+            .where(
+                ClientCreativeVersion.tenant_id == tenant_id,
+                ClientCreativeVersion.creative_id == creative_id,
+                ClientCreativeVersion.version == version,
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise NotFoundError("Creative version not found.")
+    return Target(
+        prompt="",
+        caption=row.caption,
+        language=row.language,
+        channel=row.channel,
+        post_format=row.post_format,
+        facts=StudyFacts.model_validate(row.facts),
+        snapshot_id=row.snapshot_id,
+        snapshot_version=row.version,
+    )
+
+
+def creative_of(row: Job | ValidationRun) -> tuple[UUID, int]:
+    """The generated creative version a job or run belongs to.
+
+    Raises:
+        ValidationJobError: it belongs to a validation-only creative (NRC-40) instead.
+    """
+    if row.creative_id is None or row.creative_version is None:
+        raise ValidationJobError("The job belongs to a validation-only creative.")
+    return row.creative_id, row.creative_version
+
+
+def owner_columns(creative_id: UUID, version: int, *, client: bool) -> dict[str, object]:
+    # The owner columns of a job or run: a generated creative version, or a validation-only one.
+    if client:
+        return {"client_creative_id": creative_id, "client_creative_version": version}
+    return {"creative_id": creative_id, "creative_version": version}
 
 
 async def load_asset_pin(
@@ -832,12 +903,13 @@ def new_run(
     asset: AssetPin | None = None,
     ocr_engine_version: str | None = None,
     vision: Judged | None = None,
+    client: bool = False,
 ) -> ValidationRun:
+    # client: creative_id/creative_version name a validation-only creative version (NRC-40).
     return ValidationRun(
         id=run_id,
         tenant_id=tenant_id,
-        creative_id=creative_id,
-        creative_version=creative_version,
+        **owner_columns(creative_id, creative_version, client=client),
         input_kind=kind,
         state=ExecutionState.SUCCEEDED,
         outcome=evaluation.outcome,
@@ -900,7 +972,13 @@ async def admission_lock(db: AsyncSession, tenant_id: UUID) -> None:
 
 
 async def joinable(
-    db: AsyncSession, tenant_id: UUID, creative_id: UUID, creative_version: int, key: str
+    db: AsyncSession,
+    tenant_id: UUID,
+    creative_id: UUID,
+    creative_version: int,
+    key: str,
+    *,
+    client: bool = False,
 ) -> Job | None:
     """A queued or running job of this creative version with the same reuse key, which an equal
     request joins instead of queueing a second paid job (F74). Call under admission_lock, so two
@@ -911,15 +989,19 @@ async def joinable(
     or whose event's lease ran out with no worker holding the row (crashed or hung), is not
     joined. A worker renews its lease inside its open transaction, which this session never
     sees, so the lease column alone can't tell a slow healthy run from a dead one: a locked event
-    row means a live worker.
+    row means a live worker. client: the version is a validation-only one (NRC-40).
     """
+    owner = (
+        (Job.client_creative_id == creative_id, Job.client_creative_version == creative_version)
+        if client
+        else (Job.creative_id == creative_id, Job.creative_version == creative_version)
+    )
     candidates = await db.scalars(
         select(Job)
         .where(
             Job.tenant_id == tenant_id,
             Job.reuse_key == key,
-            Job.creative_id == creative_id,
-            Job.creative_version == creative_version,
+            *owner,
             Job.state.in_((ExecutionState.QUEUED, ExecutionState.RUNNING)),
             Job.deadline_at > func.now(),
         )
@@ -1010,17 +1092,49 @@ async def queue(
     reuse_key: str | None = None,
     asset: AssetPin | None = None,
 ) -> UUID:
+    return await queue_job(
+        db,
+        ctx.tenant_id,
+        ctx.principal.sub,
+        job_kind=job_kind,
+        creative_id=creative_id,
+        creative_version=creative_version,
+        target=target,
+        policy=policy,
+        settings=settings,
+        now=now,
+        reuse_key=reuse_key,
+        asset=asset,
+    )
+
+
+async def queue_job(
+    db: AsyncSession,
+    tenant_id: UUID,
+    created_by: str,
+    *,
+    job_kind: str,
+    creative_id: UUID,
+    creative_version: int,
+    target: Target,
+    policy: PolicyBundleRead,
+    settings: Settings,
+    now: datetime,
+    reuse_key: str | None = None,
+    asset: AssetPin | None = None,
+    client: bool = False,
+) -> UUID:
     # One job and its run event; the run will carry the job's id. The bundle version is pinned
     # now, so a policy activated meanwhile doesn't change what this run is checked against.
     # reuse_key lets an equal request join it while it is in flight (none for suggestion jobs).
+    # client: the version is a validation-only one (NRC-40).
     run_id = uuid4()
     db.add(
         Job(
             id=run_id,
-            tenant_id=ctx.tenant_id,
+            tenant_id=tenant_id,
             kind=job_kind,
-            creative_id=creative_id,
-            creative_version=creative_version,
+            **owner_columns(creative_id, creative_version, client=client),
             study_snapshot_id=target.snapshot_id,
             study_snapshot_version=target.snapshot_version,
             policy_bundle_version=str(policy.version),
@@ -1034,7 +1148,7 @@ async def queue(
             asset_checksum_sha256=None if asset is None else asset.checksum_sha256,
             asset_s3_version_id=None if asset is None else asset.s3_version_id,
             ocr_engine_version=None if asset is None else engine_version_for(settings),
-            created_by=ctx.principal.sub,
+            created_by=created_by,
             # The instant the reuse key's day came from: the worker derives the stored run's key
             # from it, so the two can't straddle midnight.
             created_at=now,
@@ -1044,14 +1158,14 @@ async def queue(
     await db.flush()
     db.add(
         OutboxEvent(
-            tenant_id=ctx.tenant_id,
+            tenant_id=tenant_id,
             job_id=run_id,
             event_type=VALIDATION_RUN_EVENT,
             payload={"job_id": str(run_id)},
             attempts=0,
         )
     )
-    logger.info("validation queued job=%s tenant=%s", run_id, ctx.tenant_id)
+    logger.info("validation queued job=%s tenant=%s", run_id, tenant_id)
     return run_id
 
 
@@ -1076,17 +1190,30 @@ def copy_run(
     creative_version: int,
     asset: AssetPin | None = None,
 ) -> ValidationRun:
+    return reuse_run(source, ctx.tenant_id, ctx.principal.sub, creative_id, creative_version, asset)
+
+
+def reuse_run(
+    source: ValidationRun,
+    tenant_id: UUID,
+    created_by: str,
+    creative_id: UUID,
+    creative_version: int,
+    asset: AssetPin | None = None,
+    *,
+    client: bool = False,
+) -> ValidationRun:
     # The same result for this creative version: same content, configuration and dependency
     # versions (equal reuse key), so no model call and no second charge. Provenance is kept, and
     # source_run_id names the run it came from. An image result names the asset the caller asked
     # about (the same bytes can sit in another asset row), so the frontend matches it to the
     # image it shows.
-    logger.info("validation reused run=%s tenant=%s", source.id, ctx.tenant_id)
+    # client: the version is a validation-only one (NRC-40).
+    logger.info("validation reused run=%s tenant=%s", source.id, tenant_id)
     return ValidationRun(
         id=uuid4(),
-        tenant_id=ctx.tenant_id,
-        creative_id=creative_id,
-        creative_version=creative_version,
+        tenant_id=tenant_id,
+        **owner_columns(creative_id, creative_version, client=client),
         input_kind=source.input_kind,
         state=ExecutionState.SUCCEEDED,
         outcome=source.outcome,
@@ -1110,7 +1237,7 @@ def copy_run(
         evaluation_version=source.evaluation_version,
         reuse_key=source.reuse_key,
         result=source.result,
-        created_by=ctx.principal.sub,
+        created_by=created_by,
         evaluated_at=source.evaluated_at,
     )
 
@@ -1137,16 +1264,18 @@ async def _pending_read(
     job, current_version = row
     is_image = job.kind == IMAGE_JOB_KIND
     kind = ValidationInputKind.IMAGE if is_image else INPUT_BY_JOB_KIND[job.kind]
-    target = await load_target(db, visible_to(ctx), job.creative_id, job.creative_version)
+    # Joined to its creative, so it has one.
+    creative_id, job_version = creative_of(job)
+    target = await load_target(db, visible_to(ctx), creative_id, job_version)
     bundle_version = pinned_policy_version(job)
     return ValidationRunRead(
         validation_run_id=job.id,
         input_kind=kind,
-        creative_version=job.creative_version,
+        creative_version=job_version,
         state=job.state,
         outcome=None,
         is_current=_is_current(
-            job.creative_version, bundle_version, current_version, active_version=active_version
+            job_version, bundle_version, current_version, active_version=active_version
         ),
         evaluated_at=None,
         job_id=job.id,

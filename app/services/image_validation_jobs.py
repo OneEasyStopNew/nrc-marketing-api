@@ -37,6 +37,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from typing import Final, Literal, Protocol
+from uuid import UUID
 
 from PIL import Image
 from sqlalchemy import and_, select
@@ -126,9 +127,19 @@ class AssetReader(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class _Owner:
+    # The creative version the job checks for: a generated one, or a validation-only one
+    # (client, NRC-40) whose upload is checked the same way.
+    creative_id: UUID
+    version: int
+    client: bool
+
+
+@dataclass(frozen=True, slots=True)
 class _JobContext:
     # What every step of one job needs, so no path can leave one out (the media hold, the pin).
     job: Job
+    owner: _Owner
     target: validations.Target
     policy: PolicyBundleRead
     pin: validations.AssetPin
@@ -281,10 +292,16 @@ async def _prepare(
 ) -> tuple[_JobContext, Asset]:
     """The pinned creative version, policy version and asset row, checked against the pin, and the
     state of the asset's usage authorization. Database reads only; the transaction ends here."""
+    owner = _owner_of(job)
     try:
-        target = await validations.load_target(
-            db, (Creative.tenant_id == job.tenant_id,), job.creative_id, job.creative_version
-        )
+        if owner.client:
+            target = await validations.load_client_target(
+                db, job.tenant_id, owner.creative_id, owner.version
+            )
+        else:
+            target = await validations.load_target(
+                db, (Creative.tenant_id == job.tenant_id,), owner.creative_id, owner.version
+            )
         policy = await policies.get_policy_version(db, job.tenant_id, version)
     except AppError:
         raise ValidationJobError(
@@ -314,6 +331,7 @@ async def _prepare(
     # The authorization state at this moment is part of the reuse hash, like the image itself.
     return _JobContext(
         job=job,
+        owner=owner,
         target=target,
         policy=policy,
         pin=replace(pin, authorization=None if authorization is None else authorization.key),
@@ -322,6 +340,13 @@ async def _prepare(
         started=started,
         hold=None if authorization is None else authorization.hold,
     ), asset
+
+
+def _owner_of(job: Job) -> _Owner:
+    if job.client_creative_id is not None and job.client_creative_version is not None:
+        return _Owner(job.client_creative_id, job.client_creative_version, client=True)
+    creative_id, version = validations.creative_of(job)
+    return _Owner(creative_id, version, client=False)
 
 
 def _size_limit(settings: Settings) -> int:
@@ -670,8 +695,9 @@ async def _store(
         validations.new_run(
             run_id=job.id,
             tenant_id=job.tenant_id,
-            creative_id=job.creative_id,
-            creative_version=job.creative_version,
+            creative_id=ctx.owner.creative_id,
+            creative_version=ctx.owner.version,
+            client=ctx.owner.client,
             kind=IMAGE,
             text="",
             target=ctx.target,

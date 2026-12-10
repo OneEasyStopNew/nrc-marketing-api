@@ -61,9 +61,10 @@ async def run(
     ):
         # Another path finished the job since it was read: nothing left to do.
         return None
+    creative_id, creative_version = validations.creative_of(job)
     try:
         target = await validations.load_target(
-            db, (Creative.tenant_id == job.tenant_id,), job.creative_id, job.creative_version
+            db, (Creative.tenant_id == job.tenant_id,), creative_id, creative_version
         )
         policy = await policies.get_policy_version(db, job.tenant_id, version)
     except AppError:
@@ -132,8 +133,8 @@ async def run(
         validations.new_run(
             run_id=job.id,
             tenant_id=job.tenant_id,
-            creative_id=job.creative_id,
-            creative_version=job.creative_version,
+            creative_id=creative_id,
+            creative_version=creative_version,
             kind=kind,
             text=text,
             target=target,
