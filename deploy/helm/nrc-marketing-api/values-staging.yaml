@@ -80,6 +80,11 @@ env:
   # the job finds nothing due and exits 0. NRC's sandbox ad account has no payment method, so its
   # spend stays 0.00 (with real freshness) until a funded ad account is bound (NRC-50).
   AD_SPEND_SYNC_ENABLED: "true"
+  # Ads (NRC-52) in the labelled simulator, for NRC-65's evidence (Prabhu, 10 Dec): nothing is
+  # sent to Meta and every run is marked simulated. Live ads wait for #96 and the capped stop-all
+  # rehearsal. Doral is the test site from Prabhu (9 Dec); radius and ages are set on each ad.
+  ADS_MODE: simulator
+  ADS_SITE_PRESETS: '{"doral": {"label": "Doral, FL (test site)", "latitude": 25.8195, "longitude": -80.3553}}'
 
 # Built by the deploy workflow from Secrets Manager before each upgrade (see docs/deploy.md):
 #   marketing-db-app     DATABASE_URL                       from nrc/stg/db-app

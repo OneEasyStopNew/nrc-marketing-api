@@ -143,7 +143,7 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
 
 | Setting | Default | |
 |---|---|---|
-| `ADS_MODE` | `off` | `off`, `simulator` (local and demo only, labelled `simulated: true`), `live` (needs `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`) |
+| `ADS_MODE` | `off` | `off`, `simulator` (never production, labelled `simulated: true`; staging uses it for NRC-65's evidence), `live` (needs `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`) |
 | `ADS_SITE_PRESETS` | `{}` | JSON: `{"doral": {"label": "...", "latitude": "25.8195", "longitude": "-80.3553"}}` |
 | `ADS_APPLY_HOSTS` | empty | Comma-separated hosts the post's link may point to |
 | `ADS_CAMPAIGN_CODE_PARAM` | `nrc_cc` | |
