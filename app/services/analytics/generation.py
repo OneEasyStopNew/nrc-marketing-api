@@ -3,11 +3,12 @@
 Counts come from jobs (one row per accepted generation, made once per Idempotency-Key) and
 their credit reservations and assets, so retried requests and redelivered worker events add
 nothing. Spend comes from the NRC-6 spend ledger state on each job, so it reconciles with
-provider_spend. Confirmed billed amounts and cost per usable output wait on NRC-42 and NRC-8.
+provider_spend. Cost per usable output divides that spend by the generated assets whose latest
+image validation run (NRC-8) passed. Confirmed billed amounts wait on NRC-42.
 """
 
 from datetime import datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Final
 
 from sqlalchemy import (
@@ -21,14 +22,16 @@ from sqlalchemy import (
     func,
     select,
 )
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import Capability
-from app.models import Asset, Creative, CreditReservation, Job
-from app.models.enums import ExecutionState
+from app.models import Asset, Creative, CreditReservation, Job, ValidationRun
+from app.models.enums import ExecutionState, Outcome, ValidationInputKind
 from app.models.jobs import ReservationState, SpendState
 from app.schemas.analytics import (
     AnalyticsSource,
+    CostPerUsableOutput,
     CreditTotals,
     DurationStats,
     FailureCodeCount,
@@ -369,10 +372,41 @@ async def _spend(db: AsyncSession, scope: Scope, jobs: CTE) -> GenerationSpend |
             "Confirmed billed amounts come from the usage ledger and provider reconciliation.",
             "NRC-42",
         ),
-        cost_per_usable_output=unavailable(
-            UnavailableReason.DEPENDENCY_NOT_BUILT,
-            "Needs image validation evidence tied to each generated asset; until then no output "
-            "counts as usable.",
-            "NRC-8",
+        cost_per_usable_output=await _cost_per_usable_output(
+            db, scope, jobs, int(row.ledger_committed)
         ),
     )
+
+
+async def _cost_per_usable_output(
+    db: AsyncSession, scope: Scope, jobs: CTE, committed_micros: int
+) -> CostPerUsableOutput:
+    # The latest finished image run of each generated asset in scope, read under the caller's
+    # tenant (DISTINCT ON keeps one row per asset, so re-checks and copied runs never add one).
+    tenant_id = scope.ctx.tenant_id
+    generated = (
+        select(Asset.id)
+        .join(jobs, Asset.job_id == jobs.c.id)
+        .where(Asset.tenant_id == tenant_id)
+        .subquery("generated")
+    )
+    latest = (
+        select(ValidationRun.asset_id, ValidationRun.outcome)
+        .ext(distinct_on(ValidationRun.asset_id))
+        .join(generated, ValidationRun.asset_id == generated.c.id)
+        .where(
+            ValidationRun.tenant_id == tenant_id,
+            ValidationRun.input_kind == ValidationInputKind.IMAGE,
+            ValidationRun.outcome.is_not(None),
+        )
+        .order_by(ValidationRun.asset_id, ValidationRun.created_at.desc(), ValidationRun.id.desc())
+        .subquery("latest_image_runs")
+    )
+    usable = await db.scalar(
+        select(func.count()).select_from(latest).where(latest.c.outcome == Outcome.PASS)
+    )
+    if not usable:
+        return CostPerUsableOutput(usable_outputs=0, cost_usd=None)
+    # Whole micro-USD, rounded half up here only; the 28-digit quotient is far finer than that.
+    per_output = (Decimal(committed_micros) / usable).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    return CostPerUsableOutput(usable_outputs=usable, cost_usd=usd_from_micros(int(per_output)))

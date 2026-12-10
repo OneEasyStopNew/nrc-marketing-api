@@ -350,12 +350,10 @@
           ]
         },
         "cost_per_usable_output": {
-          "status": "unavailable",
-          "reason": "DEPENDENCY_NOT_BUILT",
-          "message": "Needs image validation evidence tied to each generated asset; until then no output counts as usable.",
-          "depends_on": [
-            "NRC-8"
-          ]
+          "status": "available",
+          "currency": "USD",
+          "usable_outputs": 26,
+          "cost_usd": "0.125077"
         }
       }
     }
@@ -711,14 +709,14 @@
         }
       ],
       "totals": {
-        "runs": 96,
-        "finished": 96,
-        "passed": 61,
-        "failed": 23,
-        "needs_review": 12,
-        "pass_rate": 0.6354,
-        "fail_rate": 0.2396,
-        "needs_review_rate": 0.125
+        "runs": 132,
+        "finished": 132,
+        "passed": 89,
+        "failed": 29,
+        "needs_review": 14,
+        "pass_rate": 0.6742,
+        "fail_rate": 0.2197,
+        "needs_review_rate": 0.1061
       },
       "by_input_kind": [
         {
@@ -747,12 +745,19 @@
         }
       ],
       "image": {
-        "status": "unavailable",
-        "reason": "DEPENDENCY_NOT_BUILT",
-        "message": "Image validation does not store runs yet, so there are no image outcomes to count.",
-        "depends_on": [
-          "NRC-8"
-        ]
+        "runs": 36,
+        "finished": 36,
+        "passed": 28,
+        "failed": 6,
+        "needs_review": 2,
+        "pass_rate": 0.7778,
+        "fail_rate": 0.1667,
+        "needs_review_rate": 0.0556,
+        "status": "available",
+        "input_kind": "image",
+        "assets_checked": 30,
+        "assets_passed": 26,
+        "reused_runs": 4
       },
       "rule_issues": [
         {
@@ -821,10 +826,10 @@
         },
         {
           "day": "2026-11-02",
-          "runs": 33,
-          "passed": 21,
-          "failed": 8,
-          "needs_review": 4
+          "runs": 45,
+          "passed": 30,
+          "failed": 10,
+          "needs_review": 5
         },
         {
           "day": "2026-11-03",
@@ -884,9 +889,9 @@
         },
         {
           "day": "2026-11-11",
-          "runs": 32,
-          "passed": 20,
-          "failed": 8,
+          "runs": 44,
+          "passed": 30,
+          "failed": 10,
           "needs_review": 4
         },
         {
@@ -947,10 +952,10 @@
         },
         {
           "day": "2026-11-20",
-          "runs": 31,
-          "passed": 20,
-          "failed": 7,
-          "needs_review": 4
+          "runs": 43,
+          "passed": 29,
+          "failed": 9,
+          "needs_review": 5
         },
         {
           "day": "2026-11-21",

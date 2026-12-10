@@ -50,8 +50,8 @@ async def get_generation_analytics(
 @router.get(
     "/validation",
     summary="Validation: outcomes, rule issues, coverage gaps and correction cycles",
-    description="Counts every validation run created inside the window, in your studies. Image "
-    "figures are unavailable until image validation stores runs (NRC-8).",
+    description="Counts every validation run created inside the window, in your studies. image "
+    "also counts each checked asset once, by its latest finished image run (NRC-8).",
     responses=_ERRORS,
 )
 async def get_validation_analytics(

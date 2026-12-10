@@ -223,6 +223,24 @@ class SpendByModel(ApiModel):
     reserved_usd: UsdAmount
 
 
+class CostPerUsableOutput(ApiModel):
+    """Ledger committed spend of the jobs in scope per generated image that is usable.
+
+    Usable = the asset's latest finished image validation run (NRC-8, any date) passed. Each
+    asset counts once however often it was checked, and a copied (reused) run is one more run of
+    that asset, not another output. The spend includes estimates where the provider stated no
+    cost, as ledger_committed_usd does; it is never confirmed billing (NRC-42).
+    """
+
+    status: Literal["available"] = "available"
+    currency: Literal["USD"] = "USD"
+    usable_outputs: int = Field(description="Generated assets whose latest image check passed.")
+    cost_usd: UsdAmount | None = Field(
+        description="ledger_committed_usd / usable_outputs, rounded half up to a micro-USD; "
+        "null when no output is usable."
+    )
+
+
 class GenerationSpend(ApiModel):
     """Provider spend from the NRC-6 spend ledger (jobs.provider_spend_state), as USD decimals.
 
@@ -253,7 +271,9 @@ class GenerationSpend(ApiModel):
     )
     by_model: list[SpendByModel]
     confirmed_billed: Unavailable
-    cost_per_usable_output: Unavailable
+    cost_per_usable_output: Annotated[
+        CostPerUsableOutput | Unavailable, Field(discriminator="status")
+    ]
 
 
 class GenerationAnalytics(ApiModel):
@@ -286,6 +306,19 @@ class OutcomeCounts(ApiModel):
 class InputKindOutcomes(OutcomeCounts):
     status: Literal["available"] = "available"
     input_kind: ValidationInputKind
+
+
+class ImageOutcomes(InputKindOutcomes):
+    """Image validation runs (NRC-8) in the window, and the assets they checked.
+
+    runs..needs_review count runs, like brief and text: a run copied from an equal earlier
+    result is a run of its own (reused_runs says how many). The asset figures count each
+    checked asset once, by its latest finished run in the window.
+    """
+
+    assets_checked: int = Field(description="Distinct assets with an image run in the window.")
+    assets_passed: int = Field(description="Assets whose latest finished image run passed.")
+    reused_runs: int = Field(description="Runs copied from an equal earlier result (no new check).")
 
 
 class RuleIssue(ApiModel):
@@ -331,7 +364,7 @@ class ValidationAnalytics(ApiModel):
     sources: list[SourceFreshness]
     totals: OutcomeCounts
     by_input_kind: list[InputKindOutcomes] = Field(description="brief and text.")
-    image: Annotated[InputKindOutcomes | Unavailable, Field(discriminator="status")]
+    image: Annotated[ImageOutcomes | Unavailable, Field(discriminator="status")]
     rule_issues: list[RuleIssue] = Field(description="At most 20, most failures first.")
     rules_with_issues: int = Field(description="All rules with an issue, beyond the 20 shown.")
     coverage: CoverageSummary

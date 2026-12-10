@@ -13,7 +13,7 @@ All are `GET`, read-only, under `/v1/marketing/analytics`, and need `X-Tenant-Id
 | Path | What |
 |---|---|
 | `/generation` | Image jobs: outcomes, failed attempts, durations, failure codes, models, daily series, credits, provider spend |
-| `/validation` | Validation runs: outcomes and rates, per input kind, rule issues, coverage gaps, correction cycles, daily series |
+| `/validation` | Validation runs: outcomes and rates, per input kind, image runs per checked asset, rule issues, coverage gaps, correction cycles, daily series |
 | `/social` | Approvals, confirmed publications, Meta engagement per post, account, network and day; per-post usage (unavailable) and the eight-network metric map |
 
 Filters (query, all routes; unknown parameters get a 422):
@@ -74,6 +74,8 @@ The UI should label figures "as of `as_of`" and flag a source that isn't complet
 | provider_reported_usd | Committed jobs whose provider status stated a cost |
 | estimate_only_usd | Committed jobs without a stated cost: their estimate, never called actual |
 | reserved_usd | Estimates still reserved: in flight or outcome UNKNOWN |
+| cost_per_usable_output | `ledger_committed_usd` / usable outputs, rounded half up to a micro-USD; `cost_usd` is null when nothing is usable. A usable output is a generated asset of a job in scope whose latest finished image validation run (any date, same tenant) passed. Each asset counts once, so re-checks and copied runs add nothing. It carries the estimates inside `ledger_committed_usd`, so it is not billed cost |
+| image (validation) | Image runs (NRC-8) counted like brief and text runs (a copied run is a run, `reused_runs` says how many), plus `assets_checked` (distinct assets) and `assets_passed` (assets whose latest finished run in the window passed) |
 | pass / fail / needs_review rate | Count / finished runs; null when there are no finished runs |
 | rule_issues | Per rule id: FAIL, NEEDS_REVIEW and UNABLE_TO_ASSESS results across runs |
 | coverage | Runs with gaps, total gaps, gaps per rule (null = whole run), runs without a policy context manifest |
@@ -101,7 +103,6 @@ Each item below is sent as `unavailable` with these `depends_on` values.
 
 | Figure | Waits on | How it plugs in |
 |---|---|---|
-| `validation.image`, `spend.cost_per_usable_output` | NRC-8 (Firoz) | Image validation stores runs linked to the checked asset. Then set `IMAGE_VALIDATION_LIVE` in `app/services/analytics/validation.py`; the image row comes from the same `by_input_kind` query. Usable output = generated asset with a PASS image run; cost per usable output = ledger committed / usable outputs |
 | `spend.confirmed_billed`, `social.per_post_usage` | NRC-42 (Firoz) | Read the usage ledger's confirmed amounts per post and attempt, kept separate from the estimates here. Reused assets are charged once |
 | Engagement for Threads, TikTok, LinkedIn, YouTube, Pinterest, Snapchat | The connectors (NRC-34 to NRC-38) and provider access | Add the network to `app.services.post_insights` (its reader, scopes and metric names); the API and tables already take any network |
 | `social.cost_per_published_post` | NRC-42 | Needs per-post usage with reuse allocation |
@@ -195,6 +196,8 @@ Still open in the provider docs, each marked `unverified`:
   after, and a validation replay.
 - Reconciliation of spend with `provider_spend` (SIMULATED provider).
 - Unavailable sections, the eight-network map, and the example drift check.
+- Image validation per asset (re-checks and copied runs count one asset) and cost per usable
+  output (latest image run per generated asset, half-up rounding, tenant isolation).
 
 `tests/test_post_insights.py` covers the job with a fake Graph (Facebook and Instagram stored,
 same-day replay overwrites, delayed and unsupported metrics, missing permission, revoked token,
