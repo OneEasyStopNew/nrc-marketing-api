@@ -95,6 +95,19 @@ leftover_owners() {  # <resource>: field managers the old manifests left (NRC-59
   k get "$1" -o json | jq -r '[.metadata.managedFields[]?.manager
     | select(. == "before-first-apply" or . == "kubectl-client-side-apply")] | unique | join(",")'
 }
+# Staging's Service and binding carry a kubectl-client-side-apply field owner from the years of
+# plain `kubectl apply`; that owner is what the deploy drops. The runner's kubectl does not leave
+# one on a fresh object, and a failed cutover's restore replaces the objects, so give both that
+# owner explicitly before each cutover that should drop it.
+give_old_apply_owner() {
+  local adopted
+  for adopted in service/marketing-api targetgroupbinding.elbv2.k8s.aws/marketing-api; do
+    k annotate "$adopted" rehearsal.nrc/applied-by=old-manifests --overwrite \
+      --field-manager=kubectl-client-side-apply >/dev/null
+    expect "$adopted has the client-side apply owner" \
+      "$(has_manager "$adopted" kubectl-client-side-apply)" yes
+  done
+}
 has_manager() {  # <resource> <manager>: "yes" when that field manager owns something on it
   k get "$1" -o json | jq -r --arg m "$2" 'if any(.metadata.managedFields[]?; .manager == $m) then "yes" else "no" end'
 }
@@ -208,12 +221,8 @@ for secret in marketing-db-app marketing-db-worker marketing-db-admin marketing-
   # Rehearsal only: the stand-in image reads nothing from them.
   k create secret generic "$secret" --from-literal=REHEARSAL=1
 done
-# Client-side apply, as staging's manifests were applied: that is what leaves the
-# kubectl-client-side-apply owners the deploy drops. Newer kubectl can default to server-side,
-# which leaves none, so the field-owner steps below would have nothing to do.
-k apply --server-side=false -f "$HERE/old-manifests.yaml"
-expect "old Service has the client-side apply owner" \
-  "$(has_manager service/marketing-api kubectl-client-side-apply)" yes
+k apply -f "$HERE/old-manifests.yaml"
+give_old_apply_owner
 k rollout status deployment/marketing-api deployment/connector-worker --timeout=120s
 # Another app next to ours; it never gets ready, so wait for its pod to run, not for a rollout.
 k apply -f "$HERE/other-app.yaml"
@@ -258,7 +267,7 @@ t="$(now)"
 run_deploy fail good CUTOVER=allow
 grep -q "the chart doesn't create them: policy-worker" "$LOG" || fail "refused for another reason"
 yq 'select(.kind == "ServiceAccount" and .metadata.name == "policy-worker")' \
-  "$HERE/old-manifests.yaml" | k apply --server-side=false -f -
+  "$HERE/old-manifests.yaml" | k apply -f -
 expect_old_untouched
 expect_no_failed_requests "$t"
 
@@ -302,6 +311,7 @@ expect_no_failed_requests "$t"
 expect_other_untouched "after restore"
 
 echo "== 5. First cutover succeeds"
+give_old_apply_owner
 t="$(now)"
 # A controller writes to each adopted object between the deploy reading it and dropping the old
 # field owners (NRC-59 review): the drop must notice, read again, and keep that writer's entry.
