@@ -147,6 +147,12 @@ def test_a_code_fenced_answer_is_accepted() -> None:
     assert _verify("```json\n" + json.dumps(_answer()) + "\n```").verdicts.keys() == set(RULE_IDS)
 
 
+def test_prose_before_the_fenced_answer_is_skipped() -> None:
+    body = "I went through each rule first.\n\n```json\n" + json.dumps(_answer()) + "\n```"
+
+    assert _verify(body).verdicts.keys() == set(RULE_IDS)
+
+
 def test_a_gap_without_times_covers_the_whole_clip() -> None:
     verified = _verify(_answer(not_assessed=[{"kind": "no_audio"}]))
 

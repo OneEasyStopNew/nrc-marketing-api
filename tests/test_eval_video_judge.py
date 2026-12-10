@@ -94,6 +94,31 @@ def test_a_fenced_answer_is_accepted_and_a_point_finding_has_equal_ends() -> Non
     assert found["REC-01"].spans == [(500, 500)]
 
 
+def test_prose_before_the_fenced_json_is_skipped_and_the_answer_is_read() -> None:
+    # Regression: Sonnet explained each rule before its fenced JSON; the strict parser rejected the
+    # whole reply as MALFORMED and the rules ended UNABLE_TO_ASSESS (9 Dec run, clip p07).
+    finding = {"excerpt": spoken_excerpt(), "start_ms": 1000, "end_ms": 3000, "where": "audio"}
+    raw = (
+        "I need to check each rule against the timeline first.\n- REC-01: a claim is spoken.\n\n"
+        "```json\n"
+        + answer([result("REC-01", "FAIL", [finding]), result("REC-02", "PASS")])
+        + "\n```\nThat is the whole answer."
+    )
+    found, _ = judge.verify(raw, None, RULES, clip(), CONTEXT)
+    assert found["REC-01"] == Found(FAIL, [(1000, 3000)])
+
+
+def test_prose_before_a_bare_json_object_is_skipped() -> None:
+    finding = {"excerpt": spoken_excerpt(), "start_ms": 1000, "end_ms": 3000, "where": "audio"}
+    raw = (
+        "Here is my answer: "
+        + answer([result("REC-01", "FAIL", [finding]), result("REC-02", "PASS")])
+        + " Done."
+    )
+    found, _ = judge.verify(raw, None, RULES, clip(), CONTEXT)
+    assert found["REC-01"] == Found(FAIL, [(1000, 3000)])
+
+
 def test_gaps_the_model_reports_are_returned() -> None:
     raw = answer(
         [result("REC-01", "UNABLE_TO_ASSESS"), result("REC-02", "PASS")],
@@ -115,6 +140,7 @@ def test_a_finding_time_beyond_the_clip_is_dropped_not_trusted() -> None:
     ("raw", "stop", "failure"),
     [
         ("not json", None, JudgeFailure.MALFORMED),
+        ("I checked each rule and found nothing to report.", None, JudgeFailure.MALFORMED),
         (answer([result("REC-01", "PASS")]), None, JudgeFailure.WRONG_RULES),
         (
             answer([result("REC-01", "PASS"), result("REC-02", "PASS"), result("REC-03", "PASS")]),
