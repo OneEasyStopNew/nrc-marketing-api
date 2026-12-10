@@ -54,6 +54,19 @@ change it reads the campaign status and the ad set budget. Nothing is ever creat
 A pause takes over any claim. If a pause lands while an activation is in flight, the pause wins
 and the activation puts the campaign back to PAUSED.
 
+If Meta does not confirm a pause (its answer is lost, or the re-pause after a late activation
+times out or is refused), the run is not reported PAUSED: it is `UNKNOWN` with `state_code`
+`PAUSE_UNCONFIRMED` and `pending_operation` `PAUSE`, and an activation that ran into it answers
+`409 AD_RUN_STATE_CONFLICT` with `details.state_code` `PAUSE_UNCONFIRMED`. The worker's sweep
+pauses it again (no sooner than `ADS_IN_FLIGHT_GRACE_SECONDS` after the last try, so two sweeps
+never send it together) until Meta confirms; then it is `PAUSED` and the `PAUSED` event has
+`confirmed_after: PAUSE_UNCONFIRMED`. Nothing is ever activated by the retry. A refusal by Meta
+ends the retry: the run stays `UNKNOWN` with Meta's code for the operator (Pause again or the
+emergency stop).
+
+**Web:** show `UNKNOWN` + `PAUSE_UNCONFIRMED` as "Pause requested, may still be spending until
+Meta confirms" (`state_message` says so) and keep Pause available; refresh until `PAUSED`.
+
 ## Two people
 
 Activation, resume and budget approval need `approval:decide` and a different person from the
@@ -80,7 +93,9 @@ Example: $20/day for 7 days in one month is `(7 + 1) × 2000 × 1.25 = 20,000` c
 
 The connector worker, every `ADS_SWEEP_INTERVAL_SECONDS` (live mode only), pauses runs that may be
 delivering when the study's latest snapshot is closed or past its end date, or the tenant is
-stopped. Audited with `actor` null and `reason` `RECRUITMENT_ENDED` or `EMERGENCY_STOP`. The worker
+stopped, and retries every pause Meta has not confirmed (`UNKNOWN` with a `PAUSE` claim, keeping
+the run's `pause_reason`). Audited with `actor` null and `reason` `RECRUITMENT_ENDED`,
+`EMERGENCY_STOP` or the retried pause's reason. The worker
 gets `SELECT, UPDATE` on `ad_runs`, `INSERT` on `ad_run_events`, `SELECT` on `tenant_ad_controls`
 and `social_set_ad_accounts` (that one granted by NRC-54's migration), and `EXECUTE` on `ad_runs_to_pause(batch)`.
 

@@ -20108,7 +20108,7 @@
               }
             ],
             "title": "State Code",
-            "description": "Why it is FAILED, UNKNOWN or paused: e.g. META_REFUSED, OUTCOME_UNKNOWN, ACTIVATION_UNCONFIRMED, EMERGENCY_STOP, RECRUITMENT_ENDED."
+            "description": "Why it is FAILED, UNKNOWN or paused: e.g. META_REFUSED, OUTCOME_UNKNOWN, ACTIVATION_UNCONFIRMED, PAUSE_UNCONFIRMED, EMERGENCY_STOP, RECRUITMENT_ENDED. UNKNOWN with PAUSE_UNCONFIRMED: a stop Meta has not confirmed; the ad may still be spending until the worker's retry is confirmed (then PAUSED)."
           },
           "state_message": {
             "anyOf": [
@@ -20119,7 +20119,8 @@
                 "type": "null"
               }
             ],
-            "title": "State Message"
+            "title": "State Message",
+            "description": "Shown as is to the user."
           },
           "pause_reason": {
             "anyOf": [

@@ -124,9 +124,11 @@ class AdRunRead(ApiModel):
     state: AdRunState
     state_code: str | None = Field(
         description="Why it is FAILED, UNKNOWN or paused: e.g. META_REFUSED, OUTCOME_UNKNOWN, "
-        "ACTIVATION_UNCONFIRMED, EMERGENCY_STOP, RECRUITMENT_ENDED."
+        "ACTIVATION_UNCONFIRMED, PAUSE_UNCONFIRMED, EMERGENCY_STOP, RECRUITMENT_ENDED. "
+        "UNKNOWN with PAUSE_UNCONFIRMED: a stop Meta has not confirmed; the ad may still be "
+        "spending until the worker's retry is confirmed (then PAUSED)."
     )
-    state_message: str | None
+    state_message: str | None = Field(description="Shown as is to the user.")
     pause_reason: PauseReason | None
     pending_operation: AdOperation | None = Field(
         description="A change sent to Meta whose outcome is not known yet."
