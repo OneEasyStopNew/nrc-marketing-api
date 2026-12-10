@@ -44,6 +44,47 @@ def test_operator_limits_have_an_upper_bound(field: str, too_high: object) -> No
         _settings(**{field: too_high})
 
 
+def test_usage_reconciliation_defaults_are_consistent() -> None:
+    settings = _settings()
+
+    assert settings.usage_reconcile_enabled is False
+    assert (settings.usage_reconcile_lag_minutes, settings.usage_reconcile_lookback_hours) == (
+        90,
+        48,
+    )
+
+
+def test_the_usage_window_must_reach_past_the_lag() -> None:
+    # 90 minutes of lag plus the hour and its neighbour: 3.5 hours is the shortest window.
+    assert _settings(usage_reconcile_lookback_hours=4).usage_reconcile_lookback_hours == 4
+    assert _settings(usage_reconcile_lag_minutes=0, usage_reconcile_lookback_hours=2)
+
+    with pytest.raises(ValidationError, match="USAGE_RECONCILE_LOOKBACK_HOURS"):
+        _settings(usage_reconcile_lookback_hours=3)
+
+
+def test_an_unconfirmed_alert_waits_past_the_lag() -> None:
+    assert _settings(usage_unconfirmed_alert_hours=3).usage_unconfirmed_alert_hours == 3
+
+    with pytest.raises(ValidationError, match="USAGE_UNCONFIRMED_ALERT_HOURS"):
+        _settings(usage_unconfirmed_alert_hours=2)
+
+
+@pytest.mark.parametrize(
+    ("field", "bad"),
+    [
+        ("usage_reconcile_lookback_hours", 24 * 31 + 1),
+        ("usage_reconcile_max_pages", 0),
+        ("usage_reconcile_max_pages", 101),
+        ("usage_regeneration_allowance", Decimal(-1)),
+        ("usage_forecast_max_items", 101),
+    ],
+)
+def test_usage_limits_are_bounded(field: str, bad: object) -> None:
+    with pytest.raises(ValidationError, match=field):
+        _settings(**{field: bad})
+
+
 def test_cancel_lock_timeout_never_rounds_to_postgres_no_timeout() -> None:
     # The value becomes SET LOCAL lock_timeout in whole milliseconds, and 0 ms there means wait
     # forever: anything that rounds to 0 is refused.
