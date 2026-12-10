@@ -235,12 +235,16 @@ def test_publishing_is_available_only_where_the_publish_flow_sends() -> None:
     }
 
 
-def test_threads_linkedin_and_x_offer_text_and_single_image_posts_only() -> None:
-    # Their records enable more (carousels, video), but approvals cover only text and feed image
-    # drafts for them, so the flow offers those two.
+def test_threads_and_linkedin_offer_text_image_and_image_list_posts_only() -> None:
+    # Their records enable more (video), but approvals cover text, feed image drafts and their
+    # image lists (NRC-32) for them, so the flow offers those three.
     for network in (Network.THREADS, Network.LINKEDIN):
         read = channel_read(RECORDS[network])
-        assert read.publishable_content_types == [ContentType.TEXT, ContentType.IMAGE], network
+        assert read.publishable_content_types == [
+            ContentType.TEXT,
+            ContentType.IMAGE,
+            ContentType.MULTI_IMAGE,
+        ], network
     assert publishable_types(AccountState.CONNECTED, RECORDS[Network.X]) == []
 
 

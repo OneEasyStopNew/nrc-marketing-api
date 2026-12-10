@@ -29,9 +29,9 @@ from typing import Final, Self
 from uuid import UUID
 
 from app.models.enums import TEXT_POST_FORMATS, BriefField, Channel, PostFormat, format_spec
-from app.schemas.approvals import ManifestPlacement
-from app.schemas.channel_capabilities import ContentType, FormatRule
-from app.services.channel_capabilities import capability_record, format_rule
+from app.schemas.approvals import ManifestAsset, ManifestPlacement
+from app.schemas.channel_capabilities import ContentType, FormatRule, Network
+from app.services.channel_capabilities import capability_record, flow_sends, format_rule
 
 
 class PlacementField(StrEnum):
@@ -56,10 +56,9 @@ _CONTENT_TYPES: Final[Mapping[PostFormat, ContentType]] = MappingProxyType(
         PostFormat.TEXT: ContentType.TEXT,
     }
 )
-# NRC-34, NRC-36, NRC-71: networks with no drafts of their own, and the post formats of a
-# Facebook or Instagram draft an approval may cover there as they are. A text post goes out as
-# the caption alone; a feed image as one image post where the network's image rule takes its type
-# and size. Stories, carousels and video are not offered to them yet.
+# NRC-34, NRC-36, NRC-71: networks with no drafts of their own, and the Facebook or Instagram
+# draft formats an approval may cover there as they are: text, one image, an image list (NRC-32)
+# where the multi_image rule is enabled (Threads, LinkedIn). No Stories or video yet.
 CROSS_NETWORK_FORMATS: Final[Mapping[Channel, frozenset[PostFormat]]] = MappingProxyType(
     {
         Channel.THREADS: frozenset({PostFormat.TEXT, PostFormat.FEED_IMAGE}),
@@ -67,6 +66,12 @@ CROSS_NETWORK_FORMATS: Final[Mapping[Channel, frozenset[PostFormat]]] = MappingP
         Channel.X: frozenset({PostFormat.TEXT, PostFormat.FEED_IMAGE}),
     }
 )
+
+
+# Networks where a text post carries the version's link as the network's own link field (NRC-34:
+# Threads' link_attachment), when the network's link rule is enabled. Elsewhere a draft with a
+# link does not fit these networks: the post would go out without it.
+LINK_NETWORKS: Final = frozenset({Channel.THREADS})
 
 
 # A multi-image post has at least two images, whatever a rule leaves unsaid.
@@ -165,13 +170,12 @@ def draft_fits_network(
     the formats in CROSS_NETWORK_FORMATS (see _fits_without_drafts).
 
     item_mime_types (NRC-32): the stored types of a carousel's images, in order. The network's
-    multi_image rule must then take that many images and each of their types. Threads, LinkedIn
-    and X take no list yet."""
+    multi_image rule must then take that many images and each of their types. On Threads,
+    LinkedIn and X only the format is judged here; item_refusals says what the network's rule
+    refuses in the list (NRC-34/36)."""
     if network is channel:
         return True
     if network in CROSS_NETWORK_FORMATS:
-        if item_mime_types is not None:
-            return False
         return _fits_without_drafts(
             channel,
             post_format,
@@ -179,6 +183,7 @@ def draft_fits_network(
             mime_type=mime_type,
             has_link=has_link,
             size_bytes=size_bytes,
+            multi_image=item_mime_types is not None,
         )
     draft, target = format_spec(channel, post_format), format_spec(network, post_format)
     if draft is None or target is None:
@@ -210,12 +215,18 @@ def _fits_without_drafts(
     mime_type: str | None,
     has_link: bool,
     size_bytes: int | None,
+    multi_image: bool,
 ) -> bool:
-    # The format must be offered there and built (its capability rule enabled). An image must be
-    # a type and size the network's image rule takes. A draft with a link does not fit: these
-    # posts go out without one (NRC-14 posts no link yet).
-    if post_format not in CROSS_NETWORK_FORMATS[network] or has_link:
+    # Offered there and built (rule enabled); an image of a type and size the image rule takes;
+    # a link only where the post carries it (sends_link); a list needs an enabled, routed
+    # multi_image rule, its images judged by item_refusals.
+    if post_format not in CROSS_NETWORK_FORMATS[network]:
         return False
+    if has_link and not sends_link(network, post_format):
+        return False
+    if multi_image:
+        routed = flow_sends(Network(network.value), ContentType.MULTI_IMAGE)
+        return routed and multi_image_rule(network, post_format) is not None
     record = capability_record(network.value)
     rule = None if record is None else format_rule(record, _CONTENT_TYPES[post_format])
     if rule is None or not rule.enabled:
@@ -229,6 +240,17 @@ def _fits_without_drafts(
     if not types <= set(rule.mime_types):
         return False
     return size_bytes is None or rule.max_bytes is None or size_bytes <= rule.max_bytes
+
+
+def sends_link(network: Channel, post_format: PostFormat) -> bool:
+    """Whether a post of this format to network carries the version's link (destination_url):
+    a text post to a network in LINK_NETWORKS whose link rule is enabled. The dispatch placement
+    then names the link, and the worker sends it."""
+    if network not in LINK_NETWORKS or post_format not in TEXT_POST_FORMATS:
+        return False
+    record = capability_record(network.value)
+    rule = None if record is None else format_rule(record, ContentType.LINK)
+    return rule is not None and rule.enabled
 
 
 def multi_image_rule(channel: Channel, post_format: PostFormat) -> FormatRule | None:
@@ -248,3 +270,46 @@ def item_count_refusal(rule: FormatRule, count: int) -> dict[str, object] | None
     if count < low or (high is not None and count > high):
         return {"count": count, "min_items": low, "max_items": high}
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class ItemRefusal:
+    # What a network's multi_image rule refuses in an image list: the list itself (position
+    # None: the format or the count) or one image (its place, from 0).
+    position: int | None
+    details: Mapping[str, object]
+
+
+def item_refusals(
+    network: Channel, post_format: PostFormat, items: Sequence[ManifestAsset]
+) -> list[ItemRefusal]:
+    """What network refuses in this image list as one post (NRC-34, NRC-36).
+
+    The count comes from the network's multi_image rule. Each image's type comes from that rule,
+    or from the network's image rule when the multi_image rule lists none (Threads); its size
+    from the smaller of both rules' limits. The same limits the worker checks before sending
+    (publication_checks.item_limits).
+    """
+    rule = multi_image_rule(network, post_format)
+    if rule is None:
+        return [ItemRefusal(None, {"reason": "POST_FORMAT"})]
+    count = item_count_refusal(rule, len(items))
+    if count is not None:
+        return [ItemRefusal(None, {"reason": "MEDIA_ITEM_COUNT", **count})]
+    record = capability_record(network.value)
+    single = None if record is None else format_rule(record, ContentType.IMAGE)
+    types = rule.mime_types or (() if single is None else single.mime_types)
+    limits = [b for b in (rule.max_bytes, None if single is None else single.max_bytes) if b]
+    max_bytes = min(limits, default=None)
+    refusals: list[ItemRefusal] = []
+    for position, item in enumerate(items):
+        if item.mime_type not in types:
+            details: dict[str, object] = {
+                "reason": "MEDIA_TYPE_MISMATCH",
+                "mime_type": item.mime_type,
+            }
+            refusals.append(ItemRefusal(position, details))
+        elif max_bytes is not None and item.size_bytes > max_bytes:
+            details = {"reason": "MEDIA_TOO_LARGE", "max_bytes": max_bytes}
+            refusals.append(ItemRefusal(position, details))
+    return refusals

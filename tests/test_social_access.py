@@ -615,7 +615,8 @@ async def test_the_registry_says_which_channels_this_app_publishes_to(
         "short_video",
         "story",
     ]
-    # The flow sends Threads text and one image (FLOW_CONTENT_TYPES), even where it builds more.
-    assert items["threads"]["publishable_content_types"] == ["text", "image"]
+    # The flow sends Threads text, one image and an image list (FLOW_CONTENT_TYPES), even where it
+    # builds more.
+    assert items["threads"]["publishable_content_types"] == ["text", "image", "multi_image"]
     assert items["x"]["status_reason"].startswith("Waiting for platform access")
     assert items["x"]["text_max_chars"] == 280

@@ -61,7 +61,8 @@ class ManifestAccount(ApiModel):
     channel: Channel = Field(
         description="The account's network. An Instagram image draft may also cover Facebook "
         "Pages; a Facebook draft never covers Instagram accounts. Text and feed image drafts "
-        "may also cover Threads, LinkedIn and X accounts where the network takes the image."
+        "may also cover Threads, LinkedIn and X accounts where the network takes the image, "
+        "and an image list Threads and LinkedIn accounts where their multi-image rule takes it."
     )
 
 
@@ -224,7 +225,8 @@ class BlockerCode(StrEnum):
     # counts (X weighted 280, Threads 500). channel_account_id names the account.
     CAPTION_TOO_LONG = "CAPTION_TOO_LONG"
     # NRC-32: the network takes no multi-image post of this many images (or of this image type:
-    # asset_id, position).
+    # asset_id, position). NRC-34/36: also per covered Threads or LinkedIn account
+    # (channel_account_id), from that network's own rule.
     MEDIA_ITEMS_NOT_SUPPORTED = "MEDIA_ITEMS_NOT_SUPPORTED"
     # NRC-32: an image of the list was removed from the library (asset_id, position), the code
     # a single archived image gets as an error (409 ASSET_ARCHIVED).
@@ -240,7 +242,8 @@ class ApprovalBlocker(ApiModel):
     channel_account_id: UUID | None = Field(
         default=None,
         description="The account this blocker is about (ACCOUNT_FORMAT_NOT_SUPPORTED, "
-        "CHANNEL_RULES_NOT_CHECKED, CAPTION_TOO_LONG); null when it concerns the draft itself.",
+        "CHANNEL_RULES_NOT_CHECKED, CAPTION_TOO_LONG, MEDIA_ITEMS_NOT_SUPPORTED); null when it "
+        "concerns the draft itself.",
     )
     asset_id: UUID | None = Field(
         default=None,

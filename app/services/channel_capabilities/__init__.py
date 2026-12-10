@@ -78,12 +78,15 @@ RECORDS: Final[Mapping[Network, CapabilityRecord]] = MappingProxyType(
 PUBLISH_FLOW_NETWORKS: Final = frozenset(
     {Network.FACEBOOK, Network.INSTAGRAM, Network.THREADS, Network.LINKEDIN, Network.X}
 )
-# Where the flow sends fewer content types than the record enables: approvals cover only text and
-# single image posts for these networks (app.services.approval_placement.CROSS_NETWORK_FORMATS).
+# Where the flow sends fewer content types than the record enables: approvals cover text and
+# single image posts for these networks, and an approved image list (NRC-32) for Threads and
+# LinkedIn (app.services.approval_placement.CROSS_NETWORK_FORMATS). No video yet.
+_SINGLE_POSTS: Final = frozenset({ContentType.TEXT, ContentType.IMAGE})
 FLOW_CONTENT_TYPES: Final[Mapping[Network, frozenset[ContentType]]] = MappingProxyType(
     {
-        network: frozenset({ContentType.TEXT, ContentType.IMAGE})
-        for network in (Network.THREADS, Network.LINKEDIN, Network.X)
+        Network.THREADS: _SINGLE_POSTS | {ContentType.MULTI_IMAGE},
+        Network.LINKEDIN: _SINGLE_POSTS | {ContentType.MULTI_IMAGE},
+        Network.X: _SINGLE_POSTS,
     }
 )
 # Networks whose provider has not given this app access yet (no approved developer app, so no

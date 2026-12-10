@@ -68,12 +68,13 @@ from app.models import (
     PublicationAttempt,
 )
 from app.models.channel_accounts import AccountChannel
-from app.models.enums import ExecutionState, JobStage
+from app.models.enums import Channel, ExecutionState, JobStage, PostFormat
 from app.models.publications import STATE_MESSAGE_MAX_CHARS, PublicationState
 from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import ContentType, Network
 from app.schemas.social_access import DispatchAuthorization
 from app.services import dispatch_gate, jobs
+from app.services.approval_placement import sends_link
 from app.services.channel_accounts import decrypt_account_token
 from app.services.providers.instagram_publisher import (
     CONTAINER_GONE,
@@ -167,6 +168,8 @@ CAROUSEL_ITEM_FAILED: Final = "INSTAGRAM_CAROUSEL_ITEM_FAILED"
 CONTAINER_POLL_SECONDS: Final = 60.0
 # Facebook content sent in steps, with a publish mark before the visible call (NRC-32).
 _FACEBOOK_STAGED: Final = frozenset({ContentType.MULTI_IMAGE, ContentType.STORY})
+# Step-publisher posts that carry images: one, or an approved list in order (NRC-34/36).
+_STEP_IMAGE_TYPES: Final = frozenset({ContentType.IMAGE, ContentType.MULTI_IMAGE})
 _DAY_SECONDS: Final = 86_400
 # state_code of a PUBLISHED publication whose send went to the simulator.
 SIMULATED: Final = "SIMULATED"
@@ -1485,6 +1488,11 @@ class PublicationDispatchHandler:
         try:
             if sender is None:
                 raise blocked(BlockReason.PUBLISHING_DISABLED)
+            if publication.content_type not in sender.content_types:
+                # Not built for this network (an X image list): refused before any call.
+                raise blocked(
+                    BlockReason.MEDIA_TYPE_MISMATCH, content_type=publication.content_type.value
+                )
             content = await self._step_content(db, publication, approved, sender, step)
         except PublicationBlockedError as error:
             await self._finish(db, publication, attempt, PublicationState.BLOCKED, error, step)
@@ -1537,18 +1545,22 @@ class PublicationDispatchHandler:
             ),
             step.now,
         )
-        image = checked.media if publication.content_type is ContentType.IMAGE else None
-        url = None
-        if image is not None and sender.needs_image_url:
-            url = await self._media_url(image, step.settings)
+        # The checked images in the approved order (none for a text post), signed when the
+        # network fetches them.
+        images = checked.items
+        urls: tuple[str, ...] = ()
+        if images and sender.needs_image_url:
+            urls = tuple([await self._media_url(image, step.settings) for image in images])
+        version = await _version_post(db, publication)
         return StepContent(
             content_type=publication.content_type,
             caption=checked.caption or "",
-            image=image,
-            image_url=url,
-            image_url_expires_at=None
-            if url is None
+            images=images,
+            image_urls=urls,
+            image_urls_expire_at=None
+            if not urls
             else step.now + timedelta(seconds=step.settings.asset_url_ttl_seconds),
+            link=None if version is None else _post_link(publication, version),
         )
 
     async def _run_steps(
@@ -1749,14 +1761,16 @@ class PublicationDispatchHandler:
                 step,
             )
         content = await _stored_content(db, publication, await media_ids(db, publication))
-        if content.image is not None and sender.needs_image_url:
+        if content.images and sender.needs_image_url:
             try:
-                url = await self._media_url(content.image, step.settings)
+                urls = tuple(
+                    [await self._media_url(image, step.settings) for image in content.images]
+                )
             except PublicationBlockedError, StorageError:
                 return step.settings.publication_poll_seconds
             expires = step.now + timedelta(seconds=step.settings.asset_url_ttl_seconds)
             content = StepContent(
-                content.content_type, content.caption, content.image, url, expires
+                content.content_type, content.caption, content.images, urls, expires, content.link
             )
 
         async def no_send(progress: dict[str, object]) -> None:
@@ -1903,34 +1917,76 @@ async def _reload(db: AsyncSession, publication: Publication, attempt: Publicati
 async def _stored_content(
     db: AsyncSession, publication: Publication, approved: tuple[UUID, ...]
 ) -> StepContent:
-    """The approved caption and image as stored, without the scheduling checks: a reconcile
-    must still be able to find a post after the study closed or the version changed."""
-    caption = await db.scalar(
-        select(CreativeVersion.caption).where(
-            CreativeVersion.tenant_id == publication.tenant_id,
-            CreativeVersion.creative_id == publication.creative_id,
-            CreativeVersion.version == publication.creative_version,
+    """The approved caption and images as stored, in the approved order, without the scheduling
+    checks: a reconcile must still be able to find a post after the study closed or the version
+    changed. An image row that is gone is left out, as a single image was before."""
+    version = await _version_post(db, publication)
+    wanted = approved if publication.content_type in _STEP_IMAGE_TYPES else ()
+    found = {
+        asset.id: asset
+        for asset in await db.scalars(
+            select(Asset).where(Asset.tenant_id == publication.tenant_id, Asset.id.in_(wanted))
         )
+    }
+    images = tuple(
+        MediaObject(
+            bucket=asset.bucket,
+            key=asset.s3_key,
+            version_id=asset.s3_version_id,
+            mime_type=asset.mime_type,
+            asset_id=asset.id,
+            size_bytes=asset.size_bytes,
+            checksum_sha256=asset.checksum_sha256,
+            width_px=asset.width_px,
+            height_px=asset.height_px,
+            generated=asset.origin == AssetOrigin.GENERATED.value,
+        )
+        for asset_id in wanted
+        if (asset := found.get(asset_id)) is not None
     )
-    image: MediaObject | None = None
-    if publication.content_type is ContentType.IMAGE and approved:
-        asset = await db.scalar(
-            select(Asset).where(Asset.tenant_id == publication.tenant_id, Asset.id == approved[0])
-        )
-        if asset is not None:
-            image = MediaObject(
-                bucket=asset.bucket,
-                key=asset.s3_key,
-                version_id=asset.s3_version_id,
-                mime_type=asset.mime_type,
-                asset_id=asset.id,
-                size_bytes=asset.size_bytes,
-                checksum_sha256=asset.checksum_sha256,
-                width_px=asset.width_px,
-                height_px=asset.height_px,
-                generated=asset.origin == AssetOrigin.GENERATED.value,
+    if version is None:
+        return StepContent(publication.content_type, "", images)
+    return StepContent(
+        publication.content_type,
+        version.caption or "",
+        images,
+        link=_post_link(publication, version),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _VersionPost:
+    # The approved version's caption, link and post format.
+    caption: str | None
+    destination_url: str | None
+    post_format: PostFormat
+
+
+async def _version_post(db: AsyncSession, publication: Publication) -> _VersionPost | None:
+    row = (
+        await db.execute(
+            select(
+                CreativeVersion.caption,
+                CreativeVersion.destination_url,
+                CreativeVersion.post_format,
+            ).where(
+                CreativeVersion.tenant_id == publication.tenant_id,
+                CreativeVersion.creative_id == publication.creative_id,
+                CreativeVersion.version == publication.creative_version,
             )
-    return StepContent(publication.content_type, caption or "", image)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    return _VersionPost(row.caption, row.destination_url, row.post_format)
+
+
+def _post_link(publication: Publication, version: _VersionPost) -> str | None:
+    # The link a step post carries: the version's, where the network's text post takes it
+    # (sends_link, Threads). The guard has compared it with the approved placement.
+    if not sends_link(Channel(publication.channel.value), version.post_format):
+        return None
+    return version.destination_url
 
 
 async def _mark_publish_requested(

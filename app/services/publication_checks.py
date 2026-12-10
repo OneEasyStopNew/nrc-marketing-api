@@ -346,8 +346,9 @@ def item_limits(
 ) -> ItemLimits | None:
     """The limits one media item of this content type must meet on this network.
 
-    The content type's rule says which file types it takes. A carousel or multi-photo item also
-    meets the network's single image (or video) rule: size and shape. A Story item meets the
+    The content type's rule says which file types it takes; a rule that lists none (Threads'
+    carousel) takes the types of the network's single image or video rule (NRC-34). A carousel
+    or multi-photo item also meets that single rule: size and shape. A Story item meets the
     Story rule and the single image or video size; the Story's stated shape is for video only.
     None when the network has no rule for the content type.
     """
@@ -366,8 +367,9 @@ def item_limits(
     shape: FormatRule | None = single
     if content_type is ContentType.STORY:
         shape = rule if not image else None
+    types = rule.mime_types or (() if single is None else single.mime_types)
     return ItemLimits(
-        rule.mime_types,
+        types,
         max_bytes,
         None if shape is None else shape.min_aspect_ratio,
         None if shape is None else shape.max_aspect_ratio,

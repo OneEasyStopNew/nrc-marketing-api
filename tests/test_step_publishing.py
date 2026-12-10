@@ -7,7 +7,7 @@
 from collections.abc import AsyncIterator, Callable
 from types import MappingProxyType
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -23,7 +23,7 @@ from app.services import channel_capabilities
 from app.services.approval_placement import draft_fits_network
 from app.services.publication_approval import build_approval_guard
 from app.services.publication_checks import BlockReason, PublicationBlockedError, check_caption
-from tests.approval_flow import create_creative, validate
+from tests.approval_flow import API, CAPTION, CLEAN_PROMPT, create_creative, validate
 from tests.batch_world import BATCHES, build_scene
 from tests.conftest import AuthHeaders, Sessions, World, owner_session
 from tests.publication_world import PUBLICATIONS, Scene
@@ -39,6 +39,7 @@ from tests.step_world import (
     sha256,
 )
 
+CREATIVES = f"{API}/creatives"
 NETWORKS = [AccountChannel.THREADS, AccountChannel.LINKEDIN, AccountChannel.X]
 
 
@@ -334,8 +335,145 @@ def test_which_drafts_fit_threads_linkedin_and_x(
     )
 
 
-def test_a_draft_with_a_link_does_not_fit_these_networks() -> None:
-    for network in (Channel.THREADS, Channel.LINKEDIN, Channel.X):
+def test_a_draft_with_a_link_fits_only_a_threads_text_post() -> None:
+    # Threads carries a text post's link as link_attachment; LinkedIn and X posts would go out
+    # without it, and Threads takes no link on an image post.
+    for network in (Channel.LINKEDIN, Channel.X):
         assert not draft_fits_network(
             Channel.FACEBOOK, PostFormat.TEXT, network, mime_type=None, has_link=True
         )
+    assert draft_fits_network(
+        Channel.FACEBOOK, PostFormat.TEXT, Channel.THREADS, mime_type=None, has_link=True
+    )
+    assert not draft_fits_network(
+        Channel.FACEBOOK, PostFormat.FEED_IMAGE, Channel.THREADS, mime_type=None, has_link=True
+    )
+
+
+# ---- Threads link posts (NRC-34): the version's link goes out as link_attachment
+
+LINK = "https://example.org/synthetic-staging-study"
+
+
+async def _approve_link_post(scene: Scene, account: UUID) -> dict[str, Any]:
+    # A Facebook text draft with a link (headline, call to action and link go together),
+    # validated and approved for account.
+    tenant = scene.world.a
+    response = await scene.client.post(
+        CREATIVES,
+        headers=scene.auth("creator-a", tenant.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={
+            "study_id": str(tenant.study_id),
+            "prompt": CLEAN_PROMPT,
+            "caption": CAPTION,
+            "language": "en",
+            "channel": "facebook",
+            "post_format": "text",
+            "headline": "See if you qualify for a blood pressure study",
+            "call_to_action": "learn_more",
+            "destination_url": LINK,
+        },
+    )
+    assert response.status_code == 201, response.text
+    creative_id = response.json()["id"]
+    for kind in ("brief", "text"):
+        await validate(
+            scene.client, scene.auth, tenant.tenant_id, creative_id, 1, kind, scene.sessions
+        )
+    view = await manifest(scene, creative_id, [account])
+    assert view["approvable"], view["blockers"]
+    assert view["manifest"]["placement"]["destination_url"] == LINK
+    decided = await scene.client.post(
+        f"{API}/approvals",
+        headers=scene.auth("reviewer-a", tenant.tenant_id) | {"Idempotency-Key": uuid4().hex},
+        json={
+            "creative_id": creative_id,
+            "creative_version": 1,
+            "channel_account_ids": [str(account)],
+            "manifest_sha256": view["manifest_sha256"],
+            "decision": "APPROVE",
+            "expected_sequence": view["latest_sequence"],
+        },
+    )
+    assert decided.status_code == 201, decided.text
+    return {
+        "creative_id": creative_id,
+        "asset_id": None,
+        "approval_id": decided.json()["approval_id"],
+        "manifest_sha256": view["manifest_sha256"],
+    }
+
+
+def _link_posts(nets: Networks) -> list[str | None]:
+    # The link_attachment of every text container Threads was asked to make.
+    return [
+        container.form.get("link_attachment")
+        for container in nets.threads.containers.values()
+        if container.form["media_type"] == "TEXT"
+    ]
+
+
+async def test_a_threads_text_post_carries_the_approved_link_once(
+    scene: Scene, nets: Networks, connection: AsyncConnection
+) -> None:
+    account = nets.accounts[AccountChannel.THREADS]
+    approved = await _approve_link_post(scene, account)
+
+    created = await _post(scene, publication_body(approved, account))
+    assert created.status_code == 202, created.text
+    await drive(scene, connection, nets.publishing(scene))
+
+    read = await _read(scene, created.json()["publication_id"])
+    assert (read["state"], read["state_code"]) == ("PUBLISHED", None), read
+    assert _link_posts(nets) == [LINK]
+    assert [post.id for post in nets.threads.published()] == [read["provider_post_id"]]
+    assert [operation for operation, _ in nets.threads.calls].count("publish") == 1
+
+
+async def test_a_lost_threads_link_post_answer_is_reconciled_without_a_second_post(
+    scene: Scene, nets: Networks, connection: AsyncConnection
+) -> None:
+    account = nets.accounts[AccountChannel.THREADS]
+    approved = await _approve_link_post(scene, account)
+    nets.threads.fail("publish", ("apply", httpx.ReadTimeout("answer lost")))
+    created = await _post(scene, publication_body(approved, account))
+    assert created.status_code == 202, created.text
+
+    await drive(scene, connection, nets.publishing(scene))
+    read = await _read(scene, created.json()["publication_id"])
+
+    assert read["state"] == "PUBLISHED", read
+    assert [post.id for post in nets.threads.published()] == [read["provider_post_id"]]
+    assert [operation for operation, _ in nets.threads.calls].count("publish") == 1
+    assert _link_posts(nets) == [LINK]
+    attempt = (await scene.attempts(read["publication_id"]))[0]
+    assert attempt.provider_progress is not None
+    assert attempt.provider_progress.get("content_fingerprint")
+
+
+async def test_a_link_draft_is_not_offered_to_a_linkedin_account(
+    scene: Scene, nets: Networks
+) -> None:
+    linkedin = nets.accounts[AccountChannel.LINKEDIN]
+    tenant = scene.world.a
+    response = await scene.client.post(
+        CREATIVES,
+        headers=scene.auth("creator-a", tenant.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={
+            "study_id": str(tenant.study_id),
+            "prompt": CLEAN_PROMPT,
+            "caption": CAPTION,
+            "language": "en",
+            "channel": "facebook",
+            "post_format": "text",
+            "headline": "See if you qualify for a blood pressure study",
+            "call_to_action": "learn_more",
+            "destination_url": LINK,
+        },
+    )
+    assert response.status_code == 201, response.text
+
+    view = await manifest(scene, response.json()["id"], [linkedin])
+
+    codes = [(b["code"], b["channel_account_id"]) for b in view["blockers"]]
+    assert ("ACCOUNT_FORMAT_NOT_SUPPORTED", str(linkedin)) in codes

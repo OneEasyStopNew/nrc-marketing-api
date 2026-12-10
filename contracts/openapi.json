@@ -21900,7 +21900,7 @@
               }
             ],
             "title": "Channel Account Id",
-            "description": "The account this blocker is about (ACCOUNT_FORMAT_NOT_SUPPORTED, CHANNEL_RULES_NOT_CHECKED, CAPTION_TOO_LONG); null when it concerns the draft itself."
+            "description": "The account this blocker is about (ACCOUNT_FORMAT_NOT_SUPPORTED, CHANNEL_RULES_NOT_CHECKED, CAPTION_TOO_LONG, MEDIA_ITEMS_NOT_SUPPORTED); null when it concerns the draft itself."
           },
           "asset_id": {
             "anyOf": [
@@ -28416,7 +28416,7 @@
           },
           "channel": {
             "$ref": "#/components/schemas/Channel",
-            "description": "The account's network. An Instagram image draft may also cover Facebook Pages; a Facebook draft never covers Instagram accounts. Text and feed image drafts may also cover Threads, LinkedIn and X accounts where the network takes the image."
+            "description": "The account's network. An Instagram image draft may also cover Facebook Pages; a Facebook draft never covers Instagram accounts. Text and feed image drafts may also cover Threads, LinkedIn and X accounts where the network takes the image, and an image list Threads and LinkedIn accounts where their multi-image rule takes it."
           }
         },
         "type": "object",

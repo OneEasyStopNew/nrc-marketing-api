@@ -82,6 +82,9 @@ stored version, active policy); a missing or stale one blocks with `IMAGE_NOT_VA
 image's `asset_id` and `position` (from 0). `MEDIA_ITEMS_NOT_SUPPORTED` blocks a list the
 network's multi_image rule does not take (count, or an image type). For several accounts
 (NRC-68), every other network must take the whole list too (`ACCOUNT_FORMAT_NOT_SUPPORTED`).
+Threads and LinkedIn accounts (NRC-34, NRC-36) take a list as a carousel or multi-image post; their
+own rule's count, image types and sizes give `MEDIA_ITEMS_NOT_SUPPORTED` with that account's
+`channel_account_id` (and `asset_id` and `position` for one image). X takes no list.
 
 Archived images: like a draft's current single image, an image in a draft's current list can't be
 archived (409 `ASSET_IN_USE`, `details.creatives`); change the list first. If one is archived

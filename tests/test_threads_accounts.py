@@ -407,9 +407,9 @@ async def test_the_capability_view_lists_what_this_app_publishes_to_threads(
     assert view.status_code == 200, view.text
     assert view.json()["availability"] == "test_only"
     assert view.json()["capability_stale"] is False
-    # The connector builds carousels, video and link posts too, but the publish flow sends text
-    # and single image posts to Threads (approvals cover only those for it).
-    assert view.json()["publishable_content_types"] == ["text", "image"]
+    # The connector builds video too, but the publish flow sends text (with its link), single
+    # image and image list (carousel) posts to Threads: approvals cover only those for it.
+    assert view.json()["publishable_content_types"] == ["text", "image", "multi_image"]
 
 
 async def test_connecting_over_the_tenant_limit_is_refused_and_binds_nothing(
@@ -862,11 +862,10 @@ async def test_the_publish_gate_lets_a_granted_publisher_send_built_threads_form
         body: dict[str, object] = response.json()
         return body
 
-    allowed = [await check(kind) for kind in ("text", "image")]
-    # Built by the connector but not sent by the publish flow yet, or not built at all.
-    refused = [
-        await check(kind) for kind in ("multi_image", "video", "link", "short_video", "story")
-    ]
+    allowed = [await check(kind) for kind in ("text", "image", "multi_image")]
+    # Built by the connector but not sent by the publish flow yet (a link goes out on a text
+    # post, never as a post of its own), or not built at all.
+    refused = [await check(kind) for kind in ("video", "link", "short_video", "story")]
 
     assert all(result["allowed"] is True for result in allowed)
     assert {result["reason"] for result in refused} == {"CONTENT_TYPE_NOT_AVAILABLE"}

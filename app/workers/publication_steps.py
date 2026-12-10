@@ -14,6 +14,10 @@ one shape, StepSender, so the worker drives all three the same way:
   submit_requested_at) and before the next call sends it. From then on the attempt is only ever
   reconciled by the publisher, never sent again.
 
+Content types: text and image on all three; multi_image (an approved image list, NRC-32) on
+Threads as a carousel and on LinkedIn as a multi-image post, the images in the approved order.
+X's multi-image rule is not enabled, so its sender takes no list.
+
 TikTok is not here: its photo publisher needs a privacy level the creator offers and their
 consent per post, which publications do not carry yet.
 """
@@ -96,14 +100,26 @@ class StepResult:
 
 @dataclass(frozen=True, slots=True)
 class StepContent:
-    """The approved post: the caption, and the one image of an image post."""
+    """The approved post: the caption, and its images in the approved order (the one image of
+    an image post, the list of a multi_image post)."""
 
     content_type: ContentType
     caption: str
-    image: MediaObject | None
-    # A signed link to the image (Threads fetches it); None when not needed or not signed.
-    image_url: str | None = None
-    image_url_expires_at: datetime | None = None
+    images: tuple[MediaObject, ...] = ()
+    # Signed links to the images, in the same order (Threads fetches them); empty when not
+    # needed or not signed.
+    image_urls: tuple[str, ...] = ()
+    image_urls_expire_at: datetime | None = None
+    # The version's link on a Threads text post (approval_placement.sends_link): sent as Threads'
+    # link_attachment. None for every other post; a sender never drops one it was given.
+    link: str | None = None
+
+    @property
+    def image(self) -> MediaObject | None:
+        # The one image of an image post.
+        if self.content_type is not ContentType.IMAGE or not self.images:
+            return None
+        return self.images[0]
 
 
 class TargetRefusedError(Exception):
@@ -131,6 +147,9 @@ class StepSender(Protocol):
     @property
     def needs_image_url(self) -> bool: ...
 
+    @property
+    def content_types(self) -> frozenset[ContentType]: ...
+
     async def advance(
         self,
         db: AsyncSession,
@@ -157,6 +176,11 @@ def _media_ref(image: MediaObject) -> str:
     return f"{image.asset_id}:{image.checksum_sha256}"
 
 
+# What each sender builds. A publication of another content type is refused before any call.
+SINGLE_POST_TYPES: Final = frozenset({ContentType.TEXT, ContentType.IMAGE})
+LIST_POST_TYPES: Final = SINGLE_POST_TYPES | {ContentType.MULTI_IMAGE}
+
+
 # ---- X
 
 
@@ -181,6 +205,7 @@ class XSender:
     storage: MediaBytes | None
     simulated: bool = False
     needs_image_url: bool = False
+    content_types: frozenset[ContentType] = SINGLE_POST_TYPES
 
     async def advance(
         self,
@@ -196,6 +221,8 @@ class XSender:
                 db, publication.tenant_id, publication.channel_account_id, self.config, self.api
             )
         )
+        if content.link is not None:
+            raise ValueError("the X sender posts no link")
         image = content.image
         post = x.XPost(
             text=content.caption,
@@ -254,6 +281,7 @@ class ThreadsSender:
     api: ThreadsApi
     simulated: bool = False
     needs_image_url: bool = True
+    content_types: frozenset[ContentType] = LIST_POST_TYPES
 
     async def advance(
         self,
@@ -269,26 +297,7 @@ class ThreadsSender:
                 db, publication.tenant_id, publication.channel_account_id, self.config, self.api
             )
         )
-        image = content.image
-        media: tuple[threads.ThreadsMedia, ...] = ()
-        if image is not None:
-            if content.image_url is None:
-                raise ValueError("a Threads image post needs a signed image link")
-            media = (
-                threads.ThreadsMedia(
-                    kind=threads.ThreadsMediaKind.IMAGE,
-                    media_ref=_media_ref(image),
-                    url=content.image_url,
-                    url_expires_at=content.image_url_expires_at,
-                ),
-            )
-        post = threads.ThreadsPost(
-            media_type=ThreadsMediaType.IMAGE if image is not None else ThreadsMediaType.TEXT,
-            text=content.caption,
-            media=media,
-            # Threads' "AI info" label, from the stored asset: a generated image is labelled.
-            made_with_ai=image is not None and image.generated,
-        )
+        post = _threads_post(content)
         before = threads.ThreadsPublishProgress.model_validate(progress or {})
         done = await threads.ThreadsPublisher(self.api).advance(target, post, before)
         after = done.progress
@@ -310,6 +319,37 @@ class ThreadsSender:
         )
 
 
+def _threads_post(content: StepContent) -> threads.ThreadsPost:
+    # One image is an IMAGE post; an image list a CAROUSEL, its items in the approved order.
+    if len(content.image_urls) != len(content.images):
+        raise ValueError("a Threads image post needs a signed link for every image")
+    media = tuple(
+        threads.ThreadsMedia(
+            kind=threads.ThreadsMediaKind.IMAGE,
+            media_ref=_media_ref(image),
+            url=url,
+            url_expires_at=content.image_urls_expire_at,
+        )
+        for image, url in zip(content.images, content.image_urls, strict=True)
+    )
+    if content.content_type is ContentType.MULTI_IMAGE:
+        media_type = ThreadsMediaType.CAROUSEL
+    else:
+        media_type = ThreadsMediaType.IMAGE if media else ThreadsMediaType.TEXT
+    if content.link is not None and media_type is not ThreadsMediaType.TEXT:
+        raise ValueError("Threads takes a link attachment on text posts only")
+    return threads.ThreadsPost(
+        media_type=media_type,
+        text=content.caption,
+        media=media,
+        # Exactly as approved: part of the fingerprint, so a reconcile matches the sent post.
+        link_attachment=content.link,
+        # Threads' "AI info" label, from the stored assets: a post with a generated image is
+        # labelled (on the post container; Threads refuses it on carousel items).
+        made_with_ai=any(image.generated for image in content.images),
+    )
+
+
 _THREADS_STEPS: Final[Mapping[threads.StepOutcome, Step]] = MappingProxyType(
     {
         threads.StepOutcome.CONTINUE: Step.CONTINUE,
@@ -329,13 +369,15 @@ _THREADS_STEPS: Final[Mapping[threads.StepOutcome, Step]] = MappingProxyType(
 @dataclass(frozen=True, slots=True)
 class _LinkedInReader:
     storage: MediaBytes | None
-    image: MediaObject | None
+    # The approved images by their media_ref.
+    images: Mapping[str, MediaObject]
 
     async def read(self, media: LinkedInMedia, first_byte: int, last_byte: int) -> bytes:
-        # One approved image per post: the whole file is small (LinkedIn takes it in one PUT).
-        if self.storage is None or self.image is None:
+        # Approved images are small: each file is read whole (LinkedIn takes it in one PUT).
+        image = self.images.get(media.media_ref)
+        if self.storage is None or image is None:
             raise StorageError()
-        data = await self.storage.read(self.image.key, version_id=self.image.version_id)
+        data = await self.storage.read(image.key, version_id=image.version_id)
         return data[first_byte : last_byte + 1]
 
 
@@ -346,6 +388,7 @@ class LinkedInSender:
     storage: MediaBytes | None
     simulated: bool = False
     needs_image_url: bool = False
+    content_types: frozenset[ContentType] = LIST_POST_TYPES
 
     async def advance(
         self,
@@ -361,13 +404,13 @@ class LinkedInSender:
                 db, publication.tenant_id, self.config, self.api, publication.channel_account_id
             )
         )
-        image = content.image
+        if content.link is not None:
+            raise ValueError("the LinkedIn sender posts no link")
+        # The images in the approved order: one for an image post, the list of a multi-image one.
         post = LinkedInPost(
             content_type=content.content_type,
             text=content.caption,
-            media=()
-            if image is None
-            else (
+            media=tuple(
                 LinkedInMedia(
                     kind=LinkedInMediaKind.IMAGE,
                     media_ref=_media_ref(image),
@@ -375,11 +418,15 @@ class LinkedInSender:
                     size_bytes=image.size_bytes or 1,
                     width=image.width_px,
                     height=image.height_px,
-                ),
+                )
+                for image in content.images
             ),
         )
         before = LinkedInPublishProgress.model_validate(progress or {})
-        publisher = LinkedInPublisher(self.api, _LinkedInReader(self.storage, image))
+        reader = _LinkedInReader(
+            self.storage, {_media_ref(image): image for image in content.images}
+        )
+        publisher = LinkedInPublisher(self.api, reader)
         try:
             done = await publisher.advance(target, post, before)
         except StorageError:
@@ -428,6 +475,11 @@ class SimulatedSender:
     network: AccountChannel
     simulated: bool = True
     needs_image_url: bool = False
+
+    @property
+    def content_types(self) -> frozenset[ContentType]:
+        # What the live sender of this network builds.
+        return SINGLE_POST_TYPES if self.network is AccountChannel.X else LIST_POST_TYPES
 
     async def advance(
         self,

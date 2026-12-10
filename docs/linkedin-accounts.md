@@ -50,7 +50,8 @@ with 409 `ACCOUNT_PROVIDER_MISMATCH`.
 | DISCONNECTED | no | disconnected in Marketing; token deleted |
 
 Availability and content types for the UI: `GET /channel-accounts/{id}/capabilities` (NRC-31).
-Built now: text, image, multi-image. Video is uploaded and finalized by the client (tested) but
+Built now: text, image, multi-image (sent by the publication worker for an approved image list,
+`docs/publications.md`). Video is uploaded and finalized by the client (tested) but
 stays disabled in the registry until the app has a video media source (NRC-3 takes images
 only). Article (link card) and documents are not built. Statistics: Page statistics are
 permitted by `rw_organization_admin`; member statistics are not requested, so they are unknown,

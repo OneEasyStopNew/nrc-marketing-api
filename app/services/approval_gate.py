@@ -89,9 +89,11 @@ from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
 from app.services import image_run_pins, policies
 from app.services.approval_invalidations import StaleFinding
 from app.services.approval_placement import (
+    CROSS_NETWORK_FORMATS,
     DispatchPlacement,
     draft_fits_network,
     item_count_refusal,
+    item_refusals,
     missing_fields,
     multi_image_rule,
 )
@@ -924,6 +926,8 @@ def account_blockers(manifest: ApprovalManifest, now: datetime) -> list[Approval
                 )
             )
             continue
+        if items and account.channel in CROSS_NETWORK_FORMATS:
+            blockers.extend(_items_refused_by(account, placement.post_format, items))
         too_long = over_limit(Network(account.channel.value), manifest.content.caption)
         if too_long is not None:
             blockers.append(
@@ -940,6 +944,41 @@ def account_blockers(manifest: ApprovalManifest, now: datetime) -> list[Approval
             for blocker in media_blockers(manifest.media_authorizations, account.channel, now)
             if blocker.code is BlockerCode.MEDIA_CHANNEL_NOT_PERMITTED
         )
+    return blockers
+
+
+def _items_refused_by(
+    account: ManifestAccount, post_format: PostFormat, items: Sequence[ManifestAsset]
+) -> list[ApprovalBlocker]:
+    # NRC-34/36: an image list going to a Threads or LinkedIn account as one post meets that
+    # network's own count, type and size limits. Each refusal names the account, and the image
+    # and its place when it is about one image.
+    network = account.channel.value
+    blockers: list[ApprovalBlocker] = []
+    for refusal in item_refusals(account.channel, post_format, items):
+        if refusal.position is None:
+            message = (
+                f"A {network} account does not take {len(items)} images as one post. Drop the "
+                "account or change the image list."
+            )
+            blockers.append(
+                _blocker(
+                    BlockerCode.MEDIA_ITEMS_NOT_SUPPORTED,
+                    account_id=account.channel_account_id,
+                    message=message,
+                )
+            )
+            continue
+        message = (
+            f"A {network} account does not take image {refusal.position + 1} of the list "
+            f"({refusal.details['reason']}). Drop the account or change the image list."
+        )
+        blocker = _blocker(
+            BlockerCode.MEDIA_ITEMS_NOT_SUPPORTED,
+            account_id=account.channel_account_id,
+            message=message,
+        )
+        blockers.append(_for_item(blocker, items[refusal.position], refusal.position))
     return blockers
 
 

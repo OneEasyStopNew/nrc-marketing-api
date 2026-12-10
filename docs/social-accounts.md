@@ -77,9 +77,10 @@ or `not_built`), `publishing_available`, `status_reason` and `publishable_conten
 the formats and limits. These sit outside the versioned record, so they never make approvals
 stale. Facebook, Instagram, Threads and LinkedIn are ready, and X once it leaves the waiting map
 (`PUBLISH_FLOW_NETWORKS` in `app/services/channel_capabilities/__init__.py`, which
-`POST /publications` also uses). For Threads, LinkedIn and X the flow sends text and one image
-(`FLOW_CONTENT_TYPES`), so `publishable_content_types` is `["text", "image"]` even where the
-connector builds more. TikTok and YouTube have publish clients, but nothing routes publications
+`POST /publications` also uses). For Threads and LinkedIn the flow sends text, one image and an
+approved image list (`FLOW_CONTENT_TYPES`), so `publishable_content_types` is
+`["text", "image", "multi_image"]` even where the connector builds more (video); for X it is
+`["text", "image"]`. TikTok and YouTube have publish clients, but nothing routes publications
 to them yet, so they show `not_built` and their connected accounts show `connected`.
 
 X (NRC-31 record, connector NRC-71, see docs/x-accounts.md): `x` is a network and an account
@@ -193,8 +194,9 @@ length, YouTube Analytics API details. YouTube (NRC-37): see docs/youtube.md. X 
   multi-photo and video, see docs/tiktok-accounts.md) and LinkedIn text, image and multi-image
   (NRC-36, `docs/linkedin-accounts.md`) are `enabled` in the matrix, but their sends still wait
   for the scheduler to call their publishers. The publication worker now sends Threads, LinkedIn
-  and X text and single image posts (`docs/publications.md`); Threads carousels, video and links,
-  LinkedIn multi-image, TikTok and YouTube are not routed yet.
+  and X text and single image posts, Threads carousels and text posts with a link, and LinkedIn
+  multi-image posts (`docs/publications.md`); Threads and LinkedIn video, TikTok and YouTube are
+  not routed yet.
 - X: NRC-71's connector and publish client are built and wired; live posting waits for NRC's X
   app to get X API access. X analytics are not in `GET /analytics/social` yet.
 - Invalidating unsent approvals when capabilities change: NRC-12 / NRC-14 act on
