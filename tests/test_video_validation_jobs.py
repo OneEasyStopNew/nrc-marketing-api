@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -26,9 +27,15 @@ from app.core.config import Settings, get_settings
 from app.core.errors import VideoFrameError, VideoToolUnavailableError
 from app.db.session import bind_tenant
 from app.models import Job, ValidationRun, VideoStageResult
-from app.models.enums import ExecutionState, Language, ValidationInputKind, VideoStage
+from app.models.enums import (
+    ExecutionState,
+    Language,
+    PolicyLanguage,
+    ValidationInputKind,
+    VideoStage,
+)
 from app.schemas.tenancy import ApprovedWording
-from app.services import rules, validations, video_validation_jobs
+from app.services import rules, validations, video_judging, video_validation_jobs
 from app.services.media import MediaRejectedError
 from app.services.policy_context import AuroraPolicyContextProvider
 from app.services.providers.base import (
@@ -2746,3 +2753,52 @@ async def test_a_cancel_aimed_at_the_caller_still_stops_it_while_a_step_is_stopp
     await asyncio.wait({caller})
 
     assert caller.cancelled()
+
+
+def test_the_speech_languages_are_the_deployments_supported_languages() -> None:
+    settings = type(
+        "S", (), {"policy_supported_languages": (PolicyLanguage.EN, PolicyLanguage.ES)}
+    )()
+
+    assert video_validation_jobs._speech_languages(settings) == {"en", "es"}
+
+
+def _notes_for(languages: frozenset[str], *, words: tuple[TimedWord, ...], text: str) -> list[str]:
+    ctx: Any = SimpleNamespace(
+        video=SimpleNamespace(duration_ms=5000, has_audio=True),
+        settings=SimpleNamespace(policy_supported_languages=(PolicyLanguage.EN, PolicyLanguage.ES)),
+    )
+    sampling: Any = SimpleNamespace(covered_ms=5000)
+    heard = Transcript(text, languages, words, "test-transcribe", 0)
+    return video_validation_jobs._notes(ctx, (), sampling, heard, True)
+
+
+HOLA = (TimedWord("hola", 500, 900),)
+
+
+def test_the_judge_is_told_what_the_service_labelled_the_speech() -> None:
+    notes = _notes_for(frozenset({"es"}), words=HOLA, text="hola")
+
+    assert notes == [video_judging.speech_language_note({"es"})]
+    assert "judge it" not in notes[0]  # neutral: the judge may still report another language
+
+
+def test_speech_in_another_language_gets_the_other_language_note_only() -> None:
+    notes = _notes_for(frozenset({"fr"}), words=HOLA, text="bonjour")
+
+    assert notes == ["NOTE: speech in another language was found (fr)."]
+
+
+def test_mixed_supported_and_other_languages_get_the_other_language_note_only() -> None:
+    notes = _notes_for(frozenset({"es", "fr"}), words=HOLA, text="hola bonjour")
+
+    assert notes == ["NOTE: speech in another language was found (fr)."]
+
+
+def test_no_language_note_when_the_service_heard_no_words() -> None:
+    # Transcribe labels tones and noise too: an empty transcript can carry languages={"en"}.
+    assert _notes_for(frozenset({"en"}), words=(), text="") == []
+
+
+def test_no_language_note_when_no_language_was_detected() -> None:
+    assert _notes_for(frozenset(), words=HOLA, text="hola") == []

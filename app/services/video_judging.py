@@ -40,7 +40,20 @@ from app.services.providers.video import (
 # it. Change it whenever SYSTEM_PROMPT, the answer layout or the user message layout changes (it is
 # part of the reuse key, so an old result is never reused under new instructions).
 VIDEO_PROMPT_TEMPLATE_VERSION: Final = "video-judge-v3"
-_LANGUAGE_NAMES: Final = {"en": "English", "es": "Spanish"}
+LANGUAGE_NAMES: Final = {"en": "English", "es": "Spanish"}
+
+
+def speech_language_note(codes: Collection[str]) -> str:
+    """The timeline note naming what the transcription service labelled the speech. Neutral on
+    purpose: the service is only offered the supported languages, so speech in another language
+    can come back as junk under one of those labels, and the judge must still report it."""
+    names = ", ".join(sorted(LANGUAGE_NAMES.get(code, code) for code in codes))
+    return (
+        f"NOTE: the transcription service labelled the speech {names}. Report speech you cannot "
+        "understand, or in another language, as not assessed."
+    )
+
+
 # A finding's time may overshoot the clip a little (a model rounding up); further is refused.
 TIME_SLACK_MS: Final = 1000
 # Stop reasons that mean the answer was cut off (Bedrock, and the simulator). The same two
@@ -190,7 +203,7 @@ def build_prompt(
     """The rules and evidence as judging builds them, then the timeline of recognised text and
     speech. No exceptions are offered, so the model can't answer NOT_APPLICABLE. The speech
     languages are the ones the deployment supports (POLICY_SUPPORTED_LANGUAGES)."""
-    named = " and ".join(_LANGUAGE_NAMES.get(code, code) for code in sorted(speech_languages))
+    named = " and ".join(LANGUAGE_NAMES.get(code, code) for code in sorted(speech_languages))
     payload = {**judging.context_payload(context), "exceptions": []}
     # ensure_ascii=False keeps the text's characters, as the text judge does.
     rules_json = json.dumps(payload, ensure_ascii=False, indent=1)

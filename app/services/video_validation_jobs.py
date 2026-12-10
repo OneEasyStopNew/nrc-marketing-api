@@ -794,6 +794,12 @@ def _notes(
         other = sorted(transcript.languages - _speech_languages(ctx.settings))
         if other:
             notes.append(f"NOTE: speech in another language was found ({', '.join(other)}).")
+        elif transcript.languages and (transcript.words or transcript.text.strip()):
+            # Some judges called supported Spanish speech unsupported (9 Dec 2026 evaluation), so
+            # say what the transcription service labelled it. Only when words were heard: the
+            # service labels tones and noise too. The judge's own language gap stays, as the net
+            # for speech the service returns as junk in a language it was offered.
+            notes.append(video_judging.speech_language_note(transcript.languages))
     return notes
 
 
