@@ -12,7 +12,7 @@ everything that would be published, and any later change makes it stale. Fronten
 2. `POST /approvals` (reviewers only, `Idempotency-Key`). Body: `creative_id`,
    `creative_version`, `channel_account_id` (the same account), `manifest_sha256`, `decision`
    (`APPROVE`, `REJECT`, `REQUEST_CHANGES`), `reason`, `adjudications`, `expected_sequence`
-   (= `latest_sequence`).
+   (= `latest_sequence`), and on APPROVE the optional `post_for_ad` and `irb` (see below).
 3. `GET /creatives/{id}/approvals`. History, newest first, and the effective state.
 
 The server rebuilds the manifest itself, under a lock on the creative row and a shared lock on
@@ -27,9 +27,43 @@ what the server has now.
 | 409 `APPROVAL_MANIFEST_MISMATCH` | the hash differs from the manifest built now (also: loaded for another account) |
 | 409 `DECISION_CONFLICT` | `expected_sequence` is not the latest decision; `details.current_sequence` |
 | 409 `APPROVAL_NOT_ALLOWED` | blockers (`PLACEMENT_MISSING` when APPROVE names no account), or adjudications missing or not allowed |
+| 409 `AD_DETAILS_CONFLICT` | the same decision is already recorded with other post-for-ad or IRB details (see below) |
+| 422 `VALIDATION_FAILED` | bad body, including the post-for-ad rules below |
 
 The same approver sending the same decision on the same manifest again gets the recorded one back
 (`Idempotent-Replayed: true`), so a double click records one decision.
+
+## Post for ad and IRB approval
+
+On APPROVE the screen asks "Post for ad?". If yes, the reviewer may fill an IRB approval
+block. Both are stored on the approval row, next to `approver_sub` and `creative_version`, so they
+belong to that reviewer and that exact version.
+
+- Request: `post_for_ad` (optional, default `false`) and `irb` (optional): `reference`, `board_name`,
+  `approval_date` (`YYYY-MM-DD`), `note`, each optional. Today's web sends neither and keeps
+  working.
+- Response: every decision (`POST /approvals`, `GET /creatives/{id}/approvals`) has `post_for_ad` and
+  `irb` (null when no detail was given). The review queue (`POST /approvals/search`) has
+  `post_for_ad` of the latest decision.
+- Text is trimmed; a blank field is stored as null. The reference is free text, no format check.
+  Limits: reference and board name 200 characters on one line, note 2000.
+- Refused with 422 `VALIDATION_FAILED`: `irb` without `post_for_ad: true`; `post_for_ad: true` (or `irb`)
+  on REJECT or REQUEST_CHANGES; an invalid date (only `YYYY-MM-DD`, a real calendar day); an
+  `approval_date` after the review date (`loc: body.irb.approval_date`, type
+  `irb_date_in_future`). The review date is the UTC date at which the decision is recorded (the
+  request time), so an IRB approval dated today is fine.
+- It never blocks an approval and is outside the policy bundle and the manifest: the manifest,
+  blockers, adjudications and `manifest_sha256` are the same with or without it. Publishing
+  ignores it.
+- Replay: the same decision on the same manifest with the same post-for-ad answer and IRB details
+  (after trimming) is replayed as above. With other details, including leaving them out, it is
+  409 `AD_DETAILS_CONFLICT` (`details.approval_id`, `details.recorded`): decisions are never
+  changed, and new details are never dropped silently. The same `Idempotency-Key` with another
+  body is 409 `IDEMPOTENCY_KEY_REUSED`, as for any field.
+- A new version makes the old approval stale as usual. Its IRB details stay on the old row; the
+  new version's approval has only what its reviewer sends.
+- Database: two checks on `approvals`: only an APPROVE can be `post_for_ad`, and IRB columns are null
+  unless `post_for_ad`. Migration `b5d2e8a4c6f1`; earlier approvals read as `post_for_ad: false`.
 
 ## States
 

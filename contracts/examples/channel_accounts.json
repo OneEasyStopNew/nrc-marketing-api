@@ -82,6 +82,8 @@
           "state": "TEST_ONLY",
           "state_reason": "The Meta app is in development mode: only accounts with a role on the app can publish.",
           "can_publish": true,
+          "connection_state": "test_only",
+          "publishing_available": true,
           "permissions": [
             "pages_manage_posts",
             "pages_read_engagement",
@@ -123,6 +125,8 @@
           "state": "TEST_ONLY",
           "state_reason": "The Meta app is in development mode: only accounts with a role on the app can publish.",
           "can_publish": true,
+          "connection_state": "test_only",
+          "publishing_available": true,
           "permissions": [
             "instagram_basic",
             "instagram_content_publish"
@@ -169,6 +173,8 @@
           "state": "TEST_ONLY",
           "state_reason": "The Meta app is in development mode: only accounts with a role on the app can publish.",
           "can_publish": true,
+          "connection_state": "test_only",
+          "publishing_available": true,
           "permissions": [
             "pages_manage_posts",
             "pages_read_engagement",
@@ -210,6 +216,8 @@
           "state": "PERMISSION_MISSING",
           "state_reason": "Meta did not grant: instagram_content_publish. Reconnect and allow them; a Page admin must give you the Create content task.",
           "can_publish": false,
+          "connection_state": "scope_missing",
+          "publishing_available": false,
           "permissions": [
             "instagram_basic"
           ],
@@ -256,6 +264,8 @@
       "state": "DISCONNECTED",
       "state_reason": "Disconnected in Marketing. Connect it again to publish.",
       "can_publish": false,
+      "connection_state": "disconnected",
+      "publishing_available": false,
       "permissions": [
         "pages_manage_posts",
         "pages_read_engagement",
