@@ -143,7 +143,7 @@ from app.workers.common import (
     stop_on_signals,
     worker_database_url,
 )
-from app.workers.limits import guard_providers, submit_slot_free
+from app.workers.limits import accepted_grace_seconds, guard_providers, submit_slot_free
 from app.workers.publications import (
     PublicationDispatchHandler,
     build_publishing,
@@ -323,7 +323,6 @@ class GenerationKind:
     noun: str
     # Settings, not literals: each kind has its own cost cap, concurrency cap and grace window.
     max_cost_usd: Callable[[Settings], Decimal]
-    accepted_grace_seconds: Callable[[Settings], int]
     template_version: Callable[[Job, Settings], PromptTemplate | None]
     build_request: Callable[
         [AsyncSession, Job, PromptTemplate | None, bool], Awaitable[ImageRequest | VideoRequest]
@@ -595,7 +594,7 @@ class GenerationHandler:
             await _park_unknown(db, job.id, error.code)
             return backoff_seconds(step.event_attempts, step.settings)
         if status.status not in TERMINAL_PROVIDER_STATUSES:
-            grace = timedelta(seconds=self._kind.accepted_grace_seconds(step.settings))
+            grace = timedelta(seconds=accepted_grace_seconds(step.settings, self._kind.job_kind))
             if step.now >= job.deadline_at + grace:
                 # Still running long after the deadline: stop polling and hold the credits and
                 # the spend reservation, since the provider may yet complete (and bill) it.
@@ -997,7 +996,6 @@ IMAGE_KIND: Final = GenerationKind(
     job_kind=JobKind.IMAGE_GENERATION,
     noun="image",
     max_cost_usd=lambda settings: settings.generation_max_cost_usd_per_image,
-    accepted_grace_seconds=lambda settings: settings.generation_accepted_grace_seconds,
     template_version=_template_version,
     build_request=_image_request_for_kind,
     estimate=_estimate_usd_micros,
@@ -1007,7 +1005,6 @@ VIDEO_KIND: Final = GenerationKind(
     job_kind=JobKind.VIDEO_GENERATION,
     noun="clip",
     max_cost_usd=lambda settings: settings.video_max_cost_usd_per_clip,
-    accepted_grace_seconds=lambda settings: settings.video_accepted_grace_seconds,
     template_version=_video_template_version,
     build_request=_video_request,
     estimate=_estimate_video_usd_micros,

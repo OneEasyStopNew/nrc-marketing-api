@@ -64,6 +64,14 @@ async def submit_slot_free(db: AsyncSession, provider: str, kind: str, settings:
     return (in_flight or 0) < cap
 
 
+def accepted_grace_seconds(settings: Settings, kind: str) -> int:
+    # How long past its deadline an accepted job may stay unfinished at the provider before it is
+    # parked for review: a clip takes longer than an image, so each kind has its own window.
+    if kind == JobKind.VIDEO_GENERATION:
+        return settings.video_accepted_grace_seconds
+    return settings.generation_accepted_grace_seconds
+
+
 class CircuitBreaker:
     # Consecutive transient failures of one provider, in this process only.
 

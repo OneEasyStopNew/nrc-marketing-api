@@ -6,7 +6,7 @@ import logging
 import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Final
+from typing import Final, Protocol
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, Select, and_, func, or_, select
@@ -32,7 +32,7 @@ from app.services.providers.base import (
     ProviderOutputError,
     ProviderOutputUnavailableError,
 )
-from app.services.storage import ObjectStorage, StorageError
+from app.services.storage import ObjectStorage, StorageError, StoredObject
 from app.services.video_probe import (
     VideoInfo,
     VideoProbeTimeoutError,
@@ -151,6 +151,11 @@ class StoredImageSink:
         return asset.id
 
 
+class VideoStorage(Protocol):
+    # The one storage call the clip sink makes (ObjectStorage implements it).
+    async def save_generated_video(self, content: bytes) -> StoredObject: ...
+
+
 class StoredVideoSink:
     """Checks a generated clip, stores it and adds its asset row (GeneratedVideoSink).
 
@@ -160,7 +165,7 @@ class StoredVideoSink:
     job's SUCCEEDED transition, like the image sink.
     """
 
-    def __init__(self, storage: ObjectStorage, settings: Settings) -> None:
+    def __init__(self, storage: VideoStorage, settings: Settings) -> None:
         self._storage = storage
         self._settings = settings
         self._inspector_version: str | None = None

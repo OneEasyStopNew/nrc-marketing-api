@@ -30,12 +30,13 @@ from app.services import spend
 from app.services.jobs import settle_reservation, transition
 from app.services.providers.base import (
     TERMINAL_PROVIDER_STATUSES,
-    ImageProvider,
+    GenerationProvider,
     ProviderError,
     ProviderJobStatus,
     ProviderOutcomeUnknownError,
 )
 from app.workers.common import backoff_seconds
+from app.workers.limits import accepted_grace_seconds
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +69,7 @@ class _Settled(Enum):
 async def finish_cancel(
     db: AsyncSession,
     job: Job,
-    provider: ImageProvider | None,
+    provider: GenerationProvider | None,
     *,
     settings: Settings,
     now: datetime,
@@ -94,7 +95,7 @@ async def finish_cancel(
     # counts as a failed attempt, so without this a status outage would poll forever while the
     # job keeps its admission slot.
     past_grace = now >= job.deadline_at + timedelta(
-        seconds=settings.generation_accepted_grace_seconds
+        seconds=accepted_grace_seconds(settings, job.kind)
     )
     await heartbeat(db)
     try:
