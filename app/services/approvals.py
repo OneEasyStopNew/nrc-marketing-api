@@ -11,7 +11,7 @@ approval_invalidations by the edit, the next decision, the reconcile and the dis
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import MappingProxyType
 from typing import Final, Self
 from uuid import UUID, uuid4
@@ -21,12 +21,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import Capability, TenantContext
 from app.core.errors import (
+    AdDetailsConflictError,
     ApprovalManifestMismatchError,
     ApprovalNotAllowedError,
     ApprovalNotFreshError,
     ApprovalPlacementMismatchError,
     ApprovalPlacementMissingError,
     DecisionConflictError,
+    FieldValidationError,
     NotFoundError,
     SelfApprovalError,
 )
@@ -47,6 +49,7 @@ from app.schemas.approvals import (
     ApprovalState,
     BlockerCode,
     EffectiveApproval,
+    IrbApproval,
     NextAction,
     PermissionPolicy,
     RequiredAdjudication,
@@ -70,6 +73,7 @@ from app.services.creatives import visible_to
 from app.services.study_locks import share_study_lock
 
 DECIDE_ROUTE: Final = "POST /approvals"
+IRB_DATE_IN_FUTURE: Final = "irb_date_in_future"
 RECONCILE_BATCH: Final = 200
 _REASON_ORDER: Final = tuple(StaleReason)
 _STATE_BY_DECISION: Final[Mapping[ApprovalDecision, ApprovalState]] = MappingProxyType(
@@ -120,6 +124,57 @@ class DispatchClearance:
 
 def utc_now() -> datetime:
     return datetime.now(tz=UTC)
+
+
+def review_date(now: datetime) -> date:
+    # The review date of a decision: the UTC calendar date it is recorded at.
+    return now.astimezone(UTC).date()
+
+
+@dataclass(frozen=True, slots=True)
+class _AdDetails:
+    # A decision's post-for-ad answer and IRB details, as sent (trimmed) or as recorded.
+
+    post_for_ad: bool
+    irb_reference: str | None = None
+    irb_board_name: str | None = None
+    irb_approval_date: date | None = None
+    irb_note: str | None = None
+
+    @classmethod
+    def of_request(cls, body: ApprovalCreate) -> Self:
+        irb = body.irb
+        if irb is None:
+            return cls(body.post_for_ad)
+        return cls(body.post_for_ad, irb.reference, irb.board_name, irb.approval_date, irb.note)
+
+    @classmethod
+    def of_row(cls, approval: Approval) -> Self:
+        return cls(
+            approval.post_for_ad,
+            approval.irb_reference,
+            approval.irb_board_name,
+            approval.irb_approval_date,
+            approval.irb_note,
+        )
+
+    def irb(self) -> IrbApproval | None:
+        details = (self.irb_reference, self.irb_board_name, self.irb_approval_date, self.irb_note)
+        if all(value is None for value in details):
+            return None
+        return IrbApproval(
+            reference=self.irb_reference,
+            board_name=self.irb_board_name,
+            approval_date=self.irb_approval_date,
+            note=self.irb_note,
+        )
+
+    def as_details(self) -> dict[str, object]:
+        irb = self.irb()
+        return {
+            "post_for_ad": self.post_for_ad,
+            "irb": None if irb is None else irb.model_dump(mode="json"),
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,7 +240,12 @@ async def decide(
         DecisionConflictError: another decision was recorded since (expected_sequence).
         ApprovalNotAllowedError: blockers, or missing or invalid adjudications.
         IdempotencyKeyReusedError: the key was used before with a different body.
+        FieldValidationError: an IRB approval date after the review date (see review_date).
+        AdDetailsConflictError: the same decision on the same manifest is already recorded
+            with other post-for-ad or IRB details.
     """
+    post_for_ad = _AdDetails.of_request(body)
+    _check_irb_date(post_for_ad, now)
     fingerprint = idempotency.request_hash(ctx.principal.sub, body)
     existing_id = await idempotency.claim(
         db, ctx.tenant_id, DECIDE_ROUTE, idempotency_key, fingerprint
@@ -217,6 +277,12 @@ async def decide(
     evaluation = _decision_gate(state, now)
     latest = await _latest_decision(db, ctx.tenant_id, body.creative_id)
     if latest is not None and await _repeats(db, latest, body, ctx, sha, evaluation, now):
+        recorded = _AdDetails.of_row(latest)
+        if recorded != post_for_ad:
+            # Never drop details silently: the recorded decision can't take new ones.
+            raise AdDetailsConflictError(
+                details={"approval_id": str(latest.id), "recorded": recorded.as_details()}
+            )
         await idempotency.complete(db, ctx.tenant_id, DECIDE_ROUTE, idempotency_key, latest.id)
         await db.commit()
         return await get_approval(db, ctx, latest.id, now), True
@@ -259,6 +325,11 @@ async def decide(
             validity_days=rules.validity_days,
         ).model_dump(mode="json"),
         expires_at=now + timedelta(days=rules.validity_days) if approving else None,
+        post_for_ad=post_for_ad.post_for_ad,
+        irb_reference=post_for_ad.irb_reference,
+        irb_board_name=post_for_ad.irb_board_name,
+        irb_approval_date=post_for_ad.irb_approval_date,
+        irb_note=post_for_ad.irb_note,
     )
     db.add(approval)
     await db.flush()
@@ -514,6 +585,21 @@ def _findings(
     return findings
 
 
+def _check_irb_date(post_for_ad: _AdDetails, now: datetime) -> None:
+    """An IRB approval date can't be later than the review date.
+
+    Raises:
+        FieldValidationError: it is (loc body.irb.approval_date).
+    """
+    approved_on = post_for_ad.irb_approval_date
+    if approved_on is not None and approved_on > review_date(now):
+        raise FieldValidationError(
+            ("irb", "approval_date"),
+            "must be on or before the review date (the UTC date of the decision)",
+            IRB_DATE_IN_FUTURE,
+        )
+
+
 def _decision_gate(state: VersionState, now: datetime) -> Evaluation:
     # The content gate plus the placement: a decision names the channel account it covers.
     evaluation = evaluate(state, now)
@@ -638,6 +724,8 @@ async def _reads(
                 fresh=fresh,
                 stale_reasons=reasons,
                 invalidations=recorded,
+                post_for_ad=approval.post_for_ad,
+                irb=_AdDetails.of_row(approval).irb(),
             )
         )
     return reads
