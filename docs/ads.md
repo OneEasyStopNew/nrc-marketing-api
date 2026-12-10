@@ -58,7 +58,8 @@ and the activation puts the campaign back to PAUSED.
 
 Activation, resume and budget approval need `approval:decide` and a different person from the
 creator (activation) or the requester (budget). `SECOND_PERSON_REQUIRED` (403) otherwise. Who and
-when are stored on the run and in `ad_run_events`.
+when are stored on the run and in `ad_run_events`. Every event of a run carries the run's
+`simulated` label in its details; only the tenant's controls (study ad settings, stop) have none.
 
 ## Monthly cap
 
@@ -143,7 +144,7 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
 
 | Setting | Default | |
 |---|---|---|
-| `ADS_MODE` | `off` | `off`, `simulator` (never production, labelled `simulated: true`; staging uses it for NRC-65's evidence), `live` (needs `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`) |
+| `ADS_MODE` | `off` | `off`, `simulator` (never production, labelled `simulated: true`; staging uses it for NRC-65's evidence; it keeps ad objects in one API process's memory, so the chart refuses it with more than one API replica or an HPA, and a restart or deploy empties it: runs made before then are refused by the simulator, so make new ones), `live` (needs `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`) |
 | `ADS_SITE_PRESETS` | `{}` | JSON: `{"doral": {"label": "...", "latitude": "25.8195", "longitude": "-80.3553"}}` |
 | `ADS_APPLY_HOSTS` | empty | Comma-separated hosts the post's link may point to |
 | `ADS_CAMPAIGN_CODE_PARAM` | `nrc_cc` | |

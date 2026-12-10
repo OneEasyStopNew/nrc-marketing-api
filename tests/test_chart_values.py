@@ -205,6 +205,43 @@ async def test_staging_runs_ads_in_the_labelled_simulator(monkeypatch: pytest.Mo
     assert worker_ads is None
 
 
+def _api_value(pattern: str) -> str:
+    match = re.search(pattern, _section("values-staging.yaml", "api"), re.MULTILINE)
+    assert match is not None, pattern
+    return match.group(1)
+
+
+def test_staging_simulated_ads_run_on_one_api_replica() -> None:
+    # The simulator keeps ad objects in the API pod's memory (Vishnu, #111), so create, activate
+    # and pause must reach the same pod: one replica, no HPA. No PDB either: minAvailable 1 on
+    # one pod would block every node drain.
+    assert _staging_env()["ADS_MODE"] == "simulator"
+    assert _api_value(r"^  replicas: (\d+)$") == "1"
+    assert _api_value(r"^  hpa:\n    enabled: (\w+)$") == "false"
+    assert _api_value(r"^  pdb:\n    enabled: (\w+)$") == "false"
+
+
+def test_the_chart_refuses_simulated_ads_on_more_than_one_api_replica() -> None:
+    # The CI chart job renders it: --set api.replicas=2 or api.hpa.enabled=true must fail with
+    # these messages. Here: the API template runs the guard, and the guard checks both.
+    templates = CHART / "templates"
+    helpers = (templates / "_helpers.tpl").read_text(encoding="utf-8")
+    api = (templates / "api.yaml").read_text(encoding="utf-8")
+    guard = helpers[helpers.index('{{- define "nrc.adsSimulatorGuard" -}}') :]
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+    assert api.startswith('{{- include "nrc.adsSimulatorGuard" . }}')
+    assert 'eq (toString (.Values.env.ADS_MODE | default "off")) "simulator"' in guard
+    assert "ne (int .Values.api.replicas) 1" in guard
+    assert "if .Values.api.hpa.enabled" in guard
+    for message, flag in (
+        ("api.replicas must be 1", "--set api.replicas=2"),
+        ("api.hpa.enabled must be false", "--set api.hpa.enabled=true"),
+    ):
+        assert message in guard
+        assert re.search(rf'refuses "{re.escape(message)}" .*\\\n\s+{re.escape(flag)}', ci)
+
+
 def test_media_worker_tmp_holds_an_upload_and_a_leftover() -> None:
     # One upload streams to /tmp at a time, and a restart can leave the previous one behind.
     defaults = Settings.model_fields
