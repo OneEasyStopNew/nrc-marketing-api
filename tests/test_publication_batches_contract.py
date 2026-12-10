@@ -162,7 +162,7 @@ async def test_one_id_in_the_list_gives_the_single_account_manifest(
                 ("channel_account_ids", str(ACCOUNT_ID)),
                 ("channel_account_ids", str(OTHER_ACCOUNT_ID)),
             ],
-            501,
+            200,
         ),
         ([("channel_account_id", str(ACCOUNT_ID)), ("channel_account_ids", str(ACCOUNT_ID))], 422),
         ([("channel_account_ids", str(ACCOUNT_ID)), ("channel_account_ids", str(ACCOUNT_ID))], 422),
@@ -181,20 +181,22 @@ async def test_manifest_account_list(
     response = await _manifest(client, auth, world, creative["id"], params)
 
     assert response.status_code == status, response.text
-    expected = "NOT_IMPLEMENTED" if status == 501 else "VALIDATION_FAILED"
-    assert response.json()["code"] == expected
-    if status == 422:
+    if status == 200:
+        assert response.json()["manifest"]["manifest_schema"] == "approval-manifest-v2"
+    else:
+        assert response.json()["code"] == "VALIDATION_FAILED"
         assert response.json()["details"]["fields"][0]["loc"] == ["query", "channel_account_ids"]
 
 
 @pytest.mark.parametrize(
     ("accounts", "status"),
     [
-        ({"channel_account_ids": [str(ACCOUNT_ID), str(OTHER_ACCOUNT_ID)]}, 501),
+        # Validated, then refused like any decision on an unknown creative.
+        ({"channel_account_ids": [str(ACCOUNT_ID), str(OTHER_ACCOUNT_ID)]}, 404),
         ({"channel_account_id": str(ACCOUNT_ID), "channel_account_ids": [str(ACCOUNT_ID)]}, 422),
     ],
 )
-async def test_approving_several_accounts_is_not_built_yet(
+async def test_approving_several_accounts_takes_a_valid_account_list(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
     world: World,

@@ -14,16 +14,24 @@ Where each field comes from:
 - audience, site, destination_url: the version's brief (NRC-2, #32), read from the version row
   like the content. NRC-14 dispatches with the version's audience and site and the link it
   posts (none yet).
+
+NRC-68: an approval-manifest-v2 covers several accounts (placement.channel_accounts). A dispatch
+is then compared with the placement of its own account: that account's network and id, and the
+version's audience, site and link. An account outside the list is a mismatch. Which networks a
+draft may cover at all is draft_fits_network.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Final, Self
 from uuid import UUID
 
-from app.models.enums import Channel
+from app.models.enums import BriefField, Channel, PostFormat, format_spec
 from app.schemas.approvals import ManifestPlacement
+from app.schemas.channel_capabilities import ContentType
+from app.services.channel_capabilities import capability_record, format_rule
 
 
 class PlacementField(StrEnum):
@@ -38,6 +46,12 @@ class PlacementField(StrEnum):
 # name it. The other fields are optional (a post without a link has no destination) but bound
 # when present: a dispatch must use exactly the approved values, null included.
 REQUIRED_FIELDS: Final = frozenset({PlacementField.CHANNEL_ACCOUNT_ID})
+
+
+# How a post format is published, to find the network's rule in NRC-31's capability registry.
+_CONTENT_TYPES: Final[Mapping[PostFormat, ContentType]] = MappingProxyType(
+    {PostFormat.FEED_IMAGE: ContentType.IMAGE, PostFormat.STORY_IMAGE: ContentType.STORY}
+)
 
 
 class MissingFrom(StrEnum):
@@ -56,10 +70,18 @@ class DispatchPlacement:
     destination_url: str | None = None
 
     @classmethod
-    def approved(cls, placement: ManifestPlacement) -> Self:
+    def approved(cls, placement: ManifestPlacement, account_id: UUID | None = None) -> Self:
+        """The approved placement for a dispatch to account_id. A single-account approval has
+        one placement whatever the account; a multi-account one (NRC-68) gives that account's
+        network and id, or its first account's when account_id is not covered (a mismatch)."""
+        channel, approved_account = placement.channel, placement.channel_account_id
+        covered = placement.channel_accounts
+        if covered:
+            entry = next((a for a in covered if a.channel_account_id == account_id), covered[0])
+            channel, approved_account = entry.channel, entry.channel_account_id
         return cls(
-            channel=placement.channel,
-            channel_account_id=placement.channel_account_id,
+            channel=channel,
+            channel_account_id=approved_account,
             audience=placement.audience,
             site=placement.site,
             destination_url=placement.destination_url,
@@ -103,3 +125,36 @@ def placement_refusal(
     wanted = target.values()
     differing = [field for field, value in approved.values().items() if wanted[field] != value]
     return PlacementRefusal(None, differing) if differing else None
+
+
+def draft_fits_network(
+    channel: Channel,
+    post_format: PostFormat,
+    network: Channel,
+    *,
+    mime_type: str | None,
+    has_link: bool,
+) -> bool:
+    """Whether a draft made for channel can also be posted as is to an account on network
+    (NRC-68). Conservative: the same post format must exist on that network with the same pixel
+    size, the draft's image type (as generated, and as stored when known) must be one the
+    network takes for that post, and the draft must carry no link field the network refuses.
+    An Instagram image draft therefore fits a Facebook Page; a Facebook draft never fits
+    Instagram (PNG, and link fields Instagram has no place for)."""
+    if network is channel:
+        return True
+    draft, target = format_spec(channel, post_format), format_spec(network, post_format)
+    if draft is None or target is None:
+        return False
+    if (draft.width_px, draft.height_px) != (target.width_px, target.height_px):
+        return False
+    if draft.link_fields & target.refused_fields:
+        return False
+    if has_link and BriefField.DESTINATION_URL in target.refused_fields:
+        return False
+    record = capability_record(network.value)
+    rule = None if record is None else format_rule(record, _CONTENT_TYPES[post_format])
+    if rule is None or not rule.enabled:
+        return False
+    types = {draft.mime_type} if mime_type is None else {draft.mime_type, mime_type}
+    return types <= set(rule.mime_types)

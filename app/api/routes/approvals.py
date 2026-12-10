@@ -14,7 +14,6 @@ from app.api.deps import (
     IdempotencyKey,
     RequestTime,
 )
-from app.core.errors import FeatureNotAvailableError
 from app.schemas.approvals import (
     MAX_APPROVAL_ACCOUNTS,
     ApprovalCreate,
@@ -27,8 +26,6 @@ from app.schemas.workspace_search import ApprovalPage, ApprovalQuery
 from app.services import approval_search, approvals
 
 router = APIRouter(tags=["approvals"])
-
-_MULTI_NOT_BUILT = "Approving several accounts at once (NRC-68) is not implemented yet."
 
 
 def _query_error(msg: str) -> RequestValidationError:
@@ -75,15 +72,13 @@ async def manifest_accounts(
     "Facebook draft can't cover Instagram (ACCOUNT_FORMAT_NOT_SUPPORTED), and a policy rule "
     "for a network the draft was not checked against blocks it (CHANNEL_RULES_NOT_CHECKED). "
     "approvable is false while any blocker remains (PLACEMENT_MISSING without an account); "
-    "every adjudications_required item must be answered with a reason to approve. More than "
-    "one account answers 501 NOT_IMPLEMENTED until NRC-68's code lands.",
+    "every adjudications_required item must be answered with a reason to approve.",
     responses={
         404: {
             "model": ErrorBody,
             "description": "Creative or version not found, or a channel account the caller "
             "can't use (not in their groups, not connected, another channel or tenant).",
         },
-        501: {"model": ErrorBody, "description": "More than one account, until NRC-68 lands."},
     },
 )
 async def get_approval_manifest(
@@ -94,10 +89,8 @@ async def get_approval_manifest(
     accounts: Annotated[tuple[UUID, ...], Depends(manifest_accounts)],
     version: Annotated[int | None, Query(ge=1, description="Defaults to the current one.")] = None,
 ) -> ApprovalManifestRead:
-    if len(accounts) > 1:
-        raise FeatureNotAvailableError(_MULTI_NOT_BUILT)
     return await approvals.get_manifest(
-        db, ctx, creative_id, version, now, channel_account_id=accounts[0] if accounts else None
+        db, ctx, creative_id, version, now, channel_account_ids=accounts
     )
 
 
@@ -132,11 +125,10 @@ async def search_approvals(
     "The manifest hash covers the channel account, so a manifest loaded for one account cannot "
     "approve another (409 APPROVAL_MANIFEST_MISMATCH). NRC-68: send channel_account_ids "
     "instead of channel_account_id (never both) with the same accounts, in the same order, as "
-    "the manifest; more than one answers 501 NOT_IMPLEMENTED until NRC-68's code lands. "
-    "Authors of the "
-    "content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on "
-    "the same manifest again, or the same Idempotency-Key, returns the recorded decision with "
-    "Idempotent-Replayed: true.",
+    "the manifest; the decision then covers every one of them (channel_account_ids in the "
+    "answer). Authors of the content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). "
+    "Sending the same decision on the same manifest again, or the same Idempotency-Key, "
+    "returns the recorded decision with Idempotent-Replayed: true.",
     responses={
         403: {"model": ErrorBody, "description": "Not a reviewer, or approving own content."},
         404: {
@@ -149,7 +141,6 @@ async def search_approvals(
             "description": "APPROVAL_MANIFEST_MISMATCH, DECISION_CONFLICT, APPROVAL_NOT_ALLOWED "
             "or IDEMPOTENCY_KEY_REUSED.",
         },
-        501: {"model": ErrorBody, "description": "More than one account, until NRC-68 lands."},
     },
 )
 async def create_approval(
@@ -162,9 +153,7 @@ async def create_approval(
     response: Response,
 ) -> ApprovalRead:
     accounts = body.account_ids
-    if len(accounts) > 1:
-        raise FeatureNotAvailableError(_MULTI_NOT_BUILT)
-    if body.channel_account_ids is not None:
+    if len(accounts) == 1 and body.channel_account_ids is not None:
         # One id in the list is the single-account request: same manifest, hash and fingerprint.
         body = body.model_copy(
             update={"channel_account_id": accounts[0], "channel_account_ids": None}
