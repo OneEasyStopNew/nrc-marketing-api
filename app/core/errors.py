@@ -426,6 +426,25 @@ class ValidationLimitError(AppError):
     retryable = True
 
 
+class AnalyticsExportLimitError(AppError):
+    # The tenant has ANALYTICS_EXPORT_MAX_ACTIVE_PER_TENANT exports queued or running.
+    code = "ANALYTICS_EXPORT_LIMIT_REACHED"
+    default_message = "Too many exports are being prepared. Try again when one is ready."
+    retryable = True
+
+
+class AnalyticsExportNotReadyError(ConflictError):
+    # details.state: queued or running (try again later), or failed (request a new export).
+    code = "ANALYTICS_EXPORT_NOT_READY"
+    default_message = "This export has no file to download."
+
+
+class AnalyticsExportExpiredError(AppError):
+    # Past its retention: the file is deleted or about to be. Request a new export.
+    code = "ANALYTICS_EXPORT_EXPIRED"
+    default_message = "This export has expired. Request a new one."
+
+
 class AdSpendSyncTooSoonError(AppError):
     # NRC-54: a sync asked for within AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS of the last attempt or
     # request, or while Meta's rate limit is cooling down. details.retry_after_at: when it may.

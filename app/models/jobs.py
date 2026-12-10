@@ -30,9 +30,11 @@ FAILURE_MESSAGE_MAX_CHARS = 500
 # job_operator_actions column sizes; the operator script validates input against them.
 OPERATOR_MAX_CHARS = 128
 REASON_MAX_CHARS = 500
-# Outbox events that announce a change to a domain object and so belong to no job. A prefix up to
-# the first dot: "policy_bundle" alone or "policy_bundleX.y" is not one.
-JOB_ID_UNLESS_DOMAIN_EVENT = "job_id IS NOT NULL OR event_type ~ '^(policy_bundle|study|draft)\\.'"
+# Outbox events that belong to no job: domain changes, and analytics exports (NRC-45), whose
+# export row is their own record. A prefix up to the first dot: "study" alone is not one.
+JOB_ID_UNLESS_DOMAIN_EVENT = (
+    "job_id IS NOT NULL OR event_type ~ '^(policy_bundle|study|draft|analytics_export)\\.'"
+)
 
 
 class ReservationState(StrEnum):

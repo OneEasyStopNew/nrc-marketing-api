@@ -264,6 +264,9 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         "ad_runs": {"SELECT", "UPDATE"},
         "ad_run_events": {"INSERT"},
         "tenant_ad_controls": {"SELECT"},
+        # NRC-45: builds and expires analytics exports; UPDATE is a column grant (state and the
+        # stored file), checked below.
+        "analytics_exports": {"SELECT"},
         # GuardDuty scan results taken off the media queue; the status and report time are a
         # column grant not listed here, and there is no delete.
     }
@@ -334,6 +337,36 @@ async def test_worker_may_lock_creatives_but_update_only_their_timestamp(
     ).all()
 
     assert [(row.table_name, row.column_name) for row in rows] == [("creatives", "updated_at")]
+
+
+async def test_worker_may_update_only_the_state_and_file_of_analytics_exports(
+    connection: AsyncConnection,
+) -> None:
+    # NRC-45: never the filters, the study scope, spend visibility or the requester.
+    rows = await connection.scalars(
+        text(
+            "SELECT a.attname FROM pg_attribute AS a"
+            " WHERE a.attrelid = CAST('analytics_exports' AS regclass)"
+            " AND a.attnum > 0 AND NOT a.attisdropped"
+            " AND has_column_privilege('marketing_worker', a.attrelid, a.attnum, 'UPDATE')"
+        )
+    )
+
+    assert set(rows.all()) == {
+        "state",
+        "attempts",
+        "failure_code",
+        "bucket",
+        "s3_key",
+        "s3_version_id",
+        "size_bytes",
+        "checksum_sha256",
+        "updated_at",
+        "started_at",
+        "completed_at",
+        "expires_at",
+        "bytes_deleted_at",
+    }
 
 
 async def test_worker_updates_only_the_queue_columns_of_bundles_and_sources(
