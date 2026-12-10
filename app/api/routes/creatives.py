@@ -87,14 +87,23 @@ async def search_creatives(
 
 @router.get(
     "/{creative_id}",
-    summary="Current version of a creative",
-    responses={404: {"model": ErrorBody}},
+    summary="Current version of a creative, or an older one with creative_version",
+    description="Without creative_version this is the current version. With it, the text, "
+    "image (asset_id), validation_runs and brief_issues are those of that version, read-only. "
+    "ETag is always the current version, so edits keep using If-Match on current_version.",
+    responses={404: {"model": ErrorBody, "description": "Creative or version not found."}},
 )
 async def get_creative(
-    creative_id: UUID, ctx: CreativeReader, db: DbSession, response: Response
+    creative_id: UUID,
+    ctx: CreativeReader,
+    db: DbSession,
+    response: Response,
+    creative_version: Annotated[
+        int | None, Query(ge=1, description="Read this version instead of the current one.")
+    ] = None,
 ) -> CreativeRead:
-    creative = await creatives.get_creative(db, ctx, creative_id)
-    response.headers["ETag"] = etag(creative.version)
+    creative = await creatives.get_creative(db, ctx, creative_id, creative_version)
+    response.headers["ETag"] = etag(creative.current_version)
     return creative
 
 

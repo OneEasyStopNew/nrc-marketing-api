@@ -716,7 +716,8 @@
         "tags": [
           "creatives"
         ],
-        "summary": "Current version of a creative",
+        "summary": "Current version of a creative, or an older one with creative_version",
+        "description": "Without creative_version this is the current version. With it, the text, image (asset_id), validation_runs and brief_issues are those of that version, read-only. ETag is always the current version, so edits keep using If-Match on current_version.",
         "operationId": "get_creative",
         "security": [
           {
@@ -733,6 +734,25 @@
               "format": "uuid",
               "title": "Creative Id"
             }
+          },
+          {
+            "name": "creative_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Read this version instead of the current one.",
+              "title": "Creative Version"
+            },
+            "description": "Read this version instead of the current one."
           },
           {
             "name": "X-Tenant-Id",
@@ -789,14 +809,14 @@
             }
           },
           "404": {
+            "description": "Creative or version not found.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
                 }
               }
-            },
-            "description": "Not Found"
+            }
           }
         }
       },
@@ -24967,7 +24987,12 @@
           "version": {
             "type": "integer",
             "title": "Version",
-            "description": "Send as If-Match: \"<version>\" when editing."
+            "description": "The version shown: the current one, or the creative_version asked for."
+          },
+          "current_version": {
+            "type": "integer",
+            "title": "Current Version",
+            "description": "The newest version. Send as If-Match: \"<current_version>\" when editing; it equals version unless an older version was asked for."
           },
           "original_prompt": {
             "type": "string",
@@ -25030,7 +25055,7 @@
               }
             ],
             "title": "Asset Id",
-            "description": "Newest image of the current version: generated, or an upload attached with POST /creatives/{id}/media (the Instagram-ready copy). Null until one is stored and again after an edit creates a new version."
+            "description": "Newest image of the version shown: generated, or an upload attached with POST /creatives/{id}/media (the Instagram-ready copy). Null until one is stored and again after an edit creates a new version."
           },
           "created_by": {
             "type": "string",
@@ -25052,7 +25077,7 @@
             },
             "type": "array",
             "title": "Validation Runs",
-            "description": "The newest stored run of each check (brief, text, image, image_text) of the current version, in that order; a check that has not run, or is still queued, is left out. Same is_current as GET /validations/{validation_run_id}."
+            "description": "The newest stored run of each check (brief, text, image, image_text) of the version shown, in that order; a check that has not run, or is still queued, is left out. Same is_current as GET /validations/{validation_run_id}."
           },
           "brief_issues": {
             "items": {
@@ -25060,7 +25085,7 @@
             },
             "type": "array",
             "title": "Brief Issues",
-            "description": "What the current version still needs before it can be approved. Saving works regardless; empty when the brief is complete."
+            "description": "What the version shown still needs before it can be approved. Saving works regardless; empty when the brief is complete."
           }
         },
         "type": "object",
@@ -25074,6 +25099,7 @@
           "id",
           "study_id",
           "version",
+          "current_version",
           "original_prompt",
           "current_prompt",
           "caption",
