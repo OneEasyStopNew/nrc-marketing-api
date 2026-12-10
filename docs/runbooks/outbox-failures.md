@@ -48,6 +48,7 @@ tracing on, the same `trace_id` finds the spans).
 | `job event failed` with the same exception every time | a bug or bad data: fix forward and deploy; then replay the `UNKNOWN` jobs ([durable-jobs.md](durable-jobs.md)) |
 | `lease lost, event abandoned` often | a step takes longer than `WORKER_LEASE_SECONDS` (60): slow DB, slow S3, or a download near its timeout. Check RDS and S3 latency before raising the lease |
 | `asset.generated` events with no `processed_at` | expected until the NRC-7 validation handler subscribes; they are never leased, so they never fail |
+| `study.changed` or `draft.changed` events with no `processed_at` | expected: nothing consumes them yet (NRC-2 writes them for later consumers); they are never leased, so they never fail |
 
 Never edit `outbox_events` by hand to "retry": `scripts.job_operations replay` adds a fresh run
 event with an audit row, and refuses when that would be unsafe.

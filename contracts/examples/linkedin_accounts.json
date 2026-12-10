@@ -72,6 +72,8 @@
           "state": "TEST_ONLY",
           "state_reason": "The LinkedIn app has Community Management Development tier only: publish to the designated test Pages, within LinkedIn's development call limits.",
           "can_publish": true,
+          "connection_state": "test_only",
+          "publishing_available": false,
           "permissions": [
             "r_organization_social",
             "rw_organization_admin",
@@ -122,6 +124,8 @@
         "state": "TEST_ONLY",
         "state_reason": "The LinkedIn app has Community Management Development tier only: publish to the designated test Pages, within LinkedIn's development call limits.",
         "can_publish": true,
+        "connection_state": "test_only",
+        "publishing_available": false,
         "permissions": [
           "r_organization_social",
           "rw_organization_admin",

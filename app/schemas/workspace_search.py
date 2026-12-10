@@ -199,6 +199,10 @@ class ApprovalRequest(ApiModel):
     decided_by: str | None = Field(description="Token subject of the latest decision's reviewer.")
     decided_at: datetime | None
     reason: str | None
+    post_for_ad: bool = Field(
+        description="The latest decision is an approval the reviewer marked as an ad; "
+        "false for a version waiting for its first decision. IRB details are in the history."
+    )
     is_own: bool = Field(
         description="The caller wrote a version up to this one or generated its image, so "
         "approving it would be refused (SELF_APPROVAL_NOT_ALLOWED)."

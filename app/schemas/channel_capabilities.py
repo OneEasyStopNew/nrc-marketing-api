@@ -25,6 +25,8 @@ class Network(StrEnum):
     YOUTUBE = "youtube"
     PINTEREST = "pinterest"
     SNAPCHAT = "snapchat"
+    # NRC-31 adds the record; NRC-71 builds the connector.
+    X = "x"
 
 
 class ContentType(StrEnum):
@@ -67,6 +69,37 @@ class Availability(StrEnum):
     REVOKED = "revoked"
     DISCONNECTED = "disconnected"
     # The connector for this network has not shipped in this app yet.
+    NOT_BUILT = "not_built"
+
+
+class ConnectionState(StrEnum):
+    """The one connection state every channel's accounts show (NRC-31).
+
+    Derived from the stored AccountState and the channel; nothing new is stored. Only
+    publishing_available says whether this app publishes to the account now.
+    """
+
+    # Connected, and this app publishes to this channel now.
+    READY = "ready"
+    # Connected, but this app does not publish to this channel yet (publish flow not built).
+    CONNECTED = "connected"
+    # Only the provider app's own test accounts can be published to.
+    TEST_ONLY = "test_only"
+    # The provider has not approved this app yet (app review, developer access or credentials).
+    WAITING_FOR_PLATFORM_APPROVAL = "waiting_for_platform_approval"
+    SCOPE_MISSING = "scope_missing"
+    EXPIRED = "expired"
+    REVOKED = "revoked"
+    DISCONNECTED = "disconnected"
+
+
+class ChannelStatus(StrEnum):
+    # A channel's own status, before any account is connected.
+    # ready: this app publishes to the channel now (accounts still need their own checks).
+    READY = "ready"
+    # The provider has not given this app access yet, so no account can publish.
+    WAITING_FOR_PLATFORM_APPROVAL = "waiting_for_platform_approval"
+    # The connector or the publish flow for this channel has not shipped yet.
     NOT_BUILT = "not_built"
 
 
@@ -128,8 +161,27 @@ class CapabilityRecord(FrozenApiModel):
     evidence: tuple[str, ...] = Field(description="Official documentation URLs.")
 
 
+class ChannelCapabilityRead(CapabilityRecord):
+    """A network's record plus whether this app publishes to that channel now.
+
+    The extra fields are not part of the versioned record, so changing them never makes
+    approved posts stale.
+    """
+
+    status: ChannelStatus
+    publishing_available: bool = Field(
+        description="This app publishes to this channel now. False means every post to it is "
+        "refused, whatever the formats say; a channel icon alone never means publishing works."
+    )
+    status_reason: str | None = Field(description="Why publishing is not available; null if it is.")
+    publishable_content_types: list[ContentType] = Field(
+        description="Content types this app publishes to this channel now (empty unless "
+        "publishing_available). Each account's own state can still block them."
+    )
+
+
 class CapabilityRegistryRead(ApiModel):
-    items: list[CapabilityRecord]
+    items: list[ChannelCapabilityRead]
 
 
 class AccountCapabilityRead(ApiModel):
@@ -139,8 +191,14 @@ class AccountCapabilityRead(ApiModel):
     network: Network
     account_state: AccountState
     availability: Availability
+    connection_state: ConnectionState
     can_publish: bool = Field(
-        description="Availability allows publishing and at least one content type is enabled."
+        description="Availability allows publishing and at least one content type is enabled. "
+        "Kept for older clients; use publishing_available."
+    )
+    publishing_available: bool = Field(
+        description="This app publishes to this account now: ready or test_only, on a channel "
+        "whose publish flow is built. The only field that means a post can be sent."
     )
     granted_scopes: list[str]
     missing_permissions: list[str]
