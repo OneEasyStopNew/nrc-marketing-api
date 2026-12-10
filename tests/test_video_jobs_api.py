@@ -392,6 +392,8 @@ async def test_video_credits_and_slots_are_apart_from_the_images(
 ) -> None:
     creative_id = await _creative(client, auth, world.a, sessions)
     with pytest.MonkeyPatch.context() as patch:
+        # Room for exactly one clip, whatever credits a clip costs by default.
+        patch.setenv("VIDEO_CREDITS_PER_CLIP", "1")
         patch.setenv("VIDEO_DAILY_CREDIT_CEILING_PER_TENANT", "1")
         get_settings.cache_clear()
 

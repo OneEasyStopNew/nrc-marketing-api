@@ -573,5 +573,6 @@ async def test_cancel_settles_after_the_jobs_model_is_turned_off(
 
 
 def _registered(keys: list[str], fakes: dict[str, _ModelProvider]) -> dict[str, ImageProvider]:
-    # A fake for each key the live worker registered (`higgsfield:<model>`), and for no other.
-    return {key: fakes[key.split(":", 1)[1]] for key in keys}
+    # A fake for each image key the live worker registered (`higgsfield:<model>`), and for no other
+    # (its video providers are registered too; these tests only run image jobs).
+    return {key: fakes[key.split(":", 1)[1]] for key in keys if key.split(":", 1)[1] in fakes}
