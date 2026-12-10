@@ -95,6 +95,7 @@ from app.services.ad_audience import (
     study_audience_facts,
 )
 from app.services.ad_budget import RunBudget, cap_breach
+from app.services.ad_copy import check_ad_copy, study_condition
 from app.services.paging import newest_first_page
 from app.services.providers.meta_ads_api import (
     AdSetSpec,
@@ -672,6 +673,8 @@ async def create_run(
                 Creative.study_id,
                 CreativeVersion.destination_url,
                 CreativeVersion.study_snapshot_id,
+                CreativeVersion.caption,
+                CreativeVersion.headline,
             )
             .join(
                 CreativeVersion,
@@ -724,7 +727,12 @@ async def create_run(
             StudySnapshot.id == version.study_snapshot_id,
         )
     )
-    study_min_age, study_max_age, study_sites = study_audience_facts(facts or {})
+    facts = facts or {}
+    # The approved copy of the pinned version, checked again for paid use before any write.
+    check_ad_copy(
+        caption=version.caption, headline=version.headline, condition=study_condition(facts)
+    )
+    study_min_age, study_max_age, study_sites = study_audience_facts(facts)
     audience = await rt.audience.check(
         ctx.tenant_id,
         study_id,

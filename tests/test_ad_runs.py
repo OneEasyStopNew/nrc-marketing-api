@@ -307,6 +307,17 @@ class Ads:
             )
         return str(snapshot_id)
 
+    async def change_copy(self, *, caption: str | None = None, headline: str | None = None) -> None:
+        """Set the caption and headline of the study's creative version (the one that is run)."""
+        async with owner_session(self.scene.connection, self.tenant) as db:
+            await db.execute(
+                text(
+                    "UPDATE creative_versions SET caption = COALESCE(:caption, caption), "
+                    "headline = COALESCE(:headline, headline)"
+                ),
+                {"caption": caption, "headline": headline},
+            )
+
     async def run_count(self) -> int:
         async with owner_session(self.scene.connection, self.tenant) as db:
             return int(await db.scalar(text("SELECT count(*) FROM ad_runs")) or 0)
@@ -611,6 +622,100 @@ async def test_a_site_that_is_not_one_of_the_studys_sites_is_refused(ads: Ads) -
     }
     assert ads.fake.calls == []
     assert await ads.run_count() == 0
+
+
+async def test_copy_that_asks_the_viewers_condition_is_refused_and_nothing_is_created(
+    ads: Ads,
+) -> None:
+    publication_id = await ads.published()
+    await ads.change_copy(caption="Do you have high blood pressure? Join a research study.")
+
+    response = await ads.create(publication_id)
+
+    assert response.status_code == 409
+    body = response.json()
+    assert body["code"] == "AD_NOT_ALLOWED"
+    assert body["details"] == {
+        "reason": "AD_COPY_NOT_ALLOWED",
+        "rule": "AD_COPY_PERSONAL_ATTRIBUTE",
+        "evidence": {
+            "field": "caption",
+            "excerpt": "Do you have high blood pressure",
+            "explanation": "Asks or states the viewer's health condition.",
+            "policy_rule": "CH-01",
+        },
+    }
+    assert ads.fake.calls == []
+    assert await ads.run_count() == 0
+
+
+async def test_payment_emphasis_in_the_headline_is_refused_with_the_policy_rule(
+    ads: Ads,
+) -> None:
+    publication_id = await ads.published()
+    await ads.change_copy(headline="Earn $500 for taking part")
+
+    response = await ads.create(publication_id)
+
+    assert response.status_code == 409
+    details = response.json()["details"]
+    assert (details["reason"], details["rule"]) == (
+        "AD_COPY_NOT_ALLOWED",
+        "AD_COPY_PAYMENT_EMPHASIS",
+    )
+    assert details["evidence"]["field"] == "headline"
+    assert details["evidence"]["policy_rule"] == "REC-06"
+    assert ads.fake.calls == []
+    assert await ads.run_count() == 0
+
+
+async def test_a_stale_approval_is_reported_before_the_copy_is_checked(
+    ads: Ads, guard: FakeGuard
+) -> None:
+    publication_id = await ads.published()
+    await ads.change_copy(caption="Do you have high blood pressure?")
+    guard.refusal = ApprovalNotFreshError(details={"stale_reasons": ["POLICY_CHANGED"]})
+
+    response = await ads.create(publication_id)
+
+    assert response.json()["details"]["reason"] == "APPROVAL_NOT_FRESH"
+
+
+async def test_activating_after_the_approval_went_stale_is_refused_and_sends_nothing(
+    ads: Ads, guard: FakeGuard
+) -> None:
+    run = await ads.paused_run()
+    sent = list(ads.fake.calls)
+    guard.refusal = ApprovalNotFreshError(details={"stale_reasons": ["POLICY_CHANGED"]})
+
+    response = await ads.command(run, "activate", "reviewer-a")
+
+    assert response.status_code == 409
+    assert response.json()["details"]["reason"] == "APPROVAL_NOT_FRESH"
+    assert response.json()["details"]["stale_reasons"] == ["POLICY_CHANGED"]
+    assert ads.fake.calls == sent
+    assert (await ads.read(run["ad_run_id"]))["state"] == "PAUSED"
+
+
+async def test_resuming_after_the_approval_went_stale_is_refused_and_stays_paused(
+    ads: Ads, guard: FakeGuard
+) -> None:
+    run = await ads.active_run()
+    paused = await ads.client.post(
+        f"{AD_RUNS}/{run['ad_run_id']}/pause", headers=ads.headers("publisher-a")
+    )
+    assert paused.status_code == 200, paused.text
+    sent = list(ads.fake.calls)
+    guard.refusal = ApprovalNotFreshError(details={"stale_reasons": ["POLICY_CHANGED"]})
+
+    response = await ads.command(paused.json(), "resume", "reviewer-a")
+
+    assert response.status_code == 409
+    assert response.json()["details"]["reason"] == "APPROVAL_NOT_FRESH"
+    assert ads.fake.calls == sent
+    # The campaign Meta holds is still the paused one: no status call went out.
+    assert ads.fake.status_of(AdStep.CAMPAIGN) == ["PAUSED"]
+    assert (await ads.read(run["ad_run_id"]))["state"] == "PAUSED"
 
 
 async def test_a_replayed_create_does_not_run_the_audience_check_again(ads: Ads) -> None:

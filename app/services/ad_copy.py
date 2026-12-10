@@ -69,6 +69,12 @@ def _condition_patterns(condition: str | None) -> tuple[re.Pattern[str], ...]:
     return tuple(re.compile(rf"{lead}{term}\b", _FLAGS) for lead in _SECOND_PERSON)
 
 
+def study_condition(facts: Mapping[str, object]) -> str | None:
+    """The approved condition of a snapshot's facts; anything but text counts as unknown."""
+    condition = facts.get("condition")
+    return condition if isinstance(condition, str) else None
+
+
 def _refuse(rule: AdCopyRule, field: str, excerpt: str, policy_rule: str) -> AdNotAllowedError:
     return AdNotAllowedError(
         _MESSAGES[rule].format(field=field),
