@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.enums import ExecutionState, Outcome
 from app.models.validation_only import ComponentKind, ComponentStatus, MediaKind
 from app.schemas.validation_only import ComponentReport, ReportBlocker, ReportBlockerCode
+from app.services.validation_only.disclosures import with_found_disclosures
 from app.services.validation_only.ports import (
     ComponentResult,
     ComponentValidator,
@@ -98,7 +99,8 @@ async def run_components(
         if result.component is not kind:
             raise ValueError(f"validator for {kind.value!r} answered for {result.component!r}")
         done[kind] = result
-    return [done[kind] for kind in ORDER]
+    # A disclosure found anywhere in the content covers the caption's and images' own results.
+    return with_found_disclosures([done[kind] for kind in ORDER])
 
 
 def combine(subject: ValidationSubject, results: Sequence[ComponentResult]) -> Combined:

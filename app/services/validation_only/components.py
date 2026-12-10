@@ -49,7 +49,9 @@ from app.services.validation_only.ports import (
 DISCLOSURE_PROVIDER: Final = "nrc7-rules"
 # Policy rules that cite this study-snapshot clause are disclosure rules (REC-07 in the seed).
 DISCLOSURE_CLAUSE: Final = "required_disclosures"
-_EXTRACTORS: Final = (ComponentKind.CAPTION, ComponentKind.IMAGE, ComponentKind.VIDEO)
+# The caption's text is the content itself, read even while its model check runs; media is read
+# by its own component.
+_EXTRACTORS: Final = (ComponentKind.IMAGE, ComponentKind.VIDEO)
 # Which unread component the disclosure check reports first: a pending one makes it wait.
 _UNREAD_RANK: Final[Mapping[ComponentStatus, int]] = {
     ComponentStatus.PENDING: 0,
@@ -87,7 +89,7 @@ class DisclosureCoverageValidator:
                 self.component, "No policy rule with an automated check requires a disclosure."
             )
 
-        texts: list[str] = []
+        texts: list[str] = [] if subject.caption is None else [subject.caption]
         unread: list[ComponentResult] = []
         found_in_media = False
         for kind in _EXTRACTORS:
@@ -228,9 +230,9 @@ class CrossMediaValidator:
     (rules.evaluate_graph_rules_across): a prohibited phrase or study fact split across two
     texts, and age ranges that differ between texts. Rules come from the policy context gathered
     for the texts together (NRC-5), as for the caption; without it the legacy rules decide and
-    it can't pass. Disclosure rules are left out: whether a disclosure in the caption covers the
-    image is not decided here. A semantic rule needs a model check, which does not run in the
-    request, so then it needs review.
+    it can't pass. Disclosure rules are left out: the disclosures component judges them over the
+    whole content (the caption or an image is enough). A semantic rule needs a model check,
+    which does not run in the request, so then it needs review.
 
     Never a pass on text not read: an image still being checked keeps it PENDING, one whose text
     was not read makes it EXTRACTION_FAILED (or that image's status) unless a FAIL was found,

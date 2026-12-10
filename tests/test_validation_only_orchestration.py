@@ -266,7 +266,7 @@ def test_a_component_reports_an_outcome_exactly_when_completed() -> None:
 
 
 async def test_a_missing_validator_is_not_available_never_skipped() -> None:
-    subject = _subject(media=1)
+    subject = _subject(caption=DISCLOSED, media=1)
     validators: dict[ComponentKind, ComponentValidator] = {
         ComponentKind.CAPTION: Fixed(_done(ComponentKind.CAPTION, text=DISCLOSED)),
         ComponentKind.DISCLOSURES: DisclosureCoverageValidator(),

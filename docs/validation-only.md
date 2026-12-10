@@ -49,9 +49,14 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
 - The caption's code checks run in the request; its semantic rules go to the worker (see
   Caption). Without policy context the legacy bundle rules decide and the caption can't pass.
 - Disclosure rules are the policy rules citing the snapshot clause `required_disclosures`
-  (REC-07). Found in any text read: PASS. For an image its NRC-8 rule results count, not its
-  text: REC-07 passed on one image is found. Not in the caption while an image is unread: it
-  takes the image's status.
+  (REC-07). Found in the caption or in an image: PASS (product decision, 10 Dec: for an image
+  post a disclosure in the caption is enough). For an image its NRC-8 rule results count, not
+  its text: REC-07 passed on one image is found. Not in the caption while an image is unread:
+  it takes the image's status. Only content where neither has it is flagged (disclosures FAIL).
+- A disclosure found for the content covers the caption's and each image's own disclosure
+  result: their REC-07 FAIL (or review) becomes PASS with the reason "The required disclosure
+  is elsewhere in the content...", its finding is dropped, and their outcome follows the other
+  rules. An outcome held for another reason (a media hold, unsure OCR, missing context) stays.
 - A pending mandatory component: `state=RUNNING`, `outcome=null`.
 - NOT_AVAILABLE, EXTRACTION_FAILED or RULES_MISSING: a blocker, and the outcome is at best
   NEEDS_REVIEW. FAIL from any component wins.
@@ -74,7 +79,6 @@ runs the code checks and the judge, and stores a `validation_runs` row (input ki
 
 1. `POST .../validation-reports`: the caption is `PENDING`, `components[caption].job_id` names
    the job, `waits_on` is "NRC-7 caption validation job (worker)" and the report is `RUNNING`.
-   The disclosures component waits for the caption's text too.
 2. The worker runs the job. `POST .../refresh` then reads it: the stored run becomes the caption
    result (`validation_run_id`, outcome, rule results, findings, coverage gaps).
 
@@ -121,8 +125,8 @@ is generated and no social account is used.
   image is `EXTRACTION_FAILED`. An image without a storage version is `NOT_AVAILABLE` (the
   worker can't pin it). No approved snapshot or no image rules: `NOT_AVAILABLE` or
   `RULES_MISSING`.
-- The image's own NRC-8 result counts as is: a disclosure missing from the image fails REC-07
-  on the image even when the caption has it, the same as for a generated image.
+- A disclosure missing from the image fails REC-07 in the image's stored NRC-8 run, the same as
+  for a generated image; in the report it is covered when the caption has it (see above).
 - Limits: NRC-8's per-tenant active and daily image limits apply. At the limit the image stays
   `PENDING` (no job) and a later refresh tries again.
 - Several images (once a carousel format exists): each is checked on its own and listed in
@@ -146,8 +150,8 @@ Rules come from the policy context gathered for the texts together, as for the c
 the same request limits apply: a semantic rule without such a hit is UNABLE_TO_ASSESS (no model
 check in a request), so cross-media then needs review. Without policy context the legacy
 checks run and it can't pass. A rule that only requires wording, and every disclosure rule
-(REC-07), are left out: whether a disclosure in the caption covers the image is an open product
-question, not decided here (each image's own REC-07 result and the disclosures component stand).
+(REC-07), are left out: a disclosure is judged over the whole content by the disclosures
+component (caption or image is enough).
 
 - Image still being checked: `PENDING` (`waits_on` the NRC-8 job), so the report waits.
 - Image text not read (OCR failed, a run stored before the text was kept, image validation off,
@@ -239,10 +243,8 @@ cross-media components are real; their tests script only OCR, the judges and sto
 
 | What | Owner | Blocker |
 |---|---|---|
-| Text judge for captions | Dinesh / Firoz | NRC-7 (#31) judges captions in a worker job; these captions are checked in the request, so the model check needs a validation job for client content. |
 | Video component | Firoz | NRC-9 not started. NRC-3 (#54) now stores READY MP4s with probe metadata; NRC-9 needs a transcript/scene validator behind the `video` port, and a video post format (`feed_image` is the only one). |
 | Cross-media with a video | Firoz | NRC-9 transcripts. Images are wired (NRC-8 runs keep their OCR text). |
-| Disclosure in the caption only | Product | Whether a caption disclosure covers the image (REC-07 on the image). Open; cross-media leaves disclosure rules out. |
 | Correction proposals and overlay rendering | Firoz | NRC-11 not started. Port: `CorrectionEngine`. |
 | Carousel | Firoz / Dinesh | No carousel post format in main (NRC-32). `feed_image` takes 1 item. The image component already checks each image and reports per image. |
 | Approval invalidation | Dinesh | NRC-12 not in main. Plug `record_content_change` in as a `ContentChangeHook`. |

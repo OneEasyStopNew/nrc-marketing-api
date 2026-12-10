@@ -1,5 +1,5 @@
 {
-  "_note": "Synthetic examples for NRC-40 validation-only creatives (frontend: NRC-41). Each uploaded image is checked by an NRC-8 image validation job; image.media_checks holds one result per image (job_id while it runs, validation_run_id once stored). cross_media reads the caption with the text each image's run kept and reports only what no text shows alone (a phrase or study fact split across them, age ranges that differ); with a video it is NOT_AVAILABLE until NRC-9. With IMAGE_VALIDATION_MODE=off the image component answers NOT_AVAILABLE. The caption's code checks run in the request; the semantic rules they leave open are checked by an NRC-7 caption validation job on the worker (caption job_id while it runs, validation_run_id once stored); a caption the code checks already fail, or VALIDATION_MODEL_MODE=off, queues no job. Correction examples show the NRC-11 shape (proposals are unavailable until NRC-11 is wired).",
+  "_note": "Synthetic examples for NRC-40 validation-only creatives (frontend: NRC-41). Each uploaded image is checked by an NRC-8 image validation job; image.media_checks holds one result per image (job_id while it runs, validation_run_id once stored). cross_media reads the caption with the text each image's run kept and reports only what no text shows alone (a phrase or study fact split across them, age ranges that differ); with a video it is NOT_AVAILABLE until NRC-9. With IMAGE_VALIDATION_MODE=off the image component answers NOT_AVAILABLE. The caption's code checks run in the request; the semantic rules they leave open are checked by an NRC-7 caption validation job on the worker (caption job_id while it runs, validation_run_id once stored); a caption the code checks already fail, or VALIDATION_MODEL_MODE=off, queues no job. A required disclosure in the caption or in an image is enough for an image post; only content with it in neither is flagged. Correction examples show the NRC-11 shape (proposals are unavailable until NRC-11 is wired).",
   "client_creative_created": {
     "request": "POST /v1/marketing/client-creatives",
     "status": 201,
@@ -1174,11 +1174,19 @@
         {
           "component": "disclosures",
           "mandatory": true,
-          "status": "PENDING",
-          "outcome": null,
-          "detail": "The required disclosure was not found in the text read so far, and the caption content could not be read.",
-          "waits_on": "NRC-7 caption validation job (worker)",
-          "rule_results": [],
+          "status": "COMPLETED",
+          "outcome": "PASS",
+          "detail": "Required disclosure found.",
+          "waits_on": null,
+          "rule_results": [
+            {
+              "rule_id": "REC-07",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            }
+          ],
           "findings": [],
           "coverage_gaps": [],
           "media_checks": [],
@@ -1205,11 +1213,6 @@
           "code": "COMPONENT_PENDING",
           "component": "caption",
           "message": "The caption check is still running."
-        },
-        {
-          "code": "COMPONENT_PENDING",
-          "component": "disclosures",
-          "message": "The disclosures check is still running."
         }
       ],
       "approval_status": "NOT_REQUESTED",

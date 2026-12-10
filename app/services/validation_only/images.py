@@ -115,7 +115,7 @@ class UploadedImageValidator:
                 checks.append(
                     await self._check_one(db, subject, target, policy, item, earlier_check, now)
                 )
-        return _combined(checks)
+        return combined(checks)
 
     async def _check_one(
         self,
@@ -356,7 +356,7 @@ def _settled(status: ComponentStatus, detail: str) -> ComponentResult:
     return ComponentResult(component=ComponentKind.IMAGE, status=status, detail=detail)
 
 
-def _combined(checks: list[MediaCheck]) -> ComponentResult:
+def combined(checks: list[MediaCheck]) -> ComponentResult:
     """One component result from the images' own results (see the module docstring)."""
     several = len(checks) > 1
     pending = [check for check in checks if check.status is ComponentStatus.PENDING]

@@ -33,6 +33,7 @@ from app.services.providers.simulator import SimulatedImageProvider
 from app.services.providers.text_judge import JudgeReply, JudgeRequest
 from app.services.storage import StorageError
 from app.services.validation_only.components import CROSS_MEDIA_PROVIDER
+from app.services.validation_only.disclosures import COVERED_REASON
 from app.services.validation_only.images import IMAGE_WAITS_ON
 from app.services.validations import IMAGE_JOB_KIND, VALIDATION_RUN_EVENT
 from app.workers.connector import ImageValidationHandler, JobRunHandler, run_once
@@ -746,6 +747,92 @@ async def test_a_claim_split_between_image_and_caption_fails_the_report(
     assert (finding["rule_id"], finding["offending_excerpt"]) == ("REC-05", "FREE Treatment")
     assert finding["explanation"].endswith("Split across the image and the caption.")
     assert done["outcome"] == "FAIL"
+
+
+# ---- Disclosures (product decision, 10 Dec): the caption or the image is enough for an image
+# post; only content where neither has it is flagged.
+
+
+def _disclosure_result(results: list[dict[str, Any]]) -> dict[str, Any]:
+    found: dict[str, Any] = next(r for r in results if r["rule_id"] == "REC-07")
+    return found
+
+
+@CAPTION_CAN_PASS
+async def test_a_disclosure_in_the_caption_only_passes_the_image_post(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig(_ocr_of(ELIGIBILITY))
+    asset = await _image(connection, world, rig)
+    creative = await _create(client, auth, world, [asset], caption=CAPTION)
+
+    _, done = await _checked(client, auth, world, sessions, rig, creative)
+
+    # The image's own run fails REC-07; in the report the caption's disclosure covers it.
+    [run] = await _runs(connection, world)
+    stored = _disclosure_result(run.result["rule_results"])
+    assert stored["result"] == "FAIL"
+    [check] = _image_component(done)["media_checks"]
+    covered = _disclosure_result(check["rule_results"])
+    assert (covered["result"], covered["reason"]) == ("PASS", COVERED_REASON)
+    assert "REC-07" not in {f["rule_id"] for f in check["findings"]}
+    assert (check["outcome"], _image_component(done)["outcome"]) == ("PASS", "PASS")
+    assert _component(done, "disclosures")["outcome"] == "PASS"
+    assert (done["outcome"], done["ready_for_approval"]) == ("PASS", True)
+
+
+@CAPTION_CAN_PASS
+async def test_a_disclosure_in_the_image_only_passes_the_image_post(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig()
+    asset = await _image(connection, world, rig)
+    creative = await _create(client, auth, world, [asset], caption=ELIGIBILITY)
+
+    _, done = await _checked(client, auth, world, sessions, rig, creative)
+
+    caption = _component(done, "caption")
+    covered = _disclosure_result(caption["rule_results"])
+    assert (covered["result"], covered["reason"]) == ("PASS", COVERED_REASON)
+    assert "REC-07" not in {f["rule_id"] for f in caption["findings"]}
+    assert caption["outcome"] == "PASS"
+    assert _disclosure_result(_image_component(done)["rule_results"])["result"] == "PASS"
+    assert _component(done, "disclosures")["outcome"] == "PASS"
+    assert (done["outcome"], done["ready_for_approval"]) == ("PASS", True)
+
+
+@CAPTION_CAN_PASS
+async def test_a_disclosure_in_neither_the_caption_nor_the_image_is_flagged(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig(_ocr_of(ELIGIBILITY))
+    asset = await _image(connection, world, rig)
+    creative = await _create(client, auth, world, [asset], caption=ELIGIBILITY)
+
+    _, done = await _checked(client, auth, world, sessions, rig, creative)
+
+    disclosures = _component(done, "disclosures")
+    assert (disclosures["outcome"], disclosures["detail"]) == (
+        "FAIL",
+        "The required disclosure is missing from the caption and the media text.",
+    )
+    assert _disclosure_result(_component(done, "caption")["rule_results"])["result"] == "FAIL"
+    [check] = _image_component(done)["media_checks"]
+    assert _disclosure_result(check["rule_results"])["result"] == "FAIL"
+    assert (done["outcome"], done["ready_for_approval"]) == ("FAIL", False)
+    assert ("OUTCOME_FAIL", None) in _blockers(done)
 
 
 @CAPTION_CAN_PASS
