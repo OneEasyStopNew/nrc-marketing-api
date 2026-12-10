@@ -66,6 +66,14 @@ class VideoProviderConfigError(ValidationJobError):
     code = "VIDEO_PROVIDER_CONFIG"
 
 
+class VideoCostAboveLimitError(ValidationJobError):
+    # Worker-only: the estimated cost per video minute is above VIDEO_MAX_COST_USD_PER_MINUTE. The
+    # estimate is made before any paid call, so nothing was billed; the same video gives the same
+    # estimate, so the job fails at once and is never retried.
+    code = "VIDEO_COST_ABOVE_LIMIT"
+    default_message = "Checking this video would cost more than the limit per video minute."
+
+
 class AuthenticationError(AppError):
     code = "UNAUTHENTICATED"
     default_message = "Authentication is required."

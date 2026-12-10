@@ -264,6 +264,11 @@ class ScriptedJudge:
     guard: Guard | None = None
     started: asyncio.Event = field(default_factory=asyncio.Event)
     hold: asyncio.Event | None = None
+    # What the model would cost for one video, whatever its length (the cost cap tests).
+    price_usd: Decimal = Decimal("0.025")
+
+    def estimate_cost_usd(self, *, duration_ms: int, max_output_tokens: int) -> Decimal:
+        return self.price_usd
 
     async def judge(
         self, video: VideoLocation, prompt: JudgePrompt, *, duration_ms: int
@@ -1815,6 +1820,97 @@ async def test_a_lost_model_answer_is_never_asked_for_again(
     assert _results(done)["REC-01"] == "UNABLE_TO_ASSESS"
     assert any("MODEL_UNAVAILABLE" in r["reason"] for r in done["rule_results"] if r["reason"])
     assert _results(done)["REC-07"] == "PASS"
+
+
+# ---- go-live cost cap per video minute (NRC-9, F85)
+
+# Prices chosen so each part is a round figure: a 4 s clip is 5 frames x 0.002 = 0.010, speech is
+# billed for at least 15 s x 0.001 = 0.015, and the model's estimate is 0.025 (ScriptedJudge).
+_CAP_PRICES = {
+    "video_textract_usd_per_page": Decimal("0.002"),
+    "video_transcribe_usd_per_second": Decimal("0.001"),
+}
+
+
+@pytest.mark.parametrize(
+    ("duration_ms", "audio_codec", "cap", "refused"),
+    [
+        # A clip under a minute is priced as a whole minute, so rounding can't trip the cap.
+        (4000, "aac", Decimal("0.050"), False),  # at the cap
+        (4000, "aac", Decimal("0.049"), True),  # a cent under
+        (4000, "aac", Decimal("0.500"), False),  # the go-live cap
+        (4000, None, Decimal("0.035"), False),  # no sound: no transcription cost, at the cap
+        (4000, None, Decimal("0.034"), True),
+        # 90 s: 91 frames 0.182 + speech 0.090 + model 0.025 = 0.297 over 1.5 minutes = 0.198.
+        (90_000, "aac", Decimal("0.198"), False),
+        (90_000, "aac", Decimal("0.197"), True),
+    ],
+)
+async def test_a_video_above_the_cost_cap_per_minute_is_refused_before_any_paid_call(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    duration_ms: int,
+    audio_codec: str | None,
+    cap: Decimal,
+    refused: bool,
+) -> None:
+    queued = await _queued(
+        client, auth, world, connection, rig, duration_ms=duration_ms, audio_codec=audio_codec
+    )
+
+    await _work(sessions, rig, video_max_cost_usd_per_minute=cap, **_CAP_PRICES)
+
+    job = await _job(sessions, queued.run_id)
+    if refused:
+        assert (job.state, job.failure_code) == (ExecutionState.FAILED, "VIDEO_COST_ABOVE_LIMIT")
+        assert job.attempt_count == 0
+        assert await _run_row(sessions, queued.run_id) is None
+        assert (rig.ocr.calls, rig.transcriber.calls, rig.judge.prompts) == ([], 0, [])
+    else:
+        assert job.state is ExecutionState.SUCCEEDED
+        assert len(rig.judge.prompts) == 1
+
+
+async def test_the_default_cost_cap_lets_a_normal_clip_through(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+
+    assert (await _job(sessions, queued.run_id)).state is ExecutionState.SUCCEEDED
+
+
+async def test_a_simulated_video_model_has_no_cost_to_cap(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.judge.is_simulated = True
+    rig.judge.price_usd = Decimal("99")
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig, video_max_cost_usd_per_minute=Decimal("0.01"))
+
+    assert (await _job(sessions, queued.run_id)).state is ExecutionState.SUCCEEDED
+
+
+def test_the_cost_cap_setting_is_a_positive_decimal_with_the_go_live_default() -> None:
+    assert _live().video_max_cost_usd_per_minute == Decimal("0.50")
+    with pytest.raises(ValueError, match="video_max_cost_usd_per_minute"):
+        _live(video_max_cost_usd_per_minute=Decimal("0"))
 
 
 # ---- acceptance criterion 4: interrupted workers resume without paying twice

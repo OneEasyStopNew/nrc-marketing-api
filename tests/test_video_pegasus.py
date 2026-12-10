@@ -145,6 +145,13 @@ def test_every_supported_video_model_has_a_price() -> None:
     assert cost == Decimal("0.00049") * Decimal("1.5") + Decimal("0.00075")
 
 
+def test_the_estimate_before_the_call_prices_the_video_and_the_longest_answer() -> None:
+    estimate = _judge(FakeBedrock()).estimate_cost_usd(duration_ms=60_000, max_output_tokens=4000)
+
+    # 60 s at $0.00049 per second, plus 4000 answer tokens at $7.50 per million.
+    assert estimate == Decimal("0.0294") + Decimal("0.03")
+
+
 async def test_a_clip_at_the_duration_limit_is_judged_and_one_millisecond_over_is_not() -> None:
     bedrock = FakeBedrock()
 

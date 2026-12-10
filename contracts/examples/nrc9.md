@@ -61,3 +61,8 @@ while video validation is switched off for the environment.
 Provider or configuration faults (for example `VIDEO_PROVIDER_CONFIG`) fail the job on the server
 side. The client sees `state: FAILED` with no result; the safe response is to offer a new check
 and tell support if it repeats. The error codes are not part of the run document.
+
+`VIDEO_COST_ABOVE_LIMIT` is the same kind of failure: the estimated cost of checking the video is
+above the per-video-minute limit, so no provider was called, nothing was billed and the job is not
+retried. The client sees `state: FAILED` with no result; offering the same video again gives the
+same answer, so offer to check a shorter clip or tell support.

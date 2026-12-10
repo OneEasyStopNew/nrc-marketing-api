@@ -36,6 +36,9 @@ class SimulatedVideoJudge:
     def __repr__(self) -> str:
         return "SimulatedVideoJudge()"
 
+    def estimate_cost_usd(self, *, duration_ms: int, max_output_tokens: int) -> Decimal:
+        return Decimal(0)
+
     async def judge(
         self, video: VideoLocation, prompt: JudgePrompt, *, duration_ms: int
     ) -> VideoJudgeReply:

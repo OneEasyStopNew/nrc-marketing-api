@@ -139,6 +139,9 @@ class PegasusVideoJudge:
     def __repr__(self) -> str:
         return f"PegasusVideoJudge(model_id={self.model_id!r})"
 
+    def estimate_cost_usd(self, *, duration_ms: int, max_output_tokens: int) -> Decimal:
+        return estimate_cost_usd(self.model_id, duration_ms, max_output_tokens)
+
     async def judge(
         self, video: VideoLocation, prompt: JudgePrompt, *, duration_ms: int
     ) -> VideoJudgeReply:

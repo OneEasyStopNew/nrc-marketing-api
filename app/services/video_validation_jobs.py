@@ -66,7 +66,15 @@ from app.models.enums import (
 )
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.validations import CoverageGap, VideoCoverage
-from app.services import judging, policies, rules, validation_jobs, validations, video_judging
+from app.services import (
+    judging,
+    policies,
+    rules,
+    validation_jobs,
+    validations,
+    video_cost,
+    video_judging,
+)
 from app.services.jobs import transition
 from app.services.media import MediaRejectedError
 from app.services.policy_context import PolicyContextProvider, StoredManifest
@@ -354,6 +362,7 @@ async def run(
         retry_delay,
     )
     ctx = await _prepare(db, job, version, pin, tools, bucket_owner, settings, now, started)
+    _refuse_above_cost_cap(ctx, tools)
     try:
         if ctx.expired():
             raise _DeadlinePassed
@@ -369,6 +378,23 @@ async def run(
             return outcome
         reason = UNREAD_REASON.format(failure=outcome.value)
         return await _store(db, ctx, _unread(ctx.policy, reason))
+
+
+def _refuse_above_cost_cap(ctx: _JobContext, tools: _Tools) -> None:
+    # Before the first paid stage: the estimate needs only the clip's recorded length. A simulated
+    # model bills nothing, so there is nothing to cap.
+    if tools.judge.is_simulated:
+        return
+    settings = ctx.settings
+    video_cost.refuse_above_cap(
+        model_cost_usd=tools.judge.estimate_cost_usd(
+            duration_ms=ctx.video.duration_ms,
+            max_output_tokens=settings.video_model_max_output_tokens,
+        ),
+        duration_ms=ctx.video.duration_ms,
+        has_audio=ctx.video.has_audio,
+        settings=settings,
+    )
 
 
 def _pin_of(job: Job) -> validations.AssetPin:

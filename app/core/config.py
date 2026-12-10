@@ -500,6 +500,17 @@ class Settings(RetrievalSettings):
     # must be below WORKER_LEASE_SECONDS (default 60) or the worker refuses to start; 45 fits.
     video_model_timeout_seconds: float = Field(default=45, gt=0, le=300)
     video_model_max_output_tokens: int = Field(default=4000, ge=256, le=8000)
+    # Go-live cost cap (Prabhu's cost check, 10 Dec 2026): a video whose estimated cost per video
+    # minute (model, Textract on every sampled frame, Transcribe) is above this fails the job
+    # before any paid call, with VIDEO_COST_ABOVE_LIMIT and no retry. A clip under a minute is
+    # priced as a whole minute. Production sets it in values-production.
+    video_max_cost_usd_per_minute: Decimal = Field(default=Decimal("0.50"), gt=0, le=100)
+    # Prices the estimate uses for the two services whose adapters report no cost (the model's own
+    # price is in providers.pegasus.PEGASUS_PRICES). On-demand, us-east-1, from the AWS price list
+    # read on 2 Dec 2026 (scripts/data/video_eval_prices.json); Transcribe bills at least 15 s.
+    # Re-check before relying on them for a budget.
+    video_textract_usd_per_page: Decimal = Field(default=Decimal("0.0015"), ge=0, le=1)
+    video_transcribe_usd_per_second: Decimal = Field(default=Decimal("0.0001"), ge=0, le=1)
     # Video validations queued or running at once per tenant (separate from the image limit: a
     # video runs ffmpeg, transcription and several model calls, so it is far heavier).
     # The default is a pilot placeholder until the product owner (Vishnu) sets the real quota.
