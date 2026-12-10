@@ -137,12 +137,12 @@ mediaWorker:
     # commit. The deploy workflow pushes, looks up and deploys this same repository and
     # stops if it differs from WORKER_REPOSITORY there.
     repository: 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/media-worker
-  # 0 until the live malware scanner lands (Firoz, NRC-3). MALWARE_SCAN_MODE is live (the
-  # default; the simulator is refused outside local and demo) and the live scanner isn't built
-  # yet, so a pod would exit at start and crash-loop, and `helm upgrade --wait` would fail the
-  # deploy. The Deployment is there; set 1 in the same change that ships the scanner. Until then
-  # uploads stay QUARANTINED (docs/deploy.md, "Media worker").
-  replicas: 0
+  # On (NRC-69). MALWARE_SCAN_MODE is live: the worker reads the GuardDuty Malware Protection
+  # tag (GuardDutyMalwareScanStatus) on the exact object version, in the media and policy
+  # buckets (app.services.scanning.GuardDutyScanner, NRC-3). Only NO_THREATS_FOUND makes an
+  # upload READY; anything else keeps it QUARANTINED or rejects it (docs/deploy.md, "Media
+  # worker"). Check the log line `media worker started scan_engine=guardduty simulated=False`.
+  replicas: 1
   serviceAccount:
     # Existing account with the Pod Identity association nrc-stg-pod-media-worker (S3 on the
     # media, evidence and policy buckets, kms:Decrypt).
@@ -152,8 +152,7 @@ mediaWorker:
 policyWorker:
   name: policy-worker
   # New in staging: nothing ran the policy worker before Helm (Prabhu, 4 Dec). It extracts only
-  # sources whose upload the media worker has made READY, so with the media worker at 0 it starts
-  # and waits; the first policy file is extracted once the live scanner ships.
+  # sources whose upload the media worker has made READY after a clean GuardDuty scan (NRC-69).
   replicas: 1
   serviceAccount:
     # Existing account with the Pod Identity association nrc-stg-pod-policy-worker (S3 on the
