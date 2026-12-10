@@ -2,8 +2,8 @@ name: Deploy staging
 
 # Manual for now: Actions > Deploy staging > Run workflow, from main. Runs the full CI first,
 # builds two images tagged with the commit (the API image and the media worker's, which adds
-# ffmpeg), pushes them to ECR, rebuilds the database and Meta Secrets from Secrets Manager and
-# upgrades the Helm release (deploy/helm-deploy.sh). The release's
+# ffmpeg), pushes them to ECR, rebuilds the database and channel (Meta, Threads, LinkedIn, X)
+# Secrets from Secrets Manager and upgrades the Helm release (deploy/helm-deploy.sh). The release's
 # pre-upgrade job syncs the DB login roles and migrates before any new pod starts;
 # --rollback-on-failure puts the previous pods back if the rollout fails (the schema stays, so
 # migrations must be backward compatible).
@@ -138,7 +138,7 @@ jobs:
 
       # Plain k8s Secrets rebuilt on every deploy (no External Secrets yet). RDS rotates the
       # nrc_admin password, so it is read fresh each time. Values never reach the log or argv.
-      - name: Build the database and Meta Secrets from Secrets Manager
+      - name: Build the database and channel Secrets from Secrets Manager
         env:
           DB_HOST: nrc-stg.proxy-c8pockw8afo3.us-east-1.rds.amazonaws.com
           DB_NAME: marketing
@@ -146,6 +146,10 @@ jobs:
           WORKER_SECRET: nrc/stg/db-worker
           ADMIN_SECRET: arn:aws:secretsmanager:us-east-1:694702802041:secret:rds!cluster-c8ae2ea8-42a2-4575-ba0b-4e1cd7889adf-52QMHO
           META_SECRET: nrc/stg/meta
+          # Optional until infra creates them: a missing one only keeps that channel off.
+          THREADS_SECRET: nrc/stg/threads
+          LINKEDIN_SECRET: nrc/stg/linkedin
+          X_SECRET: nrc/stg/x
         run: |
           set -euo pipefail
           umask 077
@@ -159,6 +163,20 @@ jobs:
               || { echo "secret $1 has no usable '$2'" >&2; return 1; }
           }
           enc() { jq -rn --arg v "$1" '$v | @uri'; }
+          # <secret id>: succeeds when Secrets Manager has the entry, fails when it was never
+          # created (or has no value yet). Any other error (access, throttling) stops the deploy.
+          present() {
+            local err
+            if err="$(aws secretsmanager get-secret-value --secret-id "$1" \
+                --query ARN --output text 2>&1 >/dev/null)"; then
+              return 0
+            fi
+            if grep -q ResourceNotFoundException <<<"$err"; then
+              return 1
+            fi
+            echo "reading secret $1 failed: $err" >&2
+            exit 1
+          }
 
           app_user="$(field "$APP_SECRET" username)"
           app_pass="$(field "$APP_SECRET" password)"
@@ -216,6 +234,26 @@ jobs:
           META_APP_SECRET=$meta_app_secret
           TOKEN_ENCRYPTION_KEY=$token_key
           EOF
+
+          # Threads (NRC-34), LinkedIn (NRC-36), X (NRC-71), for the API and the connector worker.
+          # Optional in the pods (secrets.optional): a missing entry only keeps that channel off.
+          # <secret id> <k8s Secret> <id key> <secret key> <ID ENV> <SECRET ENV>
+          channel_secret() {
+            local id secret
+            if ! present "$1"; then
+              echo "::notice::$1 is not in Secrets Manager yet: Secret $2 not built, that channel stays off"
+              return 0
+            fi
+            id="$(field "$1" "$3")"
+            secret="$(field "$1" "$4")"
+            echo "::add-mask::$secret"
+            printf '%s=%s\n%s=%s\n' "$5" "$id" "$6" "$secret" | apply_secret "$2"
+          }
+          channel_secret "$THREADS_SECRET" marketing-threads app_id app_secret \
+            THREADS_APP_ID THREADS_APP_SECRET
+          channel_secret "$LINKEDIN_SECRET" marketing-linkedin client_id client_secret \
+            LINKEDIN_CLIENT_ID LINKEDIN_CLIENT_SECRET
+          channel_secret "$X_SECRET" marketing-x client_id client_secret X_CLIENT_ID X_CLIENT_SECRET
 
       # What is in the way of the release, read-only. On the first Helm deploy these are the old
       # plain manifests' objects; the next step hands them over only when the run asks for it.

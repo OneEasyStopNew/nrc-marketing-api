@@ -247,10 +247,16 @@ jobs:
             "1 true true 256Mi 1536Mi"
           expect "no service account created for the existing worker accounts" \
             '[select(.kind == "ServiceAccount") | .metadata.name] | join(",")' nrc-marketing-migrations
-          # Meta (NRC-13): the API and the connector worker read marketing-meta; nothing else does.
+          # Meta (NRC-13), Threads, LinkedIn and X: the API and the connector worker read the
+          # channel Secrets; nothing else does.
           expect "Secrets per workload" \
-            '[select(.kind == "Deployment" or .kind == "Job") | .metadata.name + "=" + ([.spec.template.spec.containers[].envFrom[] | select(has("secretRef")) | .secretRef.name] | unique | join("+"))] | sort | join(",")' \
-            connector-worker=marketing-db-worker+marketing-meta,marketing-api=marketing-db-app+marketing-meta,media-worker=marketing-db-worker,nrc-marketing-api-migrations=marketing-db-admin,policy-worker=marketing-db-worker
+            '[select(.kind == "Deployment" or .kind == "Job") | .metadata.name + "=" + ([.spec.template.spec.containers[].envFrom[] | select(has("secretRef")) | .secretRef.name] | sort | unique | join("+"))] | sort | join(",")' \
+            connector-worker=marketing-db-worker+marketing-linkedin+marketing-meta+marketing-threads+marketing-x,marketing-api=marketing-db-app+marketing-linkedin+marketing-meta+marketing-threads+marketing-x,media-worker=marketing-db-worker,nrc-marketing-api-migrations=marketing-db-admin,policy-worker=marketing-db-worker
+          # Infra creates nrc/stg/threads, linkedin and x later: until then the deploy builds no
+          # Secret and the pods must still start. Meta and the databases stay required.
+          expect "only the Threads, LinkedIn and X Secrets are optional" \
+            '[select(.kind == "Deployment" or .kind == "Job" or .kind == "CronJob") | (.spec.template.spec.containers // .spec.jobTemplate.spec.template.spec.containers)[].envFrom[] | select(has("secretRef")) | .secretRef.name + "=" + ((.secretRef.optional // false) | tostring)] | sort | unique | join(",")' \
+            marketing-db-admin=false,marketing-db-app=false,marketing-db-worker=false,marketing-linkedin=true,marketing-meta=false,marketing-threads=true,marketing-x=true
           helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" "${images[@]}" \
             --set api.targetGroupBinding.name=old-binding > "$staging"
           expect "binding name can match an existing binding" \

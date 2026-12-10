@@ -50,7 +50,8 @@ alerts:
     severity: warning
     what: Events closed without success (our dead-letter equivalent; there are no SQS DLQs yet).
     signal:
-      log: '{ $.logger = "app.workers.connector" && $.message = "no handler for event*" }'
+      # No logger clause: the worker runs as python -m app.workers.connector (logger "__main__").
+      log: '{ $.message = "no handler for event*" }'
       sql: >-
         SELECT last_error_code, count(*) FROM outbox_events
         WHERE processed_at > now() - interval '1 hour'
@@ -64,7 +65,7 @@ alerts:
     severity: warning
     what: Handlers raising (each one becomes a failed attempt when its lease expires).
     signal:
-      log: '{ $.logger = "app.workers.connector" && ($.message = "job event failed*" || $.message = "connector iteration failed*") }'
+      log: '{ $.message = "job event failed*" || $.message = "connector iteration failed*" }'
     threshold: "> 5 in 10m"
     for: 0m
     status: log-line
@@ -112,6 +113,70 @@ alerts:
     for: 0m
     status: sql
     runbook: docs/runbooks/provider-outage.md
+
+  # ---- Publishing and ads (log lines in app/workers/publications.py, app/services/ad_runs.py,
+  # app/services/ad_spend.py and app/workers/ad_spend.py; tests/test_monitoring_alerts.py checks
+  # every message here is still logged by the app).
+  - name: PublicationOutcomeUnknown
+    severity: warning
+    what: A post may have reached the network but no reliable answer came back (UNKNOWN); it is never resent on its own.
+    signal:
+      log: '{ $.logger = "app.workers.publications" && ($.message = "publication metric=publication.outcome_unknown *" || $.message = "publication needs operator review*" || $.message = "publication still unknown, stopped for review*") }'
+    threshold: "> 0"
+    for: 0m
+    status: log-line
+    runbook: docs/runbooks/publication-unknown.md
+
+  - name: AdRunOutcomeUnknown
+    severity: warning
+    what: A Meta ads call lost its answer (create step, activation, budget change or pause); the run is UNKNOWN until reconciled.
+    signal:
+      log: '{ $.logger = "app.services.ad_runs" && $.message = "ad run outcome unknown run=*" }'
+    threshold: "> 0"
+    for: 0m
+    status: log-line
+    runbook: docs/ads.md#alerts
+
+  - name: AdPauseUnconfirmed
+    severity: critical
+    what: A pause reached Meta without a reliable answer (code PAUSE_UNCONFIRMED); the campaign may still be spending.
+    signal:
+      log: '{ $.logger = "app.services.ad_runs" && $.message = "ad run outcome unknown run=*" && $.message = "*code=PAUSE_UNCONFIRMED" }'
+    threshold: "> 0"
+    for: 0m
+    status: log-line
+    runbook: docs/ads.md#alerts
+
+  - name: AdPauseRefused
+    severity: critical
+    what: The worker's auto-pause (emergency stop, recruitment ended) was refused, or a campaign could not be re-paused after a pause overtook an activation; the ad may still be spending.
+    signal:
+      log: '{ $.logger = "app.services.ad_runs" && ($.message = "auto-pause failed run=*" || $.message = "re-pause after an overtaken activation failed run=*") }'
+    threshold: "> 0"
+    for: 0m
+    status: log-line
+    runbook: docs/ads.md#alerts
+
+  - name: AdSpendSyncFailing
+    severity: warning
+    what: Ad spend syncs failing (Meta error, token, report too large, internal error; THROTTLED too); the stored spend goes stale.
+    signal:
+      # The job runs as python -m app.workers.ad_spend, so its own lines carry logger "__main__".
+      log: '{ $.message = "ad spend sync failed tenant=*" || $.message = "ad spend sync could not record its end*" || $.message = "ad spend sync crashed*" }'
+    threshold: "> 3 in 1h"
+    for: 0m
+    status: log-line
+    runbook: docs/meta-ads-spend.md#alerts
+
+  - name: AdSpendSyncRefusedToStart
+    severity: critical
+    what: The ad spend sync CronJob exits at start (Meta app id, secret, token key or worker database URL missing); no spend is read.
+    signal:
+      log: '{ $.message = "ad spend sync refused to start*" }'
+    threshold: "> 0"
+    for: 0m
+    status: log-line
+    runbook: docs/meta-ads-spend.md#alerts
 
   # ---- Spend and quotas
   - name: ProviderBudgetNearlyUsed

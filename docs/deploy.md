@@ -120,10 +120,24 @@ Manager login secrets with `username` and `password`; every URL goes through RDS
 | `marketing-db-worker` | `DATABASE_URL`, `WORKER_DATABASE_URL`, `KEDA_DATABASE_URL` | connector, media and policy workers, ad spend sync job | `nrc/stg/db-worker` (the workers connect only with `WORKER_DATABASE_URL`) |
 | `marketing-db-admin` | `MIGRATION_DATABASE_URL`, `APP_DB_PASSWORD`, `WORKER_DB_PASSWORD` | migration job | the RDS-managed nrc_admin secret, plus the two passwords above |
 | `marketing-meta` | `META_APP_ID`, `META_APP_SECRET`, `TOKEN_ENCRYPTION_KEY` | API (connect flow, sealing tokens), connector worker (publishing with them), ad spend sync job (reading spend with them) | `nrc/stg/meta` keys `app_id`, `app_secret`, `token_encryption_key` |
+| `marketing-threads` (optional) | `THREADS_APP_ID`, `THREADS_APP_SECRET` | API (connect flow), connector worker (publishing) | `nrc/stg/threads` keys `app_id`, `app_secret` |
+| `marketing-linkedin` (optional) | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` | API (connect flow), connector worker (publishing) | `nrc/stg/linkedin` keys `client_id`, `client_secret` |
+| `marketing-x` (optional) | `X_CLIENT_ID`, `X_CLIENT_SECRET` | API (connect flow), connector worker (publishing) | `nrc/stg/x` keys `client_id`, `client_secret` |
 
 Every value must be non-empty and on one line, or the step stops and names the secret and key
 (never the value). The deploy role needs `secretsmanager:GetSecretValue` on `nrc/stg/meta` as
 well as on the database secrets.
+
+The three optional ones may be missing: when Secrets Manager has no `nrc/stg/threads` (or
+`linkedin`, `x`) the step logs a notice and builds no Secret, and the pods reference it with
+`optional: true` (`secrets.optional`), so they start anyway. That channel then stays off:
+connecting answers 501 and its posts are BLOCKED with `PUBLISHING_DISABLED`. Pods read a
+Secret only when they start: once infra creates the entry, the next deploy of a new commit
+builds the Secret and rolls the pods; a redeploy of the same commit needs a restart of the API
+and the connector worker. The callback URIs and modes are plain values
+(`THREADS_OAUTH_REDIRECT_URI`, `LINKEDIN_OAUTH_REDIRECT_URI`, `X_OAUTH_REDIRECT_URI`,
+`THREADS_APP_MODE`, `LINKEDIN_APP_MODE`, `X_ACCESS_MODE`) and each callback URI must be
+registered in that network's app.
 
 Meta (NRC-13): the staging Meta app belongs to OctavoLab and is in development mode
 (`META_APP_MODE=development`): only people with a role on the app can connect. The registered

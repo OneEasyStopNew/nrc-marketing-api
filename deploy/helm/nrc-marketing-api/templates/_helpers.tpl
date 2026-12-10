@@ -35,8 +35,10 @@ app.kubernetes.io/component: {{ .component }}
 {{ required "image.repository is required" $repository }}:{{ $tag }}
 {{- end -}}
 
-{{/* envFrom for one workload: the shared ConfigMap (unless skipped) plus its Secrets. */}}
+{{/* envFrom for one workload: the shared ConfigMap (unless skipped) plus its Secrets. A Secret
+in secrets.optional may be absent: the pod starts without it and the app keeps that channel off. */}}
 {{- define "nrc.envFrom" -}}
+{{- $optional := .root.Values.secrets.optional | default (list) -}}
 {{- if not .skipConfig }}
 - configMapRef:
     name: {{ .root.Release.Name }}-env
@@ -44,6 +46,9 @@ app.kubernetes.io/component: {{ .component }}
 {{- range .secrets }}
 - secretRef:
     name: {{ . }}
+    {{- if has . $optional }}
+    optional: true
+    {{- end }}
 {{- end }}
 {{- end -}}
 
