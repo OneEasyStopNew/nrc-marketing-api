@@ -101,18 +101,20 @@ async def _snapshots(connection: AsyncConnection, world: World) -> list[Any]:
 
 
 async def _footprint(connection: AsyncConnection, tenant_id: UUID) -> tuple[Any, ...]:
+    # The owner sees every tenant, so each count names the tenant.
     # Everything a study save writes: studies (and their titles), snapshots, study.changed
     # events and the members given each study. Equal before and after means nothing was saved.
     [row] = await owner_sql(
         connection,
         tenant_id,
-        "SELECT (SELECT count(*) FROM studies) AS studies, "
+        "SELECT (SELECT count(*) FROM studies WHERE tenant_id = :t) AS studies, "
         "(SELECT string_agg(external_ref || '=' || title, '|' ORDER BY external_ref) "
-        " FROM studies WHERE external_ref IS NOT NULL) AS titles, "
-        "(SELECT count(*) FROM study_snapshots) AS snapshots, "
-        "(SELECT count(*) FROM outbox_events WHERE event_type = :event) AS events, "
-        "(SELECT count(*) FROM membership_studies) AS grants",
-        {"event": STUDY_CHANGED_EVENT},
+        " FROM studies WHERE tenant_id = :t AND external_ref IS NOT NULL) AS titles, "
+        "(SELECT count(*) FROM study_snapshots WHERE tenant_id = :t) AS snapshots, "
+        "(SELECT count(*) FROM outbox_events WHERE tenant_id = :t AND event_type = :event) "
+        " AS events, "
+        "(SELECT count(*) FROM membership_studies WHERE tenant_id = :t) AS grants",
+        {"t": tenant_id, "event": STUDY_CHANGED_EVENT},
     )
     return tuple(row)
 
@@ -426,6 +428,71 @@ async def test_a_mixed_csv_over_saved_studies_is_refused_whole(
     assert await _footprint(connection, world.a.tenant_id) == before
     versions = {(r.external_ref, r.version) for r in await _snapshots(connection, world)}
     assert versions == {("ECP-301101", 1), ("ECP-301102", 1), ("ECP-301103", 1)}
+
+
+async def test_another_tenant_can_not_read_edit_or_import_into_a_study(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    admin: dict[str, str],
+) -> None:
+    async with owner_session(connection, world.b.tenant_id) as db:
+        db.add(Membership(tenant_id=world.b.tenant_id, user_sub="admin-b", roles=["admin"]))
+    admin_b = auth("admin-b", world.b.tenant_id)
+    created = (await client.post(STUDIES, headers=admin, json=_study())).json()
+    url = f"{STUDIES}/{created['study_id']}"
+    a_before = await _footprint(connection, world.a.tenant_id)
+
+    # Tenant B's admin: A's study is not found, and the same source id makes B's own study.
+    read = await client.get(url, headers=admin_b)
+    history = await client.get(f"{url}/snapshots", headers=admin_b)
+    edit = await client.post(f"{url}/snapshots", headers=admin_b, json=_edit(_study()))
+    imported = await client.post(
+        IMPORT, headers=admin_b, json=_import(_csv(_row("ECP-301001", "B's study")), commit=True)
+    )
+    # Callers who are not members of tenant A are refused there.
+    outsiders = [
+        auth("admin-b", world.a.tenant_id),
+        auth("not-a-member", world.a.tenant_id),
+    ]
+    refused = [
+        response.status_code
+        for headers in outsiders
+        for response in (
+            await client.get(url, headers=headers),
+            await client.post(f"{url}/snapshots", headers=headers, json=_edit(_study())),
+            await client.post(STUDIES, headers=headers, json=_study(external_ref="ECP-9")),
+            await client.post(IMPORT, headers=headers, json=_import(THREE, commit=True)),
+        )
+    ]
+
+    assert [read.status_code, history.status_code, edit.status_code] == [404, 404, 404]
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["rows"][0]["result"] == "created"
+    assert imported.json()["rows"][0]["study_id"] != created["study_id"]
+    assert refused == [403] * 8
+    assert await _footprint(connection, world.a.tenant_id) == a_before
+    # A's new study went to exactly A's active members; B's members never got it.
+    granted = await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "SELECT ms.user_sub, m.tenant_id FROM membership_studies ms "
+        "JOIN memberships m ON m.tenant_id = ms.tenant_id AND m.user_sub = ms.user_sub "
+        "WHERE ms.study_id = :id",
+        {"id": created["study_id"]},
+    )
+    members = await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "SELECT user_sub FROM memberships WHERE is_active AND tenant_id = :t",
+        {"t": world.a.tenant_id},
+    )
+    assert {row.user_sub for row in granted} == {row.user_sub for row in members}
+    assert {row.tenant_id for row in granted} == {world.a.tenant_id}
+    assert not {"admin-b", "creator-b"} & {row.user_sub for row in granted}
+    listed_b = await _listed(client, auth("creator-b", world.b.tenant_id))
+    assert listed_b["ECP-301001"]["study_id"] == imported.json()["rows"][0]["study_id"]
 
 
 async def test_files_that_are_not_study_csvs_are_refused(
