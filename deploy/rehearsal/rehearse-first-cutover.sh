@@ -208,7 +208,12 @@ for secret in marketing-db-app marketing-db-worker marketing-db-admin marketing-
   # Rehearsal only: the stand-in image reads nothing from them.
   k create secret generic "$secret" --from-literal=REHEARSAL=1
 done
-k apply -f "$HERE/old-manifests.yaml"
+# Client-side apply, as staging's manifests were applied: that is what leaves the
+# kubectl-client-side-apply owners the deploy drops. Newer kubectl can default to server-side,
+# which leaves none, so the field-owner steps below would have nothing to do.
+k apply --server-side=false -f "$HERE/old-manifests.yaml"
+expect "old Service has the client-side apply owner" \
+  "$(has_manager service/marketing-api kubectl-client-side-apply)" yes
 k rollout status deployment/marketing-api deployment/connector-worker --timeout=120s
 # Another app next to ours; it never gets ready, so wait for its pod to run, not for a rollout.
 k apply -f "$HERE/other-app.yaml"
@@ -253,7 +258,7 @@ t="$(now)"
 run_deploy fail good CUTOVER=allow
 grep -q "the chart doesn't create them: policy-worker" "$LOG" || fail "refused for another reason"
 yq 'select(.kind == "ServiceAccount" and .metadata.name == "policy-worker")' \
-  "$HERE/old-manifests.yaml" | k apply -f -
+  "$HERE/old-manifests.yaml" | k apply --server-side=false -f -
 expect_old_untouched
 expect_no_failed_requests "$t"
 
@@ -305,6 +310,8 @@ RACE='kubectl -n "$NAMESPACE" annotate "$1" rehearsal.nrc/touched="$(date +%s%N)
 run_deploy ok good CUTOVER=allow FIELD_OWNER_RACE_HOOK="$RACE"
 grep -q "service/marketing-api: changed while dropping the old field owners" "$LOG" \
   || fail "the concurrent update on the Service was not noticed"
+grep -q "service/marketing-api: dropped field owners left by the old manifests" "$LOG" \
+  || fail "the old field owners were not dropped from the Service after reading it again"
 expect "release deployed" "$(release_state)" "1 deployed"
 expect "Service adopted in place" "$(uid service/marketing-api)" "$SVC_UID"
 expect "Service now Helm's" "$(helm_owned service/marketing-api)" yes
