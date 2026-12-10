@@ -1,9 +1,11 @@
-"""Recruitment figures from NRC's imported totals (NRC-54): what ad spend and ad runs show.
+"""Recruitment figures from the recorded totals (NRC-54): what ad spend and ad runs show.
 
-Totals are summed per campaign code in SQL; a group of codes (a campaign, a study, a site) adds
-its distinct codes' totals, so a code shared by two runs is never counted twice. No imported day
-for the codes means NOT_REPORTED with null counts, never zeros. Cost per enrolled is the spend
-of the same days divided by enrolled, null when nothing is enrolled or no spend is synced.
+leads, screened and enrolled are the lead, screened and enrolled stage groups, whichever source
+wrote them (the recruitment module or a manual import). Totals are summed per campaign code in
+SQL; a group of codes (a campaign, a study, a site) adds its distinct codes' totals, so a code
+shared by two runs is never counted twice. No recorded day for the codes means NOT_REPORTED with
+null counts, never zeros. Cost per enrolled is the spend of the same days (the ad account's
+days, as the totals) divided by enrolled, null when nothing is enrolled or no spend is synced.
 """
 
 from collections.abc import Collection, Iterable, Mapping
@@ -24,7 +26,7 @@ _CENTS: Final = Decimal("0.01")
 
 @dataclass(frozen=True, slots=True)
 class Totals:
-    # Imported totals of one or more campaign codes over some days.
+    # Recorded totals of one or more campaign codes over some days.
 
     days: int
     leads: int
@@ -56,7 +58,7 @@ async def totals_by_code(
     codes: Collection[str],
     window: tuple[date, date] | None,
 ) -> dict[str, Totals]:
-    # Each code's imported totals over the window's days (every day when window is None).
+    # Each code's recorded totals over the window's days (every day when window is None).
     if not codes:
         return {}
     where = [RecruitmentResult.tenant_id == tenant_id, RecruitmentResult.campaign_code.in_(codes)]
@@ -67,7 +69,7 @@ async def totals_by_code(
             RecruitmentResult.campaign_code,
             func.count().label("days"),
             # SUM of an integer is bigint in Postgres; kept as one.
-            cast(func.sum(RecruitmentResult.leads), BigInteger).label("leads"),
+            cast(func.sum(RecruitmentResult.lead), BigInteger).label("leads"),
             cast(func.sum(RecruitmentResult.screened), BigInteger).label("screened"),
             cast(func.sum(RecruitmentResult.enrolled), BigInteger).label("enrolled"),
             func.min(RecruitmentResult.result_date).label("first_day"),

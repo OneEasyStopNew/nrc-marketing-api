@@ -158,6 +158,8 @@ class AdRun(Base):
         ),
         CheckConstraint("end_at > start_at", name="dates_in_order"),
         Index("ix_ad_runs_tenant_id_created_at", "tenant_id", "created_at"),
+        # NRC-54's recruitment writer finds a campaign code's runs (and their ad account).
+        Index("ix_ad_runs_campaign_code", "tenant_id", "campaign_code"),
         # The sweep and the monthly cap read the runs that may still spend.
         Index(
             "ix_ad_runs_tenant_id_study_id_live",

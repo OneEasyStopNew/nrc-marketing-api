@@ -282,6 +282,10 @@ class Settings(RetrievalSettings):
     # Ad spend sync (NRC-54). Off unless set: the scheduled job (python -m app.workers.ad_spend)
     # then exits without calling Meta, and asking for a sync (POST .../ad-spend/sync) answers 501.
     ad_spend_sync_enabled: bool = False
+    # Manual recruitment results import (NRC-54). Off unless set: NRC Connect's recruitment module
+    # is the system of record and writes the totals itself. While off, the import endpoints
+    # answer 501 RECRUITMENT_IMPORT_DISABLED; reading the totals is not affected.
+    recruitment_import_enabled: bool = False
     # A set's ad account is synced again this long after its last successful sync.
     ad_spend_sync_interval_seconds: int = Field(default=3600, ge=300, le=86_400)
     # Days read again on every sync (Meta revises recent days as attribution settles), and days

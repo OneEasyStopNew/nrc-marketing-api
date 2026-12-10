@@ -19356,7 +19356,7 @@
           "recruitment-results"
         ],
         "summary": "Import recruitment totals per campaign code and day, as JSON rows (dry run first)",
-        "description": "Publishers and admins. Columns: exactly campaign_code, date (YYYY-MM-DD, the ad account's day), leads, screened, enrolled. Totals only: a column that looks like patient data (name, birth date, phone, e-mail, address, MRN, ...) or any other column refuses the whole file (422). Each row needs a campaign code on an ad run you can see (others are listed in unknown_campaign_codes), a date not in the future and whole counts with enrolled <= screened <= leads. dry_run (the default) reports what would change and saves nothing; otherwise the rows are saved only when none is refused (outcome REFUSED). A row replaces that day's totals for its code, so the same file again reports every row unchanged. Every run is audited (GET /recruitment-results/imports).",
+        "description": "Admins only, and only where RECRUITMENT_IMPORT_ENABLED is on (501 otherwise): NRC Connect's recruitment module is the system of record. Columns: exactly campaign_code, date (YYYY-MM-DD, the ad account's day, the same days as its spend), lead, contacted, screened, enrolled, not_eligible, lost: how many people reached each stage group that day. Totals only: a column that looks like patient data (name, birth date, phone, e-mail, address, MRN, ...) or any other column refuses the whole file (422). A row whose campaign code is on no ad run in the tenant (an ad made outside the module) is skipped and listed in unknown_campaign_codes; the rest go ahead. Any other row problem (a bad date or count, a day after the ad account's today, the same code and day twice) refuses the run (outcome REFUSED, nothing saved). dry_run (the default) reports what would change and saves nothing. A row replaces that day's totals for its code, so the same file again reports every row unchanged. Every run is audited (GET /recruitment-results/imports).",
         "operationId": "import_recruitment_results",
         "security": [
           {
@@ -19437,6 +19437,16 @@
                 }
               }
             }
+          },
+          "501": {
+            "description": "RECRUITMENT_IMPORT_DISABLED: the import is switched off here (RECRUITMENT_IMPORT_ENABLED, off by default). Nothing is read or audited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -19447,7 +19457,7 @@
           "recruitment-results"
         ],
         "summary": "Import recruitment totals per campaign code and day from a CSV file (dry run first)",
-        "description": "The file is the request body, Content-Type text/csv (UTF-8, at most 512 KiB, header row first). Publishers and admins. Columns: exactly campaign_code, date (YYYY-MM-DD, the ad account's day), leads, screened, enrolled. Totals only: a column that looks like patient data (name, birth date, phone, e-mail, address, MRN, ...) or any other column refuses the whole file (422). Each row needs a campaign code on an ad run you can see (others are listed in unknown_campaign_codes), a date not in the future and whole counts with enrolled <= screened <= leads. dry_run (the default) reports what would change and saves nothing; otherwise the rows are saved only when none is refused (outcome REFUSED). A row replaces that day's totals for its code, so the same file again reports every row unchanged. Every run is audited (GET /recruitment-results/imports).",
+        "description": "The file is the request body, Content-Type text/csv (UTF-8, at most 512 KiB, header row first). Admins only, and only where RECRUITMENT_IMPORT_ENABLED is on (501 otherwise): NRC Connect's recruitment module is the system of record. Columns: exactly campaign_code, date (YYYY-MM-DD, the ad account's day, the same days as its spend), lead, contacted, screened, enrolled, not_eligible, lost: how many people reached each stage group that day. Totals only: a column that looks like patient data (name, birth date, phone, e-mail, address, MRN, ...) or any other column refuses the whole file (422). A row whose campaign code is on no ad run in the tenant (an ad made outside the module) is skipped and listed in unknown_campaign_codes; the rest go ahead. Any other row problem (a bad date or count, a day after the ad account's today, the same code and day twice) refuses the run (outcome REFUSED, nothing saved). dry_run (the default) reports what would change and saves nothing. A row replaces that day's totals for its code, so the same file again reports every row unchanged. Every run is audited (GET /recruitment-results/imports).",
         "operationId": "import_recruitment_results_csv",
         "security": [
           {
@@ -19456,7 +19466,7 @@
         ],
         "parameters": [
           {
-            "name": "source",
+            "name": "label",
             "in": "query",
             "required": true,
             "schema": {
@@ -19464,10 +19474,10 @@
               "minLength": 1,
               "maxLength": 120,
               "pattern": "^[^\\x00-\\x1f\\x7f]+$",
-              "description": "Where the figures come from.",
-              "title": "Source"
+              "description": "Your name for these figures.",
+              "title": "Label"
             },
-            "description": "Where the figures come from."
+            "description": "Your name for these figures."
           },
           {
             "name": "dry_run",
@@ -19544,6 +19554,16 @@
                 }
               }
             }
+          },
+          "501": {
+            "description": "RECRUITMENT_IMPORT_DISABLED: the import is switched off here (RECRUITMENT_IMPORT_ENABLED, off by default). Nothing is read or audited.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -19553,7 +19573,7 @@
               "schema": {
                 "type": "string"
               },
-              "example": "campaign_code,date,leads,screened,enrolled\nnrc-3f6b2c1e8d4a,2026-12-15,14,6,2\n"
+              "example": "campaign_code,date,lead,contacted,screened,enrolled,not_eligible,lost\nnrc-3f6b2c1e8d4a,2026-12-15,14,9,6,2,3,1\n"
             }
           }
         }
@@ -19564,8 +19584,8 @@
         "tags": [
           "recruitment-results"
         ],
-        "summary": "Import runs, newest first: applied, dry runs and refused files",
-        "description": "Publishers and admins. Who imported what and when, with the outcome and counts.",
+        "summary": "Write runs, newest first: imports (applied, dry runs, refused) and module writes",
+        "description": "Admins. Who wrote which totals and when, from which source (manual_import or recruitment_module), with the outcome and counts. Readable while the import is off.",
         "operationId": "list_recruitment_imports",
         "security": [
           {
@@ -19666,8 +19686,8 @@
         "tags": [
           "recruitment-results"
         ],
-        "summary": "Imported totals per campaign code and day",
-        "description": "Codes of the ad runs you can see, ordered by day then code. A day without a row was not reported (not zero).",
+        "summary": "Recorded totals per campaign code and day, by stage group",
+        "description": "Codes of the ad runs you can see, ordered by day then code, with the source that wrote them. A day without a row was not reported (not zero).",
         "operationId": "list_recruitment_results",
         "security": [
           {
@@ -19810,7 +19830,7 @@
           "recruitment-results"
         ],
         "summary": "Spend, leads, screened, enrolled and cost per enrolled per study and per site",
-        "description": "Over the ad runs you can see that have a campaign code: each run's ad spend (synced from Meta) and NRC's imported totals for the window's days. Sites are the runs' site presets. recruitment.status NOT_REPORTED means nothing imported yet (never 0).",
+        "description": "Over the ad runs you can see that have a campaign code: each run's ad spend (synced from Meta) and the recorded totals for the window's days (the ad accounts' days). Sites are the runs' site presets. recruitment.status NOT_REPORTED means nothing recorded yet (never 0).",
         "operationId": "get_recruitment_summary",
         "security": [
           {
@@ -20823,7 +20843,7 @@
           },
           "recruitment": {
             "$ref": "#/components/schemas/RecruitmentFigures",
-            "description": "NRC's imported totals for the campaign codes of the ad runs on this campaign, same days; cost_per_enrolled is metrics.spend / enrolled."
+            "description": "Recorded recruitment totals for the campaign codes of the ad runs on this campaign, same days; cost_per_enrolled is metrics.spend / enrolled."
           },
           "last_seen_at": {
             "type": "string",
@@ -21035,7 +21055,7 @@
           },
           "recruitment": {
             "$ref": "#/components/schemas/RecruitmentFigures",
-            "description": "NRC's imported totals for the campaign code of the ad run of this ad."
+            "description": "Recorded recruitment totals for the campaign code of the ad run of this ad."
           },
           "last_seen_at": {
             "type": "string",
@@ -21574,7 +21594,7 @@
           },
           "recruitment": {
             "$ref": "#/components/schemas/RecruitmentFigures",
-            "description": "NRC-54: leads, screened and enrolled imported for the run's campaign code (every day), and spend / enrolled. NOT_REPORTED until NRC's figures are imported."
+            "description": "NRC-54: leads, screened and enrolled recorded for the run's campaign code (every day), and spend / enrolled. NOT_REPORTED until totals are recorded."
           }
         },
         "type": "object",
@@ -21594,7 +21614,7 @@
           "recruitment"
         ],
         "title": "AdRunResultsRead",
-        "description": "NRC-63: what one ad brought in: NRC-54's synced Meta figures for its ad id, and NRC's\nimported recruitment totals for its campaign code."
+        "description": "NRC-63: what one ad brought in: NRC-54's synced Meta figures for its ad id, and NRC's\nrecorded recruitment totals for its campaign code."
       },
       "AdRunState": {
         "type": "string",
@@ -21832,7 +21852,7 @@
           },
           "recruitment": {
             "$ref": "#/components/schemas/RecruitmentFigures",
-            "description": "NRC's imported totals for the campaign codes of every ad run on this ad account, same days; spend and cost_per_enrolled count those runs' campaigns only."
+            "description": "Recorded recruitment totals for the campaign codes of every ad run on this ad account, same days; spend and cost_per_enrolled count those runs' campaigns only."
           },
           "pending": {
             "items": {
@@ -21840,7 +21860,7 @@
             },
             "type": "array",
             "title": "Pending",
-            "description": "Figures the API can't give yet; empty since recruitment results are imported (NRC-54)."
+            "description": "Figures the API can't give yet; empty since recruitment results are recorded (NRC-54)."
           }
         },
         "type": "object",
@@ -28694,7 +28714,7 @@
           "REFUSED"
         ],
         "title": "ImportOutcome",
-        "description": "What one import run did. Shown to the UI, so the values are part of the API.\n\nAPPLIED: the totals were saved (a file whose rows all match the stored totals is APPLIED\nwith nothing changed). DRY_RUN: checked and reported, nothing saved. REFUSED: the file or\none of its rows was refused, nothing saved."
+        "description": "What one write run did. Shown to the UI, so the values are part of the API.\n\nAPPLIED: the totals were saved (a run whose rows all match the stored totals, or were all\nskipped, is APPLIED with nothing changed). DRY_RUN: checked and reported, nothing saved.\nREFUSED: the file or one of its rows was refused, nothing saved."
       },
       "ImportRowResult": {
         "type": "string",
@@ -28702,6 +28722,7 @@
           "created",
           "updated",
           "unchanged",
+          "skipped",
           "refused"
         ],
         "title": "ImportRowResult"
@@ -28710,10 +28731,11 @@
         "type": "string",
         "enum": [
           "CSV",
-          "JSON"
+          "JSON",
+          "MODULE"
         ],
         "title": "ImportVia",
-        "description": "How the figures came in: a CSV file upload, or rows in a JSON body."
+        "description": "How the figures came in: a CSV upload, rows in a JSON body, or the recruitment module."
       },
       "InputKindOutcomes": {
         "properties": {
@@ -31270,7 +31292,7 @@
           "depends_on"
         ],
         "title": "PendingFigure",
-        "description": "A figure the API can't give yet. Show the message, never a zero.\n\nNone are pending since NRC-54's recruitment results import: pending is an empty list, kept\nso a figure that depends on something not built yet can be listed again."
+        "description": "A figure the API can't give yet. Show the message, never a zero.\n\nNone are pending since NRC-54's recruitment results: pending is an empty list, kept\nso a figure that depends on something not built yet can be listed again."
       },
       "PermissionPolicy": {
         "properties": {
@@ -34659,32 +34681,60 @@
       },
       "RecruitmentCounts": {
         "properties": {
-          "leads": {
+          "lead": {
             "type": "integer",
-            "title": "Leads"
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Lead"
+          },
+          "contacted": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Contacted"
           },
           "screened": {
             "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 0.0,
             "title": "Screened"
           },
           "enrolled": {
             "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 0.0,
             "title": "Enrolled"
+          },
+          "not_eligible": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Not Eligible"
+          },
+          "lost": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Lost"
           }
         },
         "type": "object",
         "required": [
-          "leads",
+          "lead",
+          "contacted",
           "screened",
-          "enrolled"
+          "enrolled",
+          "not_eligible",
+          "lost"
         ],
-        "title": "RecruitmentCounts"
+        "title": "RecruitmentCounts",
+        "description": "How many people reached each stage group on one day. Counts only, nothing else."
       },
       "RecruitmentFigures": {
         "properties": {
           "status": {
             "$ref": "#/components/schemas/ReportStatus",
-            "description": "NOT_REPORTED: nothing imported for these campaign codes and days yet; the counts and cost are then null (show 'not reported yet', never 0)."
+            "description": "NOT_REPORTED: nothing recorded for these campaign codes and days yet; the counts and cost are then null (show 'not reported yet', never 0)."
           },
           "leads": {
             "anyOf": [
@@ -34754,7 +34804,7 @@
           "days_reported": {
             "type": "integer",
             "title": "Days Reported",
-            "description": "Days with imported totals; 0 when NOT_REPORTED."
+            "description": "Days with recorded totals; 0 when NOT_REPORTED."
           },
           "first_day": {
             "anyOf": [
@@ -34791,7 +34841,7 @@
               }
             ],
             "title": "Last Recorded At",
-            "description": "When the latest totals were imported."
+            "description": "When the latest totals were recorded."
           }
         },
         "type": "object",
@@ -34808,7 +34858,7 @@
           "last_recorded_at"
         ],
         "title": "RecruitmentFigures",
-        "description": "Leads, screened and enrolled from NRC's imported totals, and the cost per enrolled."
+        "description": "Leads, screened and enrolled from the recorded stage-group totals, and cost per enrolled.\n\nWritten by NRC Connect's recruitment module (or, until it reports, an admin's import)."
       },
       "RecruitmentImportPage": {
         "properties": {
@@ -34865,12 +34915,15 @@
             "type": "boolean",
             "title": "Dry Run"
           },
+          "source": {
+            "$ref": "#/components/schemas/ResultSource"
+          },
           "via": {
             "$ref": "#/components/schemas/ImportVia"
           },
-          "source": {
+          "label": {
             "type": "string",
-            "title": "Source"
+            "title": "Label"
           },
           "file_sha256": {
             "type": "string",
@@ -34892,6 +34945,10 @@
             "type": "integer",
             "title": "Unchanged"
           },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped"
+          },
           "refused": {
             "type": "integer",
             "title": "Refused"
@@ -34906,7 +34963,7 @@
           "actor": {
             "type": "string",
             "title": "Actor",
-            "description": "Who ran the import (the token's sub)."
+            "description": "Who wrote the totals: the token's sub, or the recruitment module."
           },
           "occurred_at": {
             "type": "string",
@@ -34920,20 +34977,22 @@
           "outcome",
           "refusal_reason",
           "dry_run",
-          "via",
           "source",
+          "via",
+          "label",
           "file_sha256",
           "row_count",
           "created",
           "updated",
           "unchanged",
+          "skipped",
           "refused",
           "unknown_campaign_codes",
           "actor",
           "occurred_at"
         ],
         "title": "RecruitmentImportRead",
-        "description": "One import run, as audited: applied, dry run or refused."
+        "description": "One write run, as audited: an import (applied, dry run or refused) or a module write."
       },
       "RecruitmentImportReport": {
         "properties": {
@@ -34945,7 +35004,7 @@
           },
           "outcome": {
             "$ref": "#/components/schemas/ImportOutcome",
-            "description": "APPLIED (saved), DRY_RUN (checked, nothing saved) or REFUSED (a row was refused, nothing saved)."
+            "description": "APPLIED (saved), DRY_RUN (checked, nothing saved) or REFUSED (a row was refused, nothing saved). Skipped rows never refuse a run."
           },
           "dry_run": {
             "type": "boolean",
@@ -34956,12 +35015,16 @@
             "title": "Applied",
             "description": "true only when the totals were saved."
           },
+          "source": {
+            "$ref": "#/components/schemas/ResultSource",
+            "description": "manual_import (this import) or recruitment_module (NRC Connect)."
+          },
           "via": {
             "$ref": "#/components/schemas/ImportVia"
           },
-          "source": {
+          "label": {
             "type": "string",
-            "title": "Source"
+            "title": "Label"
           },
           "file_sha256": {
             "type": "string",
@@ -34984,6 +35047,10 @@
             "type": "integer",
             "title": "Unchanged"
           },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped"
+          },
           "refused": {
             "type": "integer",
             "title": "Refused"
@@ -34994,7 +35061,7 @@
             },
             "type": "array",
             "title": "Unknown Campaign Codes",
-            "description": "Codes not on any ad run you can see; their rows are refused."
+            "description": "Codes on no ad run in the tenant (ads made outside the module). Their rows are skipped, not saved, and the rest of the file goes ahead."
           },
           "rows": {
             "items": {
@@ -35010,13 +35077,15 @@
           "outcome",
           "dry_run",
           "applied",
-          "via",
           "source",
+          "via",
+          "label",
           "file_sha256",
           "row_count",
           "created",
           "updated",
           "unchanged",
+          "skipped",
           "refused",
           "unknown_campaign_codes",
           "rows"
@@ -35025,13 +35094,13 @@
       },
       "RecruitmentImportRequest": {
         "properties": {
-          "source": {
+          "label": {
             "type": "string",
             "maxLength": 120,
             "minLength": 1,
             "pattern": "^[^\\x00-\\x1f\\x7f]+$",
-            "title": "Source",
-            "description": "Where the figures come from, e.g. 'eClinPro export' or 'Apply form'."
+            "title": "Label",
+            "description": "Your name for these figures, e.g. 'December export'. Shown in the history."
           },
           "dry_run": {
             "type": "boolean",
@@ -35059,18 +35128,18 @@
                 "maxLength": 200
               },
               "type": "object",
-              "maxProperties": 20
+              "maxProperties": 24
             },
             "type": "array",
             "maxItems": 5000,
             "title": "Rows",
-            "description": "Each row has exactly campaign_code, date (YYYY-MM-DD), leads, screened and enrolled. Any other key refuses the whole request (422 RECRUITMENT_FILE_REJECTED)."
+            "description": "Each row has exactly campaign_code, date (YYYY-MM-DD, the ad account's day), lead, contacted, screened, enrolled, not_eligible and lost. Any other key refuses the whole request (422 RECRUITMENT_FILE_REJECTED)."
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "source",
+          "label",
           "rows"
         ],
         "title": "RecruitmentImportRequest",
@@ -35081,7 +35150,7 @@
           "row": {
             "type": "integer",
             "title": "Row",
-            "description": "CSV: the row number a spreadsheet shows (the header is 1). JSON: the row's position, from 1."
+            "description": "CSV: the row number a spreadsheet shows (the header is 1). JSON and the recruitment module: the row's position, from 1."
           },
           "campaign_code": {
             "anyOf": [
@@ -35138,7 +35207,7 @@
             },
             "type": "array",
             "title": "Reasons",
-            "description": "Why the row is refused; empty otherwise."
+            "description": "Why the row is refused or skipped; empty otherwise."
           }
         },
         "type": "object",
@@ -35192,21 +35261,11 @@
             "format": "date",
             "title": "Date"
           },
-          "leads": {
-            "type": "integer",
-            "title": "Leads"
-          },
-          "screened": {
-            "type": "integer",
-            "title": "Screened"
-          },
-          "enrolled": {
-            "type": "integer",
-            "title": "Enrolled"
+          "counts": {
+            "$ref": "#/components/schemas/RecruitmentCounts"
           },
           "source": {
-            "type": "string",
-            "title": "Source"
+            "$ref": "#/components/schemas/ResultSource"
           },
           "version": {
             "type": "integer",
@@ -35226,16 +35285,14 @@
             "type": "string",
             "format": "uuid",
             "title": "Import Id",
-            "description": "The import that set these totals."
+            "description": "The run that set these totals (GET .../imports)."
           }
         },
         "type": "object",
         "required": [
           "campaign_code",
           "date",
-          "leads",
-          "screened",
-          "enrolled",
+          "counts",
           "source",
           "version",
           "recorded_by",
@@ -35516,7 +35573,7 @@
           "NOT_REPORTED"
         ],
         "title": "ReportStatus",
-        "description": "Whether NRC's figures were imported for these campaign codes and days."
+        "description": "Whether recruitment totals were recorded for these campaign codes and days."
       },
       "RequiredAdjudication": {
         "properties": {
@@ -35555,6 +35612,15 @@
         ],
         "title": "RequiredAdjudication",
         "description": "A rule result a reviewer must explicitly accept, with a reason, to approve."
+      },
+      "ResultSource": {
+        "type": "string",
+        "enum": [
+          "manual_import",
+          "recruitment_module"
+        ],
+        "title": "ResultSource",
+        "description": "Who wrote the totals: an admin's file now, the recruitment module later."
       },
       "RetrievalMode": {
         "type": "string",

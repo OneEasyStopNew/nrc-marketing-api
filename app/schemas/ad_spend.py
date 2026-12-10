@@ -127,18 +127,21 @@ class SpendDay(ApiModel):
 
 
 class ReportStatus(StrEnum):
-    """Whether NRC's figures were imported for these campaign codes and days."""
+    """Whether recruitment totals were recorded for these campaign codes and days."""
 
     REPORTED = "REPORTED"
-    # Nothing imported yet: show "not reported yet", never a zero.
+    # Nothing recorded yet: show "not reported yet", never a zero.
     NOT_REPORTED = "NOT_REPORTED"
 
 
 class RecruitmentFigures(ApiModel):
-    """Leads, screened and enrolled from NRC's imported totals, and the cost per enrolled."""
+    """Leads, screened and enrolled from the recorded stage-group totals, and cost per enrolled.
+
+    Written by NRC Connect's recruitment module (or, until it reports, an admin's import).
+    """
 
     status: ReportStatus = Field(
-        description="NOT_REPORTED: nothing imported for these campaign codes and days yet; the "
+        description="NOT_REPORTED: nothing recorded for these campaign codes and days yet; the "
         "counts and cost are then null (show 'not reported yet', never 0)."
     )
     leads: int | None
@@ -151,16 +154,16 @@ class RecruitmentFigures(ApiModel):
     cost_per_enrolled: Money | None = Field(
         description="spend / enrolled; null when not reported, no spend synced or 0 enrolled."
     )
-    days_reported: int = Field(description="Days with imported totals; 0 when NOT_REPORTED.")
+    days_reported: int = Field(description="Days with recorded totals; 0 when NOT_REPORTED.")
     first_day: date | None
     last_day: date | None
-    last_recorded_at: datetime | None = Field(description="When the latest totals were imported.")
+    last_recorded_at: datetime | None = Field(description="When the latest totals were recorded.")
 
 
 class PendingFigure(ApiModel):
     """A figure the API can't give yet. Show the message, never a zero.
 
-    None are pending since NRC-54's recruitment results import: pending is an empty list, kept
+    None are pending since NRC-54's recruitment results: pending is an empty list, kept
     so a figure that depends on something not built yet can be listed again.
     """
 
@@ -209,7 +212,7 @@ class AdCampaignRead(ApiModel):
     pacing: PacingRead
     metrics: SpendMetrics = Field(description="Totals of the window's synced days.")
     recruitment: RecruitmentFigures = Field(
-        description="NRC's imported totals for the campaign codes of the ad runs on this "
+        description="Recorded recruitment totals for the campaign codes of the ad runs on this "
         "campaign, same days; cost_per_enrolled is metrics.spend / enrolled."
     )
     last_seen_at: datetime = Field(description="When Meta last listed this campaign.")
@@ -231,7 +234,7 @@ class AdRead(ApiModel):
     effective_status: str
     metrics: SpendMetrics
     recruitment: RecruitmentFigures = Field(
-        description="NRC's imported totals for the campaign code of the ad run of this ad."
+        description="Recorded recruitment totals for the campaign code of the ad run of this ad."
     )
     last_seen_at: datetime
 
@@ -267,12 +270,12 @@ class AdSpendSummaryRead(ApiModel):
         f"{MAX_PACING_ALERTS}; pacing_alert_count has the total.",
     )
     recruitment: RecruitmentFigures = Field(
-        description="NRC's imported totals for the campaign codes of every ad run on this ad "
+        description="Recorded recruitment totals for the campaign codes of every ad run on this ad "
         "account, same days; spend and cost_per_enrolled count those runs' campaigns only."
     )
     pending: list[PendingFigure] = Field(
         description="Figures the API can't give yet; empty since recruitment results are "
-        "imported (NRC-54)."
+        "recorded (NRC-54)."
     )
 
 

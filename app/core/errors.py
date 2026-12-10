@@ -477,6 +477,20 @@ class FeatureNotAvailableError(AppError):
     default_message = "This endpoint is part of the agreed contract but is not implemented yet."
 
 
+class RecruitmentImportDisabledError(FeatureNotAvailableError):
+    # NRC-54: the manual recruitment import is switched off (RECRUITMENT_IMPORT_ENABLED, off by
+    # default). NRC Connect's recruitment module is the system of record.
+    code = "RECRUITMENT_IMPORT_DISABLED"
+    default_message = "The recruitment results import is switched off here."
+
+
+class UnmappedRecruitmentStageError(AppError):
+    # NRC-54: the recruitment module sent a stage that is not in STAGE_GROUPS. Nothing is
+    # written; the stage list must be mapped first. details.stages names them.
+    code = "RECRUITMENT_STAGE_UNMAPPED"
+    default_message = "A recruitment stage has no stage group."
+
+
 class AdNotAllowedError(ConflictError):
     # NRC-52: a check refused creating or activating an ad. details.reason says which one (e.g.
     # POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, STUDY_NOT_RECRUITING, IRB_NUMBER_MISSING,

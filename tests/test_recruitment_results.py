@@ -1,6 +1,7 @@
-# Recruitment results per campaign code and day (NRC-54, NRC-63): importing NRC's totals (CSV and
-# JSON), the audit of every run, and the figures they feed: per ad run, per campaign and ad of
-# the ad spend pages, and per study and site. Ads run on the fake Marketing API (tests/ad_world).
+# Recruitment results per campaign code and day (NRC-54, NRC-63): the one writer (source
+# manual_import or recruitment_module), the admin's import (off by default), stage groups, the
+# reporting day, the audit of every run, and the figures they feed: per ad run, per campaign and
+# ad of the ad spend pages, and per study and site. Ads run on the fake Marketing API.
 
 import asyncio
 from collections.abc import Callable
@@ -14,16 +15,23 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.api.routes.ad_runs import get_ads_runtime
 from app.api.routes.publications import get_approval_guard
 from app.core.config import Settings, get_settings
+from app.core.errors import UnmappedRecruitmentStageError
+from app.db.session import bind_tenant
 from app.models import AdCampaign, AdCampaignAd, AdDailyMetric, AdSpendSync
 from app.models.ad_spend import BudgetLevel, BudgetType, MetricLevel, PacingState
-from app.services import ad_runs
+from app.models.recruitment_results import ImportVia, ResultSource, StageGroup
+from app.schemas.recruitment_results import RecruitmentCounts, RecruitmentImportReport
+from app.services import ad_runs, recruitment_stages
 from app.services.ad_audience import PresetAudiencePolicy
+from app.services.recruitment_stages import STAGE_GROUPS, StageCount, record_stage_counts
+from app.services.recruitment_writer import TotalsRow, WriteRun, write_totals
 from tests.ad_world import AD_ACCOUNT, SITE, Ads, Clock, FakeMetaAds, build_ads
 from tests.conftest import (
     APP_ROLE,
@@ -32,7 +40,9 @@ from tests.conftest import (
     IntegrationEnv,
     Sessions,
     World,
+    app_session,
     as_role,
+    as_tenant_owner,
     bind_test_tenant,
     owner_session,
     owner_sql,
@@ -44,11 +54,19 @@ RESULTS = f"{API}/recruitment-results"
 IMPORT = f"{RESULTS}/import"
 IMPORT_CSV = f"{RESULTS}/import/csv"
 APPLY_PAGE = "https://apply.example.org/studies/synthetic-0417"
-HEADER = "campaign_code,date,leads,screened,enrolled"
-SOURCE = "eClinPro export"
-# The revision under this change: downgrading to it removes the three tables.
-DOWN_REVISION = "b7e3c91d4a52"
+HEADER = "campaign_code,date,lead,contacted,screened,enrolled,not_eligible,lost"
+LABEL = "December export"
+GROUPS = [group.value for group in StageGroup]
+# The revision before NRC-54's tables, and the one before the stage groups.
+TABLES_DOWN_REVISION = "b7e3c91d4a52"
+STAGE_GROUPS_DOWN_REVISION = "5c2f8e1a9d34"
 TABLES = ("recruitment_result_imports", "recruitment_results", "recruitment_result_revisions")
+# Test-only stage names: the real 16 eClinPro stages are not known yet (TODO in STAGE_GROUPS).
+SYNTHETIC_STAGES = {
+    "[test] lead in": StageGroup.LEAD,
+    "[test] screen visit": StageGroup.SCREENED,
+    "[test] randomized": StageGroup.ENROLLED,
+}
 
 
 @pytest.fixture
@@ -67,24 +85,28 @@ def clock() -> Clock:
 
 
 @pytest.fixture
-def ads_settings() -> Settings:
-    return get_settings().model_copy(
-        update={
-            "ads_mode": "live",
-            "ads_site_presets": {"doral": SITE},
-            "ads_apply_hosts": ("apply.example.org",),
-        }
-    )
+def settings() -> list[Settings]:
+    # Mutable holder: a test swaps in other settings before its requests.
+    return [
+        get_settings().model_copy(
+            update={
+                "ads_mode": "live",
+                "ads_site_presets": {"doral": SITE},
+                "ads_apply_hosts": ("apply.example.org",),
+                "recruitment_import_enabled": True,
+            }
+        )
+    ]
 
 
 @pytest.fixture
 def app_overrides(
-    guard: FakeGuard, fake_ads: FakeMetaAds, clock: Clock, ads_settings: Settings
+    guard: FakeGuard, fake_ads: FakeMetaAds, clock: Clock, settings: list[Settings]
 ) -> dict[Callable[..., object], Callable[..., object]]:
     runtime = ad_runs.AdsRuntime(
         api=fake_ads,
         cipher=CIPHER,
-        settings=ads_settings,
+        settings=settings[0],
         audience=PresetAudiencePolicy({"doral": SITE}),
         guard=guard,
         clock=clock,
@@ -93,7 +115,7 @@ def app_overrides(
     return {
         get_approval_guard: lambda: guard,
         get_ads_runtime: lambda: runtime,
-        get_settings: lambda: ads_settings,
+        get_settings: lambda: settings[0],
     }
 
 
@@ -124,29 +146,33 @@ def _csv(*rows: str) -> str:
     return "\n".join((HEADER, *rows)) + "\n"
 
 
+def _counts(*values: int) -> dict[str, int]:
+    return dict(zip(GROUPS, values, strict=True))
+
+
 async def _post_csv(
     ads: Ads,
     body: str,
     *,
     dry_run: bool = False,
-    sub: str = "publisher-a",
+    sub: str = "admin-a",
     content_type: str = "text/csv",
 ) -> httpx.Response:
     return await ads.client.post(
         IMPORT_CSV,
         headers=ads.headers(sub, **{"Content-Type": content_type}),
-        params={"source": SOURCE, "dry_run": str(dry_run).lower()},
+        params={"label": LABEL, "dry_run": str(dry_run).lower()},
         content=body.encode(),
     )
 
 
 async def _post_json(
-    ads: Ads, rows: list[dict[str, Any]], *, dry_run: bool = False, sub: str = "publisher-a"
+    ads: Ads, rows: list[dict[str, Any]], *, dry_run: bool = False, sub: str = "admin-a"
 ) -> httpx.Response:
     return await ads.client.post(
         IMPORT,
         headers=ads.headers(sub),
-        json={"source": "Apply form", "dry_run": dry_run, "rows": rows},
+        json={"label": "Apply form tally", "dry_run": dry_run, "rows": rows},
     )
 
 
@@ -161,7 +187,7 @@ async def _stored(ads: Ads, sub: str = "publisher-a", **params: str) -> list[dic
     return items
 
 
-async def _imports(ads: Ads, sub: str = "publisher-a") -> list[dict[str, Any]]:
+async def _imports(ads: Ads, sub: str = "admin-a") -> list[dict[str, Any]]:
     response = await ads.client.get(f"{RESULTS}/imports", headers=ads.headers(sub))
     assert response.status_code == 200, response.text
     items: list[dict[str, Any]] = response.json()["items"]
@@ -172,10 +198,19 @@ async def _revisions(connection: AsyncConnection, ads: Ads) -> list[Any]:
     return await owner_sql(
         connection,
         ads.tenant,
-        "SELECT campaign_code, result_date, version, leads, screened, enrolled, previous_leads,"
-        " previous_screened, previous_enrolled, recorded_by, import_id"
+        "SELECT campaign_code, result_date, version, lead, enrolled, previous_lead,"
+        " previous_lost, source, recorded_by, import_id"
         " FROM recruitment_result_revisions ORDER BY result_date, version",
     )
+
+
+async def _figures(ads: Ads, run: dict[str, Any]) -> dict[str, Any]:
+    response = await ads.client.get(
+        f"{API}/ad-runs/{run['ad_run_id']}/results", headers=ads.headers()
+    )
+    assert response.status_code == 200, response.text
+    figures: dict[str, Any] = response.json()["recruitment"]
+    return figures
 
 
 async def _ad_spend(
@@ -207,22 +242,253 @@ async def _ad_spend(
                 )
 
 
-# ---- Import
+def _module_run(tenant: UUID) -> WriteRun:
+    return WriteRun(
+        tenant_id=tenant,
+        actor=recruitment_stages.MODULE_ACTOR,
+        source=ResultSource.RECRUITMENT_MODULE,
+        via=ImportVia.MODULE,
+        label=recruitment_stages.MODULE_LABEL,
+        dry_run=False,
+        digest="0" * 64,
+    )
 
 
-async def test_a_csv_import_saves_totals_per_code_and_day_with_who_and_which_import(
+async def _module_write(
+    connection: AsyncConnection, ads: Ads, rows: list[TotalsRow]
+) -> RecruitmentImportReport:
+    # What the recruitment module does: a session bound to the tenant, as the API's role.
+    async with app_session(connection) as db:
+        await bind_tenant(db, ads.tenant)
+        return await write_totals(db, _module_run(ads.tenant), rows)
+
+
+async def _module_stages(
+    connection: AsyncConnection,
+    ads: Ads,
+    counts: list[StageCount],
+    stage_groups: dict[str, StageGroup] | None = None,
+) -> RecruitmentImportReport:
+    async with app_session(connection) as db:
+        await bind_tenant(db, ads.tenant)
+        if stage_groups is None:
+            return await record_stage_counts(db, ads.tenant, counts)
+        return await record_stage_counts(db, ads.tenant, counts, stage_groups=stage_groups)
+
+
+# ---- The writer and the recruitment module
+
+
+async def test_the_recruitment_module_writes_through_the_writer_and_ad_results_show_it(
+    ads: Ads, connection: AsyncConnection
+) -> None:
+    run = await _run(ads, "doral-dec-01")
+    await _ad_spend(
+        connection,
+        ads,
+        run,
+        {date(2026, 12, 1): Decimal("4.10"), date(2026, 12, 2): Decimal("6.25")},
+    )
+
+    report = await _module_write(
+        connection,
+        ads,
+        [
+            TotalsRow(
+                1,
+                "doral-dec-01",
+                date(2026, 12, 1),
+                RecruitmentCounts(**_counts(14, 9, 6, 2, 3, 1)),
+            ),
+            TotalsRow(
+                2, "doral-dec-01", date(2026, 12, 2), RecruitmentCounts(**_counts(9, 5, 4, 1, 1, 0))
+            ),
+        ],
+    )
+
+    assert (report.outcome, report.source, report.via, report.created) == (
+        "APPLIED",
+        ResultSource.RECRUITMENT_MODULE,
+        ImportVia.MODULE,
+        2,
+    )
+    figures = await _figures(ads, run)
+    assert figures["status"] == "REPORTED"
+    assert (figures["leads"], figures["screened"], figures["enrolled"]) == (23, 10, 3)
+    # $10.35 over 3 enrolled.
+    assert (figures["spend"], figures["cost_per_enrolled"]) == ("10.35", "3.45")
+    stored = await _stored(ads)
+    assert stored[0]["counts"] == _counts(14, 9, 6, 2, 3, 1)
+    assert {(r["source"], r["recorded_by"]) for r in stored} == {
+        ("recruitment_module", "nrc-connect-recruitment")
+    }
+    (audit,) = await _imports(ads)
+    assert (audit["source"], audit["via"], audit["label"]) == (
+        "recruitment_module",
+        "MODULE",
+        "NRC Connect recruitment module",
+    )
+    revisions = await _revisions(connection, ads)
+    assert {r.source for r in revisions} == {"recruitment_module"}
+
+
+async def test_not_reported_stays_until_there_is_data_never_zero(
+    ads: Ads, connection: AsyncConnection
+) -> None:
+    run = await _run(ads, "doral-dec-01")
+    await _ad_spend(connection, ads, run, {date(2026, 12, 1): Decimal("4.10")})
+
+    before = await _figures(ads, run)
+    # A run whose only row is another tenant's or an outside ad's code records nothing.
+    skipped = await _module_write(
+        connection,
+        ads,
+        [
+            TotalsRow(
+                1,
+                "made-in-ads-manager",
+                date(2026, 12, 1),
+                RecruitmentCounts(**_counts(5, 0, 0, 0, 0, 0)),
+            )
+        ],
+    )
+    after = await _figures(ads, run)
+
+    assert skipped.skipped == 1
+    for figures in (before, after):
+        assert figures["status"] == "NOT_REPORTED"
+        assert (figures["leads"], figures["screened"], figures["enrolled"]) == (None, None, None)
+        assert (figures["cost_per_enrolled"], figures["days_reported"]) == (None, 0)
+    # Spend is still shown: only the recruitment counts are unknown.
+    assert after["spend"] == "4.10"
+
+
+async def test_stage_counts_land_on_the_ad_accounts_reporting_day_like_spend(
+    ads: Ads, connection: AsyncConnection
+) -> None:
+    # The ad account is on America/New_York (UTC-5 in December), as its spend days are.
+    run = await _run(ads, "doral-dec-01")
+    await _ad_spend(
+        connection,
+        ads,
+        run,
+        {date(2026, 12, 1): Decimal("8.00"), date(2026, 12, 2): Decimal("3.00")},
+    )
+    late_on_the_1st = datetime(2026, 12, 2, 3, 30, tzinfo=UTC)  # 22:30 on 1 Dec in New York
+    morning_of_the_2nd = datetime(2026, 12, 2, 14, 0, tzinfo=UTC)
+
+    report = await _module_stages(
+        connection,
+        ads,
+        [
+            StageCount("doral-dec-01", "[test] lead in", late_on_the_1st, 3),
+            StageCount("doral-dec-01", "[test] screen visit", late_on_the_1st, 2),
+            StageCount("doral-dec-01", "[test] randomized", late_on_the_1st, 2),
+            StageCount("doral-dec-01", "[test] lead in", morning_of_the_2nd, 4),
+            StageCount("doral-dec-01", "[test] lead in", morning_of_the_2nd, 1),
+        ],
+        SYNTHETIC_STAGES,
+    )
+
+    assert (report.created, report.source) == (2, ResultSource.RECRUITMENT_MODULE)
+    stored = {r["date"]: r["counts"] for r in await _stored(ads)}
+    assert stored == {
+        "2026-12-01": _counts(3, 0, 2, 2, 0, 0),
+        "2026-12-02": _counts(5, 0, 0, 0, 0, 0),
+    }
+    # 1 Dec alone: its totals and its spend, $8.00 over 2 enrolled.
+    summary = await ads.client.get(
+        f"{RESULTS}/summary",
+        headers=ads.headers(),
+        params={"from_date": "2026-12-01", "to_date": "2026-12-01"},
+    )
+    figures = summary.json()["studies"][0]["recruitment"]
+    assert (figures["leads"], figures["enrolled"], figures["spend"]) == (3, 2, "8.00")
+    assert figures["cost_per_enrolled"] == "4.00"
+
+
+async def test_an_unmapped_stage_refuses_the_whole_call_and_writes_nothing(
+    ads: Ads, connection: AsyncConnection
+) -> None:
+    await _run(ads, "doral-dec-01")
+    at = datetime(2026, 12, 1, 15, tzinfo=UTC)
+    counts = [
+        StageCount("doral-dec-01", "[test] lead in", at, 1),
+        StageCount("doral-dec-01", "[test] not in the list", at, 1),
+    ]
+
+    with pytest.raises(UnmappedRecruitmentStageError, match="no stage group") as refused:
+        await _module_stages(connection, ads, counts, SYNTHETIC_STAGES)
+    # The real mapping is still a TODO, so every stage is refused, never guessed.
+    with pytest.raises(UnmappedRecruitmentStageError) as unmapped:
+        await _module_stages(connection, ads, counts[:1])
+
+    assert refused.value.details == {"stages": ["[test] not in the list"]}
+    assert unmapped.value.details == {"stages": ["[test] lead in"]}
+    assert await _stored(ads) == []
+    assert await _imports(ads) == []
+
+
+def test_the_stage_mapping_only_names_stage_groups() -> None:
+    # Fails as soon as a stage is mapped to anything but one of the six stored groups.
+    assert all(isinstance(group, StageGroup) for group in STAGE_GROUPS.values())
+    assert all(stage.strip() == stage and stage for stage in STAGE_GROUPS)
+    with pytest.raises(UnmappedRecruitmentStageError):
+        recruitment_stages.group_of("[test] never mapped")
+
+
+@pytest.mark.xfail(
+    strict=True, reason="TODO(NRC-54): the 16 eClinPro stage names are not known yet (Prabhu)"
+)
+def test_every_one_of_the_16_recruitment_stages_is_mapped() -> None:
+    # Strict: once the list is filled in this passes, the xfail fails, and the mark must go.
+    assert len(STAGE_GROUPS) == 16
+    assert set(STAGE_GROUPS.values()) == set(StageGroup)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"occurred_at": datetime(2026, 12, 1, 15)}, "time zone"),  # noqa: DTZ001  naive on purpose
+        ({"count": -1}, "count must be"),
+        ({"campaign_code": "doral dec"}, "campaign_code"),
+    ],
+)
+def test_stage_counts_carry_only_a_code_an_aware_moment_and_a_count(
+    changes: dict[str, Any], message: str
+) -> None:
+    fields: dict[str, Any] = {
+        "campaign_code": "doral-dec-01",
+        "stage": "[test] lead in",
+        "occurred_at": datetime(2026, 12, 1, 15, tzinfo=UTC),
+        "count": 1,
+    }
+
+    with pytest.raises(ValueError, match=message):
+        StageCount(**{**fields, **changes})
+
+
+# ---- The manual import
+
+
+async def test_a_csv_import_saves_totals_per_code_and_day_with_source_and_who(
     ads: Ads, connection: AsyncConnection
 ) -> None:
     await _run(ads, "doral-dec-01")
 
     response = await _post_csv(
-        ads, _csv("doral-dec-01,2026-12-01,14,6,2", "doral-dec-01,2026-12-02,9,4,1")
+        ads, _csv("doral-dec-01,2026-12-01,14,9,6,2,3,1", "doral-dec-01,2026-12-02,9,5,4,1,1,0")
     )
 
     assert response.status_code == 200, response.text
     report = response.json()
-    assert (report["outcome"], report["applied"], report["via"]) == ("APPLIED", True, "CSV")
-    assert (report["created"], report["updated"], report["unchanged"], report["refused"]) == (
+    assert (report["outcome"], report["applied"], report["via"], report["source"]) == (
+        "APPLIED",
+        True,
+        "CSV",
+        "manual_import",
+    )
+    assert (report["created"], report["updated"], report["skipped"], report["refused"]) == (
         2,
         0,
         0,
@@ -233,31 +499,30 @@ async def test_a_csv_import_saves_totals_per_code_and_day_with_who_and_which_imp
         "campaign_code": "doral-dec-01",
         "date": "2026-12-01",
         "result": "created",
-        "counts": {"leads": 14, "screened": 6, "enrolled": 2},
+        "counts": _counts(14, 9, 6, 2, 3, 1),
         "previous": None,
         "reasons": [],
     }
     stored = await _stored(ads)
-    assert [(r["date"], r["leads"], r["screened"], r["enrolled"]) for r in stored] == [
-        ("2026-12-01", 14, 6, 2),
-        ("2026-12-02", 9, 4, 1),
+    assert [(r["date"], r["counts"]) for r in stored] == [
+        ("2026-12-01", _counts(14, 9, 6, 2, 3, 1)),
+        ("2026-12-02", _counts(9, 5, 4, 1, 1, 0)),
     ]
     assert {(r["source"], r["recorded_by"], r["version"]) for r in stored} == {
-        (SOURCE, "publisher-a", 1)
+        ("manual_import", "admin-a", 1)
     }
     assert {r["import_id"] for r in stored} == {report["import_id"]}
     revisions = await _revisions(connection, ads)
-    assert [(r.version, r.previous_leads, r.recorded_by) for r in revisions] == [
-        (1, None, "publisher-a"),
-        (1, None, "publisher-a"),
+    assert [(r.version, r.previous_lead, r.source, r.recorded_by) for r in revisions] == [
+        (1, None, "manual_import", "admin-a"),
+        (1, None, "manual_import", "admin-a"),
     ]
-    assert {str(r.import_id) for r in revisions} == {report["import_id"]}
     (audit,) = await _imports(ads)
     assert audit["import_id"] == report["import_id"]
-    assert (audit["outcome"], audit["actor"], audit["created"], audit["row_count"]) == (
+    assert (audit["outcome"], audit["actor"], audit["label"], audit["row_count"]) == (
         "APPLIED",
-        "publisher-a",
-        2,
+        "admin-a",
+        LABEL,
         2,
     )
 
@@ -271,9 +536,8 @@ async def test_json_rows_import_like_the_csv(ads: Ads) -> None:
             {
                 "campaign_code": "doral-dec-01",
                 "date": "2026-12-03",
-                "leads": 5,
+                **_counts(5, 4, 3, 0, 1, 0),
                 "screened": "3",
-                "enrolled": 0,
             }
         ],
     )
@@ -281,13 +545,17 @@ async def test_json_rows_import_like_the_csv(ads: Ads) -> None:
     assert response.status_code == 200, response.text
     assert (response.json()["via"], response.json()["created"]) == ("JSON", 1)
     (stored,) = await _stored(ads)
-    assert (stored["source"], stored["leads"], stored["screened"]) == ("Apply form", 5, 3)
+    assert (stored["source"], stored["counts"]["lead"], stored["counts"]["screened"]) == (
+        "manual_import",
+        5,
+        3,
+    )
 
 
 async def test_a_dry_run_shows_what_would_change_and_saves_nothing(ads: Ads) -> None:
     await _run(ads, "doral-dec-01")
 
-    response = await _post_csv(ads, _csv("doral-dec-01,2026-12-01,14,6,2"), dry_run=True)
+    response = await _post_csv(ads, _csv("doral-dec-01,2026-12-01,14,9,6,2,3,1"), dry_run=True)
 
     assert response.status_code == 200, response.text
     report = response.json()
@@ -302,7 +570,7 @@ async def test_the_same_file_twice_changes_nothing_and_a_change_is_a_new_revisio
     ads: Ads, connection: AsyncConnection
 ) -> None:
     await _run(ads, "doral-dec-01")
-    body = _csv("doral-dec-01,2026-12-01,14,6,2", "doral-dec-01,2026-12-02,9,4,1")
+    body = _csv("doral-dec-01,2026-12-01,14,9,6,2,3,1", "doral-dec-01,2026-12-02,9,5,4,1,1,0")
     first = (await _post_csv(ads, body)).json()
 
     again = (await _post_csv(ads, body)).json()
@@ -312,39 +580,75 @@ async def test_the_same_file_twice_changes_nothing_and_a_change_is_a_new_revisio
     assert len(await _revisions(connection, ads)) == 2
     assert {r["import_id"] for r in await _stored(ads)} == {first["import_id"]}
 
-    changed = (await _post_csv(ads, _csv("doral-dec-01,2026-12-01,15,7,3"), sub="admin-a")).json()
+    changed = (await _post_csv(ads, _csv("doral-dec-01,2026-12-01,15,9,7,3,3,2"))).json()
 
     assert (changed["updated"], changed["rows"][0]["previous"]) == (
         1,
-        {"leads": 14, "screened": 6, "enrolled": 2},
+        _counts(14, 9, 6, 2, 3, 1),
     )
     day_one = next(r for r in await _stored(ads) if r["date"] == "2026-12-01")
-    assert (day_one["leads"], day_one["version"], day_one["recorded_by"]) == (15, 2, "admin-a")
+    assert (day_one["counts"]["lead"], day_one["version"]) == (15, 2)
     assert day_one["import_id"] == changed["import_id"]
     latest = (await _revisions(connection, ads))[1]
-    assert (latest.version, latest.previous_leads, latest.leads, latest.recorded_by) == (
+    assert (latest.version, latest.previous_lead, latest.lead, latest.previous_lost) == (
         2,
         14,
         15,
-        "admin-a",
+        1,
     )
     assert len(await _imports(ads)) == 3
+
+
+async def test_rows_of_ads_made_outside_the_app_are_skipped_and_listed_not_refused(
+    ads: Ads,
+) -> None:
+    await _run(ads, "doral-dec-01")
+
+    response = await _post_csv(
+        ads,
+        _csv(
+            "doral-dec-01,2026-12-01,14,9,6,2,3,1",
+            "made-in-ads-manager,2026-12-01,3,1,1,0,0,0",
+            "made-in-ads-manager,2026-12-02,2,1,0,0,0,0",
+        ),
+    )
+
+    assert response.status_code == 200, response.text
+    report = response.json()
+    assert (report["outcome"], report["applied"], report["created"], report["skipped"]) == (
+        "APPLIED",
+        True,
+        1,
+        2,
+    )
+    assert report["unknown_campaign_codes"] == ["made-in-ads-manager"]
+    assert [r["result"] for r in report["rows"]] == ["created", "skipped", "skipped"]
+    assert report["rows"][1]["reasons"] == [
+        "campaign code made-in-ads-manager is on no ad run here; row skipped"
+    ]
+    assert [r["campaign_code"] for r in await _stored(ads)] == ["doral-dec-01"]
+    (audit,) = await _imports(ads)
+    assert (audit["outcome"], audit["skipped"], audit["unknown_campaign_codes"]) == (
+        "APPLIED",
+        2,
+        ["made-in-ads-manager"],
+    )
 
 
 @pytest.mark.parametrize(
     ("header", "patient"),
     [
-        ("campaign_code,date,leads,screened,enrolled,patient_name", ["patient_name"]),
-        ("campaign_code,Date of Birth,date,leads,screened,enrolled", ["date_of_birth"]),
-        ("campaign_code,date,leads,screened,enrolled,Email,MRN", ["email", "mrn"]),
-        ("campaign_code,date,leads,screened,enrolled,phone", ["phone"]),
+        (f"{HEADER},patient_name", ["patient_name"]),
+        (f"Date of Birth,{HEADER}", ["date_of_birth"]),
+        (f"{HEADER},Email,MRN", ["email", "mrn"]),
+        (f"{HEADER},phone", ["phone"]),
     ],
 )
 async def test_a_file_with_patient_data_columns_is_refused_whole_and_audited(
     ads: Ads, header: str, patient: list[str]
 ) -> None:
     await _run(ads, "doral-dec-01")
-    cells = "doral-dec-01,2026-12-01,14,6,2," + ",".join("x" for _ in patient)
+    cells = "doral-dec-01,2026-12-01,14,9,6,2,3,1," + ",".join("x" for _ in patient)
 
     response = await _post_csv(ads, f"{header}\n{cells}\n")
 
@@ -356,22 +660,27 @@ async def test_a_file_with_patient_data_columns_is_refused_whole_and_audited(
     assert await _stored(ads) == []
     (audit,) = await _imports(ads)
     assert audit["import_id"] == error["details"]["import_id"]
-    assert (audit["outcome"], audit["refusal_reason"]) == ("REFUSED", "PATIENT_DATA_COLUMNS")
+    assert (audit["outcome"], audit["refusal_reason"], audit["source"]) == (
+        "REFUSED",
+        "PATIENT_DATA_COLUMNS",
+        "manual_import",
+    )
 
 
 async def test_json_with_a_patient_key_or_another_column_is_refused(ads: Ads) -> None:
     await _run(ads, "doral-dec-01")
-    row = {"campaign_code": "doral-dec-01", "date": "2026-12-01", "leads": 1, "screened": 1}
+    row = {"campaign_code": "doral-dec-01", "date": "2026-12-01", **_counts(1, 1, 1, 0, 0, 0)}
+    no_lost = {key: value for key, value in row.items() if key != "lost"}
 
-    patient = await _post_json(ads, [{**row, "enrolled": 0, "phone_number": "x"}])
-    other = await _post_json(ads, [{**row, "enrolled": 0, "notes": "x"}])
-    missing = await _post_json(ads, [row])
+    patient = await _post_json(ads, [{**row, "phone_number": "x"}])
+    other = await _post_json(ads, [{**row, "notes": "x"}])
+    missing = await _post_json(ads, [no_lost])
 
     assert patient.status_code == 422, patient.text
     assert patient.json()["details"]["patient_data_columns"] == ["phone_number"]
     assert other.json()["details"]["reason"] == "COLUMNS_NOT_AGREED"
     assert other.json()["details"]["unknown_columns"] == ["notes"]
-    assert missing.json()["details"]["missing_columns"] == ["enrolled"]
+    assert missing.json()["details"]["missing_columns"] == ["lost"]
     assert sorted(a["refusal_reason"] for a in await _imports(ads)) == [
         "COLUMNS_NOT_AGREED",
         "COLUMNS_NOT_AGREED",
@@ -382,11 +691,15 @@ async def test_json_with_a_patient_key_or_another_column_is_refused(ads: Ads) ->
 @pytest.mark.parametrize(
     ("body", "content_type", "reason"),
     [
-        ("leads,screened\n1,1\n", "text/csv", "COLUMNS_NOT_AGREED"),
+        (
+            "campaign_code,date,leads,screened,enrolled\nx,2026-12-01,1,1,1\n",
+            "text/csv",
+            "COLUMNS_NOT_AGREED",
+        ),
         (HEADER + "\n", "text/csv", "EMPTY"),
         ("", "text/csv", "NO_HEADER"),
-        (_csv("doral-dec-01,2026-12-01,1,1"), "text/csv", "ROW_LENGTH"),
-        (_csv("doral-dec-01,2026-12-01,1,1,1"), "application/json", "NOT_CSV"),
+        (_csv("doral-dec-01,2026-12-01,1,1,1"), "text/csv", "ROW_LENGTH"),
+        (_csv("doral-dec-01,2026-12-01,1,1,1,1,1,1"), "application/json", "NOT_CSV"),
     ],
 )
 async def test_files_that_are_not_the_agreed_csv_are_refused(
@@ -399,60 +712,30 @@ async def test_files_that_are_not_the_agreed_csv_are_refused(
     assert (await _imports(ads))[0]["refusal_reason"] == reason
 
 
-async def test_unknown_campaign_codes_are_reported_and_nothing_is_saved(ads: Ads) -> None:
-    await _run(ads, "doral-dec-01")
-
-    response = await _post_csv(
-        ads, _csv("doral-dec-01,2026-12-01,14,6,2", "nrc-000000000000,2026-12-01,3,1,0")
-    )
-
-    assert response.status_code == 200, response.text
-    report = response.json()
-    assert (report["outcome"], report["applied"], report["refused"]) == ("REFUSED", False, 1)
-    assert report["unknown_campaign_codes"] == ["nrc-000000000000"]
-    assert report["rows"][0]["result"] == "created"
-    assert report["rows"][1]["reasons"] == [
-        "campaign code nrc-000000000000 is not on any ad run you can see"
-    ]
-    assert await _stored(ads) == []
-    (audit,) = await _imports(ads)
-    assert (audit["outcome"], audit["unknown_campaign_codes"]) == (
-        "REFUSED",
-        ["nrc-000000000000"],
-    )
-
-
-async def test_codes_of_runs_the_importer_cannot_see_are_unknown_to_them(ads: Ads) -> None:
-    # publisher-a2 is not in the group of the Pages the ads run on (NRC-31).
-    await _run(ads, "doral-dec-01")
-
-    report = (
-        await _post_csv(ads, _csv("doral-dec-01,2026-12-01,1,1,1"), sub="publisher-a2")
-    ).json()
-
-    assert report["unknown_campaign_codes"] == ["doral-dec-01"]
-    assert report["applied"] is False
-
-
 @pytest.mark.parametrize(
     ("row", "reason"),
     [
-        ("doral-dec-01,2026-12-01,-1,0,0", "leads must be a whole number from 0 to 10000000"),
-        ("doral-dec-01,2026-12-01,1.5,0,0", "leads must be a whole number from 0 to 10000000"),
-        ("doral-dec-01,2026-12-01,5,6,0", "screened (6) is more than leads (5)"),
-        ("doral-dec-01,2026-12-01,5,3,4", "enrolled (4) is more than screened (3)"),
-        ("doral-dec-01,2026-02-30,1,1,1", "date is not a real date"),
-        ("doral-dec-01,01/12/2026,1,1,1", "date must be YYYY-MM-DD"),
-        ("doral dec,2026-12-01,1,1,1", "campaign_code must be 1 to 64 letters, digits, '-' or '_'"),
-        ("doral-dec-01,2099-01-01,1,1,1", "date 2099-01-01 is in the future"),
+        ("doral-dec-01,2026-12-01,-1,0,0,0,0,0", "lead must be a whole number from 0 to 10000000"),
+        ("doral-dec-01,2026-12-01,1.5,0,0,0,0,0", "lead must be a whole number from 0 to 10000000"),
+        (
+            "doral-dec-01,2026-12-01,1,0,0,0,x,0",
+            "not_eligible must be a whole number from 0 to 10000000",
+        ),
+        ("doral-dec-01,2026-02-30,1,1,1,1,1,1", "date is not a real date"),
+        ("doral-dec-01,01/12/2026,1,1,1,1,1,1", "date must be YYYY-MM-DD"),
+        (
+            "doral dec,2026-12-01,1,1,1,1,1,1",
+            "campaign_code must be 1 to 64 letters, digits, '-' or '_'",
+        ),
+        ("doral-dec-01,2099-01-01,1,1,1,1,1,1", "date 2099-01-01 is in the future"),
     ],
 )
-async def test_invalid_counts_dates_and_codes_are_reported_per_row(
+async def test_invalid_counts_dates_and_codes_refuse_the_import(
     ads: Ads, row: str, reason: str
 ) -> None:
     await _run(ads, "doral-dec-01")
 
-    report = (await _post_csv(ads, _csv("doral-dec-01,2026-12-02,3,2,1", row))).json()
+    report = (await _post_csv(ads, _csv("doral-dec-01,2026-12-02,3,2,2,1,0,0", row))).json()
 
     assert (report["outcome"], report["refused"]) == ("REFUSED", 1)
     assert report["rows"][1]["result"] == "refused"
@@ -460,38 +743,70 @@ async def test_invalid_counts_dates_and_codes_are_reported_per_row(
     assert await _stored(ads) == []
 
 
+async def test_a_days_counts_need_not_be_a_funnel(ads: Ads) -> None:
+    # Someone enrolled today may have been a lead last week: more enrolled than leads is fine.
+    await _run(ads, "doral-dec-01")
+
+    report = (await _post_csv(ads, _csv("doral-dec-01,2026-12-01,0,0,1,2,0,1"))).json()
+
+    assert (report["outcome"], report["created"]) == ("APPLIED", 1)
+
+
 async def test_the_same_code_and_day_twice_in_one_file_is_refused(ads: Ads) -> None:
     await _run(ads, "doral-dec-01")
 
     report = (
-        await _post_csv(ads, _csv("doral-dec-01,2026-12-01,3,2,1", "doral-dec-01,2026-12-01,4,2,1"))
+        await _post_csv(
+            ads, _csv("doral-dec-01,2026-12-01,3,2,2,1,0,0", "doral-dec-01,2026-12-01,4,2,2,1,0,0")
+        )
     ).json()
 
     assert report["rows"][1]["reasons"] == ["doral-dec-01 on 2026-12-01 is also on row 2"]
     assert report["applied"] is False
 
 
-async def test_only_roles_that_manage_ads_import_and_readers_follow_the_ad_results(
-    ads: Ads,
+async def test_a_manual_import_is_refused_while_switched_off(
+    ads: Ads, settings: list[Settings]
 ) -> None:
     await _run(ads, "doral-dec-01")
-    body = _csv("doral-dec-01,2026-12-01,3,2,1")
+    settings[0] = settings[0].model_copy(update={"recruitment_import_enabled": False})
 
-    refused = [await _post_csv(ads, body, sub=sub) for sub in ("creator-a", "reviewer-a")]
+    csv_file = await _post_csv(ads, _csv("doral-dec-01,2026-12-01,3,2,2,1,0,0"))
+    rows = await _post_json(
+        ads, [{"campaign_code": "doral-dec-01", "date": "2026-12-01", **_counts(1, 0, 0, 0, 0, 0)}]
+    )
+    patient = await _post_csv(ads, f"{HEADER},patient_name\nx,2026-12-01,1,1,1,1,1,1,x\n")
+
+    for response in (csv_file, rows, patient):
+        assert response.status_code == 501, response.text
+        assert response.json()["code"] == "RECRUITMENT_IMPORT_DISABLED"
+    # Nothing read, nothing audited; reading what is stored still works.
+    assert await _imports(ads) == []
+    assert await _stored(ads) == []
+
+
+async def test_only_admins_import_and_readers_follow_the_ad_results(ads: Ads) -> None:
+    await _run(ads, "doral-dec-01")
+    body = _csv("doral-dec-01,2026-12-01,3,2,2,1,0,0")
+
+    refused = [
+        await _post_csv(ads, body, sub=sub) for sub in ("publisher-a", "creator-a", "reviewer-a")
+    ]
     admin = await _post_csv(ads, body, sub="admin-a")
-
     anonymous = await ads.client.post(
         IMPORT_CSV,
-        params={"source": SOURCE},
+        params={"label": LABEL},
         content=body.encode(),
         headers={"X-Tenant-Id": str(ads.tenant)},
     )
 
     assert anonymous.status_code == 401
-    assert [r.status_code for r in refused] == [403, 403]
+    assert [r.status_code for r in refused] == [403, 403, 403]
     assert admin.status_code == 200, admin.text
-    reviewer_imports = await ads.client.get(f"{RESULTS}/imports", headers=ads.headers("reviewer-a"))
-    assert reviewer_imports.status_code == 403
+    publisher_imports = await ads.client.get(
+        f"{RESULTS}/imports", headers=ads.headers("publisher-a")
+    )
+    assert publisher_imports.status_code == 403
     # Anyone who may read the ad run's results reads its totals.
     assert len(await _stored(ads, "reviewer-a")) == 1
     # Refused callers leave no audit entry: they never reached the import.
@@ -502,15 +817,15 @@ async def test_recruitment_results_are_tenant_isolated(
     ads: Ads, connection: AsyncConnection
 ) -> None:
     await _run(ads, "doral-dec-01")
-    assert (await _post_csv(ads, _csv("doral-dec-01,2026-12-01,3,2,1"))).json()["applied"]
+    assert (await _post_csv(ads, _csv("doral-dec-01,2026-12-01,3,2,2,1,0,0"))).json()["applied"]
     other_tenant = ads.scene.world.b.tenant_id
-    other = ads.scene.auth("publisher-b", other_tenant, **{"Content-Type": "text/csv"})
+    other = ads.scene.auth("admin-b", other_tenant, **{"Content-Type": "text/csv"})
 
     response = await ads.client.post(
         IMPORT_CSV,
         headers=other,
-        params={"source": SOURCE, "dry_run": "true"},
-        content=_csv("doral-dec-01,2026-12-01,9,9,9").encode(),
+        params={"label": LABEL, "dry_run": "true"},
+        content=_csv("doral-dec-01,2026-12-01,9,9,9,9,9,9").encode(),
     )
     listed = await ads.client.get(
         RESULTS,
@@ -518,8 +833,9 @@ async def test_recruitment_results_are_tenant_isolated(
         params={"from_date": "2026-12-01", "to_date": "2026-12-31"},
     )
 
-    # Tenant A's code is unknown in tenant B, and nothing of A's shows there.
+    # Tenant A's code is on no ad run in tenant B: skipped there, and nothing of A's shows.
     assert response.json()["unknown_campaign_codes"] == ["doral-dec-01"]
+    assert response.json()["rows"][0]["result"] == "skipped"
     assert listed.json()["items"] == []
     # The database hides A's rows from B (RLS), whatever the query.
     await as_role(connection, APP_ROLE)
@@ -546,6 +862,33 @@ async def test_recruitment_results_are_tenant_isolated(
     }
 
 
+async def test_the_database_refuses_an_unknown_source_and_negative_counts(
+    ads: Ads, connection: AsyncConnection
+) -> None:
+    await _run(ads, "doral-dec-01")
+    await _post_csv(ads, _csv("doral-dec-01,2026-12-01,3,2,2,1,0,0"))
+    checks = await owner_sql(
+        connection,
+        ads.tenant,
+        "SELECT conrelid::regclass::text AS tbl, conname FROM pg_constraint"
+        " WHERE contype = 'c' AND conrelid::regclass::text LIKE 'recruitment_result%'",
+    )
+
+    assert {(c.tbl, c.conname) for c in checks} == {
+        ("recruitment_result_imports", "ck_recruitment_result_imports_source"),
+        ("recruitment_results", "ck_recruitment_results_source"),
+        ("recruitment_results", "ck_recruitment_results_counts_not_negative"),
+        ("recruitment_result_revisions", "ck_recruitment_result_revisions_source"),
+        ("recruitment_result_revisions", "ck_recruitment_result_revisions_counts_not_negative"),
+    }
+    async with as_tenant_owner(connection, ads.tenant):
+        for change in ("source = 'eClinPro'", "lost = -1"):
+            with pytest.raises(IntegrityError, match="violates check constraint"):
+                async with connection.begin_nested():
+                    # The changes are the constants above, never input.
+                    await connection.execute(text(f"UPDATE recruitment_results SET {change}"))  # noqa: S608
+
+
 # ---- Figures
 
 
@@ -553,7 +896,6 @@ async def test_run_results_show_imported_totals_and_cost_per_enrolled(
     ads: Ads, connection: AsyncConnection
 ) -> None:
     run = await _run(ads, "doral-dec-01")
-    url = f"{API}/ad-runs/{run['ad_run_id']}/results"
     await _ad_spend(
         connection,
         ads,
@@ -561,15 +903,16 @@ async def test_run_results_show_imported_totals_and_cost_per_enrolled(
         {date(2026, 12, 1): Decimal("4.10"), date(2026, 12, 2): Decimal("6.25")},
     )
 
-    before = (await ads.client.get(url, headers=ads.headers())).json()["recruitment"]
-    await _post_csv(ads, _csv("doral-dec-01,2026-12-01,14,6,2", "doral-dec-01,2026-12-02,9,4,1"))
-    after = (await ads.client.get(url, headers=ads.headers())).json()["recruitment"]
+    before = await _figures(ads, run)
+    await _post_csv(
+        ads, _csv("doral-dec-01,2026-12-01,14,9,6,2,3,1", "doral-dec-01,2026-12-02,9,5,4,1,1,0")
+    )
+    after = await _figures(ads, run)
 
     assert before["status"] == "NOT_REPORTED"
     assert (before["leads"], before["enrolled"], before["cost_per_enrolled"]) == (None, None, None)
     assert after["status"] == "REPORTED"
     assert (after["leads"], after["screened"], after["enrolled"]) == (23, 10, 3)
-    # $10.35 over 3 enrolled.
     assert (after["spend"], after["cost_per_enrolled"]) == ("10.35", "3.45")
     assert (after["days_reported"], after["first_day"], after["last_day"]) == (
         2,
@@ -583,11 +926,9 @@ async def test_zero_enrolled_is_reported_with_no_cost_per_enrolled(
 ) -> None:
     run = await _run(ads, "doral-dec-01")
     await _ad_spend(connection, ads, run, {date(2026, 12, 1): Decimal("4.10")})
-    await _post_csv(ads, _csv("doral-dec-01,2026-12-01,6,2,0"))
+    await _post_csv(ads, _csv("doral-dec-01,2026-12-01,6,4,2,0,1,0"))
 
-    figures = (
-        await ads.client.get(f"{API}/ad-runs/{run['ad_run_id']}/results", headers=ads.headers())
-    ).json()["recruitment"]
+    figures = await _figures(ads, run)
 
     assert (figures["status"], figures["leads"], figures["enrolled"]) == ("REPORTED", 6, 0)
     assert (figures["spend"], figures["cost_per_enrolled"]) == ("4.10", None)
@@ -600,7 +941,9 @@ async def test_campaigns_and_ads_of_the_ad_spend_pages_carry_their_codes_totals(
     days = {date(2026, 12, 1): Decimal("4.10"), date(2026, 12, 2): Decimal("6.25")}
     await _ad_spend(connection, ads, run, days)
     await _synced_campaign(connection, ads, run)
-    await _post_csv(ads, _csv("doral-dec-01,2026-12-01,14,6,2", "doral-dec-01,2026-12-09,5,5,5"))
+    await _post_csv(
+        ads, _csv("doral-dec-01,2026-12-01,14,9,6,2,3,1", "doral-dec-01,2026-12-09,5,5,5,5,0,0")
+    )
     window = {"from_date": "2026-12-01", "to_date": "2026-12-07"}
     admin = ads.headers("admin-a")
     base = f"{API}/social-sets/{ads.set_id}"
@@ -632,7 +975,9 @@ async def test_per_study_and_per_site_figures_add_each_code_once(
     second = await _run(ads, "doral-dec-02")
     await _ad_spend(connection, ads, first, {date(2026, 12, 1): Decimal("10.00")})
     await _ad_spend(connection, ads, second, {date(2026, 12, 1): Decimal("5.00")})
-    await _post_csv(ads, _csv("doral-dec-01,2026-12-01,10,5,2", "doral-dec-02,2026-12-01,6,3,1"))
+    await _post_csv(
+        ads, _csv("doral-dec-01,2026-12-01,10,8,5,2,1,0", "doral-dec-02,2026-12-01,6,4,3,1,0,1")
+    )
     url = f"{RESULTS}/summary"
     window = {"from_date": "2026-12-01", "to_date": "2026-12-07"}
 
@@ -658,7 +1003,7 @@ async def test_per_study_and_per_site_figures_add_each_code_once(
         SITE.label,
         figures,
     )
-    # A window without imports: not reported, never zeros.
+    # A window without totals: not reported, never zeros.
     assert empty["studies"][0]["recruitment"]["status"] == "NOT_REPORTED"
     assert empty["studies"][0]["recruitment"]["leads"] is None
     other = await ads.client.get(
@@ -753,7 +1098,7 @@ async def test_the_migration_downgrades_and_upgrades_cleanly(test_env: Integrati
         )
         try:
             # Alembic's env.py starts its own event loop, so it runs in a worker thread.
-            await asyncio.to_thread(command.downgrade, config, DOWN_REVISION)
+            await asyncio.to_thread(command.downgrade, config, TABLES_DOWN_REVISION)
             after_downgrade = await _tables(test_env)
         finally:
             await asyncio.to_thread(command.upgrade, config, "head")
@@ -761,3 +1106,43 @@ async def test_the_migration_downgrades_and_upgrades_cleanly(test_env: Integrati
 
     assert after_downgrade == {}
     assert after_upgrade == dict.fromkeys(TABLES, True)
+
+
+async def _columns(test_env: IntegrationEnv, table: str) -> set[str]:
+    engine = create_async_engine(
+        test_env.test_migration_database_url.get_secret_value(), poolclass=NullPool
+    )
+    try:
+        async with engine.connect() as conn:
+            rows = await conn.execute(
+                text("SELECT column_name FROM information_schema.columns WHERE table_name = :t"),
+                {"t": table},
+            )
+            return {row[0] for row in rows}
+    finally:
+        await engine.dispose()
+
+
+async def test_the_stage_groups_migration_downgrades_and_upgrades_cleanly(
+    test_env: IntegrationEnv,
+) -> None:
+    config = Config(str(ROOT / "alembic.ini"))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(
+            "MIGRATION_DATABASE_URL", test_env.test_migration_database_url.get_secret_value()
+        )
+        try:
+            await asyncio.to_thread(command.downgrade, config, STAGE_GROUPS_DOWN_REVISION)
+            before = await _columns(test_env, "recruitment_results")
+            before_imports = await _columns(test_env, "recruitment_result_imports")
+        finally:
+            await asyncio.to_thread(command.upgrade, config, "head")
+    after = await _columns(test_env, "recruitment_results")
+    after_imports = await _columns(test_env, "recruitment_result_imports")
+
+    assert {"leads", "source"} <= before
+    assert not {"lead", "contacted", "not_eligible", "lost"} & before
+    assert "label" not in before_imports
+    assert {*GROUPS, "source"} <= after
+    assert "leads" not in after
+    assert {"label", "source", "skipped_count"} <= after_imports

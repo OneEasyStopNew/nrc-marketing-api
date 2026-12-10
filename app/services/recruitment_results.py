@@ -1,45 +1,45 @@
-"""Recruitment results import and reads (NRC-54, NRC-63): NRC's totals per campaign code and day.
+"""Recruitment results: the manual import, and reads (NRC-54, NRC-63).
 
-An import takes a CSV file or the same rows as JSON, with exactly the columns campaign_code,
-date, leads, screened and enrolled. A file with any other column is refused whole, and a column
-whose name looks like patient data is named as such (the NRC-72 studies importer's check). Each
-row must have a known campaign code (on an ad run the importer can see), a real date not in the
-future, and whole counts with enrolled <= screened <= leads.
+NRC Connect's recruitment module is the system of record and writes the totals itself
+(app.services.recruitment_stages). Until it does, an admin may import the same totals by hand:
+a CSV file, or the same rows as JSON, with exactly the columns campaign_code, date, lead,
+contacted, screened, enrolled, not_eligible and lost. The import is off unless
+RECRUITMENT_IMPORT_ENABLED is set.
 
-All or nothing: with dry_run every row is checked and the report says what would change; without
-it the rows are saved only when none is refused. A row replaces the day's totals for its code
-(never adds to them), so the same file twice changes nothing. Every run, dry runs and refused
-files included, leaves a recruitment_result_imports entry; every change adds a revision.
+A file with any other column is refused whole, and a column whose name looks like patient data
+is named as such (the NRC-72 studies importer's check). A malformed file (not CSV, no header, a
+row of the wrong length, no or too many rows) is refused whole too. Each readable row then goes
+to the one writer (app.services.recruitment_writer) with source manual_import, which skips rows
+whose code is on no ad run in the tenant and refuses the run for any other row problem.
 """
 
 import csv
 import hashlib
 import io
 import json
-import logging
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import date
 from decimal import Decimal
 from typing import Final
-from uuid import UUID, uuid4
+from uuid import UUID
 
-from sqlalchemy import ColumnElement, and_, func, or_, select, tuple_
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import TenantContext
-from app.core.errors import RecruitmentFileRejectedError
+from app.core.config import Settings
+from app.core.errors import RecruitmentFileRejectedError, RecruitmentImportDisabledError
 from app.models import (
     AdDailyMetric,
     AdRun,
     RecruitmentResult,
     RecruitmentResultImport,
-    RecruitmentResultRevision,
     Study,
 )
 from app.models.ad_spend import MetricLevel
-from app.models.recruitment_results import ImportOutcome, ImportVia
+from app.models.recruitment_results import ImportVia, ResultSource, StageGroup
 from app.schemas.ad_spend import RecruitmentFigures
 from app.schemas.recruitment_results import (
     MAX_COUNT,
@@ -47,14 +47,12 @@ from app.schemas.recruitment_results import (
     MAX_IMPORT_ROWS,
     RESULT_COLUMNS,
     Cell,
-    ImportRowResult,
     RecruitmentCounts,
     RecruitmentImportPage,
     RecruitmentImportQuery,
     RecruitmentImportRead,
     RecruitmentImportReport,
     RecruitmentImportRequest,
-    RecruitmentImportRow,
     RecruitmentResultPage,
     RecruitmentResultQuery,
     RecruitmentResultRead,
@@ -66,15 +64,16 @@ from app.schemas.recruitment_results import (
 from app.services import recruitment_figures
 from app.services.ad_runs import visible_runs
 from app.services.paging import newest_first_page
-
-logger = logging.getLogger(__name__)
+from app.services.recruitment_writer import (
+    TotalsRow,
+    UnreadableRow,
+    WriteRun,
+    counts_of,
+    record_refused_file,
+    write_totals,
+)
 
 CSV_MEDIA_TYPES: Final = frozenset({"text/csv", "application/csv"})
-# First key of the transaction-scoped advisory lock that serializes imports per tenant, so two
-# imports of the same day can't both read the old totals and lose one revision.
-_IMPORT_LOCK_NAMESPACE: Final = 54_001
-# The audit keeps at most this many row problems (the report has them all).
-_MAX_AUDITED_PROBLEMS: Final = 200
 # A header with one of these words (or containing one of the phrases) is patient data, never a
 # total: the file is refused and the column named. The same lists as NRC-72's studies importer.
 _PATIENT_WORDS: Final = frozenset(
@@ -110,9 +109,6 @@ _PATIENT_PHRASES: Final = ("date_of_birth", "medical_record", "e_mail", "social_
 _CODE: Final = re.compile(r"[A-Za-z0-9_-]{1,64}", re.ASCII)
 _DATE: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", re.ASCII)
 _COUNT: Final = re.compile(r"[0-9]{1,9}", re.ASCII)
-_COUNT_COLUMNS: Final = ("leads", "screened", "enrolled")
-# A day may run ahead of UTC (Pacific/Kiritimati is UTC+14), so "today" ends a day after UTC's.
-_FUTURE_MARGIN: Final = timedelta(days=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,15 +122,6 @@ class _FileRefused(Exception):
     def __init__(self, refusal: _Refusal) -> None:
         super().__init__(refusal.message)
         self.refusal = refusal
-
-
-@dataclass(slots=True)
-class _Row:
-    number: int
-    code: str | None
-    day: date | None
-    counts: RecruitmentCounts | None
-    reasons: list[str] = field(default_factory=list)
 
 
 def _header(name: str) -> str:
@@ -238,7 +225,7 @@ def _json_rows(body: RecruitmentImportRequest) -> list[tuple[int, dict[str, str]
     return _bounded(rows)
 
 
-def _parse(number: int, cells: Mapping[str, str], today: date) -> _Row:
+def _parse(number: int, cells: Mapping[str, str]) -> TotalsRow | UnreadableRow:
     reasons: list[str] = []
     code_cell = cells["campaign_code"]
     # A cell that isn't a code is never echoed: it could hold anything.
@@ -253,123 +240,58 @@ def _parse(number: int, cells: Mapping[str, str], today: date) -> _Row:
             reasons.append("date is not a real date")
     else:
         reasons.append("date must be YYYY-MM-DD")
-    if day is not None and day > today:
-        reasons.append(f"date {day.isoformat()} is in the future")
     values: dict[str, int] = {}
-    for column in _COUNT_COLUMNS:
-        cell = cells[column]
+    for group in StageGroup:
+        cell = cells[group.value]
         if _COUNT.fullmatch(cell) and int(cell) <= MAX_COUNT:
-            values[column] = int(cell)
+            values[group.value] = int(cell)
         else:
-            reasons.append(f"{column} must be a whole number from 0 to {MAX_COUNT}")
-    counts = RecruitmentCounts(**values) if len(values) == len(_COUNT_COLUMNS) else None
-    if counts is not None:
-        if counts.screened > counts.leads:
-            reasons.append(f"screened ({counts.screened}) is more than leads ({counts.leads})")
-        if counts.enrolled > counts.screened:
-            reasons.append(
-                f"enrolled ({counts.enrolled}) is more than screened ({counts.screened})"
-            )
-    return _Row(number, code, day, counts, reasons)
+            reasons.append(f"{group.value} must be a whole number from 0 to {MAX_COUNT}")
+    counts = RecruitmentCounts(**values) if len(values) == len(StageGroup) else None
+    if reasons or code is None or day is None or counts is None:
+        return UnreadableRow(number, code, day, counts, tuple(reasons))
+    return TotalsRow(number, code, day, counts)
 
 
-async def _known_codes(db: AsyncSession, ctx: TenantContext, codes: set[str]) -> set[str]:
-    if not codes:
-        return set()
-    found = await db.scalars(
-        select(AdRun.campaign_code)
-        .where(*visible_runs(ctx), AdRun.campaign_code.in_(codes))
-        .distinct()
-    )
-    return {code for code in found if code is not None}
-
-
-async def _stored(
-    db: AsyncSession, tenant_id: UUID, keys: set[tuple[str, date]]
-) -> dict[tuple[str, date], RecruitmentResult]:
-    stored: dict[tuple[str, date], RecruitmentResult] = {}
-    # asyncpg takes at most 32,767 parameters per statement: two per key.
-    ordered = sorted(keys)
-    for start in range(0, len(ordered), 10_000):
-        chunk = ordered[start : start + 10_000]
-        found = await db.scalars(
-            select(RecruitmentResult).where(
-                RecruitmentResult.tenant_id == tenant_id,
-                tuple_(RecruitmentResult.campaign_code, RecruitmentResult.result_date).in_(chunk),
-            )
+def _check_enabled(settings: Settings) -> None:
+    if not settings.recruitment_import_enabled:
+        raise RecruitmentImportDisabledError(
+            "The recruitment results import is switched off: NRC Connect's recruitment module "
+            "sends these totals. Ask for RECRUITMENT_IMPORT_ENABLED if a manual import is needed."
         )
-        stored |= {(row.campaign_code, row.result_date): row for row in found}
-    return stored
 
 
-def _counts_of(result: RecruitmentResult) -> RecruitmentCounts:
-    return RecruitmentCounts(leads=result.leads, screened=result.screened, enrolled=result.enrolled)
-
-
-def _audit(
-    ctx: TenantContext,
-    *,
-    via: ImportVia,
-    source: str,
-    dry_run: bool,
-    digest: str,
-    outcome: ImportOutcome,
-) -> RecruitmentResultImport:
-    return RecruitmentResultImport(
-        id=uuid4(),
+def _run(ctx: TenantContext, *, via: ImportVia, label: str, dry_run: bool, digest: str) -> WriteRun:
+    return WriteRun(
         tenant_id=ctx.tenant_id,
-        via=via,
-        dry_run=dry_run,
-        outcome=outcome,
-        source=source,
-        file_sha256=digest,
-        row_count=0,
-        created_count=0,
-        updated_count=0,
-        unchanged_count=0,
-        refused_count=0,
-        details={},
         actor=ctx.principal.sub,
+        source=ResultSource.MANUAL_IMPORT,
+        via=via,
+        label=label,
+        dry_run=dry_run,
+        digest=digest,
     )
 
 
-async def _refuse_file(
-    db: AsyncSession,
-    ctx: TenantContext,
-    refusal: _Refusal,
-    *,
-    via: ImportVia,
-    source: str,
-    dry_run: bool,
-    digest: str,
+async def _refused(
+    db: AsyncSession, run: WriteRun, refusal: _Refusal
 ) -> RecruitmentFileRejectedError:
-    entry = _audit(
-        ctx, via=via, source=source, dry_run=dry_run, digest=digest, outcome=ImportOutcome.REFUSED
-    )
-    entry.refusal_reason = refusal.reason
-    entry.details = {"reason": refusal.reason, **refusal.details}
-    db.add(entry)
-    await db.commit()
-    _log(ctx, entry)
+    import_id = await record_refused_file(db, run, refusal.reason, refusal.details)
     return RecruitmentFileRejectedError(
         refusal.message,
-        details={"reason": refusal.reason, **refusal.details, "import_id": str(entry.id)},
+        details={"reason": refusal.reason, **refusal.details, "import_id": str(import_id)},
     )
 
 
-def _log(ctx: TenantContext, entry: RecruitmentResultImport) -> None:
-    logger.info(
-        "recruitment results import",
-        extra={
-            "tenant_id": str(ctx.tenant_id),
-            "user_sub": ctx.principal.sub,
-            "import_id": str(entry.id),
-            "outcome": entry.outcome.value,
-            "refusal_reason": entry.refusal_reason,
-            "file_sha256": entry.file_sha256,
-            "rows": entry.row_count,
-            "refused": entry.refused_count,
-        },
+async def _write(
+    db: AsyncSession, run: WriteRun, rows: Sequence[tuple[int, Mapping[str, str]]]
+) -> RecruitmentImportReport:
+    parsed = [_parse(number, cells) for number, cells in rows]
+    return await write_totals(
+        db,
+        run,
+        [row for row in parsed if isinstance(row, TotalsRow)],
+        [row for row in parsed if isinstance(row, UnreadableRow)],
     )
 
 
@@ -379,16 +301,21 @@ async def import_csv(
     raw: bytes,
     *,
     media_type: str,
-    source: str,
+    label: str,
     dry_run: bool,
+    settings: Settings,
 ) -> RecruitmentImportReport:
     """Import a CSV upload. See the module docstring for the rules.
 
     Raises:
+        RecruitmentImportDisabledError: RECRUITMENT_IMPORT_ENABLED is off; nothing is audited.
         RecruitmentFileRejectedError: not a CSV, or a refused column, row shape or row count.
             The run is audited and nothing is saved.
     """
-    digest = hashlib.sha256(raw).hexdigest()
+    _check_enabled(settings)
+    run = _run(
+        ctx, via=ImportVia.CSV, label=label, dry_run=dry_run, digest=hashlib.sha256(raw).hexdigest()
+    )
     try:
         if media_type not in CSV_MEDIA_TYPES:
             raise _FileRefused(
@@ -396,220 +323,34 @@ async def import_csv(
             )
         rows = _read_csv(raw)
     except _FileRefused as err:
-        raise await _refuse_file(
-            db, ctx, err.refusal, via=ImportVia.CSV, source=source, dry_run=dry_run, digest=digest
-        ) from None
-    return await _import(
-        db, ctx, rows, via=ImportVia.CSV, source=source, dry_run=dry_run, digest=digest
-    )
+        raise await _refused(db, run, err.refusal) from None
+    return await _write(db, run, rows)
 
 
 async def import_json(
-    db: AsyncSession, ctx: TenantContext, body: RecruitmentImportRequest
+    db: AsyncSession, ctx: TenantContext, body: RecruitmentImportRequest, settings: Settings
 ) -> RecruitmentImportReport:
     """Import rows sent as JSON: the same columns and rules as the CSV.
 
     Raises:
+        RecruitmentImportDisabledError: RECRUITMENT_IMPORT_ENABLED is off; nothing is audited.
         RecruitmentFileRejectedError: a refused key, a row without one of the columns, or no or
             too many rows. The run is audited and nothing is saved.
     """
+    _check_enabled(settings)
     canonical = json.dumps(body.rows, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    digest = hashlib.sha256(canonical.encode()).hexdigest()
+    run = _run(
+        ctx,
+        via=ImportVia.JSON,
+        label=body.label,
+        dry_run=body.dry_run,
+        digest=hashlib.sha256(canonical.encode()).hexdigest(),
+    )
     try:
         rows = _json_rows(body)
     except _FileRefused as err:
-        raise await _refuse_file(
-            db,
-            ctx,
-            err.refusal,
-            via=ImportVia.JSON,
-            source=body.source,
-            dry_run=body.dry_run,
-            digest=digest,
-        ) from None
-    return await _import(
-        db, ctx, rows, via=ImportVia.JSON, source=body.source, dry_run=body.dry_run, digest=digest
-    )
-
-
-def _classify(
-    parsed: Sequence[_Row], stored: Mapping[tuple[str, date], RecruitmentResult]
-) -> list[RecruitmentImportRow]:
-    report = []
-    for row in parsed:
-        previous = None
-        if row.reasons or row.code is None or row.day is None or row.counts is None:
-            result = ImportRowResult.REFUSED
-        else:
-            current = stored.get((row.code, row.day))
-            previous = _counts_of(current) if current is not None else None
-            if previous is None:
-                result = ImportRowResult.CREATED
-            elif previous == row.counts:
-                result = ImportRowResult.UNCHANGED
-            else:
-                result = ImportRowResult.UPDATED
-        report.append(
-            RecruitmentImportRow(
-                row=row.number,
-                campaign_code=row.code,
-                date=row.day,
-                result=result,
-                counts=row.counts,
-                previous=previous,
-                reasons=row.reasons,
-            )
-        )
-    return report
-
-
-async def _checked_rows(
-    db: AsyncSession,
-    ctx: TenantContext,
-    rows: Sequence[tuple[int, Mapping[str, str]]],
-    today: date,
-) -> tuple[list[_Row], list[str]]:
-    # Each row read and checked, then across rows: a code and day twice, and unknown codes.
-    parsed = [_parse(number, cells, today) for number, cells in rows]
-    first_row: dict[tuple[str, date], int] = {}
-    for row in parsed:
-        if row.code is None or row.day is None:
-            continue
-        earlier = first_row.setdefault((row.code, row.day), row.number)
-        if earlier != row.number:
-            row.reasons.append(f"{row.code} on {row.day.isoformat()} is also on row {earlier}")
-    codes = {row.code for row in parsed if row.code is not None}
-    unknown = codes - await _known_codes(db, ctx, codes)
-    for row in parsed:
-        if row.code in unknown:
-            row.reasons.append(f"campaign code {row.code} is not on any ad run you can see")
-    return parsed, sorted(unknown)
-
-
-async def _import(
-    db: AsyncSession,
-    ctx: TenantContext,
-    rows: Sequence[tuple[int, Mapping[str, str]]],
-    *,
-    via: ImportVia,
-    source: str,
-    dry_run: bool,
-    digest: str,
-) -> RecruitmentImportReport:
-    now = datetime.now(UTC)
-    parsed, unknown = await _checked_rows(db, ctx, rows, now.date() + _FUTURE_MARGIN)
-    if not dry_run:
-        # Held to the end of the transaction: imports of one tenant apply one at a time.
-        await db.execute(
-            select(
-                func.pg_advisory_xact_lock(
-                    _IMPORT_LOCK_NAMESPACE, func.hashtext(str(ctx.tenant_id))
-                )
-            )
-        )
-    keys = {(r.code, r.day) for r in parsed if r.code is not None and r.day is not None}
-    stored = await _stored(db, ctx.tenant_id, keys)
-    report = _classify(parsed, stored)
-    counts = {result: 0 for result in ImportRowResult}
-    for item in report:
-        counts[item.result] += 1
-    refused = counts[ImportRowResult.REFUSED]
-    if refused:
-        outcome = ImportOutcome.REFUSED
-    elif dry_run:
-        outcome = ImportOutcome.DRY_RUN
-    else:
-        outcome = ImportOutcome.APPLIED
-    entry = _audit(ctx, via=via, source=source, dry_run=dry_run, digest=digest, outcome=outcome)
-    entry.row_count = len(report)
-    entry.created_count = counts[ImportRowResult.CREATED]
-    entry.updated_count = counts[ImportRowResult.UPDATED]
-    entry.unchanged_count = counts[ImportRowResult.UNCHANGED]
-    entry.refused_count = refused
-    problems = [{"row": item.row, "reasons": item.reasons} for item in report if item.reasons]
-    entry.details = {
-        "unknown_campaign_codes": unknown,
-        "problems": problems[:_MAX_AUDITED_PROBLEMS],
-    }
-    db.add(entry)
-    await db.flush()
-    if outcome is ImportOutcome.APPLIED:
-        _apply(db, ctx, entry, parsed, stored, source=source, now=now)
-    await db.commit()
-    _log(ctx, entry)
-    return RecruitmentImportReport(
-        import_id=entry.id,
-        outcome=outcome,
-        dry_run=dry_run,
-        applied=outcome is ImportOutcome.APPLIED,
-        via=via,
-        source=source,
-        file_sha256=digest,
-        row_count=len(report),
-        created=counts[ImportRowResult.CREATED],
-        updated=counts[ImportRowResult.UPDATED],
-        unchanged=counts[ImportRowResult.UNCHANGED],
-        refused=refused,
-        unknown_campaign_codes=unknown,
-        rows=report,
-    )
-
-
-def _apply(
-    db: AsyncSession,
-    ctx: TenantContext,
-    entry: RecruitmentResultImport,
-    parsed: Sequence[_Row],
-    stored: Mapping[tuple[str, date], RecruitmentResult],
-    *,
-    source: str,
-    now: datetime,
-) -> None:
-    # Only rows whose totals change are written; each change adds a revision naming the import.
-    for row in parsed:
-        if row.code is None or row.day is None or row.counts is None:
-            continue
-        current = stored.get((row.code, row.day))
-        previous = _counts_of(current) if current is not None else None
-        if previous == row.counts:
-            continue
-        if current is None:
-            current = RecruitmentResult(
-                id=uuid4(),
-                tenant_id=ctx.tenant_id,
-                campaign_code=row.code,
-                result_date=row.day,
-                version=1,
-            )
-            db.add(current)
-        else:
-            current.version += 1
-        current.leads = row.counts.leads
-        current.screened = row.counts.screened
-        current.enrolled = row.counts.enrolled
-        current.source = source
-        current.import_id = entry.id
-        current.recorded_by = ctx.principal.sub
-        current.recorded_at = now
-        db.add(
-            RecruitmentResultRevision(
-                tenant_id=ctx.tenant_id,
-                result_id=current.id,
-                import_id=entry.id,
-                campaign_code=row.code,
-                result_date=row.day,
-                version=current.version,
-                leads=row.counts.leads,
-                screened=row.counts.screened,
-                enrolled=row.counts.enrolled,
-                previous_leads=previous.leads if previous else None,
-                previous_screened=previous.screened if previous else None,
-                previous_enrolled=previous.enrolled if previous else None,
-                source=source,
-                recorded_by=ctx.principal.sub,
-                recorded_at=now,
-            )
-        )
+        raise await _refused(db, run, err.refusal) from None
+    return await _write(db, run, rows)
 
 
 async def list_imports(
@@ -632,13 +373,15 @@ async def list_imports(
                 outcome=row.outcome,
                 refusal_reason=row.refusal_reason,
                 dry_run=row.dry_run,
-                via=row.via,
                 source=row.source,
+                via=row.via,
+                label=row.label,
                 file_sha256=row.file_sha256,
                 row_count=row.row_count,
                 created=row.created_count,
                 updated=row.updated_count,
                 unchanged=row.unchanged_count,
+                skipped=row.skipped_count,
                 refused=row.refused_count,
                 unknown_campaign_codes=_strings(row.details.get("unknown_campaign_codes")),
                 actor=row.actor,
@@ -696,9 +439,7 @@ async def list_results(
             RecruitmentResultRead(
                 campaign_code=row.campaign_code,
                 date=row.result_date,
-                leads=row.leads,
-                screened=row.screened,
-                enrolled=row.enrolled,
+                counts=counts_of(row),
                 source=row.source,
                 version=row.version,
                 recorded_by=row.recorded_by,

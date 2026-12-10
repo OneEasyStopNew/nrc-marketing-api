@@ -289,8 +289,8 @@ async def get_results(db: AsyncSession, ctx: TenantContext, run_id: UUID) -> AdR
     """What one ad brought in (NRC-63): NRC-54's synced Meta figures for the run's ad id.
 
     Zeros with days_synced 0 before the ad exists on Meta or before the first sync, never a
-    guess. Leads, screened and enrolled are NRC's imported totals for the run's campaign code
-    (every day), NOT_REPORTED until some are imported; cost per enrolled is the ad's spend over
+    guess. Leads, screened and enrolled are the recorded totals for the run's campaign code
+    (every day), NOT_REPORTED until some are recorded; cost per enrolled is the ad's spend over
     them.
     """
     run = await _find(db, ctx, run_id)

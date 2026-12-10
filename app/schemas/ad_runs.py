@@ -170,7 +170,7 @@ class AdRunRead(ApiModel):
 
 class AdRunResultsRead(ApiModel):
     """NRC-63: what one ad brought in: NRC-54's synced Meta figures for its ad id, and NRC's
-    imported recruitment totals for its campaign code."""
+    recorded recruitment totals for its campaign code."""
 
     ad_run_id: UUID
     publication_id: UUID
@@ -187,8 +187,8 @@ class AdRunResultsRead(ApiModel):
         description="When Meta's figures for this ad were last read. Null: not synced yet."
     )
     recruitment: RecruitmentFigures = Field(
-        description="NRC-54: leads, screened and enrolled imported for the run's campaign "
-        "code (every day), and spend / enrolled. NOT_REPORTED until NRC's figures are imported."
+        description="NRC-54: leads, screened and enrolled recorded for the run's campaign "
+        "code (every day), and spend / enrolled. NOT_REPORTED until totals are recorded."
     )
 
 
