@@ -19,8 +19,10 @@ from app.schemas.usage import (
     BalanceEntryRead,
     BillingAlertList,
     PriceList,
+    TenantAllocationRead,
+    TenantAllocationSet,
 )
-from app.services import billing_alerts, usage
+from app.services import allocations, billing_alerts, usage
 
 
 async def _no_store(response: Response) -> None:
@@ -123,6 +125,39 @@ async def list_billing_alerts(
     ctx: SpendReader, db: DbSession, settings: SettingsDep
 ) -> BillingAlertList:
     return await billing_alerts.list_alerts(db, ctx, settings)
+
+
+@router.get(
+    "/allocation",
+    summary="This organisation's monthly cap on image generation spend, and its use",
+    description="Separate from the provider balance. No cap (amount null) until an "
+    "administrator sets one. While one is set, POST /creative-jobs answers 429 with "
+    "details.reason ALLOCATION_EXHAUSTED when the model's highest price is more than what "
+    "remains, and a job the worker prices above what remains fails ALLOCATION_EXHAUSTED, "
+    "unbilled.",
+)
+async def get_allocation(
+    ctx: SpendReader, db: DbSession, settings: SettingsDep, now: RequestTime
+) -> TenantAllocationRead:
+    return await allocations.read(db, ctx, usage.provider_name(settings), now)
+
+
+@router.put(
+    "/allocation",
+    summary="Set or remove this organisation's monthly cap on image generation spend",
+    description="Insert-only and audited (who, when): the latest setting is in force. null "
+    "removes the cap. Applies to generations created this month, including ones already "
+    "billed.",
+    responses=_422,
+)
+async def set_allocation(
+    data: TenantAllocationSet,
+    ctx: BalanceRecorder,
+    db: DbSession,
+    settings: SettingsDep,
+    now: RequestTime,
+) -> TenantAllocationRead:
+    return await allocations.set_allocation(db, ctx, data, usage.provider_name(settings), now)
 
 
 @router.get(

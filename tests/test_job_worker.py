@@ -10,15 +10,16 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import text
+from sqlalchemy import insert, text, update
 from sqlalchemy.exc import IntegrityError, StatementError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.db.session import bind_tenant
-from app.models import Asset, Job
-from app.models.enums import EstimateBasis, ExecutionState, JobStage
+from app.models import Asset, Job, TenantAllocation
+from app.models.enums import AllocationPeriod, EstimateBasis, ExecutionState, JobStage
 from app.models.jobs import ReservationState, SpendState
+from app.services import allocations
 from app.services.jobs import (
     JobContent,
     JobContentMissingError,
@@ -72,6 +73,7 @@ from tests.conftest import (
     _spend,
     app_session,
     as_role,
+    as_tenant_owner,
     live_provider_keys,
     owner_sql,
 )
@@ -1549,6 +1551,80 @@ async def test_spend_past_the_global_budget_fails_before_submitting(
     assert not provider.submits
     assert await _spend(connection) == before
     assert (await _event(connection)).processed_at is not None
+
+
+async def _allocate(connection: AsyncConnection, world: World, usd_micros: int) -> None:
+    # Tenant A's administrator caps this month's spend (NRC-43); set after the job was admitted.
+    async with as_tenant_owner(connection, world.a.tenant_id):
+        await connection.execute(
+            insert(TenantAllocation).values(
+                tenant_id=world.a.tenant_id,
+                provider="simulator",
+                period=AllocationPeriod.MONTH,
+                amount_usd_micros=usd_micros,
+                set_by="admin-a",
+            )
+        )
+
+
+async def test_a_job_above_the_tenant_allocation_fails_before_submitting(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    # One micro-dollar short of the $0.084 estimate.
+    await _allocate(connection, world, 83_999)
+    before = await _spend(connection)
+    provider = _priced("0.084")
+
+    await _run(sessions, provider, FakeSink())
+
+    job, reservation = await _load(sessions, world, job_id)
+    assert (job.state, job.failure_code) == (ExecutionState.FAILED, "ALLOCATION_EXHAUSTED")
+    assert job.provider_spend_state is None
+    assert reservation is ReservationState.RELEASED
+    assert not provider.submits
+    assert await _spend(connection) == before
+
+
+async def test_a_job_exactly_at_the_tenant_allocation_is_sent(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    await _allocate(connection, world, 84_000)
+    provider = _priced("0.084")
+
+    await _run(sessions, provider, FakeSink())
+
+    job, _ = await _load(sessions, world, job_id)
+    assert job.state is ExecutionState.SUCCEEDED
+    assert len(provider.submits) == 1
+
+
+async def test_a_job_holding_its_reservation_is_not_counted_against_itself(
+    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+) -> None:
+    # A retry before the provider accepted it: the job already holds its $0.084, which is all
+    # of the allocation. Counting it again would refuse its own resend.
+    await _allocate(connection, world, 84_000)
+    async with sessions() as db:
+        await bind_tenant(db, world.a.tenant_id)
+        await db.execute(
+            update(Job)
+            .where(Job.id == job_id)
+            .values(
+                provider_spend_state=SpendState.RESERVED, provider_cost_estimate_usd_micros=84_000
+            )
+        )
+        await db.commit()
+
+    async with sessions() as db:
+        await bind_tenant(db, world.a.tenant_id)
+        admitted = await allocations.admits(
+            db, world.a.tenant_id, job_id, "simulator", 84_000, datetime.now(UTC)
+        )
+        another = await allocations.admits(
+            db, world.a.tenant_id, uuid4(), "simulator", 1, datetime.now(UTC)
+        )
+
+    assert (admitted, another) == (True, False)
 
 
 async def test_completed_generation_commits_its_estimate_once(

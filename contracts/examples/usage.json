@@ -188,6 +188,21 @@
       ]
     }
   },
+  "allocation": {
+    "request": "PUT /v1/marketing/usage/allocation {\"amount\": \"25.00\"}  (an admin: has membership:manage); GET returns the same shape",
+    "status": 200,
+    "schema": "TenantAllocationRead",
+    "body": {
+      "amount": "25.000000",
+      "period": "MONTH",
+      "period_start": "2026-12-01T00:00:00Z",
+      "billed": "8.690000",
+      "reserved": "0.060000",
+      "remaining": "16.250000",
+      "set_by": "nrc-admin-1",
+      "set_at": "2026-12-10T10:02:44Z"
+    }
+  },
   "alerts": {
     "request": "GET /v1/marketing/usage/alerts  (an admin: has spend:read)",
     "status": 200,

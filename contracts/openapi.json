@@ -19229,6 +19229,156 @@
         }
       }
     },
+    "/v1/marketing/usage/allocation": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "This organisation's monthly cap on image generation spend, and its use",
+        "description": "Separate from the provider balance. No cap (amount null) until an administrator sets one. While one is set, POST /creative-jobs answers 429 with details.reason ALLOCATION_EXHAUSTED when the model's highest price is more than what remains, and a job the worker prices above what remains fails ALLOCATION_EXHAUSTED, unbilled.",
+        "operationId": "get_allocation",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAllocationRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Set or remove this organisation's monthly cap on image generation spend",
+        "description": "Insert-only and audited (who, when): the latest setting is in force. null removes the cap. Applies to generations created this month, including ones already billed.",
+        "operationId": "set_allocation",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantAllocationSet"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAllocationRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters or body (VALIDATION_FAILED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/usage/prices": {
       "get": {
         "tags": [
@@ -21236,6 +21386,13 @@
         ],
         "title": "AdjudicationCreate"
       },
+      "AllocationPeriod": {
+        "type": "string",
+        "enum": [
+          "MONTH"
+        ],
+        "title": "AllocationPeriod"
+      },
       "AnalyticsNetwork": {
         "type": "string",
         "enum": [
@@ -22943,7 +23100,7 @@
                 "type": "null"
               }
             ],
-            "description": "This organisation's share of a shared balance; none is set."
+            "description": "This organisation's monthly allocation (GET /usage/allocation), separate from the provider balance; null when no cap is set. confirmed_used is what was billed this month (provider-confirmed, else estimated)."
           },
           "low_threshold": {
             "type": "string",
@@ -35945,6 +36102,129 @@
           "MANUAL"
         ],
         "title": "SyncTrigger"
+      },
+      "TenantAllocationRead": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "The monthly cap; null when none is set."
+          },
+          "period": {
+            "$ref": "#/components/schemas/AllocationPeriod",
+            "description": "MONTH: generations created in the current calendar month (UTC)."
+          },
+          "period_start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Period Start"
+          },
+          "billed": {
+            "type": "string",
+            "title": "Billed",
+            "description": "Billed this month: the provider-confirmed cost, else the estimate.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "reserved": {
+            "type": "string",
+            "title": "Reserved",
+            "description": "Held for generations still running.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "remaining": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining",
+            "description": "amount - billed - reserved, never below zero; null with no cap. A new generation is refused (429 ALLOCATION_EXHAUSTED) when the model's highest price is more than this."
+          },
+          "set_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set By"
+          },
+          "set_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "period",
+          "period_start",
+          "billed",
+          "reserved",
+          "remaining",
+          "set_by",
+          "set_at"
+        ],
+        "title": "TenantAllocationRead"
+      },
+      "TenantAllocationSet": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "This organisation's monthly cap on image generation spend, in USD; null removes the cap. Required (send null explicitly)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "amount"
+        ],
+        "title": "TenantAllocationSet"
       },
       "TenantMembershipRead": {
         "properties": {

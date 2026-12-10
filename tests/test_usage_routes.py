@@ -3,6 +3,7 @@
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -12,9 +13,23 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.core.config import Settings, get_settings
 from app.models import BillingAlert, Membership, MembershipStudy
 from app.models.enums import BillingAlertKind
-from tests.conftest import AuthHeaders, World, as_role, as_tenant_owner
+from app.models.jobs import SpendState
+from app.services import allocations
+from tests.conftest import (
+    AuthHeaders,
+    Sessions,
+    World,
+    _creative,
+    _post_job,
+    as_role,
+    as_tenant_owner,
+    seed_usage_creative,
+    seed_usage_job,
+)
 
 ALERTS = "/v1/marketing/usage/alerts"
+ALLOCATION = "/v1/marketing/usage/allocation"
+BALANCE = "/v1/marketing/usage/balance"
 NOW = datetime.now(tz=UTC).replace(microsecond=0)
 
 
@@ -114,7 +129,178 @@ async def test_another_tenant_sees_none_of_these_alerts(
     assert response.json() == {"items": []}
 
 
-@pytest.mark.parametrize(("method", "path"), [("GET", ALERTS)])
+async def _set(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, amount: object, **extra: object
+) -> httpx.Response:
+    return await client.put(
+        ALLOCATION, headers=auth("admin-a", world.a.tenant_id), json={"amount": amount, **extra}
+    )
+
+
+async def test_an_allocation_is_set_read_and_removed_with_who_set_it(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    members: None,
+) -> None:
+    await as_role(connection, "marketing_app")
+    headers = auth("admin-a", world.a.tenant_id)
+
+    none = (await client.get(ALLOCATION, headers=headers)).json()
+    set_ = await _set(client, auth, world, "25.50")
+    balance = (await client.get(BALANCE, headers=headers)).json()
+    removed = await _set(client, auth, world, None)
+    other = (await client.get(ALLOCATION, headers=auth("admin-b", world.b.tenant_id))).json()
+
+    assert (none["amount"], none["remaining"], none["set_by"]) == (None, None, None)
+    assert none["period"] == "MONTH"
+    assert set_.status_code == 200
+    assert (set_.json()["amount"], set_.json()["remaining"]) == ("25.500000", "25.500000")
+    assert set_.json()["set_by"] == "admin-a"
+    assert balance["allocation"] == {
+        "allocated": "25.500000",
+        "confirmed_used": "0.000000",
+        "reserved": "0.000000",
+        "remaining": "25.500000",
+    }
+    assert (removed.json()["amount"], removed.json()["set_by"]) == (None, "admin-a")
+    assert other["amount"] is None
+
+
+async def test_the_allocation_counts_only_this_months_generations(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    members: None,
+) -> None:
+    start = allocations.month_start(datetime.now(UTC))
+    creative = await seed_usage_creative(connection, world.a)
+    common = {"provider_spend_state": SpendState.COMMITTED}
+    # Last second of last month, the first of this one, and one still held this month.
+    await seed_usage_job(
+        connection,
+        world.a,
+        creative,
+        created_at=start - timedelta(seconds=1),
+        provider_cost_estimate_usd_micros=9_000_000,
+        **common,
+    )
+    await seed_usage_job(
+        connection,
+        world.a,
+        creative,
+        created_at=start,
+        provider_cost_estimate_usd_micros=60_000,
+        provider_cost_actual_usd_micros=55_000,
+        **common,
+    )
+    await seed_usage_job(
+        connection,
+        world.a,
+        creative,
+        created_at=start + timedelta(seconds=1),
+        provider_cost_estimate_usd_micros=28_000,
+        provider_spend_state=SpendState.RESERVED,
+    )
+    await as_role(connection, "marketing_app")
+
+    body = (await _set(client, auth, world, "1")).json()
+
+    assert datetime.fromisoformat(body["period_start"]) == start
+    assert (body["billed"], body["reserved"], body["remaining"]) == (
+        "0.055000",
+        "0.028000",
+        "0.917000",
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "field"),
+    [
+        ({"amount": "-1"}, "amount"),
+        ({"amount": "1.0000001"}, "amount"),
+        ({"amount": "1000000.000001"}, "amount"),
+        ({}, "amount"),
+        ({"amount": "1", "period": "DAY"}, "period"),
+    ],
+)
+async def test_an_allocation_outside_the_limits_is_refused(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    members: None,
+    body: dict[str, object],
+    field: str,
+) -> None:
+    await as_role(connection, "marketing_app")
+
+    response = await client.put(ALLOCATION, headers=auth("admin-a", world.a.tenant_id), json=body)
+
+    assert response.status_code == 422
+    assert response.json()["details"]["fields"][0]["loc"][-1] == field
+
+
+async def test_the_largest_allocation_is_accepted(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    members: None,
+) -> None:
+    await as_role(connection, "marketing_app")
+
+    response = await _set(client, auth, world, "1000000.000000")
+
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize(("allocated", "status"), [("0.089999", 429), ("0.090000", 202)])
+async def test_a_new_generation_needs_the_models_highest_price_left_in_the_allocation(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    sessions: Sessions,
+    members: None,
+    allocated: str,
+    status: int,
+) -> None:
+    # The simulator's model has no pinned price, so its highest price is the per-image cap
+    # (GENERATION_MAX_COST_USD_PER_IMAGE, $0.09 by default).
+    assert get_settings().generation_max_cost_usd_per_image == Decimal("0.09")
+    creative_id = await _creative(client, auth, world.a, sessions)
+    await as_role(connection, "marketing_app")
+    assert (await _set(client, auth, world, allocated)).status_code == 200
+
+    response = await _post_job(client, auth, world, creative_id)
+
+    assert response.status_code == status, response.text
+    if status == 429:
+        assert response.json()["code"] == "GENERATION_LIMIT_REACHED"
+        assert response.json()["details"] == {"reason": "ALLOCATION_EXHAUSTED"}
+
+
+async def test_only_an_administrator_sets_the_allocation(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    members: None,
+) -> None:
+    await as_role(connection, "marketing_app")
+
+    anonymous = await client.put(ALLOCATION, json={"amount": "5"})
+    publisher = await client.put(
+        ALLOCATION, headers=auth("publisher-a", world.a.tenant_id), json={"amount": "5"}
+    )
+
+    assert (anonymous.status_code, publisher.status_code) == (401, 403)
+
+
+@pytest.mark.parametrize(("method", "path"), [("GET", ALERTS), ("GET", ALLOCATION)])
 async def test_usage_routes_need_a_token_and_spend_read(
     client: httpx.AsyncClient,
     auth: AuthHeaders,

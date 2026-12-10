@@ -45,11 +45,12 @@ from app.core.tracing import (
 )
 from app.db.session import bind_tenant, create_engine, create_sessionmaker
 from app.models import Job, OutboxEvent
-from app.models.enums import EstimateBasis, ExecutionState, JobStage
+from app.models.enums import EstimateBasis, ExecutionState, GenerationLimitReason, JobStage
 from app.models.jobs import FAILURE_MESSAGE_MAX_CHARS, ReservationState
 from app.schemas.jobs import JobKind
 from app.services import (
     ad_runs,
+    allocations,
     generation_checks,
     image_validation_jobs,
     spend,
@@ -142,6 +143,8 @@ logger = logging.getLogger(__name__)
 # The provider saw this key with a different body: resending can never reconcile it.
 IDEMPOTENCY_CONFLICT: Final = "PROVIDER_IDEMPOTENCY_CONFLICT"
 BUDGET_EXHAUSTED: Final = "BUDGET_EXHAUSTED"
+# The tenant's monthly allocation can't cover this job's exact estimate (NRC-43); unbilled.
+ALLOCATION_EXHAUSTED: Final = GenerationLimitReason.ALLOCATION_EXHAUSTED.value
 MODEL_CHANGED: Final = "MODEL_CHANGED"
 # The job's creative version could not be read, so its request can't be built.
 JOB_CONTENT_MISSING: Final = "JOB_CONTENT_MISSING"
@@ -387,8 +390,20 @@ class ImageGenerationHandler:
         )
         if not moved:
             return None
-        # Same transaction as the move to submitting: past the global budget, nothing is sent.
+        # Same transaction as the move to submitting: past the tenant's allocation or the global
+        # budget, nothing is sent.
         estimate = job.provider_cost_estimate_usd_micros
+        if estimate is not None and not await allocations.admits(
+            db, job.tenant_id, job.id, str(job.provider), estimate, datetime.now(UTC)
+        ):
+            await _fail_with(
+                db,
+                job.id,
+                ALLOCATION_EXHAUSTED,
+                "This month's image generation allocation is used up.",
+                billed=False,
+            )
+            return None
         budget = _usd_micros(step.settings.generation_global_budget_usd)
         if estimate is None or not await spend.reserve(
             db, job.id, str(job.provider), estimate, budget

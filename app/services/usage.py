@@ -52,6 +52,7 @@ from app.schemas.usage import (
     Price,
     PriceList,
 )
+from app.services import allocations
 from app.services.analytics.common import usd_from_micros
 from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.spend import usd_micros
@@ -214,10 +215,12 @@ async def balance(
     safety_micros = usd_micros(settings.usage_safety_reserve_usd)
     recharge_url = None if settings.usage_recharge_url is None else str(settings.usage_recharge_url)
     reconciled_at = await _reconciled_at(db, ctx.tenant_id, provider)
+    allocation = allocations.for_balance(await allocations.use(db, ctx.tenant_id, provider, now))
     if snapshot is None:
         return Balance(
             provider=provider,
             reserved=reserved_usd,
+            allocation=allocation,
             low_threshold=low_threshold,
             recharge_url=recharge_url,
             reconciled_at=reconciled_at,
@@ -258,6 +261,7 @@ async def balance(
         top_ups_since_snapshot=usd_from_micros(top_up_micros),
         provider=provider,
         reserved=reserved_usd,
+        allocation=allocation,
         low_threshold=low_threshold,
         recharge_url=recharge_url,
         reconciled_at=reconciled_at,

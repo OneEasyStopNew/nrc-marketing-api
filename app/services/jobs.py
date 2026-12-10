@@ -42,7 +42,7 @@ from app.schemas.jobs import (
     JobKind,
     JobRead,
 )
-from app.services import generation_checks, idempotency
+from app.services import allocations, generation_checks, idempotency
 from app.services.providers.base import HIGGSFIELD_NAME
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
 from app.services.providers.prompt_templates import (
@@ -131,6 +131,9 @@ async def accept_creative_job(
         select(func.pg_advisory_xact_lock(func.hashtextextended(f"generation:{ctx.tenant_id}", 0)))
     )
     await _check_limits(db, ctx.tenant_id, settings)
+    await allocations.check_admission(
+        db, ctx.tenant_id, provider, model, settings, datetime.now(UTC)
+    )
 
     job_id = uuid4()
     db.add(

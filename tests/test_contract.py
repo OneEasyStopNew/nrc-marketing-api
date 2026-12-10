@@ -86,6 +86,7 @@ from app.schemas.usage import (
     BalanceEntryRead,
     BillingAlertList,
     PriceList,
+    TenantAllocationRead,
 )
 from app.schemas.validation_only import (
     ClientCreativeRead,
@@ -204,6 +205,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         StudyPage,
         StudyRead,
         StudySnapshotPage,
+        TenantAllocationRead,
         TextSetAccepted,
         TextSetRead,
         ThreadsConnectionRead,

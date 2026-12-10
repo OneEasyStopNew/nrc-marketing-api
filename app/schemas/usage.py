@@ -12,7 +12,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field
 
-from app.models.enums import BillingAlertKind
+from app.models.enums import AllocationPeriod, BillingAlertKind
 from app.models.usage import NOTE_MAX_CHARS, BalanceEntryKind
 from app.schemas.analytics import UsdAmount
 from app.schemas.common import ApiModel, RequestModel
@@ -64,7 +64,10 @@ class Balance(ApiModel):
         description="Held for this organisation's generations that are running and not billed yet."
     )
     allocation: BalanceAllocation | None = Field(
-        default=None, description="This organisation's share of a shared balance; none is set."
+        default=None,
+        description="This organisation's monthly allocation (GET /usage/allocation), separate "
+        "from the provider balance; null when no cap is set. confirmed_used is what was billed "
+        "this month (provider-confirmed, else estimated).",
     )
     low_threshold: UsdAmount
     recharge_url: str | None = Field(
@@ -256,6 +259,36 @@ class BillingAlertRead(ApiModel):
     count: int | None = Field(
         description="UNCONFIRMED_USAGE only: generations unconfirmed when the alert opened."
     )
+
+
+class TenantAllocationSet(RequestModel):
+    amount: Decimal | None = Field(
+        ge=0,
+        le=Decimal(1_000_000),
+        max_digits=13,
+        decimal_places=6,
+        description="This organisation's monthly cap on image generation spend, in USD; null "
+        "removes the cap. Required (send null explicitly).",
+    )
+
+
+class TenantAllocationRead(ApiModel):
+    amount: UsdAmount | None = Field(description="The monthly cap; null when none is set.")
+    period: AllocationPeriod = Field(
+        description="MONTH: generations created in the current calendar month (UTC)."
+    )
+    period_start: datetime
+    billed: UsdAmount = Field(
+        description="Billed this month: the provider-confirmed cost, else the estimate."
+    )
+    reserved: UsdAmount = Field(description="Held for generations still running.")
+    remaining: UsdAmount | None = Field(
+        description="amount - billed - reserved, never below zero; null with no cap. A new "
+        "generation is refused (429 ALLOCATION_EXHAUSTED) when the model's highest price is "
+        "more than this."
+    )
+    set_by: str | None
+    set_at: datetime | None
 
 
 class BillingAlertList(ApiModel):

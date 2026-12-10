@@ -400,7 +400,8 @@ class UploadLimitError(AppError):
 
 
 class GenerationLimitError(AppError):
-    # details.reason is ACTIVE_JOB_LIMIT or CREDIT_CEILING.
+    # details.reason is a GenerationLimitReason: ACTIVE_JOB_LIMIT, CREDIT_CEILING or
+    # ALLOCATION_EXHAUSTED.
     code = "GENERATION_LIMIT_REACHED"
     default_message = "The tenant's generation limit is reached. Try again later."
     retryable = True
