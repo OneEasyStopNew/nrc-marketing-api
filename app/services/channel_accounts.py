@@ -51,9 +51,10 @@ from app.schemas.channel_accounts import (
     MetaConnectStart,
     MetaConnectStarted,
 )
-from app.services import account_access
+from app.services import account_access, channel_capabilities
 from app.services.channel_capabilities import threads as threads_record
 from app.services.channel_capabilities import tiktok as tiktok_record
+from app.services.channel_capabilities import x as x_record
 from app.services.channel_capabilities import youtube as youtube_record
 from app.services.linkedin_capabilities import CAPABILITIES as LINKEDIN_CAPABILITIES
 from app.services.meta_graph import (
@@ -171,6 +172,24 @@ CAPABILITIES: Final = MappingProxyType(
             # YouTube limits the description in bytes (5,000), not characters: see the record.
             caption_max_chars=None,
             # publishAt is not used; the NRC-14 scheduler decides when to upload.
+            schedule=False,
+            delete=False,
+        ),
+        # NRC-71. The full record is channel_capabilities/x.py; publishing is
+        # app.services.x_publishing, and X waits for platform access (NRC-31).
+        AccountChannel.X: ChannelCapabilities(
+            version=x_record.RECORD.version,
+            text_only=True,
+            requires_media=False,
+            image=True,
+            video=False,
+            # No creative post format targets X yet (creatives are Facebook-only today).
+            formats=[],
+            image_mime_types=list(x_record.UPLOAD_IMAGE_MIME_TYPES),
+            max_image_bytes=x_record.IMAGE_MAX_BYTES,
+            min_aspect_ratio=None,
+            max_aspect_ratio=None,
+            caption_max_chars=x_record.TEXT_MAX_CHARS,
             schedule=False,
             delete=False,
         ),
@@ -331,6 +350,7 @@ def _candidates(pages: list[MetaPage], granted: frozenset[str]) -> list[dict[str
 
 
 def to_read(account: ChannelAccount) -> ChannelAccountRead:
+    record = channel_capabilities.capability_record(account.channel)
     return ChannelAccountRead(
         id=account.id,
         channel=account.channel,
@@ -340,6 +360,8 @@ def to_read(account: ChannelAccount) -> ChannelAccountRead:
         state=account.state,
         state_reason=account.state_reason,
         can_publish=account.state in PUBLISHABLE,
+        connection_state=channel_capabilities.connection_state(account.state, record),
+        publishing_available=channel_capabilities.publishing_available(account.state, record),
         permissions=sorted(account.granted_scopes),
         missing_permissions=list(account.missing_permissions),
         connected_by=account.connected_by,

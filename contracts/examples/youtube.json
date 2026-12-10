@@ -79,6 +79,8 @@
       "state": "TEST_ONLY",
       "state_reason": "The Google sign-in is in Testing: only its listed test users can connect, Google ends access after 7 days, and uploads are private.",
       "can_publish": true,
+      "connection_state": "test_only",
+      "publishing_available": false,
       "permissions": [
         "https://www.googleapis.com/auth/youtube.readonly",
         "https://www.googleapis.com/auth/youtube.upload"
@@ -119,6 +121,8 @@
       "state": "CONNECTED",
       "state_reason": "Uploads are private until the Google project passes YouTube's API compliance audit.",
       "can_publish": true,
+      "connection_state": "connected",
+      "publishing_available": false,
       "permissions": [
         "https://www.googleapis.com/auth/youtube.readonly",
         "https://www.googleapis.com/auth/youtube.upload"
@@ -159,6 +163,8 @@
       "state": "REVOKED",
       "state_reason": "Google no longer accepts this channel's access (removed in the Google account or password changed). Reconnect the channel.",
       "can_publish": false,
+      "connection_state": "revoked",
+      "publishing_available": false,
       "permissions": [
         "https://www.googleapis.com/auth/youtube.readonly",
         "https://www.googleapis.com/auth/youtube.upload"

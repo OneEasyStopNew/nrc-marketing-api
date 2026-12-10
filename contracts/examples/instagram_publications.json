@@ -9,7 +9,9 @@
       "network": "instagram",
       "account_state": "CONNECTED",
       "availability": "available",
+      "connection_state": "ready",
       "can_publish": true,
+      "publishing_available": true,
       "granted_scopes": [
         "instagram_basic",
         "instagram_content_publish",

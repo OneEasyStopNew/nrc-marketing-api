@@ -11,19 +11,28 @@ from app.models.enums import PostFormat
 from app.schemas.channel_capabilities import (
     Availability,
     CapabilityRecord,
+    ChannelStatus,
+    ConnectionState,
     ContentType,
     Network,
     Support,
 )
 from app.services import channel_accounts
 from app.services.channel_capabilities import (
+    PUBLISH_FLOW_NETWORKS,
     RECORDS,
+    WAITING_FOR_PLATFORM_APPROVAL,
     availability,
     capability_record,
+    channel_read,
+    channel_status,
+    connection_state,
     format_rule,
     publishable_types,
+    publishing_available,
     render_matrix,
 )
+from app.services.publications import PUBLISHING_CHANNELS
 
 DOCS = Path(__file__).resolve().parents[1] / "docs" / "social-accounts.md"
 # (version, fingerprint of the whole record). Changing a record without bumping its version
@@ -40,6 +49,8 @@ KNOWN = {
     Network.YOUTUBE: ("youtube-v3-2026-12-01-nrc37", "ef22d4d6240f48a1"),
     Network.PINTEREST: ("pinterest-v5-2026-12-01", "a018fb72d3d9aa4d"),
     Network.SNAPCHAT: ("snapchat-ppapi-v1-2026-12-01", "055949ee15df808f"),
+    # Bumped by NRC-71 (text and text with one image built; media.write; PKCE required).
+    Network.X: ("x-api-v2-2026-12-10-nrc71", "300d0347f330f620"),
 }
 
 
@@ -168,3 +179,78 @@ def test_registry_values_cannot_be_changed_at_runtime() -> None:
         RECORDS[Network.FACEBOOK] = record  # type: ignore[index]  # proving it is read-only
     with pytest.raises(ValueError, match="frozen"):
         record.version = "edited"  # type: ignore[misc]  # proving the model is frozen
+
+
+@pytest.mark.parametrize(
+    ("state", "facebook", "threads"),
+    [
+        (AccountState.CONNECTED, ConnectionState.READY, ConnectionState.CONNECTED),
+        (AccountState.TEST_ONLY, ConnectionState.TEST_ONLY, ConnectionState.TEST_ONLY),
+        (
+            AccountState.PENDING_APP_REVIEW,
+            ConnectionState.WAITING_FOR_PLATFORM_APPROVAL,
+            ConnectionState.WAITING_FOR_PLATFORM_APPROVAL,
+        ),
+        (AccountState.PERMISSION_MISSING, ConnectionState.SCOPE_MISSING, None),
+        (AccountState.EXPIRED, ConnectionState.EXPIRED, None),
+        (AccountState.REVOKED, ConnectionState.REVOKED, None),
+        (AccountState.DISCONNECTED, ConnectionState.DISCONNECTED, None),
+    ],
+)
+def test_every_channel_uses_one_set_of_connection_states(
+    state: AccountState, facebook: ConnectionState, threads: ConnectionState | None
+) -> None:
+    # None: the same state as Facebook. "connected" means the account is fine but this app does
+    # not send to its channel yet; only Facebook and Instagram are "ready".
+    threads = facebook if threads is None else threads
+
+    assert connection_state(state, RECORDS[Network.FACEBOOK]) is facebook
+    assert connection_state(state, RECORDS[Network.THREADS]) is threads
+    assert publishing_available(state, RECORDS[Network.FACEBOOK]) is (
+        facebook in {ConnectionState.READY, ConnectionState.TEST_ONLY}
+    )
+    assert publishing_available(state, RECORDS[Network.THREADS]) is False
+
+
+def test_publishing_is_available_only_where_the_publish_flow_sends() -> None:
+    # The registry and POST /publications must agree, so publishing_available is never a promise
+    # the publication flow cannot keep.
+    assert {channel.value for channel in PUBLISHING_CHANNELS} == {
+        network.value for network in PUBLISH_FLOW_NETWORKS
+    }
+    for network, record in RECORDS.items():
+        status = channel_status(record)
+        read = channel_read(record)
+        assert read.publishing_available is (status is ChannelStatus.READY), network
+        assert read.version == record.version
+        if not read.publishing_available:
+            assert read.status_reason
+            assert read.publishable_content_types == []
+    assert {n for n, r in RECORDS.items() if channel_status(r) is ChannelStatus.READY} == {
+        Network.FACEBOOK,
+        Network.INSTAGRAM,
+    }
+
+
+def test_x_waits_for_platform_approval_although_its_connector_is_built() -> None:
+    record = RECORDS[Network.X]
+
+    assert Network.X in WAITING_FOR_PLATFORM_APPROVAL
+    assert channel_status(record) is ChannelStatus.WAITING_FOR_PLATFORM_APPROVAL
+    # NRC-71 built text and text with one image; nothing is publishable until X access lands.
+    assert {rule.content_type for rule in record.formats if rule.enabled} == {
+        ContentType.TEXT,
+        ContentType.IMAGE,
+    }
+    for state in (AccountState.CONNECTED, AccountState.TEST_ONLY):
+        assert availability(state, record) is Availability.APP_REVIEW_PENDING
+        assert connection_state(state, record) is ConnectionState.WAITING_FOR_PLATFORM_APPROVAL
+        assert publishable_types(state, record) == []
+    # An expired or revoked X account still says so first: that needs the user, not X.
+    assert connection_state(AccountState.EXPIRED, record) is ConnectionState.EXPIRED
+    assert record.text_max_chars == 280
+    image = format_rule(record, ContentType.IMAGE)
+    assert image is not None
+    assert (image.max_items, image.max_bytes) == (1, 5 * 1024 * 1024)
+    assert all(url.startswith("https://docs.x.com/") for url in record.evidence)
+    assert channel_accounts.CAPABILITIES[AccountChannel.X].formats == []
