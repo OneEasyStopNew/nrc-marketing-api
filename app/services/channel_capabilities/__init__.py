@@ -7,6 +7,8 @@ How a channel plugs in (no schema change per channel):
    actually publishes, and bumps ``version`` whenever anything changes.
 3. Its connect flow stores ``RECORD.version`` in ``channel_accounts.capability_version``.
 4. Its publish path asks ``app.services.dispatch_gate`` before every send.
+5. When POST /publications and the scheduler send to it, add it to ``PUBLISH_FLOW_NETWORKS``;
+   until then ``publishing_available`` stays false for its accounts.
 """
 
 from collections.abc import Mapping
@@ -17,6 +19,9 @@ from app.models.channel_accounts import AccountState
 from app.schemas.channel_capabilities import (
     Availability,
     CapabilityRecord,
+    ChannelCapabilityRead,
+    ChannelStatus,
+    ConnectionState,
     ContentType,
     FormatRule,
     Network,
@@ -30,15 +35,22 @@ from app.services.channel_capabilities import (
     snapchat,
     threads,
     tiktok,
+    x,
     youtube,
 )
 
 __all__ = [
+    "PUBLISH_FLOW_NETWORKS",
     "RECORDS",
+    "WAITING_FOR_PLATFORM_APPROVAL",
     "availability",
     "capability_record",
+    "channel_read",
+    "channel_status",
+    "connection_state",
     "format_rule",
     "publishable_types",
+    "publishing_available",
     "render_matrix",
 ]
 
@@ -54,9 +66,22 @@ RECORDS: Final[Mapping[Network, CapabilityRecord]] = MappingProxyType(
             youtube.RECORD,
             pinterest.RECORD,
             snapchat.RECORD,
+            x.RECORD,
         )
     }
 )
+# Networks POST /publications and the NRC-14 scheduler send to now (NRC-14 Facebook, NRC-15
+# Instagram). Other connectors have publish clients, but nothing routes a publication to them yet.
+PUBLISH_FLOW_NETWORKS: Final = frozenset({Network.FACEBOOK, Network.INSTAGRAM})
+# Networks whose provider has not given this app access yet (no approved developer app, so no
+# credentials and no connector). Their accounts show waiting_for_platform_approval.
+WAITING_FOR_PLATFORM_APPROVAL: Final[Mapping[Network, str]] = MappingProxyType(
+    {
+        Network.X: "X developer access and the app's OAuth 2.0 credentials are not set up yet; "
+        "the X connector (NRC-71) ships after that.",
+    }
+)
+_NOT_BUILT_REASON: Final = "This app does not send posts to this channel yet."
 
 # Account states that say why publishing is blocked, before the registry is consulted.
 _BLOCKING_STATES: Final[Mapping[AccountState, Availability]] = MappingProxyType(
@@ -66,6 +91,16 @@ _BLOCKING_STATES: Final[Mapping[AccountState, Availability]] = MappingProxyType(
         AccountState.REVOKED: Availability.REVOKED,
         AccountState.PERMISSION_MISSING: Availability.SCOPE_MISSING,
         AccountState.PENDING_APP_REVIEW: Availability.APP_REVIEW_PENDING,
+    }
+)
+_CONNECTION_STATES: Final[Mapping[Availability, ConnectionState]] = MappingProxyType(
+    {
+        Availability.DISCONNECTED: ConnectionState.DISCONNECTED,
+        Availability.EXPIRED: ConnectionState.EXPIRED,
+        Availability.REVOKED: ConnectionState.REVOKED,
+        Availability.SCOPE_MISSING: ConnectionState.SCOPE_MISSING,
+        Availability.APP_REVIEW_PENDING: ConnectionState.WAITING_FOR_PLATFORM_APPROVAL,
+        Availability.TEST_ONLY: ConnectionState.TEST_ONLY,
     }
 )
 PUBLISHABLE_AVAILABILITY: Final = frozenset({Availability.AVAILABLE, Availability.TEST_ONLY})
@@ -87,6 +122,8 @@ def availability(state: AccountState, record: CapabilityRecord | None) -> Availa
     blocked = _BLOCKING_STATES.get(state)
     if blocked is not None:
         return blocked
+    if record is not None and record.network in WAITING_FOR_PLATFORM_APPROVAL:
+        return Availability.APP_REVIEW_PENDING
     if record is None or not any(rule.enabled for rule in record.formats):
         return Availability.NOT_BUILT
     return Availability.TEST_ONLY if state is AccountState.TEST_ONLY else Availability.AVAILABLE
@@ -101,6 +138,44 @@ def publishable_types(state: AccountState, record: CapabilityRecord | None) -> l
         for rule in record.formats
         if rule.enabled and rule.support is not Support.UNSUPPORTED
     ]
+
+
+def channel_status(record: CapabilityRecord) -> ChannelStatus:
+    if record.network in WAITING_FOR_PLATFORM_APPROVAL:
+        return ChannelStatus.WAITING_FOR_PLATFORM_APPROVAL
+    if record.network in PUBLISH_FLOW_NETWORKS and any(rule.enabled for rule in record.formats):
+        return ChannelStatus.READY
+    return ChannelStatus.NOT_BUILT
+
+
+def publishing_available(state: AccountState, record: CapabilityRecord | None) -> bool:
+    # True only when the account's state allows it and the publish flow sends to its channel.
+    if record is None or channel_status(record) is not ChannelStatus.READY:
+        return False
+    return bool(publishable_types(state, record))
+
+
+def connection_state(state: AccountState, record: CapabilityRecord | None) -> ConnectionState:
+    known = _CONNECTION_STATES.get(availability(state, record))
+    if known is not None:
+        return known
+    if record is not None and channel_status(record) is ChannelStatus.READY:
+        return ConnectionState.READY
+    return ConnectionState.CONNECTED
+
+
+def channel_read(record: CapabilityRecord) -> ChannelCapabilityRead:
+    status = channel_status(record)
+    ready = status is ChannelStatus.READY
+    reason = WAITING_FOR_PLATFORM_APPROVAL.get(record.network, _NOT_BUILT_REASON)
+    types = publishable_types(AccountState.CONNECTED, record) if ready else []
+    return ChannelCapabilityRead(
+        **record.model_dump(),
+        status=status,
+        publishing_available=ready,
+        status_reason=None if ready else reason,
+        publishable_content_types=types,
+    )
 
 
 def _cell(rule: FormatRule | None) -> str:

@@ -2230,7 +2230,9 @@
       "created_at": "2026-12-01T09:30:00Z",
       "fresh": true,
       "stale_reasons": [],
-      "invalidations": []
+      "invalidations": [],
+      "post_for_ad": false,
+      "irb": null
     }
   },
   "client_publication_published": {

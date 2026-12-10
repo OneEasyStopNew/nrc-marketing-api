@@ -92,7 +92,11 @@ async def search_approvals(
     "approve another (409 APPROVAL_MANIFEST_MISMATCH). Authors of the "
     "content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on "
     "the same manifest again, or the same Idempotency-Key, returns the recorded decision with "
-    "Idempotent-Replayed: true.",
+    "Idempotent-Replayed: true; the same decision with other post-for-ad or IRB details is "
+    "refused (409 AD_DETAILS_CONFLICT). post_for_ad answers 'Post for ad?' and irb holds "
+    "the optional IRB approval (APPROVE only; irb only with post_for_ad true; an "
+    "approval_date after the UTC date of the decision is 422). They are stored with the "
+    "decision, never block it and are not part of the manifest or its hash.",
     responses={
         403: {"model": ErrorBody, "description": "Not a reviewer, or approving own content."},
         404: {
@@ -102,8 +106,8 @@ async def search_approvals(
         },
         409: {
             "model": ErrorBody,
-            "description": "APPROVAL_MANIFEST_MISMATCH, DECISION_CONFLICT, APPROVAL_NOT_ALLOWED "
-            "or IDEMPOTENCY_KEY_REUSED.",
+            "description": "APPROVAL_MANIFEST_MISMATCH, DECISION_CONFLICT, APPROVAL_NOT_ALLOWED, "
+            "AD_DETAILS_CONFLICT or IDEMPOTENCY_KEY_REUSED.",
         },
     },
 )

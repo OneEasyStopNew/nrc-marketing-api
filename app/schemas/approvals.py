@@ -1,11 +1,12 @@
 # Approval contract (NRC-12): the manifest a reviewer approves, decisions and their freshness.
 
-from datetime import datetime
+import re
+from datetime import date, datetime
 from enum import StrEnum
-from typing import Final, Literal, Self
+from typing import Annotated, Final, Literal, Self
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import AfterValidator, BeforeValidator, Field, model_validator
 
 from app.models.enums import (
     ApprovalDecision,
@@ -21,7 +22,7 @@ from app.models.enums import (
     ValidationInputKind,
 )
 from app.models.policy_graph import RULE_ID_PATTERN
-from app.schemas.common import ApiModel, RequestModel, ReviewText
+from app.schemas.common import ApiModel, RequestModel, ReviewText, optional_text
 from app.schemas.validations import RuleResultValue
 
 MANIFEST_SCHEMA: Final = "approval-manifest-v1"
@@ -34,6 +35,11 @@ MIN_ADJUDICATION_REASON_CHARS: Final = 20
 MIN_DECISION_REASON_CHARS: Final = 10
 MAX_ADJUDICATIONS: Final = 100
 SHA256_PATTERN: Final = r"^[0-9a-f]{64}$"
+# IRB approval details of an ad: free text, no format check on the reference.
+MAX_IRB_REFERENCE_CHARS: Final = 200
+MAX_IRB_BOARD_NAME_CHARS: Final = 200
+MAX_IRB_NOTE_CHARS: Final = 2000
+_ISO_DATE: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", re.ASCII)
 
 
 # ---- The manifest: everything an approval is bound to. Hashed as canonical JSON.
@@ -251,6 +257,56 @@ class AdjudicationCreate(RequestModel):
         return self
 
 
+def _calendar_date(value: object) -> object:
+    # Only YYYY-MM-DD: the lax date type would also take timestamps and date-times.
+    if isinstance(value, str) and _ISO_DATE.fullmatch(value):
+        return value
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    raise ValueError("must be a calendar date as YYYY-MM-DD")
+
+
+# Trimmed; blank becomes null. The raw length bound is checked again after trimming.
+IrbReferenceText = Annotated[
+    str | None,
+    Field(max_length=MAX_IRB_REFERENCE_CHARS),
+    AfterValidator(optional_text(MAX_IRB_REFERENCE_CHARS, multiline=False)),
+]
+IrbBoardNameText = Annotated[
+    str | None,
+    Field(max_length=MAX_IRB_BOARD_NAME_CHARS),
+    AfterValidator(optional_text(MAX_IRB_BOARD_NAME_CHARS, multiline=False)),
+]
+IrbNoteText = Annotated[
+    str | None,
+    Field(max_length=MAX_IRB_NOTE_CHARS),
+    AfterValidator(optional_text(MAX_IRB_NOTE_CHARS, multiline=True)),
+]
+IrbDate = Annotated[date, BeforeValidator(_calendar_date)]
+
+
+class IrbApprovalCreate(RequestModel):
+    """The IRB approval of an ad, as the reviewer records it. Every field is optional.
+
+    Text is trimmed and a blank value is stored as null. The details are stored on the approval
+    only: they are not part of the manifest or its hash and never block the approval.
+    """
+
+    reference: IrbReferenceText = Field(
+        default=None,
+        description="The IRB's approval or protocol reference, one line, any format.",
+    )
+    board_name: IrbBoardNameText = Field(
+        default=None, description="The board that approved the ad, one line."
+    )
+    approval_date: IrbDate | None = Field(
+        default=None,
+        description="When the IRB approved the ad, YYYY-MM-DD. On or before the review date: "
+        "the UTC date the decision is recorded (422 VALIDATION_FAILED otherwise).",
+    )
+    note: IrbNoteText = Field(default=None, description="Anything else worth recording.")
+
+
 class ApprovalCreate(RequestModel):
     creative_kind: CreativeKind = Field(
         default=CreativeKind.CREATIVE,
@@ -279,9 +335,23 @@ class ApprovalCreate(RequestModel):
     expected_sequence: int = Field(
         ge=0, description="latest_sequence from the manifest the reviewer looked at."
     )
+    post_for_ad: bool = Field(
+        default=False,
+        strict=True,
+        description="The reviewer's answer to 'Post for ad?'. APPROVE only. Stored with "
+        "the decision; not part of the manifest or its hash, and never blocks the approval.",
+    )
+    irb: IrbApprovalCreate | None = Field(
+        default=None,
+        description="Optional IRB approval of the ad. Only with post_for_ad true.",
+    )
 
     @model_validator(mode="after")
     def _fields_match_decision(self) -> Self:
+        if self.irb is not None and not self.post_for_ad:
+            raise ValueError("irb is only allowed with post_for_ad true")
+        if self.post_for_ad and self.decision is not ApprovalDecision.APPROVE:
+            raise ValueError("post_for_ad is only allowed with APPROVE")
         if self.decision is ApprovalDecision.APPROVE:
             pairs = [(item.validation_run_id, item.rule_id) for item in self.adjudications]
             if len(pairs) != len(set(pairs)):
@@ -324,6 +394,15 @@ class ApprovalInvalidationRead(ApiModel):
     detected_at: datetime
 
 
+class IrbApproval(ApiModel):
+    """IRB approval details recorded with an approval marked for ad; null fields were not given."""
+
+    reference: str | None
+    board_name: str | None
+    approval_date: date | None
+    note: str | None
+
+
 class ApprovalRead(ApiModel):
     approval_id: UUID
     creative_kind: CreativeKind = Field(
@@ -351,6 +430,13 @@ class ApprovalRead(ApiModel):
     )
     invalidations: list[ApprovalInvalidationRead] = Field(
         description="Recorded evidence of why it went stale, oldest first."
+    )
+    post_for_ad: bool = Field(
+        description="The reviewer marked the approval as an ad (always false for REJECT and "
+        "REQUEST_CHANGES). Not part of the manifest or its hash."
+    )
+    irb: IrbApproval | None = Field(
+        description="IRB approval details recorded by the reviewer; null when none were given."
     )
 
 

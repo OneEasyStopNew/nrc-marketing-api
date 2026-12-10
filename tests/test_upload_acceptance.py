@@ -99,17 +99,28 @@ def use_storage(
     app_overrides[get_optional_storage] = lambda: storage
 
 
+@dataclass
+class UrlLifetime:
+    # Seconds the next upload URL lives; a test may lengthen it after one has expired.
+    seconds: int
+
+
 @pytest.fixture
 def url_lifetime(
     request: pytest.FixtureRequest,
     app_overrides: dict[Callable[..., object], Callable[..., object]],
-) -> None:
+) -> UrlLifetime | None:
     # Parametrize it (indirect) with a lifetime in seconds to shorten upload URLs for one test.
-    # The leak guard depends on it, so it is applied before the app is created.
+    # The leak guard depends on it, so it is applied before the app is created. Read on every
+    # request, so a change made during the test applies to the next URL.
     seconds: int | None = getattr(request, "param", None)
-    if seconds is not None:
-        short = get_settings().model_copy(update={"upload_url_ttl_seconds": seconds})
-        app_overrides[get_settings] = lambda: short
+    if seconds is None:
+        return None
+    lifetime = UrlLifetime(seconds)
+    app_overrides[get_settings] = lambda: get_settings().model_copy(
+        update={"upload_url_ttl_seconds": lifetime.seconds}
+    )
+    return lifetime
 
 
 @dataclass
@@ -131,7 +142,9 @@ class LeakGuard:
 
 @pytest.fixture(autouse=True)
 async def leak_guard(
-    url_lifetime: None, client: httpx.AsyncClient, caplog: pytest.LogCaptureFixture
+    url_lifetime: UrlLifetime | None,
+    client: httpx.AsyncClient,
+    caplog: pytest.LogCaptureFixture,
 ) -> AsyncIterator[LeakGuard]:
     # Runs for every test of this module, so the whole matrix is covered: no application log
     # record and no error response may hold a presigned URL, a signature, a credential or an
@@ -753,6 +766,7 @@ async def test_duplicate_completes_and_worker_runs_give_one_inspection_and_one_a
 # Upload URLs that live one second, so one really expires inside the test.
 @pytest.mark.parametrize("url_lifetime", [1], indirect=True)
 async def test_an_interrupted_upload_is_retried_safely_with_a_new_url(
+    url_lifetime: UrlLifetime,
     client: httpx.AsyncClient,
     auth: AuthHeaders,
     world: World,
@@ -771,6 +785,9 @@ async def test_an_interrupted_upload_is_retried_safely_with_a_new_url(
     expired = await _put(upload["upload"], content)
     assert expired.status_code == 403
     assert (await _complete(client, auth, world.a, asset_id)).status_code == 409
+    # The new URL gets the normal lifetime: a one-second URL can also run out on a slow CI
+    # runner before the retry's PUT reaches it.
+    url_lifetime.seconds = 600
 
     reissued = await client.post(
         f"{ASSETS}/{asset_id}/upload-url", headers=auth("creator-a", world.a.tenant_id)

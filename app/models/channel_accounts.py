@@ -31,6 +31,8 @@ class AccountChannel(StrEnum):
     LINKEDIN = "linkedin"
     # NRC-37; its connect sessions and uploads are in app.models.youtube.
     YOUTUBE = "youtube"
+    # NRC-31: the channel exists so X accounts fit the same model; no connector until NRC-71.
+    X = "x"
 
 
 class AccountState(StrEnum):
