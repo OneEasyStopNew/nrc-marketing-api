@@ -46,6 +46,7 @@
       "state": "RUNNING",
       "outcome": null,
       "is_current": true,
+      "irb_needed": null,
       "gates": [],
       "fields": [
         {
@@ -61,6 +62,7 @@
           "asset_id": null,
           "study_snapshot_version": 1,
           "policy_bundle_version": 1,
+          "irb_flag": null,
           "gates": [
             {
               "gate": "completeness",
@@ -140,6 +142,7 @@
           "asset_id": null,
           "study_snapshot_version": 1,
           "policy_bundle_version": 1,
+          "irb_flag": null,
           "gates": [],
           "rule_results": [],
           "findings": [],
@@ -167,6 +170,7 @@
       "state": "SUCCEEDED",
       "outcome": "FAIL",
       "is_current": true,
+      "irb_needed": null,
       "gates": [
         {
           "gate": "completeness",
@@ -195,6 +199,7 @@
           "asset_id": null,
           "study_snapshot_version": 1,
           "policy_bundle_version": 1,
+          "irb_flag": null,
           "gates": [
             {
               "gate": "completeness",
@@ -274,6 +279,7 @@
           "asset_id": null,
           "study_snapshot_version": 1,
           "policy_bundle_version": 1,
+          "irb_flag": null,
           "gates": [
             {
               "gate": "completeness",

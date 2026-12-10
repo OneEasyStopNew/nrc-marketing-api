@@ -51,7 +51,8 @@ PHRASE_AND_FACT_GAP: Final = CoverageGap(
 NOT_CHECKED: Final = "No automated check exists for this rule yet."
 # Recorded on each run. Change it whenever the checks or the merge with the model's answers
 # change, so stored results can be traced and are never reused across a change.
-EVALUATION_VERSION: Final = "checks-v2"
+# checks-v3 (NRC-67): runs carry the IRB flag, so an older stored run is never reused for one.
+EVALUATION_VERSION: Final = "checks-v3"
 NEEDS_MEANING: Final = "Needs a review of meaning; the model check has not run."
 RULE_NOT_LOADED: Final = "The rule's text is not in the policy graph, so it could not be checked."
 MODEL_CHECK_FAILED: Final = "The model check failed ({failure}); a person must review this rule."

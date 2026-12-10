@@ -456,6 +456,7 @@ async def _check(
         judged=text_judged,
         vision=vision_judged,
         engine=read.engine_version,
+        read_text=text,
     )
 
 
@@ -654,6 +655,7 @@ async def _store(
     judged: validations.Judged | None = None,
     vision: validations.Judged | None = None,
     engine: str | None = None,
+    read_text: str = "",
 ) -> float | None:
     # The media gate needs a person when the image's authorization is missing, expired or does not
     # cover the channel; the run can't pass. Every path stores through here, so none skips it.
@@ -695,6 +697,11 @@ async def _store(
             asset=ctx.pin,
             # The engine that read the image; the pinned one when none did.
             ocr_engine_version=engine or job.ocr_engine_version,
+            # Every store path carries the flag: with no text read, the study's every-post
+            # setting still applies.
+            irb_flag=await validations.irb_flag_of(
+                db, job.tenant_id, ctx.policy, IMAGE, read_text, ctx.target, ctx.now
+            ),
         )
     )
     logger.info(

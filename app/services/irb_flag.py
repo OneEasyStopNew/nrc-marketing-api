@@ -45,6 +45,15 @@ def detect(text: str, facts: StudyFacts, rules: Sequence[IrbRule]) -> IrbFlag:
     return IrbFlag(needed=bool(reasons), reasons=reasons, terms=terms)
 
 
+def any_needed(flags: Iterable[IrbFlag | None]) -> bool | None:
+    """True when any flag is needed; False when every one was checked and none is; None when
+    none was checked (a run that is not finished, or was stored before the flag existed)."""
+    checked = [flag for flag in flags if flag is not None]
+    if not checked:
+        return None
+    return any(flag.needed for flag in checked)
+
+
 def _terms(
     phrases: Iterable[str],
     text: str,

@@ -42,7 +42,7 @@ from app.schemas.validations import (
     TextSuggestions,
     ValidationRunRead,
 )
-from app.services import idempotency, rules, validations
+from app.services import idempotency, irb_flag, rules, validations
 from app.services.creatives import visible_to
 
 TEXT_SET_ROUTE: Final = "POST /validations/text-sets"
@@ -235,6 +235,7 @@ async def get_text_set(db: AsyncSession, ctx: TenantContext, text_set_id: UUID) 
         fields=fields,
         not_provided=empty,
         suggestions=_suggestions(stored, state),
+        irb_needed=irb_flag.any_needed(field.irb_flag for field in fields),
     )
 
 

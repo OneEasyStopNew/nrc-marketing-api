@@ -147,6 +147,9 @@ async def run(
             reuse_key=validations.reuse_key(
                 kind, text, target, policy, settings, job.created_at.astimezone(UTC).date()
             ),
+            irb_flag=await validations.irb_flag_of(
+                db, job.tenant_id, policy, kind, text, target, now
+            ),
         )
     )
     logger.info(

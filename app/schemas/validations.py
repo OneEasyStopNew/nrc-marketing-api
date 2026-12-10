@@ -165,6 +165,12 @@ class ValidationRunRead(ValidationRunSummary):
     rule_results: list[RuleResult]
     findings: list[Finding]
     coverage_gaps: list[CoverageGap]
+    irb_flag: IrbFlag | None = Field(
+        default=None,
+        description='"Needs IRB" notice (NRC-67): a review flag beside the outcome, never a '
+        "result or a blocker. Null until the run finishes, and for a run stored before the flag "
+        "existed (never checked, not 'no').",
+    )
 
 
 class TextSetCreate(RequestModel):
@@ -226,3 +232,9 @@ class TextSetRead(ApiModel):
     fields: list[ValidationRunRead]
     not_provided: list[ValidationInputKind]
     suggestions: TextSuggestions
+    irb_needed: bool | None = Field(
+        default=None,
+        description="True when any field has an IRB flag (see each field's irb_flag for the "
+        "words); false when every field was checked and none has; null when no field has been "
+        "checked for it yet.",
+    )
