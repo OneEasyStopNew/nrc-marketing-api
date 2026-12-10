@@ -6,6 +6,7 @@ import dataclasses
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
@@ -204,7 +205,7 @@ def _with_insights() -> MetaConfig:
 
 def test_the_insights_permissions_setting_is_off_unless_set() -> None:
     fake_key = SecretStr("k1:" + base64.urlsafe_b64encode(bytes(32)).decode())
-    meta = {
+    meta: dict[str, Any] = {
         "meta_app_id": "123456789",
         "meta_app_secret": SecretStr("fake-app-secret"),
         "meta_oauth_redirect_uri": f"https://api.example.org{CALLBACK}",
