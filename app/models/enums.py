@@ -720,3 +720,10 @@ class AudienceRule(StrEnum):
     AGE_OUTSIDE_STUDY = "AGE_OUTSIDE_STUDY"
     AUDIENCE_INTERESTS_NOT_ALLOWED = "AUDIENCE_INTERESTS_NOT_ALLOWED"
     AUDIENCE_INTEREST_DENIED = "AUDIENCE_INTEREST_DENIED"
+
+
+class AdCopyRule(StrEnum):
+    # details.rule when details.reason is AD_COPY_NOT_ALLOWED. The policy rule behind each is in
+    # details.evidence.policy_rule (CH-01 personal attributes, REC-06 payment emphasis).
+    AD_COPY_PERSONAL_ATTRIBUTE = "AD_COPY_PERSONAL_ATTRIBUTE"
+    AD_COPY_PAYMENT_EMPHASIS = "AD_COPY_PAYMENT_EMPHASIS"
