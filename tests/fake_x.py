@@ -136,7 +136,8 @@ class FakeX:
 
     def _client_ok(self, request: httpx.Request) -> bool:
         expected = base64.b64encode(f"{CLIENT_ID}:{CLIENT_SECRET}".encode()).decode()
-        return request.headers.get("authorization") == f"Basic {expected}"
+        header: str | None = request.headers.get("authorization")
+        return header == f"Basic {expected}"
 
     def _form(self, request: httpx.Request) -> dict[str, str]:
         return {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
