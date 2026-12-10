@@ -68,7 +68,9 @@ reviewer. There is no "submit" step in the backend: a version is **ready for rev
 validation job of it is open, each required kind (brief; caption text when it has a caption;
 image for `feed_image`) has a run against the active policy, none failed, and its study is
 recruiting on the snapshot the version was written against. With an image list (NRC-32), every
-listed image also needs a run that clears it now and whose newest one did not fail.
+listed image also needs a run that clears it now and whose newest one did not fail; runs of
+images no longer listed don't count, and an approval of a list is fresh only while the list is
+the same, in the same order.
 
 | Value | When |
 |---|---|

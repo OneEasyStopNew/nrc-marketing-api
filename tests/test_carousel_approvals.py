@@ -320,6 +320,58 @@ async def test_a_list_image_whose_newest_run_failed_does_not_wait_for_review(
     assert await _review_states(scene, creative_id) == (None, "NOT_SUBMITTED")
 
 
+async def _add_image_run(
+    scene: Scene, creative_id: str, asset_id: UUID, outcome: Outcome | None = None
+) -> None:
+    async with owner_session(scene.connection, scene.tenant) as db:
+        checksum = await db.scalar(select(Asset.checksum_sha256).where(Asset.id == asset_id))
+        assert checksum is not None
+        pin = await image_pin(db, asset_id)
+        db.add(image_run(scene.world.a, creative_id, 1, checksum, pin=pin, outcome=outcome))
+
+
+async def test_a_failed_run_of_a_removed_image_does_not_hold_the_list_back(
+    scene: Scene,
+) -> None:
+    creative_id, assets = await _draft(scene)
+    await _set_items(scene, creative_id, assets[:2])
+    # The newest image run of the version, but of an image the list no longer holds.
+    await _add_image_run(scene, creative_id, assets[2], Outcome.FAIL)
+
+    assert await _review_states(scene, creative_id) == ("PENDING", "PENDING")
+
+
+async def test_a_fresh_list_approval_starting_with_an_upload_is_approved_in_the_lists(
+    scene: Scene,
+) -> None:
+    # The list's first image is an upload, not the version's newest generated image: the
+    # approval is judged by the list, as the gate judges it.
+    creative_id, assets = await _draft(scene, channel="facebook", images=1)
+    upload = await scene.add_upload(mime_type="image/png", channels=["facebook"])
+    await _set_items(scene, creative_id, [upload, assets[0]])
+    await _add_image_run(scene, creative_id, upload)
+    await _approve(scene, creative_id, scene.account)
+
+    effective = await history(scene.client, scene.auth, scene.tenant, creative_id)
+
+    assert effective["effective"]["state"] == "APPROVED"
+    assert await _review_states(scene, creative_id) == ("APPROVED", "APPROVED")
+
+
+async def test_a_list_reordered_after_approval_is_stale_in_the_lists(scene: Scene) -> None:
+    creative_id, assets = await _draft(scene)
+    await _set_items(scene, creative_id, assets)
+    await _approve(scene, creative_id, scene.ig_account)
+    approved = await _review_states(scene, creative_id)
+
+    await _set_items(scene, creative_id, [assets[1], assets[0], assets[2]])
+    effective = await history(scene.client, scene.auth, scene.tenant, creative_id)
+
+    assert approved == ("APPROVED", "APPROVED")
+    assert effective["effective"]["state"] == "STALE"
+    assert await _review_states(scene, creative_id) == ("STALE", "STALE")
+
+
 # ---- What blocks approving a list.
 
 

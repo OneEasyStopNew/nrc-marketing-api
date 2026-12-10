@@ -90,8 +90,10 @@ anyway (an older event), the gate blocks with `ASSET_ARCHIVED` and its `asset_id
 Review queue and drafts list (`app.services.review_status`): a version with a list waits for
 review only when every image in its current list has a run that clears it now (the gate's rule,
 `approval_gate.current_image_run`) and that image's newest such run did not `FAIL`. One unchecked
-image keeps it out of the queue (`NOT_SUBMITTED` in the drafts list). Versions without a list are
-judged as before.
+image keeps it out of the queue (`NOT_SUBMITTED` in the drafts list), and runs of images no
+longer in the list are ignored. An approval of a list stays `APPROVED` in both lists while the
+current list holds the same images in the same order (the gate's `ASSET_CHANGED`), and shows
+`STALE` once it changes. Versions without a list are judged as before.
 
 Hash stability: `assets`, a run's `asset_id` and a blocker's `asset_id`/`position` are left out
 (not null) when unused, so a single-image manifest serializes and hashes exactly as before and
