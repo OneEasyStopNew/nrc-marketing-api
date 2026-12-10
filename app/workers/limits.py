@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.schemas.jobs import JobKind
 from app.services.providers.base import (
+    AnyProvider,
     GenerationProvider,
     ProviderError,
     ProviderOutcomeUnknownError,
@@ -118,17 +119,19 @@ class CircuitBreaker:
             )
 
 
-class GuardedProvider:
+class GuardedProvider[RequestT, OutputT]:
     # An image or video provider whose estimates and submits go through a circuit breaker.
 
-    def __init__(self, inner: GenerationProvider, breaker: CircuitBreaker) -> None:
+    def __init__(
+        self, inner: GenerationProvider[RequestT, OutputT], breaker: CircuitBreaker
+    ) -> None:
         self.inner = inner
         self.name = inner.name
         self.model = inner.model
         self.is_simulated = inner.is_simulated
         self._breaker = breaker
 
-    async def estimate_cost_usd(self, request: Any) -> Decimal | None:
+    async def estimate_cost_usd(self, request: RequestT) -> Decimal | None:
         self._breaker.check()
         try:
             estimate = await self.inner.estimate_cost_usd(request)
@@ -138,7 +141,7 @@ class GuardedProvider:
         self._breaker.record(None)
         return estimate
 
-    async def submit(self, request: Any) -> SubmitResult:
+    async def submit(self, request: RequestT) -> SubmitResult:
         self._breaker.check()
         try:
             result = await self.inner.submit(request)
@@ -151,19 +154,22 @@ class GuardedProvider:
     async def get_status(self, provider_request_id: str) -> StatusResult:
         return await self.inner.get_status(provider_request_id)
 
-    async def fetch_output(self, result: StatusResult) -> Any:
+    async def cancel(self, provider_request_id: str) -> None:
+        await self.inner.cancel(provider_request_id)
+
+    async def fetch_output(self, result: StatusResult) -> OutputT:
         return await self.inner.fetch_output(result)
 
 
 def guard_providers(
-    providers: Mapping[str, GenerationProvider],
+    providers: Mapping[str, AnyProvider],
     settings: Settings,
     clock: Callable[[], float] = time.monotonic,
-) -> dict[str, GuardedProvider]:
+) -> dict[str, GuardedProvider[Any, Any]]:
     # One breaker per provider name, shared by its models: an outage is the provider's, not a
     # model's. The originals stay with the caller, which closes them.
     breakers: dict[str, CircuitBreaker] = {}
-    guarded: dict[str, GuardedProvider] = {}
+    guarded: dict[str, GuardedProvider[Any, Any]] = {}
     for key, provider in providers.items():
         breaker = breakers.setdefault(provider.name, CircuitBreaker(provider.name, settings, clock))
         guarded[key] = GuardedProvider(provider, breaker)

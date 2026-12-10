@@ -28,6 +28,7 @@ from app.db.session import bind_tenant, create_engine, create_sessionmaker
 from app.main import create_app
 from app.models.enums import ExecutionState, JobStage
 from app.services.providers.base import (
+    FetchedImage,
     ImageProvider,
     ImageRequest,
     ProviderJobStatus,
@@ -100,7 +101,7 @@ class FailingProvider(SimulatedImageProvider):
 
 def _guarded(
     threshold: int = 2, open_seconds: float = 30
-) -> tuple[GuardedProvider, FailingProvider, FakeClock]:
+) -> tuple[GuardedProvider[ImageRequest, FetchedImage], FailingProvider, FakeClock]:
     clock, inner = FakeClock(), FailingProvider()
     settings = _settings(
         provider_circuit_failure_threshold=threshold, provider_circuit_open_seconds=open_seconds
@@ -175,6 +176,19 @@ def test_models_of_one_provider_share_one_breaker() -> None:
     breakers = {id(provider._breaker) for provider in guarded.values()}
     assert len(breakers) == 1
     assert {provider.inner for provider in guarded.values()} == {first, second}
+
+
+async def test_a_guarded_provider_forwards_cancel_to_the_provider() -> None:
+    inner = SimulatedImageProvider()
+    submitted = await inner.submit(
+        ImageRequest(prompt="p", width_px=1, height_px=1, aspect_ratio="1:1", idempotency_key="k")
+    )
+    [guarded] = guard_providers({"simulator": inner}, _settings()).values()
+
+    # Reaches the provider (an unknown id would be refused by it), never short-circuited.
+    await guarded.cancel(submitted.provider_request_id)
+    with pytest.raises(ProviderRejectedError):
+        await guarded.cancel("sim-unknown")
 
 
 async def test_in_flight_count_spans_tenants_and_returns_only_a_number(

@@ -2326,6 +2326,16 @@
               }
             }
           },
+          "501": {
+            "description": "Demo stub mode (DEMO_STUBS) has no video generation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "429": {
             "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits of this kind (details.reason ACTIVE_JOB_LIMIT or CREDIT_CEILING; retryable).",
             "content": {

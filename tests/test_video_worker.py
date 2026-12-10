@@ -2,7 +2,10 @@
 # (estimate once, reserve, commit before the call, reconcile with the same key, fetch, store)
 # with a clip's own request, cost cap, limits and sink. Every clip here is SIMULATED.
 
+import asyncio
+import os
 import shutil
+import tempfile
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import timedelta
 from decimal import Decimal
@@ -24,11 +27,12 @@ from app.schemas.jobs import JobKind
 from app.services.assets import StoredVideoSink
 from app.services.providers.base import (
     HIGGSFIELD_NAME,
+    AnyProvider,
     FetchedVideo,
-    GenerationProvider,
     ProviderJobStatus,
     ProviderOutputError,
     ProviderOutputUnavailableError,
+    ProviderRejectedError,
     StatusResult,
     SubmitResult,
     VideoRequest,
@@ -44,6 +48,7 @@ from app.services.providers.simulator import (
     SimulatedVideoProvider,
     SimulatorScenario,
 )
+from app.services.video_probe import VideoProbeTimeoutError
 from app.workers.common import WorkerConfigError
 from app.workers.connector import (
     COST_ABOVE_LIMIT,
@@ -57,6 +62,7 @@ from app.workers.connector import (
     run_once,
 )
 from app.workers.limits import submit_slot_free
+from tests.clips import fetched_clip
 from tests.conftest import (
     JOBS,
     AuthHeaders,
@@ -111,6 +117,8 @@ class FakeVideoSink:
     ) -> UUID:
         await heartbeat()
         assert video.content_type == "video/mp4"
+        # The clip is a file until the handler releases it after this call.
+        assert video.path.is_file()
         assert provider_name == self.provider_name
         self.models.append(model)
         asset = Asset(
@@ -132,8 +140,8 @@ class FakeVideoSink:
             has_audio=True,
             inspector="ffprobe",
             inspector_version="test",
-            size_bytes=len(video.content),
-            checksum_sha256="0" * 64,
+            size_bytes=video.size_bytes,
+            checksum_sha256=video.sha256_hex,
             created_by=job.created_by,
         )
         db.add(asset)
@@ -157,6 +165,10 @@ class ScriptedVideo(SimulatedVideoProvider):
         self.estimated: list[VideoRequest] = []
         self.submitted: list[VideoRequest] = []
         self.pending_polls = 0
+        # What the provider reports while it has not finished (queued: its cancel can still work).
+        self.pending_status = ProviderJobStatus.IN_PROGRESS
+        self.cancels: list[str] = []
+        self.refuse_cancel = False
 
     async def estimate_cost_usd(self, request: VideoRequest) -> Decimal | None:
         self.estimated.append(request)
@@ -169,8 +181,15 @@ class ScriptedVideo(SimulatedVideoProvider):
     async def get_status(self, provider_request_id: str) -> StatusResult:
         if self.pending_polls:
             self.pending_polls -= 1
-            return StatusResult(provider_request_id, ProviderJobStatus.IN_PROGRESS)
+            return StatusResult(provider_request_id, self.pending_status)
         return await super().get_status(provider_request_id)
+
+    async def cancel(self, provider_request_id: str) -> None:
+        self.cancels.append(provider_request_id)
+        if self.refuse_cancel:
+            # Higgsfield answers 400 once the request has started.
+            raise ProviderRejectedError("Higgsfield rejected the request (HTTP 400)")
+        await super().cancel(provider_request_id)
 
 
 async def _post_video(
@@ -208,7 +227,7 @@ async def _run(
     sink: FakeVideoSink | None = None,
     settings: Settings | None = None,
 ) -> int:
-    providers: dict[str, GenerationProvider] = {
+    providers: dict[str, AnyProvider] = {
         "simulator": SimulatedImageProvider(),
         VIDEO_PROVIDER_KEY: video,
     }
@@ -290,8 +309,11 @@ async def test_the_simulated_clip_is_labelled_and_is_an_mp4() -> None:
         StatusResult("sim-1", ProviderJobStatus.IN_PROGRESS, output_urls=())
     )
     assert fetched.content_type == "video/mp4"
-    assert fetched.content == SIMULATED_CLIP.read_bytes()
-    assert fetched.content[4:8] == b"ftyp"
+    content = fetched.path.read_bytes()
+    fetched.discard()
+    assert content == SIMULATED_CLIP.read_bytes()
+    assert content[4:8] == b"ftyp"
+    assert fetched.size_bytes == len(content)
 
 
 async def test_a_timeout_after_accept_resends_the_identical_request_with_the_same_key(
@@ -401,6 +423,116 @@ async def test_a_failed_generation_is_unbilled_and_releases_the_credits(
     assert reservation is ReservationState.RELEASED
 
 
+async def test_a_cancelled_clip_the_provider_still_has_queued_is_cancelled_there_too(
+    sessions: Sessions,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    video_job: UUID,
+    world: World,
+) -> None:
+    video, sink = ScriptedVideo(), FakeVideoSink()
+    video.pending_polls = 1
+    video.pending_status = ProviderJobStatus.QUEUED
+    await _run(sessions, video, sink)
+    job, _ = await _load(sessions, world, video_job)
+    assert job.provider_request_id is not None
+
+    cancelled = await client.post(
+        f"/v1/marketing/jobs/{video_job}/cancel", headers=auth("creator-a", world.a.tenant_id)
+    )
+    assert cancelled.status_code == 202
+    video.pending_polls = 1
+    await _run(sessions, video, sink)
+
+    # Asked to drop it, so it is never billed; the job then settles on the next poll, which
+    # sees the provider's answer (here: the clip is done and billed, so the cost is kept).
+    assert video.cancels == [job.provider_request_id]
+
+
+async def test_a_clip_the_provider_is_already_running_is_not_asked_to_cancel(
+    sessions: Sessions,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    video_job: UUID,
+    world: World,
+) -> None:
+    video, sink = ScriptedVideo(), FakeVideoSink()
+    video.pending_polls = 2
+    await _run(sessions, video, sink)
+    await client.post(
+        f"/v1/marketing/jobs/{video_job}/cancel", headers=auth("creator-a", world.a.tenant_id)
+    )
+    await _run(sessions, video, sink)
+
+    job, _ = await _load(sessions, world, video_job)
+    # Higgsfield refuses a cancel once a request runs, and it still bills: only polling is left.
+    assert video.cancels == []
+    assert job.state is ExecutionState.CANCEL_REQUESTED
+
+
+async def test_a_refused_provider_cancel_leaves_the_job_polling_not_failed(
+    sessions: Sessions,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    video_job: UUID,
+    world: World,
+) -> None:
+    video, sink = ScriptedVideo(), FakeVideoSink()
+    video.pending_polls = 2
+    video.pending_status = ProviderJobStatus.QUEUED
+    video.refuse_cancel = True
+    await _run(sessions, video, sink)
+    await client.post(
+        f"/v1/marketing/jobs/{video_job}/cancel", headers=auth("creator-a", world.a.tenant_id)
+    )
+    await _run(sessions, video, sink)
+
+    job, _ = await _load(sessions, world, video_job)
+    # It started between the status and the cancel: the 400 is logged, the job keeps polling.
+    assert len(video.cancels) == 1
+    assert job.state is ExecutionState.CANCEL_REQUESTED
+
+
+async def test_the_cancelled_job_says_clip_not_image(
+    sessions: Sessions,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    video_job: UUID,
+    world: World,
+) -> None:
+    video, sink = ScriptedVideo(), FakeVideoSink()
+    video.pending_polls = 1
+    await _run(sessions, video, sink)
+    await client.post(
+        f"/v1/marketing/jobs/{video_job}/cancel", headers=auth("creator-a", world.a.tenant_id)
+    )
+    video.scenario = SimulatorScenario.PROVIDER_FAILED
+    await _run(sessions, video, sink)
+
+    job, _ = await _load(sessions, world, video_job)
+    assert job.failure_message == "The job was cancelled before the provider produced a clip."
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_downloaded_clip_file_is_removed_whether_or_not_it_was_stored(
+    sessions: Sessions,
+    video_job: UUID,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fails: bool,
+) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    class RefusingSink(FakeVideoSink):
+        async def store(self, *args: Any, **kwargs: Any) -> UUID:
+            raise ProviderOutputError("The clip is not a valid MP4.")
+
+    await _run(sessions, ScriptedVideo(), RefusingSink() if fails else FakeVideoSink())
+
+    # A clip can be hundreds of MB: it never stays on the worker's disk.
+    assert await asyncio.to_thread(os.listdir, tmp_path) == []
+
+
 async def test_a_clip_that_cannot_be_stored_is_billed(
     sessions: Sessions, video_job: UUID, world: World
 ) -> None:
@@ -420,7 +552,7 @@ async def test_a_clip_that_cannot_be_stored_is_billed(
 async def test_a_completed_clip_waits_when_no_video_sink_is_configured(
     sessions: Sessions, video_job: UUID, world: World
 ) -> None:
-    providers: dict[str, GenerationProvider] = {
+    providers: dict[str, AnyProvider] = {
         "simulator": SimulatedImageProvider(),
         VIDEO_PROVIDER_KEY: ScriptedVideo(),
     }
@@ -605,7 +737,7 @@ async def test_a_clip_still_running_past_its_own_grace_window_is_parked_for_revi
     # only the clip's own setting may park it.
     late = job.deadline_at + timedelta(seconds=120)
     settings = get_settings().model_copy(update={"video_accepted_grace_seconds": 60})
-    providers: dict[str, GenerationProvider] = {VIDEO_PROVIDER_KEY: video}
+    providers: dict[str, AnyProvider] = {VIDEO_PROVIDER_KEY: video}
     await _requeue(connection, world)
 
     await run_once(sessions, providers, None, settings, video_sink=FakeVideoSink(), now=late)
@@ -623,26 +755,24 @@ class TestStoredVideoSink:
         def __init__(self) -> None:
             self.saved: list[bytes] = []
 
-        async def save_generated_video(self, content: bytes) -> Any:
+        async def save_generated_video(
+            self, path: Path, *, size_bytes: int, sha256_hex: str
+        ) -> Any:
             from app.services.storage import StoredObject
 
-            self.saved.append(content)
+            self.saved.append(await asyncio.to_thread(path.read_bytes))
             return StoredObject(
                 bucket="b",
                 key=f"generated-videos/2026/12/{uuid4()}.mp4",
                 version_id="v1",
-                size_bytes=len(content),
-                checksum_sha256="a" * 64,
+                size_bytes=size_bytes,
+                checksum_sha256=sha256_hex,
                 content_type="video/mp4",
             )
 
     @staticmethod
     def _clip(content: bytes | None = None) -> FetchedVideo:
-        return FetchedVideo(
-            content=content if content is not None else Path(SIMULATED_CLIP).read_bytes(),
-            content_type="video/mp4",
-            source_host=None,
-        )
+        return fetched_clip(content if content is not None else Path(SIMULATED_CLIP).read_bytes())
 
     async def test_the_simulated_clip_is_inspected_and_stored_with_its_video_fields(
         self, sessions: Sessions, video_job: UUID, world: World
@@ -707,9 +837,13 @@ class TestStoredVideoSink:
         events: list[str] = []
 
         class Storage(TestStoredVideoSink._Storage):
-            async def save_generated_video(self, content: bytes) -> Any:
+            async def save_generated_video(
+                self, path: Path, *, size_bytes: int, sha256_hex: str
+            ) -> Any:
                 events.append("upload")
-                return await super().save_generated_video(content)
+                return await super().save_generated_video(
+                    path, size_bytes=size_bytes, sha256_hex=sha256_hex
+                )
 
         async def beat() -> None:
             events.append("renew")
@@ -730,6 +864,27 @@ class TestStoredVideoSink:
         settings = get_settings().model_copy(update={"video_probe_binary": "no-such-ffprobe"})
         storage = self._Storage()
         sink = StoredVideoSink(storage, settings)
+        async with sessions() as db:
+            await bind_tenant(db, world.a.tenant_id)
+            job = await db.get(Job, video_job)
+            assert job is not None
+            with pytest.raises(ProviderOutputUnavailableError, match="temporarily unavailable"):
+                await sink.store(db, job, self._clip(), "simulator", "m", heartbeat=_beat)
+        assert storage.saved == []
+
+    async def test_a_probe_that_runs_too_long_is_retryable_not_a_bad_clip(
+        self,
+        sessions: Sessions,
+        video_job: UUID,
+        world: World,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        async def too_slow(*args: Any, **kwargs: Any) -> Any:
+            raise VideoProbeTimeoutError("The video check ran too long.")
+
+        monkeypatch.setattr("app.services.assets.inspect_video", too_slow)
+        storage = self._Storage()
+        sink = StoredVideoSink(storage, get_settings())
         async with sessions() as db:
             await bind_tenant(db, world.a.tenant_id)
             job = await db.get(Job, video_job)

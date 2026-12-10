@@ -54,6 +54,10 @@ router = APIRouter(tags=["jobs"])
             "COST_ABOVE_LIMIT (with max_seconds, the longest clip that fits the per-clip limit, "
             "or null).",
         },
+        501: {
+            "model": ErrorBody,
+            "description": "Demo stub mode (DEMO_STUBS) has no video generation.",
+        },
         429: {
             "model": ErrorBody,
             "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits of this kind "

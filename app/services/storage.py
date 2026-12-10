@@ -25,6 +25,7 @@ from app.core.media_types import IMAGE_EXTENSIONS, UPLOAD_EXTENSIONS
 # Type stubs are a dev dependency only; never import them at runtime.
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
+    from mypy_boto3_s3.type_defs import PutObjectOutputTypeDef
 
 logger = logging.getLogger(__name__)
 
@@ -233,10 +234,16 @@ class ObjectStorage:
             content_type=content_type,
         )
 
-    async def save_generated_video(self, content: bytes) -> StoredObject:
-        # Only MP4: the sink has already inspected it (container, codecs, size and length).
-        return await self._save_generated(
-            content,
+    async def save_generated_video(
+        self, path: Path, *, size_bytes: int, sha256_hex: str
+    ) -> StoredObject:
+        # Only MP4: the sink has already inspected it (container, codecs, size and length). The
+        # file is streamed from disk, never read into memory; its hash was taken while it was
+        # downloaded, and S3 checks the upload against it.
+        return await self._put_generated(
+            path,
+            digest=bytes.fromhex(sha256_hex),
+            size_bytes=size_bytes,
             folder=GENERATED_VIDEO_FOLDER,
             tagging=f"doc-type={GENERATED_VIDEO_DOC_TYPE}&retention={GENERATED_VIDEO_RETENTION}",
             ext=GENERATED_VIDEO_EXTENSION,
@@ -246,16 +253,37 @@ class ObjectStorage:
     async def _save_generated(
         self, content: bytes, *, folder: str, tagging: str, ext: str, content_type: str
     ) -> StoredObject:
-        # A clip can be 100 MB: hashed off the event loop, like every whole-file CPU step.
+        # Hashed off the event loop, like every whole-file CPU step.
         digest = await asyncio.to_thread(lambda: hashlib.sha256(content).digest())
+        return await self._put_generated(
+            content,
+            digest=digest,
+            size_bytes=len(content),
+            folder=folder,
+            tagging=tagging,
+            ext=ext,
+            content_type=content_type,
+        )
+
+    async def _put_generated(
+        self,
+        body: bytes | Path,
+        *,
+        digest: bytes,
+        size_bytes: int,
+        folder: str,
+        tagging: str,
+        ext: str,
+        content_type: str,
+    ) -> StoredObject:
         now = datetime.now(UTC)
         key = f"{folder}/{now:%Y}/{now:%m}/{uuid4()}.{ext}"
         try:
             response = await asyncio.to_thread(
-                self._client.put_object,
+                self._put,
+                body,
                 Bucket=self._bucket,
                 Key=key,
-                Body=content,
                 ContentType=content_type,
                 ChecksumSHA256=base64.b64encode(digest).decode("ascii"),
                 Tagging=tagging,
@@ -269,10 +297,18 @@ class ObjectStorage:
             bucket=self._bucket,
             key=key,
             version_id=version_id,
-            size_bytes=len(content),
+            size_bytes=size_bytes,
             checksum_sha256=digest.hex(),
             content_type=content_type,
         )
+
+    def _put(self, body: bytes | Path, **params: Any) -> PutObjectOutputTypeDef:
+        # A path is opened here and streamed (botocore reads it in chunks and seeks back on a
+        # retry), so a large clip is never held in memory.
+        if isinstance(body, Path):
+            with body.open("rb") as handle:
+                return self._client.put_object(Body=handle, **params)
+        return self._client.put_object(Body=body, **params)
 
     async def presigned_get(
         self, key: str, *, version_id: str | None = None, expires_in: int

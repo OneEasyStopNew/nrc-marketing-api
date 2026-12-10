@@ -3,10 +3,12 @@
 The API records the request (app.services.jobs.request_cancel); the worker finishes it on the
 job's next "job.run" event, before any other step of the job:
 - never sent to the provider: CANCELLED, credits and provider spend released;
-- accepted (the provider request id is known): only the status is polled, never a resubmit or
-  a fetch. Completed means billed: CANCELLED with the cost recorded and credits and spend
-  committed, but the image is never stored or published. Failed releases them. Still running
-  keeps polling until the accepted grace window ends;
+- accepted (the provider request id is known): the status is polled, never a resubmit or a
+  fetch. While the provider still has it queued, its own cancel is called too (Higgsfield drops
+  only a queued request; once it runs it completes and bills). Completed means billed: CANCELLED
+  with the cost recorded and credits and spend committed, but the output is never stored or
+  published. Failed or cancelled at the provider releases them. Still running keeps polling
+  until the accepted grace window ends;
 - possibly sent with no request id (the submit's outcome is unknown), or no way left to learn
   the outcome: CANCELLED with credits HELD and spend reserved, for an operator
   (scripts/list_unknown_jobs.py lists them). No same-key resend: it would bill a generation the
@@ -26,11 +28,12 @@ from app.core.config import Settings
 from app.models import Job
 from app.models.enums import ExecutionState, JobStage
 from app.models.jobs import ReservationState
+from app.schemas.jobs import JobKind
 from app.services import spend
 from app.services.jobs import settle_reservation, transition
 from app.services.providers.base import (
     TERMINAL_PROVIDER_STATUSES,
-    GenerationProvider,
+    AnyProvider,
     ProviderError,
     ProviderJobStatus,
     ProviderOutcomeUnknownError,
@@ -45,14 +48,18 @@ CANCELLED: Final = "CANCELLED"
 CANCELLED_AFTER_COMPLETION: Final = "CANCELLED_AFTER_COMPLETION"
 CANCELLED_OUTCOME_UNKNOWN: Final = "CANCELLED_OUTCOME_UNKNOWN"
 
+# Stored in the job's failure_message; {noun} is what the job makes, with its article.
 _MESSAGES: Final = MappingProxyType(
     {
-        CANCELLED: "The job was cancelled before the provider produced an image.",
+        CANCELLED: "The job was cancelled before the provider produced {noun}.",
         CANCELLED_AFTER_COMPLETION: "The job was cancelled after the provider produced and "
-        "billed an image; the image was not kept.",
+        "billed {noun}; it was not kept.",
         CANCELLED_OUTCOME_UNKNOWN: "The job was cancelled before the provider's outcome was "
         "known; its credits stay held until it is reviewed.",
     }
+)
+_NOUNS: Final = MappingProxyType(
+    {JobKind.IMAGE_GENERATION: "an image", JobKind.VIDEO_GENERATION: "a clip"}
 )
 # Stages where the provider may have the request although no request id was recorded.
 _MAYBE_SENT: Final = frozenset({JobStage.SUBMITTING, JobStage.RECONCILE})
@@ -69,7 +76,7 @@ class _Settled(Enum):
 async def finish_cancel(
     db: AsyncSession,
     job: Job,
-    provider: GenerationProvider | None,
+    provider: AnyProvider | None,
     *,
     settings: Settings,
     now: datetime,
@@ -110,6 +117,8 @@ async def finish_cancel(
             # Same rule as an uncancelled job: it may still complete and bill.
             await _end(db, job, CANCELLED_OUTCOME_UNKNOWN, _Settled.HELD)
             return None
+        if status.status is ProviderJobStatus.QUEUED:
+            await _cancel_at_provider(job, provider, request_id, heartbeat, db)
         return backoff_seconds(event_attempts, settings)
     if status.status is ProviderJobStatus.COMPLETED:
         actual = (
@@ -120,6 +129,24 @@ async def finish_cancel(
         # The provider bills completed generations only.
         await _end(db, job, CANCELLED, _Settled.RELEASED)
     return None
+
+
+async def _cancel_at_provider(
+    job: Job,
+    provider: AnyProvider,
+    request_id: str,
+    heartbeat: Callable[[AsyncSession], Awaitable[None]],
+    db: AsyncSession,
+) -> None:
+    # Best effort, only while the provider still has the request queued: the next poll shows
+    # whether it took (CANCELED releases the credits). A refusal (it started meanwhile, 400) or
+    # an outage changes nothing: the poll goes on, because a running generation still bills.
+    await heartbeat(db)
+    try:
+        await provider.cancel(request_id)
+    except ProviderError as error:
+        # The code only: a provider message can carry a URL.
+        logger.info("provider cancel not taken job=%s code=%s", job.id, error.code)
 
 
 async def give_up_cancel(db: AsyncSession, job: Job) -> None:
@@ -141,7 +168,8 @@ async def _end(
     *,
     actual_usd_micros: int | None = None,
 ) -> None:
-    values: dict[str, object] = {"failure_code": code, "failure_message": _MESSAGES[code]}
+    message = _MESSAGES[code].format(noun=_NOUNS.get(JobKind(job.kind), "its output"))
+    values: dict[str, object] = {"failure_code": code, "failure_message": message}
     if actual_usd_micros is not None:
         values["provider_cost_actual_usd_micros"] = actual_usd_micros
     moved = await transition(

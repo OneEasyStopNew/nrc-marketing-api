@@ -1,9 +1,14 @@
 # Higgsfield video adapter tests: httpx.MockTransport only, no network.
 
+import asyncio
+import hashlib
 import json
+import os
+import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -28,6 +33,7 @@ from app.services.providers.higgsfield_video import (
     HiggsfieldVideoProvider,
 )
 from app.services.providers.pinned_video_models import PINNED_VIDEO_MODELS
+from tests.clips import fetched_clip
 
 KLING = "kling-video/v3.0/std/text-to-video"
 WAN = "wan/v2.6/text-to-video"
@@ -46,7 +52,7 @@ class RecordingFetcher:
         self, url: str, *, allowed_hosts: frozenset[str], max_bytes: int
     ) -> FetchedVideo:
         self.calls.append((url, allowed_hosts, max_bytes))
-        return FetchedVideo(content=b"mp4", content_type="video/mp4", source_host="cdn.example.com")
+        return fetched_clip(b"mp4", source_host="cdn.example.com")
 
 
 def make(
@@ -203,6 +209,67 @@ async def test_a_dollar_quote_is_the_price() -> None:
     assert await make(handler, FLASH).estimate_cost_usd(clip(seconds=5)) == Decimal("0.470")
 
 
+@pytest.mark.parametrize(
+    ("seconds", "quoted", "fails"),
+    [
+        (3, "0.282", False),
+        (20, "1.880", False),
+        # Rounded to cents: still the pinned rate.
+        (3, "0.28", False),
+        (5, "0.47", False),
+        (5, "0.480", True),
+        (5, "0.000", True),
+    ],
+)
+async def test_a_dollar_quote_must_equal_the_pinned_rate_times_the_seconds(
+    seconds: int, quoted: str, fails: bool
+) -> None:
+    # Kling 4.0 Flash quotes dollars (0.094 a second): a quote off that rate means the catalogue
+    # and the cost cap never saw the price, so the job fails closed instead of running on it.
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"usd": quoted})
+
+    provider = make(handler, FLASH)
+    if fails:
+        with pytest.raises(HiggsfieldQuoteChangedError, match="no longer matches"):
+            await provider.estimate_cost_usd(clip(seconds=seconds))
+    else:
+        assert await provider.estimate_cost_usd(clip(seconds=seconds)) == Decimal(quoted)
+
+
+async def test_cancel_posts_to_the_cancel_route_on_the_api_host_with_the_key() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        return httpx.Response(202)
+
+    await make(handler).cancel(REQUEST_ID)
+
+    assert [(r.method, str(r.url)) for r in seen] == [
+        ("POST", f"https://api.higgsfield.ai/requests/{REQUEST_ID}/cancel")
+    ]
+    # Built from the configured base URL, never from a cancel_url in a response.
+    assert seen[0].headers["Authorization"] == "Key kid-123:ksecret-456"
+
+
+async def test_cancel_of_a_request_that_started_is_refused_not_retried() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"detail": "request is already processing"})
+
+    with pytest.raises(ProviderRejectedError) as raised:
+        await make(handler).cancel(REQUEST_ID)
+    assert raised.value.retryable is False
+
+
+async def test_cancel_refuses_a_request_id_that_is_not_a_uuid() -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        raise AssertionError("nothing is sent for a malformed id")
+
+    with pytest.raises(ProviderOutputError, match="invalid format"):
+        await make(handler).cancel("../other/route")
+
+
 async def test_a_quote_without_the_pinned_rate_fails_closed() -> None:
     def handler(_: httpx.Request) -> httpx.Response:
         text = "Standard rates in USD per second of output video: $0.9999"
@@ -315,7 +382,11 @@ async def test_the_video_fetcher_takes_mp4_only() -> None:
         await fetcher(OUTPUT_URL, allowed_hosts=frozenset({"cdn.example.com"}), max_bytes=100)
 
 
-async def test_the_video_fetcher_returns_an_mp4_without_decoding_it() -> None:
+async def test_the_video_fetcher_streams_an_mp4_to_a_file_without_decoding_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
     def handler(_: httpx.Request) -> httpx.Response:
         return httpx.Response(200, headers={"content-type": "video/mp4"}, content=b"mp4-bytes")
 
@@ -328,7 +399,14 @@ async def test_the_video_fetcher_returns_an_mp4_without_decoding_it() -> None:
         resolver=resolver,
     )
     fetched = await fetcher(OUTPUT_URL, allowed_hosts=frozenset({"cdn.example.com"}), max_bytes=100)
-    assert fetched.content == b"mp4-bytes"
+    # Streamed to a file with its size and hash taken on the way, never held as bytes.
+    assert fetched.path.read_bytes() == b"mp4-bytes"
+    assert fetched.size_bytes == len(b"mp4-bytes")
+    assert fetched.sha256_hex == hashlib.sha256(b"mp4-bytes").hexdigest()
     assert fetched.source_host == "cdn.example.com"
+    fetched.discard()
+    assert not fetched.path.parent.exists()
     with pytest.raises(ProviderOutputError, match="exceeds the size limit"):
         await fetcher(OUTPUT_URL, allowed_hosts=frozenset({"cdn.example.com"}), max_bytes=5)
+    # The partial file of the refused download is gone too.
+    assert await asyncio.to_thread(os.listdir, tmp_path) == []

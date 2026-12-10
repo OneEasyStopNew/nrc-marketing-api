@@ -6,6 +6,7 @@ reconciliation behave like Higgsfield: resubmitting with the same key returns th
 """
 
 import asyncio
+import hashlib
 import io
 from collections import Counter
 from decimal import Decimal
@@ -27,6 +28,7 @@ from app.services.providers.base import (
     StatusResult,
     SubmitResult,
     VideoRequest,
+    new_clip_path,
 )
 
 SIMULATOR_NAME: Final = "simulator"
@@ -94,6 +96,11 @@ class SimulatedImageProvider:
             output_urls=(f"simulator://{provider_request_id}.png",),
         )
 
+    async def cancel(self, provider_request_id: str) -> None:
+        # Nothing runs at the simulator, so there is nothing to stop: a request is never billed.
+        if provider_request_id not in self._request_ids.values():
+            raise ProviderRejectedError("Unknown simulated request.")
+
     async def fetch_output(self, result: StatusResult) -> FetchedImage:
         content = await asyncio.to_thread(render_simulated_png)
         return FetchedImage(content=content, content_type="image/png", source_host=None)
@@ -160,6 +167,20 @@ class SimulatedVideoProvider:
             output_urls=(f"simulator://{provider_request_id}.mp4",),
         )
 
+    async def cancel(self, provider_request_id: str) -> None:
+        # Nothing runs at the simulator, so there is nothing to stop: a request is never billed.
+        if provider_request_id not in self._request_ids.values():
+            raise ProviderRejectedError("Unknown simulated request.")
+
     async def fetch_output(self, result: StatusResult) -> FetchedVideo:
+        # A copy in its own temp folder, like a downloaded clip: the caller discards it.
+        path = new_clip_path()
         content = await asyncio.to_thread(SIMULATED_CLIP.read_bytes)
-        return FetchedVideo(content=content, content_type="video/mp4", source_host=None)
+        await asyncio.to_thread(path.write_bytes, content)
+        return FetchedVideo(
+            path=path,
+            size_bytes=len(content),
+            sha256_hex=await asyncio.to_thread(lambda: hashlib.sha256(content).hexdigest()),
+            content_type="video/mp4",
+            source_host=None,
+        )

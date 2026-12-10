@@ -250,7 +250,8 @@ class Settings(RetrievalSettings):
     # How long past its deadline an accepted clip may stay queued or in progress at the provider
     # before it is parked as UNKNOWN for review (the image setting's counterpart).
     video_accepted_grace_seconds: int = Field(default=3600, ge=60, le=86_400)
-    # The whole clip is held in memory while it is checked and stored; 100 MiB is the upload limit.
+    # A clip is streamed to a temp file (and from it to S3), not held in memory; the worker needs
+    # this much temp disk per clip in flight. 100 MiB is the upload limit.
     video_max_output_bytes: int = Field(default=104_857_600, ge=1_048_576, le=524_288_000)
     # Like generation_max_attempts and generation_deadline_seconds, stored on each job when it is
     # accepted. A clip takes minutes to generate, so the deadline is longer than an image's.

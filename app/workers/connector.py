@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import MappingProxyType
-from typing import Any, Final, Protocol, runtime_checkable
+from typing import Final, Protocol, runtime_checkable
 from uuid import UUID
 
 import httpx
@@ -74,6 +74,7 @@ from app.services.policy_context import AuroraPolicyContextProvider, PolicyConte
 from app.services.providers.base import (
     HIGGSFIELD_NAME,
     TERMINAL_PROVIDER_STATUSES,
+    AnyProvider,
     FetchedImage,
     FetchedVideo,
     GenerationProvider,
@@ -240,7 +241,7 @@ class GeneratedVideoSink(Protocol):
 class Step:
     # Everything a handler may use besides its session and job.
 
-    providers: Mapping[str, GenerationProvider]
+    providers: Mapping[str, AnyProvider]
     sink: GeneratedImageSink | None
     settings: Settings
     now: datetime
@@ -319,7 +320,7 @@ class JobHandler(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class GenerationKind:
+class GenerationKind[RequestT, OutputT, SinkT]:
     """What differs between generating an image and a clip; the steps themselves are the same.
 
     Everything money- or provider-related that is the same for both (estimate once, reserve under
@@ -332,18 +333,22 @@ class GenerationKind:
     # Settings, not literals: each kind has its own cost cap, concurrency cap and grace window.
     max_cost_usd: Callable[[Settings], Decimal]
     template_version: Callable[[Job, Settings], PromptTemplate | None]
-    build_request: Callable[
-        [AsyncSession, Job, PromptTemplate | None, bool], Awaitable[ImageRequest | VideoRequest]
-    ]
-    estimate: Callable[[GenerationProvider, Any, Settings], Awaitable[int]]
-    sink: Callable[[Step], GeneratedImageSink | GeneratedVideoSink | None]
+    build_request: Callable[[AsyncSession, Job, PromptTemplate | None, bool], Awaitable[RequestT]]
+    estimate: Callable[[GenerationProvider[RequestT, OutputT], RequestT, Settings], Awaitable[int]]
+    sink: Callable[[Step], SinkT | None]
     # Hands the fetched output to that sink. A clip's check and upload together can outlast the
     # lease, so the video one renews it between its steps.
-    store: Callable[[Any, AsyncSession, Job, Any, GenerationProvider, Step], Awaitable[UUID]]
+    store: Callable[
+        [SinkT, AsyncSession, Job, OutputT, GenerationProvider[RequestT, OutputT], Step],
+        Awaitable[UUID],
+    ]
+    # Frees what a fetched output holds once the sink is done with it, whether it stored it or
+    # failed (a clip is a temp file); nothing for an image held in memory.
+    release: Callable[[OutputT], Awaitable[None]]
 
 
-class GenerationHandler:
-    def __init__(self, kind: GenerationKind) -> None:
+class GenerationHandler[RequestT, OutputT, SinkT]:
+    def __init__(self, kind: GenerationKind[RequestT, OutputT, SinkT]) -> None:
         self._kind = kind
 
     async def handle(self, db: AsyncSession, job: Job, step: Step) -> float | None:
@@ -376,7 +381,11 @@ class GenerationHandler:
         return None
 
     async def _submit(
-        self, db: AsyncSession, job: Job, provider: GenerationProvider, step: Step
+        self,
+        db: AsyncSession,
+        job: Job,
+        provider: GenerationProvider[RequestT, OutputT],
+        step: Step,
     ) -> float | None:
         if provider.model != job.model:
             # Never sent (QUEUED or a retry before acceptance), so nothing was billed.
@@ -481,7 +490,11 @@ class GenerationHandler:
         return await self._accepted(db, job, provider, submitted, step)
 
     async def _reconcile(
-        self, db: AsyncSession, job: Job, provider: GenerationProvider, step: Step
+        self,
+        db: AsyncSession,
+        job: Job,
+        provider: GenerationProvider[RequestT, OutputT],
+        step: Step,
     ) -> float | None:
         # Resend the identical request with the same key: the provider returns the original
         # request id instead of starting (and billing) a second generation. Never re-estimated.
@@ -542,7 +555,7 @@ class GenerationHandler:
         self,
         db: AsyncSession,
         job: Job,
-        provider: GenerationProvider,
+        provider: GenerationProvider[RequestT, OutputT],
         submitted: SubmitResult,
         step: Step,
     ) -> float | None:
@@ -583,7 +596,7 @@ class GenerationHandler:
         self,
         db: AsyncSession,
         job: Job,
-        provider: GenerationProvider,
+        provider: GenerationProvider[RequestT, OutputT],
         provider_request_id: str,
         step: Step,
     ) -> float | None:
@@ -670,13 +683,14 @@ class GenerationHandler:
         _log_call(
             "fetch", job, provider, provider_request_id, job.provider_cost_estimate_usd_micros
         )
+        output: OutputT | None = None
         try:
-            image = await provider.fetch_output(status)
+            output = await provider.fetch_output(status)
             await step.heartbeat(db)
             # The asset row is kept only together with the job's SUCCEEDED transition.
             stored = await db.begin_nested()
             try:
-                asset_id = await self._kind.store(sink, db, job, image, provider, step)
+                asset_id = await self._kind.store(sink, db, job, output, provider, step)
             except BaseException:
                 await stored.rollback()
                 raise
@@ -702,6 +716,9 @@ class GenerationHandler:
                 actual_usd_micros=actual,
             )
             return None
+        finally:
+            if output is not None:
+                await self._kind.release(output)
         moved = await transition(
             db,
             job.id,
@@ -975,7 +992,9 @@ async def _image_request_for_kind(
 
 
 async def _estimate_video_usd_micros(
-    provider: GenerationProvider, request: VideoRequest, settings: Settings
+    provider: GenerationProvider[VideoRequest, FetchedVideo],
+    request: VideoRequest,
+    settings: Settings,
 ) -> int:
     # The adapter prices a clip as the pinned rate times its seconds after checking Higgsfield's
     # quote still states that rate; no quote or a changed one is a non-retryable error there.
@@ -986,7 +1005,9 @@ async def _estimate_video_usd_micros(
 
 
 async def _estimate_usd_micros(
-    provider: GenerationProvider, request: ImageRequest, settings: Settings
+    provider: GenerationProvider[ImageRequest, FetchedImage],
+    request: ImageRequest,
+    settings: Settings,
 ) -> int:
     try:
         usd = await provider.estimate_cost_usd(request)
@@ -1008,7 +1029,7 @@ async def _store_image(
     db: AsyncSession,
     job: Job,
     image: FetchedImage,
-    provider: GenerationProvider,
+    provider: GenerationProvider[ImageRequest, FetchedImage],
     step: Step,
 ) -> UUID:
     return await sink.store(db, job, image, provider.name, provider.model)
@@ -1019,7 +1040,7 @@ async def _store_video(
     db: AsyncSession,
     job: Job,
     video: FetchedVideo,
-    provider: GenerationProvider,
+    provider: GenerationProvider[VideoRequest, FetchedVideo],
     step: Step,
 ) -> UUID:
     return await sink.store(
@@ -1027,7 +1048,16 @@ async def _store_video(
     )
 
 
-IMAGE_KIND: Final = GenerationKind(
+async def _keep_image(image: FetchedImage) -> None:
+    # Held in memory: nothing to free.
+    return None
+
+
+async def _discard_clip(video: FetchedVideo) -> None:
+    await asyncio.to_thread(video.discard)
+
+
+IMAGE_KIND: Final = GenerationKind[ImageRequest, FetchedImage, GeneratedImageSink](
     job_kind=JobKind.IMAGE_GENERATION,
     noun="image",
     max_cost_usd=lambda settings: settings.generation_max_cost_usd_per_image,
@@ -1036,8 +1066,9 @@ IMAGE_KIND: Final = GenerationKind(
     estimate=_estimate_usd_micros,
     sink=lambda step: step.sink,
     store=_store_image,
+    release=_keep_image,
 )
-VIDEO_KIND: Final = GenerationKind(
+VIDEO_KIND: Final = GenerationKind[VideoRequest, FetchedVideo, GeneratedVideoSink](
     job_kind=JobKind.VIDEO_GENERATION,
     noun="clip",
     max_cost_usd=lambda settings: settings.video_max_cost_usd_per_clip,
@@ -1046,6 +1077,7 @@ VIDEO_KIND: Final = GenerationKind(
     estimate=_estimate_video_usd_micros,
     sink=lambda step: step.video_sink,
     store=_store_video,
+    release=_discard_clip,
 )
 
 
@@ -1127,7 +1159,7 @@ EVENT_HANDLERS: Final[Mapping[str, EventHandler]] = MappingProxyType(
 @dataclass(frozen=True, slots=True)
 class _Run:
     sessions: async_sessionmaker[AsyncSession]
-    providers: Mapping[str, GenerationProvider]
+    providers: Mapping[str, AnyProvider]
     sink: GeneratedImageSink | None
     video_sink: GeneratedVideoSink | None
     settings: Settings
@@ -1140,7 +1172,7 @@ class _Run:
 
 async def run_once(
     sessions: async_sessionmaker[AsyncSession],
-    providers: Mapping[str, GenerationProvider],
+    providers: Mapping[str, AnyProvider],
     sink: GeneratedImageSink | None,
     settings: Settings,
     *,
@@ -1389,7 +1421,7 @@ async def _finish_event(
 def _log_call(
     call: str,
     job: Job,
-    provider: GenerationProvider,
+    provider: AnyProvider,
     provider_request_id: str | None,
     cost_usd_micros: int | None,
 ) -> None:
@@ -1644,7 +1676,7 @@ def check_live_mode(settings: Settings) -> None:
         raise WorkerConfigError(f"GENERATION_MODE=live refused: {'; '.join(problems)}")
 
 
-def build_providers(settings: Settings) -> dict[str, GenerationProvider]:
+def build_providers(settings: Settings) -> dict[str, AnyProvider]:
     check_worker_settings(settings)
     if settings.generation_mode == "simulator":
         # The image simulator keeps its bare name; the video one is registered under its model, so
@@ -1660,7 +1692,7 @@ def build_providers(settings: Settings) -> dict[str, GenerationProvider]:
     # _submit and _reconcile refuse a provider whose model differs from the job's.
     # All of them share one API client and the fetchers, closed once (close_providers).
     shared = build_shared_clients(settings)
-    providers: dict[str, GenerationProvider] = {
+    providers: dict[str, AnyProvider] = {
         provider_key(HIGGSFIELD_NAME, model): provider
         for model, provider in create_providers(settings, PINNED_MODELS, shared=shared).items()
     }
@@ -1680,9 +1712,7 @@ def provider_key(name: str, model: str) -> str:
     return f"{name}:{model}"
 
 
-def _provider_for_job(
-    providers: Mapping[str, GenerationProvider], job: Job
-) -> GenerationProvider | None:
+def _provider_for_job(providers: Mapping[str, AnyProvider], job: Job) -> AnyProvider | None:
     # A provider registered under its name alone serves one model (the simulator, test fakes);
     # _submit still fails the job MODEL_CHANGED if that model differs. Never another model.
     name, model = job.provider or "", job.model or ""
@@ -1723,7 +1753,7 @@ async def run_forever(settings: Settings) -> None:
 
 
 async def _serve(
-    settings: Settings, providers: Mapping[str, GenerationProvider], database_url: SecretStr
+    settings: Settings, providers: Mapping[str, AnyProvider], database_url: SecretStr
 ) -> None:
     engine = create_engine(settings, database_url)
     if tracing_enabled(settings):
@@ -1755,7 +1785,7 @@ async def _serve(
 
 async def _loop(
     sessions: async_sessionmaker[AsyncSession],
-    providers: Mapping[str, GenerationProvider],
+    providers: Mapping[str, AnyProvider],
     sink: GeneratedImageSink | None,
     settings: Settings,
     handlers: Mapping[str, EventHandler],
@@ -1794,7 +1824,7 @@ async def _loop(
                 await asyncio.wait_for(stop.wait(), settings.worker_poll_interval_seconds)
 
 
-async def close_providers(providers: Mapping[str, GenerationProvider]) -> None:
+async def close_providers(providers: Mapping[str, AnyProvider]) -> None:
     for provider in providers.values():
         if isinstance(provider, _Closable):
             await provider.aclose()

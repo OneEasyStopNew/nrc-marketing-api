@@ -3,7 +3,6 @@
 
 import asyncio
 import logging
-import tempfile
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -154,7 +153,9 @@ class StoredImageSink:
 
 class VideoStorage(Protocol):
     # The one storage call the clip sink makes (ObjectStorage implements it).
-    async def save_generated_video(self, content: bytes) -> StoredObject: ...
+    async def save_generated_video(
+        self, path: Path, *, size_bytes: int, sha256_hex: str
+    ) -> StoredObject: ...
 
 
 class StoredVideoSink:
@@ -199,7 +200,9 @@ class StoredVideoSink:
             )
         await heartbeat()
         try:
-            stored = await self._storage.save_generated_video(video.content)
+            stored = await self._storage.save_generated_video(
+                video.path, size_bytes=video.size_bytes, sha256_hex=video.sha256_hex
+            )
         except StorageError as error:
             raise ImageStorageUnavailableError("Video storage is temporarily unavailable.") from (
                 error
@@ -256,12 +259,10 @@ class StoredVideoSink:
                     timeout_seconds=self._settings.video_inspect_timeout_seconds,
                     memory_bytes=self._settings.video_tool_memory_bytes,
                 )
-            with tempfile.TemporaryDirectory(prefix="nrc-clip-") as folder:
-                path = Path(folder) / "clip.mp4"
-                await asyncio.to_thread(path.write_bytes, video.content)
-                return await inspect_video(
-                    path, self._settings, inspector_version=self._inspector_version
-                )
+            # The clip is already a file (the fetcher streamed it there): probed in place.
+            return await inspect_video(
+                video.path, self._settings, inspector_version=self._inspector_version
+            )
         except MediaRejectedError as error:
             # Ends the job like any unusable output: billed, nothing stored, no retry.
             raise ProviderOutputError(str(error)) from error

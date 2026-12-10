@@ -192,7 +192,7 @@ def _has_no_usd(content: bytes) -> bool:
     return isinstance(body, dict) and "usd" not in body
 
 
-class HiggsfieldApi:
+class HiggsfieldApi[OutputT]:
     """The Higgsfield transport every model kind shares: auth, sends, error mapping and the
     submit, estimate and status calls. Image and video providers add their own bodies, prices and
     outputs on top, so a fix to retries, idempotency or error mapping lands once."""
@@ -208,7 +208,7 @@ class HiggsfieldApi:
         model: str,
         api_key_id: SecretStr,
         api_key_secret: SecretStr,
-        fetcher: OutputFetcher,
+        fetcher: OutputFetcher[OutputT],
         allowed_output_hosts: frozenset[str],
         max_output_bytes: int,
         # Closes clients shared with other models' providers (create_providers); None means this
@@ -305,6 +305,19 @@ class HiggsfieldApi:
                 "Higgsfield returned an unreadable status response"
             ) from None
 
+    async def cancel(self, provider_request_id: str) -> None:
+        # Higgsfield cancels a request only while it is queued: 202 with no body. Once it has
+        # started the answer is 400, which maps to ProviderRejectedError, and the caller keeps
+        # polling because the generation still completes and bills. The URL is rebuilt from
+        # base_url, like the status URL, so the API key is never sent to a returned address.
+        if not _REQUEST_ID_RE.fullmatch(provider_request_id):
+            raise ProviderOutputError("Higgsfield request id has an invalid format")
+        response = await self._send(
+            "POST", f"{self._base_url}/requests/{provider_request_id}/cancel", sent_unknown=False
+        )
+        self._raise_for_status(response, submit=False, status_lookup=True)
+        logger.info("higgsfield cancel accepted request_id=%s", provider_request_id)
+
     def _status_result(
         self, provider_request_id: str, data: _StatusResponse, urls: tuple[str, ...], what: str
     ) -> StatusResult:
@@ -382,7 +395,7 @@ class HiggsfieldApi:
         raise ProviderRejectedError(f"Higgsfield rejected the request (HTTP {code})")
 
 
-class HiggsfieldProvider(HiggsfieldApi):
+class HiggsfieldProvider(HiggsfieldApi[FetchedImage]):
     def __init__(
         self,
         *,
@@ -391,7 +404,7 @@ class HiggsfieldProvider(HiggsfieldApi):
         model: str,
         api_key_id: SecretStr,
         api_key_secret: SecretStr,
-        fetcher: OutputFetcher,
+        fetcher: OutputFetcher[FetchedImage],
         allowed_output_hosts: frozenset[str],
         max_output_bytes: int,
         # Sent only to a model without pinned settings (the smoke script's estimate probe); a
@@ -420,7 +433,7 @@ class HiggsfieldProvider(HiggsfieldApi):
         cls,
         settings: Settings,
         client: httpx.AsyncClient,
-        fetcher: OutputFetcher,
+        fetcher: OutputFetcher[FetchedImage],
         *,
         model: str | None = None,
         resolution: str | None = None,
@@ -605,6 +618,9 @@ def build_shared_clients(settings: Settings) -> SharedClients:
 
 class SharedClients:
     # The clients every model's provider uses in the worker, closed once at shutdown.
+
+    fetcher: SafeFetcher
+    video_fetcher: SafeVideoFetcher
 
     def __init__(
         self, api: httpx.AsyncClient, fetcher: SafeFetcher, video_fetcher: SafeVideoFetcher

@@ -362,6 +362,56 @@ async def test_a_retry_with_the_same_key_replays_and_another_clip_is_a_key_reuse
     assert other.json()["code"] == "IDEMPOTENCY_KEY_REUSED"
 
 
+@pytest.mark.usefixtures("video_models")
+async def test_leaving_audio_out_and_sending_false_are_the_same_request(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+    key = uuid4().hex
+
+    first = await _post_video(client, auth, world, _body(creative_id), key=key)
+    retry = await _post_video(client, auth, world, _body(creative_id, audio=False), key=key)
+    sound = await _post_video(client, auth, world, _body(creative_id, audio=True), key=key)
+
+    # A retry that spells out the default replays the job instead of 409 IDEMPOTENCY_KEY_REUSED.
+    assert first.status_code == retry.status_code == 202
+    assert retry.json()["job_id"] == first.json()["job_id"]
+    assert retry.headers["Idempotent-Replayed"] == "true"
+    assert (sound.status_code, sound.json()["code"]) == (409, "IDEMPOTENCY_KEY_REUSED")
+
+
+@pytest.mark.usefixtures("video_models")
+@pytest.mark.parametrize(
+    "option", [{"duration_seconds": 5}, {"audio": False}, {"aspect_ratio": "16:9"}]
+)
+async def test_a_video_option_added_to_an_image_retry_is_refused_not_replayed(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    option: dict[str, Any],
+) -> None:
+    creative_id = await _creative(client, auth, world.a, sessions)
+    key = uuid4().hex
+    image = {"creative_id": creative_id, "creative_version": 1, "kind": "image_generation"}
+    headers = auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": key})
+
+    first = await client.post(JOBS, headers=headers, json=image)
+    retry = await client.post(JOBS, headers=headers, json={**image, **option})
+    again = await client.post(JOBS, headers=headers, json=image)
+
+    # Image fingerprints leave the video fields out (requests sent before they existed still
+    # replay), so the shape is checked first: the retry is a 422, never the old job.
+    assert first.status_code == 202, first.text
+    assert retry.status_code == 422, retry.text
+    assert retry.json()["details"]["reason"] == "VIDEO_OPTION_NOT_FOR_IMAGE"
+    assert "Idempotent-Replayed" not in retry.headers
+    # The original request still replays, exactly as before the video fields existed.
+    assert again.status_code == 202
+    assert again.json()["job_id"] == first.json()["job_id"]
+
+
 class _ImageBodyBeforeVideo(BaseModel):
     # CreativeJobCreate as it was before the video fields were added.
     creative_id: UUID

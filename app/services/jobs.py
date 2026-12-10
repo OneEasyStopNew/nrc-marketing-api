@@ -115,14 +115,21 @@ async def accept_creative_job(
 
     Raises:
         IdempotencyKeyReusedError: the key was used before with a different payload.
+        GenerationRequestError: video options on an image job (checked before any replay).
         NotFoundError, VersionConflictError, GenerationNotEligibleError and
             ValidationNotPassedError: see generation_checks.
         GenerationLimitError: too many active jobs, or the daily credit ceiling would be passed.
     """
+    is_video = data.kind is JobKind.VIDEO_GENERATION
+    # Before the replay lookup: an image fingerprint leaves the video fields out, so a retry that
+    # adds one to an image request would otherwise get the old job back instead of this 422.
+    if not is_video:
+        _refuse_video_options(data)
+    # Leaving `audio` out means no sound, so it hashes like an explicit false: a retry that adds
+    # the default must not be taken for a different request (IDEMPOTENCY_KEY_REUSED).
+    hashed = data.model_copy(update={"audio": bool(data.audio)}) if is_video else data
     fingerprint = idempotency.request_hash(
-        ctx.principal.sub,
-        data,
-        exclude=None if data.kind is JobKind.VIDEO_GENERATION else _VIDEO_ONLY_FIELDS,
+        ctx.principal.sub, hashed, exclude=None if is_video else _VIDEO_ONLY_FIELDS
     )
     existing_id = await idempotency.claim(
         db, ctx.tenant_id, CREATE_ROUTE, idempotency_key, fingerprint
@@ -192,14 +199,17 @@ async def accept_creative_job(
     return JobAccepted(job_id=job_id, state=ExecutionState.QUEUED), False
 
 
-async def _admit_image(
-    db: AsyncSession, ctx: TenantContext, data: CreativeJobCreate, settings: Settings
-) -> tuple[generation_checks.EligibleCreative, _Admission]:
+def _refuse_video_options(data: CreativeJobCreate) -> None:
     if any(getattr(data, name) is not None for name in sorted(_VIDEO_ONLY_FIELDS)):
         raise GenerationRequestError(
             "Clip length, sound and aspect ratio are only for video jobs.",
             details={"reason": GenerationRequestReason.VIDEO_OPTION_NOT_FOR_IMAGE},
         )
+
+
+async def _admit_image(
+    db: AsyncSession, ctx: TenantContext, data: CreativeJobCreate, settings: Settings
+) -> tuple[generation_checks.EligibleCreative, _Admission]:
     chosen = _choose_model(settings, data.model)
     provider, model = _provider_for(settings, chosen)
     try:

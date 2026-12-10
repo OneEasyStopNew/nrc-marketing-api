@@ -56,6 +56,9 @@ from app.services.providers.pinned_video_models import (
 # Kling takes the audio switch as the strings "on" and "off"; every model with a switch in the
 # catalogue is a Kling model.
 _SOUND_FIELD = "sound"
+# A dollar quote may be rounded to cents (0.28 for 0.094 x 3 s = 0.282); a rate change moves it by
+# far more than half a cent at any allowed length, so this stays a rate check.
+_QUOTE_ROUNDING_USD = Decimal("0.005")
 
 
 class HiggsfieldQuoteChangedError(ProviderError):
@@ -79,7 +82,7 @@ class _VideoQuote(BaseModel):
         return value
 
 
-class HiggsfieldVideoProvider(HiggsfieldApi):
+class HiggsfieldVideoProvider(HiggsfieldApi[FetchedVideo]):
     def _pinned(self) -> PinnedVideoModel:
         pinned = PINNED_VIDEO_MODELS.get(self.model)
         if pinned is None:
@@ -129,7 +132,14 @@ class HiggsfieldVideoProvider(HiggsfieldApi):
                 "Higgsfield returned an unreadable cost estimate"
             ) from None
         if quote.usd is not None:
-            # A dollar quote is for this exact request (Kling 4.0 Flash): it is the price.
+            # A dollar quote (Kling 4.0 Flash: 0.094 a second, linear, 9 Dec 2026) is for this exact
+            # request. It must equal the pinned rate times the seconds, or the catalogue and the
+            # cost cap never saw this price: the job fails closed, like a changed rate text.
+            expected = clip_cost_usd(pinned, request.duration_seconds, audio=request.audio)
+            if abs(quote.usd - expected) > _QUOTE_ROUNDING_USD:
+                raise HiggsfieldQuoteChangedError(
+                    "Higgsfield's quote no longer matches the approved rate for this model"
+                )
             return quote.usd
         text = quote.pricing_description
         if text is None:
@@ -176,7 +186,7 @@ def create_video_providers(
     except ValueError as error:
         raise ProviderConfigError(str(error)) from None
     close: Callable[[], Awaitable[None]] = shared.aclose
-    fetcher: OutputFetcher = shared.video_fetcher
+    fetcher: OutputFetcher[FetchedVideo] = shared.video_fetcher
     return {
         model: _video_provider(settings, shared.api, fetcher, key_id, key_secret, model, close)
         for model in dict.fromkeys(models)
@@ -186,7 +196,7 @@ def create_video_providers(
 def _video_provider(
     settings: Settings,
     client: httpx.AsyncClient,
-    fetcher: OutputFetcher,
+    fetcher: OutputFetcher[FetchedVideo],
     key_id: SecretStr,
     key_secret: SecretStr,
     model: str,

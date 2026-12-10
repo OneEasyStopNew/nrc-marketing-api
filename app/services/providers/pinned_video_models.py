@@ -118,7 +118,8 @@ def _model(
 
 # Keyed by the Higgsfield endpoint, in the order GET /video-models lists them. Rates are the exact
 # per-second rates in Higgsfield's quote (9 Dec 2026). Kling 4.0 Flash quotes dollars, so its rate
-# (0.094) is checked against that quote instead of the rate text.
+# (0.094) is checked against that quote instead of the rate text (HiggsfieldVideoProvider
+# .estimate_cost_usd: the quoted dollars must equal rate times seconds).
 PINNED_VIDEO_MODELS: Final[Mapping[str, PinnedVideoModel]] = MappingProxyType(
     {
         "kling-video/v3.0/std/text-to-video": _model(
