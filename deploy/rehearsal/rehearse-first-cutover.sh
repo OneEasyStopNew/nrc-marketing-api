@@ -102,7 +102,8 @@ leftover_owners() {  # <resource>: field managers the old manifests left (NRC-59
 give_old_apply_owner() {
   local adopted
   for adopted in service/marketing-api targetgroupbinding.elbv2.k8s.aws/marketing-api; do
-    k annotate "$adopted" rehearsal.nrc/applied-by=old-manifests --overwrite \
+    # A new value each time: an unchanged annotation is a no-op that records no owner.
+    k annotate "$adopted" rehearsal.nrc/applied-at="$(date +%s%N)" --overwrite \
       --field-manager=kubectl-client-side-apply >/dev/null
     expect "$adopted has the client-side apply owner" \
       "$(has_manager "$adopted" kubectl-client-side-apply)" yes
