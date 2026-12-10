@@ -46,7 +46,7 @@ from pydantic import (
 )
 
 from app.core.config import Settings
-from app.services.fetch import SafeFetcher, build_fetch_client
+from app.services.fetch import SafeFetcher, SafeVideoFetcher, build_fetch_client
 from app.services.providers.base import (
     HIGGSFIELD_NAME,
     FetchedImage,
@@ -155,6 +155,9 @@ class _Image(BaseModel):
 class _StatusResponse(BaseModel):
     status: _HiggsfieldStatus
     images: Annotated[list[_Image] | None, WrapValidator(_none_if_unreadable)] = None
+    # A video model's output (9 Dec 2026: {"video": {"url": ...}}); the status body also holds
+    # status_url and cancel_url on the API host, so the URL is read by this name only.
+    video: Annotated[_Image | None, WrapValidator(_none_if_unreadable)] = None
     # TODO(NRC-10): confirm with live account that timestamps always carry an offset; a naive
     # one is read as UTC.
     expires_at: Annotated[
@@ -189,7 +192,7 @@ def _has_no_usd(content: bytes) -> bool:
     return isinstance(body, dict) and "usd" not in body
 
 
-class _HiggsfieldApi:
+class HiggsfieldApi:
     """The Higgsfield transport every model kind shares: auth, sends, error mapping and the
     submit, estimate and status calls. Image and video providers add their own bodies, prices and
     outputs on top, so a fix to retries, idempotency or error mapping lands once."""
@@ -379,7 +382,7 @@ class _HiggsfieldApi:
         raise ProviderRejectedError(f"Higgsfield rejected the request (HTTP {code})")
 
 
-class HiggsfieldProvider(_HiggsfieldApi):
+class HiggsfieldProvider(HiggsfieldApi):
     def __init__(
         self,
         *,
@@ -572,17 +575,17 @@ def create_provider(
     )
 
 
-def create_providers(settings: Settings, models: Iterable[str]) -> dict[str, HiggsfieldProvider]:
+def create_providers(
+    settings: Settings, models: Iterable[str], *, shared: SharedClients | None = None
+) -> dict[str, HiggsfieldProvider]:
     """Live providers for these models (duplicates once), sharing one API client and one fetcher.
 
     The worker calls this once (connector.build_providers): one connection pool per host instead
     of one per model. Each provider sends its own model's pinned settings. Closing any provider
-    closes the shared clients; closing the others afterwards does nothing.
+    closes the shared clients; closing the others afterwards does nothing. Pass `shared` to give
+    the video providers (higgsfield_video) the same API client.
     """
-    shared = _SharedClients(
-        build_api_client(settings),
-        SafeFetcher(build_fetch_client(), timeout_seconds=_fetch_timeout(settings)),
-    )
+    shared = shared or build_shared_clients(settings)
     return {
         model: HiggsfieldProvider.from_settings(
             settings, shared.api, shared.fetcher, model=model, close=shared.aclose
@@ -591,12 +594,24 @@ def create_providers(settings: Settings, models: Iterable[str]) -> dict[str, Hig
     }
 
 
-class _SharedClients:
+def build_shared_clients(settings: Settings) -> SharedClients:
+    timeout = _fetch_timeout(settings)
+    return SharedClients(
+        build_api_client(settings),
+        SafeFetcher(build_fetch_client(), timeout_seconds=timeout),
+        SafeVideoFetcher(build_fetch_client(), timeout_seconds=timeout),
+    )
+
+
+class SharedClients:
     # The clients every model's provider uses in the worker, closed once at shutdown.
 
-    def __init__(self, api: httpx.AsyncClient, fetcher: SafeFetcher) -> None:
+    def __init__(
+        self, api: httpx.AsyncClient, fetcher: SafeFetcher, video_fetcher: SafeVideoFetcher
+    ) -> None:
         self.api = api
         self.fetcher = fetcher
+        self.video_fetcher = video_fetcher
         self._closed = False
 
     async def aclose(self) -> None:
@@ -605,6 +620,7 @@ class _SharedClients:
         self._closed = True
         await self.api.aclose()
         await self.fetcher.aclose()
+        await self.video_fetcher.aclose()
 
 
 def _fetch_timeout(settings: Settings) -> float:

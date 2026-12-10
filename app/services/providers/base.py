@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import ClassVar, Final, Protocol
+from typing import Any, ClassVar, Final, Protocol
 
 # Provider names stored as jobs.provider and provider_spend.provider (seeded by migration
 # 440a8d5dba9a). Here, not in the adapter, so the API can name a provider without importing it.
@@ -43,6 +43,17 @@ class ImageRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class VideoRequest:
+    prompt: str
+    aspect_ratio: str
+    duration_seconds: int
+    # Sound on; only a model with an audio switch takes it.
+    audio: bool
+    # Stable per job and resent unchanged on every retry, so the provider never bills twice.
+    idempotency_key: str
+
+
+@dataclass(frozen=True, slots=True)
 class SubmitResult:
     provider_request_id: str
     status: ProviderJobStatus
@@ -66,6 +77,11 @@ class FetchedImage:
     content_type: str
     # Where the bytes came from (provenance). None for the simulator. Never a signed URL.
     source_host: str | None
+
+
+# A fetched clip: same shape (bytes, type, host); its container and streams are checked later
+# by inspect_video, so the type is only what the provider's server declared.
+FetchedVideo = FetchedImage
 
 
 class OutputFetcher(Protocol):
@@ -99,6 +115,48 @@ class ImageProvider(Protocol):
     async def fetch_output(self, result: StatusResult) -> FetchedImage:
         """Download the first output of a COMPLETED result."""
         ...
+
+
+class VideoProvider(Protocol):
+    """One video model behind one provider account. Implementations hold no per-job state."""
+
+    name: str
+    model: str
+    is_simulated: bool
+
+    async def estimate_cost_usd(self, request: VideoRequest) -> Decimal | None:
+        """Price of generating this exact clip, in USD; None if the provider gave no price."""
+        ...
+
+    async def submit(self, request: VideoRequest) -> SubmitResult:
+        """Submit a generation. Raises a ProviderError subclass on failure."""
+        ...
+
+    async def get_status(self, provider_request_id: str) -> StatusResult: ...
+
+    async def fetch_output(self, result: StatusResult) -> FetchedVideo:
+        """Download the output of a COMPLETED result."""
+        ...
+
+
+class GenerationProvider(Protocol):
+    """What the worker's generation handler needs from an image or a video provider.
+
+    The request and the fetched output are `Any` here: the handler gets both from the kind's
+    own builders (image or video) and only passes them back to the same provider.
+    """
+
+    name: str
+    model: str
+    is_simulated: bool
+
+    async def estimate_cost_usd(self, request: Any) -> Decimal | None: ...
+
+    async def submit(self, request: Any) -> SubmitResult: ...
+
+    async def get_status(self, provider_request_id: str) -> StatusResult: ...
+
+    async def fetch_output(self, result: StatusResult) -> Any: ...
 
 
 class ProviderError(Exception):

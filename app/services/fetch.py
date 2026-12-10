@@ -60,6 +60,9 @@ def _is_public(address: str) -> bool:
 
 
 class SafeFetcher:
+    _allowed_types = _ALLOWED_TYPES
+    _wrong_type_message = "The provider output is not a PNG or JPEG image"
+
     # The connection is pinned to the address that was vetted: letting httpx resolve the host
     # again would let a DNS-rebinding answer swap in a private address after the check. The
     # Host header and TLS SNI/certificate check keep using the real hostname.
@@ -152,8 +155,8 @@ class SafeFetcher:
             if not 200 <= status < 300:
                 raise ProviderOutputError(f"The provider output returned HTTP {status}")
             content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
-            if content_type not in _ALLOWED_TYPES:
-                raise ProviderOutputError("The provider output is not a PNG or JPEG image")
+            if content_type not in self._allowed_types:
+                raise ProviderOutputError(self._wrong_type_message)
             declared = response.headers.get("content-length")
             # isdigit() accepts "²", which int() rejects; anything else counts as missing.
             if (
@@ -171,6 +174,10 @@ class SafeFetcher:
                     raise ProviderOutputError("The provider output exceeds the size limit")
                 chunks.append(chunk)
         content = b"".join(chunks)
+        await self._check_content(content, content_type)
+        return FetchedImage(content=content, content_type=content_type, source_host=host)
+
+    async def _check_content(self, content: bytes, content_type: str) -> None:
         # Header and structure only. Full decode happens later with the real pixel cap.
         try:
             info = await asyncio.to_thread(inspect_header, content)
@@ -178,4 +185,14 @@ class SafeFetcher:
             raise ProviderOutputError("The provider output is not a valid image") from exc
         if info.mime_type != content_type:
             raise ProviderOutputError("The provider output type does not match its content")
-        return FetchedImage(content=content, content_type=content_type, source_host=host)
+
+
+class SafeVideoFetcher(SafeFetcher):
+    """The same vetted download for a generated clip: only MP4, whose container and streams are
+    checked afterwards by inspect_video (ffprobe in a child process), not here."""
+
+    _allowed_types = frozenset({"video/mp4"})
+    _wrong_type_message = "The provider output is not an MP4 video"
+
+    async def _check_content(self, content: bytes, content_type: str) -> None:
+        return None

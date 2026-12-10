@@ -237,11 +237,21 @@ class Settings(RetrievalSettings):
     # Video models a caller may choose, each pinned in PINNED_VIDEO_MODELS, in this order. Empty
     # means only VIDEO_MODEL (none when that is unset); otherwise it must include VIDEO_MODEL.
     video_models: Annotated[tuple[str, ...], NoDecode] = ()
-    # Active jobs and daily credits per tenant, and the credits one clip takes. Small on purpose
-    # while video is in development: a clip costs about as much as 100 images.
+    # Active jobs and daily credits per tenant, and the credits one clip takes. Recommended values
+    # (Firoz, 10 Dec; Vishnu owns the production figures): a clip costs $0.30 to $2.50 against $0.09
+    # at most for an image, so it takes 10 credits and a tenant gets 3 clips a day.
     video_max_active_jobs_per_tenant: int = Field(default=1, ge=1, le=20)
-    video_daily_credit_ceiling_per_tenant: int = Field(default=3, ge=0, le=1000)
-    video_credits_per_clip: int = Field(default=1, ge=1, le=100)
+    video_daily_credit_ceiling_per_tenant: int = Field(default=30, ge=0, le=1000)
+    video_credits_per_clip: int = Field(default=10, ge=1, le=100)
+    # Clips one provider may run at once, across tenants and workers (like the image setting). A
+    # clip takes minutes and costs up to $2.50, so the default is low until Higgsfield's
+    # concurrency quota is confirmed (follow-ups Q7, owner Prabhu).
+    video_max_in_flight_per_provider: int = Field(default=2, ge=1, le=100)
+    # How long past its deadline an accepted clip may stay queued or in progress at the provider
+    # before it is parked as UNKNOWN for review (the image setting's counterpart).
+    video_accepted_grace_seconds: int = Field(default=3600, ge=60, le=86_400)
+    # The whole clip is held in memory while it is checked and stored; 100 MiB is the upload limit.
+    video_max_output_bytes: int = Field(default=104_857_600, ge=1_048_576, le=524_288_000)
     # Like generation_max_attempts and generation_deadline_seconds, stored on each job when it is
     # accepted. A clip takes minutes to generate, so the deadline is longer than an image's.
     video_max_attempts: int = Field(default=3, ge=1, le=10)
