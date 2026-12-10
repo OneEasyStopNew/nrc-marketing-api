@@ -1,0 +1,491 @@
+{
+  "_note": "NRC-9 video post format samples for frontend mocks. All data is synthetic. A short_video creative names its uploaded mp4 in video_asset_id (it must fit the channel's short_video rule; GET /capabilities lists each format's media_kind and min/max duration) and may carry video_script. The approval manifest's asset is that video, with duration_ms (only videos have it), and validation_runs carries its video run. Approval needs a current video validation of exactly that file: VIDEO_MISSING, VIDEO_NOT_VALIDATED, or the usual VALIDATION_FAILED with input_kind video. Publishing re-checks it: PUBLICATION_NOT_ALLOWED (or a BLOCKED publication) with reason VIDEO_NOT_VALIDATED and details.status NOT_VALIDATED, VALIDATION_FAILED, NEEDS_REVIEW or NO_ACTIVE_POLICY. Validated against the API schemas by tests/test_contract.py.",
+  "creative_reel_created": {
+    "request": "POST /v1/marketing/creatives  (Idempotency-Key: 7a3c9e1f5b2d4a6c)  an Instagram Reel naming its uploaded video and script",
+    "status": 201,
+    "headers": {
+      "ETag": "\"1\"",
+      "Location": "/v1/marketing/creatives/6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17"
+    },
+    "schema": "CreativeRead",
+    "body": {
+      "id": "6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17",
+      "study_id": "c3a1f9d2-5b7e-4f10-8d2a-6e9b4c7a2b02",
+      "version": 1,
+      "original_prompt": "A nurse explains in 30 seconds what taking part in the blood pressure study involves.",
+      "current_prompt": "A nurse explains in 30 seconds what taking part in the blood pressure study involves.",
+      "caption": "This is a research study. Taking part is voluntary. Learn about a study near you.",
+      "image_text": null,
+      "video_script": "On screen: This is a research study.\nNurse: Do you have high blood pressure? A study near you is looking for adults like you.",
+      "video_asset_id": "8e1a3c5f-7b9d-4f2a-8c4e-6a8c0e2a4c29",
+      "headline": null,
+      "call_to_action": null,
+      "destination_url": null,
+      "site": "Synthetic Demo Site",
+      "audience": "Adults 18 to 75 told they have high blood pressure",
+      "visual_instructions": null,
+      "language": "en",
+      "channel": "instagram",
+      "post_format": "short_video",
+      "study_snapshot_id": "e5d2a8c4-1f3b-4a6d-9c7e-8b2f5d1a3c03",
+      "study_snapshot_version": 1,
+      "asset_id": null,
+      "created_by": "3c8f1a2b-4d5e-4f60-8a7b-9c0d1e2f3a05",
+      "created_at": "2026-12-10T09:30:00Z",
+      "updated_at": "2026-12-10T09:30:00Z",
+      "validation_runs": [],
+      "brief_issues": []
+    }
+  },
+  "error_reel_video_too_long": {
+    "request": "POST /v1/marketing/creatives  (Facebook Reel, a 120-second upload: Facebook Reels take 3 to 90 seconds)",
+    "status": 422,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "VALIDATION_FAILED",
+      "message": "The request has invalid fields.",
+      "request_id": "req-2d4f6a8c0e1b",
+      "details": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "video_asset_id"
+            ],
+            "msg": "must be at most 90 seconds long",
+            "type": "video_not_accepted"
+          }
+        ]
+      },
+      "retryable": false
+    }
+  },
+  "manifest_reel_ready": {
+    "request": "GET /v1/marketing/creatives/6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17/approval-manifest?channel_account_id=6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_id": "6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17",
+      "creative_version": 1,
+      "manifest": {
+        "manifest_schema": "approval-manifest-v1",
+        "creative": {
+          "creative_id": "6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17",
+          "version": 1,
+          "authors": [
+            "creator-priya"
+          ]
+        },
+        "content": {
+          "prompt": "A nurse explains in 30 seconds what taking part in the blood pressure study involves.",
+          "caption": "This is a research study. Taking part is voluntary. Learn about a study near you.",
+          "language": "en",
+          "script": "On screen: This is a research study.\nNurse: Do you have high blood pressure? A study near you is looking for adults like you."
+        },
+        "placement": {
+          "channel": "instagram",
+          "post_format": "short_video",
+          "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "8e1a3c5f-7b9d-4f2a-8c4e-6a8c0e2a4c29",
+          "checksum_sha256": "4b7e1a9c3d5f2e8a6c0b4d7f9e1a3c5b7d9f2e4a6c8b0d3f5e7a9c1b3d5f7e9a",
+          "s3_version_id": "Qm7xN2vB8kLp4RtY9sWc1eHj6dFa3gZu",
+          "mime_type": "video/mp4",
+          "size_bytes": 18734522,
+          "width_px": 1080,
+          "height_px": 1920,
+          "duration_ms": 28400
+        },
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "1a3c5e7f-2b4d-4f68-9a0c-6e8f0a2c4e46",
+            "outcome": "PASS",
+            "input_hash": "0f6f084dd0936c24ce776cee8c16078c1d4955cfc51a077729e042eba59476ff",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "text",
+            "validation_run_id": "2b4d6f8a-3c5e-4a79-8b1d-7f9a1b3d5f57",
+            "outcome": "PASS",
+            "input_hash": "540d7c3014d8e68555e73433abebb36386c92018ec16f5f63fc801e8d7205655",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "video",
+            "validation_run_id": "4d6f8b0c-5e7a-4c9b-8d1f-9b1c3d5f7b79",
+            "outcome": "PASS",
+            "input_hash": "4b7e1a9c3d5f2e8a6c0b4d7f9e1a3c5b7d9f2e4a6c8b0d3f5e7a9c1b3d5f7e9a",
+            "policy_bundle_version": 1
+          }
+        ],
+        "media_authorizations": [
+          {
+            "upload_id": "8e1a3c5f-7b9d-4f2a-8c4e-6a8c0e2a4c29",
+            "identifiable_person": "no",
+            "usage_authorization_ref": null,
+            "permitted_channels": [],
+            "authorization_expires_at": null
+          }
+        ]
+      },
+      "manifest_sha256": "7d1f3b5a9c2e4f6a8b0c2d4e6f8a1b3c5d7e9f0a2b4c6d8e1f3a5b7c9d0e2f4a",
+      "approvable": true,
+      "blockers": [],
+      "adjudications_required": [],
+      "latest_sequence": 0
+    }
+  },
+  "manifest_reel_video_missing": {
+    "request": "GET /v1/marketing/creatives/6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17/approval-manifest?channel_account_id=6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f  (the Reel draft names no uploaded video yet)",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_id": "6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17",
+      "creative_version": 1,
+      "manifest": {
+        "manifest_schema": "approval-manifest-v1",
+        "creative": {
+          "creative_id": "6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17",
+          "version": 1,
+          "authors": [
+            "creator-priya"
+          ]
+        },
+        "content": {
+          "prompt": "A nurse explains in 30 seconds what taking part in the blood pressure study involves.",
+          "caption": "This is a research study. Taking part is voluntary. Learn about a study near you.",
+          "language": "en",
+          "script": "On screen: This is a research study.\nNurse: Do you have high blood pressure? A study near you is looking for adults like you."
+        },
+        "placement": {
+          "channel": "instagram",
+          "post_format": "short_video",
+          "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": null,
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "1a3c5e7f-2b4d-4f68-9a0c-6e8f0a2c4e46",
+            "outcome": "PASS",
+            "input_hash": "0f6f084dd0936c24ce776cee8c16078c1d4955cfc51a077729e042eba59476ff",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "text",
+            "validation_run_id": "2b4d6f8a-3c5e-4a79-8b1d-7f9a1b3d5f57",
+            "outcome": "PASS",
+            "input_hash": "540d7c3014d8e68555e73433abebb36386c92018ec16f5f63fc801e8d7205655",
+            "policy_bundle_version": 1
+          }
+        ],
+        "media_authorizations": []
+      },
+      "manifest_sha256": "2a4c6e8f0b1d3f5a7c9e1b3d5f7a9c0e2b4d6f8a1c3e5b7d9f0a2c4e6b8d1f3a",
+      "approvable": false,
+      "blockers": [
+        {
+          "code": "VIDEO_MISSING",
+          "message": "Choose the uploaded video for this version.",
+          "input_kind": null,
+          "validation_run_id": null,
+          "rule_id": null
+        }
+      ],
+      "adjudications_required": [],
+      "latest_sequence": 0
+    }
+  },
+  "manifest_reel_video_not_validated": {
+    "request": "GET /v1/marketing/creatives/6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17/approval-manifest?channel_account_id=6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f  (the video has no video validation yet)",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_id": "6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17",
+      "creative_version": 1,
+      "manifest": {
+        "manifest_schema": "approval-manifest-v1",
+        "creative": {
+          "creative_id": "6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17",
+          "version": 1,
+          "authors": [
+            "creator-priya"
+          ]
+        },
+        "content": {
+          "prompt": "A nurse explains in 30 seconds what taking part in the blood pressure study involves.",
+          "caption": "This is a research study. Taking part is voluntary. Learn about a study near you.",
+          "language": "en",
+          "script": "On screen: This is a research study.\nNurse: Do you have high blood pressure? A study near you is looking for adults like you."
+        },
+        "placement": {
+          "channel": "instagram",
+          "post_format": "short_video",
+          "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "8e1a3c5f-7b9d-4f2a-8c4e-6a8c0e2a4c29",
+          "checksum_sha256": "4b7e1a9c3d5f2e8a6c0b4d7f9e1a3c5b7d9f2e4a6c8b0d3f5e7a9c1b3d5f7e9a",
+          "s3_version_id": "Qm7xN2vB8kLp4RtY9sWc1eHj6dFa3gZu",
+          "mime_type": "video/mp4",
+          "size_bytes": 18734522,
+          "width_px": 1080,
+          "height_px": 1920,
+          "duration_ms": 28400
+        },
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "1a3c5e7f-2b4d-4f68-9a0c-6e8f0a2c4e46",
+            "outcome": "PASS",
+            "input_hash": "0f6f084dd0936c24ce776cee8c16078c1d4955cfc51a077729e042eba59476ff",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "text",
+            "validation_run_id": "2b4d6f8a-3c5e-4a79-8b1d-7f9a1b3d5f57",
+            "outcome": "PASS",
+            "input_hash": "540d7c3014d8e68555e73433abebb36386c92018ec16f5f63fc801e8d7205655",
+            "policy_bundle_version": 1
+          }
+        ],
+        "media_authorizations": [
+          {
+            "upload_id": "8e1a3c5f-7b9d-4f2a-8c4e-6a8c0e2a4c29",
+            "identifiable_person": "no",
+            "usage_authorization_ref": null,
+            "permitted_channels": [],
+            "authorization_expires_at": null
+          }
+        ]
+      },
+      "manifest_sha256": "2a4c6e8f0b1d3f5a7c9e1b3d5f7a9c0e2b4d6f8a1c3e5b7d9f0a2c4e6b8d1f3a",
+      "approvable": false,
+      "blockers": [
+        {
+          "code": "VIDEO_NOT_VALIDATED",
+          "message": "This video has no stored video validation under the active policy. Validate the video.",
+          "input_kind": "video",
+          "validation_run_id": null,
+          "rule_id": null
+        }
+      ],
+      "adjudications_required": [],
+      "latest_sequence": 0
+    }
+  },
+  "manifest_reel_video_failed": {
+    "request": "GET /v1/marketing/creatives/6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17/approval-manifest?channel_account_id=6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f  (the video failed validation: a spoken outcome claim)",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_id": "6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17",
+      "creative_version": 1,
+      "manifest": {
+        "manifest_schema": "approval-manifest-v1",
+        "creative": {
+          "creative_id": "6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17",
+          "version": 1,
+          "authors": [
+            "creator-priya"
+          ]
+        },
+        "content": {
+          "prompt": "A nurse explains in 30 seconds what taking part in the blood pressure study involves.",
+          "caption": "This is a research study. Taking part is voluntary. Learn about a study near you.",
+          "language": "en",
+          "script": "On screen: This is a research study.\nNurse: Do you have high blood pressure? A study near you is looking for adults like you."
+        },
+        "placement": {
+          "channel": "instagram",
+          "post_format": "short_video",
+          "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "8e1a3c5f-7b9d-4f2a-8c4e-6a8c0e2a4c29",
+          "checksum_sha256": "4b7e1a9c3d5f2e8a6c0b4d7f9e1a3c5b7d9f2e4a6c8b0d3f5e7a9c1b3d5f7e9a",
+          "s3_version_id": "Qm7xN2vB8kLp4RtY9sWc1eHj6dFa3gZu",
+          "mime_type": "video/mp4",
+          "size_bytes": 18734522,
+          "width_px": 1080,
+          "height_px": 1920,
+          "duration_ms": 28400
+        },
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "1a3c5e7f-2b4d-4f68-9a0c-6e8f0a2c4e46",
+            "outcome": "PASS",
+            "input_hash": "0f6f084dd0936c24ce776cee8c16078c1d4955cfc51a077729e042eba59476ff",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "text",
+            "validation_run_id": "2b4d6f8a-3c5e-4a79-8b1d-7f9a1b3d5f57",
+            "outcome": "PASS",
+            "input_hash": "540d7c3014d8e68555e73433abebb36386c92018ec16f5f63fc801e8d7205655",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "video",
+            "validation_run_id": "5e7a9c1d-6f8b-4d0c-9e2a-0c2d4e6a8c80",
+            "outcome": "FAIL",
+            "input_hash": "4b7e1a9c3d5f2e8a6c0b4d7f9e1a3c5b7d9f2e4a6c8b0d3f5e7a9c1b3d5f7e9a",
+            "policy_bundle_version": 1
+          }
+        ],
+        "media_authorizations": [
+          {
+            "upload_id": "8e1a3c5f-7b9d-4f2a-8c4e-6a8c0e2a4c29",
+            "identifiable_person": "no",
+            "usage_authorization_ref": null,
+            "permitted_channels": [],
+            "authorization_expires_at": null
+          }
+        ]
+      },
+      "manifest_sha256": "2a4c6e8f0b1d3f5a7c9e1b3d5f7a9c0e2b4d6f8a1c3e5b7d9f0a2c4e6b8d1f3a",
+      "approvable": false,
+      "blockers": [
+        {
+          "code": "VALIDATION_FAILED",
+          "message": "The validation failed. Fix the content and validate again.",
+          "input_kind": "video",
+          "validation_run_id": "5e7a9c1d-6f8b-4d0c-9e2a-0c2d4e6a8c80",
+          "rule_id": null
+        }
+      ],
+      "adjudications_required": [],
+      "latest_sequence": 0
+    }
+  },
+  "error_reel_publish_video_needs_review": {
+    "request": "POST /v1/marketing/publications  (Instagram Reel whose video's newest validation is NEEDS_REVIEW under the active policy)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_NOT_ALLOWED",
+      "message": "The video has not passed video validation against the active policy. Validate the video and get it approved again.",
+      "request_id": "req-6e8a0c2e4f1b",
+      "details": {
+        "reason": "VIDEO_NOT_VALIDATED",
+        "status": "NEEDS_REVIEW",
+        "validation_run_id": "6f8b0d2e-7a9c-4e1d-8f3b-1d3e5f7b9d91"
+      },
+      "retryable": false
+    }
+  },
+  "publication_reel_blocked_video_not_validated": {
+    "request": "GET /v1/marketing/publications/9b1d3f5a-7c9e-4b2d-8f4a-6c8e0a2c4e6f  (scheduled Reel, blocked at send time: a new policy version made its video validate again)",
+    "status": 200,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "9b1d3f5a-7c9e-4b2d-8f4a-6c8e0a2c4e6f",
+      "creative_id": "6c2e8a4f-1b3d-4e5f-9a7c-2d4f6b8a0c17",
+      "creative_version": 1,
+      "approval_id": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
+      "approval_manifest_hash": "9b2e7d4c1a0f3e6d5c8b7a9e2d1c0f4b3a6e5d8c7b0a9f2e1d4c3b6a5e8d7c0f",
+      "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+      "channel": "instagram",
+      "content_type": "short_video",
+      "asset_id": "8e1a3c5f-7b9d-4f2a-8c4e-6a8c0e2a4c29",
+      "asset_ids": [
+        "8e1a3c5f-7b9d-4f2a-8c4e-6a8c0e2a4c29"
+      ],
+      "state": "BLOCKED",
+      "state_code": "VIDEO_NOT_VALIDATED",
+      "state_message": "The video has not passed video validation against the active policy. Validate the video and get it approved again.",
+      "version": 3,
+      "publish_now": false,
+      "scheduled_local_time": "2026-12-15T10:00:00",
+      "timezone": "Asia/Kolkata",
+      "dispatch_at": "2026-12-15T04:30:00Z",
+      "provider_post_id": null,
+      "permalink_url": null,
+      "simulated": false,
+      "published_at": null,
+      "unknown_since": null,
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-10T11:00:00Z",
+      "updated_at": "2026-12-15T04:30:01Z",
+      "cancelled_at": null,
+      "residual_risk": null,
+      "attempts": [
+        {
+          "attempt_id": "e2f3a4b5-c6d7-4e8f-9a0b-1c2d3e4f5a6b",
+          "number": 1,
+          "state": "BLOCKED",
+          "trigger": "create",
+          "due_at": "2026-12-15T04:30:00Z",
+          "validating_at": "2026-12-15T04:30:01Z",
+          "submitted_at": null,
+          "finished_at": "2026-12-15T04:30:01Z",
+          "due_to_submit_ms": null,
+          "provider_post_id": null,
+          "provider_media_id": null,
+          "provider_container_id": null,
+          "provider_child_ids": [],
+          "publish_requested_at": null,
+          "provider_trace_id": null,
+          "simulated": false,
+          "failure_code": "VIDEO_NOT_VALIDATED",
+          "failure_message": "The video has not passed video validation against the active policy. Validate the video and get it approved again.",
+          "outcome_source": null,
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-10T11:00:00Z"
+        }
+      ]
+    }
+  }
+}
