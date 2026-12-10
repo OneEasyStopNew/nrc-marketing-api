@@ -243,9 +243,10 @@ choose), `VIDEO_MAX_COST_USD_PER_CLIP` (default 2.50), `VIDEO_CREDITS_PER_CLIP` 
 - **Output.** The clip is downloaded from `HIGGSFIELD_OUTPUT_HOSTS` by the same SSRF-safe fetcher
   (MP4 only, `VIDEO_MAX_OUTPUT_BYTES`), written to a temp file and inspected like an upload
   (`inspect_video`: ffprobe in a child process, H.264 with AAC or MP3, the `UPLOAD_VIDEO_*`
-  limits). The worker needs `ffprobe` (`VIDEO_PROBE_BINARY`), as the media worker does. An accepted
-  clip that fails inspection ends `OUTPUT_UNAVAILABLE` (billed, credits kept); a probe that cannot
-  run is retried until the output expires.
+  limits). The connector worker needs `ffprobe` (`VIDEO_PROBE_BINARY`) in its image, as the media
+  worker does; it does not check at start-up, so a missing tool shows as clips retrying. An
+  accepted clip that fails inspection ends `OUTPUT_UNAVAILABLE` (billed, credits kept); a probe
+  that cannot run is retried until the output expires.
 - **Storage.** `generated-videos/<yyyy>/<mm>/<uuid>.mp4`, tagged `doc-type=generated-video` and
   `retention=operational`, with an `assets` row carrying the video fields (length, codecs,
   audio). The same `asset.generated` event as an image follows in the commit that marks the job
