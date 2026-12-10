@@ -70,16 +70,17 @@ flow sends to. It is the only field that means a post can go out: a channel icon
 name, not a new stored state, so no migration and no change to `state` or `availability`
 (`app_review_pending`). Publishing is refused while waiting, and the refusal carries
 `details.connection_state = "waiting_for_platform_approval"`: `ACCOUNT_NOT_PUBLISHABLE` from
-`POST /publish-checks` and `POST /publications`, or `CHANNEL_NOT_SUPPORTED` from
-`POST /publications` for a channel it does not send to (X).
+`POST /publish-checks` and `POST /publications` (X too, since the publish flow sends to it).
 
 `GET /channel-capabilities` adds, per channel, `status` (`ready`, `waiting_for_platform_approval`
 or `not_built`), `publishing_available`, `status_reason` and `publishable_content_types`, next to
 the formats and limits. These sit outside the versioned record, so they never make approvals
-stale. Only Facebook and Instagram are ready today (`PUBLISH_FLOW_NETWORKS` in
-`app/services/channel_capabilities/__init__.py`, which `POST /publications` also uses). Threads,
-TikTok, LinkedIn and YouTube have publish clients, but nothing routes publications to them yet,
-so they show `not_built` and their connected accounts show `connected`.
+stale. Facebook, Instagram, Threads and LinkedIn are ready, and X once it leaves the waiting map
+(`PUBLISH_FLOW_NETWORKS` in `app/services/channel_capabilities/__init__.py`, which
+`POST /publications` also uses). For Threads, LinkedIn and X the flow sends text and one image
+(`FLOW_CONTENT_TYPES`), so `publishable_content_types` is `["text", "image"]` even where the
+connector builds more. TikTok and YouTube have publish clients, but nothing routes publications
+to them yet, so they show `not_built` and their connected accounts show `connected`.
 
 X (NRC-31 record, connector NRC-71, see docs/x-accounts.md): `x` is a network and an account
 channel. NRC-71 built the connector and enabled text and text with one image (record
@@ -191,12 +192,11 @@ length, YouTube Analytics API details. YouTube (NRC-37): see docs/youtube.md. X 
   client, driven by the NRC-14 scheduler) are also `enabled`. TikTok (NRC-35: photo,
   multi-photo and video, see docs/tiktok-accounts.md) and LinkedIn text, image and multi-image
   (NRC-36, `docs/linkedin-accounts.md`) are `enabled` in the matrix, but their sends still wait
-  for the scheduler to call their publishers. The gate itself allows Threads, LinkedIn, TikTok and
-  YouTube formats that are `enabled`, but `POST /publications` accepts only Facebook and
-  Instagram, so only those show `publishing_available: true`.
-- X: NRC-71's connector and publish client are built; live posting waits for NRC's X app to get
-  X API access and for the scheduler to call the publisher. X analytics are not in
-  `GET /analytics/social` yet.
+  for the scheduler to call their publishers. The publication worker now sends Threads, LinkedIn
+  and X text and single image posts (`docs/publications.md`); Threads carousels, video and links,
+  LinkedIn multi-image, TikTok and YouTube are not routed yet.
+- X: NRC-71's connector and publish client are built and wired; live posting waits for NRC's X
+  app to get X API access. X analytics are not in `GET /analytics/social` yet.
 - Invalidating unsent approvals when capabilities change: NRC-12 / NRC-14 act on
   `CAPABILITY_CHANGED`. This ticket provides the version and the block, not the approval records.
 - Provider app review, audits and allowlists (Meta App Review, TikTok audit, LinkedIn Community

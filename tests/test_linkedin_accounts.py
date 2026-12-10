@@ -216,7 +216,8 @@ async def test_an_admin_connects_a_page_where_they_may_post_without_exposing_tok
     assert detail.json()["reconcilable"] is True
     assert detail.json()["metrics"]["member_statistics"] is False
     assert capabilities.json()["availability"] == "test_only"
-    assert capabilities.json()["publishable_content_types"] == ["text", "image", "multi_image"]
+    # The connector builds multi-image posts too; the publish flow sends text and one image.
+    assert capabilities.json()["publishable_content_types"] == ["text", "image"]
     assert capabilities.json()["capability_stale"] is False
     for body in (found.text, bound.text, detail.text, caplog.text):
         assert not any(secret in body for secret in SECRETS)

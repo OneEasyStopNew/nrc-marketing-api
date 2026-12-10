@@ -21643,7 +21643,7 @@
               }
             ],
             "title": "Channel Account Id",
-            "description": "The account this blocker is about (ACCOUNT_FORMAT_NOT_SUPPORTED, CHANNEL_RULES_NOT_CHECKED); null when it concerns the draft itself."
+            "description": "The account this blocker is about (ACCOUNT_FORMAT_NOT_SUPPORTED, CHANNEL_RULES_NOT_CHECKED, CAPTION_TOO_LONG); null when it concerns the draft itself."
           }
         },
         "type": "object",
@@ -22922,7 +22922,8 @@
           "MEDIA_CHANNEL_NOT_PERMITTED",
           "PLACEMENT_MISSING",
           "ACCOUNT_FORMAT_NOT_SUPPORTED",
-          "CHANNEL_RULES_NOT_CHECKED"
+          "CHANNEL_RULES_NOT_CHECKED",
+          "CAPTION_TOO_LONG"
         ],
         "title": "BlockerCode"
       },
@@ -23398,7 +23399,10 @@
         "type": "string",
         "enum": [
           "facebook",
-          "instagram"
+          "instagram",
+          "threads",
+          "linkedin",
+          "x"
         ],
         "title": "Channel"
       },
@@ -28112,7 +28116,7 @@
           },
           "channel": {
             "$ref": "#/components/schemas/Channel",
-            "description": "The account's network. An Instagram image draft may also cover Facebook Pages; a Facebook draft never covers Instagram accounts."
+            "description": "The account's network. An Instagram image draft may also cover Facebook Pages; a Facebook draft never covers Instagram accounts. Text and feed image drafts may also cover Threads, LinkedIn and X accounts where the network takes the image."
           }
         },
         "type": "object",
@@ -28325,14 +28329,14 @@
                 },
                 "type": "array",
                 "maxItems": 10,
-                "minItems": 2
+                "minItems": 1
               },
               {
                 "type": "null"
               }
             ],
             "title": "Channel Accounts",
-            "description": "approval-manifest-v2 only: every account the approval covers, in the order the reviewer chose them. Absent (not null) from a single-account manifest, so its canonical JSON and hash stay as in v1."
+            "description": "approval-manifest-v2 only: every account the approval covers, in the order the reviewer chose them; two or more, or one on another network than the draft's. Absent (not null) from a manifest for one account on the draft's network, so its canonical JSON and hash stay as in v1."
           },
           "audience": {
             "anyOf": [
@@ -28637,7 +28641,7 @@
               "$ref": "#/components/schemas/Channel"
             },
             "type": "array",
-            "maxItems": 2,
+            "maxItems": 5,
             "title": "Permitted Channels",
             "description": "Channels the authorization covers; empty means none recorded."
           },

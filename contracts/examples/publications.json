@@ -418,6 +418,7 @@
     "schema": "PublicationRead",
     "body": {
       "publication_id": "3f6a9c2e-1b4d-4e7f-8a0b-2c5d8e1f4a80",
+      "batch_id": null,
       "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e70",
       "creative_version": 1,
       "approval_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a60",

@@ -745,7 +745,8 @@
           "message": "A text post is its caption. Add a caption, then validate it.",
           "input_kind": null,
           "validation_run_id": null,
-          "rule_id": null
+          "rule_id": null,
+          "channel_account_id": null
         }
       ],
       "adjudications_required": [],

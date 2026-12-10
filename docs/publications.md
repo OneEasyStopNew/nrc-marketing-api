@@ -204,6 +204,32 @@ is simulated, and it is labelled everywhere:
   owner, worker's `TOKEN_ENCRYPTION_KEY`). It is named `<name> (SIMULATED)` and must be added to a
   social set with a PUBLISH group before anyone can publish to it.
 
+## Threads, LinkedIn and X (NRC-34, NRC-36, NRC-71)
+
+An approval of a Facebook or Instagram text or feed image draft may also cover Threads, LinkedIn
+and X accounts (`CROSS_NETWORK_FORMATS` in `app/services/approval_placement.py`):
+
+| Draft | Threads | LinkedIn | X |
+| --- | --- | --- | --- |
+| text | yes | yes | yes |
+| feed image | if the image type and size fit | same | same |
+| story, multi-image, video, link | `ACCOUNT_FORMAT_NOT_SUPPORTED` | same | same |
+
+The caption is counted as each network counts it (X weighted, 280; Threads emoji as bytes, 500);
+over the limit gives `CAPTION_TOO_LONG` at approval and `CAPTION_TOO_LONG` again before sending.
+One cross-network account makes an `approval-manifest-v2` manifest; one account on the draft's
+network keeps v1 and its hash.
+
+The worker runs each send as steps (`app/workers/publication_steps.py`), keeping the network's
+progress in `publication_attempts.provider_progress`. Before the visible call (X post, Threads
+publish, LinkedIn post) it re-checks the approval and commits the progress, so a lost answer
+ends in `UNKNOWN` and is reconciled from the stored ids, never posted twice. A lost connection
+ends in `BLOCKED` with `ACCOUNT_TOKEN_INVALID`. X stays refused (`ACCOUNT_NOT_PUBLISHABLE`,
+`connection_state` `waiting_for_platform_approval`) until it leaves `WAITING_FOR_PLATFORM_APPROVAL`.
+Live sends need `PUBLISHING_MODE=live` and each network's app settings (`docs/threads-accounts.md`,
+`docs/linkedin-accounts.md`, `docs/x-accounts.md`); without them the post is `BLOCKED` with
+`PUBLISHING_DISABLED`.
+
 ## Simulated, pending, out of scope
 
 - **Simulated:** all tests use a fake Meta (`tests/publication_world.py`); most use a fake NRC-12
