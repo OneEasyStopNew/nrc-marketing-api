@@ -144,12 +144,23 @@ _DEFINITE_NEEDS_REVIEW: Final = and_(
 logger = logging.getLogger(__name__)
 
 
+class StoredOcr(ApiModel):
+    # What OCR read from an image run's image, as the rules read it, and how far to trust it. Kept
+    # so validation-only reports can check the caption and the image text together (NRC-40
+    # cross-media). Never logged and never returned by the API.
+    text: str
+    low_confidence_words: int = 0
+    is_simulated: bool = False
+
+
 class StoredResult(ApiModel):
-    # The JSONB result column, validated on the way in and out.
+    # The JSONB result column, validated on the way in and out. ocr: image runs whose text was
+    # read; None for text runs, for an image whose text could not be read, and for older runs.
     gates: list[GateResult]
     rule_results: list[RuleResult]
     findings: list[Finding]
     coverage_gaps: list[CoverageGap]
+    ocr: StoredOcr | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -904,6 +915,7 @@ def new_run(
     ocr_engine_version: str | None = None,
     vision: Judged | None = None,
     client: bool = False,
+    ocr: StoredOcr | None = None,
 ) -> ValidationRun:
     # client: creative_id/creative_version name a validation-only creative version (NRC-40).
     return ValidationRun(
@@ -937,7 +949,8 @@ def new_run(
             rule_results=evaluation.rule_results,
             findings=evaluation.findings,
             coverage_gaps=[*evaluation.coverage_gaps, *context_gaps],
-        ).model_dump(mode="json"),
+            ocr=ocr,
+        ).model_dump(mode="json", exclude=None if ocr is not None else {"ocr"}),
         created_by=created_by,
         evaluated_at=evaluated_at,
     )

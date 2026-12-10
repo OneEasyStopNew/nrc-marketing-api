@@ -13,7 +13,9 @@ report (NRC-40) queues the same job for a client creative version's upload. Here
 4. asks the vision judge about every semantic rule the code left open (the imagery rules, which only
    it judges, and the text rules, a second opinion on the picture), the stricter answer winning;
    its findings carry the model's box as an estimate (region_source model_estimate);
-5. stores the run under the job's id with the job's move to SUCCEEDED, in one transaction.
+5. stores the run under the job's id with the job's move to SUCCEEDED, in one transaction,
+   with the text OCR read (result.ocr: validation-only cross-media checks read it with the
+   caption).
 
 No transaction is open while storage or a provider is called: the job commits after it moves to
 RUNNING and with every lease renewal, and stores its result in one short transaction at the end.
@@ -482,6 +484,11 @@ async def _check(
         judged=text_judged,
         vision=vision_judged,
         engine=read.engine_version,
+        ocr=validations.StoredOcr(
+            text=text,
+            low_confidence_words=read.low_confidence_words(ctx.settings.ocr_min_word_confidence),
+            is_simulated=read.is_simulated,
+        ),
     )
 
 
@@ -680,6 +687,7 @@ async def _store(
     judged: validations.Judged | None = None,
     vision: validations.Judged | None = None,
     engine: str | None = None,
+    ocr: validations.StoredOcr | None = None,
 ) -> float | None:
     # The media gate needs a person when the image's authorization is missing, expired or does not
     # cover the channel; the run can't pass. Every path stores through here, so none skips it.
@@ -722,6 +730,8 @@ async def _store(
             asset=ctx.pin,
             # The engine that read the image; the pinned one when none did.
             ocr_engine_version=engine or job.ocr_engine_version,
+            # The text read, kept for validation-only cross-media checks; None when not read.
+            ocr=ocr,
         )
     )
     logger.info(
