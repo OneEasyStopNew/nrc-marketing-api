@@ -3,7 +3,9 @@
 ad_runs_to_pause() also returns runs that are UNKNOWN with a PAUSE claim on a campaign: a pause
 whose answer was lost, or the re-pause after a late activation that Meta did not confirm. The
 worker pauses them again until Meta confirms. reason: EMERGENCY_STOP or RECRUITMENT_ENDED as
-before, otherwise the run's own pause_reason (MANUAL when none was recorded).
+before, otherwise the run's own pause_reason (MANUAL when none was recorded). A run whose stop
+Meta refused for good (UNKNOWN/PAUSE_REFUSED) is never picked again: an operator pauses it in Ads
+Manager or retries it with POST /ad-runs/{id}/pause.
 
 CREATE OR REPLACE keeps the signature, so the REVOKE from PUBLIC and the worker's EXECUTE from
 cffa90ce0c04 stay; downgrade puts that revision's body back. No table changes.
@@ -59,6 +61,7 @@ RETRYING = f"""{_HEADER}
                 ELSE coalesce(r.pause_reason, 'MANUAL') END{_FROM}
     WHERE (
         (r.state = 'ACTIVE' OR (r.state = 'UNKNOWN' AND r.meta_campaign_id IS NOT NULL))
+        AND coalesce(r.state_code, '') <> 'PAUSE_REFUSED'
         AND (coalesce(c.stopped, false) OR {_RECRUITMENT_OVER})
     ) OR (
         r.state = 'UNKNOWN' AND r.pending_operation = 'PAUSE' AND r.meta_campaign_id IS NOT NULL

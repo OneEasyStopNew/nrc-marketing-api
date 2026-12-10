@@ -1159,6 +1159,46 @@ async def test_an_unconfirmed_stop_is_retried_through_throttling_and_outages_unt
     assert ads.fake.status_of(AdStep.CAMPAIGN) == ["ACTIVE"]
 
 
+@pytest.mark.parametrize("ended", ["emergency_stop", "recruitment_ended"])
+async def test_a_refused_stop_is_not_sent_again_by_the_sweep_when_ads_must_stop(
+    ads: Ads, runtime: ad_runs.AdsRuntime, connection: AsyncConnection, ended: str
+) -> None:
+    # The stop-all and ended-recruitment arms select runs that may still deliver. A stop Meta
+    # refused for good waits for a person there too; only their Pause sends it again.
+    refusal = MetaAdsError("(#200) Permissions error", code=200)
+    run = await ads.paused_run()
+    _late_activation(ads, runtime, connection, run["ad_run_id"], confirm=False, answer=refusal)
+    await ads.command(run, "activate", "reviewer-a")
+    if ended == "emergency_stop":
+        ads.fake.errors["set_status:PAUSED"] = [refusal]
+        stopped = await ads.client.post(
+            f"{API}/ad-controls/stop",
+            headers=ads.headers("admin-a"),
+            json={"reason": "Sponsor asked to halt all recruitment ads"},
+        )
+        assert stopped.status_code == 200, stopped.text
+    else:
+        await ads.close_study()
+    held = await ads.read(run["ad_run_id"])
+    sent = _pauses(ads)
+
+    swept = []
+    for _ in range(2):
+        ads.clock.now += timedelta(minutes=5)
+        swept.append(await ad_runs.pause_due_runs(worker_sessions(connection), runtime))
+    sent_by_sweeps = _pauses(ads)
+    still_held = await ads.read(run["ad_run_id"])
+    paused = await ads.client.post(f"{AD_RUNS}/{run['ad_run_id']}/pause", headers=ads.headers())
+
+    assert (held["state"], held["state_code"]) == ("UNKNOWN", "PAUSE_REFUSED")
+    assert (swept, sent_by_sweeps) == ([0, 0], sent)
+    assert still_held == held
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["state"] == "PAUSED"
+    assert _pauses(ads) == sent + 1
+    assert ads.fake.status_of(AdStep.CAMPAIGN) == ["PAUSED"]
+
+
 async def test_a_confirmed_re_pause_after_a_late_activation_stays_paused(
     ads: Ads, runtime: ad_runs.AdsRuntime, connection: AsyncConnection
 ) -> None:

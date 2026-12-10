@@ -71,7 +71,8 @@ Meta's answer:
   invalid token): the run stays `UNKNOWN` with `state_code` `PAUSE_REFUSED`, no pending
   operation, `operator_action` `PAUSE_IN_ADS_MANAGER`, and a `state_message` that starts with
   what to do and ends with Meta's reason (for an invalid token it says to reconnect the ad
-  account first). The worker stops retrying it. The `META_REFUSED` event carries Meta's code,
+  account first). The worker stops retrying it, also while the tenant's ads are stopped or the
+  study no longer recruits. The `META_REFUSED` event carries Meta's code,
   subcode and message. Once the operator has paused it in Meta Ads Manager and pressed Pause
   again, it is `PAUSED` with `confirmed_after: PAUSE_REFUSED`.
 
