@@ -24,7 +24,7 @@ from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 from app.models import CreditReservation, Job, ValidationRun
-from app.models.enums import ExecutionState, PostFormat
+from app.models.enums import CheckType, ExecutionState, PostFormat
 from app.schemas import validation_only as validation_only_schemas
 from app.services.providers.base import ProviderError, ProviderRejectedError
 from app.services.providers.higgsfield import HiggsfieldProvider
@@ -32,6 +32,8 @@ from app.services.providers.ocr import OcrResult, OcrWord
 from app.services.providers.simulator import SimulatedImageProvider
 from app.services.providers.text_judge import JudgeReply, JudgeRequest
 from app.services.storage import StorageError
+from app.services.validation_only.components import CROSS_MEDIA_PROVIDER
+from app.services.validation_only.images import IMAGE_WAITS_ON
 from app.services.validations import IMAGE_JOB_KIND, VALIDATION_RUN_EVENT
 from app.workers.connector import ImageValidationHandler, JobRunHandler, run_once
 from scripts.import_policy_graph import PolicyGraphImport, import_policy_graph, load_synthetic_graph
@@ -618,6 +620,201 @@ async def test_each_image_of_a_carousel_is_checked_and_the_strictest_outcome_win
     assert [f["rule_id"] for f in image["findings"]].count("REC-01") == 1
     runs = await _runs(connection, world)
     assert {str(run.asset_id) for run in runs} == {clean, risky}
+
+
+# ---- Caption and image text read together (cross-media).
+
+
+def _imagery_judged_rest_by_code() -> PolicyGraphImport:
+    # Every rule checked by code but the imagery rule (REC-09, images only), which the scripted
+    # vision judge decides: a clean caption can pass in the request and the image on the worker.
+    base = load_synthetic_graph()
+    return base.model_copy(
+        update={
+            "rules": [
+                rule
+                if rule.rule_id == "REC-09"
+                else rule.model_copy(update={"check_type": CheckType.DETERMINISTIC})
+                for rule in base.rules
+            ]
+        }
+    )
+
+
+CAPTION = f"{ELIGIBILITY} {DISCLOSURE}"
+CAPTION_CAN_PASS = pytest.mark.parametrize("graph", [_imagery_judged_rest_by_code()])
+
+
+def _component(report: dict[str, Any], name: str) -> dict[str, Any]:
+    found: dict[str, Any] = next(c for c in report["components"] if c["component"] == name)
+    return found
+
+
+@CAPTION_CAN_PASS
+async def test_an_image_and_a_clean_caption_read_together_pass_end_to_end(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig()
+    asset = await _image(connection, world, rig)
+    creative = await _create(client, auth, world, [asset], caption=CAPTION)
+
+    running, done = await _checked(client, auth, world, sessions, rig, creative)
+
+    # It waits for the image's text, then reads it with the caption.
+    waiting = _component(running, "cross_media")
+    assert (waiting["status"], waiting["waits_on"]) == ("PENDING", IMAGE_WAITS_ON)
+    assert (done["state"], done["outcome"], done["ready_for_approval"]) == (
+        "SUCCEEDED",
+        "PASS",
+        True,
+    )
+    assert done["blockers"] == []
+    cross = _component(done, "cross_media")
+    assert (cross["status"], cross["outcome"], cross["waits_on"]) == ("COMPLETED", "PASS", None)
+    results = {r["rule_id"]: r["result"] for r in cross["rule_results"]}
+    assert results["REC-08"] == "PASS"
+    # The disclosure is judged per text and by the disclosure component, never across.
+    assert "REC-07" not in results
+    # The run keeps the text OCR read; the API never returns it.
+    [run] = await _runs(connection, world)
+    assert run.result["ocr"] == {
+        "text": "\n".join(CLEAN),
+        "low_confidence_words": 0,
+        "is_simulated": False,
+    }
+    assert "\n".join(CLEAN) not in json.dumps(done)
+    usage = await connection.execute(
+        text("SELECT provider FROM usage_events WHERE provider = :provider"),
+        {"provider": CROSS_MEDIA_PROVIDER},
+    )
+    assert len(usage.all()) == 1
+
+
+@CAPTION_CAN_PASS
+async def test_age_ranges_that_differ_between_caption_and_image_fail_the_report(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig()
+    asset = await _image(connection, world, rig)
+    # Ages 30 to 75 in the caption (inside the approved range: a review on its own), 18 to 75 on
+    # the image (approved): together the content contradicts itself.
+    caption = f"Adults aged 30 to 75 with high blood pressure may be able to join. {DISCLOSURE}"
+    creative = await _create(client, auth, world, [asset], caption=caption)
+
+    _, done = await _checked(client, auth, world, sessions, rig, creative)
+
+    assert _component(done, "caption")["outcome"] == "NEEDS_REVIEW"
+    assert _component(done, "image")["outcome"] == "PASS"
+    cross = _component(done, "cross_media")
+    assert (cross["status"], cross["outcome"]) == ("COMPLETED", "FAIL")
+    [finding] = cross["findings"]
+    assert finding["rule_id"] == "REC-08"
+    assert "the caption (30 to 75)" in finding["explanation"]
+    assert "the image (18 to 75)" in finding["explanation"]
+    assert (done["outcome"], done["ready_for_approval"]) == ("FAIL", False)
+
+
+@CAPTION_CAN_PASS
+async def test_a_claim_split_between_image_and_caption_fails_the_report(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    # "FREE" ends the image, "Treatment" starts the caption: neither breaks a rule alone.
+    rig = _rig(_ocr_of(*CLEAN, "Ask about FREE"))
+    asset = await _image(connection, world, rig)
+    caption = f"Treatment and parking are covered. {CAPTION}"
+    creative = await _create(client, auth, world, [asset], caption=caption)
+
+    _, done = await _checked(client, auth, world, sessions, rig, creative)
+
+    assert _component(done, "caption")["outcome"] == "PASS"
+    assert _component(done, "image")["outcome"] == "PASS"
+    cross = _component(done, "cross_media")
+    assert (cross["status"], cross["outcome"]) == ("COMPLETED", "FAIL")
+    [finding] = cross["findings"]
+    assert (finding["rule_id"], finding["offending_excerpt"]) == ("REC-05", "FREE Treatment")
+    assert finding["explanation"].endswith("Split across the image and the caption.")
+    assert done["outcome"] == "FAIL"
+
+
+@CAPTION_CAN_PASS
+async def test_an_image_whose_text_could_not_be_read_is_never_a_pass_across_media(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig(ProviderRejectedError("the OCR service refused the image"))
+    asset = await _image(connection, world, rig)
+    creative = await _create(client, auth, world, [asset], caption=CAPTION)
+
+    _, done = await _checked(client, auth, world, sessions, rig, creative)
+
+    assert _component(done, "caption")["outcome"] == "PASS"
+    cross = _component(done, "cross_media")
+    assert (cross["status"], cross["outcome"]) == ("EXTRACTION_FAILED", None)
+    assert "could not be read" in cross["detail"]
+    assert ("EXTRACTION_FAILED", "cross_media") in _blockers(done)
+    assert (done["outcome"], done["ready_for_approval"]) == ("NEEDS_REVIEW", False)
+    [run] = await _runs(connection, world)
+    assert "ocr" not in run.result
+
+
+@CAPTION_CAN_PASS
+async def test_image_text_read_with_low_confidence_cannot_pass_across_media(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    unsure = OcrResult(
+        lines=((OcrWord("Join", (0.1, 0.1, 0.2, 0.2), 40.0),),),
+        engine_version="test-ocr",
+    )
+    rig = _rig(unsure)
+    asset = await _image(connection, world, rig)
+    creative = await _create(client, auth, world, [asset], caption=CAPTION)
+
+    _, done = await _checked(client, auth, world, sessions, rig, creative)
+
+    cross = _component(done, "cross_media")
+    assert (cross["status"], cross["outcome"]) == ("COMPLETED", "NEEDS_REVIEW")
+    assert any("may be wrong" in gap["reason"] for gap in cross["coverage_gaps"])
+    assert done["ready_for_approval"] is False
+
+
+@CAPTION_CAN_PASS
+async def test_an_image_without_words_has_nothing_to_read_with_the_caption(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig(OcrResult(lines=(), engine_version="test-ocr"))
+    asset = await _image(connection, world, rig)
+    creative = await _create(client, auth, world, [asset], caption=CAPTION)
+
+    _, done = await _checked(client, auth, world, sessions, rig, creative)
+
+    cross = _component(done, "cross_media")
+    assert (cross["status"], cross["outcome"]) == ("COMPLETED", "PASS")
+    assert cross["detail"].startswith("Fewer than two texts")
+    [run] = await _runs(connection, world)
+    assert run.result["ocr"]["text"] == ""
 
 
 # ---- Tenant isolation.

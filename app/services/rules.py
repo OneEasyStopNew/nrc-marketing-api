@@ -18,6 +18,7 @@ points: the contract's unit (see TextSpan).
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from itertools import combinations, permutations
 from typing import Final, Protocol
 
 from app.models.enums import (
@@ -378,6 +379,133 @@ def evaluate_graph_rules(
     # No rule matched this channel, format or language: nothing was checked, which is not the
     # same as nothing broken, so it can't pass.
     return evaluation if rules else without_pass(evaluation)
+
+
+@dataclass(frozen=True, slots=True)
+class TextPart:
+    # One text of the content read on its own: the caption, or what OCR read from one image.
+    # label names it in an explanation ("the caption", "the image").
+    label: str
+    text: str
+
+
+# Two texts read together are joined by a space, so a phrase split across them reads as one.
+ACROSS_SEPARATOR: Final = " "
+# What can be split across texts: phrases and study facts. The disclosure check asks whether
+# wording is present, which is judged per text (and by the disclosure component), not here.
+_ACROSS_FACT_CHECKS: Final[Mapping[str, _Check]] = {_FACTS_RULE: _study_facts}
+_ACROSS_TEXT_CHECKS: Final[Mapping[str, _Check]] = {
+    rule_id: check for rule_id, check in TEXT_CHECKS.items() if rule_id != _DISCLOSURE_RULE
+}
+NEEDS_MEANING_ACROSS: Final = (
+    "Needs a review of meaning across the caption and the media; the model check has not run."
+)
+
+
+def evaluate_graph_rules_across(
+    parts: Sequence[TextPart], rules: Sequence[GraphRule], facts: StudyFacts
+) -> Evaluation:
+    """Check texts read together (NRC-40 cross-media) against the rules a manifest selected.
+
+    Only what no text shows on its own counts here, since each text is checked on its own
+    elsewhere: a prohibited phrase or study fact split across two texts, and age ranges that
+    differ between texts. A rule that only requires wording (or the disclosure) is left out:
+    whether wording in one text covers another is not decided here. A semantic rule without
+    such a hit needs a review of meaning (UNABLE_TO_ASSESS), as does a rule with no stored row.
+    """
+    checked: dict[str, GraphRule] = {}
+    hits: dict[str, list[Hit]] = {}
+    unassessed: dict[str, str] = {}
+    for rule in rules:
+        content = rule.content
+        fact_check = _ACROSS_FACT_CHECKS.get(rule.rule_id)
+        semantic = rule.check_type is CheckType.SEMANTIC
+        if content is not None and not (content.prohibited_phrases or fact_check or semantic):
+            continue
+        checked[rule.rule_id] = rule
+        if content is None:
+            unassessed[rule.rule_id] = RULE_NOT_LOADED
+            continue
+        found = _hits_across(parts, _graph_text_check(content, fact_check), facts, rule.rule_id)
+        if found or not semantic:
+            hits[rule.rule_id] = found
+        else:
+            unassessed[rule.rule_id] = NEEDS_MEANING_ACROSS
+    evaluation = summarise(checked, hits, extra_gaps=[], unassessed=unassessed)
+    if rules:
+        return evaluation
+    # Nothing selected is not the same as nothing broken (as in evaluate_graph_rules).
+    return without_pass(replace(evaluation, coverage_gaps=[NO_RULES_SELECTED_GAP]))
+
+
+def evaluate_text_across(
+    parts: Sequence[TextPart], rules: Mapping[str, PolicyRule], facts: StudyFacts
+) -> Evaluation:
+    """The legacy checks (no policy context) of texts read together, as in
+    evaluate_graph_rules_across; a rule without a hard-coded check is UNABLE_TO_ASSESS. The
+    disclosure rule is left out."""
+    checked = {rule_id: rule for rule_id, rule in rules.items() if rule_id != _DISCLOSURE_RULE}
+    hits = {
+        rule_id: _hits_across(parts, _ACROSS_TEXT_CHECKS[rule_id], facts, rule_id)
+        for rule_id in checked
+        if rule_id in _ACROSS_TEXT_CHECKS
+    }
+    return summarise(checked, hits, extra_gaps=[PHRASE_AND_FACT_GAP])
+
+
+def _graph_text_check(content: RuleContent, fact_check: _Check | None) -> _Check:
+    def run(text: str, facts: StudyFacts) -> list[Hit]:
+        hits = _phrase_hits(content, text)
+        if fact_check is not None:
+            hits.extend(fact_check(text, facts))
+        return hits
+
+    return run
+
+
+def _hits_across(
+    parts: Sequence[TextPart], check: _Check, facts: StudyFacts, rule_id: str
+) -> list[Hit]:
+    # Each pair of texts joined in both orders (which one a reader takes in first is not known);
+    # only a hit that starts in one text and ends in the other is new. Its span points into the
+    # joined text, which nobody sees, so it is dropped; the excerpt stays.
+    found: list[Hit] = []
+    for first, second in permutations(parts, 2):
+        end_of_first = len(first.text)
+        start_of_second = end_of_first + len(ACROSS_SEPARATOR)
+        joined = f"{first.text}{ACROSS_SEPARATOR}{second.text}"
+        for hit in check(joined, facts):
+            span = hit.span
+            if span is not None and span.start < end_of_first and span.end > start_of_second:
+                explanation = f"{hit.explanation} Split across {first.label} and {second.label}."
+                found.append(replace(hit, span=None, explanation=explanation))
+    if rule_id == _FACTS_RULE:
+        found.extend(_conflicting_ages(parts, facts))
+    return found
+
+
+def _conflicting_ages(parts: Sequence[TextPart], facts: StudyFacts) -> list[Hit]:
+    # Two texts that state different age ranges contradict each other about who can join, even
+    # when each range alone is inside the approved one: a FAIL, never a review hit.
+    stated = [
+        (part, {(int(match.group(1)), int(match.group(2))) for match in _age_ranges(part.text)})
+        for part in parts
+    ]
+    known = facts.min_age is not None and facts.max_age is not None
+    return [
+        Hit(
+            f"The age ranges differ between {first.label} ({_ranges(first_ranges)}) and "
+            f"{second.label} ({_ranges(second_ranges)}), so the content contradicts itself about "
+            "who can join.",
+            correction=f"aged {facts.min_age} to {facts.max_age}" if known else None,
+        )
+        for (first, first_ranges), (second, second_ranges) in combinations(stated, 2)
+        if first_ranges and second_ranges and first_ranges != second_ranges
+    ]
+
+
+def _ranges(ranges: set[tuple[int, int]]) -> str:
+    return ", ".join(f"{low} to {high}" for low, high in sorted(ranges))
 
 
 def without_pass(evaluation: Evaluation) -> Evaluation:

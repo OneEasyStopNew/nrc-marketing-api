@@ -482,6 +482,9 @@ async def test_uploaded_video_is_checked_as_video_and_blocks_readiness_until_nrc
         blockers
     )
     assert ("COMPONENT_NOT_AVAILABLE", "image") not in blockers
+    # Reading a video with the caption needs its transcript: only NRC-9 is waited on.
+    cross = components["cross_media"]
+    assert (cross["status"], cross["waits_on"]) == ("NOT_AVAILABLE", "NRC-9 transcripts (Firoz)")
 
 
 async def test_image_without_caption_cannot_confirm_the_disclosure(

@@ -43,7 +43,7 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
 | image | an image is attached | Wired: one NRC-8 image validation job per image (see Images). NOT_AVAILABLE while `IMAGE_VALIDATION_MODE=off` |
 | video | a video is attached | NOT_AVAILABLE (NRC-9). NRC-3 accepts MP4 since #54; a video is never read as an image |
 | disclosures | always | Wired: disclosure rules over every text read |
-| cross_media | caption + media, or 2+ media | NOT_AVAILABLE (NRC-8 runs keep no OCR text; needs NRC-9 too) |
+| cross_media | caption + media, or 2+ media | Wired for images: the caption and each image's OCR text read together (see Cross-media). NOT_AVAILABLE with a video (NRC-9 transcripts) |
 
 - The caption goes through the same helpers as a caption validation job in main
   (`validations.gather_context`, `validations.graph_rules`, `rules.evaluate_graph_rules`), but
@@ -51,8 +51,8 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
   semantic rule with no prohibited phrase stays UNABLE_TO_ASSESS and the caption needs review.
   Without policy context the legacy bundle rules decide and the caption can't pass.
 - Disclosure rules are the policy rules citing the snapshot clause `required_disclosures`
-  (REC-07). Found in any text read: PASS. An image keeps no text, so its NRC-8 rule results
-  count: REC-07 passed on one image is found. Not in the caption while an image is unread: it
+  (REC-07). Found in any text read: PASS. For an image its NRC-8 rule results count, not its
+  text: REC-07 passed on one image is found. Not in the caption while an image is unread: it
   takes the image's status.
 - A pending mandatory component: `state=RUNNING`, `outcome=null`.
 - NOT_AVAILABLE, EXTRACTION_FAILED or RULES_MISSING: a blocker, and the outcome is at best
@@ -79,8 +79,10 @@ is generated and no social account is used.
    `validation_run_id`, outcome, rule results, findings and coverage gaps.
 
 - OCR text evidence: a finding's `offending_excerpt` with `image_region` and `region_source`
-  `ocr` (or `model_estimate` for a vision finding), and the `ocr_engine_version`. The full OCR
-  text is not stored (NRC-8 keeps no image text).
+  `ocr` (or `model_estimate` for a vision finding), and the `ocr_engine_version`. The run also
+  keeps the text the rules read (`validation_runs.result.ocr`: text, low-confidence word count,
+  simulated or not) for the cross-media check. The API never returns it and it is never logged.
+  A run whose text could not be read keeps none.
 - Reuse: a finished run with an equal NRC-8 reuse key (same bytes and storage version, upload
   authorization state, policy version, study snapshot, target, checking setup and day) is
   copied to this version at once (`source_run_id`), with no job and no second charge. A new
@@ -100,6 +102,34 @@ is generated and no social account is used.
   otherwise the strictest outcome wins. Component `rule_results` are the worst per rule.
 - Tenant isolation: jobs and runs carry the tenant and RLS applies. `GET /validations/{id}` and
   `GET /jobs/{id}` serve generated creatives only, so they answer 404 for these runs.
+
+## Cross-media
+
+Each text is checked on its own by its component. `cross_media` reads the caption and the text
+each image's NRC-8 run kept together, and reports only what no text shows alone:
+
+- a prohibited phrase or a study fact split across two texts, e.g. "FREE" ending the image and
+  "Treatment and parking are covered" starting the caption (REC-05). Both orders are read,
+  joined by a space. The finding has the excerpt and says which texts; no span or region.
+- age ranges that differ between texts (caption "aged 30 to 75", image "ages 18-75"): REC-08
+  FAIL, even when each range alone is inside the approved one (a review on its own).
+
+Rules come from the policy context gathered for the texts together, as for the caption, and
+the same request limits apply: a semantic rule without such a hit is UNABLE_TO_ASSESS (no model
+check in a request), so cross-media then needs review. Without policy context the legacy
+checks run and it can't pass. A rule that only requires wording, and every disclosure rule
+(REC-07), are left out: whether a disclosure in the caption covers the image is an open product
+question, not decided here (each image's own REC-07 result and the disclosures component stand).
+
+- Image still being checked: `PENDING` (`waits_on` the NRC-8 job), so the report waits.
+- Image text not read (OCR failed, a run stored before the text was kept, image validation off,
+  no snapshot): that status (`EXTRACTION_FAILED`, `NOT_AVAILABLE`). Never a pass, unless a FAIL
+  was already found in the texts that were read.
+- Text read with low confidence or by the simulated OCR: at best NEEDS_REVIEW, with a gap.
+- No words to read together (an image with no text): PASS, with a detail saying so.
+- A video: `NOT_AVAILABLE`, `waits_on` "NRC-9 transcripts (Firoz)".
+
+Usage: one `validation` event with provider `nrc7-rules-across+nrc5-context` when it completes.
 
 ## States
 
@@ -160,9 +190,10 @@ Rolling it back deletes those image jobs, their outbox events and their runs.
 
 ## What is simulated
 
-Only in tests, and labelled SIMULATED: video/cross-media validators, the NRC-11 engine and the
-generation handoff. Production wiring uses the NotAvailable stand-ins. The image component is
-real; its tests script only OCR, the judges and storage (`tests/test_validation_only_images.py`).
+Only in tests, and labelled SIMULATED: the video validator, the NRC-11 engine and the
+generation handoff. Production wiring uses the NotAvailable stand-ins. The image and
+cross-media components are real; their tests script only OCR, the judges and storage
+(`tests/test_validation_only_images.py`).
 
 ## Waiting on others
 
@@ -170,7 +201,8 @@ real; its tests script only OCR, the judges and storage (`tests/test_validation_
 |---|---|---|
 | Text judge for captions | Dinesh / Firoz | NRC-7 (#31) judges captions in a worker job; these captions are checked in the request, so the model check needs a validation job for client content. |
 | Video component | Firoz | NRC-9 not started. NRC-3 (#54) now stores READY MP4s with probe metadata; NRC-9 needs a transcript/scene validator behind the `video` port, and a video post format (`feed_image` is the only one). |
-| Cross-media contradictions | Firoz | NRC-8 runs store no OCR text; needs that text and NRC-9 transcripts. |
+| Cross-media with a video | Firoz | NRC-9 transcripts. Images are wired (NRC-8 runs keep their OCR text). |
+| Disclosure in the caption only | Product | Whether a caption disclosure covers the image (REC-07 on the image). Open; cross-media leaves disclosure rules out. |
 | Correction proposals and overlay rendering | Firoz | NRC-11 not started. Port: `CorrectionEngine`. |
 | Carousel | Firoz / Dinesh | No carousel post format in main (NRC-32). `feed_image` takes 1 item. The image component already checks each image and reports per image. |
 | Approval invalidation | Dinesh | NRC-12 not in main. Plug `record_content_change` in as a `ContentChangeHook`. |

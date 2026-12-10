@@ -98,7 +98,7 @@ class UploadedImageValidator:
             return _settled(ComponentStatus.RULES_MISSING, "The tenant has no active policy.")
         if not rules.applicable_rules(policy, ValidationInputKind.IMAGE):
             return _settled(ComponentStatus.RULES_MISSING, "No policy rule applies to images.")
-        target = _target(subject)
+        target = snapshot_target(subject)
         if target is None:
             return _settled(ComponentStatus.NOT_AVAILABLE, NO_SNAPSHOT_DETAIL)
 
@@ -188,8 +188,9 @@ class UploadedImageValidator:
         return _waiting(item, job_id)
 
 
-def _target(subject: ValidationSubject) -> validations.Target | None:
-    # What the worker reads back with validations.load_client_target; None without a snapshot.
+def snapshot_target(subject: ValidationSubject) -> validations.Target | None:
+    # What the worker reads back with validations.load_client_target (and what the cross-media
+    # check gathers its policy context for); None without a snapshot.
     if (
         subject.study_snapshot_id is None
         or subject.study_snapshot_version is None
