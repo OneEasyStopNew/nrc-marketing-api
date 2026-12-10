@@ -121,6 +121,9 @@ BLOCKER_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
         BlockerCode.IMAGE_MISSING: "Generate an image for this version.",
         BlockerCode.IMAGE_NOT_VALIDATED: "This image has no stored validation under the active "
         "policy.",
+        BlockerCode.VIDEO_MISSING: "Choose the uploaded video for this version.",
+        BlockerCode.VIDEO_NOT_VALIDATED: "This video has no stored video validation under the "
+        "active policy. Validate the video.",
         BlockerCode.MEDIA_AUTHORIZATION_MISSING: "Uploaded media shows a person without a usage "
         "authorization reference.",
         BlockerCode.MEDIA_AUTHORIZATION_EXPIRED: "A media usage authorization has expired.",
@@ -128,6 +131,15 @@ BLOCKER_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
         "this channel.",
         BlockerCode.PLACEMENT_MISSING: "Choose the channel account the post goes to. An "
         "approval covers that account only.",
+    }
+)
+
+
+# A media kind with no current run of its exact file: one code whether none exists or it is stale.
+_NOT_VALIDATED: Final[Mapping[ValidationInputKind, BlockerCode]] = MappingProxyType(
+    {
+        ValidationInputKind.IMAGE: BlockerCode.IMAGE_NOT_VALIDATED,
+        ValidationInputKind.VIDEO: BlockerCode.VIDEO_NOT_VALIDATED,
     }
 )
 
@@ -726,6 +738,8 @@ def evaluate(state: VersionState, now: datetime) -> Evaluation:
     )
     if ValidationInputKind.IMAGE in kinds and manifest.asset is None:
         blockers.append(_blocker(BlockerCode.IMAGE_MISSING))
+    if ValidationInputKind.VIDEO in kinds and manifest.asset is None:
+        blockers.append(_blocker(BlockerCode.VIDEO_MISSING))
     adjudications: list[RequiredAdjudication] = []
     for kind in sorted(kinds, key=_KIND_ORDER.index):
         expected = _expected_hash(kind, manifest)
@@ -928,10 +942,9 @@ def _run_gate(
     expected_pin: ImageRunPin | None,
     policy: ManifestPolicy | None,
 ) -> tuple[list[ApprovalBlocker], list[RequiredAdjudication]]:
-    is_image = kind is ValidationInputKind.IMAGE
     is_media = kind in MEDIA_KINDS
     if run is None:
-        code = BlockerCode.IMAGE_NOT_VALIDATED if is_image else BlockerCode.VALIDATION_MISSING
+        code = _NOT_VALIDATED.get(kind, BlockerCode.VALIDATION_MISSING)
         return [_blocker(code, kind=kind)], []
     if policy is None:
         # NO_ACTIVE_POLICY already blocks; nothing can be current without a policy.
@@ -943,7 +956,7 @@ def _run_gate(
         # Equal bytes are not enough: the run must have checked this asset's stored version.
         or (is_media and (expected_pin is None or run.image_pin != expected_pin))
     ):
-        code = BlockerCode.IMAGE_NOT_VALIDATED if is_image else BlockerCode.VALIDATION_STALE
+        code = _NOT_VALIDATED.get(kind, BlockerCode.VALIDATION_STALE)
         return [_blocker(code, kind=kind, run_id=run.id)], []
     return _result_gate(run)
 

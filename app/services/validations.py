@@ -476,10 +476,15 @@ async def latest_outcome(
 
 
 async def latest_image_outcome(
-    db: AsyncSession, tenant_id: UUID, creative_id: UUID, version: int, pin: AssetPin
+    db: AsyncSession,
+    tenant_id: UUID,
+    creative_id: UUID,
+    version: int,
+    pin: AssetPin,
+    input_kind: ValidationInputKind = ValidationInputKind.IMAGE,
 ) -> ImageOutcome | None:
-    """The latest finished image run for exactly this asset, stored version and bytes, for the
-    approval gate. None means no run clears this image.
+    """The latest finished image (or, with input_kind VIDEO, video) run for exactly this asset,
+    stored version and bytes, for the approval and publish gates. None means no run clears it.
 
     Another asset with equal bytes, another stored version, or an image with no stored version
     never matches: a result stands only for the pin it recorded. The caller has already checked
@@ -494,7 +499,7 @@ async def latest_image_outcome(
                 ValidationRun.tenant_id == tenant_id,
                 ValidationRun.creative_id == creative_id,
                 ValidationRun.creative_version == version,
-                ValidationRun.input_kind == ValidationInputKind.IMAGE,
+                ValidationRun.input_kind == input_kind,
                 ValidationRun.state == ExecutionState.SUCCEEDED,
                 ValidationRun.asset_id == pin.asset_id,
                 ValidationRun.asset_checksum_sha256 == pin.checksum_sha256,

@@ -26,7 +26,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ValidationNotPassedError
 from app.models import Asset, Creative, CreativeVersion, MediaUpload, StudySnapshot
-from app.models.enums import IdentifiablePerson, MediaKind, RecruitmentStatus, media_kind
+from app.models.enums import (
+    VIDEO_POST_FORMATS,
+    IdentifiablePerson,
+    MediaKind,
+    RecruitmentStatus,
+    media_kind,
+)
 from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import CapabilityRecord, ContentType, FormatRule, Network
 from app.schemas.uploads import AuthorizationStatus
@@ -36,8 +42,9 @@ from app.services.channel_capabilities import (
     instagram,
     parse_aspect_ratio,
 )
-from app.services.eligibility import assert_generation_allowed
+from app.services.eligibility import assert_generation_allowed, assert_video_validated
 from app.services.uploads import authorization_status
+from app.services.validations import AssetPin
 
 
 class BlockReason(StrEnum):
@@ -59,6 +66,9 @@ class BlockReason(StrEnum):
     STUDY_CLOSED = "STUDY_CLOSED"
     # The brief has no PASS against the active policy version (new rules, or never validated).
     VALIDATION_NOT_CURRENT = "VALIDATION_NOT_CURRENT"
+    # A video post (NRC-9) whose video has no PASS of exactly this file under the active policy;
+    # details.status and details.validation_run_id as in VALIDATION_NOT_PASSED.
+    VIDEO_NOT_VALIDATED = "VIDEO_NOT_VALIDATED"
     CAPTION_MISSING = "CAPTION_MISSING"
     # Over the network's caption limits (Instagram: 2,200 characters, 30 hashtags, 20 mentions).
     CAPTION_TOO_LONG = "CAPTION_TOO_LONG"
@@ -104,6 +114,8 @@ MESSAGES: Final = {
     BlockReason.STUDY_CLOSED: "The study is closed to recruitment.",
     BlockReason.VALIDATION_NOT_CURRENT: "The brief has not passed validation against the active "
     "policy (the rules may have changed).",
+    BlockReason.VIDEO_NOT_VALIDATED: "The video has not passed video validation against the "
+    "active policy. Validate the video and get it approved again.",
     BlockReason.CAPTION_MISSING: "A text post needs a caption on the approved version.",
     BlockReason.CAPTION_TOO_LONG: "The caption is longer than this network accepts.",
     BlockReason.CAPTION_TOO_MANY_HASHTAGS: "The caption has more hashtags than this network "
@@ -232,7 +244,13 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
     """
     row = (
         await db.execute(
-            select(Creative.current_version, Creative.study_id, CreativeVersion.caption)
+            select(
+                Creative.current_version,
+                Creative.study_id,
+                CreativeVersion.caption,
+                CreativeVersion.post_format,
+                CreativeVersion.video_asset_id,
+            )
             .join(
                 CreativeVersion,
                 (CreativeVersion.creative_id == Creative.id)
@@ -262,6 +280,8 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
         raise blocked(
             BlockReason.VALIDATION_NOT_CURRENT, status=(error.details or {}).get("status")
         ) from None
+    if row.post_format in VIDEO_POST_FORMATS:
+        await _check_video_validated(db, target, row.video_asset_id)
     story = target.content_type is ContentType.STORY
     if not story:
         # A Story is sent without its caption, so the caption limits do not apply to it.
@@ -274,6 +294,36 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
     return PublishContent(
         study_id=row.study_id, caption=None if story else row.caption, items=items
     )
+
+
+async def _check_video_validated(
+    db: AsyncSession, target: ContentTarget, video_asset_id: UUID | None
+) -> None:
+    # The approval gate already required this; re-read at send time like the brief, since a new
+    # policy version makes the video validate again.
+    asset = None
+    if video_asset_id is not None:
+        asset = (
+            await db.execute(
+                select(Asset.checksum_sha256, Asset.s3_version_id).where(
+                    Asset.tenant_id == target.tenant_id, Asset.id == video_asset_id
+                )
+            )
+        ).one_or_none()
+    if video_asset_id is None or asset is None:
+        raise blocked(BlockReason.VIDEO_NOT_VALIDATED, status="NOT_VALIDATED")
+    pin = AssetPin(video_asset_id, asset.checksum_sha256, asset.s3_version_id)
+    try:
+        await assert_video_validated(
+            db, target.tenant_id, target.creative_id, target.creative_version, pin
+        )
+    except ValidationNotPassedError as error:
+        details = error.details or {}
+        raise blocked(
+            BlockReason.VIDEO_NOT_VALIDATED,
+            status=details.get("status"),
+            validation_run_id=details.get("validation_run_id"),
+        ) from None
 
 
 def item_limits(

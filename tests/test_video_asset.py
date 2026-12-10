@@ -20,16 +20,14 @@ from tests.conftest import (
     ROOT,
     AuthHeaders,
     IntegrationEnv,
-    SeededTenant,
     World,
-    as_tenant_owner,
     owner_sql,
     seed_uploaded_asset,
 )
+from tests.video_world import VIDEO_CHECKSUM, finish_video_run, video_asset
 
 API = "/v1/marketing"
 CREATIVES = f"{API}/creatives"
-CHECKSUM = "ef" * 32
 REVISION = "c0e63dc86327"
 PREVIOUS_REVISION = "0ac5b617e07b"
 
@@ -43,53 +41,6 @@ def video_mode() -> Iterator[None]:
         get_settings.cache_clear()
         yield
     get_settings.cache_clear()
-
-
-async def _video(
-    connection: AsyncConnection,
-    tenant: SeededTenant,
-    *,
-    study_id: UUID | None = None,
-    duration_ms: int = 15_000,
-    width_px: int = 1080,
-    height_px: int = 1920,
-) -> str:
-    # An uploaded mp4 that passed inspection, as the media worker leaves it (synthetic: no bytes
-    # exist behind the key).
-    asset_id = uuid4()
-    params = {
-        "id": asset_id,
-        "tenant": tenant.tenant_id,
-        "study": study_id or tenant.study_id,
-        "checksum": CHECKSUM,
-        "key": f"uploads/2026/12/{asset_id}.mp4",
-        "duration": duration_ms,
-        "width": width_px,
-        "height": height_px,
-    }
-    await owner_sql(
-        connection,
-        tenant.tenant_id,
-        "INSERT INTO media_uploads (id, tenant_id, study_id, purpose, state, name,"
-        " declared_mime_type, declared_size_bytes, declared_checksum_sha256, bucket, s3_key,"
-        " upload_url_expires_at, identifiable_person, created_by)"
-        " VALUES (:id, :tenant, :study, 'creative_media', 'READY', '[SYNTHETIC] clip.mp4',"
-        " 'video/mp4', 1024, :checksum, 'synthetic-bucket', :key, now(), 'no', 'creator-a')",
-        params,
-    )
-    await owner_sql(
-        connection,
-        tenant.tenant_id,
-        "INSERT INTO assets (id, tenant_id, origin, upload_id, study_id, name, bucket, s3_key,"
-        " s3_version_id, mime_type, width_px, height_px, size_bytes, checksum_sha256, created_by,"
-        " duration_ms, frame_rate, container, video_codec, audio_codec, has_audio, inspector,"
-        " inspector_version)"
-        " VALUES (:id, :tenant, 'uploaded', :id, :study, '[SYNTHETIC] clip.mp4',"
-        " 'synthetic-bucket', :key, 'v1', 'video/mp4', :width, :height, 1024, :checksum,"
-        " 'creator-a', :duration, 30, 'mp4', 'h264', 'aac', true, 'ffprobe', 'synthetic')",
-        params,
-    )
-    return str(asset_id)
 
 
 def _draft(world: World, **fields: Any) -> dict[str, Any]:
@@ -149,8 +100,8 @@ def _refused(response: httpx.Response) -> tuple[int, list[tuple[str, str]]]:
 async def test_a_video_version_keeps_its_video_until_another_is_chosen(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
-    first = await _video(connection, world.a)
-    second = await _video(connection, world.a, duration_ms=30_000)
+    first = await video_asset(connection, world.a)
+    second = await video_asset(connection, world.a, duration_ms=30_000)
     created = await _create(client, auth, world, video_asset_id=first)
     assert created.status_code == 201, created.text
     creative_id = created.json()["id"]
@@ -181,15 +132,15 @@ async def test_a_file_the_version_cannot_use_as_its_video_is_refused(
     case: str,
 ) -> None:
     if case == "other study":
-        asset = await _video(connection, world.a, study_id=world.a.closed_study_id)
+        asset = await video_asset(connection, world.a, study_id=world.a.closed_study_id)
     elif case == "other tenant":
-        asset = await _video(connection, world.b)
+        asset = await video_asset(connection, world.b)
     elif case == "image":
         asset = await seed_uploaded_asset(connection, world.a)
     elif case == "no such asset":
         asset = str(uuid4())
     else:
-        asset = await _video(connection, world.a)
+        asset = await video_asset(connection, world.a)
         await owner_sql(
             connection,
             world.a.tenant_id,
@@ -226,7 +177,7 @@ async def test_the_video_must_fit_the_channels_short_video_rule(
     accepted: bool,
 ) -> None:
     width, height = size
-    asset = await _video(
+    asset = await video_asset(
         connection, world.a, duration_ms=duration_ms, width_px=width, height_px=height
     )
 
@@ -241,7 +192,7 @@ async def test_the_video_must_fit_the_channels_short_video_rule(
 async def test_an_image_format_refuses_a_video(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
-    asset = await _video(connection, world.a)
+    asset = await video_asset(connection, world.a)
     created = await _create(client, auth, world, post_format="feed_image", video_asset_id=asset)
     image = await _create(client, auth, world, post_format="feed_image")
 
@@ -254,8 +205,8 @@ async def test_an_image_format_refuses_a_video(
 async def test_a_refused_video_leaves_the_version_alone(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
-    kept = await _video(connection, world.a)
-    too_long = await _video(connection, world.a, duration_ms=901_000)
+    kept = await video_asset(connection, world.a)
+    too_long = await video_asset(connection, world.a, duration_ms=901_000)
     created = await _create(client, auth, world, video_asset_id=kept)
     creative_id = created.json()["id"]
 
@@ -271,7 +222,7 @@ async def test_a_refused_video_leaves_the_version_alone(
 async def test_the_manifest_carries_the_video_and_its_validation_run(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, connection: AsyncConnection
 ) -> None:
-    asset = await _video(connection, world.a, duration_ms=20_000)
+    asset = await video_asset(connection, world.a, duration_ms=20_000)
     created = await _create(client, auth, world, video_asset_id=asset)
     creative_id = created.json()["id"]
     before = await _manifest(client, auth, world, creative_id)
@@ -288,12 +239,12 @@ async def test_the_manifest_carries_the_video_and_its_validation_run(
     )
     assert queued.status_code == 202, queued.text
     run_id = queued.json()["validation_run_id"]
-    await _finish(connection, world, UUID(run_id), "PASS")
+    await finish_video_run(connection, world, UUID(run_id), "PASS")
     after = await _manifest(client, auth, world, creative_id)
 
     assert before["asset"] == {
         "asset_id": asset,
-        "checksum_sha256": CHECKSUM,
+        "checksum_sha256": VIDEO_CHECKSUM,
         "s3_version_id": "v1",
         "mime_type": "video/mp4",
         "size_bytes": 1024,
@@ -302,7 +253,7 @@ async def test_the_manifest_carries_the_video_and_its_validation_run(
         "duration_ms": 20_000,
     }
     [video_run] = [r for r in after["validation_runs"] if r["input_kind"] == "video"]
-    assert (video_run["validation_run_id"], video_run["input_hash"]) == (run_id, CHECKSUM)
+    assert (video_run["validation_run_id"], video_run["input_hash"]) == (run_id, VIDEO_CHECKSUM)
     assert video_run["outcome"] == "PASS"
 
 
@@ -317,30 +268,6 @@ async def test_an_image_manifest_asset_has_no_duration(
 
     assert video_manifest["asset"] is None
     assert image_manifest["asset"] is None or "duration_ms" not in image_manifest["asset"]
-
-
-async def _finish(connection: AsyncConnection, world: World, job_id: UUID, outcome: str) -> None:
-    # What the video worker stores for a finished job; the owner stages it.
-    async with as_tenant_owner(connection, world.a.tenant_id):
-        await connection.execute(
-            text(
-                "INSERT INTO validation_runs (id, tenant_id, creative_id, creative_version,"
-                " input_kind, state, outcome, input_hash, asset_id, asset_checksum_sha256,"
-                " asset_s3_version_id, policy_bundle_id, policy_bundle_version,"
-                " study_snapshot_version, reuse_key, result, created_by, evaluated_at)"
-                " SELECT j.id, j.tenant_id, j.creative_id, j.creative_version, 'video',"
-                " 'SUCCEEDED', :outcome, j.asset_checksum_sha256, j.asset_id,"
-                " j.asset_checksum_sha256, j.asset_s3_version_id,"
-                " (SELECT id FROM policy_bundles WHERE tenant_id = j.tenant_id LIMIT 1),"
-                " CAST(j.policy_bundle_version AS integer), j.study_snapshot_version, j.reuse_key,"
-                ' \'{"gates": [], "rule_results": [], "findings": [], "coverage_gaps": []}\','
-                " 'creator-a', now() FROM jobs j WHERE j.id = :job"
-            ),
-            {"outcome": outcome, "job": job_id},
-        )
-        await connection.execute(
-            text("UPDATE jobs SET state = 'SUCCEEDED' WHERE id = :job"), {"job": job_id}
-        )
 
 
 async def _query(url: str, statement: str) -> list[object]:

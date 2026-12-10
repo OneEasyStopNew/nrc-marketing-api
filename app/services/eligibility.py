@@ -5,6 +5,8 @@ Two entry points share one validation rule:
 - check_generation_eligibility answers the UI, so the Generate button can say why it is disabled.
 - assert_generation_allowed is the gate job admission runs (app.services.generation_checks); it
   raises ValidationNotPassedError instead of answering.
+- assert_video_validated is the publish gate of a video version's video (NRC-9), with the same
+  error and reasons for that one video.
 
 The latest stored brief validation of the version decides, and so does the latest stored image text
 validation when the version has image text. A run checked against an older policy version no
@@ -30,6 +32,7 @@ from app.schemas.policies import EligibilityReason, GenerationEligibility, Polic
 from app.schemas.validations import Outcome
 from app.services import policies, validations
 from app.services.creatives import visible_to
+from app.services.validations import AssetPin
 
 REASON_MESSAGES: Final[Mapping[EligibilityReason, str]] = MappingProxyType(
     {
@@ -52,6 +55,16 @@ IMAGE_TEXT_MESSAGES: Final[Mapping[EligibilityReason, str]] = MappingProxyType(
         EligibilityReason.NOT_VALIDATED: "Validate the image text before generating.",
         EligibilityReason.VALIDATION_FAILED: "Image text failed validation. Fix and revalidate.",
         EligibilityReason.NEEDS_REVIEW: "The image text needs a human decision before generating.",
+    }
+)
+# The same reasons when it is the video of a video creative that blocks publishing (NRC-9).
+VIDEO_MESSAGES: Final[Mapping[EligibilityReason, str]] = MappingProxyType(
+    {
+        EligibilityReason.NO_ACTIVE_POLICY: "This tenant has no active policy to validate against.",
+        EligibilityReason.NOT_VALIDATED: "Validate this video under the active policy.",
+        EligibilityReason.VALIDATION_FAILED: "The video failed validation. Fix and revalidate.",
+        EligibilityReason.NEEDS_REVIEW: "The video's validation needs review; only a pass "
+        "publishes.",
     }
 )
 _REASON_BY_OUTCOME: Final[Mapping[Outcome, EligibilityReason]] = MappingProxyType(
@@ -141,6 +154,37 @@ async def assert_generation_allowed(
         # Added only when the image text blocks, so a brief block keeps its published details.
         details["input_kind"] = status.input_kind.value
     raise ValidationNotPassedError(_message(status), details=details)
+
+
+async def assert_video_validated(
+    session: AsyncSession, tenant_id: UUID, creative_id: UUID, creative_version: int, pin: AssetPin
+) -> None:
+    """The publish gate of a video creative version (NRC-9): its video's latest finished video
+    validation, of exactly this asset, stored version and bytes, passed under the active policy.
+
+    Raises:
+        ValidationNotPassedError: details.input_kind is "video", details.validation_run_id the
+            latest such run (None when there is none) and details.status the EligibilityReason:
+            NOT_VALIDATED, VALIDATION_FAILED, NEEDS_REVIEW or NO_ACTIVE_POLICY.
+    """
+    policy = await policies.get_active_policy_summary(session, tenant_id)
+    latest = await validations.latest_image_outcome(
+        session, tenant_id, creative_id, creative_version, pin, ValidationInputKind.VIDEO
+    )
+    if policy is None:
+        reason = EligibilityReason.NO_ACTIVE_POLICY
+    elif latest is None or latest.policy_bundle_version != policy.version:
+        reason = EligibilityReason.NOT_VALIDATED
+    else:
+        reason = _REASON_BY_OUTCOME[latest.outcome]
+    if reason is EligibilityReason.ELIGIBLE:
+        return
+    details = {
+        "validation_run_id": None if latest is None else str(latest.validation_run_id),
+        "status": reason.value,
+        "input_kind": ValidationInputKind.VIDEO.value,
+    }
+    raise ValidationNotPassedError(VIDEO_MESSAGES[reason], details=details)
 
 
 async def _blocking_reason(

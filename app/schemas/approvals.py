@@ -160,6 +160,10 @@ class BlockerCode(StrEnum):
     IMAGE_MISSING = "IMAGE_MISSING"
     # No stored image validation for this exact image under the active policy.
     IMAGE_NOT_VALIDATED = "IMAGE_NOT_VALIDATED"
+    # A video format (NRC-9) whose version names no uploaded video.
+    VIDEO_MISSING = "VIDEO_MISSING"
+    # No stored video validation for this exact video under the active policy.
+    VIDEO_NOT_VALIDATED = "VIDEO_NOT_VALIDATED"
     MEDIA_AUTHORIZATION_MISSING = "MEDIA_AUTHORIZATION_MISSING"
     MEDIA_AUTHORIZATION_EXPIRED = "MEDIA_AUTHORIZATION_EXPIRED"
     MEDIA_CHANNEL_NOT_PERMITTED = "MEDIA_CHANNEL_NOT_PERMITTED"
