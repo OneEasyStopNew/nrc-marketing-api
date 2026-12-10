@@ -35,6 +35,11 @@ GENERATED_IMAGE_FOLDER = "generated-images"
 GENERATED_IMAGE_DOC_TYPE = "generated-image"
 # TODO(NRC-3, owner Firoz): confirm the retention class with Prabhu, then set it here
 GENERATED_IMAGE_RETENTION = "operational"
+GENERATED_VIDEO_FOLDER = "generated-videos"
+GENERATED_VIDEO_DOC_TYPE = "generated-video"
+# TODO(NRC-10, owner Firoz): confirm the retention class with Prabhu (as for images), then set it
+GENERATED_VIDEO_RETENTION = "operational"
+GENERATED_VIDEO_EXTENSION = "mp4"
 UPLOAD_FOLDER = "uploads"
 UPLOAD_DOC_TYPE = "upload"
 # TODO(NRC-3, owner Firoz): confirm the retention class with Prabhu, then set it here
@@ -43,7 +48,11 @@ UPLOAD_RETENTION = "operational"
 _MISSING_OBJECT_CODES = frozenset({"404", "NoSuchKey", "NoSuchVersion", "NotFound"})
 # The only folders the upload cleanup job (app.workers.cleanup) may list or delete in. Anything
 # else in the bucket (policy sources, evidence) is never touched.
-CLEANUP_PREFIXES: Final = (f"{UPLOAD_FOLDER}/", f"{GENERATED_IMAGE_FOLDER}/")
+CLEANUP_PREFIXES: Final = (
+    f"{UPLOAD_FOLDER}/",
+    f"{GENERATED_IMAGE_FOLDER}/",
+    f"{GENERATED_VIDEO_FOLDER}/",
+)
 # S3 DeleteObjects takes at most this many keys per call.
 DELETE_BATCH_MAX: Final = 1000
 # download_to reads and writes in chunks of this size.
@@ -216,10 +225,30 @@ class ObjectStorage:
     ) -> StoredObject:
         if ext not in _ALLOWED_EXTENSIONS:
             raise ValueError("ext must be png or jpg")
+        return await self._save_generated(
+            content,
+            folder=GENERATED_IMAGE_FOLDER,
+            tagging=f"doc-type={GENERATED_IMAGE_DOC_TYPE}&retention={GENERATED_IMAGE_RETENTION}",
+            ext=ext,
+            content_type=content_type,
+        )
+
+    async def save_generated_video(self, content: bytes) -> StoredObject:
+        # Only MP4: the sink has already inspected it (container, codecs, size and length).
+        return await self._save_generated(
+            content,
+            folder=GENERATED_VIDEO_FOLDER,
+            tagging=f"doc-type={GENERATED_VIDEO_DOC_TYPE}&retention={GENERATED_VIDEO_RETENTION}",
+            ext=GENERATED_VIDEO_EXTENSION,
+            content_type="video/mp4",
+        )
+
+    async def _save_generated(
+        self, content: bytes, *, folder: str, tagging: str, ext: str, content_type: str
+    ) -> StoredObject:
         digest = hashlib.sha256(content).digest()
         now = datetime.now(UTC)
-        key = f"{GENERATED_IMAGE_FOLDER}/{now:%Y}/{now:%m}/{uuid4()}.{ext}"
-        tagging = f"doc-type={GENERATED_IMAGE_DOC_TYPE}&retention={GENERATED_IMAGE_RETENTION}"
+        key = f"{folder}/{now:%Y}/{now:%m}/{uuid4()}.{ext}"
         try:
             response = await asyncio.to_thread(
                 self._client.put_object,

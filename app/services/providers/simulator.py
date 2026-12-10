@@ -10,6 +10,7 @@ import io
 from collections import Counter
 from decimal import Decimal
 from enum import StrEnum
+from pathlib import Path
 from typing import Final
 from uuid import uuid4
 
@@ -17,6 +18,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from app.services.providers.base import (
     FetchedImage,
+    FetchedVideo,
     ImageRequest,
     ProviderJobStatus,
     ProviderOutcomeUnknownError,
@@ -24,12 +26,16 @@ from app.services.providers.base import (
     ProviderRejectedError,
     StatusResult,
     SubmitResult,
+    VideoRequest,
 )
 
 SIMULATOR_NAME: Final = "simulator"
 SIMULATOR_MODEL: Final = "simulated-image-v1"
 SIMULATOR_VIDEO_MODEL: Final = "simulated-video-v1"
 IMAGE_SIZE_PX: Final = 1080
+# A 2 second 640x360 clip (H.264 baseline, silent AAC) with SIMULATED across it, made with ffmpeg;
+# it passes the same inspection as a real clip (inspect_video).
+SIMULATED_CLIP: Final = Path(__file__).with_name("simulated_clip.mp4")
 
 
 class SimulatorScenario(StrEnum):
@@ -103,3 +109,57 @@ def render_simulated_png() -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return buffer.getvalue()
+
+
+class SimulatedVideoProvider:
+    """The video counterpart of SimulatedImageProvider: no network, same retry behaviour.
+
+    Every clip is the same labelled SIMULATED file, whatever the request, and costs nothing.
+    """
+
+    name = SIMULATOR_NAME
+    is_simulated = True
+
+    def __init__(
+        self,
+        scenario: SimulatorScenario = SimulatorScenario.SUCCESS,
+        *,
+        cost_usd: Decimal | None = Decimal(0),
+    ) -> None:
+        self.model = SIMULATOR_VIDEO_MODEL
+        self.scenario = scenario
+        self.cost_usd = cost_usd
+        self.submits: Counter[str] = Counter()
+        self._request_ids: dict[str, str] = {}
+
+    async def estimate_cost_usd(self, request: VideoRequest) -> Decimal | None:
+        return self.cost_usd
+
+    async def submit(self, request: VideoRequest) -> SubmitResult:
+        self.submits[request.idempotency_key] += 1
+        if self.scenario is SimulatorScenario.RATE_LIMITED:
+            raise ProviderRateLimitedError("Simulated rate limit.", retry_after_seconds=1)
+        request_id = self._request_ids.setdefault(request.idempotency_key, f"sim-{uuid4()}")
+        if (
+            self.scenario is SimulatorScenario.TIMEOUT_AFTER_ACCEPT
+            and self.submits[request.idempotency_key] == 1
+        ):
+            raise ProviderOutcomeUnknownError("Simulated timeout after the request was accepted.")
+        return SubmitResult(request_id, ProviderJobStatus.QUEUED)
+
+    async def get_status(self, provider_request_id: str) -> StatusResult:
+        if provider_request_id not in self._request_ids.values():
+            raise ProviderRejectedError("Unknown simulated request.")
+        if self.scenario is SimulatorScenario.PROVIDER_FAILED:
+            return StatusResult(
+                provider_request_id, ProviderJobStatus.FAILED, failure_code="SIMULATED_FAILURE"
+            )
+        return StatusResult(
+            provider_request_id,
+            ProviderJobStatus.COMPLETED,
+            output_urls=(f"simulator://{provider_request_id}.mp4",),
+        )
+
+    async def fetch_output(self, result: StatusResult) -> FetchedVideo:
+        content = await asyncio.to_thread(SIMULATED_CLIP.read_bytes)
+        return FetchedVideo(content=content, content_type="video/mp4", source_host=None)

@@ -20,8 +20,9 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import MappingProxyType
-from typing import Final, Protocol, runtime_checkable
+from typing import Any, Final, Protocol, runtime_checkable
 from uuid import UUID
 
 import httpx
@@ -56,7 +57,7 @@ from app.services import (
     text_suggestions,
     validation_jobs,
 )
-from app.services.assets import StoredImageSink, emit_asset_generated
+from app.services.assets import StoredImageSink, StoredVideoSink, emit_asset_generated
 from app.services.jobs import (
     NON_TERMINAL_STATES,
     RUN_EVENT,
@@ -73,7 +74,8 @@ from app.services.providers.base import (
     HIGGSFIELD_NAME,
     TERMINAL_PROVIDER_STATUSES,
     FetchedImage,
-    ImageProvider,
+    FetchedVideo,
+    GenerationProvider,
     ImageRequest,
     ProviderConfigError,
     ProviderError,
@@ -83,25 +85,37 @@ from app.services.providers.base import (
     ProviderOutputHostError,
     StatusResult,
     SubmitResult,
+    VideoRequest,
 )
 from app.services.providers.embeddings import embedding_provider_from_settings
 from app.services.providers.higgsfield import (
     HiggsfieldEstimateNotPricedError,
     ProviderSecretError,
+    build_shared_clients,
     create_providers,
     missing_live_settings,
     with_higgsfield_key,
 )
+from app.services.providers.higgsfield_video import create_video_providers
 from app.services.providers.ocr import OcrProvider, ocr_from_settings
 from app.services.providers.pinned_models import PINNED_MODELS
-from app.services.providers.pinned_video_models import unpinned_video_models
+from app.services.providers.pinned_video_models import (
+    PINNED_VIDEO_MODELS,
+    unpinned_video_models,
+)
 from app.services.providers.prompt_templates import (
     PromptTemplate,
     PromptTemplateError,
     build_prompt,
     stored_template,
+    video_template,
 )
-from app.services.providers.simulator import SIMULATOR_NAME, SimulatedImageProvider
+from app.services.providers.simulator import (
+    SIMULATOR_NAME,
+    SIMULATOR_VIDEO_MODEL,
+    SimulatedImageProvider,
+    SimulatedVideoProvider,
+)
 from app.services.providers.text_judge import (
     TextJudge,
     image_judge_from_settings,
@@ -202,11 +216,23 @@ class GeneratedImageSink(Protocol):
     ) -> UUID: ...
 
 
+class GeneratedVideoSink(Protocol):
+    """Stores a generated clip and its asset row (implementation: app.services.assets).
+
+    Same contract as GeneratedImageSink: called inside the job's transaction with the tenant
+    bound, returns the new asset id, raises a ProviderError subclass when the clip is unusable.
+    """
+
+    async def store(
+        self, db: AsyncSession, job: Job, video: FetchedVideo, provider_name: str, model: str
+    ) -> UUID: ...
+
+
 @dataclass(frozen=True, slots=True)
 class Step:
     # Everything a handler may use besides its session and job.
 
-    providers: Mapping[str, ImageProvider]
+    providers: Mapping[str, GenerationProvider]
     sink: GeneratedImageSink | None
     settings: Settings
     now: datetime
@@ -214,6 +240,8 @@ class Step:
     event_attempts: int
     # Renews this worker's lease; raises LeaseLostError if another worker owns the event.
     heartbeat: Callable[[AsyncSession], Awaitable[None]]
+    # Where finished clips go; None parks them at the provider result, like the image sink.
+    video_sink: GeneratedVideoSink | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -282,7 +310,32 @@ class JobHandler(Protocol):
     async def handle(self, db: AsyncSession, job: Job, step: Step) -> float | None: ...
 
 
-class ImageGenerationHandler:
+@dataclass(frozen=True, slots=True)
+class GenerationKind:
+    """What differs between generating an image and a clip; the steps themselves are the same.
+
+    Everything money- or provider-related that is the same for both (estimate once, reserve under
+    the budget, commit before the call, reconcile with the same key, fetch until expiry) stays in
+    GenerationHandler, so a fix lands once.
+    """
+
+    job_kind: JobKind
+    noun: str
+    # Settings, not literals: each kind has its own cost cap, concurrency cap and grace window.
+    max_cost_usd: Callable[[Settings], Decimal]
+    accepted_grace_seconds: Callable[[Settings], int]
+    template_version: Callable[[Job, Settings], PromptTemplate | None]
+    build_request: Callable[
+        [AsyncSession, Job, PromptTemplate | None, bool], Awaitable[ImageRequest | VideoRequest]
+    ]
+    estimate: Callable[[GenerationProvider, Any, Settings], Awaitable[int]]
+    sink: Callable[[Step], GeneratedImageSink | GeneratedVideoSink | None]
+
+
+class GenerationHandler:
+    def __init__(self, kind: GenerationKind) -> None:
+        self._kind = kind
+
     async def handle(self, db: AsyncSession, job: Job, step: Step) -> float | None:
         if job.state in TERMINAL_STATES:
             return None
@@ -313,7 +366,7 @@ class ImageGenerationHandler:
         return None
 
     async def _submit(
-        self, db: AsyncSession, job: Job, provider: ImageProvider, step: Step
+        self, db: AsyncSession, job: Job, provider: GenerationProvider, step: Step
     ) -> float | None:
         if provider.model != job.model:
             # Never sent (QUEUED or a retry before acceptance), so nothing was billed.
@@ -326,8 +379,8 @@ class ImageGenerationHandler:
             )
             return None
         try:
-            version = _template_version(job, step.settings)
-            request = await _image_request(db, job, version)
+            version = self._kind.template_version(job, step.settings)
+            request = await self._kind.build_request(db, job, version, False)
         except JobContentMissingError as error:
             # Before any provider call, so nothing was billed.
             await _fail_with(db, job.id, JOB_CONTENT_MISSING, str(error), billed=False)
@@ -341,16 +394,16 @@ class ImageGenerationHandler:
         if job.provider_cost_estimate_usd_micros is None:
             await step.heartbeat(db)
             try:
-                micros = await _estimate_usd_micros(provider, request, step.settings)
+                micros = await self._kind.estimate(provider, request, step.settings)
             except ProviderError as error:
                 return await _retry_or_fail(db, job, error, step.settings, "estimate")
             _log_call("estimate", job, provider, None, micros)
-            if micros > _usd_micros(step.settings.generation_max_cost_usd_per_image):
+            if micros > _usd_micros(self._kind.max_cost_usd(step.settings)):
                 await _fail_with(
                     db,
                     job.id,
                     COST_ABOVE_LIMIT,
-                    "The provider's price is above the per-image limit.",
+                    f"The provider's price is above the per-{self._kind.noun} limit.",
                     billed=False,
                     provider_cost_estimate_usd_micros=micros,
                     prompt_template_version=version,
@@ -363,7 +416,7 @@ class ImageGenerationHandler:
                 values["prompt_template_version"] = version
                 set_committed_value(job, "prompt_template_version", version)
         await step.heartbeat(db)
-        if not await submit_slot_free(db, str(job.provider), step.settings):
+        if not await submit_slot_free(db, str(job.provider), self._kind.job_kind, step.settings):
             # The provider is at its concurrency cap: wait without counting a failure. A fresh
             # estimate is kept (guarded, same state), so the job is never priced twice.
             if values:
@@ -418,7 +471,7 @@ class ImageGenerationHandler:
         return await self._accepted(db, job, provider, submitted, step)
 
     async def _reconcile(
-        self, db: AsyncSession, job: Job, provider: ImageProvider, step: Step
+        self, db: AsyncSession, job: Job, provider: GenerationProvider, step: Step
     ) -> float | None:
         # Resend the identical request with the same key: the provider returns the original
         # request id instead of starting (and billing) a second generation. Never re-estimated.
@@ -429,7 +482,7 @@ class ImageGenerationHandler:
             return None
         try:
             # Never re-estimated, so the version is the one the job was priced with.
-            request = await _image_request(db, job, _stored_version(job), priced=True)
+            request = await self._kind.build_request(db, job, _stored_version(job), True)
         except (JobContentMissingError, PromptTemplateError) as error:
             # Without the identical request no same-key resend is possible; credits stay held.
             code = (
@@ -446,7 +499,9 @@ class ImageGenerationHandler:
             # so it takes a provider slot like a first submit: it waits as UNKNOWN past the cap,
             # else it is counted in flight (submitting) from before the call, committed.
             # A RUNNING/submitting job already holds its slot.
-            if not await submit_slot_free(db, str(job.provider), step.settings):
+            if not await submit_slot_free(
+                db, str(job.provider), self._kind.job_kind, step.settings
+            ):
                 return backoff_seconds(step.event_attempts, step.settings)
             if not await transition(
                 db,
@@ -477,7 +532,7 @@ class ImageGenerationHandler:
         self,
         db: AsyncSession,
         job: Job,
-        provider: ImageProvider,
+        provider: GenerationProvider,
         submitted: SubmitResult,
         step: Step,
     ) -> float | None:
@@ -518,7 +573,7 @@ class ImageGenerationHandler:
         self,
         db: AsyncSession,
         job: Job,
-        provider: ImageProvider,
+        provider: GenerationProvider,
         provider_request_id: str,
         step: Step,
     ) -> float | None:
@@ -540,7 +595,7 @@ class ImageGenerationHandler:
             await _park_unknown(db, job.id, error.code)
             return backoff_seconds(step.event_attempts, step.settings)
         if status.status not in TERMINAL_PROVIDER_STATUSES:
-            grace = timedelta(seconds=step.settings.generation_accepted_grace_seconds)
+            grace = timedelta(seconds=self._kind.accepted_grace_seconds(step.settings))
             if step.now >= job.deadline_at + grace:
                 # Still running long after the deadline: stop polling and hold the credits and
                 # the spend reservation, since the provider may yet complete (and bill) it.
@@ -552,7 +607,7 @@ class ImageGenerationHandler:
             code = status.failure_code or PROVIDER_STATUS_FAILURE_CODES[status.status]
             # The provider bills completed generations only.
             await _fail_with(
-                db, job.id, code, "The provider did not produce an image.", billed=False
+                db, job.id, code, f"The provider did not produce a {self._kind.noun}.", billed=False
             )
             return None
         actual = None if status.actual_cost_usd is None else _usd_micros(status.actual_cost_usd)
@@ -578,7 +633,8 @@ class ImageGenerationHandler:
                 actual_usd_micros=actual,
             )
             return None
-        if step.sink is None:
+        sink = self._kind.sink(step)
+        if sink is None:
             await transition(
                 db,
                 job.id,
@@ -610,7 +666,7 @@ class ImageGenerationHandler:
             # The asset row is kept only together with the job's SUCCEEDED transition.
             stored = await db.begin_nested()
             try:
-                asset_id = await step.sink.store(db, job, image, provider.name, provider.model)
+                asset_id = await sink.store(db, job, image, provider.name, provider.model)
             except BaseException:
                 await stored.rollback()
                 raise
@@ -814,8 +870,156 @@ class ImageValidationDependencies:
 
 # Keyed by jobs.kind. Each event type has its own map, so a "job.run" event can't run a
 # validation and a "validation.run" event can't run (or pay for) a generation.
+def _stored_version(job: Job) -> PromptTemplate | None:
+    # NULL: priced with the brief as typed.
+    if job.prompt_template_version is None:
+        return None
+    return stored_template(job.prompt_template_version)
+
+
+def _template_version(job: Job, settings: Settings) -> PromptTemplate | None:
+    # A job that is already priced keeps the version it was priced with, so a resend never changes
+    # the request. Only a job still to be priced reads the switch.
+    if job.provider_cost_estimate_usd_micros is not None:
+        return _stored_version(job)
+    pinned = PINNED_MODELS.get(job.model or "")
+    if not settings.generation_prompt_templates_enabled or pinned is None:
+        return None
+    return pinned.prompt_template
+
+
+async def _image_request(
+    db: AsyncSession,
+    job: Job,
+    template_version: PromptTemplate | None,
+    *,
+    priced: bool = False,
+) -> ImageRequest:
+    content = await job_content(db, job)
+    spec = content.spec
+    prompt = content.prompt
+    pinned = PINNED_MODELS.get(job.model or "")
+    if (
+        not priced
+        and content.image_text
+        and pinned is not None
+        and not (pinned.text_in_image and template_version)
+    ):
+        # Admission refuses this, and so does a job still to be priced: sending it without the
+        # text would make an image that silently lacks what the creator asked for. A priced job
+        # (resend after an unknown outcome) is rebuilt exactly as priced, so the provider finds
+        # the same request: a job queued before this check existed must not park for it.
+        raise PromptTemplateError("The model or template cannot render the draft's image text")
+    if content.image_text and pinned is None:
+        # The simulator runs under its own model name, so it has no template to quote the text
+        # with: say so, because live mode would build this image differently. Ids only.
+        logger.warning("image text not rendered by the simulator job=%s", job.id)
+    if template_version is not None:
+        prompt = build_prompt(template_version, prompt, spec.aspect_ratio, content.image_text)
+    return ImageRequest(
+        prompt=prompt,
+        width_px=spec.width_px,
+        height_px=spec.height_px,
+        aspect_ratio=spec.aspect_ratio,
+        idempotency_key=job.provider_idempotency_key or provider_idempotency_key(job.id),
+    )
+
+
+def _video_template_version(job: Job, settings: Settings) -> PromptTemplate | None:
+    # Like _template_version: a priced job keeps the version it was priced with; only a job still
+    # to be priced reads the switch. The audio flag picks the template (sound or silent).
+    if job.provider_cost_estimate_usd_micros is not None:
+        return _stored_version(job)
+    if not settings.video_prompt_templates_enabled or job.model not in PINNED_VIDEO_MODELS:
+        return None
+    return video_template(audio=bool(job.audio))
+
+
+async def _video_request(
+    db: AsyncSession,
+    job: Job,
+    template_version: PromptTemplate | None,
+    priced: bool,
+) -> VideoRequest:
+    # What admission stored: the length, sound and ratio never change, so a resend builds the
+    # identical request. `priced` is unused: no check here runs only before pricing.
+    if job.duration_seconds is None or job.aspect_ratio is None or job.audio is None:
+        raise JobContentMissingError("The video job has no length, sound or aspect ratio.")
+    content = await job_content(db, job)
+    prompt = content.prompt
+    if template_version is not None:
+        prompt = build_prompt(template_version, prompt, job.aspect_ratio, ())
+    return VideoRequest(
+        prompt=prompt,
+        aspect_ratio=job.aspect_ratio,
+        duration_seconds=job.duration_seconds,
+        audio=job.audio,
+        idempotency_key=job.provider_idempotency_key or provider_idempotency_key(job.id),
+    )
+
+
+async def _image_request_for_kind(
+    db: AsyncSession, job: Job, template_version: PromptTemplate | None, priced: bool
+) -> ImageRequest:
+    return await _image_request(db, job, template_version, priced=priced)
+
+
+async def _estimate_video_usd_micros(
+    provider: GenerationProvider, request: VideoRequest, settings: Settings
+) -> int:
+    # The adapter prices a clip as the pinned rate times its seconds after checking Higgsfield's
+    # quote still states that rate; no quote or a changed one is a non-retryable error there.
+    usd = await provider.estimate_cost_usd(request)
+    if usd is None:
+        raise ProviderError("The provider returned no cost estimate.")
+    return _usd_micros(usd)
+
+
+async def _estimate_usd_micros(
+    provider: GenerationProvider, request: ImageRequest, settings: Settings
+) -> int:
+    try:
+        usd = await provider.estimate_cost_usd(request)
+    except HiggsfieldEstimateNotPricedError:
+        pinned = PINNED_MODELS.get(provider.model)
+        if pinned is None or pinned.price_is_fixed:
+            raise
+        # Token-priced: Higgsfield reconciles the real charge on completion, so the job is
+        # priced at the configured worst case (still checked against the per-image cap).
+        return _usd_micros(settings.generation_unpriced_reserve_usd_per_image)
+    if usd is None:
+        # Never submit without a price: a missing estimate is a non-retryable provider error.
+        raise ProviderError("The provider returned no cost estimate.")
+    return _usd_micros(usd)
+
+
+IMAGE_KIND: Final = GenerationKind(
+    job_kind=JobKind.IMAGE_GENERATION,
+    noun="image",
+    max_cost_usd=lambda settings: settings.generation_max_cost_usd_per_image,
+    accepted_grace_seconds=lambda settings: settings.generation_accepted_grace_seconds,
+    template_version=_template_version,
+    build_request=_image_request_for_kind,
+    estimate=_estimate_usd_micros,
+    sink=lambda step: step.sink,
+)
+VIDEO_KIND: Final = GenerationKind(
+    job_kind=JobKind.VIDEO_GENERATION,
+    noun="clip",
+    max_cost_usd=lambda settings: settings.video_max_cost_usd_per_clip,
+    accepted_grace_seconds=lambda settings: settings.video_accepted_grace_seconds,
+    template_version=_video_template_version,
+    build_request=_video_request,
+    estimate=_estimate_video_usd_micros,
+    sink=lambda step: step.video_sink,
+)
+
+
 JOB_HANDLERS: Final[Mapping[str, JobHandler]] = MappingProxyType(
-    {JobKind.IMAGE_GENERATION: ImageGenerationHandler()}
+    {
+        JobKind.IMAGE_GENERATION: GenerationHandler(IMAGE_KIND),
+        JobKind.VIDEO_GENERATION: GenerationHandler(VIDEO_KIND),
+    }
 )
 VALIDATION_JOB_HANDLER: Final = ValidationJobHandler()
 IMAGE_VALIDATION_HANDLER: Final = ImageValidationHandler()
@@ -889,8 +1093,9 @@ EVENT_HANDLERS: Final[Mapping[str, EventHandler]] = MappingProxyType(
 @dataclass(frozen=True, slots=True)
 class _Run:
     sessions: async_sessionmaker[AsyncSession]
-    providers: Mapping[str, ImageProvider]
+    providers: Mapping[str, GenerationProvider]
     sink: GeneratedImageSink | None
+    video_sink: GeneratedVideoSink | None
     settings: Settings
     owner: str
     lease_seconds: int
@@ -901,10 +1106,11 @@ class _Run:
 
 async def run_once(
     sessions: async_sessionmaker[AsyncSession],
-    providers: Mapping[str, ImageProvider],
+    providers: Mapping[str, GenerationProvider],
     sink: GeneratedImageSink | None,
     settings: Settings,
     *,
+    video_sink: GeneratedVideoSink | None = None,
     now: datetime | None = None,
     owner: str = DEFAULT_OWNER,
     event_handlers: Mapping[str, EventHandler] = EVENT_HANDLERS,
@@ -920,6 +1126,7 @@ async def run_once(
         sessions,
         providers,
         sink,
+        video_sink,
         settings,
         owner,
         lease_seconds(settings),
@@ -1070,6 +1277,7 @@ async def _handle_event(
         run.now or datetime.now(UTC),
         leased.attempts,
         heartbeat,
+        run.video_sink,
     )
     try:
         if handler is None:
@@ -1144,83 +1352,10 @@ async def _finish_event(
         raise LeaseLostError
 
 
-def _stored_version(job: Job) -> PromptTemplate | None:
-    # NULL: priced with the brief as typed.
-    if job.prompt_template_version is None:
-        return None
-    return stored_template(job.prompt_template_version)
-
-
-def _template_version(job: Job, settings: Settings) -> PromptTemplate | None:
-    # A job that is already priced keeps the version it was priced with, so a resend never changes
-    # the request. Only a job still to be priced reads the switch.
-    if job.provider_cost_estimate_usd_micros is not None:
-        return _stored_version(job)
-    pinned = PINNED_MODELS.get(job.model or "")
-    if not settings.generation_prompt_templates_enabled or pinned is None:
-        return None
-    return pinned.prompt_template
-
-
-async def _image_request(
-    db: AsyncSession,
-    job: Job,
-    template_version: PromptTemplate | None,
-    *,
-    priced: bool = False,
-) -> ImageRequest:
-    content = await job_content(db, job)
-    spec = content.spec
-    prompt = content.prompt
-    pinned = PINNED_MODELS.get(job.model or "")
-    if (
-        not priced
-        and content.image_text
-        and pinned is not None
-        and not (pinned.text_in_image and template_version)
-    ):
-        # Admission refuses this, and so does a job still to be priced: sending it without the
-        # text would make an image that silently lacks what the creator asked for. A priced job
-        # (resend after an unknown outcome) is rebuilt exactly as priced, so the provider finds
-        # the same request: a job queued before this check existed must not park for it.
-        raise PromptTemplateError("The model or template cannot render the draft's image text")
-    if content.image_text and pinned is None:
-        # The simulator runs under its own model name, so it has no template to quote the text
-        # with: say so, because live mode would build this image differently. Ids only.
-        logger.warning("image text not rendered by the simulator job=%s", job.id)
-    if template_version is not None:
-        prompt = build_prompt(template_version, prompt, spec.aspect_ratio, content.image_text)
-    return ImageRequest(
-        prompt=prompt,
-        width_px=spec.width_px,
-        height_px=spec.height_px,
-        aspect_ratio=spec.aspect_ratio,
-        idempotency_key=job.provider_idempotency_key or provider_idempotency_key(job.id),
-    )
-
-
-async def _estimate_usd_micros(
-    provider: ImageProvider, request: ImageRequest, settings: Settings
-) -> int:
-    try:
-        usd = await provider.estimate_cost_usd(request)
-    except HiggsfieldEstimateNotPricedError:
-        pinned = PINNED_MODELS.get(provider.model)
-        if pinned is None or pinned.price_is_fixed:
-            raise
-        # Token-priced: Higgsfield reconciles the real charge on completion, so the job is
-        # priced at the configured worst case (still checked against the per-image cap).
-        return _usd_micros(settings.generation_unpriced_reserve_usd_per_image)
-    if usd is None:
-        # Never submit without a price: a missing estimate is a non-retryable provider error.
-        raise ProviderError("The provider returned no cost estimate.")
-    return _usd_micros(usd)
-
-
 def _log_call(
     call: str,
     job: Job,
-    provider: ImageProvider,
+    provider: GenerationProvider,
     provider_request_id: str | None,
     cost_usd_micros: int | None,
 ) -> None:
@@ -1467,20 +1602,35 @@ def check_live_mode(settings: Settings) -> None:
         raise WorkerConfigError(f"GENERATION_MODE=live refused: {'; '.join(problems)}")
 
 
-def build_providers(settings: Settings) -> dict[str, ImageProvider]:
+def build_providers(settings: Settings) -> dict[str, GenerationProvider]:
     check_worker_settings(settings)
     if settings.generation_mode == "simulator":
-        return {SIMULATOR_NAME: SimulatedImageProvider()}
+        # The image simulator keeps its bare name; the video one is registered under its model, so
+        # a video job finds it (_provider_for_job tries "<name>:<model>" first).
+        return {
+            SIMULATOR_NAME: SimulatedImageProvider(),
+            provider_key(SIMULATOR_NAME, SIMULATOR_VIDEO_MODEL): SimulatedVideoProvider(),
+        }
     check_live_mode(settings)
     # One provider per pinned model, each holding that model's pinned settings. Every pinned
-    # model, not only HIGGSFIELD_MODELS: that setting limits what the API accepts, and a job
-    # accepted before its model was removed must still poll, fetch and cancel. _submit and
-    # _reconcile refuse a provider whose model differs from the job's.
-    # They share one API client and one output fetcher, closed once (close_providers).
-    return {
+    # model, not only HIGGSFIELD_MODELS or VIDEO_MODELS: those settings limit what the API
+    # accepts, and a job accepted before its model was removed must still poll, fetch and cancel.
+    # _submit and _reconcile refuse a provider whose model differs from the job's.
+    # All of them share one API client and the fetchers, closed once (close_providers).
+    shared = build_shared_clients(settings)
+    providers: dict[str, GenerationProvider] = {
         provider_key(HIGGSFIELD_NAME, model): provider
-        for model, provider in create_providers(settings, PINNED_MODELS).items()
+        for model, provider in create_providers(settings, PINNED_MODELS, shared=shared).items()
     }
+    providers.update(
+        {
+            provider_key(HIGGSFIELD_NAME, model): provider
+            for model, provider in create_video_providers(
+                settings, PINNED_VIDEO_MODELS, shared=shared
+            ).items()
+        }
+    )
+    return providers
 
 
 def provider_key(name: str, model: str) -> str:
@@ -1488,7 +1638,9 @@ def provider_key(name: str, model: str) -> str:
     return f"{name}:{model}"
 
 
-def _provider_for_job(providers: Mapping[str, ImageProvider], job: Job) -> ImageProvider | None:
+def _provider_for_job(
+    providers: Mapping[str, GenerationProvider], job: Job
+) -> GenerationProvider | None:
     # A provider registered under its name alone serves one model (the simulator, test fakes);
     # _submit still fails the job MODEL_CHANGED if that model differs. Never another model.
     name, model = job.provider or "", job.model or ""
@@ -1529,7 +1681,7 @@ async def run_forever(settings: Settings) -> None:
 
 
 async def _serve(
-    settings: Settings, providers: Mapping[str, ImageProvider], database_url: SecretStr
+    settings: Settings, providers: Mapping[str, GenerationProvider], database_url: SecretStr
 ) -> None:
     engine = create_engine(settings, database_url)
     if tracing_enabled(settings):
@@ -1539,7 +1691,9 @@ async def _serve(
     stop = asyncio.Event()
     stop_on_signals(stop)
     # Simulator mode may run without storage: completed jobs then park at the provider result.
-    sink = StoredImageSink(ObjectStorage(settings), settings) if settings.aws_s3_bucket else None
+    storage = ObjectStorage(settings) if settings.aws_s3_bucket else None
+    sink = StoredImageSink(storage, settings) if storage else None
+    video_sink = StoredVideoSink(storage, settings) if storage else None
     logger.info(
         "connector worker started mode=%s publishing=%s",
         settings.generation_mode,
@@ -1552,26 +1706,34 @@ async def _serve(
                 PUBLICATION_EVENT: PublicationDispatchHandler(build_publishing(settings, http)),
             }
             ads = ad_runs.worker_runtime(settings, http)
-            await _loop(sessions, providers, sink, settings, handlers, stop, ads)
+            await _loop(sessions, providers, sink, settings, handlers, stop, ads, video_sink)
     finally:
         await engine.dispose()
 
 
 async def _loop(
     sessions: async_sessionmaker[AsyncSession],
-    providers: Mapping[str, ImageProvider],
+    providers: Mapping[str, GenerationProvider],
     sink: GeneratedImageSink | None,
     settings: Settings,
     handlers: Mapping[str, EventHandler],
     stop: asyncio.Event,
     ads: ad_runs.AdsRuntime | None = None,
+    video_sink: GeneratedVideoSink | None = None,
 ) -> None:
     # The schedule reconciler and the ads sweep run between leases on a monotonic clock (PY-123).
     repaired_at = float("-inf")
     swept_at = float("-inf")
     while not stop.is_set():
         try:
-            leased = await run_once(sessions, providers, sink, settings, event_handlers=handlers)
+            leased = await run_once(
+                sessions,
+                providers,
+                sink,
+                settings,
+                video_sink=video_sink,
+                event_handlers=handlers,
+            )
             if time.monotonic() - repaired_at >= settings.publication_reconcile_interval_seconds:
                 repaired_at = time.monotonic()
                 await repair_schedules(sessions)
@@ -1590,7 +1752,7 @@ async def _loop(
                 await asyncio.wait_for(stop.wait(), settings.worker_poll_interval_seconds)
 
 
-async def close_providers(providers: Mapping[str, ImageProvider]) -> None:
+async def close_providers(providers: Mapping[str, GenerationProvider]) -> None:
     for provider in providers.values():
         if isinstance(provider, _Closable):
             await provider.aclose()

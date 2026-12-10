@@ -44,6 +44,7 @@ from app.services.providers.base import (
 )
 from app.services.providers.higgsfield import HiggsfieldProvider, higgsfield_credentials
 from app.services.providers.pinned_models import PINNED_MODELS
+from app.services.providers.pinned_video_models import PINNED_VIDEO_MODELS
 from app.services.providers.prompt_templates import PromptTemplate, build_prompt
 from app.services.providers.simulator import SimulatedImageProvider, SimulatorScenario
 from app.workers import connector
@@ -682,8 +683,9 @@ async def test_a_queued_job_still_runs_after_its_model_is_turned_off(
 
 
 def _registered(keys: list[str], fakes: dict[str, _HiggsfieldModel]) -> dict[str, ImageProvider]:
-    # A fake for each key the live worker registered (`higgsfield:<model>`), and for no other.
-    return {key: fakes[key.split(":", 1)[1]] for key in keys}
+    # A fake for each image key the live worker registered (`higgsfield:<model>`), and for no other
+    # (its video providers are registered too; these tests only run image jobs).
+    return {key: fakes[key.split(":", 1)[1]] for key in keys if key.split(":", 1)[1] in fakes}
 
 
 BRIEF = "Invite adults with high blood pressure to learn about the study."  # the _creative default
@@ -1218,7 +1220,7 @@ async def test_a_retryable_status_error_is_logged_as_the_status_step(
 
 
 async def test_a_refused_output_host_logs_one_error_and_no_retry_warning(
-    sessions: Sessions, caplog: pytest.LogCaptureFixture
+    sessions: Sessions, job_id: UUID, caplog: pytest.LogCaptureFixture
 ) -> None:
     provider = ScriptedProvider()
     provider.fetch_error = ProviderOutputHostError("cdn.example.test")
@@ -1601,7 +1603,7 @@ async def test_live_mode_with_complete_settings_starts_now_the_gate_is_real() ->
     try:
         # Every pinned model gets one, enabled or not (jobs accepted earlier still need theirs).
         assert sorted(providers) == sorted(
-            provider_key(HIGGSFIELD_NAME, model) for model in PINNED_MODELS
+            provider_key(HIGGSFIELD_NAME, model) for model in (*PINNED_MODELS, *PINNED_VIDEO_MODELS)
         )
         assert isinstance(
             providers[provider_key(HIGGSFIELD_NAME, PROBED_MODEL)], HiggsfieldProvider

@@ -19,16 +19,15 @@ import logging
 import time
 from collections.abc import Callable, Mapping
 from decimal import Decimal
-from typing import Final
+from typing import Any, Final
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.schemas.jobs import JobKind
 from app.services.providers.base import (
-    FetchedImage,
-    ImageProvider,
-    ImageRequest,
+    GenerationProvider,
     ProviderError,
     ProviderOutcomeUnknownError,
     ProviderUnavailableError,
@@ -41,19 +40,28 @@ logger = logging.getLogger(__name__)
 _SUBMIT_LOCK_PREFIX: Final = "provider-submit:"
 
 
-async def submit_slot_free(db: AsyncSession, provider: str, settings: Settings) -> bool:
-    """Whether the provider has room for one more generation. Call it in the transaction that
-    moves the job to its submitting stage, right before that move.
+async def submit_slot_free(db: AsyncSession, provider: str, kind: str, settings: Settings) -> bool:
+    """Whether the provider has room for one more generation of this kind. Call it in the
+    transaction that moves the job to its submitting stage, right before that move.
 
-    Takes a transaction-level advisory lock per provider, released when that transaction ends,
-    and counts in-flight jobs across tenants through provider_in_flight() (a SECURITY DEFINER
-    function that returns a count only).
+    Takes a transaction-level advisory lock per provider and kind, released when that transaction
+    ends, and counts in-flight jobs of the kind across tenants through provider_in_flight() (a
+    SECURITY DEFINER function that returns a count only). Images and clips have separate caps.
     """
     await db.execute(
-        select(func.pg_advisory_xact_lock(func.hashtextextended(_SUBMIT_LOCK_PREFIX + provider, 0)))
+        select(
+            func.pg_advisory_xact_lock(
+                func.hashtextextended(f"{_SUBMIT_LOCK_PREFIX}{provider}:{kind}", 0)
+            )
+        )
     )
-    in_flight = await db.scalar(select(func.provider_in_flight(provider)))
-    return (in_flight or 0) < settings.generation_max_in_flight_per_provider
+    in_flight = await db.scalar(select(func.provider_in_flight(provider, kind)))
+    cap = (
+        settings.video_max_in_flight_per_provider
+        if kind == JobKind.VIDEO_GENERATION
+        else settings.generation_max_in_flight_per_provider
+    )
+    return (in_flight or 0) < cap
 
 
 class CircuitBreaker:
@@ -102,16 +110,16 @@ class CircuitBreaker:
 
 
 class GuardedProvider:
-    # An ImageProvider whose estimates and submits go through a circuit breaker.
+    # An image or video provider whose estimates and submits go through a circuit breaker.
 
-    def __init__(self, inner: ImageProvider, breaker: CircuitBreaker) -> None:
+    def __init__(self, inner: GenerationProvider, breaker: CircuitBreaker) -> None:
         self.inner = inner
         self.name = inner.name
         self.model = inner.model
         self.is_simulated = inner.is_simulated
         self._breaker = breaker
 
-    async def estimate_cost_usd(self, request: ImageRequest) -> Decimal | None:
+    async def estimate_cost_usd(self, request: Any) -> Decimal | None:
         self._breaker.check()
         try:
             estimate = await self.inner.estimate_cost_usd(request)
@@ -121,7 +129,7 @@ class GuardedProvider:
         self._breaker.record(None)
         return estimate
 
-    async def submit(self, request: ImageRequest) -> SubmitResult:
+    async def submit(self, request: Any) -> SubmitResult:
         self._breaker.check()
         try:
             result = await self.inner.submit(request)
@@ -134,12 +142,12 @@ class GuardedProvider:
     async def get_status(self, provider_request_id: str) -> StatusResult:
         return await self.inner.get_status(provider_request_id)
 
-    async def fetch_output(self, result: StatusResult) -> FetchedImage:
+    async def fetch_output(self, result: StatusResult) -> Any:
         return await self.inner.fetch_output(result)
 
 
 def guard_providers(
-    providers: Mapping[str, ImageProvider],
+    providers: Mapping[str, GenerationProvider],
     settings: Settings,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, GuardedProvider]:

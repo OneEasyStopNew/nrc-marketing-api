@@ -194,10 +194,10 @@ async def test_in_flight_count_spans_tenants_and_returns_only_a_number(
         await bind_tenant(db, world.b.tenant_id)
         in_flight = await db.scalar(text("SELECT provider_in_flight('simulator')"))
         assert await submit_slot_free(
-            db, "simulator", _settings(generation_max_in_flight_per_provider=2)
+            db, "simulator", "image_generation", _settings(generation_max_in_flight_per_provider=2)
         )
         assert not await submit_slot_free(
-            db, "simulator", _settings(generation_max_in_flight_per_provider=1)
+            db, "simulator", "image_generation", _settings(generation_max_in_flight_per_provider=1)
         )
 
     assert in_flight == 1
