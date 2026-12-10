@@ -6,7 +6,8 @@ Usage (runs as the database owner, MIGRATION_DATABASE_URL):
         --member <cognito-sub>=policy_approver
 
 Safe to re-run: an existing membership gets the given roles (replacing the old ones) and is
-reactivated. Roles live only in the database. The API reads them on every request and never
+reactivated. Several --member options for one sub add up: --member X=creator --member X=reviewer
+gives X both roles. Roles live only in the database. The API reads them on every request and never
 takes them from the token's cognito:groups claim, because groups apply to the whole user pool,
 not to one tenant.
 """
@@ -45,6 +46,16 @@ def parse_display_name(value: str) -> tuple[str, str]:
             f"expected <cognito-sub>=<name of 1-{MAX_DISPLAY_NAME} characters>, got {value!r}"
         )
     return sub, name
+
+
+def merge_members(members: Sequence[tuple[str, list[str]]]) -> list[tuple[str, list[str]]]:
+    # One entry per sub with every role given for it, in the order first given. Without this the
+    # upserts below would keep only the last --member of a sub.
+    merged: dict[str, list[str]] = {}
+    for sub, roles in members:
+        known = merged.setdefault(sub, [])
+        known.extend(role for role in roles if role not in known)
+    return list(merged.items())
 
 
 async def grant_access(
@@ -116,17 +127,18 @@ def main() -> None:
         "--display-name", type=parse_display_name, action="append", default=[], metavar="SUB=NAME"
     )
     args = parser.parse_args()
+    members = merge_members(args.member)
     display_names = dict(args.display_name)
-    unknown = sorted(display_names.keys() - {sub for sub, _ in args.member})
+    unknown = sorted(display_names.keys() - {sub for sub, _ in members})
     if unknown:
         parser.error(f"--display-name given for subs without --member: {unknown}")
     try:
-        study_ids = asyncio.run(_run(args.tenant_id, args.member, display_names))
+        study_ids = asyncio.run(_run(args.tenant_id, members, display_names))
     except UnknownTenantError as err:
         parser.error(str(err))
     result = {
         "tenant_id": str(args.tenant_id),
-        "members": {sub: roles for sub, roles in args.member},
+        "members": dict(members),
         "study_ids": [str(study_id) for study_id in study_ids],
     }
     print(json.dumps(result, indent=2))

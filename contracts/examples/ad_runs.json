@@ -1,5 +1,5 @@
 {
-  "_note": "NRC-52 sample responses for running a published Page post as a Meta ad. Validated against the API schemas by tests/test_contract.py. Every id, name and time is synthetic. Money is in the currency's basic unit (cents for USD). Flow: PUT /studies/{id}/ad-settings (admin: IRB number, monthly cap) -> POST /ad-runs (publisher, Idempotency-Key) creates campaign, ad set, creative and ad, all PAUSED -> POST /ad-runs/{id}/activate (a second person with approval:decide, If-Match) -> pause / resume / budget-change. See docs/ads.md.",
+  "_note": "NRC-52 sample responses for running a published Page post as a Meta ad. Validated against the API schemas by tests/test_contract.py. Every id, name and time is synthetic. Money is in the currency's basic unit (cents for USD). Flow: PUT /studies/{id}/ad-settings (admin: monthly cap, optional IRB number; NRC-65: a study with no IRB number can still advertise, irb_number is null) -> POST /ad-runs (publisher, Idempotency-Key) creates campaign, ad set, creative and ad, all PAUSED -> POST /ad-runs/{id}/activate (a second person with approval:decide, If-Match) -> pause / resume / budget-change. See docs/ads.md.",
   "ad_run_created_paused": {
     "request": "POST /v1/marketing/ad-runs  Idempotency-Key: 6f1d...  {\"publication_id\": \"b2e4c6a8-1d3f-4a5b-8c7d-9e0f1a2b3c4d\", \"audience\": {\"site_key\": \"doral\", \"radius_miles\": 15, \"age_min\": 40, \"age_max\": 65}, \"budget_type\": \"DAILY\", \"budget_amount\": 2000, \"start_at\": \"2026-12-15T14:00:00Z\", \"end_at\": \"2026-12-22T14:00:00Z\"}",
     "status": 201,
@@ -496,6 +496,35 @@
       "version": 2,
       "updated_by": "admin-sub-5b20",
       "updated_at": "2026-12-11T08:15:00Z"
+    }
+  },
+  "study_ad_settings_without_irb": {
+    "request": "PUT /v1/marketing/studies/2c4e6a8b-0d1f-4a3c-9e5b-7d9f1b3c5e7a/ad-settings  {\"monthly_spend_cap\": 80000, \"currency\": \"USD\"}",
+    "status": 200,
+    "schema": "StudyAdSettingsRead",
+    "body": {
+      "study_id": "2c4e6a8b-0d1f-4a3c-9e5b-7d9f1b3c5e7a",
+      "irb_number": null,
+      "monthly_spend_cap": 80000,
+      "currency": "USD",
+      "version": 1,
+      "updated_by": "admin-sub-5b20",
+      "updated_at": "2026-12-11T08:20:00Z"
+    }
+  },
+  "ad_not_allowed_spend_cap_missing": {
+    "request": "POST /v1/marketing/ad-runs  Idempotency-Key: 6f1c...  (the study has no ad settings yet)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "AD_NOT_ALLOWED",
+      "message": "Set the study's monthly ad spend cap before advertising.",
+      "request_id": "req-8d2f41c7",
+      "details": {
+        "reason": "SPEND_CAP_MISSING",
+        "study_id": "2c4e6a8b-0d1f-4a3c-9e5b-7d9f1b3c5e7a"
+      },
+      "retryable": false
     }
   }
 }

@@ -7,7 +7,7 @@ from enum import StrEnum
 from typing import Annotated, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, StringConstraints, model_validator
+from pydantic import AwareDatetime, BeforeValidator, Field, StringConstraints, model_validator
 
 from app.core.config import AdsMode
 from app.models.ad_runs import (
@@ -26,6 +26,16 @@ CampaignCode = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$"
 IrbNumber = Annotated[
     str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9 ./_-]{1,63}$")
 ]
+
+
+def _blank_to_none(value: object) -> object:
+    # NRC-65: a cleared IRB field in the form arrives as "" or spaces; store it as no IRB number.
+    if isinstance(value, str) and not value.strip():
+        return None
+    return value
+
+
+OptionalIrbNumber = Annotated[IrbNumber | None, BeforeValidator(_blank_to_none)]
 
 
 class AdAudienceInput(RequestModel):
@@ -74,7 +84,11 @@ class AdStopCreate(RequestModel):
 
 
 class StudyAdSettingsWrite(RequestModel):
-    irb_number: IrbNumber = Field(description="The study's IRB number as on its approval letter.")
+    irb_number: OptionalIrbNumber = Field(
+        default=None,
+        description="NRC-65: optional. The study's IRB number as on its approval letter; leave "
+        "it out (or send null or blank) when the study has none. Ads never wait for it.",
+    )
     monthly_spend_cap: int = Field(
         ge=100, le=MAX_BUDGET, description="Most the study may spend on ads per calendar month."
     )
@@ -83,7 +97,7 @@ class StudyAdSettingsWrite(RequestModel):
 
 class StudyAdSettingsRead(ApiModel):
     study_id: UUID
-    irb_number: str
+    irb_number: str | None = Field(description="Null when the study has no IRB number.")
     monthly_spend_cap: int
     currency: str
     version: int
