@@ -147,3 +147,24 @@ class StudyImportReport(ApiModel):
     unchanged: int
     refused: int
     rows: list[StudyImportRow]
+
+
+class StudyImportRunRead(ApiModel):
+    """One committed CSV import: who ran it, when, the file's sha256 and its row counts."""
+
+    id: UUID
+    run_by: str = Field(description="The user id of the admin who ran the import.")
+    run_at: datetime
+    file_sha256: str = Field(description="The sha256 of the file's text; the file is not kept.")
+    created: int
+    new_version: int
+    unchanged: int
+    refused: int
+    refused_whole: bool = Field(
+        description="true when a row was refused, so nothing in the file was saved."
+    )
+
+
+class StudyImportRunPage(ApiModel):
+    items: list[StudyImportRunRead]
+    next_cursor: datetime | None = Field(description="Pass as cursor for the next (older) page.")

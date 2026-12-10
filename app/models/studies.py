@@ -102,6 +102,34 @@ class StudySnapshot(Base):
         )
 
 
+class StudyImportRun(Base):
+    # One committed eClinPro CSV import (NRC-72): who ran it, when, the file's sha256 (never its
+    # content) and the row counts. Append-only: the API may only insert and read. A dry run
+    # writes none; a run refused whole (a refused row, nothing saved) is still recorded.
+
+    __tablename__ = "study_import_runs"
+    __table_args__ = (
+        Index("ix_study_import_runs_tenant_id_run_at", "tenant_id", "run_at"),
+        CheckConstraint("file_sha256 ~ '^[0-9a-f]{64}$'", name="file_sha256_hex"),
+        CheckConstraint(
+            "created >= 0 AND new_version >= 0 AND unchanged >= 0 AND refused >= 0",
+            name="counts_not_negative",
+        ),
+        CheckConstraint("refused_whole = (refused > 0)", name="refused_whole_when_refused"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, server_default=text("gen_random_uuid()"))
+    tenant_id: Mapped[UUID] = mapped_column(ForeignKey("tenants.id"))
+    run_by: Mapped[str] = mapped_column(String(200))
+    run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    file_sha256: Mapped[str] = mapped_column(String(64))
+    created: Mapped[int]
+    new_version: Mapped[int]
+    unchanged: Mapped[int]
+    refused: Mapped[int]
+    refused_whole: Mapped[bool]
+
+
 def recruitment_phase(
     status: RecruitmentStatus,
     starts_at: datetime | None,

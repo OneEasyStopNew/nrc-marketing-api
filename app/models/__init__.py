@@ -39,7 +39,7 @@ from app.models.social_access import (
     SocialSet,
     SocialSetAccount,
 )
-from app.models.studies import Study, StudySnapshot
+from app.models.studies import Study, StudyImportRun, StudySnapshot
 from app.models.tenancy import Membership, MembershipStudy, Tenant
 from app.models.threads import ThreadsConnectSession
 from app.models.tiktok import TikTokAccountProfile, TikTokConnectSession
@@ -119,6 +119,7 @@ __all__ = [
     "StorageCleanupIntent",
     "Study",
     "StudyAdSettings",
+    "StudyImportRun",
     "StudySnapshot",
     "Tenant",
     "TenantAdControl",

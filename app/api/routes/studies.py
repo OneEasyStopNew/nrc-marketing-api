@@ -4,6 +4,7 @@ from typing import Annotated, Any, Final
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response, status
+from pydantic import AwareDatetime
 
 from app.api.deps import CreativeReader, DbSession, TenantCtx, require_capability
 from app.auth.access import Capability, TenantContext
@@ -13,6 +14,7 @@ from app.schemas.study_admin import (
     StudyCreate,
     StudyImportReport,
     StudyImportRequest,
+    StudyImportRunPage,
     StudySaved,
     StudySaveResult,
     StudySnapshotWrite,
@@ -77,6 +79,25 @@ async def import_studies(
     body: StudyImportRequest, ctx: StudyAdmin, db: DbSession
 ) -> StudyImportReport:
     return await study_admin.import_csv(db, ctx, body)
+
+
+# Before /studies/{study_id}, so "imports" is never read as a study id.
+@router.get(
+    "/studies/imports",
+    summary="Committed CSV imports, newest first",
+    description="Admins only. One record per import sent with commit true: who ran it, when, "
+    "the file's sha256 (the file is not kept) and its row counts. A run refused whole saved "
+    "nothing; its counts are what the report said. Dry runs are not recorded.",
+)
+async def list_study_imports(
+    ctx: StudyAdmin,
+    db: DbSession,
+    cursor: Annotated[
+        AwareDatetime | None, Query(description="next_cursor from the last page.")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> StudyImportRunPage:
+    return await study_admin.list_import_runs(db, ctx, before=cursor, limit=limit)
 
 
 @router.post(

@@ -403,6 +403,108 @@
         }
       }
     },
+    "/v1/marketing/studies/imports": {
+      "get": {
+        "tags": [
+          "studies"
+        ],
+        "summary": "Committed CSV imports, newest first",
+        "description": "Admins only. One record per import sent with commit true: who ran it, when, the file's sha256 (the file is not kept) and its row counts. A run refused whole saved nothing; its counts are what the report said. Dry runs are not recorded.",
+        "operationId": "list_study_imports",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyImportRunPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/studies/{study_id}/snapshots": {
       "post": {
         "tags": [
@@ -34852,6 +34954,95 @@
           "refused"
         ],
         "title": "StudyImportRowResult"
+      },
+      "StudyImportRunPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StudyImportRunRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Pass as cursor for the next (older) page."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "StudyImportRunPage"
+      },
+      "StudyImportRunRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "run_by": {
+            "type": "string",
+            "title": "Run By",
+            "description": "The user id of the admin who ran the import."
+          },
+          "run_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Run At"
+          },
+          "file_sha256": {
+            "type": "string",
+            "title": "File Sha256",
+            "description": "The sha256 of the file's text; the file is not kept."
+          },
+          "created": {
+            "type": "integer",
+            "title": "Created"
+          },
+          "new_version": {
+            "type": "integer",
+            "title": "New Version"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged"
+          },
+          "refused": {
+            "type": "integer",
+            "title": "Refused"
+          },
+          "refused_whole": {
+            "type": "boolean",
+            "title": "Refused Whole",
+            "description": "true when a row was refused, so nothing in the file was saved."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "run_by",
+          "run_at",
+          "file_sha256",
+          "created",
+          "new_version",
+          "unchanged",
+          "refused",
+          "refused_whole"
+        ],
+        "title": "StudyImportRunRead",
+        "description": "One committed CSV import: who ran it, when, the file's sha256 and its row counts."
       },
       "StudyPage": {
         "properties": {

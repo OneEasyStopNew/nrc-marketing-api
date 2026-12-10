@@ -24,7 +24,13 @@ caller's user id) and `recorded_via` (`api`, `import` or `script`).
 | --- | --- |
 | `POST /v1/marketing/studies` | Create a study with snapshot version 1 (201). A source id that already has a study: 409 `STUDY_SNAPSHOT_REFUSED`, reason `STUDY_EXISTS`. Leave out `external_ref` for a study not in eClinPro; it gets `app-…`. |
 | `POST /v1/marketing/studies/{id}/snapshots` | Save edited facts as the next version (201), or `unchanged` (200). Facts changed back to an older version's become a new version. |
-| `POST /v1/marketing/studies/import` | Check an eClinPro CSV (`commit` false, the default) or save it (`commit` true). Saved only if no row is refused; otherwise nothing is written. |
+| `POST /v1/marketing/studies/import` | Check an eClinPro CSV (`commit` false, the default) or save it (`commit` true). Saved only if no row is refused; otherwise no study is written. |
+| `GET /v1/marketing/studies/imports` | Committed imports, newest first: who ran each, when, the file's sha256 (the file is not kept), the row counts and `refused_whole`. |
+
+Every import sent with `commit` true leaves one append-only record in `study_import_runs`. A saved
+file's record commits with its studies. A file refused whole (a refused row) keeps nothing, and
+its record is then committed on its own. A dry run, or a file rejected with 422 before any row is
+checked, leaves no record. The API may only read and insert these records.
 
 `source_ref` (the source version) is optional on every call. Left out, the server derives it from
 the content, so a re-run of the same file or the same edit reports `unchanged`.

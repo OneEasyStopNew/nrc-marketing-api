@@ -1,18 +1,23 @@
 # Studies from the app (NRC-72): create, edit as a new snapshot, and the eClinPro CSV import.
 
+import hashlib
 from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.db.session import bind_tenant
 from app.models import Membership, MembershipStudy
 from app.services.domain_events import STUDY_CHANGED_EVENT
-from tests.conftest import AuthHeaders, World, owner_session, owner_sql
+from tests.conftest import AuthHeaders, World, app_session, owner_session, owner_sql
 
 STUDIES = "/v1/marketing/studies"
 IMPORT = f"{STUDIES}/import"
+IMPORTS = f"{STUDIES}/imports"
 APPROVER = "irb.office@nrc-research.example"
 APPROVED_AT = "2026-12-01T15:00:00+00:00"
 CSV_HEADER = (
@@ -553,3 +558,123 @@ async def test_files_that_are_not_study_csvs_are_refused(
     assert empty.json()["details"]["reason"] == "EMPTY"
     assert short.json()["details"]["reason"] == "ROW_LENGTH"
     assert {missing.status_code, empty.status_code, short.status_code} == {422}
+
+
+# The import run record (NRC-72): one append-only row per import sent with commit true.
+
+
+async def _import_runs(connection: AsyncConnection, tenant_id: UUID) -> list[Any]:
+    # As the owner, so the count names the tenant rather than trusting RLS.
+    return await owner_sql(
+        connection,
+        tenant_id,
+        "SELECT run_by, file_sha256, created, new_version, unchanged, refused, refused_whole "
+        "FROM study_import_runs WHERE tenant_id = :t ORDER BY run_at, created DESC",
+        {"t": tenant_id},
+    )
+
+
+async def test_each_committed_import_leaves_one_run_record_and_a_dry_run_none(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, admin: dict[str, str]
+) -> None:
+    dry = await client.post(IMPORT, headers=admin, json=_import(THREE))
+    after_dry = await _import_runs(connection, world.a.tenant_id)
+    await client.post(IMPORT, headers=admin, json=_import(THREE, commit=True))
+    await client.post(IMPORT, headers=admin, json=_import(THREE, commit=True))
+
+    listed = await client.get(IMPORTS, headers=admin)
+
+    assert dry.status_code == 200, dry.text
+    assert after_dry == []
+    sha = hashlib.sha256(THREE.encode()).hexdigest()
+    assert sha == dry.json()["file_sha256"]
+    runs = await _import_runs(connection, world.a.tenant_id)
+    assert [tuple(r) for r in runs] == [
+        ("admin-a", sha, 3, 0, 0, 0, False),
+        ("admin-a", sha, 0, 0, 3, 0, False),
+    ]
+    assert listed.status_code == 200, listed.text
+    items = listed.json()["items"]
+    assert sorted((i["created"], i["unchanged"], i["refused_whole"]) for i in items) == [
+        (0, 3, False),
+        (3, 0, False),
+    ]
+    assert {i["run_by"] for i in items} == {"admin-a"}
+    assert {i["file_sha256"] for i in items} == {sha}
+    assert listed.json()["next_cursor"] is None
+
+
+async def test_an_import_refused_whole_is_recorded_alone(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, admin: dict[str, str]
+) -> None:
+    await client.post(IMPORT, headers=admin, json=_import(THREE, commit=True))
+    before = await _footprint(connection, world.a.tenant_id)
+    mixed = _csv(
+        _row("ECP-301102", "Asthma study (adults)"),
+        _row("ECP-301104", "Eczema study"),
+        _row("ECP-301105", "Gout study", claims="no key here"),
+    )
+    # A file refused before any row is read (422) has no counts, so it writes no record.
+    patient = CSV_HEADER.rstrip("\n") + ",Patient Name\n"
+
+    refused = await client.post(IMPORT, headers=admin, json=_import(mixed, commit=True))
+    rejected = await client.post(IMPORT, headers=admin, json=_import(patient, commit=True))
+
+    assert refused.json()["committed"] is False
+    assert rejected.status_code == 422, rejected.text
+    # The studies rolled back; only the record of the refused run was committed.
+    assert await _footprint(connection, world.a.tenant_id) == before
+    runs = await _import_runs(connection, world.a.tenant_id)
+    sha = hashlib.sha256(mixed.encode()).hexdigest()
+    assert [tuple(r) for r in runs][1:] == [("admin-a", sha, 1, 1, 0, 1, True)]
+
+
+async def test_another_tenant_can_not_see_or_change_import_runs(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    admin: dict[str, str],
+) -> None:
+    async with owner_session(connection, world.b.tenant_id) as db:
+        db.add(Membership(tenant_id=world.b.tenant_id, user_sub="admin-b", roles=["admin"]))
+    await client.post(IMPORT, headers=admin, json=_import(THREE, commit=True))
+
+    listed_b = await client.get(IMPORTS, headers=auth("admin-b", world.b.tenant_id))
+    creator = await client.get(IMPORTS, headers=auth("creator-a", world.a.tenant_id))
+    outsider = await client.get(IMPORTS, headers=auth("admin-b", world.a.tenant_id))
+    seen: dict[UUID, int] = {}
+    for tenant_id in (world.a.tenant_id, world.b.tenant_id):
+        async with app_session(connection) as db:
+            await bind_tenant(db, tenant_id)
+            seen[tenant_id] = int(
+                await db.scalar(text("SELECT count(*) FROM study_import_runs")) or 0
+            )
+
+    assert listed_b.status_code == 200, listed_b.text
+    assert listed_b.json()["items"] == []
+    assert (creator.status_code, outsider.status_code) == (403, 403)
+    assert seen == {world.a.tenant_id: 1, world.b.tenant_id: 0}
+
+
+async def test_the_api_role_can_not_change_or_remove_import_runs(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, admin: dict[str, str]
+) -> None:
+    await client.post(IMPORT, headers=admin, json=_import(THREE, commit=True))
+    refused = [
+        ("UPDATE study_import_runs SET refused_whole = true, refused = 1", {}, "permission denied"),
+        ("DELETE FROM study_import_runs", {}, "permission denied"),
+        (
+            "INSERT INTO study_import_runs (tenant_id, run_by, file_sha256, created, new_version,"
+            " unchanged, refused, refused_whole) VALUES (:t, 'x', :sha, 0, 0, 0, 0, false)",
+            {"t": world.b.tenant_id, "sha": "0" * 64},
+            "row-level security",
+        ),
+    ]
+    for statement, params, error in refused:
+        async with app_session(connection) as db:
+            await bind_tenant(db, world.a.tenant_id)
+            with pytest.raises(DBAPIError, match=error):
+                await db.execute(text(statement), params)
+
+    assert len(await _import_runs(connection, world.a.tenant_id)) == 1

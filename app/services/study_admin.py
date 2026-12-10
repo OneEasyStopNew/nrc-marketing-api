@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import TenantContext
 from app.core.errors import NotFoundError, StudyFileRejectedError, StudySnapshotRefusedError
-from app.models import Membership, MembershipStudy, Study, StudySnapshot
+from app.models import Membership, MembershipStudy, Study, StudyImportRun, StudySnapshot
 from app.models.enums import StudyRecordedVia
 from app.schemas.study_admin import (
     StudyCreate,
@@ -34,10 +34,13 @@ from app.schemas.study_admin import (
     StudyImportRequest,
     StudyImportRow,
     StudyImportRowResult,
+    StudyImportRunPage,
+    StudyImportRunRead,
     StudySaved,
     StudySaveResult,
     StudySnapshotWrite,
 )
+from app.services.paging import newest_first_page
 from app.services.study_import import (
     ImportOutcome,
     ImportResult,
@@ -237,11 +240,13 @@ async def import_csv(
             )
         )
 
-    refused = sum(row.result is StudyImportRowResult.REFUSED for row in report)
+    counts = {result: 0 for result in StudyImportRowResult}
+    for row in report:
+        counts[row.result] += 1
+    refused = counts[StudyImportRowResult.REFUSED]
     committed = body.commit and refused == 0
-    if committed:
-        await db.commit()
-    else:
+    file_sha256 = hashlib.sha256(body.csv.encode()).hexdigest()
+    if not committed:
         # A dry run, or a refused row: nothing is kept, and new studies have no id yet.
         await db.rollback()
         report = [
@@ -250,7 +255,11 @@ async def import_csv(
             else row
             for row in report
         ]
-    file_sha256 = hashlib.sha256(body.csv.encode()).hexdigest()
+    if body.commit:
+        # Saved: the record commits with the studies. Refused whole: the rollback above kept
+        # nothing, so the record commits alone, in its own transaction.
+        db.add(_import_run(ctx, file_sha256, counts))
+        await db.commit()
     logger.info(
         "study csv import",
         extra={
@@ -262,9 +271,6 @@ async def import_csv(
             "refused": refused,
         },
     )
-    counts = {result: 0 for result in StudyImportRowResult}
-    for row in report:
-        counts[row.result] += 1
     return StudyImportReport(
         committed=committed,
         file_sha256=file_sha256,
@@ -273,6 +279,39 @@ async def import_csv(
         unchanged=counts[StudyImportRowResult.UNCHANGED],
         refused=refused,
         rows=report,
+    )
+
+
+async def list_import_runs(
+    db: AsyncSession, ctx: TenantContext, *, before: datetime | None, limit: int
+) -> StudyImportRunPage:
+    page, next_cursor = await newest_first_page(
+        db,
+        select(StudyImportRun).where(StudyImportRun.tenant_id == ctx.tenant_id),
+        created_at=StudyImportRun.run_at,
+        row_id=StudyImportRun.id,
+        sort_key=lambda row: (row[0].run_at, row[0].id),
+        before=before,
+        limit=limit,
+    )
+    return StudyImportRunPage(
+        items=[StudyImportRunRead.model_validate(row[0]) for row in page], next_cursor=next_cursor
+    )
+
+
+def _import_run(
+    ctx: TenantContext, file_sha256: str, counts: Mapping[StudyImportRowResult, int]
+) -> StudyImportRun:
+    refused = counts[StudyImportRowResult.REFUSED]
+    return StudyImportRun(
+        tenant_id=ctx.tenant_id,
+        run_by=ctx.principal.sub,
+        file_sha256=file_sha256,
+        created=counts[StudyImportRowResult.CREATED],
+        new_version=counts[StudyImportRowResult.NEW_VERSION],
+        unchanged=counts[StudyImportRowResult.UNCHANGED],
+        refused=refused,
+        refused_whole=refused > 0,
     )
 
 
