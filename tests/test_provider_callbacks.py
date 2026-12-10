@@ -6,7 +6,7 @@ import hashlib
 import hmac
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 from uuid import UUID, uuid4
@@ -16,9 +16,10 @@ import pytest
 from pydantic import HttpUrl, SecretStr
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.api.routes.channel_accounts import get_meta_config, get_meta_graph
+from app.api.routes.provider_callbacks import _MAX_BODY_BYTES, FORM
 from app.core.config import Settings, get_settings
 from app.core.errors import InvalidSignedRequestError
 from app.db.session import bind_tenant
@@ -38,6 +39,7 @@ from app.services import channel_capabilities
 from app.services.channel_accounts import require_config
 from app.services.dispatch_gate import check_dispatch
 from app.services.provider_callbacks import parse_signed_request, user_ref
+from tests import conftest
 from tests.conftest import AuthHeaders, Sessions, World, app_session, owner_session
 from tests.meta_world import FakeGraph, _config, _connect
 from tests.social_world import API, Api, seed_social_world
@@ -503,6 +505,111 @@ async def test_a_json_body_is_not_a_signed_request(client: httpx.AsyncClient) ->
     response = await client.post(f"{META}/deauthorize", json={"signed_request": sign(payload())})
 
     assert response.status_code == 400
+
+
+def _padded_form(size: int) -> bytes:
+    # A valid signed_request plus a filler field, exactly size bytes long.
+    head = f"signed_request={sign(payload())}&pad=".encode()
+    return head + b"x" * (size - len(head))
+
+
+@pytest.fixture
+def db_opens(monkeypatch: pytest.MonkeyPatch) -> list[None]:
+    # One entry per request DB session the API opens (the client fixture builds them here).
+    opened: list[None] = []
+    real = conftest.app_session
+
+    def counting(conn: AsyncConnection) -> AsyncSession:
+        opened.append(None)
+        return real(conn)
+
+    monkeypatch.setattr(conftest, "app_session", counting)
+    return opened
+
+
+async def _assert_untouched(
+    connection: AsyncConnection, world: World, people: dict[str, UUID]
+) -> None:
+    (account,) = await _rows(connection, world.a.tenant_id, ChannelAccount, people["a_fb"])
+    assert account.state is AccountState.CONNECTED
+
+
+async def test_an_oversized_chunked_body_is_refused_before_any_db_work(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    people: dict[str, UUID],
+    db_opens: list[None],
+) -> None:
+    body = _padded_form(_MAX_BODY_BYTES + 1)
+    pulled: list[int] = []
+
+    async def chunks() -> AsyncIterator[bytes]:
+        # 1 KiB at a time, then far more than the limit: the route must stop pulling early.
+        for start in range(0, len(body), 1024):
+            pulled.append(start)
+            yield body[start : start + 1024]
+        for _ in range(1000):
+            pulled.append(-1)
+            yield b"x" * 1024
+
+    response = await client.post(
+        f"{META}/deauthorize", content=chunks(), headers={"Content-Type": FORM}
+    )
+
+    assert response.request.headers.get("content-length") is None
+    assert response.request.headers["transfer-encoding"] == "chunked"
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "INVALID_SIGNED_REQUEST"
+    assert len(pulled) <= len(body) // 1024 + 1
+    assert db_opens == []
+    await _assert_untouched(connection, world, people)
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        pytest.param(None, id="honest-content-length"),
+        pytest.param("100", id="understated-content-length"),
+        pytest.param("9" * 5000, id="absurd-content-length"),
+    ],
+)
+async def test_an_oversized_body_is_refused_whatever_content_length_says(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    people: dict[str, UUID],
+    db_opens: list[None],
+    declared: str | None,
+) -> None:
+    headers = {"Content-Type": FORM}
+    if declared is not None:
+        headers["Content-Length"] = declared
+
+    response = await client.post(
+        f"{META}/deauthorize", content=_padded_form(_MAX_BODY_BYTES + 100), headers=headers
+    )
+
+    assert response.request.headers["content-length"] == (declared or str(_MAX_BODY_BYTES + 100))
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "INVALID_SIGNED_REQUEST"
+    assert db_opens == []
+    await _assert_untouched(connection, world, people)
+
+
+async def test_a_body_of_exactly_the_maximum_size_is_accepted(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, people: dict[str, UUID]
+) -> None:
+    body = _padded_form(_MAX_BODY_BYTES)
+
+    response = await client.post(
+        f"{META}/deauthorize", content=body, headers={"Content-Type": FORM}
+    )
+
+    assert len(body) == _MAX_BODY_BYTES
+    assert response.status_code == 204, response.text
+    (account,) = await _rows(connection, world.a.tenant_id, ChannelAccount, people["a_fb"])
+    assert account.state is AccountState.DISCONNECTED
 
 
 async def test_callbacks_answer_501_without_the_app_secret(

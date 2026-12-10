@@ -3,8 +3,9 @@
 # credential. See docs/meta-accounts.md and docs/threads-accounts.md.
 
 import logging
+import re
 from datetime import UTC, datetime
-from typing import Annotated, Any, Final
+from typing import Annotated, Any, Final, NoReturn
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, Path, Request, Response, status
@@ -12,7 +13,11 @@ from pydantic import SecretStr
 
 from app.api.deps import DbSession, SettingsDep
 from app.core.config import Settings
-from app.core.errors import FeatureNotAvailableError, NotFoundError
+from app.core.errors import (
+    FeatureNotAvailableError,
+    InvalidSignedRequestError,
+    NotFoundError,
+)
 from app.models.data_deletion import DeletionProvider
 from app.schemas.common import ErrorBody
 from app.schemas.provider_callbacks import DataDeletionAccepted, DataDeletionStatusRead
@@ -54,17 +59,41 @@ _REJECTED: Final[dict[int | str, dict[str, Any]]] = {
 ConfirmationCode = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
 
 
+def _body_too_large() -> NoReturn:
+    logger.warning("signed_request rejected: body too large")
+    raise InvalidSignedRequestError
+
+
+async def _read_bounded_body(request: Request) -> bytes:
+    # Counted while it streams in, so a missing or understated Content-Length can't get a larger
+    # body buffered; past the limit the request stops here, before any parsing or DB work.
+    declared = request.headers.get("content-length")
+    if declared is not None and not (
+        re.fullmatch(r"[0-9]{1,9}", declared) and int(declared) <= _MAX_BODY_BYTES
+    ):
+        _body_too_large()
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > _MAX_BODY_BYTES:
+            _body_too_large()
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 async def signed_request_field(request: Request) -> str | None:
     """The signed_request form field, or None when the body is not exactly that form.
 
     Read by hand with the standard library: the project has no multipart parser, and Meta
     sends a plain urlencoded form. The parse is bounded (size, field count) and strict.
+
+    Raises:
+        InvalidSignedRequestError: the body is larger than a signed_request form can be.
     """
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != FORM:
         return None
-    body = await request.body()
-    if len(body) > _MAX_BODY_BYTES:
-        return None
+    body = await _read_bounded_body(request)
     try:
         fields = parse_qs(body.decode("ascii"), strict_parsing=True, max_num_fields=4)
     except ValueError:
@@ -73,6 +102,8 @@ async def signed_request_field(request: Request) -> str | None:
     return values[0] if values is not None and len(values) == 1 else None
 
 
+# First parameter on every POST route: FastAPI resolves dependencies in order, so an
+# oversized body is refused before the DB session dependency runs.
 SignedRequestField = Annotated[str | None, Depends(signed_request_field)]
 
 
