@@ -14,7 +14,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.api.deps import get_approval_rules
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.main import create_app
 from app.services.channel_accounts import CALLBACK_PATH, meta_config
 from app.services.providers.meta_publisher import HttpMetaPublisher
@@ -150,8 +150,12 @@ def test_staging_meta_callback_is_the_registered_uri_on_a_path_the_api_serves(
     assert config.mode == "development"
     path = urlsplit(config.redirect_uri).path
     assert path == STAGE_PREFIX + CALLBACK_PATH
-    # The app mounts the callback outside /v1, where API Gateway sends it.
-    assert create_app().url_path_for(CALLBACK_ROUTE) == CALLBACK_PATH
+    # The app mounts the callback outside /v1, where API Gateway sends it. Building it caches
+    # settings read from the staging env; cleared so later tests don't run on them.
+    try:
+        assert create_app().url_path_for(CALLBACK_ROUTE) == CALLBACK_PATH
+    finally:
+        get_settings.cache_clear()
 
 
 async def test_staging_publishes_live_through_the_approval_guard(
@@ -289,3 +293,33 @@ def test_staging_ad_spend_settings_start_the_sync(monkeypatch: pytest.MonkeyPatc
     assert staging_keys <= fields
     assert settings.ad_spend_sync_enabled is True
     check_ad_spend_settings(settings)
+
+
+USAGE_TEMPLATE: Final = CHART / "templates" / "usage-reconcile-cronjob.yaml"
+
+
+def _usage_value(key: str) -> str:
+    match = re.search(rf"^  {key}: (.+)$", _section("values.yaml", "usageReconcile"), re.M)
+    assert match is not None, f"values.yaml usageReconcile has no {key}"
+    return match.group(1).strip().strip('"')
+
+
+def test_usage_reconcile_runs_its_module_hourly_without_overlap() -> None:
+    template = USAGE_TEMPLATE.read_text(encoding="utf-8")
+    match = re.search(r'command: \["python", "-m", "([a-z_.]+)"\]', template)
+
+    assert match is not None
+    assert match.group(1) == "app.workers.usage_reconcile"
+    assert importlib.util.find_spec(match.group(1)) is not None
+    assert "concurrencyPolicy: Forbid" in template
+    assert "restartPolicy: Never" in template
+    assert _usage_value("backoffLimit") == "0"
+    minute, hour, *rest = _usage_value("schedule").split()
+    assert (minute.isdigit(), hour, rest) == (True, "*", ["*", "*", "*"])
+
+
+def test_usage_reconcile_is_off_by_default_and_outlives_its_fetch() -> None:
+    assert _usage_value("enabled") == "false"
+    timeout = float(Settings.model_fields["usage_reconcile_timeout_seconds"].default)
+    # The job deadline leaves the report fetch its whole timeout plus the database steps.
+    assert int(_usage_value("activeDeadlineSeconds")) > timeout * 2

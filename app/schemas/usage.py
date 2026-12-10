@@ -12,6 +12,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field
 
+from app.models.enums import BillingAlertKind
 from app.models.usage import NOTE_MAX_CHARS, BalanceEntryKind
 from app.schemas.analytics import UsdAmount
 from app.schemas.common import ApiModel, RequestModel
@@ -222,3 +223,30 @@ class PriceList(ApiModel):
     currency: Literal["USD"] = "USD"
     as_of: datetime = Field(description="When the prices were last checked with the provider.")
     items: list[Price]
+
+
+class BillingAlertRead(ApiModel):
+    id: UUID
+    kind: BillingAlertKind = Field(
+        description="LOW_BALANCE: what is left after running generations is at or below "
+        "low_threshold. STALE_SNAPSHOT: the latest console figure is older than "
+        "USAGE_SNAPSHOT_MAX_AGE_HOURS; record a new one. RECHARGE_NEEDED: the provider refused a "
+        "generation for lack of funds since the latest figure or top-up; add funds in its "
+        "console, then record the top-up. UNCONFIRMED_USAGE: billed generations the provider's "
+        "usage report has not confirmed after USAGE_UNCONFIRMED_ALERT_HOURS; they stay counted "
+        "at their estimate."
+    )
+    opened_at: datetime
+    cleared_at: datetime | None = Field(description="Null while the alert is open.")
+    amount: UsdAmount | None = Field(
+        description="LOW_BALANCE only: what was left when the alert opened."
+    )
+    count: int | None = Field(
+        description="UNCONFIRMED_USAGE only: generations unconfirmed when the alert opened."
+    )
+
+
+class BillingAlertList(ApiModel):
+    items: list[BillingAlertRead] = Field(
+        description="Open alerts first, then the most recently cleared; at most 50."
+    )

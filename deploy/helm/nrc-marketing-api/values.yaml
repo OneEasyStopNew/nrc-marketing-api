@@ -293,6 +293,38 @@ adSpendSync:
   nodeSelector: {}
   tolerations: []
 
+# Usage reconciliation (NRC-42, NRC-43): Higgsfield's hourly usage report against billed jobs,
+# computed balances and billing alerts. Needs env.USAGE_RECONCILE_ENABLED=true as well, live
+# generation mode and the Higgsfield key (HIGGSFIELD_SECRET_ID, as the connector worker reads it).
+usageReconcile:
+  enabled: false
+  # CronJob name; empty means <release>-usage-reconcile.
+  name: ""
+  # Hourly, off the quarter hours the other jobs use. A run reads whole hours that ended at least
+  # USAGE_RECONCILE_LAG_MINUTES ago, so the minute only shifts which hours are new to it.
+  schedule: "41 * * * *"
+  timeZone: Etc/UTC
+  # A missed run is skipped; the next one an hour later reads the same hours again.
+  startingDeadlineSeconds: 600
+  # Above USAGE_RECONCILE_TIMEOUT_SECONDS (120) plus the database steps.
+  activeDeadlineSeconds: 900
+  # No retry in place: a failed run is recorded and the next run repeats it.
+  backoffLimit: 0
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  terminationGracePeriodSeconds: 30
+  serviceAccount:
+    # Not created by the chart. Empty means the connector worker's account, which may read the
+    # Higgsfield key secret.
+    name: ""
+  resources:
+    # One Python process (about 300 MB with the app loaded); the report is at most
+    # USAGE_RECONCILE_MAX_PAGES pages of 100 hours.
+    requests: {cpu: 100m, memory: 384Mi}
+    limits: {memory: 768Mi}
+  nodeSelector: {}
+  tolerations: []
+
 # NetworkPolicies (templates/networkpolicies.yaml): default deny for every pod of the release,
 # then only what each workload uses. Off by default: enforcement needs the VPC CNI network
 # policy agent (vpc-cni add-on, enableNetworkPolicy=true), and the CIDRs below come from infra.

@@ -100,13 +100,37 @@ def is_stale(age_seconds: int, max_age_hours: int) -> bool:
 # ---- Balance
 
 
-async def balance(
-    db: AsyncSession, ctx: TenantContext, settings: Settings, now: datetime
-) -> Balance:
-    provider = provider_name(settings)
+@dataclass(frozen=True, slots=True)
+class BalanceFigures:
+    """One tenant's balance figures in micro-USD, as GET /usage/balance and the hourly
+    reconciliation (its COMPUTED record) both read them."""
+
+    reserved: int
+    # The latest console figure; None when nothing is recorded.
+    snapshot: ProviderBalanceEntry | None
+    top_ups: int = 0
+    last_top_up: datetime | None = None
+    billed: int = 0
+    last_billed: datetime | None = None
+    confirmed: int = 0
+    at_reserve: int = 0
+
+    @property
+    def amount(self) -> int | None:
+        # Signed: the API floors it at zero, a computed record keeps it as is.
+        if self.snapshot is None:
+            return None
+        return self.snapshot.amount_usd_micros + self.top_ups - self.billed
+
+    @property
+    def estimated(self) -> int:
+        return self.billed - self.confirmed - self.at_reserve
+
+
+async def balance_figures(db: AsyncSession, tenant_id: UUID, provider: str) -> BalanceFigures:
     reserved = await db.scalar(
         select(func.coalesce(func.sum(Job.provider_cost_estimate_usd_micros), 0)).where(
-            Job.tenant_id == ctx.tenant_id,
+            Job.tenant_id == tenant_id,
             Job.provider == provider,
             Job.provider_spend_state == SpendState.RESERVED,
         )
@@ -115,7 +139,7 @@ async def balance(
         await db.execute(
             select(ProviderBalanceEntry)
             .where(
-                ProviderBalanceEntry.tenant_id == ctx.tenant_id,
+                ProviderBalanceEntry.tenant_id == tenant_id,
                 ProviderBalanceEntry.provider == provider,
                 ProviderBalanceEntry.kind == BalanceEntryKind.SNAPSHOT,
             )
@@ -123,7 +147,56 @@ async def balance(
             .limit(1)
         )
     ).scalar_one_or_none()
-    reserved_usd = usd_from_micros(reserved or 0)
+    if snapshot is None:
+        return BalanceFigures(reserved=int(reserved or 0), snapshot=None)
+    top_ups = (
+        await db.execute(
+            select(
+                func.coalesce(func.sum(ProviderBalanceEntry.amount_usd_micros), 0),
+                func.max(ProviderBalanceEntry.as_of),
+            ).where(
+                ProviderBalanceEntry.tenant_id == tenant_id,
+                ProviderBalanceEntry.provider == provider,
+                ProviderBalanceEntry.kind == BalanceEntryKind.TOP_UP,
+                ProviderBalanceEntry.as_of > snapshot.as_of,
+            )
+        )
+    ).one()
+    billed_at = func.coalesce(Job.completed_at, Job.updated_at)
+    billed = (
+        await db.execute(
+            select(
+                func.coalesce(func.sum(_billed_micros()), 0),
+                func.max(billed_at),
+                func.coalesce(func.sum(_billed_micros()).filter(_confirmed()), 0),
+                func.coalesce(func.sum(_billed_micros()).filter(_at_reserve()), 0),
+            ).where(
+                Job.tenant_id == tenant_id,
+                Job.provider == provider,
+                Job.provider_spend_state == SpendState.COMMITTED,
+                billed_at > snapshot.as_of,
+            )
+        )
+    ).one()
+    return BalanceFigures(
+        reserved=int(reserved or 0),
+        snapshot=snapshot,
+        top_ups=int(top_ups[0]),
+        last_top_up=top_ups[1],
+        billed=int(billed[0]),
+        last_billed=billed[1],
+        confirmed=int(billed[2]),
+        at_reserve=int(billed[3]),
+    )
+
+
+async def balance(
+    db: AsyncSession, ctx: TenantContext, settings: Settings, now: datetime
+) -> Balance:
+    provider = provider_name(settings)
+    figures = await balance_figures(db, ctx.tenant_id, provider)
+    snapshot = figures.snapshot
+    reserved_usd = usd_from_micros(figures.reserved)
     low_threshold = usd_from_micros(usd_micros(settings.usage_low_balance_usd))
     safety_micros = usd_micros(settings.usage_safety_reserve_usd)
     recharge_url = None if settings.usage_recharge_url is None else str(settings.usage_recharge_url)
@@ -148,41 +221,13 @@ async def balance(
             safety_reserve=usd_from_micros(safety_micros),
             available_to_spend=None,
         )
-    top_ups = (
-        await db.execute(
-            select(
-                func.coalesce(func.sum(ProviderBalanceEntry.amount_usd_micros), 0),
-                func.max(ProviderBalanceEntry.as_of),
-            ).where(
-                ProviderBalanceEntry.tenant_id == ctx.tenant_id,
-                ProviderBalanceEntry.provider == provider,
-                ProviderBalanceEntry.kind == BalanceEntryKind.TOP_UP,
-                ProviderBalanceEntry.as_of > snapshot.as_of,
-            )
-        )
-    ).one()
-    billed_at = func.coalesce(Job.completed_at, Job.updated_at)
-    billed = (
-        await db.execute(
-            select(
-                func.coalesce(func.sum(_billed_micros()), 0),
-                func.max(billed_at),
-                func.coalesce(func.sum(_billed_micros()).filter(_confirmed()), 0),
-                func.coalesce(func.sum(_billed_micros()).filter(_at_reserve()), 0),
-            ).where(
-                Job.tenant_id == ctx.tenant_id,
-                Job.provider == provider,
-                Job.provider_spend_state == SpendState.COMMITTED,
-                billed_at > snapshot.as_of,
-            )
-        )
-    ).one()
-    top_up_micros, last_top_up = int(top_ups[0]), top_ups[1]
-    billed_micros, last_billed = int(billed[0]), billed[1]
-    confirmed_micros, reserve_micros = int(billed[2]), int(billed[3])
-    amount = max(0, snapshot.amount_usd_micros + top_up_micros - billed_micros)
+    top_up_micros, billed_micros = figures.top_ups, figures.billed
+    confirmed_micros, reserve_micros = figures.confirmed, figures.at_reserve
+    amount = max(0, figures.amount or 0)
     age = snapshot_age_seconds(snapshot.as_of, now)
-    as_of = max(t for t in (snapshot.as_of, last_top_up, last_billed) if t is not None)
+    as_of = max(
+        t for t in (snapshot.as_of, figures.last_top_up, figures.last_billed) if t is not None
+    )
     return Balance(
         source=BalanceSource.LIVE,
         amount=usd_from_micros(amount),
@@ -207,7 +252,7 @@ async def balance(
         snapshot_age_seconds=age,
         stale=is_stale(age, settings.usage_snapshot_max_age_hours),
         safety_reserve=usd_from_micros(safety_micros),
-        available_to_spend=usd_from_micros(max(0, amount - int(reserved or 0) - safety_micros)),
+        available_to_spend=usd_from_micros(max(0, amount - figures.reserved - safety_micros)),
     )
 
 

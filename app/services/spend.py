@@ -110,3 +110,24 @@ async def settle(
         .execution_options(synchronize_session=False)
     )
     logger.info("provider spend %s job=%s provider=%s", to.value.lower(), job_id, job.provider)
+
+
+async def adjust_committed(db: AsyncSession, provider: str, delta_usd_micros: int) -> None:
+    # The usage reconciliation (NRC-42) swaps committed estimates for confirmed costs, in the
+    # transaction that writes those costs on the jobs (which happens once per job). Floored at
+    # zero: after an operator reset of the counter a lower confirmed cost must not break the
+    # CHECK and fail every later run.
+    await db.execute(
+        update(ProviderSpend)
+        .where(ProviderSpend.provider == provider)
+        .values(
+            committed_usd_micros=func.greatest(
+                ProviderSpend.committed_usd_micros + delta_usd_micros, 0
+            ),
+            updated_at=func.now(),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    logger.info(
+        "provider spend confirmed provider=%s delta_usd_micros=%s", provider, delta_usd_micros
+    )
