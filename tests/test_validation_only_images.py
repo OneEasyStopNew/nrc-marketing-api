@@ -814,7 +814,9 @@ async def test_an_image_without_words_has_nothing_to_read_with_the_caption(
     assert (cross["status"], cross["outcome"]) == ("COMPLETED", "PASS")
     assert cross["detail"].startswith("Fewer than two texts")
     [run] = await _runs(connection, world)
-    assert run.result["ocr"]["text"] == ""
+    ocr = run.result["ocr"]
+    assert isinstance(ocr, dict)
+    assert ocr["text"] == ""
 
 
 # ---- Tenant isolation.

@@ -15,7 +15,12 @@ version's language, channel, post format and study snapshot, as it reads creativ
 generated creative. Table-level, read only; RLS (tenant_isolation) applies as on every table.
 
 Downgrade deletes the validation-only image jobs and runs (and their outbox events) before
-creative_id is made NOT NULL again: those rows can't exist without a creative.
+creative_id is made NOT NULL again: those rows can't exist without a creative. A validation
+report keeps the job and run ids of its image checks (components[].media_checks[]), finished or
+still pending, so first every report naming a deleted job or run is invalidated
+(invalidated_at, ROLLBACK_REASON) and those ids are cleared from it. Its media pins (asset,
+storage version, checksum) stay, so the version can be checked again after the upgrade: a new
+report is requested for it, the invalidated one is never refreshed.
 
 Re-pointed: down_revision is main's head when this was written (46b9077ad6c3). Before merge it
 is re-pointed to the end of the release chain if another migration lands first.
@@ -25,6 +30,7 @@ Revises: 46b9077ad6c3
 Create Date: 2026-12-10 10:00:00.000000
 """
 
+import json
 from collections.abc import Sequence
 
 import sqlalchemy as sa
@@ -40,6 +46,56 @@ CLIENT_ONLY: dict[str, str] = {
     "jobs": "kind = 'image_validation'",
     "validation_runs": "input_kind = 'image'",
 }
+
+
+# Why a report was invalidated by the downgrade (validation_reports.invalidation_reason).
+ROLLBACK_REASON = (
+    "Image checks removed by a rollback of image validation for uploads (8d3a5c1e7f20). Request "
+    "a new report for this version."
+)
+_REMOVED_IDS = sa.text(
+    "SELECT id FROM validation_runs WHERE client_creative_id IS NOT NULL"
+    " UNION ALL SELECT id FROM jobs WHERE client_creative_id IS NOT NULL"
+)
+# Only reports of versions that had such a job or run can name one.
+_REPORTS = sa.text(
+    "SELECT r.id, r.components FROM validation_reports r WHERE EXISTS ("
+    " SELECT 1 FROM validation_runs v WHERE v.client_creative_id = r.creative_id"
+    " AND v.client_creative_version = r.creative_version"
+    " UNION ALL SELECT 1 FROM jobs j WHERE j.client_creative_id = r.creative_id"
+    " AND j.client_creative_version = r.creative_version)"
+)
+_INVALIDATE = sa.text(
+    "UPDATE validation_reports SET components = CAST(:components AS jsonb),"
+    " invalidated_at = coalesce(invalidated_at, now()),"
+    " invalidation_reason = coalesce(invalidation_reason, :reason) WHERE id = :id"
+)
+
+
+def _without_removed(components: list[dict[str, object]], removed: set[str]) -> bool:
+    # Clears the removed job and run ids from the media checks in place; True if any was there.
+    changed = False
+    for component in components:
+        checks = component.get("media_checks")
+        for check in checks if isinstance(checks, list) else []:
+            for key in ("job_id", "validation_run_id"):
+                if isinstance(check, dict) and check.get(key) in removed:
+                    check[key] = None
+                    changed = True
+    return changed
+
+
+def _invalidate_reports_of_removed_checks() -> None:
+    bind = op.get_bind()
+    removed = {str(row_id) for row_id in bind.execute(_REMOVED_IDS).scalars()}
+    if not removed:
+        return
+    for report_id, components in bind.execute(_REPORTS).all():
+        if _without_removed(components, removed):
+            bind.execute(
+                _INVALIDATE,
+                {"id": report_id, "components": json.dumps(components), "reason": ROLLBACK_REASON},
+            )
 
 
 def _owner_check(table: str) -> str:
@@ -83,6 +139,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("REVOKE SELECT ON client_creative_versions FROM marketing_worker")
+    _invalidate_reports_of_removed_checks()
     op.execute("DELETE FROM validation_runs WHERE client_creative_id IS NOT NULL")
     op.execute(
         "DELETE FROM outbox_events WHERE job_id IN"

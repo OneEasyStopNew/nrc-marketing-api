@@ -186,7 +186,12 @@ c4e7a2b9d150` drops the seven tables.
 `client_creative_id` and `client_creative_version` (foreign keys to `client_creatives` and
 `client_creative_versions`), `creative_id`/`creative_version` nullable, and a CHECK
 (`one_creative`): exactly one owner, and a validation-only owner only for an image job or run.
-Rolling it back deletes those image jobs, their outbox events and their runs.
+Rolling it back deletes those image jobs (pending ones too), their outbox events and their
+runs. First, every report that names one of them in `components[].media_checks[]` (a finished
+run or a job still running) is invalidated (`invalidated_at`, an `invalidation_reason` starting
+"Image checks removed by a rollback") and those ids are cleared from it, so no report points
+at a deleted row. Its media pins stay: after upgrading again, request a new report for the
+version. Reports that used no image check are left as they were.
 
 ## What is simulated
 

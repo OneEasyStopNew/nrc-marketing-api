@@ -2,6 +2,7 @@
 
 import asyncio
 import importlib.util
+import json
 import re
 from collections.abc import AsyncIterator
 from typing import Any, Final
@@ -268,12 +269,13 @@ async def test_due_index_leads_with_the_event_type(connection: AsyncConnection) 
     assert "WHERE (processed_at IS NULL)" in str(definition)
 
 
-def _migrate(owner_url: URL, revision: str) -> None:
+def _migrate(owner_url: URL, revision: str, *, down: bool = False) -> None:
     # Never let this point anywhere but the scratch database: a downgrade here drops tables.
     assert str(owner_url.database).endswith(SCRATCH_SUFFIX)
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("MIGRATION_DATABASE_URL", owner_url.render_as_string(hide_password=False))
-        command.upgrade(Config(str(ROOT / "alembic.ini")), revision)
+        step = command.downgrade if down else command.upgrade
+        step(Config(str(ROOT / "alembic.ini")), revision)
 
 
 @pytest.fixture
@@ -413,3 +415,118 @@ async def _approval_tables(test_env: IntegrationEnv) -> set[str]:
             return {row.tablename for row in rows}
     finally:
         await engine.dispose()
+
+
+# NRC-40's image runs for validation-only uploads (20261210_8d3a5c1e7f20).
+CLIENT_IMAGE_RUNS: Final = "8d3a5c1e7f20"
+# Parents (policy bundle, study snapshot) are not part of what this checks: replica mode skips
+# their foreign keys, the CHECK constraints still apply.
+_CLIENT_IMAGE_SEED: Final = (
+    "SET LOCAL session_replication_role = replica",
+    "INSERT INTO tenants (id, name) VALUES (:tenant, 'Rollback tenant')",
+    "INSERT INTO studies (id, tenant_id, title) VALUES (:study, :tenant, '[SYNTHETIC] Study')",
+    "INSERT INTO client_creatives (id, tenant_id, study_id, origin, workflow_mode,"
+    " current_version, created_by) VALUES (:creative, :tenant, :study, 'CLIENT_UPLOAD',"
+    " 'VALIDATION_ONLY', 1, 'reviewer-a')",
+    "INSERT INTO client_creative_versions (id, tenant_id, creative_id, version, origin,"
+    " workflow_mode, change, language, channel, post_format, content_sha256, created_by)"
+    " VALUES (gen_random_uuid(), :tenant, :creative, 1, 'CLIENT_UPLOAD', 'VALIDATION_ONLY',"
+    " 'INITIAL', 'en', 'facebook', 'feed_image', repeat('c', 64), 'reviewer-a')",
+    "INSERT INTO validation_runs (id, tenant_id, input_kind, state, input_hash,"
+    " policy_bundle_id, policy_bundle_version, study_snapshot_version, result, created_by,"
+    " client_creative_id, client_creative_version) VALUES (:run, :tenant, 'image', 'SUCCEEDED',"
+    " repeat('a', 64), gen_random_uuid(), 1, 1, '{}', 'reviewer-a', :creative, 1)",
+    "INSERT INTO jobs (id, tenant_id, kind, study_snapshot_id, study_snapshot_version, state,"
+    " attempt_count, max_attempts, deadline_at, created_by, client_creative_id,"
+    " client_creative_version) VALUES (:job, :tenant, 'image_validation', gen_random_uuid(), 1,"
+    " 'QUEUED', 0, 3, now() + interval '1 hour', 'reviewer-a', :creative, 1)",
+    "INSERT INTO outbox_events (id, tenant_id, event_type, payload, attempts, job_id)"
+    " VALUES (gen_random_uuid(), :tenant, 'validation.requested', '{}', 0, :job)",
+    "INSERT INTO validation_reports (id, tenant_id, creative_id, creative_version,"
+    " content_sha256, state, ready_for_approval, media, components, blockers, created_by)"
+    " VALUES (:report, :tenant, :creative, 1, repeat('c', 64), 'RUNNING', false, '[]',"
+    " CAST(:components AS jsonb), '[]', 'reviewer-a')",
+    "INSERT INTO validation_reports (id, tenant_id, creative_id, creative_version,"
+    " content_sha256, state, ready_for_approval, media, components, blockers, created_by)"
+    " VALUES (:other_report, :tenant, :creative, 1, repeat('c', 64), 'SUCCEEDED', true, '[]',"
+    " '[{\"component\": \"text\", \"media_checks\": []}]', '[]', 'reviewer-a')",
+)
+
+
+def _image_components(ids: dict[str, Any]) -> str:
+    # A finished check of the first image and one still waiting on its job for the second.
+    checks = [
+        {
+            "position": 0,
+            "asset_id": str(ids["asset"]),
+            "status": "COMPLETED",
+            "job_id": None,
+            "validation_run_id": str(ids["run"]),
+        },
+        {
+            "position": 1,
+            "asset_id": str(ids["asset"]),
+            "status": "PENDING",
+            "job_id": str(ids["job"]),
+            "validation_run_id": None,
+        },
+    ]
+    return json.dumps([{"component": "image", "media_checks": checks}])
+
+
+async def test_rolling_back_client_image_runs_invalidates_the_reports_that_used_them(
+    scratch_database: URL,
+) -> None:
+    config = Config(str(ROOT / "alembic.ini"))
+    script = ScriptDirectory.from_config(config).get_revision(CLIENT_IMAGE_RUNS)
+    assert script is not None
+    assert isinstance(script.down_revision, str)
+    await asyncio.to_thread(_migrate, scratch_database, CLIENT_IMAGE_RUNS)
+    ids: dict[str, Any] = {
+        key: uuid4() for key in ("tenant", "study", "creative", "run", "job", "asset", "report")
+    }
+    ids["other_report"] = uuid4()
+    owner = create_async_engine(scratch_database, poolclass=NullPool)
+    try:
+        async with owner.begin() as conn:
+            for statement in _CLIENT_IMAGE_SEED:
+                await conn.execute(text(statement), {**ids, "components": _image_components(ids)})
+
+        await asyncio.to_thread(_migrate, scratch_database, script.down_revision, down=True)
+
+        async with owner.connect() as conn:
+            reports = {
+                row.id: row
+                for row in await conn.execute(
+                    text(
+                        "SELECT id, invalidated_at, invalidation_reason, components::text AS c"
+                        " FROM validation_reports"
+                    )
+                )
+            }
+            leftovers = await conn.scalar(
+                text(
+                    "SELECT (SELECT count(*) FROM validation_runs WHERE id = :run)"
+                    " + (SELECT count(*) FROM jobs WHERE id = :job)"
+                    " + (SELECT count(*) FROM outbox_events WHERE job_id = :job)"
+                ),
+                ids,
+            )
+        # The report names neither the deleted run nor the pending job, keeps its image pins and
+        # is no longer current; the report that used no image check is left as it was.
+        used = reports[ids["report"]]
+        assert used.invalidated_at is not None
+        assert used.invalidation_reason.startswith("Image checks removed by a rollback")
+        assert str(ids["run"]) not in used.c
+        assert str(ids["job"]) not in used.c
+        assert used.c.count(str(ids["asset"])) == 2
+        other = reports[ids["other_report"]]
+        assert (other.invalidated_at, other.invalidation_reason) == (None, None)
+        assert leftovers == 0
+
+        await asyncio.to_thread(_migrate, scratch_database, CLIENT_IMAGE_RUNS)
+        async with owner.connect() as conn:
+            version = await conn.scalar(text("SELECT version_num FROM alembic_version"))
+        assert version == CLIENT_IMAGE_RUNS
+    finally:
+        await owner.dispose()
