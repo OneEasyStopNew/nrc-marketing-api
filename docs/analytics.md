@@ -14,7 +14,7 @@ All are `GET`, read-only, under `/v1/marketing/analytics`, and need `X-Tenant-Id
 |---|---|
 | `/generation` | Image jobs: outcomes, failed attempts, durations, failure codes, models, daily series, credits, provider spend |
 | `/validation` | Validation runs: outcomes and rates, per input kind, rule issues, coverage gaps, correction cycles, daily series |
-| `/social` | Approvals, publications, engagement, per-post usage (all unavailable for now) and the eight-network metric map |
+| `/social` | Approvals, confirmed publications, Meta engagement per post, account, network and day; per-post usage (unavailable) and the eight-network metric map |
 
 Filters (query, all routes; unknown parameters get a 422):
 
@@ -103,21 +103,59 @@ Each item below is sent as `unavailable` with these `depends_on` values.
 |---|---|---|
 | `validation.image`, `spend.cost_per_usable_output` | NRC-8 (Firoz) | Image validation stores runs linked to the checked asset. Then set `IMAGE_VALIDATION_LIVE` in `app/services/analytics/validation.py`; the image row comes from the same `by_input_kind` query. Usable output = generated asset with a PASS image run; cost per usable output = ledger committed / usable outputs |
 | `spend.confirmed_billed`, `social.per_post_usage` | NRC-42 (Firoz) | Read the usage ledger's confirmed amounts per post and attempt, kept separate from the estimates here. Reused assets are charged once |
-| `social.approvals` | NRC-12 | Count approvals bound to exact versions |
-| `social.publications` | NRC-14, NRC-15 | Count confirmed publications only. Scheduled, processing, manual handoff and UNKNOWN never count as published |
-| `social.engagement` | NRC-14/15 plus the connectors (NRC-33 to NRC-38) and provider access | Insights poll per connected account: bounded backfill, cursors, dedupe, per-account rate budget. Store metric, unit, window/time zone, API version, collection time and completeness. A missing permission or delayed metric is null, never 0 |
-| `social.cost_per_published_post` | NRC-42 and NRC-14/15 | Needs confirmed publications and per-post usage with reuse allocation |
+| Engagement for Threads, TikTok, LinkedIn, YouTube, Pinterest, Snapchat | The connectors (NRC-34 to NRC-38) and provider access | Add the network to `app.services.post_insights` (its reader, scopes and metric names); the API and tables already take any network |
+| `social.cost_per_published_post` | NRC-42 | Needs per-post usage with reuse allocation |
 | Async exports, retention policy | Not built | Planned with the NRC-46 export work |
 
 When a section goes live, its type changes from `Unavailable` to `<Section> | Unavailable`
 (discriminated by `status`), so the frontend's `status` check keeps working.
 
+## Social figures (`/social`)
+
+- `approvals`: decisions recorded in the window on creatives in your studies. `fresh` = approvals
+  not expired at `as_of` with no recorded invalidation; dispatch still re-checks freshness in full.
+- `publications`: to accounts you can see (NRC-31 groups), of creatives in your studies.
+  `published` counts only PUBLISHED, non-simulated posts by `published_at`. Simulated, UNKNOWN,
+  scheduled and in-flight posts are reported apart (by `dispatch_at`) and never count.
+- `engagement`: confirmed Facebook and Instagram posts published in the window, with each metric's
+  newest snapshot. `posts` lists the newest 100; `by_account`, `by_network` and `by_day` (local
+  publish day) cover them all. Totals exist per network only. Reach has `additive: false` and
+  `total: null`. A metric without a value has `value: null` and a `reason` (`PERMISSION_MISSING`,
+  `TOKEN_INVALID`, `DATA_DELAYED`, `UNSUPPORTED_METRIC`, `NOT_COLLECTED_YET`, `POST_DELETED`,
+  `STORY_EXPIRED`, ...). Each post's `freshness` gives `collected_at`, `api_version`, period
+  (`lifetime`) and `complete`.
+
+## Post insights job (`python -m app.workers.post_insights`)
+
+Off unless `POST_INSIGHTS_ENABLED=true`. Run it on a schedule (hourly is enough) with no
+overlapping runs, as `marketing_worker`; it needs `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`.
+
+- Reads posts `post_insights_due()` lists: PUBLISHED, not simulated, with Meta's id, published in
+  the last `POST_INSIGHTS_BACKFILL_DAYS` (28), due every `POST_INSIGHTS_INTERVAL_SECONDS` (6 h).
+  A failure backs off from `POST_INSIGHTS_RETRY_BASE_SECONDS` to `..._MAX_SECONDS`.
+- Each account may use `POST_INSIGHTS_ACCOUNT_CALL_BUDGET` Graph calls per run; a throttled
+  account gets no more in that run. `POST_INSIGHTS_BATCH_SIZE` caps posts per run.
+- Uses the account's stored Page token. Facebook: `GET /{post-id}/insights` (`post_media_view`,
+  `post_total_media_view_unique`, `post_reactions_by_type_total`, `post_clicks`) plus
+  `GET /{post-id}?fields=shares,comments.summary,reactions.summary`. Instagram:
+  `GET /{media-id}/insights` (`views, reach, likes, comments, shares, saved`; Stories `views,
+  reach, shares`). If Meta refuses a metric (#100), each metric is asked alone.
+- Snapshots are keyed by post, metric, period and UTC day (`post_insight_metrics`): a second
+  run on the same day overwrites, never adds. The API reads the newest available value.
+- Permissions: Facebook `read_insights` + `pages_read_engagement`; Instagram `instagram_basic` +
+  `instagram_manage_insights` + `pages_read_engagement`. Without them nothing is called and the
+  post shows `PERMISSION_MISSING`. The organic connect login doesn't ask for `read_insights` or
+  `instagram_manage_insights` yet; they need adding there and Meta App Review.
+- A deleted post (#100/33) and an Instagram Story past 24 h stop being read and keep their
+  figures. Facebook Page Stories aren't read (`UNSUPPORTED_FORMAT`).
+- `post_impressions*` were deprecated by Meta on 15 Nov 2025, so impressions stay unsupported.
+
 ## Eight-network metric map (`social.channel_capabilities`)
 
 `app/services/analytics/channel_metrics.py` maps views, impressions, reach, reactions,
 comments, shares, saves, clicks and watch time for each network to `supported`, `restricted`,
-`unsupported` or `unverified`, with the provider metric names. Nothing is collected yet
-(`collecting: false`). Views mean different things on different networks (Facebook and
+`unsupported` or `unverified`, with the provider metric names. Facebook and Instagram have
+`collecting: true`; the rest are not collected yet. Views mean different things on different networks (Facebook and
 Instagram count every display, YouTube counts replays and autoplay, LinkedIn and Pinterest count
 video views only), so the UI must not add up reach or views across networks.
 
@@ -141,7 +179,6 @@ Checked on 2026-12-01 against the official docs:
 
 Still open in the provider docs, each marked `unverified`:
 
-- Facebook comments and shares. They are probably Post fields rather than insights metrics.
 - TikTok reach and watch time. The Business Organic API docs returned 403.
 - Snapchat's OAuth scope name and data delay.
 
@@ -158,3 +195,10 @@ Still open in the provider docs, each marked `unverified`:
   after, and a validation replay.
 - Reconciliation of spend with `provider_spend` (SIMULATED provider).
 - Unavailable sections, the eight-network map, and the example drift check.
+
+`tests/test_post_insights.py` covers the job with a fake Graph (Facebook and Instagram stored,
+same-day replay overwrites, delayed and unsupported metrics, missing permission, revoked token,
+simulated/UNKNOWN/unconfirmed posts skipped, backfill bound, deleted posts and expired Stories,
+per-account budget and throttling, another tenant's post). `tests/test_social_analytics.py`
+covers the endpoint (counts, stale approvals, per-post metrics and freshness, per-network totals
+without reach, unavailable reasons, the Kolkata day boundary, tenant and account isolation).

@@ -456,6 +456,19 @@ uv run python -m app.workers.ad_spend
 Endpoints, freshness, the pacing formula, throttling and what is still pending:
 `docs/meta-ads-spend.md`.
 
+### Post insights (NRC-45)
+
+Reads the lifetime engagement of confirmed Facebook Page posts and Instagram media from Meta's
+insights API for `GET /analytics/social`. Off unless `POST_INSIGHTS_ENABLED=true`. One run reads
+the due posts and exits; schedule it hourly, no overlapping runs. It connects as
+`marketing_worker` and needs `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`:
+
+```powershell
+uv run python -m app.workers.post_insights
+```
+
+Permissions, metrics and limits: `docs/analytics.md`.
+
 ### Policy source extraction (NRC-4)
 
 A policy source is registered from a `READY` policy upload. The policy worker then reads the file
@@ -558,6 +571,9 @@ Sign-off before activating a real (non-synthetic) bundle:
 - Ad spend sync (NRC-54): a schedule for `python -m app.workers.ad_spend` with
   `WORKER_DATABASE_URL`, the Meta app settings and `TOKEN_ENCRYPTION_KEY`, and
   `AD_SPEND_SYNC_ENABLED=true`; NRC's ad account bound through NRC-51.
+- Post insights (NRC-45): a schedule for `python -m app.workers.post_insights` like the ad spend
+  sync, with `POST_INSIGHTS_ENABLED=true`; accounts connected with `read_insights` (Pages) and
+  `instagram_manage_insights` (Instagram), which need Meta App Review.
 
 ## Not done yet
 
