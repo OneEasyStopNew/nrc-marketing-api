@@ -7,7 +7,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import func, select, update
@@ -25,6 +25,7 @@ from app.models import (
 from app.models.enums import (
     BundleLifecycleState,
     CheckCode,
+    CheckType,
     PolicyEdgeType,
     PolicyLanguage,
     PolicyNodeType,
@@ -35,6 +36,7 @@ from app.models.enums import (
 )
 from app.services.policy_checks import load_snapshot, run_checks
 from scripts.import_policy_bundle import (
+    BUNDLE_V1_1_PATH,
     BUNDLE_V1_PATH,
     STUDY_SOURCES,
     content_sha256,
@@ -51,6 +53,7 @@ from tests.nrc_policy_ref.contract import content_sha256 as reference_sha256
 
 V03_PATH = BUNDLE_V1_PATH.with_name("nrc-ipb-candidate-bundle-v0.3.json")
 DOCUMENT = load_document(BUNDLE_V1_PATH)
+DOCUMENT_V1_1 = load_document(BUNDLE_V1_1_PATH)
 RUNTIME = {rule.rule_id for rule in runtime_rules(verify_document(DOCUMENT))}
 UNQUOTED = {
     rule["rule_id"]
@@ -673,3 +676,90 @@ def test_a_file_that_is_not_utf8_json_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(PolicyGraphImportError, match="UTF-8 JSON"):
         load_document(path)
+
+
+async def test_irb_01_is_stored_as_an_advisory_irb_flag_rule_with_both_term_lists(
+    connection: AsyncConnection, world: World, draft: UUID
+) -> None:
+    await run_import(connection, world, draft, copy.deepcopy(DOCUMENT_V1_1))
+
+    by_language = rule_of(DOCUMENT_V1_1, "IRB-01")["check"]["prohibited_phrases_by_language"]
+    async with owner_session(connection, world.a.tenant_id) as db:
+        rule = await db.scalar(
+            select(PolicyRuleRecord).where(
+                PolicyRuleRecord.policy_bundle_id == draft, PolicyRuleRecord.rule_id == "IRB-01"
+            )
+        )
+        node = await db.scalar(
+            select(PolicyNode).where(
+                PolicyNode.policy_bundle_id == draft, PolicyNode.node_key == "IRB-01"
+            )
+        )
+        stored = {
+            (language, text)
+            for language, text in (
+                await db.execute(
+                    select(PolicyRuleWording.language, PolicyRuleWording.text).where(
+                        PolicyRuleWording.policy_rule_id == (rule.id if rule else None),
+                        PolicyRuleWording.kind == WordingKind.PROHIBITED_PHRASE,
+                    )
+                )
+            ).all()
+        }
+    assert rule is not None
+    assert node is not None
+    assert rule.check_type is CheckType.IRB_FLAG
+    assert rule.mandatory is False
+    assert rule.violation_outcome is ViolationOutcome.ADVISORY
+    assert rule.prohibited_phrases == by_language["en"]
+    assert {(language.value, text) for language, text in stored} == {
+        (language, text) for language, texts in by_language.items() for text in texts
+    }
+    assert node.review_state is ReviewState.PROPOSED
+    assert node.approved is False
+    assert node.study_ids == []
+    # Every other rule of the bundle is stored as before: only IRB-01 is an irb_flag rule.
+    async with owner_session(connection, world.a.tenant_id) as db:
+        flagged = set(
+            await db.scalars(
+                select(PolicyRuleRecord.rule_id).where(
+                    PolicyRuleRecord.policy_bundle_id == draft,
+                    PolicyRuleRecord.check_type == CheckType.IRB_FLAG,
+                )
+            )
+        )
+    assert flagged == {"IRB-01"}
+
+
+async def test_an_irb_flag_rule_scoped_with_study_ids_is_stored_and_read_back_with_them(
+    connection: AsyncConnection, world: World, draft: UUID
+) -> None:
+    study_ids = [uuid4(), uuid4()]
+    document = copy.deepcopy(DOCUMENT_V1_1)
+    rule_of(document, "IRB-01")["applicability"]["study_ids"] = [str(s) for s in study_ids]
+    await run_import(connection, world, draft, rehashed(document))
+
+    async with owner_session(connection, world.a.tenant_id) as db:
+        stored = {
+            key: ids
+            for key, ids in (
+                await db.execute(
+                    select(PolicyNode.node_key, PolicyNode.study_ids).where(
+                        PolicyNode.policy_bundle_id == draft,
+                        PolicyNode.node_type == PolicyNodeType.RULE,
+                    )
+                )
+            ).all()
+        }
+    assert stored["IRB-01"] == study_ids
+    # Rules without the scope stay unrestricted.
+    assert stored["FED-02"] == []
+    exported = await export_policy_bundle_of(connection, world, draft)
+    assert rule_of(exported, "IRB-01")["applicability"]["study_ids"] == [str(s) for s in study_ids]
+
+
+async def export_policy_bundle_of(
+    connection: AsyncConnection, world: World, bundle_id: UUID
+) -> dict[str, Any]:
+    async with owner_session(connection, world.a.tenant_id) as db:
+        return await export_policy_bundle(db, world.a.tenant_id, bundle_id)

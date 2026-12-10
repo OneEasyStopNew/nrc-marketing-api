@@ -17,7 +17,11 @@ What becomes runtime graph (the rest stays in the stored document):
   node it is supported_by (reviewed by the policy owner). A runtime rule with neither is refused:
   no provenance is made up here.
 - check.prohibited_phrases_by_language: PROHIBITED_PHRASE wordings per language (English also on
-  the rule row) for the rules whose method is lexical; the other lists stay in the stored record.
+  the rule row) for the rules whose method is lexical or irb_flag; the other lists stay in the
+  stored record.
+- check.method irb_flag (IRB-01, NRC-4 and NRC-67): a term hit raises the run's "Needs IRB" flag and
+  is never a rule result, so the rule must be advisory (not mandatory, on_violation ADVISORY) and
+  carries a term list in every enabled language. applicability.study_ids scopes a rule to studies.
 - applicability.channel and required_study_fact become the rule node's conditions;
   outcome_policy.on_violation is stored as the rule's violation_outcome.
 - Spanish wordings are written too, so approving the bundle needs POLICY_SUPPORTED_LANGUAGES=en,es
@@ -77,6 +81,8 @@ from scripts.import_policy_graph import (
 )
 
 BUNDLE_V1_PATH: Final = Path(__file__).resolve().parent / "data" / "nrc-ipb-bundle-v1.0.json"
+# The next bundle version (v1.0 plus IRB-01); v1.0 itself is not edited once imported or activated.
+BUNDLE_V1_1_PATH: Final = Path(__file__).resolve().parent / "data" / "nrc-ipb-bundle-v1.1.0.json"
 SCHEMA_VERSION: Final = "nrc.policy-bundle/0.2"
 # The stages that run inside validation and correction; reviewer_gate and publish_readiness run at
 # approval and publishing time, outside the validation graph.
@@ -109,6 +115,9 @@ _CONTEXT_INPUTS: Final = frozenset(
     }
 )
 _SECTION_MAX: Final = 200
+# As many as the rule editor's `Applicability.study_ids` takes.
+MAX_RULE_STUDY_IDS: Final = 100
+IRB_FLAG_METHOD: Final = "irb_flag"
 # The document's names for the study snapshot fields that hold approved wording, and the
 # StudyFacts fields (with their approval records, NRC-2) they are stored as. The stored document
 # keeps the v0.3 names, so the export gives them back unchanged.
@@ -153,6 +162,8 @@ class _Check(_Doc):
 class _Applicability(_Doc):
     channel: list[str] = Field(default_factory=list)
     required_study_fact: str | None = Field(default=None, max_length=64)
+    # A rule for one study or a few (an IRB rule of a sponsor): typed, so a typo is refused.
+    study_ids: list[UUID] = Field(default_factory=list, max_length=MAX_RULE_STUDY_IDS)
 
 
 class _OutcomePolicy(_Doc):
@@ -249,8 +260,23 @@ def quotation_ref(rule_id: str, index: int) -> str:
     return f"{rule_id}-Q{index + 1}"
 
 
+def _irb_flag_type(rule: _Rule) -> CheckType:
+    # The flag is raised beside the run's outcome, so the rule can neither fail nor block anything.
+    if rule.outcome_policy.mandatory:
+        raise PolicyGraphImportError(f"{rule.rule_id}: an irb_flag rule is not mandatory.")
+    if rule.outcome_policy.on_violation is not ViolationOutcome.ADVISORY:
+        raise PolicyGraphImportError(f"{rule.rule_id}: an irb_flag rule's outcome is ADVISORY.")
+    return CheckType.IRB_FLAG
+
+
 def _check_type(rule: _Rule) -> CheckType:
     parts = set(rule.check.method.split("+"))
+    if IRB_FLAG_METHOD in parts:
+        if parts != {IRB_FLAG_METHOD}:
+            raise PolicyGraphImportError(
+                f"{rule.rule_id}: unknown check method {rule.check.method!r}."
+            )
+        return _irb_flag_type(rule)
     if "manual_attestation" in parts:
         return CheckType.MANUAL_ATTESTATION
     if any(part.startswith("semantic") for part in parts):
@@ -275,8 +301,8 @@ def _input_kinds(rule: _Rule) -> list[ValidationInputKind]:
 
 
 def _phrases(rule: _Rule, languages: Sequence[str]) -> dict[str, list[str]]:
-    """The rule's term list per enabled language; only lexical rules carry term lists."""
-    if not {"lexical", "lexical_trigger"} & set(rule.check.method.split("+")):
+    """The rule's term list per enabled language; only lexical and irb_flag rules carry them."""
+    if not {"lexical", "lexical_trigger", IRB_FLAG_METHOD} & set(rule.check.method.split("+")):
         return {}
     by_language = {
         str(key): value for key, value in rule.check.prohibited_phrases_by_language.items()
@@ -339,6 +365,7 @@ def to_graph(parsed: PolicyBundleDocument) -> PolicyGraphImport:
                 input_kinds=_input_kinds(rule),
                 channels=rule.applicability.channel,
                 required_study_fact=rule.applicability.required_study_fact,
+                study_ids=rule.applicability.study_ids,
             )
         )
         if rule.interpretation is not None:
