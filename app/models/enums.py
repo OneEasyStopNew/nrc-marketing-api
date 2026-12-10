@@ -123,6 +123,52 @@ class EstimateBasis(StrEnum):
     RESERVE_CEILING = "RESERVE_CEILING"
 
 
+class ActualCostSource(StrEnum):
+    # Where a job's confirmed cost (jobs.provider_cost_actual_usd_micros) came from (NRC-42).
+    # NULL with a cost set: the provider's status response stated it (Higgsfield never does).
+    # USAGE_FLAT: a usage-report hour whose count matched ours, at one flat price per image.
+    USAGE_FLAT = "USAGE_FLAT"
+    # USAGE_SINGLE: a usage-report hour that held exactly one image of the model: its whole cost.
+    USAGE_SINGLE = "USAGE_SINGLE"
+
+
+class ReconciliationStatus(StrEnum):
+    # One hourly usage reconciliation run (usage_reconciliation_runs).
+    RUNNING = "RUNNING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+
+
+class BalanceRecordBasis(StrEnum):
+    # COMPUTED: recorded top-ups and snapshot less the module's own billed generations, worked
+    # out by a reconciliation run. Never a figure the provider showed (that is a SNAPSHOT entry).
+    COMPUTED = "COMPUTED"
+
+
+class BillingAlertKind(StrEnum):
+    # The balance (after reservations) is at or below USAGE_LOW_BALANCE_USD.
+    LOW_BALANCE = "LOW_BALANCE"
+    # The latest console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS.
+    STALE_SNAPSHOT = "STALE_SNAPSHOT"
+    # The provider refused a generation for lack of funds since the latest figure or top-up.
+    RECHARGE_NEEDED = "RECHARGE_NEEDED"
+    # Billed generations older than USAGE_UNCONFIRMED_ALERT_HOURS still have no confirmed cost.
+    UNCONFIRMED_USAGE = "UNCONFIRMED_USAGE"
+
+
+class AllocationPeriod(StrEnum):
+    # A tenant allocation applies to generations created in the same calendar month (UTC).
+    MONTH = "MONTH"
+
+
+class GenerationLimitReason(StrEnum):
+    # details.reason of a 429 GenerationLimitError on POST /creative-jobs.
+    ACTIVE_JOB_LIMIT = "ACTIVE_JOB_LIMIT"
+    CREDIT_CEILING = "CREDIT_CEILING"
+    # The tenant's monthly allocation can't cover the model's highest price (NRC-43).
+    ALLOCATION_EXHAUSTED = "ALLOCATION_EXHAUSTED"
+
+
 class ValidationInputKind(StrEnum):
     BRIEF = "brief"
     TEXT = "text"

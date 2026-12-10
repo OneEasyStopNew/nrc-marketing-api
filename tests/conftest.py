@@ -13,7 +13,7 @@ import warnings
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -52,6 +52,8 @@ from app.db.session import TenantSession, bind_tenant, create_engine, create_ses
 from app.main import create_app
 from app.models import (
     Asset,
+    Creative,
+    CreativeVersion,
     CreditReservation,
     Job,
     MediaUpload,
@@ -64,9 +66,12 @@ from app.models import (
 )
 from app.models.enums import (
     BundleLifecycleState,
+    Channel,
     CheckType,
+    ExecutionState,
     IdentifiablePerson,
     Language,
+    PostFormat,
     RecruitmentStatus,
     UploadPurpose,
     UploadState,
@@ -1093,3 +1098,67 @@ async def seed_uploaded_asset(
             },
         )
     return str(asset_id)
+
+
+async def seed_usage_creative(conn: AsyncConnection, tenant: SeededTenant) -> UUID:
+    # A synthetic draft to hang billed generation jobs on (usage, reconciliation, allocations).
+    creative_id = uuid4()
+    async with as_tenant_owner(conn, tenant.tenant_id):
+        await conn.execute(
+            insert(Creative).values(
+                id=creative_id,
+                tenant_id=tenant.tenant_id,
+                study_id=tenant.study_id,
+                original_prompt="[SYNTHETIC] Invite adults to learn about the study.",
+                current_version=1,
+                created_by="creator-a",
+            )
+        )
+        await conn.execute(
+            insert(CreativeVersion).values(
+                tenant_id=tenant.tenant_id,
+                creative_id=creative_id,
+                version=1,
+                prompt="[SYNTHETIC] Invite adults to learn about the study.",
+                study_snapshot_id=tenant.snapshot_id,
+                language=Language.EN,
+                channel=Channel.FACEBOOK,
+                post_format=PostFormat.FEED_IMAGE,
+                created_by="creator-a",
+            )
+        )
+    return creative_id
+
+
+async def seed_usage_job(
+    conn: AsyncConnection,
+    tenant: SeededTenant,
+    creative_id: UUID,
+    *,
+    created_at: datetime,
+    **fields: Any,
+) -> UUID:
+    # A synthetic image generation job (simulator provider unless a field says otherwise).
+    job_id = uuid4()
+    values: dict[str, Any] = {
+        "id": job_id,
+        "tenant_id": tenant.tenant_id,
+        "kind": "image_generation",
+        "creative_id": creative_id,
+        "creative_version": 1,
+        "study_snapshot_id": tenant.snapshot_id,
+        "study_snapshot_version": 1,
+        "state": ExecutionState.SUCCEEDED,
+        "attempt_count": 0,
+        "max_attempts": 3,
+        "deadline_at": created_at + timedelta(hours=1),
+        "provider": "simulator",
+        "model": "simulator-v1",
+        "created_by": "creator-a",
+        "created_at": created_at,
+        "updated_at": created_at,
+        **fields,
+    }
+    async with as_tenant_owner(conn, tenant.tenant_id):
+        await conn.execute(insert(Job).values(values))
+    return job_id

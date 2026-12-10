@@ -16,11 +16,20 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.config import Settings, get_settings
-from app.models import Asset, Creative, CreativeVersion, Job, Membership, MembershipStudy
-from app.models.enums import Channel, EstimateBasis, ExecutionState, Language, PostFormat
+from app.models import Asset, Membership, MembershipStudy
+from app.models.enums import EstimateBasis, ExecutionState
 from app.models.jobs import SpendState
 from app.services import usage
-from tests.conftest import ROOT, AuthHeaders, SeededTenant, World, as_role, as_tenant_owner
+from tests.conftest import (
+    ROOT,
+    AuthHeaders,
+    SeededTenant,
+    World,
+    as_role,
+    as_tenant_owner,
+    seed_usage_creative,
+    seed_usage_job,
+)
 
 BALANCE = "/v1/marketing/usage/balance"
 ENTRIES = "/v1/marketing/usage/balance-entries"
@@ -69,68 +78,6 @@ async def members(connection: AsyncConnection, world: World) -> None:
             )
 
 
-async def _seed_creative(conn: AsyncConnection, tenant: SeededTenant) -> UUID:
-    creative_id = uuid4()
-    async with as_tenant_owner(conn, tenant.tenant_id):
-        await conn.execute(
-            insert(Creative).values(
-                id=creative_id,
-                tenant_id=tenant.tenant_id,
-                study_id=tenant.study_id,
-                original_prompt="[SYNTHETIC] Invite adults to learn about the study.",
-                current_version=1,
-                created_by="creator-a",
-            )
-        )
-        await conn.execute(
-            insert(CreativeVersion).values(
-                tenant_id=tenant.tenant_id,
-                creative_id=creative_id,
-                version=1,
-                prompt="[SYNTHETIC] Invite adults to learn about the study.",
-                study_snapshot_id=tenant.snapshot_id,
-                language=Language.EN,
-                channel=Channel.FACEBOOK,
-                post_format=PostFormat.FEED_IMAGE,
-                created_by="creator-a",
-            )
-        )
-    return creative_id
-
-
-async def _seed_job(
-    conn: AsyncConnection,
-    tenant: SeededTenant,
-    creative_id: UUID,
-    *,
-    created_at: datetime,
-    **fields: Any,
-) -> UUID:
-    job_id = uuid4()
-    values: dict[str, Any] = {
-        "id": job_id,
-        "tenant_id": tenant.tenant_id,
-        "kind": "image_generation",
-        "creative_id": creative_id,
-        "creative_version": 1,
-        "study_snapshot_id": tenant.snapshot_id,
-        "study_snapshot_version": 1,
-        "state": ExecutionState.SUCCEEDED,
-        "attempt_count": 0,
-        "max_attempts": 3,
-        "deadline_at": created_at + timedelta(hours=1),
-        "provider": "simulator",
-        "model": "simulator-v1",
-        "created_by": "creator-a",
-        "created_at": created_at,
-        "updated_at": created_at,
-        **fields,
-    }
-    async with as_tenant_owner(conn, tenant.tenant_id):
-        await conn.execute(insert(Job).values(values))
-    return job_id
-
-
 async def _seed_asset(
     conn: AsyncConnection, tenant: SeededTenant, job_id: UUID, creative_id: UUID
 ) -> None:
@@ -158,10 +105,10 @@ async def _seed_asset(
 @pytest.fixture
 async def seeded(connection: AsyncConnection, world: World, members: None) -> dict[str, UUID]:
     """Paid attempts in tenant A, in time order, one per status; one in tenant B."""
-    cid = await _seed_creative(connection, world.a)
+    cid = await seed_usage_creative(connection, world.a)
     t0 = NOW - timedelta(hours=3)
     # Billed before the console figure was taken: already inside it, never subtracted again.
-    before = await _seed_job(
+    before = await seed_usage_job(
         connection,
         world.a,
         cid,
@@ -172,7 +119,7 @@ async def seeded(connection: AsyncConnection, world: World, members: None) -> di
     )
     await _seed_asset(connection, world.a, before, cid)
     # Billed after it at the provider-reported cost; its image was replaced by a later one.
-    reported = await _seed_job(
+    reported = await seed_usage_job(
         connection,
         world.a,
         cid,
@@ -185,7 +132,7 @@ async def seeded(connection: AsyncConnection, world: World, members: None) -> di
     )
     await _seed_asset(connection, world.a, reported, cid)
     # Billed after it at the exact estimate (no cost in the provider's answer); the one in use.
-    estimated = await _seed_job(
+    estimated = await seed_usage_job(
         connection,
         world.a,
         cid,
@@ -197,7 +144,7 @@ async def seeded(connection: AsyncConnection, world: World, members: None) -> di
     )
     await _seed_asset(connection, world.a, estimated, cid)
     # Reached the provider and failed: nothing billed, the hold returned.
-    refunded = await _seed_job(
+    refunded = await seed_usage_job(
         connection,
         world.a,
         cid,
@@ -209,7 +156,7 @@ async def seeded(connection: AsyncConnection, world: World, members: None) -> di
         provider_request_id="req-failed",
     )
     # Released before it was ever sent.
-    failed = await _seed_job(
+    failed = await seed_usage_job(
         connection,
         world.a,
         cid,
@@ -218,7 +165,7 @@ async def seeded(connection: AsyncConnection, world: World, members: None) -> di
         provider_spend_state=SpendState.RELEASED,
         provider_cost_estimate_usd_micros=6_000,
     )
-    running = await _seed_job(
+    running = await seed_usage_job(
         connection,
         world.a,
         cid,
@@ -227,7 +174,7 @@ async def seeded(connection: AsyncConnection, world: World, members: None) -> di
         provider_spend_state=SpendState.RESERVED,
         provider_cost_estimate_usd_micros=60_000,
     )
-    unknown = await _seed_job(
+    unknown = await seed_usage_job(
         connection,
         world.a,
         cid,
@@ -237,9 +184,9 @@ async def seeded(connection: AsyncConnection, world: World, members: None) -> di
         provider_cost_estimate_usd_micros=28_000,
     )
     # Never priced: not a paid attempt.
-    await _seed_job(connection, world.a, cid, created_at=NOW - timedelta(minutes=5))
-    cid_b = await _seed_creative(connection, world.b)
-    await _seed_job(
+    await seed_usage_job(connection, world.a, cid, created_at=NOW - timedelta(minutes=5))
+    cid_b = await seed_usage_creative(connection, world.b)
+    await seed_usage_job(
         connection,
         world.b,
         cid_b,
@@ -618,7 +565,7 @@ async def test_billed_since_the_figure_is_split_into_confirmed_estimated_and_res
             provider_estimate_basis=EstimateBasis.RESERVE_CEILING,
         ),
     ):
-        await _seed_job(
+        await seed_usage_job(
             connection, world.a, creative, created_at=fields.pop("created_at"), **fields
         )
     await as_role(connection, "marketing_app")
@@ -652,15 +599,15 @@ async def test_the_basis_backfill_labels_jobs_priced_before_the_column(
 ) -> None:
     # Rows as they stand at the previous head: an estimate and no basis.
     spec = importlib.util.spec_from_file_location(
-        "job_estimate_basis",
-        ROOT / "migrations" / "versions" / "20261209_b7e41c9a5d38_job_estimate_basis.py",
+        "usage_reconciliation",
+        ROOT / "migrations" / "versions" / "20261210_b7e41c9a5d38_usage_reconciliation.py",
     )
     assert spec is not None
     assert spec.loader is not None
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
-    cid = await _seed_creative(connection, world.a)
-    studio = await _seed_job(
+    cid = await seed_usage_creative(connection, world.a)
+    studio = await seed_usage_job(
         connection,
         world.a,
         cid,
@@ -668,11 +615,11 @@ async def test_the_basis_backfill_labels_jobs_priced_before_the_column(
         model="marketing-studio/image",
         provider_cost_estimate_usd_micros=50_000,
     )
-    quoted = await _seed_job(
+    quoted = await seed_usage_job(
         connection, world.a, cid, created_at=NOW, provider_cost_estimate_usd_micros=84_000
     )
-    unpriced = await _seed_job(connection, world.a, cid, created_at=NOW)
-    already = await _seed_job(
+    unpriced = await seed_usage_job(connection, world.a, cid, created_at=NOW)
+    already = await seed_usage_job(
         connection,
         world.a,
         cid,

@@ -27,6 +27,7 @@ from app.models.enums import (
     Channel,
     ExecutionState,
     FormatSpec,
+    GenerationLimitReason,
     GenerationRequestReason,
     JobStage,
     PostFormat,
@@ -618,7 +619,7 @@ async def _check_limits(db: AsyncSession, tenant_id: UUID, settings: Settings) -
     if (active or 0) >= settings.generation_max_active_jobs_per_tenant:
         raise GenerationLimitError(
             "Too many image generations are running. Try again when one finishes.",
-            details={"reason": "ACTIVE_JOB_LIMIT"},
+            details={"reason": GenerationLimitReason.ACTIVE_JOB_LIMIT},
         )
     used = await db.scalar(
         select(func.coalesce(func.sum(CreditReservation.units_reserved), 0)).where(
@@ -632,5 +633,5 @@ async def _check_limits(db: AsyncSession, tenant_id: UUID, settings: Settings) -
     ):
         raise GenerationLimitError(
             "The daily image generation allowance is used up.",
-            details={"reason": "CREDIT_CEILING"},
+            details={"reason": GenerationLimitReason.CREDIT_CEILING},
         )
