@@ -1,5 +1,5 @@
-# NRC-68 contract step: the request models refuse bad account lists, single-account approvals
-# are unchanged, and the multi-account calls answer 501 until the code lands.
+# NRC-68 contract: the request models refuse bad account lists, single-account approvals are
+# unchanged, and the batch endpoints are for publishers and refuse an unknown approval or batch.
 
 from typing import Any
 from uuid import UUID, uuid4
@@ -212,7 +212,7 @@ async def test_approving_several_accounts_takes_a_valid_account_list(
     assert response.status_code == status, response.text
 
 
-async def test_publication_batch_endpoints_answer_501_for_publishers_only(
+async def test_publication_batch_endpoints_refuse_an_unknown_approval_and_batch(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World
 ) -> None:
     body = _batch([str(ACCOUNT_ID), str(OTHER_ACCOUNT_ID)])
@@ -232,7 +232,13 @@ async def test_publication_batch_endpoints_answer_501_for_publishers_only(
         f"{API}/publication-batches/{batch_id}", headers=auth("creator-a", world.a.tenant_id)
     )
 
-    assert created.status_code == 501, created.text
-    assert created.json()["code"] == "NOT_IMPLEMENTED"
+    assert created.status_code == 409, created.text
+    assert created.json()["code"] == "PUBLICATION_BATCH_NOT_ALLOWED"
+    refused = created.json()["details"]["accounts"]
+    assert [(a["channel_account_id"], a["reason"]) for a in refused] == [
+        (str(ACCOUNT_ID), "APPROVAL_NOT_FOUND"),
+        (str(OTHER_ACCOUNT_ID), "APPROVAL_NOT_FOUND"),
+    ]
     assert by_creator.status_code == 403
-    assert read.status_code == 501
+    assert read.status_code == 404
+    assert read.json()["code"] == "NOT_FOUND"

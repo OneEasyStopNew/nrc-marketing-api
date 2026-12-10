@@ -1,18 +1,18 @@
 # One post to several channel accounts with one approval and one publish (NRC-68).
-# Contract step: both endpoints answer 501 NOT_IMPLEMENTED until the code lands.
+# Like POST /publications, the command only records intent; the connector worker sends.
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Request, Response, status
 
-from app.api.deps import CreativeReader, IdempotencyKey, PublicationManager
-from app.core.errors import FeatureNotAvailableError
+from app.api.deps import CreativeReader, DbSession, IdempotencyKey, PublicationManager, SettingsDep
+from app.api.routes.publications import ApprovalGuardDep
+from app.core.request_context import request_id_var
 from app.schemas.common import ErrorBody
 from app.schemas.publication_batches import PublicationBatchCreate, PublicationBatchRead
+from app.services import publication_batches
 
 router = APIRouter(tags=["publications"])
-
-_NOT_BUILT = "Publishing to several accounts at once (NRC-68) is not implemented yet."
 
 
 @router.post(
@@ -28,8 +28,7 @@ _NOT_BUILT = "Publishing to several accounts at once (NRC-68) is not implemented
     "answers with the batch (Location: the batch). Each publication then goes its own way: its "
     "own state, outcome and retry (POST /publications/{id}/retry); a failure on one account "
     "never resends to another. A retry with the same Idempotency-Key and body returns the "
-    "original batch with Idempotent-Replayed: true. Answers 501 NOT_IMPLEMENTED until NRC-68's "
-    "code lands.",
+    "original batch with Idempotent-Replayed: true.",
     responses={
         404: {"model": ErrorBody, "description": "Creative not found or not visible."},
         409: {
@@ -39,27 +38,46 @@ _NOT_BUILT = "Publishing to several accounts at once (NRC-68) is not implemented
             "BatchRefusalReason such as ACCOUNT_NOT_COVERED, or a publication BlockReason such "
             "as APPROVAL_NOT_FRESH), or IDEMPOTENCY_KEY_REUSED.",
         },
-        501: {"model": ErrorBody, "description": "NOT_IMPLEMENTED until NRC-68's code lands."},
     },
 )
 async def create_publication_batch(
     body: PublicationBatchCreate,
     ctx: PublicationManager,
+    db: DbSession,
+    settings: SettingsDep,
+    guard: ApprovalGuardDep,
     idempotency_key: IdempotencyKey,
+    request: Request,
+    response: Response,
 ) -> PublicationBatchRead:
-    raise FeatureNotAvailableError(_NOT_BUILT)
+    batch, replayed = await publication_batches.create_batch(
+        db,
+        ctx,
+        body,
+        idempotency_key,
+        guard=guard,
+        settings=settings,
+        correlation_id=request_id_var.get() or str(uuid4()),
+    )
+    response.headers["Location"] = request.app.url_path_for(
+        "get_publication_batch", batch_id=str(batch.batch_id)
+    )
+    if replayed:
+        response.headers["Idempotent-Replayed"] = "true"
+    return batch
 
 
 @router.get(
     "/publication-batches/{batch_id}",
     summary="A batch with every publication's current state",
     description="NRC-68. items keep the request order; counts says how many are in each state. "
-    "Poll it after POST /publication-batches, or open each publication for its attempts. "
-    "Answers 501 NOT_IMPLEMENTED until NRC-68's code lands.",
+    "Poll it after POST /publication-batches, or open each publication for its attempts. Only "
+    "the publications you can see are listed and counted.",
     responses={
         404: {"model": ErrorBody, "description": "Batch not found or not visible to you."},
-        501: {"model": ErrorBody, "description": "NOT_IMPLEMENTED until NRC-68's code lands."},
     },
 )
-async def get_publication_batch(batch_id: UUID, ctx: CreativeReader) -> PublicationBatchRead:
-    raise FeatureNotAvailableError(_NOT_BUILT)
+async def get_publication_batch(
+    batch_id: UUID, ctx: CreativeReader, db: DbSession
+) -> PublicationBatchRead:
+    return await publication_batches.get_batch(db, ctx, batch_id)
