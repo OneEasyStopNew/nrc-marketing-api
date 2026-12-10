@@ -68,7 +68,8 @@ _DUPLICATE: Final = "duplicate"
 
 
 class MediaUnavailableError(Exception):
-    """The approved image cannot be read now (storage down or the object gone)."""
+    # The approved image cannot be read now (storage down or the object gone).
+    pass
 
 
 class ImageSource(Protocol):
@@ -77,7 +78,7 @@ class ImageSource(Protocol):
 
 
 class XImage(BaseModel):
-    """The approved image. Its bytes come from an ImageSource at upload time."""
+    # The approved image. Its bytes come from an ImageSource at upload time.
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -89,7 +90,7 @@ class XImage(BaseModel):
 
 
 class XPost(BaseModel):
-    """The exact content to publish. The scheduler builds it from the approved creative."""
+    # The exact content to publish. The scheduler builds it from the approved creative.
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -97,7 +98,7 @@ class XPost(BaseModel):
     image: XImage | None = None
 
     def fingerprint(self) -> str:
-        """SHA-256 of what was approved."""
+        # SHA-256 of what was approved.
         canonical = json.dumps(
             self.model_dump(mode="json"), sort_keys=True, ensure_ascii=False, allow_nan=False
         )
@@ -110,7 +111,7 @@ def _weight(char: str) -> int:
 
 
 def x_text_length(text: str) -> int:
-    """Length as X counts it for the 280 limit (weighted; see _SINGLE_WEIGHT)."""
+    # Length as X counts it for the 280 limit (weighted; see _SINGLE_WEIGHT).
     normalized = unicodedata.normalize("NFC", text)
     links = _LINK.findall(normalized)
     rest = _LINK.sub("", normalized)
@@ -158,7 +159,7 @@ XId = Annotated[str, Field(pattern=r"^[0-9]{1,32}$")]
 
 
 class XPublishProgress(BaseModel):
-    """Everything advance() needs to resume after a restart. Store it after every call."""
+    # Everything advance() needs to resume after a restart. Store it after every call.
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -178,7 +179,7 @@ class XPublishProgress(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class XPublishTarget:
-    """An X account checked as publishable right now (see x_accounts.load_publish_target)."""
+    # An X account checked as publishable right now (see x_accounts.load_publish_target).
 
     tenant_id: UUID
     account_id: UUID
@@ -208,13 +209,13 @@ def _utc_now() -> datetime:
 
 
 def comparable_text(text: str) -> str:
-    """Post text without links, entities unescaped and spaces collapsed (for reconcile)."""
+    # Post text without links, entities unescaped and spaces collapsed (for reconcile).
     unescaped = html.unescape(unicodedata.normalize("NFC", text))
     return _SPACES.sub(" ", _ANY_LINK.sub(" ", unescaped)).strip()
 
 
 class XPublisher:
-    """Stateless apart from its collaborators; one instance can serve every publication."""
+    # Stateless apart from its collaborators; one instance can serve every publication.
 
     def __init__(
         self,
@@ -236,7 +237,7 @@ class XPublisher:
         image: ImageSource | None,
         mark: SendMark,
     ) -> PublishStep:
-        """Make the next step of one publication. At most one X write per call."""
+        # Make the next step of one publication. At most one X write per call.
         if progress.stage is PublishStage.PUBLISHED:
             # A duplicate command or event: report the stored result, send nothing.
             return PublishStep(StepOutcome.PUBLISHED, progress)
@@ -264,7 +265,7 @@ class XPublisher:
         return await self._post(target, post, progress, mark, now)
 
     async def lookup(self, target: XPublishTarget, post_id: str) -> XPostInfo | None:
-        """The published post as X has it now; None when X no longer has it (deleted)."""
+        # The published post as X has it now; None when X no longer has it (deleted).
         return await self._api.get_post(target.access_token, post_id)
 
     async def _upload(
@@ -342,7 +343,7 @@ class XPublisher:
     async def _reconcile(
         self, target: XPublishTarget, post: XPost, progress: XPublishProgress
     ) -> PublishStep:
-        """The post was requested but its id was lost: find the post it became."""
+        # The post was requested but its id was lost: find the post it became.
         if progress.post_id is not None:  # pragma: no cover - published progress returns early
             raise ValueError("a reconciling publication has no post id")
         since = (progress.post_requested_at or self._clock()) - RECONCILE_SLACK
@@ -399,7 +400,7 @@ class XPublisher:
         return PublishStep(StepOutcome.CONTINUE, fresh, error_code=code)
 
     def _on_error(self, progress: XPublishProgress, exc: XApiError) -> PublishStep:
-        """A failed call that published nothing (an upload, or a clear refusal of the post)."""
+        # A failed call that published nothing (an upload, or a clear refusal of the post).
         details: dict[str, object] = {"x_status": exc.status, "x_reason": exc.reason}
         if exc.token_invalid:
             return _failed(progress, "access_revoked", details=details, reconnect=True)

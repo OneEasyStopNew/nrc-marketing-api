@@ -350,6 +350,23 @@ async def test_only_the_account_the_login_returned_can_be_bound_and_only_once(
     assert again.status_code == 409
 
 
+async def test_a_confirm_that_x_interrupts_can_be_retried(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, fake: FakeX
+) -> None:
+    connection_id, state = await _start(client, auth, world.a.tenant_id, fake)
+    await _callback(client, state=state, code="good-code")
+    url = f"{API}/integrations/x/connections/{connection_id}/confirm"
+    headers = auth("admin-a", world.a.tenant_id)
+    fake.fail("me", httpx.ConnectError("down"))
+
+    interrupted = await client.post(url, headers=headers, json={"x_user_id": USER_ID})
+    retried = await client.post(url, headers=headers, json={"x_user_id": USER_ID})
+
+    # The refresh token X rotated during the first try was kept, so the retry works.
+    assert interrupted.status_code == 503
+    assert retried.status_code == 200, retried.text
+
+
 @pytest.mark.parametrize(
     ("mode", "state", "reason"),
     [

@@ -469,7 +469,6 @@ async def confirm_account(
     try:
         # Fresh permissions and profile: nothing from the callback is trusted for binding.
         tokens = await api.refresh(refresh_token)
-        user = await api.me(tokens.access_token)
     except XApiError as exc:
         logger.warning("x confirm failed: status=%s reason=%s", exc.status, exc.reason)
         if exc.token_invalid:
@@ -477,6 +476,19 @@ async def confirm_account(
                 "X no longer accepts this login; start a new one.",
                 details={"status": "revoked"},
             ) from None
+        raise DependencyUnavailableError("X did not answer; try again.") from None
+    if tokens.refresh_token is not None:
+        # X ended the old refresh token: keep the new one even if the next call fails.
+        refresh_token = tokens.refresh_token
+        session.refresh_token_encrypted = config.cipher.encrypt(
+            refresh_token.get_secret_value(),
+            context=_session_context(session.tenant_id, session.id),
+        )
+    try:
+        user = await api.me(tokens.access_token)
+    except XApiError as exc:
+        logger.warning("x confirm failed: status=%s reason=%s", exc.status, exc.reason)
+        await db.commit()
         raise DependencyUnavailableError("X did not answer; try again.") from None
     if user.id != session.x_user_id:
         raise AccountNotOfferedError(
@@ -491,7 +503,7 @@ async def confirm_account(
         db, ctx.tenant_id, [(AccountChannel.X.value, user.id)]
     )
     account = await _claim_account(db, ctx, user.id)
-    _apply_profile(config, account, session, tokens.refresh_token or refresh_token)
+    _apply_profile(config, account, session, refresh_token)
     session.status = XConnectStatus.COMPLETED
     session.completed_at = _now()
     session.refresh_token_encrypted = None
@@ -601,7 +613,7 @@ async def _refresh(
 async def check_account(
     db: AsyncSession, ctx: TenantContext, config: XConfig, api: XApi, account_id: UUID
 ) -> ChannelAccountRead:
-    """Ask X whether the stored access still works and reaches the same account."""
+    # Ask X whether the stored access still works and reaches the same account.
     account = await x_account(db, ctx.tenant_id, account_id, lock=True)
     if account.state is AccountState.DISCONNECTED or account.token_encrypted is None:
         read = to_read(account)  # before the rollback expires the row
