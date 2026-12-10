@@ -8,14 +8,22 @@ reported as brief_issues instead, and approval (NRC-12) refuses a version that s
 
 import unicodedata
 from collections.abc import Mapping
+from types import MappingProxyType
+from typing import Final
 
 from app.core.errors import FieldValidationError
-from app.models.enums import BriefField, Channel, FormatSpec, PostFormat, format_spec
+from app.models.enums import BriefField, Channel, FormatSpec, MediaKind, PostFormat, format_spec
 from app.schemas.creatives import BriefIssue, BriefIssueCode
 from app.schemas.tenancy import StudyFacts
 
 SITE_NOT_APPROVED = "site_not_approved"
 NOT_ON_CHANNEL = "not_on_channel"
+NOT_ON_FORMAT = "not_on_format"
+# Content fields that belong to one kind of media: the words drawn into a generated image, or the
+# script of a video (NRC-9).
+_MEDIA_FIELDS: Final = MappingProxyType(
+    {"image_text": MediaKind.IMAGE, "video_script": MediaKind.VIDEO}
+)
 
 
 def _spec(channel: Channel, post_format: PostFormat) -> FormatSpec:
@@ -77,4 +85,21 @@ def check_channel_fields(
                 field.value,
                 f"posts on {channel.value} have no link; leave this out",
                 NOT_ON_CHANNEL,
+            )
+
+
+def check_format_fields(
+    channel: Channel, post_format: PostFormat, values: Mapping[str, object | None]
+) -> None:
+    """Refuse a content field the format's media has no place for: image text on a video, a
+    video script on an image. Checked on every save, like the channel's fields.
+
+    Raises:
+        FieldValidationError: the first such field that is filled.
+    """
+    media = _spec(channel, post_format).media_kind
+    for name, kind in _MEDIA_FIELDS.items():
+        if kind is not media and values.get(name) is not None:
+            raise FieldValidationError(
+                name, f"{post_format.value} posts have no {name.replace('_', ' ')}", NOT_ON_FORMAT
             )

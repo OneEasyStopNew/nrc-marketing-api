@@ -47,7 +47,10 @@ class ManifestContent(ApiModel):
     prompt: str
     caption: str | None
     language: Language
-    script: str | None = Field(description="No scripts yet (video formats); always null in v1.")
+    script: str | None = Field(
+        description="The version's video script (video formats, NRC-9); null for images and for "
+        "a video without one."
+    )
 
 
 class ManifestPlacement(ApiModel):

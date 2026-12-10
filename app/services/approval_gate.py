@@ -204,6 +204,7 @@ class _VersionRow:
     study_id: UUID
     prompt: str
     caption: str | None
+    video_script: str | None
     language: Language
     channel: Channel
     post_format: PostFormat
@@ -291,6 +292,7 @@ class StateLoader:
                 Creative.study_id,
                 CreativeVersion.prompt,
                 CreativeVersion.caption,
+                CreativeVersion.video_script,
                 CreativeVersion.language,
                 CreativeVersion.channel,
                 CreativeVersion.post_format,
@@ -325,6 +327,7 @@ class StateLoader:
                 study_id=row.study_id,
                 prompt=row.prompt,
                 caption=row.caption,
+                video_script=row.video_script,
                 language=row.language,
                 channel=row.channel,
                 post_format=row.post_format,
@@ -559,7 +562,10 @@ def _version_state(
             authors=sorted(authors if image is None else authors | {image.generated_by}),
         ),
         content=ManifestContent(
-            prompt=row.prompt, caption=row.caption, language=row.language, script=None
+            prompt=row.prompt,
+            caption=row.caption,
+            language=row.language,
+            script=row.video_script,
         ),
         placement=ManifestPlacement(
             channel=row.channel,

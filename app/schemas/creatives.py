@@ -26,12 +26,17 @@ from app.schemas.common import (
     PromptText,
     RequestModel,
     SiteName,
+    VideoScriptText,
     VisualInstructionsText,
 )
 from app.schemas.validations import ValidationRunSummary
 
 _SITE_HELP = "One of the study snapshot's sites, exactly; leave out when not tied to one site."
 _LINK_HELP = "https only."
+_VIDEO_SCRIPT_HELP = (
+    "Video formats only (media_kind video): what the video says and shows, in order. Refused "
+    "on image formats (422, type not_on_format), as image_text is refused on video formats."
+)
 
 
 class CreativeCreate(RequestModel):
@@ -39,8 +44,9 @@ class CreativeCreate(RequestModel):
     prompt: PromptText
     caption: CaptionText | None = None
     image_text: ImageText | None = Field(
-        default=None, description="Leave out for an image without text."
+        default=None, description="Leave out for an image without text. Image formats only."
     )
+    video_script: VideoScriptText | None = Field(default=None, description=_VIDEO_SCRIPT_HELP)
     language: Language
     channel: Channel
     post_format: PostFormat
@@ -67,6 +73,7 @@ class CreativeUpdate(RequestModel):
     current_prompt: PromptText | None = None
     caption: CaptionText | None = None
     image_text: ImageText | None = None
+    video_script: VideoScriptText | None = Field(default=None, description=_VIDEO_SCRIPT_HELP)
     headline: HeadlineText | None = None
     call_to_action: CallToAction | None = None
     destination_url: DestinationUrl | None = Field(default=None, description=_LINK_HELP)
@@ -112,6 +119,7 @@ class CreativeRead(_BriefFields):
     current_prompt: str
     caption: str | None
     image_text: str | None = Field(description="Null when the image has no text.")
+    video_script: str | None = Field(description="Video formats: the script; null when none.")
     language: Language
     channel: Channel
     post_format: PostFormat
@@ -144,6 +152,7 @@ class CreativeVersionRead(_BriefFields):
     current_prompt: str
     caption: str | None
     image_text: str | None
+    video_script: str | None = Field(description="Video formats: the script; null when none.")
     study_snapshot_id: UUID
     language: Language
     channel: Channel

@@ -21,6 +21,9 @@ MAX_AUDIENCE_CHARS = 500
 MAX_VISUAL_INSTRUCTIONS_CHARS = 2000
 MAX_DESTINATION_URL_CHARS = 2048
 MAX_SITE_CHARS = 300
+# A video post's script (NRC-9). No channel states a limit; this bounds the request, as the
+# prompt's limit does.
+MAX_VIDEO_SCRIPT_CHARS = 4000
 
 
 class ApiModel(BaseModel):
@@ -106,6 +109,14 @@ VisualInstructionsText = Annotated[
     str,
     Field(max_length=MAX_VISUAL_INSTRUCTIONS_CHARS),
     AfterValidator(_brief_text(MAX_VISUAL_INSTRUCTIONS_CHARS, multiline=True)),
+]
+VideoScriptText = Annotated[
+    str,
+    Field(
+        max_length=MAX_VIDEO_SCRIPT_CHARS,
+        description="Video formats only: what the video says and shows, in order.",
+    ),
+    AfterValidator(_brief_text(MAX_VIDEO_SCRIPT_CHARS, multiline=True)),
 ]
 SiteName = Annotated[
     str,

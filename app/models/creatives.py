@@ -50,6 +50,8 @@ class CreativeVersion(Base):
     caption: Mapped[str | None] = mapped_column(Text)
     # Exact text to render in the image, one line per line. Null means no text in the image.
     image_text: Mapped[str | None] = mapped_column(Text)
+    # Video formats only (NRC-9): what the video says and shows, in order. Null for images.
+    video_script: Mapped[str | None] = mapped_column(Text)
     # Brief fields (NRC-2); null when not filled in. headline is the link headline under the image.
     headline: Mapped[str | None] = mapped_column(Text)
     call_to_action: Mapped[CallToAction | None] = mapped_column(enum_column(CallToAction))

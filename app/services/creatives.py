@@ -71,6 +71,11 @@ async def create_creative(
     brief = _brief_values(data.model_dump(mode="json", include=set(_BRIEF_NAMES)))
     briefs.check_site(brief["site"], snapshot.facts)
     briefs.check_channel_fields(data.channel, data.post_format, brief)
+    briefs.check_format_fields(
+        data.channel,
+        data.post_format,
+        {"image_text": data.image_text, "video_script": data.video_script},
+    )
     creative_id = uuid4()
     db.add(
         Creative(
@@ -93,6 +98,7 @@ async def create_creative(
             prompt=data.prompt,
             caption=data.caption,
             image_text=data.image_text,
+            video_script=data.video_script,
             **brief,
             study_snapshot_id=snapshot.id,
             language=data.language,
@@ -116,6 +122,7 @@ async def get_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) 
             CreativeVersion.prompt.label("current_prompt"),
             CreativeVersion.caption,
             CreativeVersion.image_text,
+            CreativeVersion.video_script,
             *BRIEF_COLUMNS,
             CreativeVersion.language,
             CreativeVersion.channel,
@@ -203,8 +210,12 @@ async def update_creative(
         except FieldValidationError:
             await db.rollback()  # undo the version bump above
             raise
+    media_fields = {
+        name: fields.get(name, getattr(base, name)) for name in ("image_text", "video_script")
+    }
     try:
         briefs.check_channel_fields(base.channel, base.post_format, brief)
+        briefs.check_format_fields(base.channel, base.post_format, media_fields)
     except FieldValidationError:
         await db.rollback()  # undo the version bump above
         raise
@@ -216,7 +227,8 @@ async def update_creative(
             version=new_version,
             prompt=fields.get("current_prompt", base.prompt),
             caption=fields.get("caption", base.caption),
-            image_text=fields.get("image_text", base.image_text),
+            image_text=media_fields["image_text"],
+            video_script=media_fields["video_script"],
             **brief,
             study_snapshot_id=base.study_snapshot_id,
             language=base.language,
@@ -247,6 +259,7 @@ async def list_versions(
             CreativeVersion.prompt.label("current_prompt"),
             CreativeVersion.caption,
             CreativeVersion.image_text,
+            CreativeVersion.video_script,
             *BRIEF_COLUMNS,
             CreativeVersion.study_snapshot_id,
             CreativeVersion.language,

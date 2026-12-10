@@ -24211,7 +24211,21 @@
               }
             ],
             "title": "Image Text",
-            "description": "Leave out for an image without text."
+            "description": "Leave out for an image without text. Image formats only."
+          },
+          "video_script": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000,
+                "description": "Video formats only: what the video says and shows, in order."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Script",
+            "description": "Video formats only (media_kind video): what the video says and shows, in order. Refused on image formats (422, type not_on_format), as image_text is refused on video formats."
           },
           "language": {
             "$ref": "#/components/schemas/Language"
@@ -24473,6 +24487,18 @@
             "title": "Image Text",
             "description": "Null when the image has no text."
           },
+          "video_script": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Script",
+            "description": "Video formats: the script; null when none."
+          },
           "language": {
             "$ref": "#/components/schemas/Language"
           },
@@ -24550,6 +24576,7 @@
           "current_prompt",
           "caption",
           "image_text",
+          "video_script",
           "language",
           "channel",
           "post_format",
@@ -24602,6 +24629,20 @@
               }
             ],
             "title": "Image Text"
+          },
+          "video_script": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000,
+                "description": "Video formats only: what the video says and shows, in order."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Script",
+            "description": "Video formats only (media_kind video): what the video says and shows, in order. Refused on image formats (422, type not_on_format), as image_text is refused on video formats."
           },
           "headline": {
             "anyOf": [
@@ -24814,6 +24855,18 @@
             ],
             "title": "Image Text"
           },
+          "video_script": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Video Script",
+            "description": "Video formats: the script; null when none."
+          },
           "study_snapshot_id": {
             "type": "string",
             "format": "uuid",
@@ -24875,6 +24928,7 @@
           "current_prompt",
           "caption",
           "image_text",
+          "video_script",
           "study_snapshot_id",
           "language",
           "channel",
@@ -27423,7 +27477,7 @@
               }
             ],
             "title": "Script",
-            "description": "No scripts yet (video formats); always null in v1."
+            "description": "The version's video script (video formats, NRC-9); null for images and for a video without one."
           }
         },
         "type": "object",
@@ -34805,6 +34859,11 @@
             "type": "integer",
             "title": "Image Text Max Lines"
           },
+          "video_script_max_chars": {
+            "type": "integer",
+            "title": "Video Script Max Chars",
+            "description": "Video formats only (NRC-9)."
+          },
           "headline_max_chars": {
             "type": "integer",
             "title": "Headline Max Chars"
@@ -34833,6 +34892,7 @@
           "caption_max_chars",
           "image_text_max_chars",
           "image_text_max_lines",
+          "video_script_max_chars",
           "headline_max_chars",
           "audience_max_chars",
           "visual_instructions_max_chars",

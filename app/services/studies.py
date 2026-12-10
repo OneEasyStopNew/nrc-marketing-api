@@ -31,6 +31,7 @@ from app.schemas.common import (
     MAX_IMAGE_TEXT_CHARS,
     MAX_IMAGE_TEXT_LINES,
     MAX_PROMPT_CHARS,
+    MAX_VIDEO_SCRIPT_CHARS,
     MAX_VISUAL_INSTRUCTIONS_CHARS,
 )
 from app.schemas.studies import (
@@ -133,6 +134,7 @@ def platform_capabilities() -> PlatformCapabilities:
             caption_max_chars=MAX_CAPTION_CHARS,
             image_text_max_chars=MAX_IMAGE_TEXT_CHARS,
             image_text_max_lines=MAX_IMAGE_TEXT_LINES,
+            video_script_max_chars=MAX_VIDEO_SCRIPT_CHARS,
             headline_max_chars=MAX_HEADLINE_CHARS,
             audience_max_chars=MAX_AUDIENCE_CHARS,
             visual_instructions_max_chars=MAX_VISUAL_INSTRUCTIONS_CHARS,
