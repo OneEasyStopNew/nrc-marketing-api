@@ -297,6 +297,21 @@ class Settings(RetrievalSettings):
     ad_spend_stop_grace_seconds: float = Field(default=20, ge=0, le=300)
     # Pacing alert: spend at least this many percent above the prorated budget.
     ad_pacing_tolerance_pct: int = Field(default=20, ge=0, le=500)
+    # Post insights (NRC-45): engagement of published Facebook Page posts and Instagram media.
+    # Off unless set: the scheduled job (python -m app.workers.post_insights) then exits at once.
+    post_insights_enabled: bool = False
+    # Posts published within this many days are collected; older ones keep their last figures.
+    post_insights_backfill_days: int = Field(default=28, ge=1, le=90)
+    # A post is collected again this long after its last collection (Meta refreshes most post
+    # metrics about once a day).
+    post_insights_interval_seconds: int = Field(default=21_600, ge=900, le=86_400)
+    # Posts one scheduled run collects, one after another.
+    post_insights_batch_size: int = Field(default=200, ge=1, le=1000)
+    # Graph calls one run may make for one connected account; the rest wait for the next run.
+    post_insights_account_call_budget: int = Field(default=60, ge=1, le=1000)
+    # Backoff after a failed collection: doubles from the base up to the max.
+    post_insights_retry_base_seconds: int = Field(default=900, ge=60, le=86_400)
+    post_insights_retry_max_seconds: int = Field(default=86_400, ge=60, le=604_800)
     # The web app's address; after the callback the browser lands on its accounts page.
     web_app_url: HttpUrl | None = None
     # 32-byte AES key, base64, prefixed with a key id: "<key-id>:<base64>". Encrypts provider
@@ -832,6 +847,12 @@ class Settings(RetrievalSettings):
             raise ValueError(
                 "AD_SPEND_STALE_AFTER_SECONDS must not be below AD_SPEND_SYNC_INTERVAL_SECONDS"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _post_insights_backoff_consistent(self) -> Self:
+        if self.post_insights_retry_max_seconds < self.post_insights_retry_base_seconds:
+            raise ValueError("POST_INSIGHTS_RETRY_MAX_SECONDS must not be below the base")
         return self
 
     @model_validator(mode="after")

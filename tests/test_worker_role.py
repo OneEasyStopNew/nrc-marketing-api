@@ -264,6 +264,10 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         "ad_runs": {"SELECT", "UPDATE"},
         "ad_run_events": {"INSERT"},
         "tenant_ad_controls": {"SELECT"},
+        # Post insights (NRC-45): the collector upserts each post's collection row and its
+        # metric snapshots; nothing deletes them.
+        "post_insight_collections": {"SELECT", "INSERT", "UPDATE"},
+        "post_insight_metrics": {"SELECT", "INSERT", "UPDATE"},
         # GuardDuty scan results taken off the media queue; the status and report time are a
         # column grant not listed here, and there is no delete.
     }

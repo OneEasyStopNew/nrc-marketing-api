@@ -109,6 +109,13 @@ class Publication(Base):
             postgresql_where=text("state <> 'CANCELLED'"),
         ),
         Index("ix_publications_tenant_id_created_at", "tenant_id", "created_at"),
+        # NRC-45: post insights due and the social analytics read confirmed posts by time.
+        Index(
+            "ix_publications_published",
+            "tenant_id",
+            "published_at",
+            postgresql_where=text("state = 'PUBLISHED'"),
+        ),
         # The schedule reconciler scans only publications still waiting or in flight.
         Index(
             "ix_publications_due",
