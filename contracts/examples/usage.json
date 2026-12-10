@@ -22,7 +22,14 @@
         "recorded_by": "nrc-admin-1"
       },
       "billed_since_snapshot": "8.690000",
-      "top_ups_since_snapshot": "0.000000"
+      "top_ups_since_snapshot": "0.000000",
+      "billed_confirmed_since_snapshot": "0.000000",
+      "billed_estimated_since_snapshot": "7.940000",
+      "billed_at_reserve_since_snapshot": "0.750000",
+      "snapshot_age_seconds": 63607,
+      "stale": false,
+      "safety_reserve": "1.000000",
+      "available_to_spend": "40.250000"
     }
   },
   "balance_unavailable": {
@@ -43,7 +50,14 @@
       "basis": null,
       "snapshot": null,
       "billed_since_snapshot": "0.000000",
-      "top_ups_since_snapshot": "0.000000"
+      "top_ups_since_snapshot": "0.000000",
+      "billed_confirmed_since_snapshot": "0.000000",
+      "billed_estimated_since_snapshot": "0.000000",
+      "billed_at_reserve_since_snapshot": "0.000000",
+      "snapshot_age_seconds": null,
+      "stale": null,
+      "safety_reserve": "1.000000",
+      "available_to_spend": null
     }
   },
   "balance_entry_recorded": {

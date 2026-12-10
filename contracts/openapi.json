@@ -18776,7 +18776,7 @@
           "usage"
         ],
         "summary": "Generation balance: last console figure less what was billed since, and reserved",
-        "description": "The image provider has no balance API and is topped up only in its own console (recharge_url). An administrator records the console figure (POST /usage/balance-entries); the amount is that figure plus recorded top-ups less every generation billed since (basis LEDGER). UNAVAILABLE until a figure is recorded.",
+        "description": "The image provider has no balance API and is topped up only in its own console (recharge_url). An administrator records the console figure (POST /usage/balance-entries); the amount is that figure plus recorded top-ups less every generation billed since (basis LEDGER). UNAVAILABLE until a figure is recorded. available_to_spend is amount less reserved and safety_reserve; stale is true when the console figure is older than the configured age. billed_since_snapshot is split into confirmed (provider-reported), estimated and at_reserve (counted at the configured reserve because the provider quoted no dollar price: an upper bound, not the charge).",
         "operationId": "get_balance",
         "security": [
           {
@@ -22943,6 +22943,78 @@
             "examples": [
               "0.094000"
             ]
+          },
+          "billed_confirmed_since_snapshot": {
+            "type": "string",
+            "title": "Billed Confirmed Since Snapshot",
+            "description": "Part of billed_since_snapshot the provider reported itself.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "billed_estimated_since_snapshot": {
+            "type": "string",
+            "title": "Billed Estimated Since Snapshot",
+            "description": "Part of billed_since_snapshot counted at the job's estimate (the provider reports no cost per request): the quote when it gave one, or a job priced before the estimate's basis was recorded.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "billed_at_reserve_since_snapshot": {
+            "type": "string",
+            "title": "Billed At Reserve Since Snapshot",
+            "description": "Part of billed_since_snapshot counted at the configured reserve because the provider quoted no dollar price (Marketing Studio). An upper bound, not the charge.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "snapshot_age_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Age Seconds",
+            "description": "Seconds since the console figure was taken; null when none."
+          },
+          "stale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale",
+            "description": "True when the console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS: the amount may be out of date. Null when nothing is recorded."
+          },
+          "safety_reserve": {
+            "type": "string",
+            "title": "Safety Reserve",
+            "description": "Kept back from available_to_spend (a setting).",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "available_to_spend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available To Spend",
+            "description": "amount - reserved - safety_reserve, never below zero: what new generations may use. Null when nothing is recorded. Only right when one organisation uses the provider account (production): organisations sharing an account (staging) each count only their own spending, so each sees more than is left."
           }
         },
         "type": "object",
@@ -22957,7 +23029,14 @@
           "basis",
           "snapshot",
           "billed_since_snapshot",
-          "top_ups_since_snapshot"
+          "top_ups_since_snapshot",
+          "billed_confirmed_since_snapshot",
+          "billed_estimated_since_snapshot",
+          "billed_at_reserve_since_snapshot",
+          "snapshot_age_seconds",
+          "stale",
+          "safety_reserve",
+          "available_to_spend"
         ],
         "title": "Balance"
       },

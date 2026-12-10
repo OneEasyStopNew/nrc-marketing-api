@@ -24,8 +24,21 @@ https://docs.higgsfield.ai/docs/concepts/billing-and-retention.md). So:
    generation the module billed after it (provider-reported cost, else the job's exact estimate,
    which Higgsfield documents as the amount a successful request is charged). `source` is `LIVE`
    with `basis` `LEDGER`; `snapshot` says which figure it started from. Never below zero.
+   It also says how much of that is trustworthy: `snapshot_age_seconds` and `stale` (older than
+   `USAGE_SNAPSHOT_MAX_AGE_HOURS`: the amount may be out of date), and `billed_since_snapshot` split
+   into `billed_confirmed_` (the provider reported the cost), `billed_estimated_` (counted at the
+   job's estimate, since Higgsfield reports no cost per request) and `billed_at_reserve_` (counted
+   at `GENERATION_UNPRICED_RESERVE_USD_PER_IMAGE` because it quoted no dollar price: an upper
+   bound, not the charge; see `jobs.provider_estimate_basis`).
+   `available_to_spend` = `amount` - `reserved` - `USAGE_SAFETY_RESERVE_USD`, never below zero.
 3. Record a new `SNAPSHOT` whenever the console figure differs (a refund, spending outside the
    module). Entries are insert-only and keep who recorded them.
+
+`available_to_spend` is right only when one organisation uses the provider account (production).
+Organisations that share an account (staging, until NRC's own key is used) each subtract only their
+own spending from the same console figure, so each sees more than is left. Splitting a shared
+balance is the tenant allocation work (NRC-43, later PR); until then record the console figure
+for one organisation only, or treat the number as an upper bound.
 
 One provider account per environment: production uses NRC's own Higgsfield key, so the module's
 records cover all spending on it. With auto top-up turned on in the console, generation does not

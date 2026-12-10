@@ -83,6 +83,32 @@ class Balance(ApiModel):
         description="Generations billed since that figure (provider-reported cost, else estimate)."
     )
     top_ups_since_snapshot: UsdAmount
+    billed_confirmed_since_snapshot: UsdAmount = Field(
+        description="Part of billed_since_snapshot the provider reported itself."
+    )
+    billed_estimated_since_snapshot: UsdAmount = Field(
+        description="Part of billed_since_snapshot counted at the job's estimate (the provider "
+        "reports no cost per request): the quote when it gave one, or a job priced before the "
+        "estimate's basis was recorded."
+    )
+    billed_at_reserve_since_snapshot: UsdAmount = Field(
+        description="Part of billed_since_snapshot counted at the configured reserve because the "
+        "provider quoted no dollar price (Marketing Studio). An upper bound, not the charge."
+    )
+    snapshot_age_seconds: int | None = Field(
+        description="Seconds since the console figure was taken; null when none."
+    )
+    stale: bool | None = Field(
+        description="True when the console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS: "
+        "the amount may be out of date. Null when nothing is recorded.",
+    )
+    safety_reserve: UsdAmount = Field(description="Kept back from available_to_spend (a setting).")
+    available_to_spend: UsdAmount | None = Field(
+        description="amount - reserved - safety_reserve, never below zero: what new generations "
+        "may use. Null when nothing is recorded. Only right when one organisation uses the "
+        "provider account (production): organisations sharing an account (staging) each count "
+        "only their own spending, so each sees more than is left."
+    )
 
 
 class BalanceEntryCreate(RequestModel):

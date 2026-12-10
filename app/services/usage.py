@@ -30,7 +30,7 @@ from app.auth.access import TenantContext
 from app.core.config import Settings
 from app.core.errors import FieldValidationError
 from app.models import Asset, Creative, Job, ProviderBalanceEntry, Study
-from app.models.enums import ExecutionState
+from app.models.enums import EstimateBasis, ExecutionState
 from app.models.jobs import SpendState
 from app.models.usage import BalanceEntryKind
 from app.schemas.jobs import JobKind
@@ -74,10 +74,35 @@ def _billed_micros() -> ColumnElement[int]:
     return func.coalesce(Job.provider_cost_actual_usd_micros, Job.provider_cost_estimate_usd_micros)
 
 
+def _confirmed() -> ColumnElement[bool]:
+    # The provider reported this job's cost itself.
+    return Job.provider_cost_actual_usd_micros.is_not(None)
+
+
+def _at_reserve() -> ColumnElement[bool]:
+    # Counted at the configured reserve: the provider quoted no dollar price and reported no cost.
+    return and_(
+        Job.provider_cost_actual_usd_micros.is_(None),
+        Job.provider_estimate_basis == EstimateBasis.RESERVE_CEILING,
+    )
+
+
+def snapshot_age_seconds(as_of: datetime, now: datetime) -> int:
+    # Never negative: a figure dated slightly ahead of the server clock is zero seconds old.
+    return max(0, int((now - as_of).total_seconds()))
+
+
+def is_stale(age_seconds: int, max_age_hours: int) -> bool:
+    # Exactly at the limit is still fresh; one second over is stale.
+    return age_seconds > max_age_hours * 3600
+
+
 # ---- Balance
 
 
-async def balance(db: AsyncSession, ctx: TenantContext, settings: Settings) -> Balance:
+async def balance(
+    db: AsyncSession, ctx: TenantContext, settings: Settings, now: datetime
+) -> Balance:
     provider = provider_name(settings)
     reserved = await db.scalar(
         select(func.coalesce(func.sum(Job.provider_cost_estimate_usd_micros), 0)).where(
@@ -100,6 +125,7 @@ async def balance(db: AsyncSession, ctx: TenantContext, settings: Settings) -> B
     ).scalar_one_or_none()
     reserved_usd = usd_from_micros(reserved or 0)
     low_threshold = usd_from_micros(usd_micros(settings.usage_low_balance_usd))
+    safety_micros = usd_micros(settings.usage_safety_reserve_usd)
     recharge_url = None if settings.usage_recharge_url is None else str(settings.usage_recharge_url)
     if snapshot is None:
         return Balance(
@@ -114,6 +140,13 @@ async def balance(db: AsyncSession, ctx: TenantContext, settings: Settings) -> B
             snapshot=None,
             billed_since_snapshot=usd_from_micros(0),
             top_ups_since_snapshot=usd_from_micros(0),
+            billed_confirmed_since_snapshot=usd_from_micros(0),
+            billed_estimated_since_snapshot=usd_from_micros(0),
+            billed_at_reserve_since_snapshot=usd_from_micros(0),
+            snapshot_age_seconds=None,
+            stale=None,
+            safety_reserve=usd_from_micros(safety_micros),
+            available_to_spend=None,
         )
     top_ups = (
         await db.execute(
@@ -131,7 +164,12 @@ async def balance(db: AsyncSession, ctx: TenantContext, settings: Settings) -> B
     billed_at = func.coalesce(Job.completed_at, Job.updated_at)
     billed = (
         await db.execute(
-            select(func.coalesce(func.sum(_billed_micros()), 0), func.max(billed_at)).where(
+            select(
+                func.coalesce(func.sum(_billed_micros()), 0),
+                func.max(billed_at),
+                func.coalesce(func.sum(_billed_micros()).filter(_confirmed()), 0),
+                func.coalesce(func.sum(_billed_micros()).filter(_at_reserve()), 0),
+            ).where(
                 Job.tenant_id == ctx.tenant_id,
                 Job.provider == provider,
                 Job.provider_spend_state == SpendState.COMMITTED,
@@ -141,7 +179,9 @@ async def balance(db: AsyncSession, ctx: TenantContext, settings: Settings) -> B
     ).one()
     top_up_micros, last_top_up = int(top_ups[0]), top_ups[1]
     billed_micros, last_billed = int(billed[0]), billed[1]
+    confirmed_micros, reserve_micros = int(billed[2]), int(billed[3])
     amount = max(0, snapshot.amount_usd_micros + top_up_micros - billed_micros)
+    age = snapshot_age_seconds(snapshot.as_of, now)
     as_of = max(t for t in (snapshot.as_of, last_top_up, last_billed) if t is not None)
     return Balance(
         source=BalanceSource.LIVE,
@@ -159,6 +199,15 @@ async def balance(db: AsyncSession, ctx: TenantContext, settings: Settings) -> B
         reserved=reserved_usd,
         low_threshold=low_threshold,
         recharge_url=recharge_url,
+        billed_confirmed_since_snapshot=usd_from_micros(confirmed_micros),
+        billed_estimated_since_snapshot=usd_from_micros(
+            billed_micros - confirmed_micros - reserve_micros
+        ),
+        billed_at_reserve_since_snapshot=usd_from_micros(reserve_micros),
+        snapshot_age_seconds=age,
+        stale=is_stale(age, settings.usage_snapshot_max_age_hours),
+        safety_reserve=usd_from_micros(safety_micros),
+        available_to_spend=usd_from_micros(max(0, amount - int(reserved or 0) - safety_micros)),
     )
 
 

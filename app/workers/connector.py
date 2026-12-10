@@ -45,7 +45,7 @@ from app.core.tracing import (
 )
 from app.db.session import bind_tenant, create_engine, create_sessionmaker
 from app.models import Job, OutboxEvent
-from app.models.enums import ExecutionState, JobStage
+from app.models.enums import EstimateBasis, ExecutionState, JobStage
 from app.models.jobs import FAILURE_MESSAGE_MAX_CHARS, ReservationState
 from app.schemas.jobs import JobKind
 from app.services import (
@@ -340,7 +340,7 @@ class ImageGenerationHandler:
         if job.provider_cost_estimate_usd_micros is None:
             await step.heartbeat(db)
             try:
-                micros = await _estimate_usd_micros(provider, request, step.settings)
+                micros, basis = await _estimate_usd_micros(provider, request, step.settings)
             except ProviderError as error:
                 return await _retry_or_fail(db, job, error, step.settings)
             _log_call("estimate", job, provider, None, micros)
@@ -352,11 +352,14 @@ class ImageGenerationHandler:
                     "The provider's price is above the per-image limit.",
                     billed=False,
                     provider_cost_estimate_usd_micros=micros,
+                    provider_estimate_basis=basis,
                     prompt_template_version=version,
                 )
                 return None
             values["provider_cost_estimate_usd_micros"] = micros
             set_committed_value(job, "provider_cost_estimate_usd_micros", micros)
+            values["provider_estimate_basis"] = basis
+            set_committed_value(job, "provider_estimate_basis", basis)
             if version is not None:
                 # Saved with the estimate, so every resend carries the body that was priced.
                 values["prompt_template_version"] = version
@@ -1194,7 +1197,7 @@ async def _image_request(
 
 async def _estimate_usd_micros(
     provider: ImageProvider, request: ImageRequest, settings: Settings
-) -> int:
+) -> tuple[int, EstimateBasis]:
     try:
         usd = await provider.estimate_cost_usd(request)
     except HiggsfieldEstimateNotPricedError:
@@ -1203,11 +1206,14 @@ async def _estimate_usd_micros(
             raise
         # Token-priced: Higgsfield reconciles the real charge on completion, so the job is
         # priced at the configured worst case (still checked against the per-image cap).
-        return _usd_micros(settings.generation_unpriced_reserve_usd_per_image)
+        return (
+            _usd_micros(settings.generation_unpriced_reserve_usd_per_image),
+            EstimateBasis.RESERVE_CEILING,
+        )
     if usd is None:
         # Never submit without a price: a missing estimate is a non-retryable provider error.
         raise ProviderError("The provider returned no cost estimate.")
-    return _usd_micros(usd)
+    return _usd_micros(usd), EstimateBasis.QUOTE
 
 
 def _log_call(

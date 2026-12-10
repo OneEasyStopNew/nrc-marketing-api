@@ -238,6 +238,12 @@ class Settings(RetrievalSettings):
     # The provider console's billing page, where an administrator adds funds. Shown as the Top up
     # link; funds are never added from the module. None hides the link.
     usage_recharge_url: HttpUrl | None = None
+    # A recorded console figure older than this is shown as stale (NRC-43): the balance and what
+    # is available to spend still come from it, but the page must say it may be out of date.
+    usage_snapshot_max_age_hours: int = Field(default=24, ge=1, le=24 * 31)
+    # Kept back from available-to-spend so a forecast never promises the last dollars (NRC-43).
+    # 0 means none: the product owner sets the amount.
+    usage_safety_reserve_usd: Decimal = Field(default=Decimal(0), ge=0, le=10_000)
 
     # Media storage (NRC-3). The bucket comes only from configuration, never from code. The
     # region (AWS_REGION) is in EmbeddingSettings.

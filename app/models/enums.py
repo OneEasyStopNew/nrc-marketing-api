@@ -115,6 +115,14 @@ class ExecutionState(StrEnum):
     UNKNOWN = "UNKNOWN"
 
 
+class EstimateBasis(StrEnum):
+    # What a job's saved provider cost estimate is (jobs.provider_estimate_basis, NRC-43).
+    # QUOTE: the provider's own price for this request.
+    QUOTE = "QUOTE"
+    # No quote exists (token-priced model): the configured worst case, never a price.
+    RESERVE_CEILING = "RESERVE_CEILING"
+
+
 class ValidationInputKind(StrEnum):
     BRIEF = "brief"
     TEXT = "text"

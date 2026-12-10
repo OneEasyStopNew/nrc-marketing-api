@@ -1,6 +1,7 @@
 # Usage page (NRC-42, NRC-62): balance from recorded console figures, paid attempts and prices.
 # Seeded jobs are synthetic and use the simulator provider (tests run in simulator mode).
 
+import importlib.util
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -16,10 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.config import Settings, get_settings
 from app.models import Asset, Creative, CreativeVersion, Job, Membership, MembershipStudy
-from app.models.enums import Channel, ExecutionState, Language, PostFormat
+from app.models.enums import Channel, EstimateBasis, ExecutionState, Language, PostFormat
 from app.models.jobs import SpendState
 from app.services import usage
-from tests.conftest import AuthHeaders, SeededTenant, World, as_role, as_tenant_owner
+from tests.conftest import ROOT, AuthHeaders, SeededTenant, World, as_role, as_tenant_owner
 
 BALANCE = "/v1/marketing/usage/balance"
 ENTRIES = "/v1/marketing/usage/balance-entries"
@@ -33,7 +34,12 @@ SNAPSHOT_AT = NOW - timedelta(hours=2)
 @pytest.fixture
 def usage_settings() -> Settings:
     return get_settings().model_copy(
-        update={"usage_recharge_url": HttpUrl(CONSOLE), "usage_low_balance_usd": Decimal(5)}
+        update={
+            "usage_recharge_url": HttpUrl(CONSOLE),
+            "usage_low_balance_usd": Decimal(5),
+            "usage_safety_reserve_usd": Decimal(1),
+            "usage_snapshot_max_age_hours": 3,
+        }
     )
 
 
@@ -505,3 +511,186 @@ def test_prices_list_each_enabled_pinned_model_once() -> None:
         ("ideogram/v4.0", Decimal("0.060000"), "default", True),
         ("higgsfield-ai/soul/v2/standard", Decimal("0.006000"), "1080p", True),
     ]
+
+
+# ---- Available to spend (NRC-43)
+
+
+async def test_available_to_spend_keeps_back_the_hold_and_the_safety_reserve(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, seeded: dict[str, UUID]
+) -> None:
+    await _record(
+        client, auth, world.a, kind="SNAPSHOT", amount="50.00", as_of=SNAPSHOT_AT.isoformat()
+    )
+
+    body = (await client.get(BALANCE, headers=auth("admin-a", world.a.tenant_id))).json()
+
+    # 49.917 left, 0.088 held for running and unknown generations, 1 kept back.
+    assert body["amount"] == "49.917000"
+    assert body["safety_reserve"] == "1.000000"
+    assert body["available_to_spend"] == "48.829000"
+    # Two hours old, allowed three.
+    assert (body["stale"], body["snapshot_age_seconds"] >= 7200) == (False, True)
+
+
+@pytest.mark.parametrize(
+    ("amount", "available"),
+    # The console figure less 0.083 billed gives the amount; less 0.088 held and 1 kept back.
+    [("1.171", "0.000000"), ("1.170", "0.000000"), ("1.172", "0.001000"), ("0.01", "0.000000")],
+)
+async def test_available_to_spend_is_never_below_zero(
+    amount: str,
+    available: str,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    seeded: dict[str, UUID],
+) -> None:
+    await _record(
+        client, auth, world.a, kind="SNAPSHOT", amount=amount, as_of=SNAPSHOT_AT.isoformat()
+    )
+
+    body = (await client.get(BALANCE, headers=auth("admin-a", world.a.tenant_id))).json()
+
+    assert body["available_to_spend"] == available
+
+
+@pytest.mark.parametrize(("hours_old", "stale"), [(2, False), (4, True)])
+async def test_a_console_figure_older_than_the_limit_is_stale_but_still_used(
+    hours_old: int,
+    stale: bool,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    members: None,
+) -> None:
+    as_of = NOW - timedelta(hours=hours_old)
+    await _record(client, auth, world.a, kind="SNAPSHOT", amount="20", as_of=as_of.isoformat())
+
+    body = (await client.get(BALANCE, headers=auth("admin-a", world.a.tenant_id))).json()
+
+    assert body["stale"] is stale
+    assert body["amount"] == "20.000000"
+    assert body["available_to_spend"] == "19.000000"
+
+
+async def test_nothing_is_available_until_a_figure_is_recorded(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, members: None
+) -> None:
+    body = (await client.get(BALANCE, headers=auth("admin-a", world.a.tenant_id))).json()
+
+    assert body["available_to_spend"] is None
+    assert (body["stale"], body["snapshot_age_seconds"]) == (None, None)
+    assert body["safety_reserve"] == "1.000000"
+    assert body["billed_confirmed_since_snapshot"] == "0.000000"
+
+
+async def test_billed_since_the_figure_is_split_into_confirmed_estimated_and_reserve(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    seeded: dict[str, UUID],
+) -> None:
+    # Seeded after the figure: 0.055 reported, 0.028 estimated. Add a reserve-ceiling job (the
+    # provider quoted no price), one old job with no basis, and a reserve job that reports a cost.
+    def committed(minutes: int, **fields: Any) -> dict[str, Any]:
+        return {
+            "created_at": NOW - timedelta(minutes=minutes),
+            "completed_at": NOW - timedelta(minutes=minutes - 1),
+            "provider_spend_state": SpendState.COMMITTED,
+            "provider_request_id": f"req-{minutes}",
+            **fields,
+        }
+
+    creative = seeded["creative"]
+    for fields in (
+        committed(
+            20,
+            provider_cost_estimate_usd_micros=50_000,
+            provider_estimate_basis=EstimateBasis.RESERVE_CEILING,
+        ),
+        committed(15, provider_cost_estimate_usd_micros=7_000),
+        committed(
+            12,
+            provider_cost_estimate_usd_micros=50_000,
+            provider_cost_actual_usd_micros=25_000,
+            provider_estimate_basis=EstimateBasis.RESERVE_CEILING,
+        ),
+    ):
+        await _seed_job(
+            connection, world.a, creative, created_at=fields.pop("created_at"), **fields
+        )
+    await as_role(connection, "marketing_app")
+    await _record(
+        client, auth, world.a, kind="SNAPSHOT", amount="50.00", as_of=SNAPSHOT_AT.isoformat()
+    )
+
+    body = (await client.get(BALANCE, headers=auth("admin-a", world.a.tenant_id))).json()
+
+    # confirmed 0.055 + 0.025; estimated 0.028 + 0.007; at the reserve 0.050; total 0.165.
+    assert body["billed_confirmed_since_snapshot"] == "0.080000"
+    assert body["billed_estimated_since_snapshot"] == "0.035000"
+    assert body["billed_at_reserve_since_snapshot"] == "0.050000"
+    assert body["billed_since_snapshot"] == "0.165000"
+
+
+@pytest.mark.parametrize(
+    ("age_seconds", "stale"), [(3 * 3600 - 1, False), (3 * 3600, False), (3 * 3600 + 1, True)]
+)
+def test_a_figure_is_stale_only_after_the_limit(age_seconds: int, stale: bool) -> None:
+    assert usage.is_stale(age_seconds, 3) is stale
+
+
+def test_a_figure_dated_ahead_of_the_clock_is_zero_seconds_old() -> None:
+    assert usage.snapshot_age_seconds(NOW + timedelta(minutes=4), NOW) == 0
+    assert usage.snapshot_age_seconds(NOW - timedelta(seconds=90), NOW) == 90
+
+
+async def test_the_basis_backfill_labels_jobs_priced_before_the_column(
+    connection: AsyncConnection, world: World, members: None
+) -> None:
+    # Rows as they stand at the previous head: an estimate and no basis.
+    spec = importlib.util.spec_from_file_location(
+        "job_estimate_basis",
+        ROOT / "migrations" / "versions" / "20261209_b7e41c9a5d38_job_estimate_basis.py",
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    cid = await _seed_creative(connection, world.a)
+    studio = await _seed_job(
+        connection,
+        world.a,
+        cid,
+        created_at=NOW,
+        model="marketing-studio/image",
+        provider_cost_estimate_usd_micros=50_000,
+    )
+    quoted = await _seed_job(
+        connection, world.a, cid, created_at=NOW, provider_cost_estimate_usd_micros=84_000
+    )
+    unpriced = await _seed_job(connection, world.a, cid, created_at=NOW)
+    already = await _seed_job(
+        connection,
+        world.a,
+        cid,
+        created_at=NOW,
+        model="marketing-studio/image",
+        provider_cost_estimate_usd_micros=50_000,
+        provider_estimate_basis=EstimateBasis.QUOTE,
+    )
+
+    async with as_tenant_owner(connection, world.a.tenant_id):
+        await connection.execute(text(migration.BACKFILL))
+        rows = await connection.execute(
+            text("SELECT id, provider_estimate_basis AS basis FROM jobs")
+        )
+        basis = {row.id: row.basis for row in rows}
+
+    assert basis[studio] == "RESERVE_CEILING"
+    assert basis[quoted] == "QUOTE"
+    # Never guessed for a job that was not priced, and never overwritten.
+    assert basis[unpriced] is None
+    assert basis[already] == "QUOTE"

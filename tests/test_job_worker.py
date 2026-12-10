@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from app.core.config import Settings, get_settings
 from app.db.session import bind_tenant
 from app.models import Asset, Job
-from app.models.enums import ExecutionState, JobStage
+from app.models.enums import EstimateBasis, ExecutionState, JobStage
 from app.models.jobs import ReservationState, SpendState
 from app.services.jobs import (
     JobContent,
@@ -476,6 +476,8 @@ async def test_simulated_cost_above_cap_fails_without_submitting(
     assert job.state is ExecutionState.FAILED
     assert job.failure_code == "COST_ABOVE_LIMIT"
     assert job.provider_cost_estimate_usd_micros == int((cap + Decimal("0.01")) * 1_000_000)
+    # The basis is saved on this path too, not only when the job is submitted.
+    assert job.provider_estimate_basis is EstimateBasis.QUOTE
     assert not provider.submits
     assert reservation is ReservationState.RELEASED
 
@@ -488,6 +490,7 @@ async def test_simulated_cost_estimate_is_stored_on_the_job(
     job, _ = await _load(sessions, world, job_id)
     assert job.state is ExecutionState.SUCCEEDED
     assert job.provider_cost_estimate_usd_micros == 84_000
+    assert job.provider_estimate_basis is EstimateBasis.QUOTE
 
 
 async def test_missing_cost_estimate_never_submits(

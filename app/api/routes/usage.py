@@ -44,10 +44,16 @@ _422: dict[int | str, dict[str, object]] = {
     description="The image provider has no balance API and is topped up only in its own console "
     "(recharge_url). An administrator records the console figure (POST /usage/balance-entries); "
     "the amount is that figure plus recorded top-ups less every generation billed since "
-    "(basis LEDGER). UNAVAILABLE until a figure is recorded.",
+    "(basis LEDGER). UNAVAILABLE until a figure is recorded. available_to_spend is amount "
+    "less reserved and safety_reserve; stale is true when the console figure is older than the "
+    "configured age. billed_since_snapshot is split into confirmed (provider-reported), "
+    "estimated and at_reserve (counted at the configured reserve because the provider quoted no "
+    "dollar price: an upper bound, not the charge).",
 )
-async def get_balance(ctx: SpendReader, db: DbSession, settings: SettingsDep) -> Balance:
-    return await usage.balance(db, ctx, settings)
+async def get_balance(
+    ctx: SpendReader, db: DbSession, settings: SettingsDep, now: RequestTime
+) -> Balance:
+    return await usage.balance(db, ctx, settings, now)
 
 
 @router.get(

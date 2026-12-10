@@ -23,7 +23,7 @@ from sqlalchemy.orm import Mapped, Mapper, mapped_column
 
 from app.core.trace_context import with_trace_context
 from app.db.base import Base
-from app.models.enums import ExecutionState, JobStage, enum_column
+from app.models.enums import EstimateBasis, ExecutionState, JobStage, enum_column
 
 # jobs.failure_message column size; writers truncate to it.
 FAILURE_MESSAGE_MAX_CHARS = 500
@@ -136,6 +136,11 @@ class Job(Base):
     reuse_key: Mapped[str | None] = mapped_column(String(64))
     # Provider's price estimate taken before the first submit, in micro-USD (integer money).
     provider_cost_estimate_usd_micros: Mapped[int | None] = mapped_column(BigInteger)
+    # Whether that estimate is the provider's quote or the configured reserve for a model with no
+    # dollar quote (NRC-43). Set with the estimate; NULL for jobs priced before this column.
+    provider_estimate_basis: Mapped[EstimateBasis | None] = mapped_column(
+        enum_column(EstimateBasis)
+    )
     # The style template (app.services.providers.prompt_templates) the request was priced with,
     # set together with the estimate. NULL: the brief was sent as typed (every job from before
     # this column, and any model without a template). A same-key resend reads it, so changing
