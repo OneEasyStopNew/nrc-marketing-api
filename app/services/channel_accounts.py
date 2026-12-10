@@ -627,7 +627,7 @@ async def _refresh_reconnected(
         session.status = ConnectStatus.FAILED
         session.error_code = "account_limit_reached"
         return "failed"
-    _apply_page(config, account, page, granted, session.initiated_by)
+    _apply_page(config, account, page, granted, session.initiated_by, session.meta_user_id)
     session.status = ConnectStatus.COMPLETED
     session.completed_at = _now()
     return "reconnected"
@@ -639,6 +639,7 @@ def _apply_page(
     page: MetaPage,
     granted: frozenset[str],
     user_sub: str,
+    meta_user_id: str | None,
 ) -> None:
     missing = _missing(account.channel, page, granted)
     account.state, account.state_reason = derive_state(missing, config.mode)
@@ -658,6 +659,9 @@ def _apply_page(
     account.token_expires_at = None
     account.capability_version = CAPABILITY_VERSIONS[account.channel]
     account.connected_by = user_sub
+    # Whose Facebook login the Page token comes from: Meta's deauthorize and data deletion
+    # callbacks name only this user (NRC-13).
+    account.provider_user_id = meta_user_id
     account.connected_at = _now()
     account.last_checked_at = _now()
     account.disconnected_at = None
@@ -776,7 +780,7 @@ async def bind_accounts(
                 details={"channel": pick.channel.value, "account": pick.provider_account_id}
             )
         account = await _claim_account(db, ctx, pick, page)
-        _apply_page(config, account, page, granted, ctx.principal.sub)
+        _apply_page(config, account, page, granted, ctx.principal.sub, session.meta_user_id)
         bound.append(account)
 
     session.status = ConnectStatus.COMPLETED

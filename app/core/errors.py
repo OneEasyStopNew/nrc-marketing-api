@@ -464,6 +464,14 @@ class PolicySourceStorageUnavailableError(DependencyUnavailableError):
     retryable = False
 
 
+class InvalidSignedRequestError(AppError):
+    # A Meta or Threads callback whose signed_request is missing, malformed, expired, not
+    # HMAC-SHA256 or signed with another secret. One message for every case: the answer must
+    # not help anyone forge one.
+    code = "INVALID_SIGNED_REQUEST"
+    default_message = "The signed request is not valid."
+
+
 class FeatureNotAvailableError(AppError):
     code = "NOT_IMPLEMENTED"
     default_message = "This endpoint is part of the agreed contract but is not implemented yet."

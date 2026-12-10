@@ -111,6 +111,34 @@ matched to the post by type and exact text in the account's recent posts.
 All tests use `tests/fake_threads.py`, a fake Threads API behind `httpx.MockTransport`. No test
 reaches Threads. Ids, tokens, profiles and URLs are synthetic.
 
+## Uninstall and data deletion callbacks (App Review)
+
+Enter in the App Dashboard (Use cases > Access the Threads API > Settings), with the same
+`<api base>` as in [meta-accounts.md](meta-accounts.md#deauthorize-and-data-deletion-callbacks-app-review):
+
+| Dashboard field | URL |
+|---|---|
+| Uninstall (deauthorize) callback URL | `<api base>/v1/marketing/threads/uninstall` |
+| Delete (data deletion) callback URL | `<api base>/v1/marketing/threads/data-deletion` |
+
+Same format, checks, logging and answers as the Meta callbacks, signed with
+`THREADS_APP_SECRET` (a request signed with the Meta secret is refused). The user id is the
+Threads user, which is the connected Threads account itself (`provider_account_id`), so older
+accounts are found too.
+
+- **Uninstall:** that Threads account becomes `DISCONNECTED` in every tenant with its token
+  wiped (actor `threads:uninstall`), and their unfinished logins are closed. Publishing to it is
+  blocked by the dispatch gate.
+- **Data deletion:** the same (actor `threads:data-deletion`), then the person's Threads id,
+  username and name are replaced on the account (`deleted-<random>`, "Deleted Threads profile")
+  and in its history rows, and cleared from login sessions. Publications and approvals that name
+  the account stay; their `permalink_url` (a public post link) is kept as part of the record.
+  The answer and status URL work as for Meta, under `/v1/marketing/threads/data-deletion/{code}`.
+
+Meta's Threads docs name the two dashboard fields but not the payload; this assumes the
+Facebook Login `signed_request` format, signed with the Threads app secret. Check it once with a
+Threads tester removing the app.
+
 ## Pending
 
 - **Live evidence (provider access):** a Meta app with the Threads use case, Threads Testers and a
@@ -126,8 +154,8 @@ reaches Threads. Ids, tokens, profiles and URLs are synthetic.
   yet; video assets need the media pipeline (NRC-3 accepts images only).
 - **Insights and delete:** need `threads_manage_insights` / `threads_delete` and App Review; not
   requested.
-- **Deauthorize and data deletion callbacks:** URLs must be set in the app for App Review; they
-  need a cross-tenant lookup by Threads user id, not built.
+- **Uninstall and data deletion callbacks:** built (see above); the URLs go in the app's
+  Threads settings, and API Gateway must route them without Cognito.
 - **Frontend (NRC-39, Praneeth):** connect/confirm screens, states and capabilities.
 
 ## Rollback

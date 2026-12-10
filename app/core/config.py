@@ -267,6 +267,10 @@ class Settings(RetrievalSettings):
     # live: Advanced Access granted.
     meta_app_mode: Literal["development", "in_review", "live"] = "development"
     meta_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # This API's public base URL as Meta reaches it, with any API Gateway stage path. The data
+    # deletion callbacks (NRC-13) answer with a status URL built from it and answer 501 while it
+    # is unset. Deauthorize needs only the app secret.
+    public_api_base_url: HttpUrl | None = None
     # Ads permissions (NRC-51). standard: people with a role on the Meta app can use their own
     # ad accounts, which is all NRC's own ad account needs. in_review: Advanced Access for
     # ads_read/ads_management is submitted (ad accounts show PENDING_APP_REVIEW). advanced:
@@ -714,6 +718,7 @@ class Settings(RetrievalSettings):
         "meta_app_id",
         "meta_app_secret",
         "meta_oauth_redirect_uri",
+        "public_api_base_url",
         "web_app_url",
         "token_encryption_key",
         "threads_app_id",

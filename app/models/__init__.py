@@ -8,6 +8,7 @@ from app.models.assets import Asset, AssetArchiveEvent
 from app.models.channel_accounts import ChannelAccount, MetaConnectSession
 from app.models.context_manifests import ContextManifestRecord
 from app.models.creatives import Creative, CreativeVersion
+from app.models.data_deletion import DataDeletionRequest
 from app.models.idempotency import IdempotencyRecord
 from app.models.jobs import CreditReservation, Job, JobOperatorAction, OutboxEvent, ProviderSpend
 from app.models.linkedin import LinkedInConnectSession
@@ -85,6 +86,7 @@ __all__ = [
     "Creative",
     "CreativeVersion",
     "CreditReservation",
+    "DataDeletionRequest",
     "IdempotencyRecord",
     "Job",
     "JobOperatorAction",

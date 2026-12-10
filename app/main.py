@@ -30,6 +30,7 @@ from app.api.routes import (
     policies,
     policy_admin,
     policy_uploads,
+    provider_callbacks,
     publications,
     social_access,
     studies,
@@ -224,6 +225,8 @@ def create_app() -> FastAPI:
         client_creatives.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
+    # Public, signed by Meta (NRC-13): without the Cognito errors every other /v1 route documents.
+    app.include_router(provider_callbacks.router, prefix=API_PREFIX)
     app.include_router(health.router)
     app.include_router(channel_accounts.callback_router)
     app.include_router(threads.callback_router)

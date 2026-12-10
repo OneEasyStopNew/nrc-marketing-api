@@ -4,6 +4,7 @@ import asyncio
 import importlib.util
 import re
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any, Final
 from uuid import uuid4
 
@@ -505,3 +506,96 @@ async def test_post_for_ad_columns_upgrade_existing_approvals_and_downgrade_clea
     } <= checks
     assert columns.isdisjoint(AD_IRB_COLUMNS)
     assert kept == 1
+
+
+# NRC-13's data deletion revision sits on the post-for-ad one.
+DATA_DELETION_DOWN_REVISION = "b5d2e8a4c6f1"
+_ACCOUNT = (
+    "INSERT INTO channel_accounts (id, tenant_id, channel, provider_account_id, page_id, name,"
+    " state, capability_version, connected_by, connected_at)"
+    " VALUES (:id, :tenant, :channel, :provider_id, :provider_id, 'Synthetic', 'CONNECTED',"
+    " 'v1', :by, '2026-12-01T10:00:00+00:00')"
+)
+_LOGIN = (
+    "INSERT INTO meta_connect_sessions (id, tenant_id, state_hash, initiated_by, return_path,"
+    " status, meta_user_id, candidates, expires_at, completed_at)"
+    " VALUES (gen_random_uuid(), :tenant, md5(random()::text), :by, '/accounts', 'COMPLETED',"
+    " :meta_user, CAST(:candidates AS jsonb), now(), :completed)"
+)
+
+
+async def test_data_deletion_revision_backfills_who_connected_accounts(
+    scratch_database: URL,
+) -> None:
+    await asyncio.to_thread(_migrate, scratch_database, BASELINE)
+    owner = create_async_engine(scratch_database, poolclass=NullPool)
+    page, threads, unmatched = uuid4(), uuid4(), uuid4()
+    try:
+        async with owner.begin() as conn:
+            ids = await _seed_baseline(conn)
+        await asyncio.to_thread(_migrate, scratch_database, DATA_DELETION_DOWN_REVISION)
+        async with owner.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(ids["tenant"])}
+            )
+            tenant = ids["tenant"]
+            for account, channel, provider_id, by in (
+                (page, "facebook", "1001", "admin-a"),
+                (threads, "threads", "26000000000000001", "admin-a"),
+                (unmatched, "facebook", "2002", "admin-b"),
+            ):
+                await conn.execute(
+                    text(_ACCOUNT),
+                    {
+                        "id": account,
+                        "tenant": tenant,
+                        "channel": channel,
+                        "provider_id": provider_id,
+                        "by": by,
+                    },
+                )
+            listed = '[{"channel": "facebook", "provider_account_id": "1001", "name": "P"}]'
+            for meta_user, completed in (
+                # The login that bound the Page, and an older one by the same admin.
+                ("10229000000000001", datetime(2026, 12, 1, 10, 0, 2, tzinfo=UTC)),
+                ("10229000000000009", datetime(2026, 11, 1, 10, 0, 0, tzinfo=UTC)),
+            ):
+                await conn.execute(
+                    text(_LOGIN),
+                    {
+                        "tenant": tenant,
+                        "by": "admin-a",
+                        "meta_user": meta_user,
+                        "candidates": listed,
+                        "completed": completed,
+                    },
+                )
+
+        await asyncio.to_thread(_migrate, scratch_database, "head")
+        async with owner.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(ids["tenant"])}
+            )
+            backfilled = dict(
+                (
+                    await conn.execute(text("SELECT id, provider_user_id FROM channel_accounts"))
+                ).all()
+            )
+        await asyncio.to_thread(_downgrade, scratch_database, DATA_DELETION_DOWN_REVISION)
+        async with owner.begin() as conn:
+            table = await conn.scalar(text("SELECT to_regclass('data_deletion_requests')"))
+            column = await conn.scalar(
+                text(
+                    "SELECT count(*) FROM information_schema.columns"
+                    " WHERE table_name = 'channel_accounts' AND column_name = 'provider_user_id'"
+                )
+            )
+    finally:
+        await owner.dispose()
+
+    assert backfilled == {
+        page: "10229000000000001",
+        threads: "26000000000000001",
+        unmatched: None,
+    }
+    assert (table, column) == (None, 0)
