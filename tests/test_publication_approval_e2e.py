@@ -25,6 +25,7 @@ from app.db.session import bind_tenant
 from app.models import ApprovalInvalidation, Asset, OutboxEvent, Publication, StudySnapshot
 from app.models.channel_accounts import AccountChannel
 from app.models.enums import FORMAT_SPECS, Channel, PostFormat
+from app.services import approval_gate
 from app.services.providers.meta_publisher_simulator import SimulatedMetaPublisher
 from app.services.publication_approval import build_approval_guard
 from app.workers.publications import Publishing
@@ -119,11 +120,28 @@ async def _approved_image(
     }
 
 
-def _publication(scene: Scene, approved: dict[str, Any], account: UUID) -> dict[str, object]:
+async def _approve(scene: Scene, creative: str, asset_id: UUID, account: UUID) -> dict[str, Any]:
+    # reviewer-a approves version 1 of creative, with its image asset_id, for account.
+    view = await get_manifest(scene.client, scene.auth, scene.tenant, creative, account=account)
+    assert view["approvable"], view["blockers"]
+    response = await decide(scene.client, scene.auth, scene.tenant, view)
+    assert response.status_code == 201, response.text
+    return {
+        "creative_id": UUID(creative),
+        "asset_id": asset_id,
+        "approval_id": UUID(response.json()["approval_id"]),
+        "manifest_sha256": view["manifest_sha256"],
+        "manifest": view["manifest"],
+    }
+
+
+def _publication(
+    scene: Scene, approved: dict[str, Any], account: UUID, content_type: str = "image"
+) -> dict[str, object]:
     body = scene.body(
         approved["creative_id"],
         approved["approval_id"],
-        content_type="image",
+        content_type=content_type,
         asset_id=approved["asset_id"],
         account=account,
     )
@@ -394,6 +412,54 @@ async def test_an_approval_invalidated_after_scheduling_blocks_the_dispatch(
     assert scene.meta.sends() == 0
     # The worker (marketing_worker) recorded the evidence through the guard.
     assert ("ASSET_CHANGED", "dispatch") in await _invalidations(scene)
+
+
+async def test_a_story_approved_without_an_image_check_is_refused_until_the_image_is_checked(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Before NRC-32 a Story image needed no image check, so an older Story approval can hold
+    # none. Its scheduled post must be blocked with no provider call, and only a new approval of
+    # the same image after the image check publishes (on the brand's other Page: the blocked post
+    # still holds the first one).
+    assert scene.social is not None
+    tenant = scene.world.a
+    # A Story is sent without a caption, so the brief (validated here) is its only text.
+    creative = str(await scene.creative(caption=None, post_format="story_image"))
+    async with owner_session(scene.connection, tenant.tenant_id) as db:
+        asset_id, checksum = await add_image(db, tenant, creative, 1, mime_type="image/jpeg")
+    with monkeypatch.context() as old_rules:
+        old_rules.setattr(approval_gate, "IMAGE_POST_FORMATS", frozenset({PostFormat.FEED_IMAGE}))
+        legacy = await _approve(scene, creative, asset_id, scene.account)
+        created = await scene.post(_publication(scene, legacy, scene.account, "story"))
+        assert created.status_code == 202, created.text
+    assert [run["input_kind"] for run in legacy["manifest"]["validation_runs"]] == ["brief"]
+
+    await scene.run(publishing=_real_guard(scene))
+
+    body = await _read(scene, created.json()["publication_id"])
+    assert (body["state"], body["state_code"]) == ("BLOCKED", "APPROVAL_NOT_FRESH")
+    assert '"IMAGE_NOT_VALIDATED"' in body["state_message"]
+    assert scene.meta.calls == []
+    assert ("IMAGE_NOT_VALIDATED", "dispatch") in await _invalidations(scene)
+
+    async with owner_session(scene.connection, tenant.tenant_id) as db:
+        db.add(image_run(tenant, creative, 1, checksum, pin=await image_pin(db, asset_id)))
+    approved = await _approve(scene, creative, asset_id, scene.social.a_fb2)
+    [image] = [
+        run for run in approved["manifest"]["validation_runs"] if run["input_kind"] == "image"
+    ]
+    assert (approved["manifest"]["asset"]["asset_id"], image["input_hash"]) == (
+        str(asset_id),
+        checksum,
+    )
+    again = await scene.post(_publication(scene, approved, scene.social.a_fb2, "story"))
+    assert again.status_code == 202, again.text
+    await scene.run(publishing=_real_guard(scene))
+
+    body = await _read(scene, again.json()["publication_id"])
+    assert (body["state"], body["asset_id"]) == ("PUBLISHED", str(asset_id))
+    assert scene.meta.calls == ["upload_unpublished_photo", "publish_photo_story", "story_status"]
+    assert scene.guard.calls == []
 
 
 async def test_an_approval_given_while_recruiting_is_blocked_once_the_end_date_has_passed(
