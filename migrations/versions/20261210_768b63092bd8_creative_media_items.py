@@ -64,11 +64,6 @@ def upgrade() -> None:
             name=op.f("fk_creative_media_items_tenant_id_creatives"),
         ),
         sa.ForeignKeyConstraint(
-            ["creative_id", "creative_version"],
-            ["creative_versions.creative_id", "creative_versions.version"],
-            name=op.f("fk_creative_media_items_creative_id_creative_versions"),
-        ),
-        sa.ForeignKeyConstraint(
             ["tenant_id", "asset_id"],
             ["assets.tenant_id", "assets.id"],
             name=op.f("fk_creative_media_items_tenant_id_assets"),

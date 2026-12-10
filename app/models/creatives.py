@@ -83,7 +83,9 @@ class CreativeMediaItem(Base):
     """One image of a creative version's ordered list (NRC-32): a carousel or multi-photo post.
 
     Insert only: each change of the list is a new revision of the version's whole list, and the
-    highest revision is the list now. A version without rows is a single-image post.
+    highest revision is the list now. A version without rows is a single-image post. The version
+    is checked by the service under the creative's row lock (creative_versions has no tenant key
+    to reference).
     """
 
     __tablename__ = "creative_media_items"
@@ -97,10 +99,6 @@ class CreativeMediaItem(Base):
             name="uq_creative_media_items_revision_asset",
         ),
         ForeignKeyConstraint(["tenant_id", "creative_id"], ["creatives.tenant_id", "creatives.id"]),
-        ForeignKeyConstraint(
-            ["creative_id", "creative_version"],
-            ["creative_versions.creative_id", "creative_versions.version"],
-        ),
         ForeignKeyConstraint(["tenant_id", "asset_id"], ["assets.tenant_id", "assets.id"]),
         CheckConstraint(f"position BETWEEN 0 AND {MAX_MEDIA_ITEMS - 1}", name="position_in_range"),
         CheckConstraint("revision >= 1", name="revision_positive"),
