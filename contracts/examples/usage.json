@@ -227,5 +227,57 @@
         }
       ]
     }
+  },
+  "forecast": {
+    "request": "POST /v1/marketing/usage/forecasts {\"items\": [{\"model\": \"higgsfield-ai/soul/v2/standard\", \"count\": 40}, {\"model\": \"marketing-studio/image\", \"count\": 20}]}  (an admin: has spend:read; read-only, no Idempotency-Key)",
+    "status": 200,
+    "schema": "Forecast",
+    "body": {
+      "provider": "higgsfield",
+      "currency": "USD",
+      "status": "AVAILABLE",
+      "reason": null,
+      "as_of": "2026-12-10T11:05:00Z",
+      "balance_as_of": "2026-12-10T10:58:12Z",
+      "available_to_spend": "1.200000",
+      "allocation_remaining": null,
+      "spendable": "1.200000",
+      "regeneration_allowance": "0.5",
+      "items": [
+        {
+          "kind": "image",
+          "model": "higgsfield-ai/soul/v2/standard",
+          "count": 40,
+          "status": "AVAILABLE",
+          "reason": null,
+          "unit_price": "0.006000",
+          "unit_price_max": "0.006000",
+          "price_source": "USAGE",
+          "price_as_of": "2026-12-10T08:41:09Z",
+          "cost": "0.360000",
+          "cost_max": "0.360000",
+          "affordable_min": 133,
+          "affordable_max": 133
+        },
+        {
+          "kind": "image",
+          "model": "marketing-studio/image",
+          "count": 20,
+          "status": "AVAILABLE",
+          "reason": null,
+          "unit_price": "0.025000",
+          "unit_price_max": "0.050000",
+          "price_source": "USAGE",
+          "price_as_of": "2026-12-10T07:41:09Z",
+          "cost": "0.750000",
+          "cost_max": "1.500000",
+          "affordable_min": 16,
+          "affordable_max": 32
+        }
+      ],
+      "total_cost": "1.110000",
+      "total_cost_max": "1.860000",
+      "fit": "MAY_FIT"
+    }
   }
 }

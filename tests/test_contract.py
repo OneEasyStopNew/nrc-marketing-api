@@ -85,6 +85,7 @@ from app.schemas.usage import (
     Balance,
     BalanceEntryRead,
     BillingAlertList,
+    Forecast,
     PriceList,
     TenantAllocationRead,
 )
@@ -163,6 +164,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         CreativeVersionPage,
         DraftPage,
         ErrorBody,
+        Forecast,
         GenerationAnalytics,
         GenerationEligibility,
         GenerationModelList,

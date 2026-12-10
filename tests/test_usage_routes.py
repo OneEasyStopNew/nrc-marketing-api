@@ -1,4 +1,5 @@
-# Usage routes added for NRC-42/43: billing alerts, the tenant allocation and the forecast.
+# Usage routes added for NRC-42/43: billing alerts and the tenant allocation (the forecast is in
+# test_usage_forecasts.py).
 # Synthetic tenants, members and figures; tests run in simulator mode (provider "simulator").
 
 from collections.abc import Callable

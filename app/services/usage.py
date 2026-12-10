@@ -129,6 +129,22 @@ class BalanceFigures:
     def estimated(self) -> int:
         return self.billed - self.confirmed - self.at_reserve
 
+    @property
+    def as_of(self) -> datetime | None:
+        # The latest figure the amount includes: the console figure, a top-up or a billed job.
+        if self.snapshot is None:
+            return None
+        return max(
+            t for t in (self.snapshot.as_of, self.last_top_up, self.last_billed) if t is not None
+        )
+
+    def available_to_spend(self, safety_reserve: int) -> int | None:
+        # The balance (floored at zero) less what running generations hold and the safety reserve.
+        amount = self.amount
+        if amount is None:
+            return None
+        return max(0, max(0, amount) - self.reserved - safety_reserve)
+
 
 async def balance_figures(db: AsyncSession, tenant_id: UUID, provider: str) -> BalanceFigures:
     reserved = await db.scalar(
@@ -244,13 +260,10 @@ async def balance(
     confirmed_micros, reserve_micros = figures.confirmed, figures.at_reserve
     amount = max(0, figures.amount or 0)
     age = snapshot_age_seconds(snapshot.as_of, now)
-    as_of = max(
-        t for t in (snapshot.as_of, figures.last_top_up, figures.last_billed) if t is not None
-    )
     return Balance(
         source=BalanceSource.LIVE,
         amount=usd_from_micros(amount),
-        as_of=as_of,
+        as_of=figures.as_of,
         basis=BalanceBasis.LEDGER,
         snapshot=BalanceSnapshotRead(
             amount=usd_from_micros(snapshot.amount_usd_micros),
@@ -274,7 +287,7 @@ async def balance(
         snapshot_age_seconds=age,
         stale=is_stale(age, settings.usage_snapshot_max_age_hours),
         safety_reserve=usd_from_micros(safety_micros),
-        available_to_spend=usd_from_micros(max(0, amount - figures.reserved - safety_micros)),
+        available_to_spend=usd_from_micros(figures.available_to_spend(safety_micros) or 0),
     )
 
 

@@ -19379,6 +19379,87 @@
         }
       }
     },
+    "/v1/marketing/usage/forecasts": {
+      "post": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "How many images a plan can afford, and whether the whole plan fits",
+        "description": "Read-only: nothing is stored or reserved (no Idempotency-Key). Checks the plan against available_to_spend of GET /usage/balance, capped by the monthly allocation. Prices per attempt come from this organisation's provider-confirmed generations (price_source USAGE), else the checked estimates (PINNED); token-priced models get a range up to the reserve. status UNAVAILABLE with reason NO_BALANCE or STALE_BALANCE when no current console figure is recorded, VIDEO_NOT_PRICED for a video line, MODEL_NOT_ENABLED for a model that isn't enabled. 422 above USAGE_FORECAST_MAX_ITEMS lines.",
+        "operationId": "forecast_usage",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForecastRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Forecast"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters or body (VALIDATION_FAILED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/usage/prices": {
       "get": {
         "tags": [
@@ -27279,6 +27360,426 @@
           "needs_human_decision"
         ],
         "title": "Finding"
+      },
+      "Forecast": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "currency": {
+            "type": "string",
+            "const": "USD",
+            "title": "Currency",
+            "default": "USD"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ForecastStatus",
+            "description": "UNAVAILABLE when there is no current balance or a line has no price; the lines that have one are still priced."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastUnavailableReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NO_BALANCE, STALE_BALANCE, or the first unpriced line's reason."
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "When the forecast was made. Nothing is stored."
+          },
+          "balance_as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance As Of",
+            "description": "as_of of GET /usage/balance."
+          },
+          "available_to_spend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available To Spend",
+            "description": "available_to_spend of GET /usage/balance; null when unavailable or stale."
+          },
+          "allocation_remaining": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocation Remaining",
+            "description": "What remains of the monthly allocation; null with no cap."
+          },
+          "spendable": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spendable",
+            "description": "The lower of available_to_spend and allocation_remaining."
+          },
+          "regeneration_allowance": {
+            "type": "string",
+            "title": "Regeneration Allowance",
+            "description": "Extra attempts counted per usable image (0.5: one regeneration in two)."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total_cost": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Cost",
+            "description": "Sum of cost; null if a line is unpriced."
+          },
+          "total_cost_max": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Cost Max",
+            "description": "Sum of cost_max; null if a line is unpriced."
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastFit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FITS: total_cost_max is within spendable. MAY_FIT: only total_cost is. DOES_NOT_FIT: total_cost is more. Null when status is UNAVAILABLE. Not a reservation: each generation is priced and reserved again when it is submitted."
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "status",
+          "reason",
+          "as_of",
+          "balance_as_of",
+          "available_to_spend",
+          "allocation_remaining",
+          "spendable",
+          "regeneration_allowance",
+          "items",
+          "total_cost",
+          "total_cost_max",
+          "fit"
+        ],
+        "title": "Forecast"
+      },
+      "ForecastFit": {
+        "type": "string",
+        "enum": [
+          "FITS",
+          "MAY_FIT",
+          "DOES_NOT_FIT"
+        ],
+        "title": "ForecastFit"
+      },
+      "ForecastItem": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ForecastStatus"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastUnavailableReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this line has no price: VIDEO_NOT_PRICED or MODEL_NOT_ENABLED."
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price",
+            "description": "Expected price per attempt: the latest provider-confirmed price of a fixed-price model, the average confirmed price of a token-priced one, else the pinned estimate."
+          },
+          "unit_price_max": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price Max",
+            "description": "Highest price per attempt: unit_price for a fixed-price model, the configured reserve for a token-priced one."
+          },
+          "price_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastPriceSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where unit_price comes from: USAGE (provider-confirmed generations of this organisation, within USAGE_PRICE_MAX_AGE_DAYS) or PINNED (the checked estimate)."
+          },
+          "price_as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price As Of",
+            "description": "When unit_price was confirmed or checked."
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost",
+            "description": "count at unit_price, with the regeneration allowance."
+          },
+          "cost_max": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Max",
+            "description": "count at unit_price_max, with the regeneration allowance."
+          },
+          "affordable_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Affordable Min",
+            "description": "Usable images of this model alone that what can be spent covers at unit_price_max; null without a balance."
+          },
+          "affordable_max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Affordable Max",
+            "description": "The same at unit_price; null without a balance."
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "model",
+          "count",
+          "status",
+          "reason",
+          "unit_price",
+          "unit_price_max",
+          "price_source",
+          "price_as_of",
+          "cost",
+          "cost_max",
+          "affordable_min",
+          "affordable_max"
+        ],
+        "title": "ForecastItem"
+      },
+      "ForecastItemRequest": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind",
+            "default": "image"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$",
+            "title": "Model"
+          },
+          "count": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "description": "Usable images planned."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model",
+          "count"
+        ],
+        "title": "ForecastItemRequest"
+      },
+      "ForecastPriceSource": {
+        "type": "string",
+        "enum": [
+          "USAGE",
+          "PINNED"
+        ],
+        "title": "ForecastPriceSource"
+      },
+      "ForecastRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastItemRequest"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Items",
+            "description": "The plan, one line per model. At most USAGE_FORECAST_MAX_ITEMS lines (422 above it)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ForecastRequest"
+      },
+      "ForecastStatus": {
+        "type": "string",
+        "enum": [
+          "AVAILABLE",
+          "UNAVAILABLE"
+        ],
+        "title": "ForecastStatus"
+      },
+      "ForecastUnavailableReason": {
+        "type": "string",
+        "enum": [
+          "NO_BALANCE",
+          "STALE_BALANCE",
+          "VIDEO_NOT_PRICED",
+          "MODEL_NOT_ENABLED"
+        ],
+        "title": "ForecastUnavailableReason"
       },
       "FormatRule": {
         "properties": {

@@ -1,4 +1,5 @@
-# Usage page (NRC-42, NRC-43, NRC-62): generation balance, paid attempts, alerts and prices.
+# Usage page (NRC-42, NRC-43, NRC-62): generation balance, paid attempts, alerts, forecasts and
+# prices. Forecasts are read-only but show the balance, so they need spend:read too.
 # Balance, attempts and alerts are cost, so they need spend:read (admin); recording a figure needs
 # membership:manage (admin); prices are the same estimates the model picker shows any creator.
 
@@ -18,11 +19,13 @@ from app.schemas.usage import (
     BalanceEntryList,
     BalanceEntryRead,
     BillingAlertList,
+    Forecast,
+    ForecastRequest,
     PriceList,
     TenantAllocationRead,
     TenantAllocationSet,
 )
-from app.services import allocations, billing_alerts, usage
+from app.services import allocations, billing_alerts, forecasts, usage
 
 
 async def _no_store(response: Response) -> None:
@@ -158,6 +161,28 @@ async def set_allocation(
     now: RequestTime,
 ) -> TenantAllocationRead:
     return await allocations.set_allocation(db, ctx, data, usage.provider_name(settings), now)
+
+
+@router.post(
+    "/forecasts",
+    summary="How many images a plan can afford, and whether the whole plan fits",
+    description="Read-only: nothing is stored or reserved (no Idempotency-Key). Checks the plan "
+    "against available_to_spend of GET /usage/balance, capped by the monthly allocation. "
+    "Prices per attempt come from this organisation's provider-confirmed generations "
+    "(price_source USAGE), else the checked estimates (PINNED); token-priced models get a range "
+    "up to the reserve. status UNAVAILABLE with reason NO_BALANCE or STALE_BALANCE when no "
+    "current console figure is recorded, VIDEO_NOT_PRICED for a video line, MODEL_NOT_ENABLED "
+    "for a model that isn't enabled. 422 above USAGE_FORECAST_MAX_ITEMS lines.",
+    responses=_422,
+)
+async def forecast_usage(
+    data: ForecastRequest,
+    ctx: SpendReader,
+    db: DbSession,
+    settings: SettingsDep,
+    now: RequestTime,
+) -> Forecast:
+    return await forecasts.forecast(db, ctx, data, settings, now)
 
 
 @router.get(

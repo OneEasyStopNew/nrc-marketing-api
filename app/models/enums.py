@@ -169,6 +169,39 @@ class GenerationLimitReason(StrEnum):
     ALLOCATION_EXHAUSTED = "ALLOCATION_EXHAUSTED"
 
 
+class ForecastStatus(StrEnum):
+    # POST /usage/forecasts (NRC-43): whether the plan could be checked against the balance.
+    AVAILABLE = "AVAILABLE"
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+class ForecastUnavailableReason(StrEnum):
+    # No console figure is recorded, so there is no balance to forecast against.
+    NO_BALANCE = "NO_BALANCE"
+    # The latest console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS.
+    STALE_BALANCE = "STALE_BALANCE"
+    # Video has no spend policy or price yet.
+    VIDEO_NOT_PRICED = "VIDEO_NOT_PRICED"
+    # The model is not one of the enabled image models.
+    MODEL_NOT_ENABLED = "MODEL_NOT_ENABLED"
+
+
+class ForecastPriceSource(StrEnum):
+    # USAGE: from this organisation's generations the provider's usage report confirmed.
+    USAGE = "USAGE"
+    # PINNED: the model's checked estimate (GET /usage/prices).
+    PINNED = "PINNED"
+
+
+class ForecastFit(StrEnum):
+    # The plan's highest cost fits what can be spent.
+    FITS = "FITS"
+    # Fits at the expected price, not at the highest (token-priced models).
+    MAY_FIT = "MAY_FIT"
+    # Even the expected cost is more than what can be spent.
+    DOES_NOT_FIT = "DOES_NOT_FIT"
+
+
 class ValidationInputKind(StrEnum):
     BRIEF = "brief"
     TEXT = "text"

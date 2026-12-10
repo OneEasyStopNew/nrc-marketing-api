@@ -7,12 +7,19 @@
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Literal
+from typing import Final, Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, Field
 
-from app.models.enums import AllocationPeriod, BillingAlertKind
+from app.models.enums import (
+    AllocationPeriod,
+    BillingAlertKind,
+    ForecastFit,
+    ForecastPriceSource,
+    ForecastStatus,
+    ForecastUnavailableReason,
+)
 from app.models.usage import NOTE_MAX_CHARS, BalanceEntryKind
 from app.schemas.analytics import UsdAmount
 from app.schemas.common import ApiModel, RequestModel
@@ -289,6 +296,100 @@ class TenantAllocationRead(ApiModel):
     )
     set_by: str | None
     set_at: datetime | None
+
+
+# The most images one forecast line may plan.
+FORECAST_MAX_COUNT: Final = 100_000
+# Model ids are letters, digits and . _ / : - (e.g. higgsfield-ai/soul/v2/standard).
+MODEL_ID_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$"
+
+
+class ForecastItemRequest(RequestModel):
+    kind: Literal["image", "video"] = "image"
+    model: str = Field(min_length=1, max_length=100, pattern=MODEL_ID_PATTERN)
+    count: int = Field(ge=1, le=FORECAST_MAX_COUNT, description="Usable images planned.")
+
+
+class ForecastRequest(RequestModel):
+    items: list[ForecastItemRequest] = Field(
+        min_length=1,
+        max_length=100,
+        description="The plan, one line per model. At most USAGE_FORECAST_MAX_ITEMS lines (422 "
+        "above it).",
+    )
+
+
+class ForecastItem(ApiModel):
+    kind: Literal["image", "video"]
+    model: str
+    count: int
+    status: ForecastStatus
+    reason: ForecastUnavailableReason | None = Field(
+        description="Why this line has no price: VIDEO_NOT_PRICED or MODEL_NOT_ENABLED."
+    )
+    unit_price: UsdAmount | None = Field(
+        description="Expected price per attempt: the latest provider-confirmed price of a "
+        "fixed-price model, the average confirmed price of a token-priced one, else the pinned "
+        "estimate."
+    )
+    unit_price_max: UsdAmount | None = Field(
+        description="Highest price per attempt: unit_price for a fixed-price model, the "
+        "configured reserve for a token-priced one."
+    )
+    price_source: ForecastPriceSource | None = Field(
+        description="Where unit_price comes from: USAGE (provider-confirmed generations of this "
+        "organisation, within USAGE_PRICE_MAX_AGE_DAYS) or PINNED (the checked estimate)."
+    )
+    price_as_of: datetime | None = Field(description="When unit_price was confirmed or checked.")
+    cost: UsdAmount | None = Field(
+        description="count at unit_price, with the regeneration allowance."
+    )
+    cost_max: UsdAmount | None = Field(
+        description="count at unit_price_max, with the regeneration allowance."
+    )
+    affordable_min: int | None = Field(
+        description="Usable images of this model alone that what can be spent covers at "
+        "unit_price_max; null without a balance."
+    )
+    affordable_max: int | None = Field(
+        description="The same at unit_price; null without a balance."
+    )
+
+
+class Forecast(ApiModel):
+    provider: str
+    currency: Literal["USD"] = "USD"
+    status: ForecastStatus = Field(
+        description="UNAVAILABLE when there is no current balance or a line has no price; the "
+        "lines that have one are still priced."
+    )
+    reason: ForecastUnavailableReason | None = Field(
+        description="NO_BALANCE, STALE_BALANCE, or the first unpriced line's reason."
+    )
+    as_of: datetime = Field(description="When the forecast was made. Nothing is stored.")
+    balance_as_of: datetime | None = Field(description="as_of of GET /usage/balance.")
+    available_to_spend: UsdAmount | None = Field(
+        description="available_to_spend of GET /usage/balance; null when unavailable or stale."
+    )
+    allocation_remaining: UsdAmount | None = Field(
+        description="What remains of the monthly allocation; null with no cap."
+    )
+    spendable: UsdAmount | None = Field(
+        description="The lower of available_to_spend and allocation_remaining."
+    )
+    regeneration_allowance: Decimal = Field(
+        description="Extra attempts counted per usable image (0.5: one regeneration in two)."
+    )
+    items: list[ForecastItem]
+    total_cost: UsdAmount | None = Field(description="Sum of cost; null if a line is unpriced.")
+    total_cost_max: UsdAmount | None = Field(
+        description="Sum of cost_max; null if a line is unpriced."
+    )
+    fit: ForecastFit | None = Field(
+        description="FITS: total_cost_max is within spendable. MAY_FIT: only total_cost is. "
+        "DOES_NOT_FIT: total_cost is more. Null when status is UNAVAILABLE. Not a reservation: "
+        "each generation is priced and reserved again when it is submitted."
+    )
 
 
 class BillingAlertList(ApiModel):
