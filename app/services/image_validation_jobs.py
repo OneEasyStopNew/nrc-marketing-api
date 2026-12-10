@@ -33,7 +33,7 @@ import hashlib
 import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from typing import Final, Literal, Protocol
@@ -173,6 +173,20 @@ class _Vision:
     failure: JudgeFailure | ModelCheckFailure | None
     simulated: bool
     judged: validations.Judged | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Checked:
+    # What the checks learned that goes into the stored run; the defaults are a run stored
+    # before any check ran (nothing read, no context, no model).
+    stored: StoredManifest | None = None
+    context_gaps: list[CoverageGap] = field(default_factory=list)
+    judged: validations.Judged = field(default_factory=validations.Judged)
+    vision: validations.Judged | None = None
+    # The engine that read the image; the pinned one when none did.
+    engine: str | None = None
+    # The text read, for the IRB flag (empty when none was read).
+    read_text: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -447,10 +461,7 @@ async def _check(
         )
     evaluation = _with_regions(evaluation, read, reporting)
     evaluation = _with_ocr_gaps(evaluation, read, ctx.settings.ocr_min_word_confidence)
-    return await _store(
-        db,
-        ctx,
-        evaluation,
+    checked = _Checked(
         stored=stored,
         context_gaps=context_gaps,
         judged=text_judged,
@@ -458,6 +469,7 @@ async def _check(
         engine=read.engine_version,
         read_text=text,
     )
+    return await _store(db, ctx, evaluation, checked)
 
 
 async def _review(
@@ -649,13 +661,7 @@ async def _store(
     db: AsyncSession,
     ctx: _JobContext,
     evaluation: rules.Evaluation,
-    *,
-    stored: StoredManifest | None = None,
-    context_gaps: list[CoverageGap] | None = None,
-    judged: validations.Judged | None = None,
-    vision: validations.Judged | None = None,
-    engine: str | None = None,
-    read_text: str = "",
+    checked: _Checked = _Checked(),  # noqa: B008  frozen, so one shared default is safe
 ) -> float | None:
     # The media gate needs a person when the image's authorization is missing, expired or does not
     # cover the channel; the run can't pass. Every path stores through here, so none skips it.
@@ -680,11 +686,11 @@ async def _store(
             policy=ctx.policy,
             evaluation=evaluation,
             evaluated_at=ctx.now,
-            context=stored,
-            context_gaps=context_gaps or [],
+            context=checked.stored,
+            context_gaps=checked.context_gaps,
             created_by=job.created_by,
-            judged=judged or validations.Judged(),
-            vision=vision,
+            judged=checked.judged,
+            vision=checked.vision,
             reuse_key=validations.reuse_key(
                 IMAGE,
                 "",
@@ -696,11 +702,11 @@ async def _store(
             ),
             asset=ctx.pin,
             # The engine that read the image; the pinned one when none did.
-            ocr_engine_version=engine or job.ocr_engine_version,
+            ocr_engine_version=checked.engine or job.ocr_engine_version,
             # Every store path carries the flag: with no text read, the study's every-post
             # setting still applies.
             irb_flag=await validations.irb_flag_of(
-                db, job.tenant_id, ctx.policy, IMAGE, read_text, ctx.target, ctx.now
+                db, job.tenant_id, ctx.policy, IMAGE, checked.read_text, ctx.target, ctx.now
             ),
         )
     )

@@ -11,8 +11,10 @@ never changes a run's outcome. Names come from three places:
 The checks are phrase matches, not a reading of meaning: a drug name on no list is not found.
 """
 
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import Final
 
 from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import IrbFlag, IrbReason, IrbTerm, IrbTermSource, TextSpan
@@ -34,7 +36,7 @@ def detect(text: str, facts: StudyFacts, rules: Sequence[IrbRule]) -> IrbFlag:
             _terms(rule.phrases, text, IrbTermSource.BUNDLE_RULE, rule.rule_id, rule.rule_version)
         )
     if facts.sponsor:
-        terms.extend(_terms([facts.sponsor], text, IrbTermSource.STUDY_SPONSOR))
+        terms.extend(_terms(_sponsor_names(facts.sponsor), text, IrbTermSource.STUDY_SPONSOR))
     terms.extend(_terms(facts.irb_terms, text, IrbTermSource.STUDY_TERM))
     terms.sort(key=lambda term: (term.span.start, term.span.end))
     reasons: list[IrbReason] = []
@@ -45,13 +47,35 @@ def detect(text: str, facts: StudyFacts, rules: Sequence[IrbRule]) -> IrbFlag:
     return IrbFlag(needed=bool(reasons), reasons=reasons, terms=terms)
 
 
+# A sponsor is stored as the source gives it ("Acme Pharma, Inc.") but a post says "Acme Pharma".
+_LEGAL_SUFFIX: Final = re.compile(
+    r"[,\s]+(?:incorporated|inc|limited|ltd|llc|llp|lp|corporation|corp|company|co|plc|gmbh|ag|"
+    r"sa|s\.a|nv|bv|srl|pty)\.?$",
+    re.IGNORECASE,
+)
+
+
+def _sponsor_names(sponsor: str) -> list[str]:
+    # The full name first (a longer match wins at the same place), then without legal suffixes.
+    names = [sponsor]
+    short = sponsor.strip()
+    while (stripped := _LEGAL_SUFFIX.sub("", short).strip(" ,")) != short and stripped:
+        short = stripped
+    if short and short != sponsor:
+        names.append(short)
+    return names
+
+
 def any_needed(flags: Iterable[IrbFlag | None]) -> bool | None:
-    """True when any flag is needed; False when every one was checked and none is; None when
-    none was checked (a run that is not finished, or was stored before the flag existed)."""
-    checked = [flag for flag in flags if flag is not None]
-    if not checked:
-        return None
-    return any(flag.needed for flag in checked)
+    """True when any flag is needed; False only when every one was checked and none is; None
+    otherwise (a run that is not finished, or was stored before the flag existed, is unchecked)."""
+    items = list(flags)
+    if any(flag is not None and flag.needed for flag in items):
+        return True
+    # "No" only when every one was checked: one unchecked run may still carry the flag.
+    if items and all(flag is not None for flag in items):
+        return False
+    return None
 
 
 def _terms(

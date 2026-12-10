@@ -3,7 +3,8 @@
 
 import json
 from datetime import UTC, datetime
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import UUID
 
 import httpx
@@ -11,10 +12,13 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.db.session import bind_tenant
+from app.models import Creative
 from app.models.enums import (
     Channel,
     CheckType,
     Gate,
+    MissingContextCode,
+    Outcome,
     PolicyLanguage,
     PolicyNodeType,
     PostFormat,
@@ -24,8 +28,13 @@ from app.models.enums import (
 from app.schemas.policies import PolicyRule
 from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import IrbFlag, SourceReference
-from app.services import irb_flag, irb_rules, policies, validations
-from app.services.policy_context.manifest import ContextScope
+from app.services import irb_flag, irb_rules, policies, rules, validations
+from app.services.policy_context.manifest import (
+    ContextManifest,
+    ContextScope,
+    ManifestRule,
+    MissingContext,
+)
 from scripts.import_policy_graph import NodeImport, PolicyGraphImport, RuleImport
 from scripts.seed_demo import SYNTHETIC_FACTS, demo_policy_rules
 from tests import conftest
@@ -56,7 +65,9 @@ IRB_RULE_ID = "IRB-01"
 SEEDED_BUNDLE_VERSION = 1
 
 
-def _irb_graph(*, study_ids: list[UUID] | None = None) -> PolicyGraphImport:
+def _irb_graph(
+    *, study_ids: list[UUID] | None = None, input_kinds: list[ValidationInputKind] | None = None
+) -> PolicyGraphImport:
     base = deterministic_synthetic_graph()
     node = NodeImport(
         node_key=IRB_RULE_ID,
@@ -65,6 +76,7 @@ def _irb_graph(*, study_ids: list[UUID] | None = None) -> PolicyGraphImport:
         approved=True,
         clause_ref="FDA-4",
         study_ids=study_ids or [],
+        input_kinds=input_kinds or [],
     )
     rule = RuleImport(
         node_key=IRB_RULE_ID,
@@ -256,6 +268,82 @@ def test_the_text_set_rolls_the_field_flags_up() -> None:
     needed = IrbFlag(needed=True, reasons=[], terms=[])
     clear = IrbFlag(needed=False, reasons=[], terms=[])
 
+    assert irb_flag.any_needed([]) is None
     assert irb_flag.any_needed([None, None]) is None
-    assert irb_flag.any_needed([clear, None]) is False
+    assert irb_flag.any_needed([clear, clear]) is False
+    # One unchecked run may still carry the flag, so "no" needs every run checked.
+    assert irb_flag.any_needed([clear, None]) is None
+    assert irb_flag.any_needed([needed, None]) is True
     assert irb_flag.any_needed([clear, needed]) is True
+
+
+@pytest.mark.parametrize("graph", [_irb_graph(input_kinds=[ValidationInputKind.IMAGE_TEXT])])
+async def test_text_read_from_an_image_gets_the_bundle_rules_for_image_text(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    # An image run's OCR text is checked as text shown in an image: a rule that names image_text
+    # applies, so a medication printed in the picture is flagged.
+    creative = await create_creative(client, auth, world.a)
+    async with sessions() as db:
+        await bind_tenant(db, world.a.tenant_id)
+        policy = await policies.get_policy_version(db, world.a.tenant_id, SEEDED_BUNDLE_VERSION)
+        target = await validations.load_target(
+            db, (Creative.tenant_id == world.a.tenant_id,), UUID(creative["id"]), 1
+        )
+        flagged = await validations.irb_flag_of(
+            db,
+            world.a.tenant_id,
+            policy,
+            ValidationInputKind.IMAGE,
+            f"{PRODUCT} works fast",
+            target,
+            datetime.now(UTC),
+        )
+        brief = await validations.irb_flag_of(
+            db,
+            world.a.tenant_id,
+            policy,
+            ValidationInputKind.BRIEF,
+            f"{PRODUCT} works fast",
+            target,
+            datetime.now(UTC),
+        )
+
+    assert flagged.needed
+    assert [term.text for term in flagged.terms] == [PRODUCT]
+    # The same rule does not name the brief kind, so a brief is not flagged by it.
+    assert not brief.needed
+
+
+def test_an_irb_flag_rule_is_never_mandatory_and_its_context_gaps_name_no_rule() -> None:
+    rule = ManifestRule(
+        rule_id=IRB_RULE_ID,
+        rule_version=1,
+        node_key=IRB_RULE_ID,
+        mandatory=True,
+        check_type=CheckType.IRB_FLAG,
+        gate=Gate.POLICY,
+        severity=Severity.MINOR,
+    )
+    # apply_policy_context reads only these three parts of the manifest.
+    manifest = cast(
+        ContextManifest,
+        SimpleNamespace(
+            required_rules=(rule,),
+            optional_rules=(),
+            missing_context=(
+                MissingContext(code=MissingContextCode.SOURCE_MISSING, rule_id=IRB_RULE_ID),
+                MissingContext(code=MissingContextCode.TRAVERSAL_TRUNCATED),
+            ),
+        ),
+    )
+    evaluation = rules.Evaluation(
+        outcome=Outcome.PASS, gates=[], rule_results=[], findings=[], coverage_gaps=[]
+    )
+
+    result = rules.apply_policy_context(evaluation, {}, manifest)
+
+    # No gap names the rule (the approval gate reads a gap on a rule with no result as an
+    # incomplete validation), and a cut-short walk has no mandatory rule left to affect.
+    assert result.coverage_gaps == []
+    assert result.outcome is Outcome.PASS

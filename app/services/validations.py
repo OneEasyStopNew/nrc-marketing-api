@@ -923,7 +923,11 @@ async def irb_flag_of(
     bundle_rules: list[irb_flag.IrbRule] = []
     if language is not None:
         scope = ContextScope(
-            input_kind=kind,
+            # Text read from an image is judged by the rules for text shown in an image: the
+            # IRB rules name image_text, not image (the picture itself has no words to match).
+            input_kind=ValidationInputKind.IMAGE_TEXT
+            if kind is ValidationInputKind.IMAGE
+            else kind,
             channel=target.channel,
             post_format=target.post_format,
             language=language,

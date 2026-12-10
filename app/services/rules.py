@@ -588,14 +588,22 @@ def apply_policy_context(
     A walk cut short names no rule, so it affects every mandatory rule. Search-only codes
     (full-text only, statements cut) are left in the manifest: search never selects a rule.
     """
-    mandatory = {rule.rule_id for rule in manifest.required_rules} | {
-        rule_id for rule_id, rule in rules.items() if rule.mandatory
+    # An irb_flag rule (NRC-67) has no rule result and only raises the "Needs IRB" flag, so it
+    # is never mandatory here and its context gaps neither block the run nor name a rule the run
+    # has no result for (which the approval gate would read as an incomplete validation).
+    flag_only = {
+        rule.rule_id
+        for rule in (*manifest.required_rules, *manifest.optional_rules)
+        if rule.check_type is CheckType.IRB_FLAG
     }
+    mandatory = {
+        rule.rule_id for rule in manifest.required_rules if rule.rule_id not in flag_only
+    } | {rule_id for rule_id, rule in rules.items() if rule.mandatory}
     changes: dict[str, tuple[RuleResultValue, str]] = {}
     gaps: list[CoverageGap] = []
     for item in manifest.missing_context:
         value = _CONTEXT_RESULTS.get(item.code)
-        if value is None:
+        if value is None or item.rule_id in flag_only:
             continue
         reason = CONTEXT_GAP.format(
             code=item.code, detail=f": {item.detail}" if item.detail else ""

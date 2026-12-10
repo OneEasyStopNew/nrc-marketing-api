@@ -93,3 +93,28 @@ def test_every_post_setting_defaults_to_off_for_older_snapshots() -> None:
 def test_empty_text_only_flags_through_the_setting(text: str) -> None:
     assert not irb_flag.detect(text, BASE, [RULE]).needed
     assert irb_flag.detect(text, _facts(irb_review_every_post=True), [RULE]).needed
+
+
+@pytest.mark.parametrize(
+    "stored", ["Globex Therapeutics, Inc.", "Globex Therapeutics Ltd", "Globex Therapeutics"]
+)
+def test_a_sponsor_stored_with_a_legal_suffix_matches_the_short_name_in_a_post(stored: str) -> None:
+    facts = _facts(sponsor=stored)
+
+    flag = irb_flag.detect("Globex Therapeutics invites adults to a study.", facts, [])
+
+    assert [(t.text, t.source) for t in flag.terms] == [
+        ("Globex Therapeutics", IrbTermSource.STUDY_SPONSOR)
+    ]
+
+
+def test_the_full_sponsor_name_wins_over_the_short_one_at_the_same_place() -> None:
+    facts = _facts(sponsor="Globex Therapeutics, Inc.")
+
+    flag = irb_flag.detect("Funded by Globex Therapeutics, Inc. today.", facts, [])
+
+    assert [t.text for t in flag.terms] == ["Globex Therapeutics, Inc."]
+
+
+def test_a_sponsor_that_is_only_a_suffix_word_is_not_shortened_to_nothing() -> None:
+    assert irb_flag._sponsor_names("Inc") == ["Inc"]
