@@ -294,12 +294,13 @@ async def _create(
     media: list[UUID] | None = None,
     sub: str = "creator-a",
     key: str | None = None,
+    post_format: str = "feed_image",
 ) -> httpx.Response:
     body: dict[str, Any] = {
         "study_id": str(study_id),
         "language": "en",
         "channel": "facebook",
-        "post_format": "feed_image",
+        "post_format": post_format,
         "media_asset_ids": [str(asset) for asset in media or []],
     }
     if caption is not None:
@@ -669,6 +670,28 @@ async def test_feed_image_takes_one_media_item(
     )
 
     assert response.status_code == 422
+
+
+async def test_story_image_takes_one_media_item(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, connection: AsyncConnection
+) -> None:
+    first = await _upload(connection, world.a.tenant_id, world.a.study_id)
+    second = await _upload(connection, world.a.tenant_id, world.a.study_id)
+
+    one = await _create(
+        client, auth, world.a.tenant_id, world.a.study_id, media=[first], post_format="story_image"
+    )
+    two = await _create(
+        client,
+        auth,
+        world.a.tenant_id,
+        world.a.study_id,
+        media=[first, second],
+        post_format="story_image",
+    )
+
+    assert one.status_code == 201, one.text
+    assert two.status_code == 422
 
 
 async def test_only_uploads_of_the_same_visible_study_are_accepted(
