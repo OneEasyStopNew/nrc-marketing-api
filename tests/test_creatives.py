@@ -6,11 +6,13 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.db.session import bind_tenant
-from app.models import Asset, Job, Membership, MembershipStudy, ValidationRun
+from app.models import Asset, Job, Membership, MembershipStudy, OutboxEvent, ValidationRun
 from app.models.enums import ExecutionState, Outcome, ValidationInputKind
+from app.services.domain_events import DRAFT_CHANGED_EVENT
 from tests.conftest import (
     CREATOR_A_NAME,
     AuthHeaders,
@@ -779,3 +781,199 @@ async def test_story_format_is_offered_and_accepted(
     }
     assert created.status_code == 201
     assert created.json()["post_format"] == "story_image"
+
+
+async def test_an_older_version_is_read_with_its_own_text_image_and_runs(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    # Media links to the version an image belongs to; its results must be that version's.
+    created = await _create(client, auth, world)
+    url = f"{CREATIVES}/{created['id']}"
+    reader = auth("creator-a", world.a.tenant_id)
+    now = datetime.now(UTC)
+    first_image = await _store_asset(connection, world.a, created["id"], 1, now)
+    first_run = await _store_run(
+        connection, world.a, created["id"], ValidationInputKind.IMAGE, now, asset_id=first_image
+    )
+    await client.patch(
+        url,
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": '"1"'}),
+        json={"caption": "A new caption."},
+    )
+    second_run = await _store_run(
+        connection, world.a, created["id"], ValidationInputKind.TEXT, now, version=2
+    )
+
+    older = await client.get(url, headers=reader, params={"creative_version": 1})
+    current = await client.get(url, headers=reader)
+
+    assert older.status_code == 200, older.text
+    body = older.json()
+    assert (body["version"], body["current_version"]) == (1, 2)
+    assert body["caption"] == "Learn about a research study near you."
+    assert body["asset_id"] == first_image
+    assert [run["validation_run_id"] for run in body["validation_runs"]] == [first_run]
+    # Edits stay on the newest version, whatever version was read.
+    assert older.headers["ETag"] == '"2"'
+    assert (current.json()["version"], current.json()["current_version"]) == (2, 2)
+    assert current.json()["asset_id"] is None
+    assert [run["validation_run_id"] for run in current.json()["validation_runs"]] == [second_run]
+
+
+async def test_asking_for_the_current_version_matches_the_plain_read(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+) -> None:
+    created = await _create(client, auth, world)
+    url = f"{CREATIVES}/{created['id']}"
+    reader = auth("creator-a", world.a.tenant_id)
+
+    plain = await client.get(url, headers=reader)
+    pinned = await client.get(url, headers=reader, params={"creative_version": 1})
+
+    assert pinned.status_code == 200
+    assert pinned.json() == plain.json()
+    assert pinned.headers["ETag"] == plain.headers["ETag"] == '"1"'
+
+
+async def test_an_edit_after_reading_an_older_version_uses_the_current_version(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+) -> None:
+    created = await _create(client, auth, world)
+    url = f"{CREATIVES}/{created['id']}"
+    await client.patch(
+        url,
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": '"1"'}),
+        json={"caption": "A new caption."},
+    )
+    older = await client.get(
+        url, headers=auth("creator-a", world.a.tenant_id), params={"creative_version": 1}
+    )
+
+    stale = await client.patch(
+        url,
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": '"1"'}),
+        json={"caption": "Edited from the old view."},
+    )
+    edited = await client.patch(
+        url,
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": older.headers["ETag"]}),
+        json={"caption": "Edited from the old view."},
+    )
+
+    assert stale.status_code == 412
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["version"] == 3
+
+
+@pytest.mark.parametrize("version", [2, 99])
+async def test_a_version_that_does_not_exist_is_not_found(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, version: int
+) -> None:
+    created = await _create(client, auth, world)
+
+    response = await client.get(
+        f"{CREATIVES}/{created['id']}",
+        headers=auth("creator-a", world.a.tenant_id),
+        params={"creative_version": version},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "NOT_FOUND"
+
+
+@pytest.mark.parametrize("version", ["0", "-1", "two", "1.5"])
+async def test_an_invalid_version_is_a_field_error(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, version: str
+) -> None:
+    created = await _create(client, auth, world)
+
+    response = await client.get(
+        f"{CREATIVES}/{created['id']}",
+        headers=auth("creator-a", world.a.tenant_id),
+        params={"creative_version": version},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "VALIDATION_FAILED"
+
+
+async def test_another_tenant_cannot_read_an_older_version(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+) -> None:
+    created = await _create(client, auth, world)
+
+    response = await client.get(
+        f"{CREATIVES}/{created['id']}",
+        headers=auth("creator-b", world.b.tenant_id),
+        params={"creative_version": 1},
+    )
+
+    assert response.status_code == 404
+
+
+async def _draft_events(
+    connection: AsyncConnection, tenant: SeededTenant, creative_id: str
+) -> list[dict[str, Any]]:
+    async with owner_session(connection, tenant.tenant_id) as db:
+        rows = await db.scalars(
+            select(OutboxEvent)
+            .where(
+                OutboxEvent.event_type == DRAFT_CHANGED_EVENT,
+                OutboxEvent.payload["creative_id"].astext == creative_id,
+            )
+            .order_by(OutboxEvent.payload["version"].as_integer())
+        )
+        events = list(rows)
+    assert all(event.job_id is None for event in events)
+    return [
+        {key: value for key, value in event.payload.items() if key != "traceparent"}
+        for event in events
+    ]
+
+
+async def test_create_and_edit_each_write_one_draft_changed_event(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, connection: AsyncConnection
+) -> None:
+    created = await _create(client, auth, world, key="event-key-1")
+    await _create(client, auth, world, key="event-key-1")  # a replay writes nothing
+    url = f"{CREATIVES}/{created['id']}"
+    edited = await client.patch(
+        url,
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": '"1"'}),
+        json={"current_prompt": "Revised prompt."},
+    )
+
+    assert edited.status_code == 200
+    common = {
+        "event_version": 1,
+        "tenant_id": str(world.a.tenant_id),
+        "creative_id": created["id"],
+        "study_id": str(world.a.study_id),
+    }
+    assert await _draft_events(connection, world.a, created["id"]) == [
+        {**common, "version": 1, "change": "created"},
+        {**common, "version": 2, "change": "edited"},
+    ]
+
+
+async def test_a_refused_edit_writes_no_draft_changed_event(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, connection: AsyncConnection
+) -> None:
+    created = await _create(client, auth, world)
+    url = f"{CREATIVES}/{created['id']}"
+
+    stale = await client.patch(
+        url,
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": '"9"'}),
+        json={"current_prompt": "Too late."},
+    )
+    bad_link = await client.patch(
+        url,
+        headers=auth("creator-a", world.a.tenant_id, **{"If-Match": '"1"'}),
+        json={"site": "not-a-site-of-this-study"},
+    )
+
+    assert stale.status_code == 412
+    assert bad_link.status_code == 422
+    events = await _draft_events(connection, world.a, created["id"])
+    assert [event["change"] for event in events] == ["created"]
