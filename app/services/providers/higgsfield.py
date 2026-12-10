@@ -189,7 +189,11 @@ def _has_no_usd(content: bytes) -> bool:
     return isinstance(body, dict) and "usd" not in body
 
 
-class HiggsfieldProvider:
+class _HiggsfieldApi:
+    """The Higgsfield transport every model kind shares: auth, sends, error mapping and the
+    submit, estimate and status calls. Image and video providers add their own bodies, prices and
+    outputs on top, so a fix to retries, idempotency or error mapping lands once."""
+
     name = HIGGSFIELD_NAME
     is_simulated = False
 
@@ -204,10 +208,6 @@ class HiggsfieldProvider:
         fetcher: OutputFetcher,
         allowed_output_hosts: frozenset[str],
         max_output_bytes: int,
-        # Sent only to a model without pinned settings (the smoke script's estimate probe); a
-        # pinned model always sends its own PINNED_MODELS params. Soul 2 takes 720p|1080p (else
-        # 400 "is not one of"); width/height are silently ignored. None omits resolution.
-        resolution: str | None = None,
         # Closes clients shared with other models' providers (create_providers); None means this
         # provider owns its client and fetcher and closes them itself.
         close: Callable[[], Awaitable[None]] | None = None,
@@ -232,44 +232,10 @@ class HiggsfieldProvider:
         self._fetcher = fetcher
         self._allowed_hosts = allowed_output_hosts
         self._max_bytes = max_output_bytes
-        self._resolution = resolution
         self._close = close
 
-    @classmethod
-    def from_settings(
-        cls,
-        settings: Settings,
-        client: httpx.AsyncClient,
-        fetcher: OutputFetcher,
-        *,
-        model: str | None = None,
-        resolution: str | None = None,
-        close: Callable[[], Awaitable[None]] | None = None,
-    ) -> HiggsfieldProvider:
-        # An empty HIGGSFIELD_OUTPUT_HOSTS fails closed (no output host is allowed); live mode
-        # refuses to start without it (missing_live_settings).
-        model = model or settings.higgsfield_model
-        if not model:
-            raise ProviderConfigError("Higgsfield is not configured; missing HIGGSFIELD_MODEL")
-        try:
-            api_key_id, api_key_secret = higgsfield_credentials(settings)
-        except ValueError as error:
-            raise ProviderConfigError(str(error)) from None
-        return cls(
-            client=client,
-            base_url=settings.higgsfield_base_url,
-            model=model,
-            api_key_id=api_key_id,
-            api_key_secret=api_key_secret,
-            fetcher=fetcher,
-            allowed_output_hosts=frozenset(h.lower() for h in settings.higgsfield_output_hosts),
-            max_output_bytes=settings.max_generated_image_bytes,
-            resolution=resolution if resolution is not None else settings.higgsfield_resolution,
-            close=close,
-        )
-
     def __repr__(self) -> str:
-        return f"HiggsfieldProvider(model={self.model!r})"
+        return f"{type(self).__name__}(model={self.model!r})"
 
     async def aclose(self) -> None:
         # Closes the API client and the output fetcher's client (worker shutdown).
@@ -281,21 +247,14 @@ class HiggsfieldProvider:
         if close is not None:
             await close()
 
-    async def submit(self, request: ImageRequest) -> SubmitResult:
-        if not _IDEMPOTENCY_KEY_RE.fullmatch(request.idempotency_key):
+    async def _submit_body(self, body: Mapping[str, object], idempotency_key: str) -> SubmitResult:
+        if not _IDEMPOTENCY_KEY_RE.fullmatch(idempotency_key):
             raise ProviderRejectedError("Idempotency key must be 1-255 visible ASCII characters")
-        # Refused rather than left to Higgsfield: a model that silently ignores a parameter (as
-        # every probed one does with width/height) would bill for an image of the wrong shape.
-        # The free estimate stays allowed, since it is how a model's ratios are probed.
-        if self.model not in PINNED_MODELS:
-            raise ProviderConfigError(
-                f"Model {self.model!r} has no approved settings in PINNED_MODELS"
-            )
         response = await self._send(
             "POST",
             f"{self._base_url}/{self.model}",
-            json=self._body(request),
-            headers={"Idempotency-Key": request.idempotency_key},
+            json=body,
+            headers={"Idempotency-Key": idempotency_key},
             sent_unknown=True,
         )
         self._raise_for_status(response, submit=True)
@@ -313,50 +272,18 @@ class HiggsfieldProvider:
         logger.info("higgsfield submitted request_id=%s status=%s", data.request_id, status.value)
         return SubmitResult(provider_request_id=data.request_id, status=status)
 
-    def _body(self, request: ImageRequest) -> dict[str, str]:
-        # Checked here so neither the estimate nor the submit is sent for an unsupported ratio.
-        # An unprobed model only estimates (submit refuses it), so Higgsfield validates that.
-        pinned = PINNED_MODELS.get(self.model)
-        if pinned is None:
-            # Unpinned models are only ever estimated (the smoke script's probe).
-            body = {"prompt": request.prompt, "aspect_ratio": request.aspect_ratio}
-            if self._resolution is not None:
-                body["resolution"] = self._resolution
-            return body
-        if request.aspect_ratio not in pinned.aspect_ratios:
-            raise ProviderRejectedError(
-                f"The model does not accept aspect ratio {request.aspect_ratio!r}"
-            )
-        if len(request.prompt) > pinned.max_prompt_chars:
-            raise ProviderRejectedError(
-                f"The prompt is longer than the model's {pinned.max_prompt_chars} characters"
-            )
-        # Pinned settings last, so nothing can override them. The API takes no width/height;
-        # sizing is by aspect_ratio (and the pinned resolution).
-        return {"prompt": request.prompt, "aspect_ratio": request.aspect_ratio, **pinned.params}
-
-    async def estimate_cost_usd(self, request: ImageRequest) -> Decimal | None:
+    async def _estimate_body(self, body: Mapping[str, object]) -> bytes:
         # Not a submission: no Idempotency-Key, and nothing billable can happen.
         response = await self._send(
             "POST",
             f"{self._base_url}/estimate/{self.model}",
-            json=self._body(request),
+            json=body,
             sent_unknown=False,
         )
         self._raise_for_status(response, submit=False)
-        try:
-            return _EstimateResponse.model_validate_json(response.content).usd
-        except ValidationError:
-            if _has_no_usd(response.content):
-                raise HiggsfieldEstimateNotPricedError(
-                    "Higgsfield quoted no dollar price for this model, so it cannot run under "
-                    "the per-image cost cap"
-                ) from None
-            raise ProviderUnavailableError(
-                "Higgsfield returned an unreadable cost estimate"
-            ) from None
+        return response.content
 
-    async def get_status(self, provider_request_id: str) -> StatusResult:
+    async def _status_of(self, provider_request_id: str) -> _StatusResponse:
         if not _REQUEST_ID_RE.fullmatch(provider_request_id):
             raise ProviderOutputError("Higgsfield request id has an invalid format")
         # The URL is rebuilt from base_url rather than trusting a returned status_url.
@@ -364,7 +291,7 @@ class HiggsfieldProvider:
         response = await self._send("GET", url, sent_unknown=False)
         self._raise_for_status(response, submit=False, status_lookup=True)
         try:
-            data = _StatusResponse.model_validate_json(response.content)
+            return _StatusResponse.model_validate_json(response.content)
         except ValidationError:
             logger.warning(
                 "higgsfield status malformed request_id=%s status_code=%s",
@@ -374,10 +301,13 @@ class HiggsfieldProvider:
             raise ProviderUnavailableError(
                 "Higgsfield returned an unreadable status response"
             ) from None
+
+    def _status_result(
+        self, provider_request_id: str, data: _StatusResponse, urls: tuple[str, ...], what: str
+    ) -> StatusResult:
         status = _STATUS_MAP[data.status]
-        urls = tuple(image.url for image in data.images or ())
         if status is ProviderJobStatus.COMPLETED and not urls:
-            raise ProviderOutputError("Higgsfield completed the request without an output image")
+            raise ProviderOutputError(f"Higgsfield completed the request without an output {what}")
         logger.info("higgsfield status request_id=%s status=%s", provider_request_id, status.value)
         return StatusResult(
             provider_request_id=provider_request_id,
@@ -388,23 +318,13 @@ class HiggsfieldProvider:
             actual_cost_usd=data.usd,
         )
 
-    async def fetch_output(self, result: StatusResult) -> FetchedImage:
-        if not result.output_urls:
-            raise ProviderOutputError("Higgsfield result has no output image")
-        if result.outputs_expire_at is not None and result.outputs_expire_at <= datetime.now(UTC):
-            # Billed already; the worker ends the job FAILED OUTPUT_EXPIRED with charges kept.
-            raise ProviderOutputExpiredError("Higgsfield output has expired")
-        return await self._fetcher(
-            result.output_urls[0], allowed_hosts=self._allowed_hosts, max_bytes=self._max_bytes
-        )
-
     async def _send(
         self,
         method: str,
         url: str,
         *,
         sent_unknown: bool,
-        json: dict[str, str] | None = None,
+        json: Mapping[str, object] | None = None,
         headers: dict[str, str] | None = None,
     ) -> httpx.Response:
         all_headers = {"Authorization": self._authorization.get_secret_value()}
@@ -457,6 +377,134 @@ class HiggsfieldProvider:
                 raise ProviderOutcomeUnknownError(f"Higgsfield server error (HTTP {code})")
             raise ProviderUnavailableError(f"Higgsfield server error (HTTP {code})")
         raise ProviderRejectedError(f"Higgsfield rejected the request (HTTP {code})")
+
+
+class HiggsfieldProvider(_HiggsfieldApi):
+    def __init__(
+        self,
+        *,
+        client: httpx.AsyncClient,
+        base_url: str,
+        model: str,
+        api_key_id: SecretStr,
+        api_key_secret: SecretStr,
+        fetcher: OutputFetcher,
+        allowed_output_hosts: frozenset[str],
+        max_output_bytes: int,
+        # Sent only to a model without pinned settings (the smoke script's estimate probe); a
+        # pinned model always sends its own PINNED_MODELS params. Soul 2 takes 720p|1080p (else
+        # 400 "is not one of"); width/height are silently ignored. None omits resolution.
+        resolution: str | None = None,
+        # Closes clients shared with other models' providers (create_providers); None means this
+        # provider owns its client and fetcher and closes them itself.
+        close: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        super().__init__(
+            client=client,
+            base_url=base_url,
+            model=model,
+            api_key_id=api_key_id,
+            api_key_secret=api_key_secret,
+            fetcher=fetcher,
+            allowed_output_hosts=allowed_output_hosts,
+            max_output_bytes=max_output_bytes,
+            close=close,
+        )
+        self._resolution = resolution
+
+    @classmethod
+    def from_settings(
+        cls,
+        settings: Settings,
+        client: httpx.AsyncClient,
+        fetcher: OutputFetcher,
+        *,
+        model: str | None = None,
+        resolution: str | None = None,
+        close: Callable[[], Awaitable[None]] | None = None,
+    ) -> HiggsfieldProvider:
+        # An empty HIGGSFIELD_OUTPUT_HOSTS fails closed (no output host is allowed); live mode
+        # refuses to start without it (missing_live_settings).
+        model = model or settings.higgsfield_model
+        if not model:
+            raise ProviderConfigError("Higgsfield is not configured; missing HIGGSFIELD_MODEL")
+        try:
+            api_key_id, api_key_secret = higgsfield_credentials(settings)
+        except ValueError as error:
+            raise ProviderConfigError(str(error)) from None
+        return cls(
+            client=client,
+            base_url=settings.higgsfield_base_url,
+            model=model,
+            api_key_id=api_key_id,
+            api_key_secret=api_key_secret,
+            fetcher=fetcher,
+            allowed_output_hosts=frozenset(h.lower() for h in settings.higgsfield_output_hosts),
+            max_output_bytes=settings.max_generated_image_bytes,
+            resolution=resolution if resolution is not None else settings.higgsfield_resolution,
+            close=close,
+        )
+
+    async def submit(self, request: ImageRequest) -> SubmitResult:
+        # Refused rather than left to Higgsfield: a model that silently ignores a parameter (as
+        # every probed one does with width/height) would bill for an image of the wrong shape.
+        # The free estimate stays allowed, since it is how a model's ratios are probed.
+        if self.model not in PINNED_MODELS:
+            raise ProviderConfigError(
+                f"Model {self.model!r} has no approved settings in PINNED_MODELS"
+            )
+        return await self._submit_body(self._body(request), request.idempotency_key)
+
+    def _body(self, request: ImageRequest) -> dict[str, str]:
+        # Checked here so neither the estimate nor the submit is sent for an unsupported ratio.
+        # An unprobed model only estimates (submit refuses it), so Higgsfield validates that.
+        pinned = PINNED_MODELS.get(self.model)
+        if pinned is None:
+            # Unpinned models are only ever estimated (the smoke script's probe).
+            body = {"prompt": request.prompt, "aspect_ratio": request.aspect_ratio}
+            if self._resolution is not None:
+                body["resolution"] = self._resolution
+            return body
+        if request.aspect_ratio not in pinned.aspect_ratios:
+            raise ProviderRejectedError(
+                f"The model does not accept aspect ratio {request.aspect_ratio!r}"
+            )
+        if len(request.prompt) > pinned.max_prompt_chars:
+            raise ProviderRejectedError(
+                f"The prompt is longer than the model's {pinned.max_prompt_chars} characters"
+            )
+        # Pinned settings last, so nothing can override them. The API takes no width/height;
+        # sizing is by aspect_ratio (and the pinned resolution).
+        return {"prompt": request.prompt, "aspect_ratio": request.aspect_ratio, **pinned.params}
+
+    async def estimate_cost_usd(self, request: ImageRequest) -> Decimal | None:
+        content = await self._estimate_body(self._body(request))
+        try:
+            return _EstimateResponse.model_validate_json(content).usd
+        except ValidationError:
+            if _has_no_usd(content):
+                raise HiggsfieldEstimateNotPricedError(
+                    "Higgsfield quoted no dollar price for this model, so it cannot run under "
+                    "the per-image cost cap"
+                ) from None
+            raise ProviderUnavailableError(
+                "Higgsfield returned an unreadable cost estimate"
+            ) from None
+
+    async def get_status(self, provider_request_id: str) -> StatusResult:
+        data = await self._status_of(provider_request_id)
+        urls = tuple(image.url for image in data.images or ())
+        return self._status_result(provider_request_id, data, urls, "image")
+
+    async def fetch_output(self, result: StatusResult) -> FetchedImage:
+        if not result.output_urls:
+            raise ProviderOutputError("Higgsfield result has no output image")
+        if result.outputs_expire_at is not None and result.outputs_expire_at <= datetime.now(UTC):
+            # Billed already; the worker ends the job FAILED OUTPUT_EXPIRED with charges kept.
+            raise ProviderOutputExpiredError("Higgsfield output has expired")
+        return await self._fetcher(
+            result.output_urls[0], allowed_hosts=self._allowed_hosts, max_bytes=self._max_bytes
+        )
 
 
 def _retry_after(response: httpx.Response) -> float | None:
