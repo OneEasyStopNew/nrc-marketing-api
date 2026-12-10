@@ -25,10 +25,11 @@ from app.db.session import bind_tenant
 from app.models import ApprovalInvalidation, Asset, OutboxEvent, Publication, StudySnapshot
 from app.models.channel_accounts import AccountChannel
 from app.models.enums import FORMAT_SPECS, Channel, PostFormat
+from app.services.providers.instagram_publisher_simulator import SimulatedInstagramPublisher
 from app.services.providers.meta_publisher_simulator import SimulatedMetaPublisher
 from app.services.publication_approval import build_approval_guard
 from app.workers.publications import Publishing
-from scripts.seed_simulated_page import seed_simulated_page
+from scripts.seed_simulated_page import seed_simulated_instagram, seed_simulated_page
 from tests.approval_flow import (
     CAPTION,
     add_image,
@@ -470,6 +471,45 @@ async def test_the_demo_fallback_publishes_to_a_simulated_page_and_says_so(scene
         True,
     )
     assert body["permalink_url"].startswith("https://simulated-facebook.invalid/posts/9000")
+    assert scene.guard.calls == []
+
+
+async def test_the_demo_fallback_publishes_to_a_simulated_instagram_account_and_says_so(
+    scene: Scene,
+) -> None:
+    # The seeded Instagram account (linked to the seeded Page) takes a post through the same
+    # approval and guard path, sent to the Instagram simulator and labelled.
+    settings = get_settings().model_copy(
+        update={
+            "app_env": "demo",
+            "publishing_mode": "simulator",
+            "token_encryption_key": SecretStr(KEY),
+        }
+    )
+    async with owner_session(scene.connection, scene.tenant) as db:
+        await seed_simulated_page(db, settings, scene.tenant, by="ops-demo")
+        account, _ = await seed_simulated_instagram(db, settings, scene.tenant, by="ops-demo")
+    api = Api(scene.client, scene.auth, scene.tenant)
+    added = await api.put_account(scene.set_id, account.id)
+    assert added.status_code == 200, added.text
+    approved = await _approved_image(scene, account.id, channel="instagram")
+    created = await scene.post(_publication(scene, approved, account.id))
+    assert created.status_code == 202, created.text
+
+    simulator = scene.publishing(
+        guard=build_approval_guard(), instagram=SimulatedInstagramPublisher()
+    )
+    await scene.run(publishing=simulator)
+
+    body = await _read(scene, created.json()["publication_id"])
+    assert (body["state"], body["state_code"], body["simulated"]) == (
+        "PUBLISHED",
+        "SIMULATED",
+        True,
+    )
+    assert (body["channel"], body["channel_account_id"]) == ("instagram", str(account.id))
+    assert body["permalink_url"].startswith("https://simulated-instagram.invalid/")
+    assert scene.meta.sends() == 0
     assert scene.guard.calls == []
 
 

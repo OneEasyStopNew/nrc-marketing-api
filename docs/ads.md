@@ -152,6 +152,24 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
 | `ADS_IN_FLIGHT_GRACE_SECONDS` | 120 | wait before reconcile |
 | `ADS_SWEEP_INTERVAL_SECONDS` | 300 | worker auto-pause |
 
+## Demo testing: ADS_MODE=simulator
+
+The whole run (checks, approval guard, cap, the two-person activate) is real; only the Marketing
+API calls are simulated, and runs say `simulated: true`. It accepts posts the publishing
+simulator made, so a demo can go from post to ad with nothing reaching Meta or spending.
+
+- Only with `APP_ENV=local` or `demo` (settings refuse it elsewhere). Facebook Page posts only, as
+  in live.
+- Without Meta no ad account can be bound, so bind a labelled one to the demo's social set:
+  `uv run python -m scripts.seed_simulated_ad_account --tenant-id <tenant> --social-set-id <set>
+  --by <operator>` (database owner, the API's `TOKEN_ENCRYPTION_KEY`). It is named `<name>
+  (SIMULATED)`, ACTIVE, in USD unless `--currency` says otherwise (match the study's ad settings),
+  and is refused on a set that already has another ad account.
+- The simulator keeps campaigns in the API process's memory: run one API replica for the demo,
+  and don't restart it. The worker's auto-pause does nothing in this mode.
+- Turn `AD_SPEND_SYNC_ENABLED` off while the simulated account is bound: the sync always asks
+  the real Meta and would fail on it every run.
+
 ## Simulated, pending
 
 - Tests use a fake Marketing API; nothing touches the network.

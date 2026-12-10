@@ -193,7 +193,8 @@ is simulated, and it is labelled everywhere:
 - Without Meta no real Page can be connected, so add a labelled one:
   `uv run python -m scripts.seed_simulated_page --tenant-id <tenant> --by <operator>` (database
   owner, worker's `TOKEN_ENCRYPTION_KEY`). It is named `<name> (SIMULATED)` and must be added to a
-  social set with a PUBLISH group before anyone can publish to it.
+  social set with a PUBLISH group before anyone can publish to it. Add `--instagram` to also add a
+  labelled Instagram account linked to that Page, so Instagram posts can be tried the same way.
 
 ## Simulated, pending, out of scope
 
