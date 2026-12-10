@@ -71,6 +71,7 @@ from app.db.session import TenantSession, bind_tenant
 from app.models import Study, StudySnapshot, Tenant
 from app.models.enums import Language, RecruitmentStatus, TitleSource
 from app.schemas.tenancy import WORDING_KEY_PATTERN, ApprovedWording, StudyFacts, wording_sha256
+from app.services.domain_events import StudyChange, add_study_changed
 from app.services.study_locks import lock_study_for_change
 from scripts.grant_access import UnknownTenantError
 
@@ -429,6 +430,15 @@ async def _add_snapshot(
     )
     db.add(snapshot)
     await db.flush()
+    # Same transaction as the snapshot: consumers hear of it when the import commits (NRC-2).
+    add_study_changed(
+        db,
+        tenant_id=study.tenant_id,
+        study_id=study.id,
+        study_snapshot_id=snapshot.id,
+        snapshot_version=version,
+        change=StudyChange.CREATED if result is ImportResult.CREATED else StudyChange.NEW_VERSION,
+    )
     return ImportOutcome(result, study.id, snapshot.id, version)
 
 
