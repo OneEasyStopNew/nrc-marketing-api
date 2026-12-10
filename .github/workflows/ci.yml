@@ -261,6 +261,55 @@ jobs:
           expect "no media or policy worker when disabled" \
             '[select(.kind == "Deployment") | .metadata.name] | sort | join(",")' connector-worker,marketing-api
 
+      # Production (values-production.yaml) renders as it is, placeholders included: the deploy
+      # refuses them (scripts/check_placeholders.py), the render checks the rest.
+      # yq (mikefarah v4) is preinstalled on GitHub's Ubuntu runners.
+      - name: Lint and render with the production values
+        run: |
+          set -Eeuo pipefail
+          trap 'echo "::error::Command failed: $BASH_COMMAND"' ERR
+          chart=deploy/helm/nrc-marketing-api
+          values="$chart/values-production.yaml"
+          production="$RUNNER_TEMP/production.yaml"
+          expect() {
+            local got
+            got="$(yq ea "$2" "$production")"
+            if [ "$got" != "$3" ]; then
+              echo "::error::$1: expected [$3], got [$got] from yq ea '$2'"
+              exit 1
+            fi
+            echo "OK: $1"
+          }
+          images=(--set image.tag=ci --set mediaWorker.image.tag=ci-worker)
+          helm lint "$chart" -f "$values" "${images[@]}" --strict
+          helm template nrc-marketing-api "$chart" -f "$values" "${images[@]}" > "$production"
+          if grep -nE '(^|[^a-z])stg([^a-z]|$)|staging' "$production"; then
+            echo "::error::the production render names the pre-production environment"
+            exit 1
+          fi
+          expect "production replicas: API 2, connector 1, media 0 (until GuardDuty), policy 1" \
+            '[select(.kind == "Deployment") | .metadata.name + "=" + (.spec.replicas | tostring)] | sort | join(",")' \
+            connector-worker=1,marketing-api=2,media-worker=0,policy-worker=1
+          expect "production images from the nrc-prod repositories" \
+            '[select(.kind == "Deployment") | .spec.template.spec.containers[0].image] | unique | sort | join(",")' \
+            "694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-prod/marketing-api:ci,694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-prod/media-worker:ci-worker"
+          expect "production modes in the ConfigMap" \
+            '[select(.kind == "ConfigMap") | .data | .APP_ENV + " " + .PUBLISHING_MODE + " " + .ADS_MODE + " " + .GENERATION_MODE + " " + .AD_SPEND_SYNC_ENABLED] | join(",")' \
+            "production live off live false"
+          expect "production bindings on the nrc-prod target groups" \
+            '[select(.kind == "TargetGroupBinding") | .metadata.name + " " + (.spec.targetGroupARN | sub("/[^/]+$", ""))] | join(",")' \
+            "marketing-api arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-prod-api,marketing-api-webhooks arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-prod-webhooks"
+          expect "production API trusts forwarded headers from the ALB subnets only" \
+            '[select(.kind == "Deployment" and .metadata.name == "marketing-api") | .spec.template.spec.containers[0].env[] | select(.name == "FORWARDED_ALLOW_IPS") | .value] | join(",")' \
+            "10.41.64.0/19,10.41.96.0/19,10.41.128.0/19"
+          expect "no CronJob in production (ad spend sync off with ads)" \
+            '[select(.kind == "CronJob") | .metadata.name] | join(",")' ""
+          helm template nrc-marketing-api "$chart" -f "$values" "${images[@]}" \
+            --set networkPolicy.enabled=true > "$production"
+          expect "production: Postgres egress only to the DB subnets" \
+            '[select(.kind == "NetworkPolicy" and .metadata.name == "policy-worker") | .spec.egress[] | select(.ports[0].port == 5432) | .to[].ipBlock.cidr] | join(",")' \
+            "10.41.224.0/22,10.41.228.0/22,10.41.232.0/22"
+
       # The parts staging keeps off (KEDA, network policies, the API HPA, the upload cleanup job,
       # the webhooks target group binding) must render too.
       # yq (mikefarah v4) is preinstalled on GitHub's Ubuntu runners.
