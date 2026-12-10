@@ -1,5 +1,5 @@
-# Usage page (NRC-42, NRC-62): generation balance, paid attempts and prices.
-# Balance and attempts are cost, so they need spend:read (admin); recording a console figure needs
+# Usage page (NRC-42, NRC-43, NRC-62): generation balance, paid attempts, alerts and prices.
+# Balance, attempts and alerts are cost, so they need spend:read (admin); recording a figure needs
 # membership:manage (admin); prices are the same estimates the model picker shows any creator.
 
 from datetime import date
@@ -17,9 +17,10 @@ from app.schemas.usage import (
     BalanceEntryCreate,
     BalanceEntryList,
     BalanceEntryRead,
+    BillingAlertList,
     PriceList,
 )
-from app.services import usage
+from app.services import billing_alerts, usage
 
 
 async def _no_store(response: Response) -> None:
@@ -110,6 +111,18 @@ async def list_attempts(
         limit=limit,
     )
     return await usage.attempts(db, ctx, flt)
+
+
+@router.get(
+    "/alerts",
+    summary="Billing alerts: low balance, stale figure, recharge needed, unconfirmed usage",
+    description="Opened and cleared by the hourly usage reconciliation; at most one open per "
+    "kind. Open alerts first, then the most recently cleared (last 50). Read-only.",
+)
+async def list_billing_alerts(
+    ctx: SpendReader, db: DbSession, settings: SettingsDep
+) -> BillingAlertList:
+    return await billing_alerts.list_alerts(db, ctx, settings)
 
 
 @router.get(

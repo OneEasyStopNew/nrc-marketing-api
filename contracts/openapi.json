@@ -19158,6 +19158,77 @@
         }
       }
     },
+    "/v1/marketing/usage/alerts": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Billing alerts: low balance, stale figure, recharge needed, unconfirmed usage",
+        "description": "Opened and cleared by the hourly usage reconciliation; at most one open per kind. Open alerts first, then the most recently cleared (last 50). Read-only.",
+        "operationId": "list_billing_alerts",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingAlertList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/usage/prices": {
       "get": {
         "tags": [
@@ -22947,7 +23018,7 @@
           "billed_confirmed_since_snapshot": {
             "type": "string",
             "title": "Billed Confirmed Since Snapshot",
-            "description": "Part of billed_since_snapshot the provider reported itself.",
+            "description": "Part of billed_since_snapshot the provider reported itself: confirmed from its hourly usage report when that hour's count matched exactly.",
             "examples": [
               "0.094000"
             ]
@@ -22991,6 +23062,25 @@
             ],
             "title": "Stale",
             "description": "True when the console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS: the amount may be out of date. Null when nothing is recorded."
+          },
+          "reconciled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled At",
+            "description": "When the hourly usage reconciliation last worked out this balance; null before its first run (or with nothing recorded)."
+          },
+          "unconfirmed_since_snapshot": {
+            "type": "integer",
+            "title": "Unconfirmed Since Snapshot",
+            "description": "Billed generations since the console figure whose cost the provider has not confirmed yet (counted at their estimate or the reserve).",
+            "default": 0
           },
           "safety_reserve": {
             "type": "string",
@@ -23266,6 +23356,102 @@
           "UNAVAILABLE"
         ],
         "title": "BalanceSource"
+      },
+      "BillingAlertKind": {
+        "type": "string",
+        "enum": [
+          "LOW_BALANCE",
+          "STALE_SNAPSHOT",
+          "RECHARGE_NEEDED",
+          "UNCONFIRMED_USAGE"
+        ],
+        "title": "BillingAlertKind"
+      },
+      "BillingAlertList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BillingAlertRead"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Open alerts first, then the most recently cleared; at most 50."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "BillingAlertList"
+      },
+      "BillingAlertRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/BillingAlertKind",
+            "description": "LOW_BALANCE: what is left after running generations is at or below low_threshold. STALE_SNAPSHOT: the latest console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS; record a new one. RECHARGE_NEEDED: the provider refused a generation for lack of funds since the latest figure or top-up; add funds in its console, then record the top-up. UNCONFIRMED_USAGE: billed generations the provider's usage report has not confirmed after USAGE_UNCONFIRMED_ALERT_HOURS; they stay counted at their estimate."
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "cleared_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cleared At",
+            "description": "Null while the alert is open."
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "LOW_BALANCE only: what was left when the alert opened."
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count",
+            "description": "UNCONFIRMED_USAGE only: generations unconfirmed when the alert opened."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "opened_at",
+          "cleared_at",
+          "amount",
+          "count"
+        ],
+        "title": "BillingAlertRead"
       },
       "BlockerCode": {
         "type": "string",
