@@ -59,6 +59,7 @@ class FakeX:
     posts: dict[str, Post] = field(default_factory=dict)
     failures: dict[str, deque[Failure]] = field(default_factory=dict)
     calls: list[str] = field(default_factory=list)
+    now: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
     _ids: itertools.count[int] = field(default_factory=lambda: itertools.count(1))
 
     def fail(self, operation: str, *failures: Failure) -> None:
@@ -229,7 +230,7 @@ class FakeX:
                 403, "Forbidden", "You are not allowed to create a Tweet with duplicate content."
             )
         post_id = str(1990000000000000000 + next(self._ids))
-        self.posts[post_id] = Post(post_id, user, text, media_ids, datetime.now(UTC))
+        self.posts[post_id] = Post(post_id, user, text, media_ids, self.now())
         return httpx.Response(201, json={"data": {"id": post_id, "text": text}})
 
     def _shown(self, post: Post) -> dict[str, object]:

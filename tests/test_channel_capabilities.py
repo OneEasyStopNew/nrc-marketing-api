@@ -49,8 +49,8 @@ KNOWN = {
     Network.YOUTUBE: ("youtube-v3-2026-12-01-nrc37", "ef22d4d6240f48a1"),
     Network.PINTEREST: ("pinterest-v5-2026-12-01", "a018fb72d3d9aa4d"),
     Network.SNAPCHAT: ("snapchat-ppapi-v1-2026-12-01", "055949ee15df808f"),
-    # NRC-31: X API v2, nothing enabled until NRC-71.
-    Network.X: ("x-api-v2-2026-12-09-nrc31", "dd3872b7b0e00169"),
+    # Bumped by NRC-71 (text and text with one image built; media.write; PKCE required).
+    Network.X: ("x-api-v2-2026-12-10-nrc71", "300d0347f330f620"),
 }
 
 
@@ -232,12 +232,16 @@ def test_publishing_is_available_only_where_the_publish_flow_sends() -> None:
     }
 
 
-def test_x_waits_for_platform_approval_until_its_connector_ships() -> None:
+def test_x_waits_for_platform_approval_although_its_connector_is_built() -> None:
     record = RECORDS[Network.X]
 
     assert Network.X in WAITING_FOR_PLATFORM_APPROVAL
     assert channel_status(record) is ChannelStatus.WAITING_FOR_PLATFORM_APPROVAL
-    assert not any(rule.enabled for rule in record.formats)
+    # NRC-71 built text and text with one image; nothing is publishable until X access lands.
+    assert {rule.content_type for rule in record.formats if rule.enabled} == {
+        ContentType.TEXT,
+        ContentType.IMAGE,
+    }
     for state in (AccountState.CONNECTED, AccountState.TEST_ONLY):
         assert availability(state, record) is Availability.APP_REVIEW_PENDING
         assert connection_state(state, record) is ConnectionState.WAITING_FOR_PLATFORM_APPROVAL
