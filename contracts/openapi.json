@@ -23359,6 +23359,14 @@
             },
             "type": "array",
             "title": "Coverage Gaps"
+          },
+          "media_checks": {
+            "items": {
+              "$ref": "#/components/schemas/MediaCheck"
+            },
+            "type": "array",
+            "title": "Media Checks",
+            "description": "Per media item results (image: one per image, carousel order). The component's outcome is the strictest of them."
           }
         },
         "type": "object",
@@ -27607,6 +27615,131 @@
           "identifiable_person"
         ],
         "title": "MediaAuthorizationInput"
+      },
+      "MediaCheck": {
+        "properties": {
+          "position": {
+            "type": "integer",
+            "title": "Position"
+          },
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id"
+          },
+          "storage_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Version Id",
+            "description": "The stored object version (S3 version id) that is pinned. Null when storage kept no version; such content is never ready for approval (STORAGE_VERSION_MISSING)."
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ComponentStatus"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set only when status is COMPLETED."
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id",
+            "description": "The NRC-8 image validation job while it runs, or that failed."
+          },
+          "validation_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Run Id",
+            "description": "The stored NRC-8 image validation run, pinned to this asset, storage version and checksum. Set when COMPLETED."
+          },
+          "ocr_engine_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ocr Engine Version",
+            "description": "The engine that read the image's text."
+          },
+          "rule_results": {
+            "items": {
+              "$ref": "#/components/schemas/RuleResult"
+            },
+            "type": "array",
+            "title": "Rule Results"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "type": "array",
+            "title": "Findings",
+            "description": "Text read from the image is evidence here: offending_excerpt, with image_region and region_source ocr (or model_estimate for a vision finding)."
+          },
+          "coverage_gaps": {
+            "items": {
+              "$ref": "#/components/schemas/CoverageGap"
+            },
+            "type": "array",
+            "title": "Coverage Gaps"
+          }
+        },
+        "type": "object",
+        "required": [
+          "position",
+          "asset_id",
+          "storage_version_id",
+          "checksum_sha256",
+          "status",
+          "outcome"
+        ],
+        "title": "MediaCheck",
+        "description": "One media item's own check inside a component: each image of the content, by position."
       },
       "MediaItem": {
         "properties": {

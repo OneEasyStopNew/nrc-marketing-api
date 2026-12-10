@@ -6,7 +6,9 @@ Examples: `contracts/examples/nrc40.json`. All data there is synthetic.
 
 ## Setup
 
-Nothing new to configure. Run `uv run alembic upgrade head` (revision `6c2f8e4a9d31`). The
+Run `uv run alembic upgrade head` (revisions `6c2f8e4a9d31` and `8d3a5c1e7f20`). The image
+check uses NRC-8's settings as they are: `IMAGE_VALIDATION_MODE` (`off`, `simulator` outside
+production, `live`) and the worker's OCR, judge and storage settings (see `nrc8.md`). The
 regeneration estimate reuses `GENERATION_MAX_COST_USD_PER_IMAGE`.
 
 ## Flow
@@ -38,10 +40,10 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
 | Component | Mandatory when | Today |
 |---|---|---|
 | caption | there is a caption | Wired: NRC-5 policy context + NRC-7 code checks of the rules it selects |
-| image | an image is attached | NOT_AVAILABLE (NRC-8) |
+| image | an image is attached | Wired: one NRC-8 image validation job per image (see Images). NOT_AVAILABLE while `IMAGE_VALIDATION_MODE=off` |
 | video | a video is attached | NOT_AVAILABLE (NRC-9). NRC-3 accepts MP4 since #54; a video is never read as an image |
 | disclosures | always | Wired: disclosure rules over every text read |
-| cross_media | caption + media, or 2+ media | NOT_AVAILABLE (needs NRC-8/9 text) |
+| cross_media | caption + media, or 2+ media | NOT_AVAILABLE (NRC-8 runs keep no OCR text; needs NRC-9 too) |
 
 - The caption goes through the same helpers as a caption validation job in main
   (`validations.gather_context`, `validations.graph_rules`, `rules.evaluate_graph_rules`), but
@@ -49,7 +51,8 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
   semantic rule with no prohibited phrase stays UNABLE_TO_ASSESS and the caption needs review.
   Without policy context the legacy bundle rules decide and the caption can't pass.
 - Disclosure rules are the policy rules citing the snapshot clause `required_disclosures`
-  (REC-07). Found in any text read: PASS. Not in the caption while an image is unread: it
+  (REC-07). Found in any text read: PASS. An image keeps no text, so its NRC-8 rule results
+  count: REC-07 passed on one image is found. Not in the caption while an image is unread: it
   takes the image's status.
 - A pending mandatory component: `state=RUNNING`, `outcome=null`.
 - NOT_AVAILABLE, EXTRACTION_FAILED or RULES_MISSING: a blocker, and the outcome is at best
@@ -60,6 +63,43 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
 - No active policy: `RULES_MISSING` on caption and disclosures.
 - `ready_for_approval` is true only for PASS with no blockers. A report is never an approval:
   `approval_status` stays `NOT_REQUESTED`.
+
+## Images (NRC-8)
+
+Each image of the version gets the same image validation job a generated creative's image gets
+(`image_validation_jobs`): the worker reads exactly the pinned storage version, checks its
+sha256, reads the text with OCR, runs the text rules and both judges, and stores a
+`validation_runs` row pinned to the asset, storage version and checksum. The job and the run
+belong to the validation-only version (`client_creative_id`, `client_creative_version`); nothing
+is generated and no social account is used.
+
+1. `POST .../validation-reports`: the image is `PENDING`, `media_checks[i].job_id` names the job
+   and the report is `RUNNING`.
+2. The worker runs the job. `POST .../refresh` then reads it: `media_checks[i]` gets
+   `validation_run_id`, outcome, rule results, findings and coverage gaps.
+
+- OCR text evidence: a finding's `offending_excerpt` with `image_region` and `region_source`
+  `ocr` (or `model_estimate` for a vision finding), and the `ocr_engine_version`. The full OCR
+  text is not stored (NRC-8 keeps no image text).
+- Reuse: a finished run with an equal NRC-8 reuse key (same bytes and storage version, upload
+  authorization state, policy version, study snapshot, target, checking setup and day) is
+  copied to this version at once (`source_run_id`), with no job and no second charge. A new
+  policy version is another key, so the image is checked again. An edit that keeps the image
+  joins the check still running for an earlier version; its run is copied once stored.
+- Never PASS without a read: text that could not be read stores a run that needs review; bytes
+  that no longer match the pin, an unreadable file or a missing object fail the job, and the
+  image is `EXTRACTION_FAILED`. An image without a storage version is `NOT_AVAILABLE` (the
+  worker can't pin it). No approved snapshot or no image rules: `NOT_AVAILABLE` or
+  `RULES_MISSING`.
+- The image's own NRC-8 result counts as is: a disclosure missing from the image fails REC-07
+  on the image even when the caption has it, the same as for a generated image.
+- Limits: NRC-8's per-tenant active and daily image limits apply. At the limit the image stays
+  `PENDING` (no job) and a later refresh tries again.
+- Several images (once a carousel format exists): each is checked on its own and listed in
+  `media_checks`; any FAIL fails the component, otherwise an unread image decides its status,
+  otherwise the strictest outcome wins. Component `rule_results` are the worst per rule.
+- Tenant isolation: jobs and runs carry the tenant and RLS applies. `GET /validations/{id}` and
+  `GET /jobs/{id}` serve generated creatives only, so they answer 404 for these runs.
 
 ## States
 
@@ -98,33 +138,41 @@ are different content: another hash, never matched.
 
 ## Usage
 
-`usage_events` is insert-only, by category: `validation` (per component that ran),
-`correction` (proposals, accepts) and `generation` (only after a confirmed opt-in). The
-validation-only flow never writes `generation`.
+`usage_events` is insert-only, by category: `validation` (per component that ran; the image
+component as `nrc8-image`, on the report and on each refresh that read its jobs), `correction`
+(proposals, accepts) and `generation` (only after a confirmed opt-in). The validation-only flow
+never writes `generation`. The image jobs' OCR and judge calls are bounded by NRC-8's limits.
 
 ## Database
 
 Tables: `client_creatives`, `client_creative_versions`, `client_creative_media`,
 `validation_reports`, `correction_proposals`, `usage_events`, `client_creative_replays` (the
 committed response per idempotency key, insert-only). All have RLS ENABLE + FORCE and
-`tenant_isolation`. Grants to `marketing_app` only, column-level for updates. Nothing for
-`marketing_worker`. Rollback: `alembic downgrade c4e7a2b9d150` drops the seven tables.
+`tenant_isolation`. Grants to `marketing_app`, column-level for updates; `marketing_worker`
+reads `client_creative_versions` only (the image job's target). Rollback: `alembic downgrade
+c4e7a2b9d150` drops the seven tables.
+
+`8d3a5c1e7f20` lets `jobs` and `validation_runs` belong to a validation-only version:
+`client_creative_id` and `client_creative_version` (foreign keys to `client_creatives` and
+`client_creative_versions`), `creative_id`/`creative_version` nullable, and a CHECK
+(`one_creative`): exactly one owner, and a validation-only owner only for an image job or run.
+Rolling it back deletes those image jobs, their outbox events and their runs.
 
 ## What is simulated
 
-Only in tests, and labelled SIMULATED: image/video/cross-media validators, the NRC-11 engine
-and the generation handoff. Production wiring uses the NotAvailable stand-ins.
+Only in tests, and labelled SIMULATED: video/cross-media validators, the NRC-11 engine and the
+generation handoff. Production wiring uses the NotAvailable stand-ins. The image component is
+real; its tests script only OCR, the judges and storage (`tests/test_validation_only_images.py`).
 
 ## Waiting on others
 
 | What | Owner | Blocker |
 |---|---|---|
-| Image OCR/visual component | Firoz | NRC-8, PR #36 not merged. Its jobs need a `creative_id`; an adapter must take an uploaded asset plus pins, or jobs must allow these creatives. |
 | Text judge for captions | Dinesh / Firoz | NRC-7 (#31) judges captions in a worker job; these captions are checked in the request, so the model check needs a validation job for client content. |
 | Video component | Firoz | NRC-9 not started. NRC-3 (#54) now stores READY MP4s with probe metadata; NRC-9 needs a transcript/scene validator behind the `video` port, and a video post format (`feed_image` is the only one). |
-| Cross-media contradictions | Firoz | Needs NRC-8 OCR text and NRC-9 transcripts. |
+| Cross-media contradictions | Firoz | NRC-8 runs store no OCR text; needs that text and NRC-9 transcripts. |
 | Correction proposals and overlay rendering | Firoz | NRC-11 not started. Port: `CorrectionEngine`. |
-| Carousel | Firoz / Dinesh | No carousel post format in main (NRC-32). `feed_image` takes 1 item. |
+| Carousel | Firoz / Dinesh | No carousel post format in main (NRC-32). `feed_image` takes 1 item. The image component already checks each image and reports per image. |
 | Approval invalidation | Dinesh | NRC-12 not in main. Plug `record_content_change` in as a `ContentChangeHook`. |
 | Paid regeneration handoff | Dinesh | No path from a client creative to an NRC-6 generation job yet. |
 | Export of corrected content and evidence | Firoz (ticket handoff; Jira lists NRC-30 under Praneeth) | NRC-30 (branch `feature/NRC-30-validation-report`) reads `validation_runs`, not these reports. |
