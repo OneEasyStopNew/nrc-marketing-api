@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  # The staging deploy runs these same checks first.
+  # The staging and production deploys run these same checks first.
   workflow_call:
 
 permissions:
