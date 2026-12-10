@@ -11,6 +11,9 @@ from app.services.ad_copy import _EXPLANATIONS, _MESSAGES, check_ad_copy
 CONDITION = "high blood pressure"
 PERSONAL = "personal attributes policy"
 PAYMENT = "emphasises payment"
+# Built from code points: written out, they are invisible in a diff and ruff flags them (RUF001).
+NBSP = chr(0x00A0)
+EM_SPACE = chr(0x2003)
 
 
 def _evidence(
@@ -42,7 +45,8 @@ def _passes(caption: str | None = None, headline: str | None = None, **kw: Any) 
             "Do you have high blood pressure? Join a research study.",
             "Do you have high blood pressure",
         ),
-        ("do you have a high  blood pressure?", "do you have a high  blood pressure"),
+        # The excerpt is the text with its whitespace collapsed to single spaces.
+        ("do you have a high  blood pressure?", "do you have a high blood pressure"),
         ("Join today. Your high blood pressure may qualify you.", "Your high blood pressure"),
         ("Are you struggling with depression?", "Are you struggling with"),
         ("Have you been diagnosed with asthma?", "Have you been diagnosed with"),
@@ -61,6 +65,62 @@ def test_copy_that_asks_or_states_the_viewers_condition_is_refused(
         "explanation": "Asks or states the viewer's health condition.",
         "policy_rule": "CH-01",
     }
+
+
+@pytest.mark.parametrize(
+    "caption",
+    [
+        "Do you  have high blood pressure?",
+        "Do you\nhave high blood pressure?",
+        "Do\tyou have high blood pressure?",
+        f"Do you{NBSP}have high blood pressure?",
+        f"Do you have{EM_SPACE}high blood pressure?",
+        "Are you\r\nstruggling with depression?",
+        f"Have you been{NBSP}diagnosed with asthma?",
+        f"Your{NBSP}high blood pressure may qualify.",
+    ],
+    ids=[
+        "two spaces",
+        "newline",
+        "tab",
+        "nbsp",
+        "em space",
+        "crlf",
+        "nbsp in been",
+        "nbsp in your",
+    ],
+)
+def test_any_whitespace_between_the_words_still_matches(caption: str) -> None:
+    _evidence(AdCopyRule.AD_COPY_PERSONAL_ATTRIBUTE, caption=caption, match=PERSONAL)
+
+
+def test_payment_emphasis_is_found_across_a_line_break() -> None:
+    evidence = _evidence(
+        AdCopyRule.AD_COPY_PAYMENT_EMPHASIS, caption="Join today and get\npaid", match=PAYMENT
+    )
+
+    assert evidence["excerpt"] == "get paid"
+
+
+@pytest.mark.parametrize(
+    ("condition", "caption"),
+    [
+        ("Type 2 diabetes (T2D)", "Do you have Type 2 diabetes (T2D)?"),
+        ("Type 2 diabetes (T2D)", "Your type 2 diabetes (T2D) may qualify."),
+        ("Hepatitis C+", "Do you have hepatitis C+ ?"),
+    ],
+)
+def test_a_condition_that_ends_in_a_symbol_is_still_matched(condition: str, caption: str) -> None:
+    with pytest.raises(AdNotAllowedError, match=PERSONAL):
+        check_ad_copy(caption=caption, headline=None, condition=condition)
+
+
+def test_a_condition_ending_in_a_symbol_does_not_match_inside_a_longer_word() -> None:
+    check_ad_copy(
+        caption="Do you have type 2 diabetes (T2D)s of data?",
+        headline=None,
+        condition="Type 2 diabetes (T2D)",
+    )
 
 
 def test_the_headline_is_checked_and_named() -> None:

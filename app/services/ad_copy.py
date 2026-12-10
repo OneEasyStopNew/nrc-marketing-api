@@ -66,7 +66,8 @@ def _condition_patterns(condition: str | None) -> tuple[re.Pattern[str], ...]:
     if not words:
         return ()
     term = r"\s+".join(re.escape(word) for word in words)
-    return tuple(re.compile(rf"{lead}{term}\b", _FLAGS) for lead in _SECOND_PERSON)
+    # (?!\w), not \b: a condition may end in a symbol ("Type 2 diabetes (T2D)"), where \b fails.
+    return tuple(re.compile(rf"{lead}{term}(?!\w)", _FLAGS) for lead in _SECOND_PERSON)
 
 
 def study_condition(facts: Mapping[str, object]) -> str | None:
@@ -105,7 +106,12 @@ def check_ad_copy(*, caption: str | None, headline: str | None, condition: str |
             (field, excerpt, explanation, policy_rule).
     """
     health = [_ALWAYS_HEALTH, *_condition_patterns(condition)]
-    fields = (("caption", caption), ("headline", headline))
+    # One space between words whatever the separator (newline, tab, no-break space, em space):
+    # str.split() splits on all Unicode whitespace, which re.ASCII's \s would not.
+    fields = tuple(
+        (name, " ".join(text.split()) if text else text)
+        for name, text in (("caption", caption), ("headline", headline))
+    )
     # Personal attributes first, across both fields: it is the rule the audience check exists for.
     for field, text in fields:
         for pattern in health:
