@@ -10,7 +10,7 @@ the latest row is the current state. Repeating either changes nothing.
 import logging
 from uuid import UUID
 
-from sqlalchemy import Select, and_, exists, func, select
+from sqlalchemy import Select, and_, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -24,7 +24,7 @@ from app.core.errors import (
 from app.models import Asset, AssetArchiveEvent, Creative, CreativeMediaItem
 from app.models.enums import ArchiveAction
 from app.schemas.assets import ArchiveState
-from app.services.assets import archived_states, visible_assets
+from app.services.assets import archived_states, lock_archive_state, visible_assets
 from app.services.creatives import current_asset_id
 
 logger = logging.getLogger(__name__)
@@ -45,11 +45,9 @@ async def _load_for_change(db: AsyncSession, ctx: TenantContext, asset_id: UUID)
     # Capability media:archive is checked by the route; ownership is per file.
     if asset.created_by != ctx.principal.sub and Role.ADMIN not in ctx.roles:
         raise PermissionDeniedError("Only the person who added this file or an admin can do this.")
-    # Serialises archive and restore of one asset until commit, so the state read below is the
-    # one the new event follows.
-    await db.execute(
-        select(func.pg_advisory_xact_lock(func.hashtextextended(f"asset-archive:{asset.id}", 0)))
-    )
+    # Serialises archive, restore and a new listing of one asset until commit, so the state and
+    # uses read below are the ones the new event follows.
+    await lock_archive_state(db, [asset.id])
     return asset
 
 
