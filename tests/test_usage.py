@@ -16,8 +16,20 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.config import Settings, get_settings
-from app.models import Asset, Membership, MembershipStudy
-from app.models.enums import EstimateBasis, ExecutionState
+from app.models import (
+    Asset,
+    Membership,
+    MembershipStudy,
+    UsageBalanceRecord,
+    UsageReconciliationRun,
+)
+from app.models.enums import (
+    ActualCostSource,
+    BalanceRecordBasis,
+    EstimateBasis,
+    ExecutionState,
+    ReconciliationStatus,
+)
 from app.models.jobs import SpendState
 from app.services import usage
 from tests.conftest import (
@@ -580,6 +592,9 @@ async def test_billed_since_the_figure_is_split_into_confirmed_estimated_and_res
     assert body["billed_estimated_since_snapshot"] == "0.035000"
     assert body["billed_at_reserve_since_snapshot"] == "0.050000"
     assert body["billed_since_snapshot"] == "0.165000"
+    # Without a reported cost: the 0.028 and 0.007 estimates and the 0.050 reserve.
+    assert body["unconfirmed_since_snapshot"] == 3
+    assert body["reconciled_at"] is None
 
 
 @pytest.mark.parametrize(
@@ -641,3 +656,84 @@ async def test_the_basis_backfill_labels_jobs_priced_before_the_column(
     # Never guessed for a job that was not priced, and never overwritten.
     assert basis[unpriced] is None
     assert basis[already] == "QUOTE"
+
+
+async def _computed(connection: AsyncConnection, tenant: SeededTenant, at: datetime) -> None:
+    # A reconciliation run that computed this tenant's balance at `at` (synthetic figures).
+    run_id = uuid4()
+    await connection.execute(text("RESET ROLE"))
+    await connection.execute(
+        insert(UsageReconciliationRun).values(
+            id=run_id,
+            provider="simulator",
+            key_ref="0" * 16,
+            status=ReconciliationStatus.SUCCEEDED,
+            window_start=at - timedelta(hours=3),
+            window_end=at - timedelta(hours=2),
+            started_at=at,
+        )
+    )
+    async with as_tenant_owner(connection, tenant.tenant_id):
+        await connection.execute(
+            insert(UsageBalanceRecord).values(
+                tenant_id=tenant.tenant_id,
+                run_id=run_id,
+                provider="simulator",
+                basis=BalanceRecordBasis.COMPUTED,
+                computed_at=at,
+                amount_usd_micros=1,
+                billed_confirmed_usd_micros=0,
+                billed_estimated_usd_micros=0,
+                billed_at_reserve_usd_micros=0,
+                reserved_usd_micros=0,
+                snapshot_as_of=at,
+                stale=False,
+            )
+        )
+
+
+async def test_the_balance_says_when_the_reconciliation_last_worked_it_out(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    members: None,
+) -> None:
+    await _computed(connection, world.a, NOW - timedelta(hours=2))
+    await _computed(connection, world.a, NOW - timedelta(hours=1))
+    # Another tenant's later run is not this tenant's reconciliation.
+    await _computed(connection, world.b, NOW)
+    await as_role(connection, "marketing_app")
+
+    body = (await client.get(BALANCE, headers=auth("admin-a", world.a.tenant_id))).json()
+
+    assert datetime.fromisoformat(body["reconciled_at"]) == NOW - timedelta(hours=1)
+
+
+async def test_an_attempt_confirmed_by_the_usage_report_says_when(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    connection: AsyncConnection,
+    members: None,
+) -> None:
+    creative = await seed_usage_creative(connection, world.a)
+    await seed_usage_job(
+        connection,
+        world.a,
+        creative,
+        created_at=NOW - timedelta(hours=5),
+        completed_at=NOW - timedelta(hours=5),
+        provider_spend_state=SpendState.COMMITTED,
+        provider_cost_estimate_usd_micros=6_000,
+        provider_cost_actual_usd_micros=5_600,
+        provider_cost_actual_source=ActualCostSource.USAGE_FLAT,
+        provider_cost_confirmed_at=NOW - timedelta(hours=3),
+    )
+    await as_role(connection, "marketing_app")
+
+    body = (await client.get(ATTEMPTS, headers=auth("admin-a", world.a.tenant_id))).json()
+
+    attempt = body["items"][0]
+    assert (attempt["confirmed"], attempt["confirmed_from"]) == ("0.005600", "PROVIDER")
+    assert datetime.fromisoformat(attempt["reconciled_at"]) == NOW - timedelta(hours=3)

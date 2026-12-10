@@ -85,7 +85,8 @@ class Balance(ApiModel):
     )
     top_ups_since_snapshot: UsdAmount
     billed_confirmed_since_snapshot: UsdAmount = Field(
-        description="Part of billed_since_snapshot the provider reported itself."
+        description="Part of billed_since_snapshot the provider reported itself: confirmed from "
+        "its hourly usage report when that hour's count matched exactly."
     )
     billed_estimated_since_snapshot: UsdAmount = Field(
         description="Part of billed_since_snapshot counted at the job's estimate (the provider "
@@ -102,6 +103,16 @@ class Balance(ApiModel):
     stale: bool | None = Field(
         description="True when the console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS: "
         "the amount may be out of date. Null when nothing is recorded.",
+    )
+    reconciled_at: datetime | None = Field(
+        default=None,
+        description="When the hourly usage reconciliation last worked out this balance; null "
+        "before its first run (or with nothing recorded).",
+    )
+    unconfirmed_since_snapshot: int = Field(
+        default=0,
+        description="Billed generations since the console figure whose cost the provider has "
+        "not confirmed yet (counted at their estimate or the reserve).",
     )
     safety_reserve: UsdAmount = Field(description="Kept back from available_to_spend (a setting).")
     available_to_spend: UsdAmount | None = Field(
@@ -156,7 +167,8 @@ class AttemptOutcome(StrEnum):
 
 
 class ConfirmedFrom(StrEnum):
-    # The provider's status response stated the cost.
+    # The provider reported the cost: its hourly usage report, when the hour's count matched ours
+    # exactly (NRC-42), or its status response.
     PROVIDER = "PROVIDER"
     # The provider's exact estimate for this request; Higgsfield documents the estimate for the
     # account as the amount a successful request is charged.

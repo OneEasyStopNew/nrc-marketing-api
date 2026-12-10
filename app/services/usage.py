@@ -29,7 +29,7 @@ from sqlalchemy.orm import aliased
 from app.auth.access import TenantContext
 from app.core.config import Settings
 from app.core.errors import FieldValidationError
-from app.models import Asset, Creative, Job, ProviderBalanceEntry, Study
+from app.models import Asset, Creative, Job, ProviderBalanceEntry, Study, UsageBalanceRecord
 from app.models.enums import EstimateBasis, ExecutionState
 from app.models.jobs import SpendState
 from app.models.usage import BalanceEntryKind
@@ -114,6 +114,8 @@ class BalanceFigures:
     last_billed: datetime | None = None
     confirmed: int = 0
     at_reserve: int = 0
+    # Billed generations since the figure with no provider-confirmed cost yet.
+    unconfirmed: int = 0
 
     @property
     def amount(self) -> int | None:
@@ -170,6 +172,7 @@ async def balance_figures(db: AsyncSession, tenant_id: UUID, provider: str) -> B
                 func.max(billed_at),
                 func.coalesce(func.sum(_billed_micros()).filter(_confirmed()), 0),
                 func.coalesce(func.sum(_billed_micros()).filter(_at_reserve()), 0),
+                func.count().filter(~_confirmed()),
             ).where(
                 Job.tenant_id == tenant_id,
                 Job.provider == provider,
@@ -187,6 +190,16 @@ async def balance_figures(db: AsyncSession, tenant_id: UUID, provider: str) -> B
         last_billed=billed[1],
         confirmed=int(billed[2]),
         at_reserve=int(billed[3]),
+        unconfirmed=int(billed[4]),
+    )
+
+
+async def _reconciled_at(db: AsyncSession, tenant_id: UUID, provider: str) -> datetime | None:
+    # When a usage reconciliation run last computed this tenant's balance (NRC-42).
+    return await db.scalar(
+        select(func.max(UsageBalanceRecord.computed_at)).where(
+            UsageBalanceRecord.tenant_id == tenant_id, UsageBalanceRecord.provider == provider
+        )
     )
 
 
@@ -200,12 +213,15 @@ async def balance(
     low_threshold = usd_from_micros(usd_micros(settings.usage_low_balance_usd))
     safety_micros = usd_micros(settings.usage_safety_reserve_usd)
     recharge_url = None if settings.usage_recharge_url is None else str(settings.usage_recharge_url)
+    reconciled_at = await _reconciled_at(db, ctx.tenant_id, provider)
     if snapshot is None:
         return Balance(
             provider=provider,
             reserved=reserved_usd,
             low_threshold=low_threshold,
             recharge_url=recharge_url,
+            reconciled_at=reconciled_at,
+            unconfirmed_since_snapshot=0,
             source=BalanceSource.UNAVAILABLE,
             amount=None,
             as_of=None,
@@ -244,6 +260,8 @@ async def balance(
         reserved=reserved_usd,
         low_threshold=low_threshold,
         recharge_url=recharge_url,
+        reconciled_at=reconciled_at,
+        unconfirmed_since_snapshot=figures.unconfirmed,
         billed_confirmed_since_snapshot=usd_from_micros(confirmed_micros),
         billed_estimated_since_snapshot=usd_from_micros(
             billed_micros - confirmed_micros - reserve_micros
@@ -422,6 +440,7 @@ def _attempt_rows(ctx: TenantContext, flt: AttemptFilter) -> Subquery:
             Job.updated_at,
             Job.provider_cost_estimate_usd_micros.label("estimate"),
             Job.provider_cost_actual_usd_micros.label("actual"),
+            Job.provider_cost_confirmed_at.label("confirmed_at"),
             Study.title.label("study_title"),
             status,
             outcome,
@@ -452,7 +471,8 @@ def _attempt(row: Row[Any]) -> Attempt:
         confirmed = usd_from_micros(row.actual if row.actual is not None else estimate)
         reported = row.actual is not None
         confirmed_from = ConfirmedFrom.PROVIDER if reported else ConfirmedFrom.ESTIMATE
-        reconciled = row.completed_at or row.updated_at
+        # When the usage report confirmed the cost, else when the job was billed.
+        reconciled = row.confirmed_at or row.completed_at or row.updated_at
     elif status is AttemptStatus.REFUNDED:
         refunded = usd_from_micros(estimate)
         reconciled = row.completed_at or row.updated_at
