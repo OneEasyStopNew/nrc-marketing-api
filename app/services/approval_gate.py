@@ -88,7 +88,7 @@ from app.services.image_run_pins import ImageRunPin
 from app.services.validations import input_hash
 
 # Formats published as an image: the version needs a validated image to be approved.
-IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE})
+IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE})
 _KIND_ORDER: Final = tuple(ValidationInputKind)
 # Outcomes from least to most strict, and the rule results a person must still settle (as in
 # app.services.rules).
