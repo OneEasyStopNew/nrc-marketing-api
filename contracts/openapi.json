@@ -34804,6 +34804,7 @@
           "CONTENT_CHANGED",
           "ASSET_CHANGED",
           "VALIDATION_CHANGED",
+          "IMAGE_NOT_VALIDATED",
           "POLICY_CHANGED",
           "STUDY_CHANGED",
           "STUDY_CLOSED",
