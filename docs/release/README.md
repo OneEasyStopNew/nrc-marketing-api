@@ -13,9 +13,9 @@ values).
 2. Collect the inputs for that commit:
    - test results: `uv run pytest --junit-xml=unit.xml` (one file per suite; the file name is the
      suite name in the report),
-   - evals, when run for this release: `scripts.eval_retrieval --json-out retrieval.json`,
+   - evals, all three required: `scripts.eval_retrieval --json-out retrieval.json`,
      `scripts.eval_judge --out-json judge.json`, `scripts.eval_image --out-json image.json`,
-   - failure drills, once run on staging: a `drills.json` (format below).
+   - failure drills, required: a `drills.json` (format below).
 3. Run:
 
    ```bash
@@ -41,12 +41,28 @@ The report lists blockers. Any one of them makes it **Release ready: NO**:
 - no test results, or a suite with a failure or error (an empty suite counts as failed),
 - the retrieval eval below its threshold (mandatory-rule coverage 100%, the one pass mark an eval
   script defines),
-- a failed drill,
+- missing evidence: no `--drills`, a drills file that lists none, or a retrieval, judge or image
+  eval not given (or an output with no model in it),
+- a failed drill, or a drill whose `build` or `environment` is not the report's,
+- a JUnit file that records a `commit`, `image_digest` or `environment` other than the report's,
+- a policy bundle whose approval is not APPROVED,
 - no chart values for the environment, `APP_ENV` in them not matching it, a provider in
   simulator mode, or a model id outside the list pinned in the code.
 
-Evals and drills that were not run, evals without a pass mark (judge, image), developer-labelled
-eval cases and a policy bundle not yet approved are listed as open items for the signers.
+Evals without a pass mark (judge, image), developer-labelled eval cases and inputs that record no
+build are listed as open items for the signers.
+
+### Build and environment of each input
+
+| Input | Records build and environment? | Checked |
+|---|---|---|
+| Drills file | Yes: `build` (commit and image digest) and `environment` are required on each drill | Must match the report, else a blocker |
+| JUnit XML | Can: `<testsuite>` properties `commit`, `image_digest`, `environment` (pytest `record_testsuite_property`) | Each one present must match; a file with none is an open item |
+| Eval outputs (retrieval, judge, image) | No: the eval scripts write no build or environment | Not checked; an open item asks the signers to confirm the run |
+| Sign-offs | Build yes, environment no | Build must match, else exit 2 |
+
+A drill's environment must be the report's, so a production report needs drills run on
+production.
 
 ### Real or simulated
 
@@ -64,6 +80,10 @@ always labelled simulated: they run against fakes and simulators. Drills state t
       "name": "provider-outage",
       "outcome": "PASSED",
       "run_on": "2026-12-15",
+      "build": {
+        "commit": "<the report's 40-character commit>",
+        "image_digest": "sha256:<the report's image digest>"
+      },
       "environment": "staging",
       "provider_mode": "real",
       "evidence": "https://...",
@@ -73,7 +93,9 @@ always labelled simulated: they run against fakes and simulators. Drills state t
 }
 ```
 
-`outcome` is PASSED or FAILED, `provider_mode` real or simulated, `evidence` an https link.
+`outcome` is PASSED or FAILED, `build` the deployment the drill ran against, `environment`
+staging or production, `provider_mode` real or simulated, `evidence` an https link. A drill without
+`build` is an invalid input (exit 2).
 
 ## Recording a sign-off
 

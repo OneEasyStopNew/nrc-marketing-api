@@ -14,12 +14,14 @@ gathers, for that build and environment:
 - test suite results from pytest JUnit XML (one suite per file, named by the file),
 - the outputs of scripts.eval_retrieval, eval_judge and eval_image (--json-out / --out-json) with
   their thresholds where the script defines one,
-- failure drill results (run on staging later; "not run" without --drills),
+- failure drill results, each recording the build and environment it ran on,
 - the sign-offs, checked: an inconsistent record stops the script with exit status 2.
 
 It writes release-<environment>-<commit>-<digest>.md and .json to --out-dir. "Release ready" is
-NO while any sign-off isn't APPROVED or any blocker is listed. Only setting names, modes, model
-ids and versions are read from the chart values; secret values are never read or written.
+NO while any sign-off isn't APPROVED or any blocker is listed. Missing evidence is a blocker: no
+drills, an eval not run, a policy bundle not APPROVED, or an input recorded for another build or
+environment. Only setting names, modes, model ids and versions are read from the chart values;
+secret values are never read or written.
 """
 
 import argparse
@@ -98,6 +100,9 @@ CODE_VERSIONS: Final[Mapping[str, str]] = {
 }
 # The only threshold an eval script defines: eval_retrieval exits non-zero below 100%.
 RETRIEVAL_THRESHOLD: Final = "mandatory-rule coverage = 100%"
+# JUnit <testsuite> properties that tie a run to a build (pytest: record_testsuite_property).
+JUNIT_BUILD_PROPERTIES: Final = ("commit", "image_digest", "environment")
+_PROPERTY_MAX_CHARS: Final = 100
 _MODE_LABELS: Final[Mapping[str, str]] = {"live": "real", "simulator": "simulated", "off": "off"}
 
 
@@ -202,6 +207,8 @@ class DrillRun(_Strict):
     name: str = Field(min_length=1, max_length=120)
     outcome: Literal[Outcome.PASSED, Outcome.FAILED]
     run_on: date
+    # The deployment the drill ran against: checked against the report's build and environment.
+    build: Build
     environment: Environment
     # Whether the providers in the drill were real or simulators.
     provider_mode: Literal[RunLabel.REAL, RunLabel.SIMULATED]
@@ -210,7 +217,8 @@ class DrillRun(_Strict):
 
 
 class DrillFile(_Strict):
-    drills: tuple[DrillRun, ...] = Field(min_length=1)
+    # An empty list is read, then reported as a blocker: no drill is no evidence.
+    drills: tuple[DrillRun, ...]
 
 
 class _RetrievalRatio(_Loose):
@@ -287,6 +295,8 @@ class Suite:
     failing: tuple[str, ...]
     # Tests run offline against fakes and simulators.
     label: RunLabel = RunLabel.SIMULATED
+    # (property, value) pairs from JUNIT_BUILD_PROPERTIES; empty when the file records none.
+    recorded: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -440,6 +450,12 @@ def parse_junit(path: Path) -> Suite:
         elif case.find("skipped") is not None:
             skipped += 1
     bad = len(failed) + len(errored)
+    recorded = {
+        (name, prop.get("value", "")[:_PROPERTY_MAX_CHARS])
+        for suite in root.iter("testsuite")
+        for prop in suite.findall("properties/property")
+        if (name := prop.get("name", "")) in JUNIT_BUILD_PROPERTIES
+    }
     return Suite(
         name=path.stem,
         tests=tests,
@@ -450,6 +466,7 @@ def parse_junit(path: Path) -> Suite:
         # An empty suite proves nothing.
         outcome=Outcome.FAILED if bad or tests == 0 else Outcome.PASSED,
         failing=tuple(failed + errored),
+        recorded=tuple(sorted(recorded)),
     )
 
 
@@ -491,6 +508,8 @@ def judge_runs(path: Path | None) -> list[EvalRun]:
     if path is None:
         return [EvalRun(name, Outcome.NOT_RUN, RunLabel.UNKNOWN)]
     models = _load(_JUDGE_OUTPUT, path)
+    if not models:
+        return [EvalRun(name, Outcome.NOT_RUN, RunLabel.UNKNOWN, None, path.name)]
     return [
         EvalRun(
             f"{name}: {model.model_id}",
@@ -519,8 +538,8 @@ def image_runs(path: Path | None) -> list[EvalRun]:
     runs = [
         EvalRun(
             f"{name}: Textract OCR",
-            Outcome.REPORTED,
-            RunLabel.REAL,
+            Outcome.REPORTED if data.textract else Outcome.NOT_RUN,
+            RunLabel.REAL if data.textract else RunLabel.UNKNOWN,
             None,
             path.name,
             {"images": str(len(data.textract)), "read errors": str(read_errors)},
@@ -545,6 +564,8 @@ def image_runs(path: Path | None) -> list[EvalRun]:
         )
         for model in data.models
     ]
+    if not data.models:
+        runs.append(EvalRun(f"{name}: vision judge", Outcome.NOT_RUN, RunLabel.UNKNOWN))
     return runs
 
 
@@ -653,7 +674,8 @@ def build_report(inputs: Inputs, generated_at: datetime) -> Report:
     drills = None if inputs.drills is None else _load(_DRILL_FILE, inputs.drills).drills
     config = deployment(inputs.chart, inputs.environment)
     bundle = policy_bundle(inputs.policy_bundle)
-    blockers = _blockers(signoffs, suites, evals, drills, config, inputs.environment)
+    blockers = _blockers(signoffs, suites, evals, config, inputs.environment)
+    blockers += _evidence_blockers(suites, evals, drills, bundle, inputs.build, inputs.environment)
     return Report(
         schema=REPORT_SCHEMA,
         generated_at=generated_at,
@@ -661,7 +683,7 @@ def build_report(inputs: Inputs, generated_at: datetime) -> Report:
         build=inputs.build,
         ready=not blockers,
         blockers=tuple(blockers),
-        open_items=tuple(_open_items(evals, drills, bundle)),
+        open_items=tuple(_open_items(suites, evals)),
         signoffs=signoffs,
         suites=suites,
         evals=evals,
@@ -675,7 +697,6 @@ def _blockers(
     signoffs: Sequence[SignOff],
     suites: Sequence[Suite],
     evals: Sequence[EvalRun],
-    drills: Sequence[DrillRun] | None,
     config: Deployment,
     environment: Environment,
 ) -> list[str]:
@@ -697,9 +718,6 @@ def _blockers(
         for run in evals
         if run.outcome == Outcome.FAILED
     ]
-    blockers += [
-        f"drill {drill.name} failed" for drill in drills or () if drill.outcome == Outcome.FAILED
-    ]
     if config.values_file is None:
         blockers.append(f"no chart values for {environment} (values-{environment}.yaml)")
     elif config.app_env != environment:
@@ -717,12 +735,60 @@ def _blockers(
     return blockers
 
 
-def _open_items(
-    evals: Sequence[EvalRun], drills: Sequence[DrillRun] | None, bundle: PolicyBundleInfo
+def _evidence_blockers(
+    suites: Sequence[Suite],
+    evals: Sequence[EvalRun],
+    drills: Sequence[DrillRun] | None,
+    bundle: PolicyBundleInfo,
+    build: Build,
+    environment: Environment,
 ) -> list[str]:
-    items = [f"{run.name}: not run" for run in evals if run.outcome == Outcome.NOT_RUN]
+    # Required evidence that is missing, failed, pending or recorded for another build.
+    blockers = [f"{run.name}: not run" for run in evals if run.outcome == Outcome.NOT_RUN]
+    expected = {
+        "commit": build.commit,
+        "image_digest": build.image_digest,
+        "environment": environment.value,
+    }
+    blockers += [
+        f"suite {suite.name} records {name}={value}, report is for {expected[name]}"
+        for suite in suites
+        for name, value in suite.recorded
+        if value != expected[name]
+    ]
     if drills is None:
-        items.append("failure drills: not run (run on staging, then pass --drills)")
+        blockers.append("failure drills: not run (run them, then pass --drills)")
+    elif not drills:
+        blockers.append("failure drills: the drills file lists none")
+    for drill in drills or ():
+        if drill.outcome == Outcome.FAILED:
+            blockers.append(f"drill {drill.name} failed")
+        if drill.build != build:
+            blockers.append(
+                f"drill {drill.name} ran on build {drill.build.name}, report is for {build.name}"
+            )
+        if drill.environment != environment:
+            blockers.append(
+                f"drill {drill.name} ran on {drill.environment}, report is for {environment}"
+            )
+    if bundle.approval_status != "APPROVED":
+        blockers.append(
+            f"policy bundle {bundle.bundle_id} {bundle.bundle_version}: approval "
+            f"{bundle.approval_status}, not APPROVED"
+        )
+    return blockers
+
+
+def _open_items(suites: Sequence[Suite], evals: Sequence[EvalRun]) -> list[str]:
+    items = [
+        f"suite {suite.name} records no build or environment; not checked against this build"
+        for suite in suites
+        if not suite.recorded
+    ]
+    if any(run.source for run in evals):
+        items.append(
+            "eval outputs record no build or environment; check they were run for this build"
+        )
     items += [
         f"{run.name}: no pass mark defined by the script; signers judge the numbers"
         for run in evals
@@ -733,11 +799,6 @@ def _open_items(
         for run in evals
         if "labelled by" in run.metrics
     ]
-    if bundle.approval_status != "APPROVED":
-        items.append(
-            f"policy bundle {bundle.bundle_id} {bundle.bundle_version}: approval "
-            f"{bundle.approval_status}"
-        )
     return items
 
 
@@ -831,14 +892,23 @@ def _eval_lines(evals: Sequence[EvalRun]) -> list[str]:
 
 def _drill_lines(drills: Sequence[DrillRun] | None) -> list[str]:
     lines = ["## Failure drills", ""]
-    if drills is None:
+    if not drills:
         return [*lines, "Not run.", ""]
     lines += [
-        "| Drill | Result | Run on | Environment | Providers | Evidence | Note |",
-        "|---|---|---|---|---|---|---|",
+        "| Drill | Result | Run on | Build | Environment | Providers | Evidence | Note |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     lines += [
-        _row(d.name, d.outcome, d.run_on, d.environment, d.provider_mode, d.evidence, d.note)
+        _row(
+            d.name,
+            d.outcome,
+            d.run_on,
+            d.build.name,
+            d.environment,
+            d.provider_mode,
+            d.evidence,
+            d.note,
+        )
         for d in drills
     ]
     return [*lines, ""]

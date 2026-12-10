@@ -135,16 +135,33 @@ def _image_output(path: Path) -> Path:
     return _write(path, json.dumps(payload, indent=1, default=str))
 
 
-def _drills(path: Path, outcome: str = "PASSED") -> Path:
+def _drills(path: Path, outcome: str = "PASSED", **changes: Any) -> Path:
     drill = {
         "name": "provider-outage",
         "outcome": outcome,
         "run_on": "2026-12-08",
+        "build": {"commit": COMMIT, "image_digest": DIGEST},
         "environment": "staging",
         "provider_mode": "real",
         "evidence": EVIDENCE,
     }
-    return _write(path, json.dumps({"drills": [drill]}))
+    return _write(path, json.dumps({"drills": [drill | changes]}))
+
+
+def _bundle(path: Path, approval: str = "APPROVED") -> Path:
+    # The committed bundle document with its approval status set.
+    document = json.loads(release_report.DEFAULT_POLICY_BUNDLE.read_text(encoding="utf-8"))
+    document["bundle"]["approval"]["status"] = approval
+    return _write(path, json.dumps(document))
+
+
+def _junit_recording(path: Path, **recorded: str) -> Path:
+    # pytest's record_testsuite_property output: <properties> on the <testsuite>.
+    path.parent.mkdir(exist_ok=True)
+    props = "".join(f'<property name="{k}" value="{v}"/>' for k, v in recorded.items())
+    return _write(
+        path, PASSING_JUNIT.replace('tests="3">', f'tests="3"><properties>{props}</properties>')
+    )
 
 
 def _inputs(tmp_path: Path, **overrides: Any) -> Inputs:
@@ -159,6 +176,7 @@ def _inputs(tmp_path: Path, **overrides: Any) -> Inputs:
         "eval_image": lambda: _image_output(base / "image.json"),
         "drills": lambda: _drills(base / "drills.json"),
         "chart": lambda: _chart(base),
+        "policy_bundle": lambda: _bundle(base / "bundle.json"),
     }
     values = {key: make() for key, make in defaults.items() if key not in overrides}
     fixed: dict[str, Any] = {"build": BUILD, "environment": Environment.STAGING}
@@ -216,7 +234,13 @@ def test_absent_evals_and_drills_show_not_run(tmp_path: Path) -> None:
     assert all(run.outcome == release_report.Outcome.NOT_RUN for run in report.evals)
     assert report.drills is None
     assert "## Failure drills\n\nNot run." in markdown
-    assert "failure drills: not run (run on staging, then pass --drills)" in report.open_items
+    assert not report.ready
+    assert report.blockers == (
+        "Policy retrieval (scripts.eval_retrieval): not run",
+        "Text judge (scripts.eval_judge): not run",
+        "Image validation (scripts.eval_image): not run",
+        "failure drills: not run (run them, then pass --drills)",
+    )
 
 
 def test_simulated_providers_and_runs_are_labelled_simulated(tmp_path: Path) -> None:
@@ -497,6 +521,8 @@ def _argv(inputs: Inputs) -> list[str]:
         str(inputs.signoffs),
         "--chart",
         str(inputs.chart),
+        "--policy-bundle",
+        str(inputs.policy_bundle),
     ]
     for junit in inputs.junit:
         argv += ["--junit", str(junit)]
@@ -515,3 +541,135 @@ def test_decision_dated_today_is_accepted(tmp_path: Path) -> None:
     signoffs = _all_approved(tmp_path, product={"decision_date": date(2026, 12, 10).isoformat()})
 
     assert release_report.build_report(_inputs(tmp_path, signoffs=signoffs), NOW).ready
+
+
+def _missing_or_mismatched(tmp_path: Path) -> dict[str, tuple[dict[str, Any], str]]:
+    # One input missing, empty, pending or recorded for another build: overrides and the blocker.
+    other_digest = "sha256:" + "cd" * 32
+    other_build = Build(commit="0" * 40, image_digest=DIGEST)
+    judge = "Text judge (scripts.eval_judge)"
+    image = "Image validation (scripts.eval_image)"
+    return {
+        "no-drills-file": (
+            {"drills": None},
+            "failure drills: not run (run them, then pass --drills)",
+        ),
+        "empty-drills": (
+            {"drills": _write(tmp_path / "empty.json", '{"drills": []}')},
+            "failure drills: the drills file lists none",
+        ),
+        "no-retrieval-eval": (
+            {"eval_retrieval": None},
+            "Policy retrieval (scripts.eval_retrieval): not run",
+        ),
+        "no-judge-eval": ({"eval_judge": None}, f"{judge}: not run"),
+        "empty-judge-eval": (
+            {"eval_judge": _write(tmp_path / "j.json", "[]")},
+            f"{judge}: not run",
+        ),
+        "no-image-eval": ({"eval_image": None}, f"{image}: not run"),
+        "image-eval-without-models": (
+            {"eval_image": _write(tmp_path / "i.json", '{"textract": {"a": {}}, "models": []}')},
+            f"{image}: vision judge: not run",
+        ),
+        "pending-policy-bundle": (
+            {"policy_bundle": _bundle(tmp_path / "b.json", "PENDING")},
+            "policy bundle nrc-ipb-candidate 0.3.0: approval PENDING, not APPROVED",
+        ),
+        "drill-on-another-commit": (
+            {"drills": _drills(tmp_path / "commit.json", build=other_build.model_dump())},
+            f"drill provider-outage ran on build {other_build.name}, report is for {BUILD.name}",
+        ),
+        "drill-on-another-image": (
+            {
+                "drills": _drills(
+                    tmp_path / "image.json", build={"commit": COMMIT, "image_digest": other_digest}
+                )
+            },
+            f"drill provider-outage ran on build {COMMIT[:12]}-{'cd' * 6}, "
+            f"report is for {BUILD.name}",
+        ),
+        "drill-in-another-environment": (
+            {"drills": _drills(tmp_path / "env.json", environment="production")},
+            "drill provider-outage ran on production, report is for staging",
+        ),
+        "junit-for-another-commit": (
+            {"junit": (_junit_recording(tmp_path / "c" / "unit.xml", commit="0" * 40),)},
+            f"suite unit records commit={'0' * 40}, report is for {COMMIT}",
+        ),
+        "junit-for-another-image": (
+            {"junit": (_junit_recording(tmp_path / "i" / "unit.xml", image_digest=other_digest),)},
+            f"suite unit records image_digest={other_digest}, report is for {DIGEST}",
+        ),
+        "junit-in-another-environment": (
+            {"junit": (_junit_recording(tmp_path / "e" / "unit.xml", environment="production"),)},
+            "suite unit records environment=production, report is for staging",
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "no-drills-file",
+        "empty-drills",
+        "no-retrieval-eval",
+        "no-judge-eval",
+        "empty-judge-eval",
+        "no-image-eval",
+        "image-eval-without-models",
+        "pending-policy-bundle",
+        "drill-on-another-commit",
+        "drill-on-another-image",
+        "drill-in-another-environment",
+        "junit-for-another-commit",
+        "junit-for-another-image",
+        "junit-in-another-environment",
+    ],
+)
+def test_require_ready_fails_on_each_missing_or_mismatched_input(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str
+) -> None:
+    overrides, blocker = _missing_or_mismatched(tmp_path)[case]
+    inputs = _inputs(tmp_path, **overrides)
+
+    report = release_report.build_report(inputs, NOW)
+    status = release_report.main(
+        [*_argv(inputs), "--out-dir", str(tmp_path / "out"), "--require-ready"]
+    )
+
+    assert report.blockers == (blocker,)
+    assert status == release_report.EXIT_NOT_READY
+    assert "Release ready: NO" in capsys.readouterr().out
+
+
+def test_require_ready_passes_when_every_input_is_present_and_approved(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    junit = _junit_recording(
+        tmp_path / "unit.xml", commit=COMMIT, image_digest=DIGEST, environment="staging"
+    )
+    inputs = _inputs(tmp_path, junit=(junit,))
+
+    status = release_report.main(
+        [*_argv(inputs), "--out-dir", str(tmp_path / "out"), "--require-ready"]
+    )
+
+    assert status == 0
+    assert "Release ready: YES" in capsys.readouterr().out
+    report = release_report.build_report(inputs, NOW)
+    assert report.suites[0].recorded == (
+        ("commit", COMMIT),
+        ("environment", "staging"),
+        ("image_digest", DIGEST),
+    )
+    assert not any(item.startswith("suite unit records no build") for item in report.open_items)
+
+
+def test_a_drill_without_its_build_is_an_invalid_input(tmp_path: Path) -> None:
+    drills = json.loads(_drills(tmp_path / "d.json").read_text(encoding="utf-8"))
+    del drills["drills"][0]["build"]
+    path = _write(tmp_path / "d.json", json.dumps(drills))
+
+    with pytest.raises(ReportInputError, match=r"drills\.0\.build: Field required"):
+        release_report.build_report(_inputs(tmp_path, drills=path), NOW)
