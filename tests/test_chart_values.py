@@ -297,6 +297,7 @@ def test_staging_ad_spend_settings_start_the_sync(monkeypatch: pytest.MonkeyPatc
 # ---- Threads, LinkedIn and X Secrets (built like marketing-meta, but optional)
 
 DEPLOY_WORKFLOW: Final = ROOT / ".github" / "workflows" / "deploy-staging.yml"
+BUILD_SECRETS: Final = ROOT / "deploy" / "build-secrets.sh"
 HELPERS: Final = CHART / "templates" / "_helpers.tpl"
 # Secret -> (Secrets Manager entry, {env key the app reads: JSON key in the entry}).
 CHANNEL_SECRETS: Final = {
@@ -322,12 +323,15 @@ CHANNEL_CALLBACKS: Final = {
 
 
 def _channel_secret_calls() -> dict[str, tuple[str, dict[str, str]]]:
+    # The entries are the workflow step's env; the calls are in the script the step runs:
     # channel_secret "$<NAME>_SECRET" <Secret> <id key> <secret key> <ID ENV> <SECRET ENV>
-    text = re.sub(r"\\\n +", " ", DEPLOY_WORKFLOW.read_text(encoding="utf-8"))
-    entries = dict(re.findall(r"^ +([A-Z]+_SECRET): (nrc/stg/[a-z0-9-]+)$", text, re.M))
+    workflow = DEPLOY_WORKFLOW.read_text(encoding="utf-8")
+    entries = dict(re.findall(r"^ +([A-Z]+_SECRET): (nrc/stg/[a-z0-9-]+)$", workflow, re.M))
+    script = re.sub(r"\\\n +", " ", BUILD_SECRETS.read_text(encoding="utf-8"))
     calls = re.findall(
-        r'^ +channel_secret "\$([A-Z]+_SECRET)" +(\S+) +(\S+) +(\S+) +(\S+) +(\S+)$', text, re.M
+        r'^channel_secret "\$([A-Z]+_SECRET)" +(\S+) +(\S+) +(\S+) +(\S+) +(\S+)$', script, re.M
     )
+    assert "        run: deploy/build-secrets.sh\n" in workflow
     return {
         secret: (entries[entry], {id_env: id_key, secret_env: secret_key})
         for entry, secret, id_key, secret_key, id_env, secret_env in calls

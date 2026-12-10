@@ -129,12 +129,15 @@ Every value must be non-empty and on one line, or the step stops and names the s
 well as on the database secrets.
 
 The three optional ones may be missing: when Secrets Manager has no `nrc/stg/threads` (or
-`linkedin`, `x`) the step logs a notice and builds no Secret, and the pods reference it with
+`linkedin`, `x`) the step builds no Secret and deletes one of that name left from an earlier
+deploy, so old credentials can't come back; its notice says which. The pods reference it with
 `optional: true` (`secrets.optional`), so they start anyway. That channel then stays off:
-connecting answers 501 and its posts are BLOCKED with `PUBLISHING_DISABLED`. Pods read a
-Secret only when they start: once infra creates the entry, the next deploy of a new commit
-builds the Secret and rolls the pods; a redeploy of the same commit needs a restart of the API
-and the connector worker. The callback URIs and modes are plain values
+connecting answers 501 and its posts are BLOCKED with `PUBLISHING_DISABLED`. Any other error
+reading the entry (access denied, throttling) stops the deploy. The step is
+`deploy/build-secrets.sh`, tested with stub `aws`, `kubectl` and `jq`
+(`tests/test_build_secrets.py`). Pods read a Secret only when they start: the next deploy of a
+new commit rolls the pods onto the Secrets as built (or deleted); a redeploy of the same commit
+needs a restart of the API and the connector worker. The callback URIs and modes are plain values
 (`THREADS_OAUTH_REDIRECT_URI`, `LINKEDIN_OAUTH_REDIRECT_URI`, `X_OAUTH_REDIRECT_URI`,
 `THREADS_APP_MODE`, `LINKEDIN_APP_MODE`, `X_ACCESS_MODE`) and each callback URI must be
 registered in that network's app.
