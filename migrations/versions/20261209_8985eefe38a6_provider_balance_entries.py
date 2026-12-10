@@ -9,7 +9,7 @@ Grants: marketing_app reads and adds rows (insert-only: no UPDATE, no DELETE, so
 never rewritten). marketing_worker gets nothing; generation never reads it.
 
 Revision ID: 8985eefe38a6
-Revises: 46b9077ad6c3
+Revises: b5d2e8a4c6f1
 Create Date: 2026-12-09 14:00:00.000000
 """
 
@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "8985eefe38a6"
-down_revision: str | None = "46b9077ad6c3"
+down_revision: str | None = "b5d2e8a4c6f1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
