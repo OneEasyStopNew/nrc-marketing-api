@@ -36,6 +36,7 @@ from app.services.providers.base import (
     ProviderOutcomeUnknownError,
     ProviderOutputError,
     ProviderOutputExpiredError,
+    ProviderOutputHostError,
     ProviderOutputUnavailableError,
     ProviderRateLimitedError,
     ProviderUnavailableError,
@@ -1130,12 +1131,104 @@ async def test_a_rate_limited_provider_call_is_logged_with_its_code_and_wait(
     with caplog.at_level("WARNING", logger="app.workers.connector"):
         await _run(sessions, provider, FakeSink())
 
-    [line] = [r.getMessage() for r in caplog.records if "will retry" in r.getMessage()]
+    [line] = _retry_lines(caplog)
     assert f"job={job_id}" in line
-    assert "code=PROVIDER_RATE_LIMITED" in line
+    # The simulator raises its rate limit at submit: that is the step an operator reads off.
+    assert "step=submit code=PROVIDER_RATE_LIMITED" in line
     assert "error=ProviderRateLimitedError" in line
     assert "retry_after=1" in line
     assert "Simulated rate limit" not in line
+
+
+def _retry_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if "will retry" in r.getMessage()]
+
+
+async def test_a_rate_limit_on_the_estimate_is_logged_as_the_estimate_step(
+    sessions: Sessions, job_id: UUID, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = ScriptedProvider()
+
+    async def refuse() -> None:
+        raise ProviderRateLimitedError("Simulated rate limit.", retry_after_seconds=1)
+
+    provider.before_estimate = refuse
+
+    with caplog.at_level("WARNING", logger="app.workers.connector"):
+        await _run(sessions, provider, FakeSink())
+
+    [line] = _retry_lines(caplog)
+    assert f"job={job_id}" in line
+    assert "step=estimate code=PROVIDER_RATE_LIMITED" in line
+
+
+async def test_an_unknown_submit_outcome_is_logged_as_a_submit_retry(
+    sessions: Sessions, job_id: UUID, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = ScriptedProvider()
+    provider.submit_errors = [ProviderOutcomeUnknownError("Simulated lost response at x.test")]
+
+    with caplog.at_level("WARNING", logger="app.workers.connector"):
+        await _run(sessions, provider, FakeSink())
+
+    [line] = _retry_lines(caplog)
+    assert f"job={job_id}" in line
+    assert "step=submit code=PROVIDER_OUTCOME_UNKNOWN" in line
+    assert "x.test" not in line
+
+
+async def test_a_reconcile_retry_is_logged_as_the_reconcile_step(
+    sessions: Sessions,
+    job_id: UUID,
+    connection: AsyncConnection,
+    world: World,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    provider = ScriptedProvider()
+    provider.submit_errors = [
+        ProviderOutcomeUnknownError("Simulated lost response."),
+        ProviderRateLimitedError("Simulated rate limit.", retry_after_seconds=1),
+    ]
+
+    with caplog.at_level("WARNING", logger="app.workers.connector"):
+        await _run(sessions, provider, FakeSink())
+        await _requeue(connection, world)
+        await _run(sessions, provider, FakeSink())
+
+    first, second = _retry_lines(caplog)
+    assert "step=submit code=PROVIDER_OUTCOME_UNKNOWN" in first
+    assert f"job={job_id}" in second
+    assert "step=reconcile code=PROVIDER_RATE_LIMITED" in second
+    assert "retry_after=1" in second
+
+
+async def test_a_retryable_status_error_is_logged_as_the_status_step(
+    sessions: Sessions, job_id: UUID, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = ScriptedProvider()
+    provider.status_error = ProviderUnavailableError("Simulated 503 at x.test")
+
+    with caplog.at_level("WARNING", logger="app.workers.connector"):
+        await _run(sessions, provider, FakeSink())
+
+    [line] = _retry_lines(caplog)
+    assert f"job={job_id}" in line
+    assert "step=status code=PROVIDER_UNAVAILABLE" in line
+    assert "x.test" not in line
+
+
+async def test_a_refused_output_host_logs_one_error_and_no_retry_warning(
+    sessions: Sessions, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = ScriptedProvider()
+    provider.fetch_error = ProviderOutputHostError("cdn.example.test")
+
+    with caplog.at_level("WARNING", logger="app.workers.connector"):
+        await _run(sessions, provider, FakeSink())
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert len([m for m in messages if "output host not allowed" in m]) == 1
+    assert _retry_lines(caplog) == []
 
 
 async def test_lost_lease_abandons_the_step_without_touching_the_job(

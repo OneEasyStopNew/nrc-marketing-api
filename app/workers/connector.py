@@ -343,7 +343,7 @@ class ImageGenerationHandler:
             try:
                 micros = await _estimate_usd_micros(provider, request, step.settings)
             except ProviderError as error:
-                return await _retry_or_fail(db, job, error, step.settings)
+                return await _retry_or_fail(db, job, error, step.settings, "estimate")
             _log_call("estimate", job, provider, None, micros)
             if micros > _usd_micros(step.settings.generation_max_cost_usd_per_image):
                 await _fail_with(
@@ -414,7 +414,7 @@ class ImageGenerationHandler:
             _log_provider_retry(job, "submit", error)
             return max(error.retry_after_seconds or 0.0, backoff_seconds(1, step.settings))
         except ProviderError as error:
-            return await _retry_or_fail(db, job, error, step.settings)
+            return await _retry_or_fail(db, job, error, step.settings, "submit")
         return await self._accepted(db, job, provider, submitted, step)
 
     async def _reconcile(
@@ -620,7 +620,9 @@ class ImageGenerationHandler:
             if error.retryable:
                 # Never counted as a failed attempt: the output's expiry (checked on every poll
                 # above) is what ends these retries.
-                _log_provider_retry(job, "fetch", error)
+                if not isinstance(error, ProviderOutputHostError):
+                    # That one already logged an error line above.
+                    _log_provider_retry(job, "fetch", error)
                 return backoff_seconds(step.event_attempts, step.settings)
             # The provider's own expiry check at fetch time ends the job like the check above.
             expired = isinstance(error, ProviderOutputExpiredError)
@@ -1235,7 +1237,7 @@ def _log_call(
 
 
 async def _retry_or_fail(
-    db: AsyncSession, job: Job, error: ProviderError, settings: Settings
+    db: AsyncSession, job: Job, error: ProviderError, settings: Settings, step: str
 ) -> float | None:
     """For errors where the provider certainly did not accept the request.
 
@@ -1253,7 +1255,7 @@ async def _retry_or_fail(
             stage=JobStage.RETRY_WAIT,
             attempt_count=attempts,
         )
-        _log_provider_retry(job, "estimate_or_submit", error, attempt=attempts)
+        _log_provider_retry(job, step, error, attempt=attempts)
         return max(error.retry_after_seconds or 0.0, backoff_seconds(attempts, settings))
     logger.warning(
         "provider refused job=%s tenant=%s code=%s reason=%s",

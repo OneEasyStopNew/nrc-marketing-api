@@ -431,6 +431,9 @@ def test_a_timeout_error_does_not_print_other_settings() -> None:
             higgsfield_api_key="FAKEID:not-a-real-secret",
         )
     assert "not-a-real-secret" not in str(raised.value)
+    # Pydantic cuts the echoed input to about 50 characters, so the key can hide by position;
+    # a model validator always reports the whole input dict.
+    assert "input_type=dict" not in str(raised.value)
 
 
 @pytest.mark.parametrize(
