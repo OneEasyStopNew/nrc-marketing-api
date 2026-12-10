@@ -10,7 +10,7 @@ down_revision is this branch's head for development. It gets re-pointed to the e
 release chain before merge (docs/merge-order.md).
 
 Revision ID: 7d3e5a91c2b4
-Revises: 46b9077ad6c3
+Revises: 3d8bbc19d42b
 Create Date: 2026-12-10 10:00:00.000000
 """
 
@@ -21,7 +21,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "7d3e5a91c2b4"
-down_revision: str | None = "46b9077ad6c3"
+down_revision: str | None = "3d8bbc19d42b"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
