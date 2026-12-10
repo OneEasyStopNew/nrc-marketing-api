@@ -72,6 +72,8 @@ render_chart() {
 
 # Object JSON, or nothing when it doesn't exist.
 get_json() { k get "$1" -o json --ignore-not-found; }
+# kubectl leaves metadata.managedFields out of -o json unless asked for them.
+get_json_with_owners() { k get "$1" -o json --ignore-not-found --show-managed-fields; }
 
 owned_by_release() {  # object JSON on stdin
   jq -e --arg r "$RELEASE" --arg ns "$NAMESPACE" '
@@ -340,7 +342,7 @@ FIELD_OWNER_ATTEMPTS="${FIELD_OWNER_ATTEMPTS:-5}"
 drop_leftover_field_owners() {
   local json all kept rv attempt dropped err
   for ((attempt = 1; attempt <= FIELD_OWNER_ATTEMPTS; attempt++)); do
-    json="$(get_json "$1")"
+    json="$(get_json_with_owners "$1")"
     [ -n "$json" ] || return 0
     owned_by_release <<<"$json" || return 0
     all="$(jq -c '[.metadata.managedFields[]?]' <<<"$json")"

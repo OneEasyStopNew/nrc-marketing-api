@@ -89,10 +89,10 @@ pod_ips() {  # <label selector>
 }
 svc_selector() { k get service marketing-api -o json | jq -c '.spec.selector'; }
 helm_owned() {  # <resource>: "yes" when it carries Helm's ownership label
-  k get "$1" -o json | jq -r 'if .metadata.labels["app.kubernetes.io/managed-by"] == "Helm" then "yes" else "no" end'
+  k get "$1" -o json --show-managed-fields | jq -r 'if .metadata.labels["app.kubernetes.io/managed-by"] == "Helm" then "yes" else "no" end'
 }
 leftover_owners() {  # <resource>: field managers the old manifests left (NRC-59), comma separated
-  k get "$1" -o json | jq -r '[.metadata.managedFields[]?.manager
+  k get "$1" -o json --show-managed-fields | jq -r '[.metadata.managedFields[]?.manager
     | select(. == "before-first-apply" or . == "kubectl-client-side-apply")] | unique | join(",")'
 }
 # Staging's Service and binding carry a kubectl-client-side-apply field owner from the years of
@@ -109,7 +109,7 @@ give_old_apply_owner() {
   done
 }
 has_manager() {  # <resource> <manager>: "yes" when that field manager owns something on it
-  k get "$1" -o json | jq -r --arg m "$2" 'if any(.metadata.managedFields[]?; .manager == $m) then "yes" else "no" end'
+  k get "$1" -o json --show-managed-fields | jq -r --arg m "$2" 'if any(.metadata.managedFields[]?; .manager == $m) then "yes" else "no" end'
 }
 release_state() { helm -n "$NAMESPACE" status "$RELEASE" -o json 2>/dev/null | jq -r '"\(.version) \(.info.status)"' || echo none; }
 backup_exists() { if [ -n "$(k get secret "$RELEASE-cutover-backup" --ignore-not-found -o name)" ]; then echo yes; else echo no; fi; }
