@@ -24,3 +24,6 @@ htmlcov/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Release readiness reports (scripts.release_report): attached to the release, not committed
+release-reports/
