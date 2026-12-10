@@ -49,11 +49,14 @@ _409_NAME: dict[int | str, dict[str, Any]] = {
     "/channel-capabilities",
     tags=["channel-capabilities"],
     summary="What each network's API allows and what this app has built",
-    description="One versioned record per network, with evidence links. A network appearing "
-    "here does not mean an account can publish: check the account's capabilities.",
+    description="One versioned record per network, with evidence links, plus whether this app "
+    "publishes to the channel now (status, publishing_available). A network appearing here does "
+    "not mean an account can publish: check the account's publishing_available.",
 )
 async def list_channel_capabilities(ctx: CreativeReader) -> CapabilityRegistryRead:
-    return CapabilityRegistryRead(items=list(channel_capabilities.RECORDS.values()))
+    return CapabilityRegistryRead(
+        items=[channel_capabilities.channel_read(r) for r in channel_capabilities.RECORDS.values()]
+    )
 
 
 @router.get(

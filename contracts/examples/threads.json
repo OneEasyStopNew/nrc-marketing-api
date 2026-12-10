@@ -54,6 +54,8 @@
       "state": "TEST_ONLY",
       "state_reason": "The Threads app has no Advanced Access yet: only its Threads testers can publish.",
       "can_publish": true,
+      "connection_state": "test_only",
+      "publishing_available": false,
       "permissions": [
         "threads_basic",
         "threads_content_publish"
@@ -97,6 +99,8 @@
       "state": "REVOKED",
       "state_reason": "Threads no longer accepts this account's access (removed in Threads settings or the grant ended). Reconnect the account.",
       "can_publish": false,
+      "connection_state": "revoked",
+      "publishing_available": false,
       "permissions": [
         "threads_basic",
         "threads_content_publish"

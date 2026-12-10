@@ -67,6 +67,8 @@
         "state": "TEST_ONLY",
         "state_reason": "The TikTok app has not passed TikTok's audit yet: posts stay private (only the creator sees them), the TikTok account must be private, and such posts never count as published.",
         "can_publish": true,
+        "connection_state": "test_only",
+        "publishing_available": false,
         "permissions": [
           "user.info.basic",
           "video.publish",
@@ -135,6 +137,8 @@
         "state": "CONNECTED",
         "state_reason": null,
         "can_publish": true,
+        "connection_state": "connected",
+        "publishing_available": false,
         "permissions": [
           "user.info.basic",
           "video.publish",
@@ -205,6 +209,8 @@
         "state": "PERMISSION_MISSING",
         "state_reason": "TikTok did not grant video.publish. Reconnect and allow posting to TikTok.",
         "can_publish": false,
+        "connection_state": "scope_missing",
+        "publishing_available": false,
         "permissions": [
           "user.info.basic",
           "video.upload"

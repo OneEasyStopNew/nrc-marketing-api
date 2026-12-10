@@ -441,3 +441,95 @@ async def test_job_video_options_are_nullable_and_the_duration_must_be_positive(
     }
     assert constraint is not None
     assert "duration_seconds > 0" in constraint
+
+
+# NRC-12 ads (b5d2e8a4c6f1) sits on this revision.
+AD_IRB_DOWN_REVISION: Final = "46b9077ad6c3"
+AD_IRB_COLUMNS: Final = (
+    "post_for_ad",
+    "irb_reference",
+    "irb_board_name",
+    "irb_approval_date",
+    "irb_note",
+)
+
+
+def _downgrade(owner_url: URL, revision: str) -> None:
+    # Same guard as _migrate: only ever the scratch database.
+    assert str(owner_url.database).endswith(SCRATCH_SUFFIX)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("MIGRATION_DATABASE_URL", owner_url.render_as_string(hide_password=False))
+        command.downgrade(Config(str(ROOT / "alembic.ini")), revision)
+
+
+async def _approval_columns(conn: AsyncConnection) -> set[str]:
+    rows = await conn.execute(
+        text(
+            "SELECT column_name FROM information_schema.columns"
+            " WHERE table_schema = 'public' AND table_name = 'approvals'"
+        )
+    )
+    return {row.column_name for row in rows}
+
+
+async def test_post_for_ad_columns_upgrade_existing_approvals_and_downgrade_cleanly(
+    scratch_database: URL,
+) -> None:
+    # The baseline rows give the approval its tenant, creative and version.
+    await asyncio.to_thread(_migrate, scratch_database, BASELINE)
+    owner = create_async_engine(scratch_database, poolclass=NullPool)
+    try:
+        async with owner.begin() as conn:
+            ids = await _seed_baseline(conn)
+        await asyncio.to_thread(_migrate, scratch_database, AD_IRB_DOWN_REVISION)
+        async with owner.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(ids["tenant"])}
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO approvals (id, tenant_id, creative_id, creative_version,"
+                    " sequence, decision, manifest, manifest_schema, manifest_sha256,"
+                    " approver_sub, approver_roles, reason, adjudications, permission_policy,"
+                    " expires_at)"
+                    " VALUES (gen_random_uuid(), :tenant, :creative, 1, 1, 'APPROVE', '{}',"
+                    " 'approval-manifest-v1', repeat('b', 64), 'reviewer-baseline',"
+                    " ARRAY['reviewer'], NULL, '[]', '{}', now() + interval '30 days')"
+                ),
+                ids,
+            )
+
+        await asyncio.to_thread(_migrate, scratch_database, "head")
+        async with owner.begin() as conn:
+            upgraded = (
+                await conn.execute(
+                    text(
+                        "SELECT post_for_ad, irb_reference, irb_board_name, irb_approval_date,"
+                        " irb_note FROM approvals"
+                    )
+                )
+            ).one()
+            checks = set(
+                await conn.scalars(
+                    text(
+                        "SELECT conname FROM pg_constraint"
+                        " WHERE conrelid = 'approvals'::regclass AND contype = 'c'"
+                    )
+                )
+            )
+
+        await asyncio.to_thread(_downgrade, scratch_database, AD_IRB_DOWN_REVISION)
+        async with owner.begin() as conn:
+            columns = await _approval_columns(conn)
+            kept = await conn.scalar(text("SELECT count(*) FROM approvals"))
+    finally:
+        await owner.dispose()
+
+    # An approval recorded before NRC-12's question reads as not an ad, with no details.
+    assert tuple(upgraded) == (False, None, None, None, None)
+    assert {
+        "ck_approvals_post_for_ad_only_on_approve",
+        "ck_approvals_irb_only_with_post_for_ad",
+    } <= checks
+    assert columns.isdisjoint(AD_IRB_COLUMNS)
+    assert kept == 1
