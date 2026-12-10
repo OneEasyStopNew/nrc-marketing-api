@@ -360,6 +360,18 @@ def test_interest_deny_terms_are_split_lowercased_and_unique() -> None:
         _settings(ads_interest_deny_terms=("cancer", "  "))
 
 
+@pytest.mark.parametrize("term", ["c++", "-cancer", "cancer!", "(hiv)"])
+def test_a_deny_term_that_cannot_match_as_a_whole_word_is_refused_at_start_up(term: str) -> None:
+    with pytest.raises(ValidationError, match="start and end with a letter or digit"):
+        _settings(ads_interest_deny_terms=f"diabetes,{term}")
+
+
+def test_a_deny_term_may_hold_spaces_and_symbols_inside() -> None:
+    settings = _settings(ads_interest_deny_terms="type 2 diabetes,non-hodgkin")
+
+    assert settings.ads_interest_deny_terms == ("type 2 diabetes", "non-hodgkin")
+
+
 def test_the_daily_budget_bounds_must_be_in_order() -> None:
     with pytest.raises(ValidationError, match="ADS_MIN_DAILY_BUDGET"):
         _settings(ads_min_daily_budget=60_000, ads_max_daily_budget=50_000)

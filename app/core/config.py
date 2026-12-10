@@ -28,12 +28,13 @@ MetaAdsAccess = Literal["standard", "in_review", "advanced"]
 NON_PRODUCTION_ENVS: Final[frozenset[str]] = frozenset({"local", "demo"})
 # A DNS host name, lower case (ADS_APPLY_HOSTS).
 _HOSTNAME: Final = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", re.ASCII)
+_WHOLE_WORD_TERM: Final = re.compile(r"\w(?:.*\w)?", re.DOTALL)
 # NRC-52: off (default, nothing is sent), simulator (labelled, local/demo only) or live.
 AdsMode = Literal["off", "simulator", "live"]
 
 
 class AdSitePreset(BaseModel):
-    """A study site an ad may target by radius (NRC-52 seam; NRC-53 owns the real presets)."""
+    """A study site an ad may target by radius. The label must equal a site name of the study."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -424,7 +425,8 @@ class Settings(RetrievalSettings):
     # set's bound ad account.
     ads_mode: AdsMode = "off"
     # Site presets by key (JSON object): {"doral": {"label": "...", "latitude": .., "longitude":
-    # ..}}. Empty means no ad can be targeted. NRC-53 replaces this with checked presets.
+    # ..}}. Empty means no ad can be targeted. A preset's label must equal a site name in the
+    # study's facts, or the preset is refused for that study (NRC-53).
     ads_site_presets: dict[str, AdSitePreset] = Field(default_factory=dict)
     # Audience bounds (NRC-53). Ages: Meta's range is 13..65 (65 means 65+); NRC allows adults
     # only. Radius: Meta takes 0.63..50 miles, whole miles here. The database checks `ages` (18..65)
@@ -849,6 +851,12 @@ class Settings(RetrievalSettings):
             raise ValueError("ADS_INTEREST_DENY_TERMS has a blank term")
         if len(set(terms)) != len(terms):
             raise ValueError("ADS_INTEREST_DENY_TERMS lists a term twice")
+        # Matched as whole words (\b): a term that starts or ends with a symbol could never match.
+        for term in terms:
+            if not _WHOLE_WORD_TERM.fullmatch(term):
+                raise ValueError(
+                    "ADS_INTEREST_DENY_TERMS: each term must start and end with a letter or digit"
+                )
         return terms
 
     @model_validator(mode="after")
