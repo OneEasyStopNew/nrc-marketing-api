@@ -52,6 +52,12 @@ account before its login sessions, so they never deadlock.
   `pages_read_engagement` as well (Instagram API with Facebook Login, NRC-15).
   Meta's docs also show `instagram_content_publishing` for the last one; use the exact name the
   app dashboard lists.
+- Optional, for post insights (NRC-45): `read_insights` (Facebook Page and post insights) and
+  `instagram_manage_insights` (Instagram media insights). The login asks for them only with
+  `META_INSIGHTS_SCOPES_ENABLED=true`, so leave it `false` until the Meta app has both. They are
+  never in `missing_permissions`: an account that declines them connects and publishes as
+  before, and the post insights job shows its posts as `PERMISSION_MISSING`. A granted one is
+  kept in the account's `permissions`, so the job can use it.
 - Instagram accounts must be professional (business or creator) and linked to a Facebook Page the
   person can manage.
 - Until App Review and Business Verification pass, the app works only for people with a role on

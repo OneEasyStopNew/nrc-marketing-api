@@ -2,6 +2,7 @@
 # nothing here calls the real Graph API.
 
 import base64
+import dataclasses
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -15,16 +16,27 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.api.routes.channel_accounts import get_meta_config, get_meta_graph
+from app.core.config import Settings
 from app.core.crypto import TokenCipher, TokenDecryptError, TokenKeyError
 from app.models import ChannelAccount, Membership, MetaConnectSession
-from app.services.channel_accounts import MetaConfig, require_config
+from app.models.channel_accounts import ConnectPurpose
+from app.services.channel_accounts import (
+    KEPT_SCOPES_BY_CHANNEL,
+    MetaConfig,
+    meta_config,
+    requested_scopes,
+    require_config,
+)
 from app.services.meta_graph import (
+    ADS_REQUESTED_SCOPES,
+    REQUESTED_SCOPES,
     HttpMetaGraph,
     MetaGraphError,
     MetaInstagram,
     MetaPage,
     TokenInfo,
 )
+from app.services.post_insights import INSIGHTS_SCOPES
 from tests.conftest import AuthHeaders, World, _session
 from tests.meta_world import (
     ALL_SCOPES,
@@ -181,6 +193,100 @@ async def test_the_login_url_asks_only_for_publishing_permissions(
         "instagram_content_publish",
     }
     assert query["state"][0].startswith(f"{world.a.tenant_id.hex}.")
+
+
+INSIGHTS_PERMISSIONS = frozenset({"read_insights", "instagram_manage_insights"})
+
+
+def _with_insights() -> MetaConfig:
+    return dataclasses.replace(_config(), insights_scopes=True)
+
+
+def test_the_insights_permissions_setting_is_off_unless_set() -> None:
+    fake_key = SecretStr("k1:" + base64.urlsafe_b64encode(bytes(32)).decode())
+    meta = {
+        "meta_app_id": "123456789",
+        "meta_app_secret": SecretStr("fake-app-secret"),
+        "meta_oauth_redirect_uri": f"https://api.example.org{CALLBACK}",
+        "web_app_url": "https://app.example.org",
+        "token_encryption_key": fake_key,
+    }
+
+    off = meta_config(Settings(_env_file=None, **meta))
+    on = meta_config(Settings(_env_file=None, meta_insights_scopes_enabled=True, **meta))
+
+    assert off is not None
+    assert off.insights_scopes is False
+    assert on is not None
+    assert on.insights_scopes is True
+
+
+async def test_the_login_url_asks_for_the_insights_permissions_when_enabled(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, config: list[MetaConfig | None]
+) -> None:
+    config[0] = _with_insights()
+
+    response = await client.post(
+        "/v1/marketing/integrations/meta/connect",
+        headers=auth("admin-a", world.a.tenant_id),
+        json={},
+    )
+
+    scopes = parse_qs(urlsplit(response.json()["authorization_url"]).query)["scope"][0]
+    assert set(scopes.split(",")) == set(REQUESTED_SCOPES) | INSIGHTS_PERMISSIONS
+
+
+def test_the_ads_login_never_asks_for_the_insights_permissions() -> None:
+    assert requested_scopes(_with_insights(), ConnectPurpose.ADS) == ADS_REQUESTED_SCOPES
+    assert requested_scopes(_config(), ConnectPurpose.ORGANIC) == REQUESTED_SCOPES
+
+
+async def test_an_account_connects_without_the_optional_insights_permissions(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, config: list[MetaConfig | None]
+) -> None:
+    # Asked for, but the person declined them: connecting still succeeds and nothing is missing.
+    config[0] = _with_insights()
+
+    bound = await _connect(client, auth, world)
+
+    assert bound.status_code == 200, bound.text
+    for account in bound.json()["items"]:
+        assert account["state"] == "TEST_ONLY"
+        assert account["missing_permissions"] == []
+        assert INSIGHTS_PERMISSIONS.isdisjoint(account["permissions"])
+
+
+async def test_granted_insights_permissions_are_kept_for_the_post_insights_job(
+    client: httpx.AsyncClient,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeGraph,
+    config: list[MetaConfig | None],
+) -> None:
+    config[0] = _with_insights()
+    granted = ALL_SCOPES | INSIGHTS_PERMISSIONS
+    meta_graph.granted = granted
+    meta_graph.token_info = TokenInfo(is_valid=True, expires_at=None, scopes=granted)
+
+    bound = await _connect(client, auth, world)
+    facebook, instagram = bound.json()["items"]
+    checked = await client.post(
+        f"/v1/marketing/channel-accounts/{instagram['id']}/check",
+        headers=auth("admin-a", world.a.tenant_id),
+    )
+
+    # Each account keeps its own network's insights permission, and a check keeps it too.
+    assert "read_insights" in facebook["permissions"]
+    assert "instagram_manage_insights" not in facebook["permissions"]
+    assert "instagram_manage_insights" in instagram["permissions"]
+    assert checked.json()["permissions"] == instagram["permissions"]
+    assert (facebook["state"], instagram["state"]) == ("TEST_ONLY", "TEST_ONLY")
+
+
+def test_every_permission_the_post_insights_job_checks_is_kept_on_the_account() -> None:
+    # A permission dropped when the account is stored would read as PERMISSION_MISSING forever.
+    for channel, scopes in INSIGHTS_SCOPES.items():
+        assert set(scopes) <= KEPT_SCOPES_BY_CHANNEL[channel]
 
 
 @pytest.mark.parametrize(

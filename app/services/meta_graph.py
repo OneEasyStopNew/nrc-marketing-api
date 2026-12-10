@@ -28,6 +28,12 @@ REQUESTED_SCOPES: Final = tuple(dict.fromkeys(SHARED_SCOPES + FACEBOOK_SCOPES + 
 # accounts reached through a Business portfolio.
 ADS_SCOPES: Final = ("ads_read", "ads_management")
 ADS_REQUESTED_SCOPES: Final = SHARED_SCOPES + ADS_SCOPES
+# NRC-45: post insights (Page/post insights, Instagram media insights). Optional: asked for only
+# with META_INSIGHTS_SCOPES_ENABLED, never in missing_permissions, so connecting works without
+# them; the post insights job then records PERMISSION_MISSING.
+FACEBOOK_OPTIONAL_SCOPES: Final = ("read_insights",)
+INSTAGRAM_OPTIONAL_SCOPES: Final = ("instagram_manage_insights",)
+OPTIONAL_REQUESTED_SCOPES: Final = FACEBOOK_OPTIONAL_SCOPES + INSTAGRAM_OPTIONAL_SCOPES
 # Page task needed to publish as the Page.
 PUBLISH_TASK: Final = "CREATE_CONTENT"
 

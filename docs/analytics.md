@@ -145,8 +145,11 @@ overlapping runs, as `marketing_worker`; it needs `META_APP_SECRET` and `TOKEN_E
   run on the same day overwrites, never adds. The API reads the newest available value.
 - Permissions: Facebook `read_insights` + `pages_read_engagement`; Instagram `instagram_basic` +
   `instagram_manage_insights` + `pages_read_engagement`. Without them nothing is called and the
-  post shows `PERMISSION_MISSING`. The organic connect login doesn't ask for `read_insights` or
-  `instagram_manage_insights` yet; they need adding there and Meta App Review.
+  post shows `PERMISSION_MISSING`. The organic connect login asks for `read_insights` and
+  `instagram_manage_insights` only with `META_INSIGHTS_SCOPES_ENABLED=true` (default `false`,
+  `false` on staging until the Meta app has them). They are optional: declining them never
+  fails a connect or blocks publishing, and the account's stored `permissions` keep them when
+  granted. Accounts connected before the switch need a reconnect to grant them.
 - A deleted post (#100/33) and an Instagram Story past 24 h stop being read and keep their
   figures. Facebook Page Stories aren't read (`UNSUPPORTED_FORMAT`).
 - `post_impressions*` were deprecated by Meta on 15 Nov 2025, so impressions stay unsupported.

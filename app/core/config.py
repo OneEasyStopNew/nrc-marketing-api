@@ -267,6 +267,10 @@ class Settings(RetrievalSettings):
     # live: Advanced Access granted.
     meta_app_mode: Literal["development", "in_review", "live"] = "development"
     meta_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # Post insights permissions (NRC-45): when on, the organic login also asks for read_insights
+    # and instagram_manage_insights. Optional: an account connects without them, and the post
+    # insights job records PERMISSION_MISSING. Turn on only once the Meta app has them.
+    meta_insights_scopes_enabled: bool = False
     # Ads permissions (NRC-51). standard: people with a role on the Meta app can use their own
     # ad accounts, which is all NRC's own ad account needs. in_review: Advanced Access for
     # ads_read/ads_management is submitted (ad accounts show PENDING_APP_REVIEW). advanced:
