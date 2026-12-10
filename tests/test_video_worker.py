@@ -3,7 +3,7 @@
 # with a clip's own request, cost cap, limits and sink. Every clip here is SIMULATED.
 
 import shutil
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -33,6 +33,8 @@ from app.services.providers.base import (
     SubmitResult,
     VideoRequest,
 )
+from app.services.providers.higgsfield import HiggsfieldEstimateNotPricedError
+from app.services.providers.higgsfield_video import HiggsfieldQuoteChangedError
 from app.services.providers.pinned_video_models import PINNED_VIDEO_MODELS
 from app.services.providers.prompt_templates import PromptTemplate, video_template
 from app.services.providers.simulator import (
@@ -83,6 +85,11 @@ def video_models() -> Iterator[None]:
     get_settings.cache_clear()
 
 
+async def _beat() -> None:
+    # The lease renewal the worker passes to the clip sink.
+    return None
+
+
 class FakeVideoSink:
     # Stands in for generated-clip storage: a metadata row without any object.
 
@@ -93,8 +100,16 @@ class FakeVideoSink:
         self.in_transaction: list[bool] = []
 
     async def store(
-        self, db: AsyncSession, job: Job, video: FetchedVideo, provider_name: str, model: str
+        self,
+        db: AsyncSession,
+        job: Job,
+        video: FetchedVideo,
+        provider_name: str,
+        model: str,
+        *,
+        heartbeat: Callable[[], Awaitable[None]],
     ) -> UUID:
+        await heartbeat()
         assert video.content_type == "video/mp4"
         assert provider_name == self.provider_name
         self.models.append(model)
@@ -343,6 +358,34 @@ async def test_the_image_cap_does_not_apply_to_a_clip(
 
     job, _ = await _load(sessions, world, video_job)
     assert job.state is ExecutionState.SUCCEEDED
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        HiggsfieldQuoteChangedError("The quote no longer states the approved rates."),
+        HiggsfieldEstimateNotPricedError("The quote has no price."),
+    ],
+    ids=["rate_changed", "not_priced"],
+)
+async def test_a_quote_the_cap_cannot_check_fails_the_job_at_once_and_unbilled(
+    sessions: Sessions, video_job: UUID, world: World, connection: AsyncConnection, error: Any
+) -> None:
+    class Unquoted(ScriptedVideo):
+        async def estimate_cost_usd(self, request: VideoRequest) -> Decimal | None:
+            raise error
+
+    video = Unquoted()
+
+    assert await _run(sessions, video) == 1
+
+    job, reservation = await _load(sessions, world, video_job)
+    # Not retried: asking again gives the same quote, so the job ends on its first attempt.
+    assert job.state is ExecutionState.FAILED
+    assert job.failure_code == error.code
+    assert reservation is ReservationState.RELEASED
+    assert video.submitted == []
+    assert await _spend(connection) == (0, 0)
 
 
 async def test_a_failed_generation_is_unbilled_and_releases_the_credits(
@@ -610,7 +653,9 @@ class TestStoredVideoSink:
             await bind_tenant(db, world.a.tenant_id)
             job = await db.get(Job, video_job)
             assert job is not None
-            asset_id = await sink.store(db, job, self._clip(), "simulator", SIMULATOR_VIDEO_MODEL)
+            asset_id = await sink.store(
+                db, job, self._clip(), "simulator", SIMULATOR_VIDEO_MODEL, heartbeat=_beat
+            )
             asset = await db.get(Asset, asset_id)
             assert asset is not None
             row = {
@@ -640,7 +685,9 @@ class TestStoredVideoSink:
             job = await db.get(Job, video_job)
             assert job is not None
             with pytest.raises(ProviderOutputError, match="not supported"):
-                await sink.store(db, job, self._clip(b"\x89PNG not a video"), "simulator", "m")
+                await sink.store(
+                    db, job, self._clip(b"\x89PNG not a video"), "simulator", "m", heartbeat=_beat
+                )
         assert storage.saved == []
 
     async def test_an_empty_clip_is_refused(
@@ -652,7 +699,30 @@ class TestStoredVideoSink:
             job = await db.get(Job, video_job)
             assert job is not None
             with pytest.raises(ProviderOutputError, match="empty"):
-                await sink.store(db, job, self._clip(b""), "simulator", "m")
+                await sink.store(db, job, self._clip(b""), "simulator", "m", heartbeat=_beat)
+
+    async def test_the_lease_is_renewed_before_the_probe_and_before_the_upload(
+        self, sessions: Sessions, video_job: UUID, world: World
+    ) -> None:
+        events: list[str] = []
+
+        class Storage(TestStoredVideoSink._Storage):
+            async def save_generated_video(self, content: bytes) -> Any:
+                events.append("upload")
+                return await super().save_generated_video(content)
+
+        async def beat() -> None:
+            events.append("renew")
+
+        sink = StoredVideoSink(Storage(), get_settings())
+        async with sessions() as db:
+            await bind_tenant(db, world.a.tenant_id)
+            job = await db.get(Job, video_job)
+            assert job is not None
+            await sink.store(db, job, self._clip(), "simulator", "m", heartbeat=beat)
+            await db.rollback()
+
+        assert events == ["renew", "renew", "upload"]
 
     async def test_a_missing_probe_is_retryable_not_a_bad_clip(
         self, sessions: Sessions, video_job: UUID, world: World
@@ -665,7 +735,7 @@ class TestStoredVideoSink:
             job = await db.get(Job, video_job)
             assert job is not None
             with pytest.raises(ProviderOutputUnavailableError, match="temporarily unavailable"):
-                await sink.store(db, job, self._clip(), "simulator", "m")
+                await sink.store(db, job, self._clip(), "simulator", "m", heartbeat=_beat)
         assert storage.saved == []
 
 

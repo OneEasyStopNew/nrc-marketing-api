@@ -4,6 +4,7 @@
 import asyncio
 import logging
 import tempfile
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final, Protocol
@@ -171,8 +172,18 @@ class StoredVideoSink:
         self._inspector_version: str | None = None
 
     async def store(
-        self, db: AsyncSession, job: Job, video: FetchedVideo, provider_name: str, model: str
+        self,
+        db: AsyncSession,
+        job: Job,
+        video: FetchedVideo,
+        provider_name: str,
+        model: str,
+        *,
+        heartbeat: Callable[[], Awaitable[None]],
     ) -> UUID:
+        # Renewed before each slow step (the probe, then the upload), so one step's worst case is
+        # all the lease has to cover.
+        await heartbeat()
         info = await self._inspect(video)
         if info.mime_type != video.content_type:
             raise ProviderOutputError("The provider output type does not match its content.")
@@ -186,6 +197,7 @@ class StoredVideoSink:
                 asked_ms,
                 info.duration_ms,
             )
+        await heartbeat()
         try:
             stored = await self._storage.save_generated_video(video.content)
         except StorageError as error:

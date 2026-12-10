@@ -246,7 +246,8 @@ class ObjectStorage:
     async def _save_generated(
         self, content: bytes, *, folder: str, tagging: str, ext: str, content_type: str
     ) -> StoredObject:
-        digest = hashlib.sha256(content).digest()
+        # A clip can be 100 MB: hashed off the event loop, like every whole-file CPU step.
+        digest = await asyncio.to_thread(lambda: hashlib.sha256(content).digest())
         now = datetime.now(UTC)
         key = f"{folder}/{now:%Y}/{now:%m}/{uuid4()}.{ext}"
         try:

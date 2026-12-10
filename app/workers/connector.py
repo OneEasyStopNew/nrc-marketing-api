@@ -225,7 +225,14 @@ class GeneratedVideoSink(Protocol):
     """
 
     async def store(
-        self, db: AsyncSession, job: Job, video: FetchedVideo, provider_name: str, model: str
+        self,
+        db: AsyncSession,
+        job: Job,
+        video: FetchedVideo,
+        provider_name: str,
+        model: str,
+        *,
+        heartbeat: Callable[[], Awaitable[None]],
     ) -> UUID: ...
 
 
@@ -330,6 +337,9 @@ class GenerationKind:
     ]
     estimate: Callable[[GenerationProvider, Any, Settings], Awaitable[int]]
     sink: Callable[[Step], GeneratedImageSink | GeneratedVideoSink | None]
+    # Hands the fetched output to that sink. A clip's check and upload together can outlast the
+    # lease, so the video one renews it between its steps.
+    store: Callable[[Any, AsyncSession, Job, Any, GenerationProvider, Step], Awaitable[UUID]]
 
 
 class GenerationHandler:
@@ -666,7 +676,7 @@ class GenerationHandler:
             # The asset row is kept only together with the job's SUCCEEDED transition.
             stored = await db.begin_nested()
             try:
-                asset_id = await sink.store(db, job, image, provider.name, provider.model)
+                asset_id = await self._kind.store(sink, db, job, image, provider, step)
             except BaseException:
                 await stored.rollback()
                 raise
@@ -993,6 +1003,30 @@ async def _estimate_usd_micros(
     return _usd_micros(usd)
 
 
+async def _store_image(
+    sink: GeneratedImageSink,
+    db: AsyncSession,
+    job: Job,
+    image: FetchedImage,
+    provider: GenerationProvider,
+    step: Step,
+) -> UUID:
+    return await sink.store(db, job, image, provider.name, provider.model)
+
+
+async def _store_video(
+    sink: GeneratedVideoSink,
+    db: AsyncSession,
+    job: Job,
+    video: FetchedVideo,
+    provider: GenerationProvider,
+    step: Step,
+) -> UUID:
+    return await sink.store(
+        db, job, video, provider.name, provider.model, heartbeat=lambda: step.heartbeat(db)
+    )
+
+
 IMAGE_KIND: Final = GenerationKind(
     job_kind=JobKind.IMAGE_GENERATION,
     noun="image",
@@ -1001,6 +1035,7 @@ IMAGE_KIND: Final = GenerationKind(
     build_request=_image_request_for_kind,
     estimate=_estimate_usd_micros,
     sink=lambda step: step.sink,
+    store=_store_image,
 )
 VIDEO_KIND: Final = GenerationKind(
     job_kind=JobKind.VIDEO_GENERATION,
@@ -1010,6 +1045,7 @@ VIDEO_KIND: Final = GenerationKind(
     build_request=_video_request,
     estimate=_estimate_video_usd_micros,
     sink=lambda step: step.video_sink,
+    store=_store_video,
 )
 
 
