@@ -84,13 +84,66 @@ stopped. Audited with `actor` null and `reason` `RECRUITMENT_ENDED` or `EMERGENC
 gets `SELECT, UPDATE` on `ad_runs`, `INSERT` on `ad_run_events`, `SELECT` on `tenant_ad_controls`
 and `social_set_ad_accounts` (that one granted by NRC-54's migration), and `EXECUTE` on `ad_runs_to_pause(batch)`.
 
-## Audience (NRC-53 seam)
+## Audience (NRC-53)
 
 `app/services/ad_audience.py`: `AudiencePolicy.check(tenant_id, study_id, request)` returns the
-audience or refuses with `details.reason = AUDIENCE_NOT_ALLOWED` and the rule. Today
-`PresetAudiencePolicy` allows a radius of 1–50 miles around a site from `ADS_SITE_PRESETS` and ages
-18–65. No interests, behaviours or custom audiences. Meta's `advantage_audience` is set to 0 so
-Meta cannot widen it. NRC-53 replaces the policy without touching the rest.
+audience or refuses with `details.reason = AUDIENCE_NOT_ALLOWED`, `details.rule` and
+`details.evidence` (an object). `StudyAudiencePolicy` is what `build_audience_policy` returns. An
+ad targets a radius around a site and an age range, nothing else: no interests, behaviours,
+custom or lookalike audiences, and no language targeting. Meta's `advantage_audience` is 0, so
+Meta cannot widen the ages, and the campaign sends no special ad category (Meta has none for
+health; compliance confirms this once, see below).
+
+Rules, checked in this order (`AudienceRule`):
+
+| Rule | Refused when | Evidence |
+|---|---|---|
+| `SITE_PRESET_UNKNOWN` | `site_key` is not in `ADS_SITE_PRESETS` | `site_key`, `known_site_keys` |
+| `SITE_NOT_IN_STUDY` | the preset's `label` is not one of the study's `sites` (trimmed, case-insensitive), or the study lists none | `site_key`, `site_label`, `study_sites` |
+| `RADIUS` | outside `ADS_AUDIENCE_MIN/MAX_RADIUS_MILES` (1–50 whole miles) | `radius_miles`, `min`, `max` |
+| `AGE_RANGE` | outside `ADS_AUDIENCE_MIN/MAX_AGE` (18–65, 65 means 65+) or min above max | `age_min`, `age_max`, `meta_min`, `meta_max` |
+| `STUDY_AGE_RANGE_MISSING` | the study's facts have no `min_age` or `max_age` | `study_id`, `snapshot_id` |
+| `AGE_RANGE_EMPTY` | the study's range holds no age ads may target (for example 10–17) | the study and allowed ranges |
+| `AGE_OUTSIDE_STUDY` | the request is wider than the study's range cut to 18–65 | the request, the study range, `allowed_min`, `allowed_max` |
+| `AUDIENCE_INTERESTS_NOT_ALLOWED` | any interest is supplied (the API takes none: this is the closed default) | `interest_count` only |
+| `AUDIENCE_INTEREST_DENIED` | only when `ADS_INTERESTS_ALLOWED=true`: an interest holds a deny term as a whole word | `interest`, `matched_term` |
+
+- **Study facts are those of the creative version being run** (its `study_snapshot_id`), not the
+  study's latest snapshot, so a later edit of the study cannot widen what was approved.
+- **A request outside the range is refused, never narrowed**, so the stored run and the Meta ad
+  set are exactly what the user asked for and saw. A study reaching 75 is limited to 65 (Meta's
+  last age is 65+): older participants cannot be reached by age.
+- **A study without an approved age range is refused**, not given 18–65.
+- **Site names must match.** An `ADS_SITE_PRESETS` label must equal a site name in the study's
+  facts (`sites`) or the preset cannot be used for that study. NRC supplies the coordinates for
+  Miami Bird Rd, Doral, West Palm Beach and Tamarac; nothing is invented here.
+- **Interests stay closed** until Vishnu supplies the deny list. Opening them also needs an
+  interests field on `AdAudienceInput`, which does not exist.
+
+## Ad copy (NRC-53)
+
+The ad is the published Page post, so its copy is the approved caption and headline. When an ad is
+created, after the approval check and before anything is written, `app/services/ad_copy.py`
+checks that copy again and refuses with `details.reason = AD_COPY_NOT_ALLOWED`, `details.rule` and
+`details.evidence` `{field, excerpt, explanation, policy_rule}`:
+
+| Rule | Policy rule | Refused when |
+|---|---|---|
+| `AD_COPY_PERSONAL_ATTRIBUTE` | CH-01 (Meta personal attributes, NRC control CTRL-02) | the copy asks or states the viewer's condition: "Do you have `<the study's condition>`", "your `<condition>`", "are you struggling with ...", "diagnosed with ..." |
+| `AD_COPY_PAYMENT_EMPHASIS` | REC-06 | an amount ("$500") or "get paid" / "earn paid": the same pattern validation uses |
+
+This is a floor, not the compliance review: it catches clear wording and misses paraphrases. It
+does **not** refuse the third person ("Adults with high blood pressure can join"), which is the
+study's own approved wording; whether paid use should refuse it is a product decision for Vishnu
+(needs confirmation). English only: Spanish copy needs an approved Spanish bundle first.
+
+Activate and resume already run the approval check again (`activate(resume=True)`), so an
+approval that went stale after creation stops them. The copy check runs at creation only: the
+pinned version's copy cannot change afterwards (a new version is a stale approval).
+
+**Not closed here:** the ad runs the post **as it is on Facebook**. A Page admin who edits the
+caption on Facebook after publishing changes what runs and NRC never sees it; closing that needs
+reading the post's text from the Graph API and comparing it with the approved version.
 
 ## Link, CTA and campaign code (NRC-63)
 
@@ -145,6 +198,10 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
 |---|---|---|
 | `ADS_MODE` | `off` | `off`, `simulator` (local and demo only, labelled `simulated: true`), `live` (needs `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`) |
 | `ADS_SITE_PRESETS` | `{}` | JSON: `{"doral": {"label": "...", "latitude": "25.8195", "longitude": "-80.3553"}}` |
+| `ADS_AUDIENCE_MIN_AGE` / `ADS_AUDIENCE_MAX_AGE` | 18 / 65 | each 18–65 (the database checks it), min not above max |
+| `ADS_AUDIENCE_MIN_RADIUS_MILES` / `ADS_AUDIENCE_MAX_RADIUS_MILES` | 1 / 50 | each 1–50 whole miles, min not above max |
+| `ADS_INTERESTS_ALLOWED` | `false` | closed; see Audience |
+| `ADS_INTEREST_DENY_TERMS` | empty | comma separated, lower-cased, no duplicates; used only when interests are allowed |
 | `ADS_APPLY_HOSTS` | empty | Comma-separated hosts the post's link may point to |
 | `ADS_CAMPAIGN_CODE_PARAM` | `nrc_cc` | |
 | `ADS_MIN_DAILY_BUDGET` / `ADS_MAX_DAILY_BUDGET` / `ADS_MAX_LIFETIME_BUDGET` | 500 / 50,000 / 500,000 | cents |
@@ -163,8 +220,14 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
   Review (NRC-51).
 - **Deploy (Prabhu):** `ADS_MODE=live`, `ADS_SITE_PRESETS`, `ADS_APPLY_HOSTS`. Then an admin sets
   each study's IRB number and cap.
-- **Pending elsewhere:** link posts (NRC-63 and the web), audiences (NRC-53), spend reporting
-  (NRC-54).
+- **Pending elsewhere:** link posts (NRC-63 and the web), spend reporting (NRC-54).
+- **Needs NRC (NRC-53):** coordinates for the four site presets, with labels equal to the study's
+  site names; confirmation that health recruitment ads run with no special ad category; and
+  Vishnu's answer on third-person copy and on the interest deny list.
+- **Sandbox check (NRC-53):** read each created ad set back from Graph and compare
+  `targeting.age_min/age_max`, `geo_locations.custom_locations[0]` (latitude, longitude, radius,
+  unit), `targeting_automation.advantage_audience == 0`, no `interests`, and the campaign's
+  `special_ad_categories == []`; confirm the sandbox accepts a 1-mile and a 15-mile radius.
 
 ## Rollback
 
