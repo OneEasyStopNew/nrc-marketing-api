@@ -8,7 +8,9 @@ Never twice on Meta: every Meta object's name carries the run id, the step in fl
 committed before each Meta call and its id right after. When an answer is lost the run is
 UNKNOWN and reconcile looks the object up by name (or reads the campaign) instead of sending
 again. Changes to live ads are claimed under the row lock with a claim id, so a pause always
-wins over an activation racing it.
+wins over an activation racing it. A pause Meta did not confirm (its answer lost, or the re-pause
+after a late activation failing) leaves the run UNKNOWN with a PAUSE claim, which the worker's
+sweep retries until Meta confirms it.
 """
 
 import logging
@@ -98,7 +100,6 @@ from app.services.providers.meta_ads_api import (
     CreativeSpec,
     MetaAdsApi,
     MetaAdsError,
-    MetaStatus,
     build_meta_ads_api,
 )
 from app.services.publication_approval import ApprovalGuard
@@ -121,6 +122,13 @@ _DAILY_MIN_RUN: Final = timedelta(hours=24)
 _CAN_SPEND: Final = or_(AdRun.state != AdRunState.FAILED, AdRun.meta_ad_set_id.is_not(None))
 _DELIVERING: Final = frozenset({AdRunState.ACTIVE, AdRunState.UNKNOWN})
 _TO_PAUSE: Final = text("SELECT ad_run_id, tenant_id, reason FROM ad_runs_to_pause(:batch)")
+# A stop Meta has not confirmed: the run is UNKNOWN with a PAUSE claim until the worker's retry
+# (or a pause, the emergency stop or reconcile) settles it.
+PAUSE_UNCONFIRMED: Final = "PAUSE_UNCONFIRMED"
+_STOP_UNCONFIRMED: Final = (
+    "The ad was paused while it was being activated, but Meta did not confirm the pause: it may "
+    "still be spending until Meta confirms. The worker keeps retrying the pause."
+)
 
 
 def utc_now() -> datetime:
@@ -1318,8 +1326,20 @@ async def activate(
         )
     except _SupersededError:
         # A pause or stop arrived while this was sent; the campaign may have gone ACTIVE after
-        # the pause did. Pause it again so the pause wins.
-        await _set_status_quietly(rt, claim.token, campaign_id, "PAUSED", run_id)
+        # the pause did. Pause it again so the pause wins, and keep the stop open if Meta did
+        # not confirm it.
+        error = await _repause(rt, claim.token, campaign_id, run_id)
+        if error is not None and await _hold_unconfirmed_stop(
+            db, rt, ctx.tenant_id, run_id, error, ctx.principal.sub
+        ):
+            raise AdRunStateError(
+                _STOP_UNCONFIRMED,
+                details={
+                    "state": AdRunState.UNKNOWN.value,
+                    "state_code": PAUSE_UNCONFIRMED,
+                    "action": action,
+                },
+            ) from None
         raise AdRunStateError(
             "The ad was paused while it was being activated; it stays paused.",
             details={"state": AdRunState.PAUSED.value, "action": action},
@@ -1354,16 +1374,71 @@ async def activate(
     return to_read(done)
 
 
-async def _set_status_quietly(
-    rt: AdsRuntime, token: SecretStr, object_id: str | None, status: MetaStatus, run_id: UUID
-) -> None:
-    if object_id is None:
-        return
+async def _repause(
+    rt: AdsRuntime, token: SecretStr, campaign_id: str | None, run_id: UUID
+) -> MetaAdsError | None:
+    # Returns Meta's error when the pause is not confirmed (refused, or its answer was lost).
+    if campaign_id is None:
+        return None
     try:
-        await rt.api.set_status(token, object_id, status)
-    except MetaAdsError:
-        # The pause that took over keeps the run for the worker's sweep and for reconcile.
-        logger.exception("re-pause after an overtaken activation failed run=%s", run_id)
+        await rt.api.set_status(token, campaign_id, "PAUSED")
+    except MetaAdsError as error:
+        logger.error("re-pause after an overtaken activation unconfirmed run=%s", run_id)
+        return error
+    return None
+
+
+async def _hold_unconfirmed_stop(
+    db: AsyncSession,
+    rt: AdsRuntime,
+    tenant_id: UUID,
+    run_id: UUID,
+    error: MetaAdsError,
+    actor: str,
+) -> bool:
+    """Record that a stop may not hold on Meta: the run goes UNKNOWN/PAUSE_UNCONFIRMED with a
+    PAUSE claim, which the worker retries until Meta confirms.
+
+    Only while the run is still being stopped (PAUSED, or a pause in flight, which this takes
+    over). Returns False, changing nothing, when a later change has taken the run since.
+    """
+    run = await _locked(db, tenant_id, run_id)
+    stopping = run.pending_operation is AdOperation.PAUSE or (
+        run.state is AdRunState.PAUSED and run.pending_operation is None
+    )
+    if not stopping:
+        await db.rollback()
+        return False
+    now = rt.clock()
+    requested_by = run.pending_by if run.pending_operation is AdOperation.PAUSE else run.paused_by
+    run.pending_operation = AdOperation.PAUSE
+    run.pending_step = None
+    run.pending_claim = uuid4()
+    run.pending_since = now
+    run.pending_by = requested_by
+    run.state = AdRunState.UNKNOWN
+    run.state_code = PAUSE_UNCONFIRMED
+    run.state_message = _message(_STOP_UNCONFIRMED)
+    run.version += 1
+    run.updated_at = now
+    await _event(
+        db,
+        tenant_id,
+        AdRunAction.OUTCOME_UNKNOWN,
+        actor,
+        run_id=run_id,
+        details={
+            "code": PAUSE_UNCONFIRMED,
+            "operation": AdOperation.PAUSE.value,
+            "cause": "LATE_ACTIVATION",
+            "campaign_id": run.meta_campaign_id,
+            "maybe_applied": error.maybe_applied,
+            **_meta_details(error),
+        },
+    )
+    await db.commit()
+    logger.error("ad run stop unconfirmed after a late activation run=%s", run_id)
+    return True
 
 
 async def pause(
@@ -1394,7 +1469,9 @@ async def pause_run(
     """Pause one run's campaign; shared by the API, the emergency stop and the worker.
 
     Takes over any change in flight. Returns True when Meta confirmed the pause (or nothing on
-    Meta was ever activated), False when its answer was lost (the run is UNKNOWN).
+    Meta was ever activated), False when its answer was lost (the run is UNKNOWN) or, for the
+    worker (actor None), when a pause claimed under ADS_IN_FLIGHT_GRACE_SECONDS ago is left
+    to finish: another sweep may be sending it, and a missed one waits that long to retry.
 
     Raises:
         MetaAdsRefusedError: Meta refused (the run keeps its state, with a state_code).
@@ -1408,8 +1485,15 @@ async def pause_run(
         # Everything on Meta was created PAUSED and never activated, or it is paused already.
         await db.rollback()
         return True
+    retrying = run.pending_operation is AdOperation.PAUSE
+    if actor is None and retrying and _in_grace(run, rt):
+        await db.rollback()
+        return False
+    # A retried stop stays the person's who asked for it; the event names the worker.
+    requested_by = run.pending_by if retrying and actor is None else actor
+    unconfirmed = run.state_code if run.state is AdRunState.UNKNOWN else None
     campaign_id = run.meta_campaign_id
-    claim = await _claim_live(db, rt, run, AdOperation.PAUSE, actor)
+    claim = await _claim_live(db, rt, run, AdOperation.PAUSE, requested_by)
 
     async def send() -> None:
         if campaign_id is not None:
@@ -1429,17 +1513,23 @@ async def pause_run(
     done.state_code = None if reason is PauseReason.MANUAL else reason.value
     done.state_message = None
     done.pause_reason = reason
-    done.paused_by = actor
+    done.paused_by = requested_by
     done.paused_at = rt.clock()
     done.version += 1
     done.updated_at = rt.clock()
+    # confirmed_after: the UNKNOWN code this confirmed pause settles (e.g. PAUSE_UNCONFIRMED).
     await _event(
         db,
         tenant_id,
         AdRunAction.PAUSED,
         actor,
         run_id=run_id,
-        details={"reason": reason.value, "campaign_id": campaign_id},
+        details={
+            "reason": reason.value,
+            "campaign_id": campaign_id,
+            "meta_status": "PAUSED",
+            "confirmed_after": unconfirmed,
+        },
     )
     await db.commit()
     logger.warning("ad run paused run=%s tenant=%s reason=%s", run_id, tenant_id, reason.value)

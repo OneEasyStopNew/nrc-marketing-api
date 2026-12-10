@@ -856,6 +856,149 @@ async def test_a_pause_during_an_activation_wins(
     assert ads.fake.status_of(AdStep.CAMPAIGN) == ["PAUSED"]
 
 
+def _timeout() -> MetaAdsError:
+    return MetaAdsError("Meta answer lost (ReadTimeout)", maybe_applied=True)
+
+
+def _late_activation(
+    ads: Ads,
+    runtime: ad_runs.AdsRuntime,
+    connection: AsyncConnection,
+    run_id: str,
+    *,
+    confirm: bool,
+) -> None:
+    # A person pauses once the ad and ad set are ACTIVE but before the campaign is, so the
+    # campaign goes ACTIVE after the pause. confirm=False: Meta times out on the re-pause.
+    sessions = worker_sessions(connection)
+    original = ads.fake.set_status
+    calls = 0
+
+    async def racing(token: SecretStr, object_id: str, status: MetaStatus) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            async with sessions() as db:
+                await bind_tenant(db, ads.tenant)
+                await ad_runs.pause_run(
+                    db,
+                    runtime,
+                    ads.tenant,
+                    UUID(run_id),
+                    actor="publisher-a",
+                    reason=PauseReason.MANUAL,
+                )
+            if not confirm:
+                ads.fake.errors["set_status:PAUSED"] = [_timeout()]
+        await original(token, object_id, status)
+
+    ads.fake.set_status = racing  # type: ignore[method-assign]  # inject the race
+
+
+def _pauses(ads: Ads) -> int:
+    return ads.fake.calls.count("set_status:PAUSED")
+
+
+async def test_an_unconfirmed_re_pause_after_a_late_activation_is_retried_until_meta_confirms(
+    ads: Ads, runtime: ad_runs.AdsRuntime, connection: AsyncConnection
+) -> None:
+    run = await ads.paused_run()
+    _late_activation(ads, runtime, connection, run["ad_run_id"], confirm=False)
+    sessions = worker_sessions(connection)
+
+    response = await ads.command(run, "activate", "reviewer-a")
+    pending = await ads.read(run["ad_run_id"])
+    live_on_meta = ads.fake.status_of(AdStep.CAMPAIGN)
+    sent = _pauses(ads)
+    # Within ADS_IN_FLIGHT_GRACE_SECONDS the worker leaves the claim alone.
+    too_soon = await ad_runs.pause_due_runs(sessions, runtime)
+    sent_too_soon = _pauses(ads)
+    ads.clock.now += timedelta(minutes=5)
+    ads.fake.errors["set_status:PAUSED"] = [_timeout()]
+    lost_again = await ad_runs.pause_due_runs(sessions, runtime)
+    still_pending = await ads.read(run["ad_run_id"])
+    ads.clock.now += timedelta(minutes=5)
+    confirmed = await ad_runs.pause_due_runs(sessions, runtime)
+    duplicate = await ad_runs.pause_due_runs(sessions, runtime)
+    after = await ads.read(run["ad_run_id"])
+    events = await ads.events(run["ad_run_id"])
+
+    assert response.status_code == 409
+    assert response.json()["details"]["state"] == "UNKNOWN"
+    assert response.json()["details"]["state_code"] == "PAUSE_UNCONFIRMED"
+    # Not PAUSED: the campaign went ACTIVE after the pause and Meta did not confirm the re-pause.
+    assert live_on_meta == ["ACTIVE"]
+    assert pending["state"] == "UNKNOWN"
+    assert pending["state_code"] == "PAUSE_UNCONFIRMED"
+    assert "may still be spending" in pending["state_message"]
+    assert pending["pending_operation"] == "PAUSE"
+    assert (too_soon, sent_too_soon) == (0, sent)
+    assert lost_again == 0
+    assert (still_pending["state"], still_pending["state_code"]) == ("UNKNOWN", "PAUSE_UNCONFIRMED")
+    assert (confirmed, duplicate) == (1, 0)
+    assert _pauses(ads) == sent + 2
+    assert after["state"] == "PAUSED"
+    assert after["state_code"] is None
+    assert after["pending_operation"] is None
+    assert after["pause_reason"] == "MANUAL"
+    assert after["paused_by"] == "publisher-a"
+    assert after["activated_by"] is None
+    assert ads.fake.status_of(AdStep.CAMPAIGN) == ["PAUSED"]
+    held = next(e for e in events if e["details"].get("cause") == "LATE_ACTIVATION")
+    assert (held["action"], held["actor"]) == ("OUTCOME_UNKNOWN", "reviewer-a")
+    assert held["details"]["code"] == "PAUSE_UNCONFIRMED"
+    assert (events[-1]["action"], events[-1]["actor"]) == ("PAUSED", None)
+    assert events[-1]["details"]["confirmed_after"] == "PAUSE_UNCONFIRMED"
+    assert "ACTIVATED" not in _actions(events)
+
+
+async def test_a_confirmed_re_pause_after_a_late_activation_stays_paused(
+    ads: Ads, runtime: ad_runs.AdsRuntime, connection: AsyncConnection
+) -> None:
+    run = await ads.paused_run()
+    _late_activation(ads, runtime, connection, run["ad_run_id"], confirm=True)
+
+    response = await ads.command(run, "activate", "reviewer-a")
+    after = await ads.read(run["ad_run_id"])
+    swept = await ad_runs.pause_due_runs(worker_sessions(connection), runtime)
+
+    assert response.status_code == 409
+    assert response.json()["details"]["state"] == "PAUSED"
+    assert after["state"] == "PAUSED"
+    assert after["state_code"] is None
+    assert after["pending_operation"] is None
+    assert after["pause_reason"] == "MANUAL"
+    assert swept == 0
+    assert ads.fake.status_of(AdStep.CAMPAIGN) == ["PAUSED"]
+
+
+async def test_the_emergency_stop_settles_an_unconfirmed_re_pause(
+    ads: Ads, runtime: ad_runs.AdsRuntime, connection: AsyncConnection
+) -> None:
+    run = await ads.paused_run()
+    _late_activation(ads, runtime, connection, run["ad_run_id"], confirm=False)
+    await ads.command(run, "activate", "reviewer-a")
+
+    stopped = await ads.client.post(
+        f"{API}/ad-controls/stop",
+        headers=ads.headers("admin-a"),
+        json={"reason": "Sponsor asked to halt all recruitment ads"},
+    )
+    sent = _pauses(ads)
+    ads.clock.now += timedelta(minutes=5)
+    swept = await ad_runs.pause_due_runs(worker_sessions(connection), runtime)
+    after = await ads.read(run["ad_run_id"])
+
+    assert stopped.status_code == 200, stopped.text
+    assert stopped.json()["pause_results"] == [
+        {"ad_run_id": run["ad_run_id"], "paused": True, "error_code": None}
+    ]
+    assert after["state"] == "PAUSED"
+    assert after["pause_reason"] == "EMERGENCY_STOP"
+    assert (swept, _pauses(ads)) == (0, sent)
+    assert ads.fake.status_of(AdStep.CAMPAIGN) == ["PAUSED"]
+
+
 # ---- Settings, modes, isolation
 
 
