@@ -149,10 +149,13 @@ async def _prepare(
     image: bool = True,
     image_results: dict[str, RuleResultValue] | None = None,
     image_outcome: Outcome | None = None,
+    post_format: str = "feed_image",
 ) -> dict[str, Any]:
     # A creative whose brief, caption and image are validated (unless told otherwise).
     extra = {} if prompt is None else {"prompt": prompt}
-    creative = await create_creative(client, auth, world.a, sub=sub, **extra)
+    creative = await create_creative(
+        client, auth, world.a, sub=sub, post_format=post_format, **extra
+    )
     worker = worker_sessions(connection)
     await validate(client, auth, world.a.tenant_id, creative["id"], 1, "brief", worker, sub=sub)
     if caption_run:
@@ -612,20 +615,34 @@ async def test_needs_review_without_a_rule_to_resolve_stays_blocked(
     assert _codes(view) == ["VALIDATION_UNRESOLVED"]
 
 
+# A Story image is published as an image, so it is gated like a feed image (NRC-32).
+IMAGE_FORMATS = pytest.mark.parametrize("post_format", ["feed_image", "story_image"])
+
+
+@IMAGE_FORMATS
 async def test_without_an_image_the_version_cannot_be_approved(
-    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    post_format: str,
 ) -> None:
-    creative = await _prepare(client, auth, connection, world, image=False)
+    creative = await _prepare(client, auth, connection, world, image=False, post_format=post_format)
 
     view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
 
     assert _codes(view) == ["IMAGE_MISSING"]
 
 
+@IMAGE_FORMATS
 async def test_an_image_without_a_stored_validation_cannot_be_approved(
-    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    post_format: str,
 ) -> None:
-    creative = await _prepare(client, auth, connection, world, image=False)
+    creative = await _prepare(client, auth, connection, world, image=False, post_format=post_format)
     async with _app_db(connection, world.a.tenant_id) as db:
         await add_image(db, world.a, creative["id"], 1)
 
@@ -633,6 +650,45 @@ async def test_an_image_without_a_stored_validation_cannot_be_approved(
     response = await decide(client, auth, world.a.tenant_id, view)
 
     assert _codes(view) == ["IMAGE_NOT_VALIDATED"]
+    assert view["approvable"] is False
+    assert response.status_code == 409
+
+
+@IMAGE_FORMATS
+async def test_an_image_with_a_passing_validation_is_approved(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    post_format: str,
+) -> None:
+    creative = await _prepare(client, auth, connection, world, post_format=post_format)
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    response = await decide(client, auth, world.a.tenant_id, view)
+
+    assert _codes(view) == []
+    assert view["manifest"]["placement"]["post_format"] == post_format
+    assert "image" in {run["input_kind"] for run in view["manifest"]["validation_runs"]}
+    assert response.status_code == 201, response.text
+
+
+async def test_a_failed_story_image_blocks_approval(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    creative = await _prepare(
+        client,
+        auth,
+        connection,
+        world,
+        image_results={"REC-09": RuleResultValue.FAIL},
+        post_format="story_image",
+    )
+
+    view = await get_manifest(client, auth, world.a.tenant_id, creative["id"])
+    response = await decide(client, auth, world.a.tenant_id, view)
+
+    assert _codes(view) == ["VALIDATION_FAILED"]
     assert response.status_code == 409
 
 
