@@ -8,11 +8,11 @@ before, otherwise the run's own pause_reason (MANUAL when none was recorded).
 CREATE OR REPLACE keeps the signature, so the REVOKE from PUBLIC and the worker's EXECUTE from
 cffa90ce0c04 stay; downgrade puts that revision's body back. No table changes.
 
-down_revision is main's head today; it gets re-pointed to the end of the release chain before
-merge.
+down_revision is the end of the release chain (NRC-65 IRB optional, 057e0b4c6512), so the
+worker retry can be tested on staging with the chain.
 
 Revision ID: ad2b660b76ec
-Revises: 46b9077ad6c3
+Revises: 057e0b4c6512
 Create Date: 2026-12-10 10:42:49.823385
 """
 
@@ -21,7 +21,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "ad2b660b76ec"
-down_revision: str | None = "46b9077ad6c3"
+down_revision: str | None = "057e0b4c6512"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
