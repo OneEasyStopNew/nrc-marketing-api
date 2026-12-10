@@ -530,10 +530,10 @@ def test_production_meta_callback_is_on_the_prod_stage(monkeypatch: pytest.Monke
 
 
 def test_production_replicas() -> None:
-    # API 2 for availability; workers as before go-live; the media worker waits for GuardDuty.
+    # API 2 for availability; one of each worker (GuardDuty scans prod uploads from 12 Dec).
     assert _replicas("api") == 2
     assert _replicas("worker") == 1
-    assert _replicas("mediaWorker") == 0
+    assert _replicas("mediaWorker") == 1
     assert _replicas("policyWorker") == 1
     assert _ad_spend_value(PRODUCTION, "enabled") == "false"
 

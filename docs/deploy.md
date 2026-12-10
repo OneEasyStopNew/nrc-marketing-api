@@ -236,11 +236,13 @@ deploy, before CI and again in the deploy job, while any is left, and names the 
 - `GENERATION_DAILY_CREDIT_CEILING_PER_TENANT=20` (the app's default, staging has 100) and
   `APPROVAL_VALIDITY_DAYS` at the default 30 (staging's 1 was for demos).
 - Replicas: API 2 with its PDB; connector worker 1 and policy worker 1, as in staging (leases
-  make a second connector worker safe if the backlog needs it); media worker 0 until GuardDuty
-  Malware Protection for S3 is confirmed on the prod media and policy buckets. Until then uploads
-  and policy sources stay `QUARANTINED`. Resources are the chart defaults, as in staging.
-- Network policies off until the VPC CNI network policy agent is confirmed on in `nrc-prod`; the
-  CIDRs are set.
+  make a second connector worker safe if the backlog needs it); media worker 1, since the
+  12 Dec apply creates the GuardDuty scan plans on the prod media and policy buckets (Prabhu,
+  10 Dec). Resources are the chart defaults, as in staging.
+- Network policies on: the same apply turns on the VPC CNI network policy agent in `nrc-prod`.
+- Deploy role `nrc-prod-gha-api-deploy` trusts only the `production` GitHub environment, which
+  has required reviewers. The prod Meta app (NRC's own) goes Live once its callbacks are in,
+  aiming for Mon 14 Dec; `META_APP_MODE` moves to live with it.
 
 ## Checking a deploy
 

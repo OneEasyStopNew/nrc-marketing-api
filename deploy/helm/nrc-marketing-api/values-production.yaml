@@ -143,10 +143,9 @@ mediaWorker:
     # Its own ECR repository, tagged <commit>-worker; the deploy workflow stops if it differs
     # from its WORKER_REPOSITORY.
     repository: 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-prod/media-worker
-  # 0, as before go-live, until GuardDuty Malware Protection for S3 is confirmed on the media and
-  # policy buckets: the worker passes a file only on GuardDuty's clean tag. While 0, uploads and
-  # policy sources stay QUARANTINED. Set 1 once Prabhu confirms the scans.
-  replicas: 0
+  # 1: the 12 Dec Terraform apply creates GuardDuty scan plans on the prod media and policy
+  # buckets (Prabhu, 10 Dec). The worker passes a file only on GuardDuty's clean tag.
+  replicas: 1
   serviceAccount:
     # Existing account with the Pod Identity association nrc-prod-pod-media-worker.
     create: false
@@ -165,10 +164,9 @@ policyWorker:
 adSpendSync:
   enabled: false
 
-# Off until the VPC CNI network policy agent is confirmed on in nrc-prod; without it the policies
-# are accepted and silently ignored. The CIDRs are set, so turning it on is one line.
+# On: the 12 Dec apply turns on the VPC CNI network policy agent in nrc-prod (Prabhu, 10 Dec).
 networkPolicy:
-  enabled: false
+  enabled: true
   # The internal ALB's subnets (also the pods' private subnets), the only source of API traffic.
   apiIngressCIDRs: ["10.41.64.0/19", "10.41.96.0/19", "10.41.128.0/19"]
   postgres:
