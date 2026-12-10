@@ -51,14 +51,19 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
 - The caption's code checks run in the request; its semantic rules go to the worker (see
   Caption). Without policy context the legacy bundle rules decide and the caption can't pass.
 - Disclosure rules are the policy rules citing the snapshot clause `required_disclosures`
-  (REC-07). Found in the caption or in an image: PASS (product decision, 10 Dec: for an image
-  post a disclosure in the caption is enough). For an image its NRC-8 rule results count, not
+  (REC-07). Found in the caption or in an image: PASS (product decision by Prabhu on Jira
+  [NRC-40](https://24hlogistics.atlassian.net/browse/NRC-40), 10 Dec: for an image post a
+  disclosure in the caption is enough). For an image its NRC-8 rule results count, not
   its text: REC-07 passed on one image is found. Not in the caption while an image is unread:
   it takes the image's status. Only content where neither has it is flagged (disclosures FAIL).
 - A disclosure found for the content covers the caption's and each image's own disclosure
-  result: their REC-07 FAIL (or review) becomes PASS with the reason "The required disclosure
-  is elsewhere in the content...", its finding is dropped, and their outcome follows the other
-  rules. An outcome held for another reason (a media hold, unsure OCR, missing context) stays.
+  result, only for the rules the decision covers: REC-07 (`CAPTION_OR_IMAGE_RULES`; policy rules
+  have no placement field) and only while the bundle checks it on both `text` and `image`. Their
+  FAIL (or review) becomes PASS with a reason naming the decision; the original result, reason
+  and findings move to the component's (and media check's) `overrides`, and their outcome
+  follows the other rules. An outcome held for another reason (a media hold, unsure OCR, missing
+  context) stays. Any other disclosure rule, or REC-07 checked on the image only, keeps each
+  component's own result: an image that lacks it still fails.
 - A pending mandatory component: `state=RUNNING`, `outcome=null`.
 - NOT_AVAILABLE, EXTRACTION_FAILED or RULES_MISSING: a blocker, and the outcome is at best
   NEEDS_REVIEW. FAIL from any component wins.

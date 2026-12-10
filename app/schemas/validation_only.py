@@ -21,7 +21,7 @@ from app.models.validation_only import (
     WorkflowMode,
 )
 from app.schemas.common import ApiModel, CaptionText, PromptText, RequestModel
-from app.schemas.validations import CoverageGap, Finding, RuleResult
+from app.schemas.validations import CoverageGap, Finding, RuleResult, RuleResultValue
 
 # How many media items each format takes. A Story image takes one image, like a feed image.
 # A carousel format is not in PostFormat yet (NRC-32).
@@ -192,6 +192,29 @@ class ClientCreativeVersionRead(ApiModel):
     created_at: datetime
 
 
+class RuleOverride(ApiModel):
+    """A component's own rule result that a recorded product decision overrode, kept as evidence.
+
+    The rule's entry in rule_results holds the result after the override; this holds what the
+    component itself reported, with its findings, and the decision that allowed the override.
+    """
+
+    rule_id: str
+    original_result: RuleResultValue
+    original_reason: str | None = None
+    findings: list[Finding] = Field(
+        default_factory=list, description="The component's own findings for this rule."
+    )
+    decision: str = Field(description="The recorded decision, with a link to where it is kept.")
+
+
+_OVERRIDES_DESCRIPTION: Final = (
+    "Rule results a recorded product decision overrode (the NRC-40 disclosure decision: a "
+    "disclosure rule approved for the caption or the image, found elsewhere in the content). "
+    "Each keeps the original result, reason and findings; they no longer count in the outcome."
+)
+
+
 class MediaCheck(ApiModel):
     """One media item's own check inside a component: each image of the content, by position."""
 
@@ -220,6 +243,7 @@ class MediaCheck(ApiModel):
         "image_region and region_source ocr (or model_estimate for a vision finding).",
     )
     coverage_gaps: list[CoverageGap] = Field(default_factory=list)
+    overrides: list[RuleOverride] = Field(default_factory=list, description=_OVERRIDES_DESCRIPTION)
 
 
 class ComponentReport(ApiModel):
@@ -247,6 +271,7 @@ class ComponentReport(ApiModel):
         description="Caption: the stored NRC-7 caption validation run it reports. Set when "
         "COMPLETED from a worker run.",
     )
+    overrides: list[RuleOverride] = Field(default_factory=list, description=_OVERRIDES_DESCRIPTION)
 
 
 class ReportBlocker(ApiModel):

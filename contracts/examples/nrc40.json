@@ -162,7 +162,8 @@
           ],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "image",
@@ -176,7 +177,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "video",
@@ -190,7 +192,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "disclosures",
@@ -204,7 +207,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "cross_media",
@@ -218,7 +222,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         }
       ],
       "blockers": [
@@ -351,7 +356,8 @@
           ],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "image",
@@ -377,11 +383,13 @@
               "ocr_engine_version": null,
               "rule_results": [],
               "findings": [],
-              "coverage_gaps": []
+              "coverage_gaps": [],
+              "overrides": []
             }
           ],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "video",
@@ -395,7 +403,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "disclosures",
@@ -417,7 +426,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "cross_media",
@@ -431,7 +441,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         }
       ],
       "blockers": [
@@ -554,7 +565,8 @@
           ],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "image",
@@ -666,11 +678,13 @@
                 }
               ],
               "findings": [],
-              "coverage_gaps": []
+              "coverage_gaps": [],
+              "overrides": []
             }
           ],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "video",
@@ -684,7 +698,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "disclosures",
@@ -706,7 +721,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "cross_media",
@@ -781,7 +797,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         }
       ],
       "blockers": [
@@ -837,7 +854,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "image",
@@ -1039,11 +1057,13 @@
                   "needs_human_decision": false
                 }
               ],
-              "coverage_gaps": []
+              "coverage_gaps": [],
+              "overrides": []
             }
           ],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "video",
@@ -1057,7 +1077,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "disclosures",
@@ -1079,7 +1100,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "cross_media",
@@ -1093,7 +1115,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         }
       ],
       "blockers": [
@@ -1141,7 +1164,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": "b8e1f4c7-2d65-4a93-9c0e-5f7a3d1b6e28",
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "image",
@@ -1155,7 +1179,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "video",
@@ -1169,7 +1194,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "disclosures",
@@ -1191,7 +1217,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "cross_media",
@@ -1205,7 +1232,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         }
       ],
       "blockers": [
@@ -1310,7 +1338,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": "b8e1f4c7-2d65-4a93-9c0e-5f7a3d1b6e28",
-          "validation_run_id": "b8e1f4c7-2d65-4a93-9c0e-5f7a3d1b6e28"
+          "validation_run_id": "b8e1f4c7-2d65-4a93-9c0e-5f7a3d1b6e28",
+          "overrides": []
         },
         {
           "component": "image",
@@ -1324,7 +1353,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "video",
@@ -1338,7 +1368,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "disclosures",
@@ -1360,7 +1391,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "cross_media",
@@ -1374,7 +1406,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         }
       ],
       "blockers": [],
@@ -1496,7 +1529,8 @@
           ],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "image",
@@ -1510,7 +1544,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "video",
@@ -1524,7 +1559,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "disclosures",
@@ -1546,7 +1582,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "cross_media",
@@ -1560,7 +1597,8 @@
           "coverage_gaps": [],
           "media_checks": [],
           "job_id": null,
-          "validation_run_id": null
+          "validation_run_id": null,
+          "overrides": []
         }
       ],
       "blockers": [
@@ -1811,7 +1849,8 @@
             ],
             "media_checks": [],
             "job_id": null,
-            "validation_run_id": null
+            "validation_run_id": null,
+            "overrides": []
           },
           {
             "component": "image",
@@ -1825,7 +1864,8 @@
             "coverage_gaps": [],
             "media_checks": [],
             "job_id": null,
-            "validation_run_id": null
+            "validation_run_id": null,
+            "overrides": []
           },
           {
             "component": "video",
@@ -1839,7 +1879,8 @@
             "coverage_gaps": [],
             "media_checks": [],
             "job_id": null,
-            "validation_run_id": null
+            "validation_run_id": null,
+            "overrides": []
           },
           {
             "component": "disclosures",
@@ -1861,7 +1902,8 @@
             "coverage_gaps": [],
             "media_checks": [],
             "job_id": null,
-            "validation_run_id": null
+            "validation_run_id": null,
+            "overrides": []
           },
           {
             "component": "cross_media",
@@ -1875,7 +1917,8 @@
             "coverage_gaps": [],
             "media_checks": [],
             "job_id": null,
-            "validation_run_id": null
+            "validation_run_id": null,
+            "overrides": []
           }
         ],
         "blockers": [],

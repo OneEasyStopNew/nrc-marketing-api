@@ -1,33 +1,48 @@
-# Where a required disclosure counts in validation-only content (NRC-40, product decision of
-# 10 Dec): in the caption or in an image is enough for an image post, so the caption's and each
-# image's own disclosure FAIL is covered. Only neither is flagged (the disclosures component).
+# Where a required disclosure counts in validation-only content. Product decision by Prabhu on
+# Jira NRC-40, 10 Dec (https://24hlogistics.atlassian.net/browse/NRC-40): for an image post the
+# disclosure in the caption or in an image is enough. Only the rules it covers are overridden.
 
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from typing import Final
 
-from app.models.enums import Outcome
+from app.models.enums import Outcome, ValidationInputKind
 from app.models.validation_only import ComponentKind, ComponentStatus
-from app.schemas.validation_only import MediaCheck
+from app.schemas.policies import PolicyBundleRead
+from app.schemas.validation_only import MediaCheck, RuleOverride
 from app.schemas.validations import Finding, RuleResult, RuleResultValue
 from app.services import rules
 from app.services.validation_only.images import combined
 from app.services.validation_only.ports import ComponentResult
 
-COVERED_REASON: Final = (
-    "The required disclosure is elsewhere in the content (the caption or an image), which is "
-    "enough for an image post."
+DISCLOSURE_DECISION: Final = (
+    "NRC-40 product decision (Prabhu, 10 Dec): for an image post a required disclosure in the "
+    "caption or in an image is enough. https://24hlogistics.atlassian.net/browse/NRC-40"
 )
+COVERED_REASON: Final = (
+    "Covered by the NRC-40 product decision (Prabhu, 10 Dec): the required disclosure is "
+    "elsewhere in the content (the caption or an image), which is enough for an image post. "
+    "This component's own result is kept in overrides."
+)
+# Policy rules carry no placement of their own, so the rules the decision covers are named here.
+# The decision names the study's required research-and-voluntary disclosure (REC-07). Any other
+# disclosure rule keeps each component's own result.
+CAPTION_OR_IMAGE_RULES: Final = frozenset({"REC-07"})
+# And only while the bundle checks the rule on both the caption and the image.
+_CAPTION_AND_IMAGE: Final = frozenset({ValidationInputKind.TEXT, ValidationInputKind.IMAGE})
 # A disclosure result the rest of the content can cover: a FAIL, or one left to a person.
 _COVERABLE: Final = frozenset({RuleResultValue.FAIL, RuleResultValue.NEEDS_REVIEW})
 _UNSETTLED: Final = frozenset({RuleResultValue.NEEDS_REVIEW, RuleResultValue.UNABLE_TO_ASSESS})
 
 
-def with_found_disclosures(results: Sequence[ComponentResult]) -> list[ComponentResult]:
-    """The component results with each disclosure rule the content passes as a whole marked
-    covered on the caption and on every image (see the module comment). Content where the
-    disclosures component did not pass a rule keeps every result as it was."""
-    found = _found(results)
+def with_found_disclosures(
+    results: Sequence[ComponentResult], policy: PolicyBundleRead | None
+) -> list[ComponentResult]:
+    """The component results with each covered disclosure rule the content passes as a whole
+    overridden to PASS on the caption and on every image (see the module comment). The rule's
+    original result, reason and findings stay in the component's overrides. A rule outside the
+    decision, or content where the disclosures component did not pass it, keeps every result."""
+    found = _found(results) & covered_rules(policy)
     if not found:
         return list(results)
     adjusted: list[ComponentResult] = []
@@ -38,10 +53,23 @@ def with_found_disclosures(results: Sequence[ComponentResult]) -> list[Component
             adjusted.append(_covered_component(result, found))
         elif result.component is ComponentKind.IMAGE and result.media_checks:
             checks = [_covered_check(check, found) for check in result.media_checks]
-            adjusted.append(replace(combined(checks), provider=result.provider))
+            image = combined(checks)
+            overrides = tuple(item for check in checks for item in check.overrides)
+            adjusted.append(replace(image, provider=result.provider, overrides=overrides))
         else:
             adjusted.append(result)
     return adjusted
+
+
+def covered_rules(policy: PolicyBundleRead | None) -> frozenset[str]:
+    # The policy's rules the decision allows the caption or an image to cover.
+    if policy is None:
+        return frozenset()
+    return frozenset(
+        rule.rule_id
+        for rule in policy.rules
+        if rule.rule_id in CAPTION_OR_IMAGE_RULES and set(rule.applies_to) >= _CAPTION_AND_IMAGE
+    )
 
 
 def _found(results: Iterable[ComponentResult]) -> frozenset[str]:
@@ -57,45 +85,67 @@ def _found(results: Iterable[ComponentResult]) -> frozenset[str]:
 
 
 def _covered_component(result: ComponentResult, found: frozenset[str]) -> ComponentResult:
-    covered = _covered_results(result.rule_results, found)
-    if covered is None or result.outcome is None:
+    overrides = _overrides(result.rule_results, result.findings, found)
+    if not overrides or result.outcome is None:
         return result
+    covered = _covered_results(result.rule_results, found)
     return replace(
         result,
         outcome=_outcome(result.outcome, result.rule_results, covered),
         rule_results=tuple(covered),
         findings=_kept(result.findings, found),
+        overrides=(*result.overrides, *overrides),
     )
 
 
 def _covered_check(check: MediaCheck, found: frozenset[str]) -> MediaCheck:
-    covered = _covered_results(check.rule_results, found)
-    if check.status is not ComponentStatus.COMPLETED or covered is None or check.outcome is None:
+    overrides = _overrides(check.rule_results, check.findings, found)
+    if check.status is not ComponentStatus.COMPLETED or not overrides or check.outcome is None:
         return check
+    covered = _covered_results(check.rule_results, found)
     return check.model_copy(
         update={
             "outcome": _outcome(check.outcome, check.rule_results, covered),
             "rule_results": covered,
             "findings": list(_kept(check.findings, found)),
+            "overrides": [*check.overrides, *overrides],
         }
     )
 
 
-def _covered_results(
-    results: Sequence[RuleResult], found: frozenset[str]
-) -> list[RuleResult] | None:
-    # None when nothing here is covered, so the result stays exactly as stored.
-    if not any(item.rule_id in found and item.result in _COVERABLE for item in results):
-        return None
+def _is_covered(item: RuleResult, found: frozenset[str]) -> bool:
+    return item.rule_id in found and item.result in _COVERABLE
+
+
+def _overrides(
+    results: Sequence[RuleResult], findings: Sequence[Finding], found: frozenset[str]
+) -> list[RuleOverride]:
+    # The original result, reason and findings of each rule the decision overrides here. Empty
+    # when nothing here is covered, so the result stays exactly as stored.
+    return [
+        RuleOverride(
+            rule_id=item.rule_id,
+            original_result=item.result,
+            original_reason=item.reason,
+            findings=[finding for finding in findings if finding.rule_id == item.rule_id],
+            decision=DISCLOSURE_DECISION,
+        )
+        for item in results
+        if _is_covered(item, found)
+    ]
+
+
+def _covered_results(results: Sequence[RuleResult], found: frozenset[str]) -> list[RuleResult]:
     return [
         item.model_copy(update={"result": RuleResultValue.PASS, "reason": COVERED_REASON})
-        if item.rule_id in found and item.result in _COVERABLE
+        if _is_covered(item, found)
         else item
         for item in results
     ]
 
 
 def _kept(findings: Iterable[Finding], found: frozenset[str]) -> tuple[Finding, ...]:
+    # The findings that still count; an overridden rule's findings move to its override.
     return tuple(finding for finding in findings if finding.rule_id not in found)
 
 

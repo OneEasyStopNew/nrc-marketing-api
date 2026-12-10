@@ -99,8 +99,9 @@ async def run_components(
         if result.component is not kind:
             raise ValueError(f"validator for {kind.value!r} answered for {result.component!r}")
         done[kind] = result
-    # A disclosure found anywhere in the content covers the caption's and images' own results.
-    return with_found_disclosures([done[kind] for kind in ORDER])
+    # A disclosure found anywhere covers the caption's and images' own results, for the rules
+    # the NRC-40 decision covers (see disclosures).
+    return with_found_disclosures([done[kind] for kind in ORDER], subject.policy)
 
 
 def combine(subject: ValidationSubject, results: Sequence[ComponentResult]) -> Combined:
@@ -196,6 +197,7 @@ def to_stored(
             media_checks=list(result.media_checks),
             job_id=result.job_id,
             validation_run_id=result.validation_run_id,
+            overrides=list(result.overrides),
             extracted_text=result.extracted_text,
             provider=result.provider,
         ).model_dump(mode="json")
@@ -221,6 +223,7 @@ def from_stored(stored: Sequence[Mapping[str, object]]) -> dict[ComponentKind, C
             media_checks=tuple(entry.media_checks),
             job_id=entry.job_id,
             validation_run_id=entry.validation_run_id,
+            overrides=tuple(entry.overrides),
         )
         for entry in entries
     }

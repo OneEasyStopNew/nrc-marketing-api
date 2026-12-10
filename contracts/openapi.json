@@ -23904,6 +23904,14 @@
             ],
             "title": "Validation Run Id",
             "description": "Caption: the stored NRC-7 caption validation run it reports. Set when COMPLETED from a worker run."
+          },
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/RuleOverride"
+            },
+            "type": "array",
+            "title": "Overrides",
+            "description": "Rule results a recorded product decision overrode (the NRC-40 disclosure decision: a disclosure rule approved for the caption or the image, found elsewhere in the content). Each keeps the original result, reason and findings; they no longer count in the outcome."
           }
         },
         "type": "object",
@@ -28516,6 +28524,14 @@
             },
             "type": "array",
             "title": "Coverage Gaps"
+          },
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/RuleOverride"
+            },
+            "type": "array",
+            "title": "Overrides",
+            "description": "Rule results a recorded product decision overrode (the NRC-40 disclosure decision: a disclosure rule approved for the caption or the image, found elsewhere in the content). Each keeps the original result, reason and findings; they no longer count in the outcome."
           }
         },
         "type": "object",
@@ -33855,6 +33871,49 @@
           "unable_to_assess"
         ],
         "title": "RuleIssue"
+      },
+      "RuleOverride": {
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "title": "Rule Id"
+          },
+          "original_result": {
+            "$ref": "#/components/schemas/RuleResultValue"
+          },
+          "original_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Reason"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "type": "array",
+            "title": "Findings",
+            "description": "The component's own findings for this rule."
+          },
+          "decision": {
+            "type": "string",
+            "title": "Decision",
+            "description": "The recorded decision, with a link to where it is kept."
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule_id",
+          "original_result",
+          "decision"
+        ],
+        "title": "RuleOverride",
+        "description": "A component's own rule result that a recorded product decision overrode, kept as evidence.\n\nThe rule's entry in rule_results holds the result after the override; this holds what the\ncomponent itself reported, with its findings, and the decision that allowed the override."
       },
       "RuleResult": {
         "properties": {

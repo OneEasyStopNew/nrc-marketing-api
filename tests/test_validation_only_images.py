@@ -22,12 +22,17 @@ from app.core.config import get_settings
 from app.models import CreditReservation, Job, ValidationRun
 from app.models.enums import ExecutionState, PostFormat
 from app.schemas import validation_only as validation_only_schemas
+from app.schemas.policies import PolicyBundleRead
 from app.services.providers.base import ProviderRejectedError
 from app.services.providers.higgsfield import HiggsfieldProvider
 from app.services.providers.ocr import OcrResult, OcrWord
 from app.services.providers.simulator import SimulatedImageProvider
 from app.services.validation_only.components import CROSS_MEDIA_PROVIDER
-from app.services.validation_only.disclosures import COVERED_REASON
+from app.services.validation_only.disclosures import (
+    COVERED_REASON,
+    DISCLOSURE_DECISION,
+    covered_rules,
+)
 from app.services.validation_only.images import IMAGE_WAITS_ON
 from app.services.validations import IMAGE_JOB_KIND
 from scripts.import_policy_graph import PolicyGraphImport, import_policy_graph, load_synthetic_graph
@@ -542,8 +547,8 @@ async def test_a_claim_split_between_image_and_caption_fails_the_report(
     assert done["outcome"] == "FAIL"
 
 
-# ---- Disclosures (product decision, 10 Dec): the caption or the image is enough for an image
-# post; only content where neither has it is flagged.
+# ---- Disclosures (product decision by Prabhu on Jira NRC-40, 10 Dec): the caption or the image
+# is enough for an image post, for the rules the decision covers; only neither is flagged.
 
 
 def _disclosure_result(results: object) -> dict[str, Any]:
@@ -575,6 +580,12 @@ async def test_a_disclosure_in_the_caption_only_passes_the_image_post(
     covered = _disclosure_result(check["rule_results"])
     assert (covered["result"], covered["reason"]) == ("PASS", COVERED_REASON)
     assert "REC-07" not in {f["rule_id"] for f in check["findings"]}
+    # The image's own result and finding stay as evidence of the override.
+    [override] = check["overrides"]
+    assert (override["rule_id"], override["original_result"]) == ("REC-07", "FAIL")
+    assert override["decision"] == DISCLOSURE_DECISION
+    assert [f["rule_id"] for f in override["findings"]] == ["REC-07"]
+    assert _image_component(done)["overrides"] == [override]
     assert (check["outcome"], _image_component(done)["outcome"]) == ("PASS", "PASS")
     assert _component(done, "disclosures")["outcome"] == "PASS"
     assert (done["outcome"], done["ready_for_approval"]) == ("PASS", True)
@@ -598,6 +609,9 @@ async def test_a_disclosure_in_the_image_only_passes_the_image_post(
     covered = _disclosure_result(caption["rule_results"])
     assert (covered["result"], covered["reason"]) == ("PASS", COVERED_REASON)
     assert "REC-07" not in {f["rule_id"] for f in caption["findings"]}
+    [override] = caption["overrides"]
+    assert (override["rule_id"], override["original_result"]) == ("REC-07", "FAIL")
+    assert [f["rule_id"] for f in override["findings"]] == ["REC-07"]
     assert caption["outcome"] == "PASS"
     assert _disclosure_result(_image_component(done)["rule_results"])["result"] == "PASS"
     assert _component(done, "disclosures")["outcome"] == "PASS"
@@ -626,8 +640,77 @@ async def test_a_disclosure_in_neither_the_caption_nor_the_image_is_flagged(
     assert _disclosure_result(_component(done, "caption")["rule_results"])["result"] == "FAIL"
     [check] = _image_component(done)["media_checks"]
     assert _disclosure_result(check["rule_results"])["result"] == "FAIL"
+    assert "REC-07" in {f["rule_id"] for f in check["findings"]}
+    assert check["overrides"] == []
+    assert _component(done, "caption")["overrides"] == []
     assert (done["outcome"], done["ready_for_approval"]) == ("FAIL", False)
     assert ("OUTCOME_FAIL", None) in _blockers(done)
+
+
+@pytest.mark.parametrize(
+    ("rule_id", "applies_to", "covered"),
+    [
+        ("REC-07", ["text", "image"], {"REC-07"}),
+        ("REC-07", ["text", "image", "image_text"], {"REC-07"}),
+        ("REC-07", ["image"], set()),
+        ("REC-07", ["text"], set()),
+        # A disclosure rule the decision does not name keeps each component's own result.
+        ("REC-77", ["text", "image"], set()),
+    ],
+)
+def test_the_decision_covers_only_its_named_rules_checked_on_caption_and_image(
+    rule_id: str, applies_to: list[str], covered: set[str]
+) -> None:
+    [base] = [rule for rule in demo_policy_rules() if rule["rule_id"] == "REC-07"]
+    policy = PolicyBundleRead.model_validate(
+        {
+            "policy_bundle_id": uuid4(),
+            "version": 1,
+            "name": "[SYNTHETIC] Policy v1",
+            "source_ref": "synthetic:test",
+            "is_synthetic": True,
+            "approved_by": "synthetic-fixture",
+            "approved_at": "2026-12-10T00:00:00Z",
+            "rules": [{**base, "rule_id": rule_id, "applies_to": applies_to}],
+        }
+    )
+
+    assert covered_rules(policy) == covered
+    assert covered_rules(None) == frozenset()
+
+
+@CAPTION_CAN_PASS
+async def test_a_disclosure_the_policy_requires_in_the_image_still_fails_with_only_the_caption(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    graph: PolicyGraphImport,
+) -> None:
+    # The control: a bundle that checks REC-07 on the image only. The decision covers a rule
+    # approved for the caption or the image, so the caption's disclosure can't stand in here.
+    image_only = [
+        {**rule, "applies_to": ["image"]} if rule["rule_id"] == "REC-07" else rule
+        for rule in demo_policy_rules()
+    ]
+    async with as_tenant_owner(connection, world.a.tenant_id):
+        bundle = await add_policy_bundle(connection, world.a.tenant_id, 2, rules=image_only)
+    async with owner_session(connection, world.a.tenant_id) as db:
+        await import_policy_graph(db, world.a.tenant_id, bundle, graph)
+    rig = make_rig(ocr_of(ELIGIBILITY))
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset], caption=CAPTION)
+
+    _, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
+
+    assert done["policy_bundle_version"] == 2
+    [check] = _image_component(done)["media_checks"]
+    assert _disclosure_result(check["rule_results"])["result"] == "FAIL"
+    assert "REC-07" in {f["rule_id"] for f in check["findings"]}
+    assert check["overrides"] == []
+    assert _image_component(done)["outcome"] == "FAIL"
+    assert (done["outcome"], done["ready_for_approval"]) == ("FAIL", False)
 
 
 @CAPTION_CAN_PASS

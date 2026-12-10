@@ -19,7 +19,7 @@ from app.models.enums import Channel, Language, Outcome, PostFormat
 from app.models.validation_only import ComponentKind, ComponentStatus, MediaKind, ProposalTarget
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
-from app.schemas.validation_only import MediaCheck
+from app.schemas.validation_only import MediaCheck, RuleOverride
 from app.schemas.validations import CoverageGap, Finding, RuleResult
 from app.services.approval_invalidations import ClientApprovalInvalidation
 
@@ -101,6 +101,8 @@ class ComponentResult:
     # The worker job checking it (the caption's model check, NRC-7) and the run it stored.
     job_id: UUID | None = None
     validation_run_id: UUID | None = None
+    # Own rule results a recorded product decision overrode, with their findings (disclosures).
+    overrides: tuple[RuleOverride, ...] = ()
 
     def __post_init__(self) -> None:
         if (self.status is ComponentStatus.COMPLETED) != (self.outcome is not None):
