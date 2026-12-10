@@ -102,6 +102,28 @@ are different content: another hash, never matched.
 `correction` (proposals, accepts) and `generation` (only after a confirmed opt-in). The
 validation-only flow never writes `generation`.
 
+## Spend caps
+
+These cover the live policy checks (NRC-7 text, NRC-8 image), not the checks above. Figures
+are from Prabhu's cost check on 10 Dec.
+
+| Setting | Default | What happens |
+|---|---|---|
+| `VALIDATION_MAX_COST_USD_PER_CHECK` | 0.05 | Before every model call and Textract read the worker works out the worst case. Above the cap, or a model with no price, the call isn't made and the run needs review (`VALIDATION_COST_LIMIT`). |
+| `VALIDATION_DAILY_BUDGET_USD_PER_TENANT` | 15 | At admission: spend in the last 24 hours (the generation ceiling's window) plus $0.05 for each queued, running or new job. Past it, 429 `VALIDATION_DAILY_BUDGET_REACHED`, retryable. |
+| `VIDEO_VALIDATION_MAX_COST_USD_PER_MINUTE` | 0.50 | Validated only, until video validation (#57) is merged. |
+
+The worst case is the prompt bytes divided by 3 as input tokens, plus image tokens, plus the full
+`VALIDATION_MODEL_MAX_OUTPUT_TOKENS`, at the price in
+`app/services/providers/validation_cost.py`. The Sonnet fallback is checked at its own price.
+Each call's cost (from the model's reported usage, or the estimate if usage is missing or the call
+failed after sending) goes into `validation_spend`: RLS ENABLE + FORCE, insert by
+`marketing_worker`, read by `marketing_app`. Simulated runs are never capped and record nothing.
+
+Example: a caption with 5 rules and 15 evidence passages is about 13 KB of prompt. On Mistral
+Large 3 the worst case is about $0.005; on Sonnet 4.6 about $0.048, just under the cap. Billed
+cost is usually far lower, since the reply rarely uses all 2,000 output tokens.
+
 ## Database
 
 Tables: `client_creatives`, `client_creative_versions`, `client_creative_media`,

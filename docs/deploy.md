@@ -229,6 +229,10 @@ deploy, before CI and again in the deploy job, while any is left, and names the 
   501) and stay in test mode (`LINKEDIN_APP_MODE=development`, `TIKTOK_APP_AUDIT=unaudited`).
 - Ads off (`ADS_MODE=off`, no site presets) and the ad spend sync off until NRC's real ad account
   (NRC-56). `RECRUITMENT_IMPORT_ENABLED` isn't a setting on `main` yet, so it isn't set.
+- Validation spend caps from Prabhu's cost check (10 Dec), same in staging:
+  `VALIDATION_MAX_COST_USD_PER_CHECK=0.05`, `VALIDATION_DAILY_BUDGET_USD_PER_TENANT=15` and
+  `VIDEO_VALIDATION_MAX_COST_USD_PER_MINUTE=0.50` (set, not enforced until video validation is
+  merged). See [validation-only.md](validation-only.md#spend-caps).
 - `GENERATION_DAILY_CREDIT_CEILING_PER_TENANT=20` (the app's default, staging has 100) and
   `APPROVAL_VALIDITY_DAYS` at the default 30 (staging's 1 was for demos).
 - Replicas: API 2 with its PDB; connector worker 1 and policy worker 1, as in staging (leases
