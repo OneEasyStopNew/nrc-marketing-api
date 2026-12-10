@@ -81,6 +81,7 @@ from app.schemas.approvals import (
     ManifestValidationRun,
     RequiredAdjudication,
 )
+from app.schemas.channel_capabilities import Network
 from app.schemas.common import ApiModel
 from app.schemas.policies import PolicySummary
 from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
@@ -91,6 +92,7 @@ from app.services.approval_placement import (
     draft_fits_network,
     missing_fields,
 )
+from app.services.caption_limits import over_limit
 from app.services.image_run_pins import ImageRunPin
 from app.services.validations import input_hash
 
@@ -136,6 +138,8 @@ BLOCKER_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
         "approval covers that account only.",
         BlockerCode.ACCOUNT_FORMAT_NOT_SUPPORTED: "This draft can't go to this account's "
         "network as it is. Drop the account or make a draft for its network.",
+        BlockerCode.CAPTION_TOO_LONG: "The caption is longer than this account's network "
+        "takes. Drop the account or shorten the caption.",
         BlockerCode.CHANNEL_RULES_NOT_CHECKED: "The active policy has a rule for this account's "
         "network that the draft was not checked against. Drop the account or validate a draft "
         "for that network.",
@@ -632,10 +636,13 @@ def with_channel_account(state: VersionState, channel_account_id: UUID | None) -
 def with_channel_accounts(
     state: VersionState, accounts: Sequence[tuple[UUID, Channel]]
 ) -> VersionState:
-    """The state placed on every account the reviewer chose, in order. None or one account is
-    the approval-manifest-v1 manifest (byte for byte as before NRC-68); two or more give
-    approval-manifest-v2 with placement.channel_accounts and no channel_account_id."""
-    if len(accounts) < MIN_MULTI_ACCOUNTS:
+    """The state placed on every account the reviewer chose, in order. None, or one account on
+    the draft's network, is the approval-manifest-v1 manifest (byte for byte as before NRC-68);
+    two or more, or one on another network (a Threads, LinkedIn or X account for a Facebook
+    draft), give approval-manifest-v2 with placement.channel_accounts and no channel_account_id,
+    so the manifest names the account's network."""
+    own_network = state.manifest.placement.channel
+    if not accounts or (len(accounts) < MIN_MULTI_ACCOUNTS and accounts[0][1] is own_network):
         return with_channel_account(state, accounts[0][0] if accounts else None)
     manifest = state.manifest
     placement = ManifestPlacement.model_validate(
@@ -674,7 +681,7 @@ def account_blockers(manifest: ApprovalManifest, now: datetime) -> list[Approval
     single-account manifest: its account is on the draft's own network."""
     placement = manifest.placement
     blockers: list[ApprovalBlocker] = []
-    mime_type = None if manifest.asset is None else manifest.asset.mime_type
+    asset = manifest.asset
     for account in placement.channel_accounts or ():
         if account.channel is placement.channel:
             continue
@@ -682,8 +689,9 @@ def account_blockers(manifest: ApprovalManifest, now: datetime) -> list[Approval
             placement.channel,
             placement.post_format,
             account.channel,
-            mime_type=mime_type,
+            mime_type=None if asset is None else asset.mime_type,
             has_link=placement.destination_url is not None,
+            size_bytes=None if asset is None else asset.size_bytes,
         )
         if not fits:
             blockers.append(
@@ -696,6 +704,17 @@ def account_blockers(manifest: ApprovalManifest, now: datetime) -> list[Approval
                 )
             )
             continue
+        too_long = over_limit(Network(account.channel.value), manifest.content.caption)
+        if too_long is not None:
+            blockers.append(
+                _blocker(
+                    BlockerCode.CAPTION_TOO_LONG,
+                    account_id=account.channel_account_id,
+                    message=f"The caption is {too_long.length} characters as "
+                    f"{account.channel.value} counts them; it takes {too_long.max_chars}. "
+                    f"Drop the account or shorten the caption.",
+                )
+            )
         blockers.extend(
             _for_account(blocker, account.channel_account_id)
             for blocker in media_blockers(manifest.media_authorizations, account.channel, now)

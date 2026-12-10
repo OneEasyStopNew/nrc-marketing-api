@@ -47,10 +47,15 @@ class PolicyLanguage(StrEnum):
 
 
 class Channel(StrEnum):
-    # Networks a creative is made for and a media authorization can cover. FORMAT_SPECS and
-    # TEXT_FORMAT_SPECS say which post formats each channel offers.
+    # Networks a creative is made for, an approval covers and a media authorization can cover.
+    # FORMAT_SPECS and TEXT_FORMAT_SPECS say which post formats each channel offers a creative;
+    # Threads, LinkedIn and X offer none of their own: an approval may cover their accounts for a
+    # Facebook or Instagram draft (app.services.approval_placement.CROSS_NETWORK_FORMATS).
     FACEBOOK = "facebook"
     INSTAGRAM = "instagram"
+    THREADS = "threads"
+    LINKEDIN = "linkedin"
+    X = "x"
 
 
 class PostFormat(StrEnum):

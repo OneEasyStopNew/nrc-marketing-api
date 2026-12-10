@@ -28,7 +28,7 @@ from types import MappingProxyType
 from typing import Final, Self
 from uuid import UUID
 
-from app.models.enums import BriefField, Channel, PostFormat, format_spec
+from app.models.enums import TEXT_POST_FORMATS, BriefField, Channel, PostFormat, format_spec
 from app.schemas.approvals import ManifestPlacement
 from app.schemas.channel_capabilities import ContentType
 from app.services.channel_capabilities import capability_record, format_rule
@@ -50,7 +50,22 @@ REQUIRED_FIELDS: Final = frozenset({PlacementField.CHANNEL_ACCOUNT_ID})
 
 # How a post format is published, to find the network's rule in NRC-31's capability registry.
 _CONTENT_TYPES: Final[Mapping[PostFormat, ContentType]] = MappingProxyType(
-    {PostFormat.FEED_IMAGE: ContentType.IMAGE, PostFormat.STORY_IMAGE: ContentType.STORY}
+    {
+        PostFormat.FEED_IMAGE: ContentType.IMAGE,
+        PostFormat.STORY_IMAGE: ContentType.STORY,
+        PostFormat.TEXT: ContentType.TEXT,
+    }
+)
+# NRC-34, NRC-36, NRC-71: networks with no drafts of their own, and the post formats of a
+# Facebook or Instagram draft an approval may cover there as they are. A text post goes out as
+# the caption alone; a feed image as one image post where the network's image rule takes its type
+# and size. Stories, carousels and video are not offered to them yet.
+CROSS_NETWORK_FORMATS: Final[Mapping[Channel, frozenset[PostFormat]]] = MappingProxyType(
+    {
+        Channel.THREADS: frozenset({PostFormat.TEXT, PostFormat.FEED_IMAGE}),
+        Channel.LINKEDIN: frozenset({PostFormat.TEXT, PostFormat.FEED_IMAGE}),
+        Channel.X: frozenset({PostFormat.TEXT, PostFormat.FEED_IMAGE}),
+    }
 )
 
 
@@ -134,15 +149,26 @@ def draft_fits_network(
     *,
     mime_type: str | None,
     has_link: bool,
+    size_bytes: int | None = None,
 ) -> bool:
     """Whether a draft made for channel can also be posted as is to an account on network
     (NRC-68). Conservative: the same post format must exist on that network with the same pixel
     size, the draft's image type (as generated, and as stored when known) must be one the
     network takes for that post, and the draft must carry no link field the network refuses.
     An Instagram image draft therefore fits a Facebook Page; a Facebook draft never fits
-    Instagram (PNG, and link fields Instagram has no place for)."""
+    Instagram (PNG, and link fields Instagram has no place for). Threads, LinkedIn and X take
+    the formats in CROSS_NETWORK_FORMATS (see _fits_without_drafts)."""
     if network is channel:
         return True
+    if network in CROSS_NETWORK_FORMATS:
+        return _fits_without_drafts(
+            channel,
+            post_format,
+            network,
+            mime_type=mime_type,
+            has_link=has_link,
+            size_bytes=size_bytes,
+        )
     draft, target = format_spec(channel, post_format), format_spec(network, post_format)
     if draft is None or target is None:
         return False
@@ -158,3 +184,32 @@ def draft_fits_network(
         return False
     types = {draft.mime_type} if mime_type is None else {draft.mime_type, mime_type}
     return types <= set(rule.mime_types)
+
+
+def _fits_without_drafts(
+    channel: Channel,
+    post_format: PostFormat,
+    network: Channel,
+    *,
+    mime_type: str | None,
+    has_link: bool,
+    size_bytes: int | None,
+) -> bool:
+    # The format must be offered there and built (its capability rule enabled). An image must be
+    # a type and size the network's image rule takes. A draft with a link does not fit: these
+    # posts go out without one (NRC-14 posts no link yet).
+    if post_format not in CROSS_NETWORK_FORMATS[network] or has_link:
+        return False
+    record = capability_record(network.value)
+    rule = None if record is None else format_rule(record, _CONTENT_TYPES[post_format])
+    if rule is None or not rule.enabled:
+        return False
+    if post_format in TEXT_POST_FORMATS:
+        return True
+    draft = format_spec(channel, post_format)
+    if draft is None:
+        return False
+    types = {draft.mime_type} if mime_type is None else {draft.mime_type, mime_type}
+    if not types <= set(rule.mime_types):
+        return False
+    return size_bytes is None or rule.max_bytes is None or size_bytes <= rule.max_bytes

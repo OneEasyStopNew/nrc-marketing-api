@@ -60,7 +60,8 @@ class ManifestAccount(ApiModel):
     channel_account_id: UUID
     channel: Channel = Field(
         description="The account's network. An Instagram image draft may also cover Facebook "
-        "Pages; a Facebook draft never covers Instagram accounts."
+        "Pages; a Facebook draft never covers Instagram accounts. Text and feed image drafts "
+        "may also cover Threads, LinkedIn and X accounts where the network takes the image."
     )
 
 
@@ -81,10 +82,11 @@ class ManifestPlacement(ApiModel):
     channel_accounts: list[ManifestAccount] | None = Field(
         default=None,
         exclude_if=_absent,
-        min_length=2,
+        min_length=1,
         max_length=MAX_APPROVAL_ACCOUNTS,
         description="approval-manifest-v2 only: every account the approval covers, in the "
-        "order the reviewer chose them. Absent (not null) from a single-account manifest, so "
+        "order the reviewer chose them; two or more, or one on another network than the "
+        "draft's. Absent (not null) from a manifest for one account on the draft's network, so "
         "its canonical JSON and hash stay as in v1.",
     )
 
@@ -199,6 +201,9 @@ class BlockerCode(StrEnum):
     # NRC-68: the active policy has a rule for a network the draft was not checked against
     # (rule_id, channel_account_id). Drop the account or validate a draft for that network.
     CHANNEL_RULES_NOT_CHECKED = "CHANNEL_RULES_NOT_CHECKED"
+    # NRC-34/36/71: the caption is over the limit of this account's network, counted as it
+    # counts (X weighted 280, Threads 500). channel_account_id names the account.
+    CAPTION_TOO_LONG = "CAPTION_TOO_LONG"
 
 
 class ApprovalBlocker(ApiModel):
@@ -210,7 +215,7 @@ class ApprovalBlocker(ApiModel):
     channel_account_id: UUID | None = Field(
         default=None,
         description="The account this blocker is about (ACCOUNT_FORMAT_NOT_SUPPORTED, "
-        "CHANNEL_RULES_NOT_CHECKED); null when it concerns the draft itself.",
+        "CHANNEL_RULES_NOT_CHECKED, CAPTION_TOO_LONG); null when it concerns the draft itself.",
     )
 
 

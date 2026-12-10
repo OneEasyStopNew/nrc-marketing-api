@@ -38,6 +38,7 @@ from app.models.enums import (
 from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import CapabilityRecord, ContentType, FormatRule, Network
 from app.schemas.uploads import AuthorizationStatus
+from app.services.caption_limits import over_limit
 from app.services.channel_capabilities import capability_record, format_rule, instagram
 from app.services.eligibility import assert_generation_allowed
 from app.services.uploads import authorization_status
@@ -546,7 +547,8 @@ def _check_instagram_image(network: Network, asset: Asset) -> None:
 def check_caption(network: Network, caption: str | None) -> None:
     """Check the network's caption limits: length, hashtags and @mentions.
 
-    Length counts characters (code points); Instagram does not say how it counts emoji.
+    Length is counted as the network counts it (caption_limits: weighted on X, emoji as bytes
+    on Threads, characters elsewhere; Instagram does not say how it counts emoji).
 
     Raises:
         PublicationBlockedError: CAPTION_TOO_LONG, CAPTION_TOO_MANY_HASHTAGS or
@@ -554,10 +556,11 @@ def check_caption(network: Network, caption: str | None) -> None:
     """
     if not caption:
         return
-    record = capability_record(network.value)
-    limit = None if record is None else record.text_max_chars
-    if limit is not None and len(caption) > limit:
-        raise blocked(BlockReason.CAPTION_TOO_LONG, length=len(caption), max_chars=limit)
+    too_long = over_limit(network, caption)
+    if too_long is not None:
+        raise blocked(
+            BlockReason.CAPTION_TOO_LONG, length=too_long.length, max_chars=too_long.max_chars
+        )
     tag_limits = _CAPTION_TAG_LIMITS.get(network)
     if tag_limits is None:
         return

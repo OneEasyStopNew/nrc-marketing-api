@@ -76,7 +76,11 @@ from app.services.approval_gate import (
     with_channel_accounts,
 )
 from app.services.approval_invalidations import StaleFinding, record, record_many
-from app.services.approval_placement import DispatchPlacement, placement_refusal
+from app.services.approval_placement import (
+    CROSS_NETWORK_FORMATS,
+    DispatchPlacement,
+    placement_refusal,
+)
 from app.services.channel_accounts import PUBLISHABLE
 from app.services.creatives import visible_to
 from app.services.study_locks import share_study_lock
@@ -786,20 +790,17 @@ async def _channel_accounts(
     """The accounts a reviewer approves for, in order, with their networks. Each must be one
     they could publish to: in the tenant, visible to them through NRC-31's groups and connected
     (CONNECTED, or TEST_ONLY while the Meta app is in development mode). One account must be on
-    the version's channel; with several (NRC-68) each may be on any network a draft is made for,
-    and the gate decides whether the draft fits it (ACCOUNT_FORMAT_NOT_SUPPORTED). No account is
-    checked later (PLACEMENT_MISSING).
+    the version's channel or a network with no drafts of its own (Threads, LinkedIn, X); with
+    several (NRC-68) each may be on any network a draft is made for. The gate decides whether the
+    draft fits it (ACCOUNT_FORMAT_NOT_SUPPORTED). No account is checked later (PLACEMENT_MISSING).
 
     Raises:
         NotFoundError: anything else, so another tenant's or another group's ids look unknown.
     """
     if not account_ids:
         return []
-    networks = (
-        [AccountChannel(channel.value)]
-        if len(account_ids) == 1
-        else [AccountChannel(item.value) for item in Channel]
-    )
+    allowed = {channel, *CROSS_NETWORK_FORMATS} if len(account_ids) == 1 else set(Channel)
+    networks = [AccountChannel(item.value) for item in Channel if item in allowed]
     rows = await db.execute(
         select(ChannelAccount.id, ChannelAccount.channel).where(
             ChannelAccount.tenant_id == ctx.tenant_id,
