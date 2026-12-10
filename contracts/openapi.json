@@ -11012,7 +11012,7 @@
           "approvals"
         ],
         "summary": "What a reviewer approves, and what blocks it",
-        "description": "The canonical manifest of one creative version (default: the current one): content, placement, image, study snapshot, active policy, latest validation runs and media authorizations, with its SHA-256. An approval covers the channel accounts it was asked for: ask for the manifest with the account the post goes to, show it, and send channel_account_id, manifest_sha256 and latest_sequence back in POST /approvals. NRC-68: repeat channel_account_ids instead to cover up to 10 accounts with one approval (approval-manifest-v2, placement.channel_accounts); one id gives the same v1 manifest and hash as channel_account_id. An Instagram image draft may also cover Facebook Pages; a Facebook draft can't cover Instagram (ACCOUNT_FORMAT_NOT_SUPPORTED), and a policy rule for a network the draft was not checked against blocks it (CHANNEL_RULES_NOT_CHECKED). approvable is false while any blocker remains (PLACEMENT_MISSING without an account); every adjudications_required item must be answered with a reason to approve. More than one account answers 501 NOT_IMPLEMENTED until NRC-68's code lands.",
+        "description": "The canonical manifest of one creative version (default: the current one): content, placement, image, study snapshot, active policy, latest validation runs and media authorizations, with its SHA-256. An approval covers the channel accounts it was asked for: ask for the manifest with the account the post goes to, show it, and send channel_account_id, manifest_sha256 and latest_sequence back in POST /approvals. NRC-68: repeat channel_account_ids instead to cover up to 10 accounts with one approval (approval-manifest-v2, placement.channel_accounts); one id gives the same v1 manifest and hash as channel_account_id. An Instagram image draft may also cover Facebook Pages; a Facebook draft can't cover Instagram (ACCOUNT_FORMAT_NOT_SUPPORTED), and a policy rule for a network the draft was not checked against blocks it (CHANNEL_RULES_NOT_CHECKED). approvable is false while any blocker remains (PLACEMENT_MISSING without an account); every adjudications_required item must be answered with a reason to approve.",
         "operationId": "get_approval_manifest",
         "security": [
           {
@@ -11154,16 +11154,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "More than one account, until NRC-68 lands.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
           }
         }
       }
@@ -11255,7 +11245,7 @@
           "approvals"
         ],
         "summary": "Approve, reject or request changes on the exact version shown",
-        "description": "Reviewers only. The server rebuilds the manifest under a lock on the creative and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, details.current_sequence) or, for APPROVE, that names no channel account, has blockers or does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). The manifest hash covers the channel account, so a manifest loaded for one account cannot approve another (409 APPROVAL_MANIFEST_MISMATCH). NRC-68: send channel_account_ids instead of channel_account_id (never both) with the same accounts, in the same order, as the manifest; more than one answers 501 NOT_IMPLEMENTED until NRC-68's code lands. Authors of the content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on the same manifest again, or the same Idempotency-Key, returns the recorded decision with Idempotent-Replayed: true.",
+        "description": "Reviewers only. The server rebuilds the manifest under a lock on the creative and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, details.current_sequence) or, for APPROVE, that names no channel account, has blockers or does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). The manifest hash covers the channel account, so a manifest loaded for one account cannot approve another (409 APPROVAL_MANIFEST_MISMATCH). NRC-68: send channel_account_ids instead of channel_account_id (never both) with the same accounts, in the same order, as the manifest; the decision then covers every one of them (channel_account_ids in the answer). Authors of the content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on the same manifest again, or the same Idempotency-Key, returns the recorded decision with Idempotent-Replayed: true.",
         "operationId": "create_approval",
         "security": [
           {
@@ -11353,16 +11343,6 @@
           },
           "409": {
             "description": "APPROVAL_MANIFEST_MISMATCH, DECISION_CONFLICT, APPROVAL_NOT_ALLOWED or IDEMPOTENCY_KEY_REUSED.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "More than one account, until NRC-68 lands.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12698,7 +12678,7 @@
           "publications"
         ],
         "summary": "Publish one approved version to several accounts at once",
-        "description": "NRC-68. Takes what POST /publications takes, with channel_account_ids (1 to 10, no repeats, each covered by the approval) instead of channel_account_id. Every account is checked first, as POST /publications checks one; if any fails, nothing is created and the answer is 409 PUBLICATION_BATCH_NOT_ALLOWED with details.accounts listing every failing account (channel_account_id, reason, message), so the user can drop them and send again. Otherwise it records one normal publication per account in one transaction and answers with the batch (Location: the batch). Each publication then goes its own way: its own state, outcome and retry (POST /publications/{id}/retry); a failure on one account never resends to another. A retry with the same Idempotency-Key and body returns the original batch with Idempotent-Replayed: true. Answers 501 NOT_IMPLEMENTED until NRC-68's code lands.",
+        "description": "NRC-68. Takes what POST /publications takes, with channel_account_ids (1 to 10, no repeats, each covered by the approval) instead of channel_account_id. Every account is checked first, as POST /publications checks one; if any fails, nothing is created and the answer is 409 PUBLICATION_BATCH_NOT_ALLOWED with details.accounts listing every failing account (channel_account_id, reason, message), so the user can drop them and send again. Otherwise it records one normal publication per account in one transaction and answers with the batch (Location: the batch). Each publication then goes its own way: its own state, outcome and retry (POST /publications/{id}/retry); a failure on one account never resends to another. A retry with the same Idempotency-Key and body returns the original batch with Idempotent-Replayed: true.",
         "operationId": "create_publication_batch",
         "security": [
           {
@@ -12803,16 +12783,6 @@
                 }
               }
             }
-          },
-          "501": {
-            "description": "NOT_IMPLEMENTED until NRC-68's code lands.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
           }
         }
       }
@@ -12823,7 +12793,7 @@
           "publications"
         ],
         "summary": "A batch with every publication's current state",
-        "description": "NRC-68. items keep the request order; counts says how many are in each state. Poll it after POST /publication-batches, or open each publication for its attempts. Answers 501 NOT_IMPLEMENTED until NRC-68's code lands.",
+        "description": "NRC-68. items keep the request order; counts says how many are in each state. Poll it after POST /publication-batches, or open each publication for its attempts. Only the publications you can see are listed and counted.",
         "operationId": "get_publication_batch",
         "security": [
           {
@@ -12897,16 +12867,6 @@
           },
           "404": {
             "description": "Batch not found or not visible to you.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "501": {
-            "description": "NOT_IMPLEMENTED until NRC-68's code lands.",
             "content": {
               "application/json": {
                 "schema": {

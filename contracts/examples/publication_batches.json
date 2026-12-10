@@ -1,5 +1,5 @@
 {
-  "_note": "NRC-68 sample responses for one post to several accounts with one approval and one publish. All data is synthetic; ids, hashes and permalinks are made up. Validated against the API schemas by tests/test_contract.py. CONTRACT ONLY: until NRC-68's code lands, POST/GET /publication-batches and any approval call with more than one account answer 501 NOT_IMPLEMENTED (example not_implemented_yet); one account works as before. Flow: GET approval-manifest with channel_account_ids repeated per account -> POST /approvals with the same channel_account_ids, manifest_sha256 and expected_sequence -> POST /publication-batches with channel_account_ids -> poll GET /publication-batches/{batch_id}. Each item is a normal publication: retry a failed one with POST /publications/{id}/retry; the others are never touched. See docs/publication-batches.md.",
+  "_note": "NRC-68 sample responses for one post to several accounts with one approval and one publish. All data is synthetic; ids, hashes and permalinks are made up. Validated against the API schemas by tests/test_contract.py. One account works as before. Flow: GET approval-manifest with channel_account_ids repeated per account -> POST /approvals with the same channel_account_ids, manifest_sha256 and expected_sequence -> POST /publication-batches with channel_account_ids -> poll GET /publication-batches/{batch_id}. Each item is a normal publication: retry a failed one with POST /publications/{id}/retry; the others are never touched. See docs/publication-batches.md.",
   "manifest_two_accounts": {
     "request": "GET /v1/marketing/creatives/8a4c2e6f-1b3d-4f5a-9c7e-2d4f6a8b0c1d/approval-manifest?channel_account_ids=2c4e6a8b-0d1f-4b3c-9e5d-7f9a1b3c5d7e&channel_account_ids=6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f  (Instagram image draft, also going to a Facebook Page)",
     "status": 200,
@@ -494,18 +494,6 @@
           }
         ]
       },
-      "retryable": false
-    }
-  },
-  "not_implemented_yet": {
-    "request": "POST /v1/marketing/publication-batches  (before NRC-68's code lands)",
-    "status": 501,
-    "schema": "ErrorBody",
-    "body": {
-      "code": "NOT_IMPLEMENTED",
-      "message": "Publishing to several accounts at once (NRC-68) is not implemented yet.",
-      "request_id": "req-0a2c4e6b8d1f",
-      "details": null,
       "retryable": false
     }
   }
