@@ -109,6 +109,24 @@ async def test_a_video_job_is_accepted_with_its_options_and_video_settings(
 
 
 @pytest.mark.usefixtures("video_models")
+async def test_a_clip_is_not_blocked_by_image_text_that_was_never_validated(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders, sessions: Sessions
+) -> None:
+    # The draft has image text with no stored result. A picture needs that text to pass; a clip
+    # shows no image text, so only the brief gates it.
+    creative_id = await _creative(
+        client, auth, world.a, sessions, image_text="Learn more", validate_image_text=False
+    )
+
+    clip = await _post_video(client, auth, world, _body(creative_id))
+    picture = await _post_job(client, auth, world, creative_id)
+
+    assert clip.status_code == 202, clip.text
+    assert picture.status_code == 409
+    assert picture.json()["details"]["input_kind"] == "image_text"
+
+
+@pytest.mark.usefixtures("video_models")
 async def test_audio_defaults_to_no_sound(
     client: httpx.AsyncClient,
     world: World,

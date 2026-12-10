@@ -48,13 +48,14 @@ async def submit_slot_free(db: AsyncSession, provider: str, kind: str, settings:
     ends, and counts in-flight jobs of the kind across tenants through provider_in_flight() (a
     SECURITY DEFINER function that returns a count only). Images and clips have separate caps.
     """
-    await db.execute(
-        select(
-            func.pg_advisory_xact_lock(
-                func.hashtextextended(f"{_SUBMIT_LOCK_PREFIX}{provider}:{kind}", 0)
-            )
-        )
+    # Images keep the key they always had, so a worker still on the old version and a new one
+    # exclude each other during a rolling deploy; clips (new) have their own.
+    lock_name = (
+        f"{_SUBMIT_LOCK_PREFIX}{provider}:{kind}"
+        if kind == JobKind.VIDEO_GENERATION
+        else f"{_SUBMIT_LOCK_PREFIX}{provider}"
     )
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(lock_name, 0))))
     in_flight = await db.scalar(select(func.provider_in_flight(provider, kind)))
     cap = (
         settings.video_max_in_flight_per_provider

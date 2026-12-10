@@ -229,8 +229,9 @@ async def _admit_video(
     db: AsyncSession, ctx: TenantContext, data: CreativeJobCreate, settings: Settings
 ) -> tuple[generation_checks.EligibleCreative, _Admission]:
     chosen = video_jobs.choose_model(settings, data.model)
+    # A clip shows no image text, so a draft's text result never blocks it.
     eligible = await generation_checks.assert_generation_eligible(
-        db, ctx, data.creative_id, data.creative_version
+        db, ctx, data.creative_id, data.creative_version, needs_image_text=False
     )
     options = video_jobs.check_options(
         settings, data, chosen, await video_jobs.brief_chars(db, ctx.tenant_id, data)
