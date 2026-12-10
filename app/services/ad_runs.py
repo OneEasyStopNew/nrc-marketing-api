@@ -1501,7 +1501,7 @@ async def pause_run(
 
     try:
         done = await _send_live(
-            db, rt, tenant_id, run_id, claim, send, unknown_code="PAUSE_UNCONFIRMED", actor=actor
+            db, rt, tenant_id, run_id, claim, send, unknown_code=PAUSE_UNCONFIRMED, actor=actor
         )
     except _SupersededError:
         # A later pause took over; it records the outcome. This one reached Meta.
