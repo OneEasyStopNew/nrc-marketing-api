@@ -42,6 +42,7 @@ from app.services.providers.simulator import (
     SimulatedVideoProvider,
     SimulatorScenario,
 )
+from app.workers.common import WorkerConfigError
 from app.workers.connector import (
     COST_ABOVE_LIMIT,
     JOB_CONTENT_MISSING,
@@ -49,6 +50,7 @@ from app.workers.connector import (
     OUTPUT_UNAVAILABLE,
     PROVIDER_STILL_RUNNING,
     build_providers,
+    check_worker_settings,
     provider_key,
     run_once,
 )
@@ -665,6 +667,33 @@ class TestStoredVideoSink:
             with pytest.raises(ProviderOutputUnavailableError, match="temporarily unavailable"):
                 await sink.store(db, job, self._clip(), "simulator", "m")
         assert storage.saved == []
+
+
+@pytest.mark.parametrize(
+    ("models", "bucket", "refused"),
+    [
+        (f"{KLING}", "nrc-test", True),
+        # Without storage no clip is stored, and with no video model no clip is made.
+        (f"{KLING}", "", False),
+        ("", "nrc-test", False),
+    ],
+)
+def test_the_worker_refuses_video_without_a_probe_only_when_it_would_store_clips(
+    models: str, bucket: str, refused: bool
+) -> None:
+    update: dict[str, Any] = {
+        "video_models": tuple(m for m in models.split(",") if m),
+        "video_model": KLING if models else None,
+        "aws_s3_bucket": bucket or None,
+        "video_probe_binary": "no-such-ffprobe",
+    }
+    settings = get_settings().model_copy(update=update)
+
+    if refused:
+        with pytest.raises(WorkerConfigError, match="ffprobe"):
+            check_worker_settings(settings)
+    else:
+        check_worker_settings(settings)
 
 
 def test_every_pinned_video_model_has_a_provider_body_and_a_template() -> None:

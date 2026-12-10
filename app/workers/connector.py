@@ -15,6 +15,7 @@ repeated step is harmless (guarded transitions, the stored provider idempotency 
 
 import asyncio
 import logging
+import shutil
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
@@ -1578,6 +1579,14 @@ def check_worker_settings(settings: Settings) -> None:
         problems.append("IMAGE_READ_TIMEOUT_SECONDS must be below WORKER_LEASE_SECONDS")
     if unknown := unpinned_video_models(settings.enabled_video_models):
         problems.append(f"VIDEO_MODELS names models that are not pinned: {', '.join(unknown)}")
+    if (
+        settings.enabled_video_models
+        and settings.aws_s3_bucket
+        and shutil.which(settings.video_probe_binary) is None
+    ):
+        # Every finished clip is inspected before it is stored; without the tool each one would
+        # retry until its output expires, billed and unusable.
+        problems.append("VIDEO_PROBE_BINARY (ffprobe) is not installed, and video is enabled")
     if problems:
         # Refused at start, never per job; live never falls back to the simulator.
         raise WorkerConfigError(f"Live model settings refused: {'; '.join(problems)}")
