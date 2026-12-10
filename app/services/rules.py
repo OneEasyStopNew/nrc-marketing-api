@@ -459,24 +459,33 @@ def _normalise(value: str) -> str:
     return " ".join(value.split()).casefold()
 
 
-def _phrase_hits(content: RuleContent, text: str) -> list[Hit]:
-    if not content.prohibited_phrases:
-        return []
-    # Whole words by lookaround rather than \b: Unicode-aware (phrases may be Spanish) and right
-    # for a phrase that starts or ends with a symbol. A space in a phrase matches any whitespace
-    # run. Linear: the alternatives are escaped literals.
+def phrase_matches(phrases: Iterable[str], text: str) -> list[re.Match[str]]:
+    """Every whole-word, case-insensitive match of any phrase, in text order.
+
+    Whole words by lookaround rather than \\b: Unicode-aware (phrases may be Spanish) and right
+    for a phrase that starts or ends with a symbol. A space in a phrase matches any whitespace
+    run. A blank phrase is skipped (it would match everywhere). Linear: the alternatives are
+    escaped literals. Offsets are into the original text.
+    """
     alternatives = "|".join(
         r"\s+".join(re.escape(word) for word in phrase.split())
-        for phrase in content.prohibited_phrases
+        for phrase in phrases
+        if phrase.strip()
     )
+    if not alternatives:
+        return []
     pattern = re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)", re.IGNORECASE)
+    return list(pattern.finditer(text))
+
+
+def _phrase_hits(content: RuleContent, text: str) -> list[Hit]:
     return [
         Hit(
             f'Uses a phrase the rule "{content.title}" prohibits.',
             span=TextSpan(start=match.start(), end=match.end()),
             excerpt=match.group(),
         )
-        for match in pattern.finditer(text)
+        for match in phrase_matches(content.prohibited_phrases, text)
     ]
 
 

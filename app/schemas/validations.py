@@ -114,6 +114,33 @@ class CoverageGap(ApiModel):
     reason: str
 
 
+class IrbReason(StrEnum):
+    TERM_FOUND = "TERM_FOUND"
+    STUDY_SETTING = "STUDY_SETTING"
+
+
+class IrbTermSource(StrEnum):
+    BUNDLE_RULE = "BUNDLE_RULE"
+    STUDY_SPONSOR = "STUDY_SPONSOR"
+    STUDY_TERM = "STUDY_TERM"
+
+
+class IrbTerm(ApiModel):
+    text: str = Field(description="The words as they appear in the text.")
+    span: TextSpan
+    source: IrbTermSource
+    rule_id: str | None = Field(default=None, description="Set when source is BUNDLE_RULE.")
+    rule_version: int | None = None
+
+
+class IrbFlag(ApiModel):
+    """ "Needs IRB": a notice beside the outcome. It never changes the outcome or blocks."""
+
+    needed: bool
+    reasons: list[IrbReason]
+    terms: list[IrbTerm]
+
+
 class ValidationRunSummary(ApiModel):
     validation_run_id: UUID
     input_kind: ValidationInputKind
