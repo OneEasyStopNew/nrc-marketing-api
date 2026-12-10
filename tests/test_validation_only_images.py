@@ -5,11 +5,8 @@
 # touches the network, and nothing here generates anything.
 
 import asyncio
-import hashlib
 import json
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
-from io import BytesIO
 from typing import Any
 from uuid import uuid4
 
@@ -17,7 +14,6 @@ import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
-from PIL import Image
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -26,17 +22,14 @@ from app.core.config import get_settings
 from app.models import CreditReservation, Job, ValidationRun
 from app.models.enums import CheckType, ExecutionState, PostFormat
 from app.schemas import validation_only as validation_only_schemas
-from app.services.providers.base import ProviderError, ProviderRejectedError
+from app.services.providers.base import ProviderRejectedError
 from app.services.providers.higgsfield import HiggsfieldProvider
 from app.services.providers.ocr import OcrResult, OcrWord
 from app.services.providers.simulator import SimulatedImageProvider
-from app.services.providers.text_judge import JudgeReply, JudgeRequest
-from app.services.storage import StorageError
 from app.services.validation_only.components import CROSS_MEDIA_PROVIDER
 from app.services.validation_only.disclosures import COVERED_REASON
 from app.services.validation_only.images import IMAGE_WAITS_ON
-from app.services.validations import IMAGE_JOB_KIND, VALIDATION_RUN_EVENT
-from app.workers.connector import ImageValidationHandler, JobRunHandler, run_once
+from app.services.validations import IMAGE_JOB_KIND
 from scripts.import_policy_graph import PolicyGraphImport, import_policy_graph, load_synthetic_graph
 from scripts.seed_demo import demo_policy_rules
 from tests.conftest import (
@@ -50,16 +43,25 @@ from tests.conftest import (
     bind_test_tenant,
     count_rows,
     owner_session,
-    seed_uploaded_asset,
+)
+from tests.validation_only_world import (
+    API,
+    CLEAN,
+    CLIENT,
+    DISCLOSURE,
+    ELIGIBILITY,
+    RISKY,
+    create_client_creative,
+    make_rig,
+    ocr_of,
+    png,
+    refresh_report,
+    report_and_refresh,
+    request_report,
+    run_image_jobs,
+    upload_image,
 )
 
-API = "/v1/marketing"
-CLIENT = f"{API}/client-creatives"
-BUCKET = "synthetic-bucket"
-DISCLOSURE = "This is a research study. Taking part is voluntary."
-ELIGIBILITY = "Adults aged 18 to 75 with high blood pressure may be able to join."
-CLEAN = (ELIGIBILITY, DISCLOSURE)
-RISKY = ("A cure for high blood pressure", *CLEAN)
 # The revision before this ticket's migration (validation-only image runs).
 BEFORE_CLIENT_IMAGE_RUNS = "46b9077ad6c3"
 
@@ -79,200 +81,6 @@ def image_mode_on() -> Iterator[None]:
         get_settings.cache_clear()
         yield
     get_settings.cache_clear()
-
-
-def _png(color: int = 255) -> bytes:
-    out = BytesIO()
-    Image.new("RGB", (20, 10), (color, color, color)).save(out, format="PNG")
-    return out.getvalue()
-
-
-def _ocr_of(*lines: str) -> OcrResult:
-    # Every word of line i gets a box on row i.
-    return OcrResult(
-        lines=tuple(
-            tuple(
-                OcrWord(word, (0.1 * n, 0.1 * row, 0.1 * n + 0.08, 0.1 * row + 0.05), 99.0)
-                for n, word in enumerate(line.split(), start=1)
-            )
-            for row, line in enumerate(lines)
-        ),
-        engine_version="test-ocr",
-        is_simulated=False,
-    )
-
-
-@dataclass
-class ScriptedOcr:
-    """Reads the text scripted for each image's bytes (the default for any other image)."""
-
-    default: OcrResult | ProviderError
-    by_image: dict[bytes, OcrResult] = field(default_factory=dict)
-    images: list[bytes] = field(default_factory=list)
-    engine_version: str = "test-ocr"
-    is_simulated: bool = False
-
-    async def read(self, image: bytes) -> OcrResult:
-        self.images.append(image)
-        outcome = self.by_image.get(image, self.default)
-        if isinstance(outcome, ProviderError):
-            raise outcome
-        return outcome
-
-
-@dataclass
-class FakeStorage:
-    bucket: str = BUCKET
-    objects: dict[str, bytes] = field(default_factory=dict)
-    reads: list[tuple[str, str | None]] = field(default_factory=list)
-
-    async def read(self, key: str, *, version_id: str | None = None) -> bytes:
-        self.reads.append((key, version_id))
-        if key not in self.objects:
-            raise StorageError
-        return self.objects[key]
-
-
-@dataclass
-class PassingJudge:
-    """A non-simulated judge that answers every rule PASS."""
-
-    model_id: str
-    requests: list[JudgeRequest] = field(default_factory=list)
-    is_simulated: bool = False
-
-    async def judge(self, request: JudgeRequest) -> JudgeReply:
-        self.requests.append(request)
-        results = [
-            {"rule_id": rule_id, "result": "PASS", "explanation": "ok", "evidence_node_keys": []}
-            for rule_id in request.rule_ids
-        ]
-        return JudgeReply(
-            raw=json.dumps({"results": results}),
-            model_id=self.model_id,
-            stop_reason="end_turn",
-            input_tokens=None,
-            output_tokens=None,
-            latency_ms=0,
-            is_simulated=False,
-        )
-
-
-@dataclass
-class Rig:
-    ocr: ScriptedOcr
-    storage: FakeStorage = field(default_factory=FakeStorage)
-    text_judge: PassingJudge = field(default_factory=lambda: PassingJudge("text-model"))
-    image_judge: PassingJudge = field(default_factory=lambda: PassingJudge("image-model"))
-
-    def handler(self) -> ImageValidationHandler:
-        return ImageValidationHandler(
-            ocr=self.ocr,
-            text_judge=self.text_judge,
-            image_judge=self.image_judge,
-            storage=self.storage,
-        )
-
-
-def _rig(ocr: OcrResult | ProviderError | None = None) -> Rig:
-    return Rig(ScriptedOcr(ocr if ocr is not None else _ocr_of(*CLEAN)))
-
-
-async def _image(
-    connection: AsyncConnection,
-    world: World,
-    rig: Rig,
-    content: bytes | None = None,
-    **options: Any,
-) -> str:
-    # A READY upload whose stored bytes the fake storage serves.
-    data = content if content is not None else _png()
-    key = f"uploads/{uuid4()}.png"
-    asset = await seed_uploaded_asset(
-        connection,
-        world.a,
-        checksum=hashlib.sha256(data).hexdigest(),
-        size_bytes=len(data),
-        key=key,
-        **options,
-    )
-    rig.storage.objects[key] = data
-    return asset
-
-
-async def _create(
-    client: httpx.AsyncClient,
-    auth: AuthHeaders,
-    world: World,
-    media: list[str],
-    caption: str | None = None,
-) -> str:
-    body: dict[str, Any] = {
-        "study_id": str(world.a.study_id),
-        "language": "en",
-        "channel": "facebook",
-        "post_format": "feed_image",
-        "media_asset_ids": media,
-    }
-    if caption is not None:
-        body["caption"] = caption
-    response = await client.post(
-        CLIENT,
-        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
-        json=body,
-    )
-    assert response.status_code == 201, response.text
-    return str(response.json()["id"])
-
-
-async def _report(
-    client: httpx.AsyncClient, auth: AuthHeaders, world: World, creative: str, version: int = 1
-) -> dict[str, Any]:
-    response = await client.post(
-        f"{CLIENT}/{creative}/validation-reports",
-        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
-        json={"version": version},
-    )
-    assert response.status_code == 201, response.text
-    body: dict[str, Any] = response.json()
-    return body
-
-
-async def _refresh(
-    client: httpx.AsyncClient, auth: AuthHeaders, world: World, creative: str, report: str
-) -> dict[str, Any]:
-    response = await client.post(
-        f"{CLIENT}/{creative}/validation-reports/{report}/refresh",
-        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
-        json={},
-    )
-    assert response.status_code == 200, response.text
-    body: dict[str, Any] = response.json()
-    return body
-
-
-async def _work(sessions: Sessions, rig: Rig) -> int:
-    return await run_once(
-        sessions,
-        {},
-        None,
-        get_settings(),
-        event_handlers={VALIDATION_RUN_EVENT: JobRunHandler({IMAGE_JOB_KIND: rig.handler()})},
-    )
-
-
-async def _checked(
-    client: httpx.AsyncClient,
-    auth: AuthHeaders,
-    world: World,
-    sessions: Sessions,
-    rig: Rig,
-    creative: str,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    # Report, let the worker run the image job(s), refresh: the running and the settled report.
-    running = await _report(client, auth, world, creative)
-    await _work(sessions, rig)
-    return running, await _refresh(client, auth, world, creative, running["report_id"])
 
 
 def _image_component(report: dict[str, Any]) -> dict[str, Any]:
@@ -324,11 +132,11 @@ async def test_a_clean_upload_is_checked_by_nrc8_and_its_stored_run_makes_the_re
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     generation_calls = _forbid_generation(monkeypatch)
-    rig = _rig()
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset])
+    rig = make_rig()
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset])
 
-    running, done = await _checked(client, auth, world, sessions, rig, creative)
+    running, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
 
     # While the job runs, the report waits for it and says which job.
     assert (running["state"], running["outcome"]) == ("RUNNING", None)
@@ -378,11 +186,11 @@ async def test_a_prohibited_phrase_in_the_image_fails_the_report_with_ocr_eviden
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    rig = _rig(_ocr_of(*RISKY))
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset])
+    rig = make_rig(ocr_of(*RISKY))
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset])
 
-    _, done = await _checked(client, auth, world, sessions, rig, creative)
+    _, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
 
     assert (done["state"], done["outcome"], done["ready_for_approval"]) == (
         "SUCCEEDED",
@@ -405,11 +213,11 @@ async def test_text_that_could_not_be_read_needs_review_and_never_passes(
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    rig = _rig(ProviderRejectedError("the OCR service refused the image"))
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset])
+    rig = make_rig(ProviderRejectedError("the OCR service refused the image"))
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset])
 
-    _, done = await _checked(client, auth, world, sessions, rig, creative)
+    _, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
 
     assert (done["outcome"], done["ready_for_approval"]) == ("NEEDS_REVIEW", False)
     [check] = _image_component(done)["media_checks"]
@@ -425,14 +233,14 @@ async def test_bytes_that_no_longer_match_the_pin_are_an_extraction_failure(
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    rig = _rig()
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset])
+    rig = make_rig()
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset])
     # The object under the key now holds other bytes than the checksum the upload recorded.
     key = next(iter(rig.storage.objects))
-    rig.storage.objects[key] = _png(10)
+    rig.storage.objects[key] = png(10)
 
-    _, done = await _checked(client, auth, world, sessions, rig, creative)
+    _, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
 
     image = _image_component(done)
     assert (image["status"], image["outcome"]) == ("EXTRACTION_FAILED", None)
@@ -455,11 +263,11 @@ async def test_with_image_validation_off_the_image_is_not_available_and_nothing_
 ) -> None:
     monkeypatch.setenv("IMAGE_VALIDATION_MODE", "off")
     get_settings.cache_clear()
-    rig = _rig()
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset])
+    rig = make_rig()
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset])
 
-    report = await _report(client, auth, world, creative)
+    report = await request_report(client, auth, world, creative)
 
     image = _image_component(report)
     assert (image["status"], image["outcome"]) == ("NOT_AVAILABLE", None)
@@ -475,11 +283,11 @@ async def test_an_image_without_a_storage_version_is_not_checked_and_never_passe
     world: World,
     connection: AsyncConnection,
 ) -> None:
-    rig = _rig()
-    asset = await _image(connection, world, rig, version=None)
-    creative = await _create(client, auth, world, [asset])
+    rig = make_rig()
+    asset = await upload_image(connection, world, rig, version=None)
+    creative = await create_client_creative(client, auth, world, [asset])
 
-    report = await _report(client, auth, world, creative)
+    report = await request_report(client, auth, world, creative)
 
     [check] = _image_component(report)["media_checks"]
     assert check["status"] == "NOT_AVAILABLE"
@@ -498,13 +306,13 @@ async def test_the_same_image_again_reuses_the_stored_run_without_a_new_job(
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    rig = _rig()
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset])
-    _, first = await _checked(client, auth, world, sessions, rig, creative)
-    other = await _create(client, auth, world, [asset])
+    rig = make_rig()
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset])
+    _, first = await report_and_refresh(client, auth, world, sessions, rig, creative)
+    other = await create_client_creative(client, auth, world, [asset])
 
-    again = await _report(client, auth, world, other)
+    again = await request_report(client, auth, world, other)
 
     # Settled at once from the stored run: no job, no second OCR read.
     assert (again["state"], again["outcome"]) == ("SUCCEEDED", "PASS")
@@ -527,10 +335,10 @@ async def test_a_new_policy_version_checks_the_image_again(
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    rig = _rig()
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset])
-    await _checked(client, auth, world, sessions, rig, creative)
+    rig = make_rig()
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset])
+    await report_and_refresh(client, auth, world, sessions, rig, creative)
     async with as_tenant_owner(connection, world.a.tenant_id):
         bundle = await add_policy_bundle(
             connection, world.a.tenant_id, 2, rules=demo_policy_rules()
@@ -538,7 +346,7 @@ async def test_a_new_policy_version_checks_the_image_again(
     async with owner_session(connection, world.a.tenant_id) as db:
         await import_policy_graph(db, world.a.tenant_id, bundle, load_synthetic_graph())
 
-    running, done = await _checked(client, auth, world, sessions, rig, creative)
+    running, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
 
     assert running["state"] == "RUNNING"
     assert done["policy_bundle_version"] == 2
@@ -556,10 +364,10 @@ async def test_an_edit_that_keeps_the_image_joins_its_running_check(
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    rig = _rig()
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset], caption=DISCLOSURE)
-    first = await _report(client, auth, world, creative)
+    rig = make_rig()
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset], caption=DISCLOSURE)
+    first = await request_report(client, auth, world, creative)
     edited = await client.post(
         f"{CLIENT}/{creative}/versions",
         headers=auth(
@@ -570,13 +378,13 @@ async def test_an_edit_that_keeps_the_image_joins_its_running_check(
         json={"caption": f"{ELIGIBILITY} {DISCLOSURE}"},
     )
     assert edited.status_code == 201, edited.text
-    second = await _report(client, auth, world, creative, version=2)
+    second = await request_report(client, auth, world, creative, version=2)
 
     [first_check] = _image_component(first)["media_checks"]
     [second_check] = _image_component(second)["media_checks"]
     assert second_check["job_id"] == first_check["job_id"]
-    await _work(sessions, rig)
-    done = await _refresh(client, auth, world, creative, second["report_id"])
+    await run_image_jobs(sessions, rig)
+    done = await refresh_report(client, auth, world, creative, second["report_id"])
 
     [check] = _image_component(done)["media_checks"]
     assert check["status"] == "COMPLETED"
@@ -600,14 +408,14 @@ async def test_each_image_of_a_carousel_is_checked_and_the_strictest_outcome_win
 ) -> None:
     # No carousel post format exists yet (NRC-32): let feed_image take two items for this test.
     monkeypatch.setitem(validation_only_schemas.MAX_MEDIA_BY_FORMAT, PostFormat.FEED_IMAGE, 2)
-    clean_bytes, risky_bytes = _png(255), _png(200)
-    rig = _rig()
-    rig.ocr.by_image[risky_bytes] = _ocr_of(*RISKY)
-    clean = await _image(connection, world, rig, clean_bytes)
-    risky = await _image(connection, world, rig, risky_bytes)
-    creative = await _create(client, auth, world, [clean, risky])
+    clean_bytes, risky_bytes = png(255), png(200)
+    rig = make_rig()
+    rig.ocr.by_image[risky_bytes] = ocr_of(*RISKY)
+    clean = await upload_image(connection, world, rig, clean_bytes)
+    risky = await upload_image(connection, world, rig, risky_bytes)
+    creative = await create_client_creative(client, auth, world, [clean, risky])
 
-    running, done = await _checked(client, auth, world, sessions, rig, creative)
+    running, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
 
     assert len({c["job_id"] for c in _image_component(running)["media_checks"]}) == 2
     image = _image_component(done)
@@ -659,11 +467,11 @@ async def test_an_image_and_a_clean_caption_read_together_pass_end_to_end(
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    rig = _rig()
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset], caption=CAPTION)
+    rig = make_rig()
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset], caption=CAPTION)
 
-    running, done = await _checked(client, auth, world, sessions, rig, creative)
+    running, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
 
     # It waits for the image's text, then reads it with the caption.
     waiting = _component(running, "cross_media")
@@ -703,14 +511,14 @@ async def test_age_ranges_that_differ_between_caption_and_image_fail_the_report(
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    rig = _rig()
-    asset = await _image(connection, world, rig)
+    rig = make_rig()
+    asset = await upload_image(connection, world, rig)
     # Ages 30 to 75 in the caption (inside the approved range: a review on its own), 18 to 75 on
     # the image (approved): together the content contradicts itself.
     caption = f"Adults aged 30 to 75 with high blood pressure may be able to join. {DISCLOSURE}"
-    creative = await _create(client, auth, world, [asset], caption=caption)
+    creative = await create_client_creative(client, auth, world, [asset], caption=caption)
 
-    _, done = await _checked(client, auth, world, sessions, rig, creative)
+    _, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
 
     assert _component(done, "caption")["outcome"] == "NEEDS_REVIEW"
     assert _component(done, "image")["outcome"] == "PASS"
@@ -732,12 +540,12 @@ async def test_a_claim_split_between_image_and_caption_fails_the_report(
     connection: AsyncConnection,
 ) -> None:
     # "FREE" ends the image, "Treatment" starts the caption: neither breaks a rule alone.
-    rig = _rig(_ocr_of(*CLEAN, "Ask about FREE"))
-    asset = await _image(connection, world, rig)
+    rig = make_rig(ocr_of(*CLEAN, "Ask about FREE"))
+    asset = await upload_image(connection, world, rig)
     caption = f"Treatment and parking are covered. {CAPTION}"
-    creative = await _create(client, auth, world, [asset], caption=caption)
+    creative = await create_client_creative(client, auth, world, [asset], caption=caption)
 
-    _, done = await _checked(client, auth, world, sessions, rig, creative)
+    _, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
 
     assert _component(done, "caption")["outcome"] == "PASS"
     assert _component(done, "image")["outcome"] == "PASS"
@@ -753,7 +561,9 @@ async def test_a_claim_split_between_image_and_caption_fails_the_report(
 # post; only content where neither has it is flagged.
 
 
-def _disclosure_result(results: list[dict[str, Any]]) -> dict[str, Any]:
+def _disclosure_result(results: object) -> dict[str, Any]:
+    # A response's rule results, or the stored run's JSONB ones (typed object on the model).
+    assert isinstance(results, list)
     found: dict[str, Any] = next(r for r in results if r["rule_id"] == "REC-07")
     return found
 
@@ -766,11 +576,11 @@ async def test_a_disclosure_in_the_caption_only_passes_the_image_post(
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    rig = _rig(_ocr_of(ELIGIBILITY))
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset], caption=CAPTION)
+    rig = make_rig(ocr_of(ELIGIBILITY))
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset], caption=CAPTION)
 
-    _, done = await _checked(client, auth, world, sessions, rig, creative)
+    _, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
 
     # The image's own run fails REC-07; in the report the caption's disclosure covers it.
     [run] = await _runs(connection, world)
@@ -793,11 +603,11 @@ async def test_a_disclosure_in_the_image_only_passes_the_image_post(
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    rig = _rig()
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset], caption=ELIGIBILITY)
+    rig = make_rig()
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset], caption=ELIGIBILITY)
 
-    _, done = await _checked(client, auth, world, sessions, rig, creative)
+    _, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
 
     caption = _component(done, "caption")
     covered = _disclosure_result(caption["rule_results"])
@@ -817,11 +627,11 @@ async def test_a_disclosure_in_neither_the_caption_nor_the_image_is_flagged(
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    rig = _rig(_ocr_of(ELIGIBILITY))
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset], caption=ELIGIBILITY)
+    rig = make_rig(ocr_of(ELIGIBILITY))
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset], caption=ELIGIBILITY)
 
-    _, done = await _checked(client, auth, world, sessions, rig, creative)
+    _, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
 
     disclosures = _component(done, "disclosures")
     assert (disclosures["outcome"], disclosures["detail"]) == (
@@ -843,11 +653,11 @@ async def test_an_image_whose_text_could_not_be_read_is_never_a_pass_across_medi
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    rig = _rig(ProviderRejectedError("the OCR service refused the image"))
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset], caption=CAPTION)
+    rig = make_rig(ProviderRejectedError("the OCR service refused the image"))
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset], caption=CAPTION)
 
-    _, done = await _checked(client, auth, world, sessions, rig, creative)
+    _, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
 
     assert _component(done, "caption")["outcome"] == "PASS"
     cross = _component(done, "cross_media")
@@ -871,11 +681,11 @@ async def test_image_text_read_with_low_confidence_cannot_pass_across_media(
         lines=((OcrWord("Join", (0.1, 0.1, 0.2, 0.2), 40.0),),),
         engine_version="test-ocr",
     )
-    rig = _rig(unsure)
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset], caption=CAPTION)
+    rig = make_rig(unsure)
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset], caption=CAPTION)
 
-    _, done = await _checked(client, auth, world, sessions, rig, creative)
+    _, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
 
     cross = _component(done, "cross_media")
     assert (cross["status"], cross["outcome"]) == ("COMPLETED", "NEEDS_REVIEW")
@@ -891,11 +701,11 @@ async def test_an_image_without_words_has_nothing_to_read_with_the_caption(
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    rig = _rig(OcrResult(lines=(), engine_version="test-ocr"))
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset], caption=CAPTION)
+    rig = make_rig(OcrResult(lines=(), engine_version="test-ocr"))
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset], caption=CAPTION)
 
-    _, done = await _checked(client, auth, world, sessions, rig, creative)
+    _, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
 
     cross = _component(done, "cross_media")
     assert (cross["status"], cross["outcome"]) == ("COMPLETED", "PASS")
@@ -916,10 +726,10 @@ async def test_another_tenant_cannot_see_the_report_the_job_or_the_run(
     sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
-    rig = _rig()
-    asset = await _image(connection, world, rig)
-    creative = await _create(client, auth, world, [asset])
-    _, done = await _checked(client, auth, world, sessions, rig, creative)
+    rig = make_rig()
+    asset = await upload_image(connection, world, rig)
+    creative = await create_client_creative(client, auth, world, [asset])
+    _, done = await report_and_refresh(client, auth, world, sessions, rig, creative)
     [check] = _image_component(done)["media_checks"]
 
     as_b = auth("creator-b", world.b.tenant_id)
