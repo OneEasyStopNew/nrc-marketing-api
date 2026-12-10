@@ -23,6 +23,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.enums import CreativeKind
 from app.services.approval_placement import DispatchPlacement
 from app.services.approvals import assert_dispatch_allowed
 
@@ -42,6 +43,9 @@ class ApprovalClearance(Protocol):
 
     @property
     def creative_version(self) -> int: ...
+
+    @property
+    def creative_kind(self) -> CreativeKind: ...
 
     @property
     def manifest_sha256(self) -> str: ...

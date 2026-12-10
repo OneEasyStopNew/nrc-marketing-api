@@ -137,6 +137,7 @@ def _in_window(
 ) -> VersionState:
     state = _state([])
     snapshot_id = state.manifest.study.snapshot_id
+    assert snapshot_id is not None
     return replace(
         state, latest_snapshot=LatestSnapshot(snapshot_id, 1, status, starts_at, ends_at)
     )
@@ -311,7 +312,7 @@ def _brief_state(
         id=uuid4(),
         input_kind=ValidationInputKind.BRIEF,
         outcome=outcome,
-        input_hash=input_hash(ValidationInputKind.BRIEF, manifest.content.prompt),
+        input_hash=input_hash(ValidationInputKind.BRIEF, manifest.content.prompt or ""),
         policy_bundle_id=POLICY.policy_bundle_id,
         policy_bundle_version=POLICY.version,
         rule_results=tuple(results),

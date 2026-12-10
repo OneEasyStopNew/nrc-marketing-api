@@ -637,3 +637,84 @@ async def test_rolling_back_client_caption_runs_invalidates_the_reports_that_use
         assert version == CLIENT_CAPTION_RUNS
     finally:
         await owner.dispose()
+
+
+# NRC-40's approvals and publications of validation-only creatives (20261210_c9e4b7a1d3f6).
+CLIENT_APPROVALS: Final = "c9e4b7a1d3f6"
+_CLIENT_APPROVAL_SEED: Final = (
+    *_CLIENT_IMAGE_SEED[:5],
+    "INSERT INTO approvals (id, tenant_id, sequence, decision, manifest, manifest_schema,"
+    " manifest_sha256, approver_sub, approver_roles, adjudications, permission_policy,"
+    " expires_at, client_creative_id, client_creative_version) VALUES (:approval, :tenant, 1,"
+    " 'APPROVE', '{}', 'approval-manifest-client-v1', repeat('d', 64), 'reviewer-a',"
+    " ARRAY['reviewer'], '[]', '{}', now() + interval '1 day', :creative, 1)",
+    "INSERT INTO approval_invalidations (id, tenant_id, approval_id, reason, details, source)"
+    " VALUES (gen_random_uuid(), :tenant, :approval, 'CONTENT_CHANGED', '{}', 'edit')",
+    "INSERT INTO jobs (id, tenant_id, kind, study_snapshot_id, study_snapshot_version, state,"
+    " attempt_count, max_attempts, deadline_at, created_by, client_creative_id,"
+    " client_creative_version) VALUES (:job, :tenant, 'publication', gen_random_uuid(), 1,"
+    " 'QUEUED', 0, 3, now() + interval '1 hour', 'publisher-a', :creative, 1)",
+    "INSERT INTO outbox_events (id, tenant_id, event_type, payload, attempts, job_id)"
+    " VALUES (gen_random_uuid(), :tenant, 'publication.dispatch', '{}', 0, :job)",
+    "INSERT INTO publications (id, tenant_id, approval_id, approval_manifest_hash,"
+    " channel_account_id, channel, content_type, state, publish_now, dispatch_at,"
+    " capability_version, dispatch_authorization, correlation_id, created_by,"
+    " client_creative_id, client_creative_version) VALUES (:publication, :tenant, :approval,"
+    " repeat('d', 64), gen_random_uuid(), 'facebook', 'text', 'QUEUED', true, now(), 'v1',"
+    " '{}', 'rollback', 'publisher-a', :creative, 1)",
+    "INSERT INTO publication_attempts (id, tenant_id, publication_id, number, job_id, state,"
+    " trigger, due_at, created_by) VALUES (gen_random_uuid(), :tenant, :publication, 1, :job,"
+    " 'QUEUED', 'initial', now(), 'publisher-a')",
+)
+
+
+async def test_rolling_back_client_approvals_removes_their_approvals_and_publications(
+    scratch_database: URL,
+) -> None:
+    config = Config(str(ROOT / "alembic.ini"))
+    script = ScriptDirectory.from_config(config).get_revision(CLIENT_APPROVALS)
+    assert script is not None
+    assert script.down_revision == CLIENT_CAPTION_RUNS
+    await asyncio.to_thread(_migrate, scratch_database, CLIENT_APPROVALS)
+    ids = {key: uuid4() for key in ("tenant", "study", "creative", "approval", "job")}
+    ids["publication"] = uuid4()
+    owner = create_async_engine(scratch_database, poolclass=NullPool)
+    try:
+        async with owner.begin() as conn:
+            for statement in _CLIENT_APPROVAL_SEED:
+                await conn.execute(text(statement), ids)
+        # An approval names one creative: never both kinds at once.
+        with pytest.raises(IntegrityError, match="ck_approvals_one_creative"):
+            async with owner.begin() as conn:
+                await conn.execute(
+                    text(
+                        "UPDATE approvals SET creative_id = gen_random_uuid(),"
+                        " creative_version = 1 WHERE id = :approval"
+                    ),
+                    ids,
+                )
+
+        await asyncio.to_thread(_migrate, scratch_database, CLIENT_CAPTION_RUNS, down=True)
+
+        async with owner.connect() as conn:
+            leftovers = await conn.execute(
+                text(
+                    "SELECT (SELECT count(*) FROM approvals),"
+                    " (SELECT count(*) FROM approval_invalidations),"
+                    " (SELECT count(*) FROM publications),"
+                    " (SELECT count(*) FROM publication_attempts),"
+                    " (SELECT count(*) FROM jobs WHERE id = :job),"
+                    " (SELECT count(*) FROM outbox_events WHERE job_id = :job),"
+                    " (SELECT count(*) FROM client_creatives)"
+                ),
+                ids,
+            )
+        # The client rows are gone; the client creative itself stays.
+        assert tuple(leftovers.one()) == (0, 0, 0, 0, 0, 0, 1)
+
+        await asyncio.to_thread(_migrate, scratch_database, CLIENT_APPROVALS)
+        async with owner.connect() as conn:
+            version = await conn.scalar(text("SELECT version_num FROM alembic_version"))
+        assert version == CLIENT_APPROVALS
+    finally:
+        await owner.dispose()

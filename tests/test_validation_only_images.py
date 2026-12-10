@@ -20,7 +20,7 @@ from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 from app.models import CreditReservation, Job, ValidationRun
-from app.models.enums import CheckType, ExecutionState, PostFormat
+from app.models.enums import ExecutionState, PostFormat
 from app.schemas import validation_only as validation_only_schemas
 from app.services.providers.base import ProviderRejectedError
 from app.services.providers.higgsfield import HiggsfieldProvider
@@ -46,12 +46,14 @@ from tests.conftest import (
 )
 from tests.validation_only_world import (
     API,
+    CAPTION,
     CLEAN,
     CLIENT,
     DISCLOSURE,
     ELIGIBILITY,
     RISKY,
     create_client_creative,
+    imagery_judged_rest_by_code,
     make_rig,
     ocr_of,
     png,
@@ -434,24 +436,7 @@ async def test_each_image_of_a_carousel_is_checked_and_the_strictest_outcome_win
 # ---- Caption and image text read together (cross-media).
 
 
-def _imagery_judged_rest_by_code() -> PolicyGraphImport:
-    # Every rule checked by code but the imagery rule (REC-09, images only), which the scripted
-    # vision judge decides: a clean caption can pass in the request and the image on the worker.
-    base = load_synthetic_graph()
-    return base.model_copy(
-        update={
-            "rules": [
-                rule
-                if rule.rule_id == "REC-09"
-                else rule.model_copy(update={"check_type": CheckType.DETERMINISTIC})
-                for rule in base.rules
-            ]
-        }
-    )
-
-
-CAPTION = f"{ELIGIBILITY} {DISCLOSURE}"
-CAPTION_CAN_PASS = pytest.mark.parametrize("graph", [_imagery_judged_rest_by_code()])
+CAPTION_CAN_PASS = pytest.mark.parametrize("graph", [imagery_judged_rest_by_code()])
 
 
 def _component(report: dict[str, Any], name: str) -> dict[str, Any]:

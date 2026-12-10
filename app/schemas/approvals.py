@@ -10,6 +10,8 @@ from pydantic import Field, model_validator
 from app.models.enums import (
     ApprovalDecision,
     Channel,
+    CreativeKind,
+    ExecutionState,
     IdentifiablePerson,
     InvalidationSource,
     Language,
@@ -23,6 +25,8 @@ from app.schemas.common import ApiModel, RequestModel, ReviewText
 from app.schemas.validations import RuleResultValue
 
 MANIFEST_SCHEMA: Final = "approval-manifest-v1"
+# A validation-only creative's manifest (NRC-40): its evidence is the version's validation report.
+CLIENT_MANIFEST_SCHEMA: Final = "approval-manifest-client-v1"
 PERMISSION_POLICY: Final = "approval-permissions-v1"
 # An adjudication must say why the reviewer accepts the item, not just "ok".
 MIN_ADJUDICATION_REASON_CHARS: Final = 20
@@ -44,7 +48,10 @@ class ManifestCreative(ApiModel):
 
 
 class ManifestContent(ApiModel):
-    prompt: str
+    prompt: str | None = Field(
+        description="The generation prompt; null for a validation-only "
+        "creative (nothing is generated)."
+    )
     caption: str | None
     language: Language
     script: str | None = Field(description="No scripts yet (video formats); always null in v1.")
@@ -80,8 +87,11 @@ class ManifestAsset(ApiModel):
 
 class ManifestStudy(ApiModel):
     study_id: UUID
-    snapshot_id: UUID
-    snapshot_version: int
+    snapshot_id: UUID | None = Field(
+        description="The approved snapshot the version was written against. Null only for a "
+        "validation-only version made while the study had none (it can't be approved)."
+    )
+    snapshot_version: int | None
 
 
 class ManifestPolicy(ApiModel):
@@ -97,6 +107,23 @@ class ManifestValidationRun(ApiModel):
     policy_bundle_version: int
 
 
+class ManifestValidationReport(ApiModel):
+    """The validation report a validation-only version is approved on (NRC-40): the newest valid
+    report of the version that checked exactly what the version holds (content hash and pins)."""
+
+    report_id: UUID
+    content_sha256: str
+    state: ExecutionState
+    outcome: Outcome | None
+    ready_for_approval: bool
+    policy_bundle_id: UUID | None
+    policy_bundle_version: int | None
+    study_snapshot_version: int | None
+    validation_run_ids: list[UUID] = Field(
+        description="The stored NRC-7 caption and NRC-8 image runs the report used, sorted."
+    )
+
+
 class ManifestMediaAuthorization(ApiModel):
     upload_id: UUID
     identifiable_person: IdentifiablePerson
@@ -108,7 +135,9 @@ class ManifestMediaAuthorization(ApiModel):
 class ApprovalManifest(ApiModel):
     """What a reviewer approves. Its SHA-256 over canonical JSON is the approval's binding."""
 
-    manifest_schema: Literal["approval-manifest-v1"] = MANIFEST_SCHEMA
+    manifest_schema: Literal["approval-manifest-v1", "approval-manifest-client-v1"] = (
+        MANIFEST_SCHEMA
+    )
     creative: ManifestCreative
     content: ManifestContent
     placement: ManifestPlacement
@@ -120,7 +149,15 @@ class ApprovalManifest(ApiModel):
     )
     media_authorizations: list[ManifestMediaAuthorization] = Field(
         description="Usage authorizations of uploaded media in the version: the upload behind "
-        "an attached image (POST /creatives/{id}/media). Empty for a generated image."
+        "an attached image (POST /creatives/{id}/media), or each upload of a validation-only "
+        "version. Empty for a generated image."
+    )
+    # Left out of the JSON (and so of the hash) when null, so every v1 manifest keeps its hash.
+    validation_report: ManifestValidationReport | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="approval-manifest-client-v1 only: the report the version is approved on "
+        "(null while it has none). Absent from approval-manifest-v1.",
     )
 
 
@@ -173,6 +210,9 @@ class RequiredAdjudication(ApiModel):
 
 
 class ApprovalManifestRead(ApiModel):
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE, description="Which creative creative_id names."
+    )
     creative_id: UUID
     creative_version: int
     manifest: ApprovalManifest
@@ -212,6 +252,11 @@ class AdjudicationCreate(RequestModel):
 
 
 class ApprovalCreate(RequestModel):
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE,
+        description="client_creative: creative_id is a validation-only creative "
+        "(/client-creatives, NRC-40), approved on its validation report.",
+    )
     creative_id: UUID
     creative_version: int = Field(ge=1)
     manifest_sha256: str = Field(pattern=SHA256_PATTERN)
@@ -281,6 +326,9 @@ class ApprovalInvalidationRead(ApiModel):
 
 class ApprovalRead(ApiModel):
     approval_id: UUID
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE, description="Which creative creative_id names."
+    )
     creative_id: UUID
     creative_version: int
     sequence: int

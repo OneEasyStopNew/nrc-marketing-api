@@ -21,6 +21,7 @@ from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
 from app.schemas.validation_only import MediaCheck
 from app.schemas.validations import CoverageGap, Finding, RuleResult
+from app.services.approval_invalidations import ClientApprovalInvalidation
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,4 +272,5 @@ class ValidationOnlyPorts:
     validators: Mapping[ComponentKind, ComponentValidator]
     corrections: CorrectionEngine = field(default_factory=UnavailableCorrectionEngine)
     regeneration: RegenerationHandoff = field(default_factory=UnavailableRegenerationHandoff)
-    change_hooks: Sequence[ContentChangeHook] = ()
+    # NRC-12 approvals of older versions go stale in the edit's transaction (NRC-40 approvals).
+    change_hooks: Sequence[ContentChangeHook] = (ClientApprovalInvalidation(),)

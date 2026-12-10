@@ -37,19 +37,23 @@ JOB_ID_UNLESS_DOMAIN_EVENT = "job_id IS NOT NULL OR event_type ~ '^(policy_bundl
 
 # The rows a validation-only creative (NRC-40) may own: its image checks (NRC-8) and its caption
 # checks (NRC-7). SQL for the one_creative CHECKs; migration f3c7a1d9e5b2 writes the same text.
-CLIENT_JOB_KINDS = "kind IN ('image_validation', 'text_validation')"
+CLIENT_JOB_KINDS = "kind IN ('image_validation', 'text_validation', 'publication')"
 CLIENT_RUN_KINDS = "input_kind IN ('image', 'text')"
 
 
-def one_creative_check(client_only: str) -> str:
-    # jobs and validation_runs: a generated creative version, or a validation-only one (NRC-40)
-    # for the rows client_only allows. Never both, never neither.
+def one_creative_check(client_only: str | None = None) -> str:
+    # A generated creative version, or a validation-only one (NRC-40), never both and never
+    # neither. jobs and validation_runs allow the validation-only owner only for client_only rows.
+    client = (
+        "creative_id IS NULL AND creative_version IS NULL"
+        " AND client_creative_id IS NOT NULL AND client_creative_version IS NOT NULL"
+    )
+    if client_only is not None:
+        client = f"{client} AND {client_only}"
     return (
         "(creative_id IS NOT NULL AND creative_version IS NOT NULL"
         " AND client_creative_id IS NULL AND client_creative_version IS NULL)"
-        " OR (creative_id IS NULL AND creative_version IS NULL"
-        " AND client_creative_id IS NOT NULL AND client_creative_version IS NOT NULL"
-        f" AND {client_only})"
+        f" OR ({client})"
     )
 
 

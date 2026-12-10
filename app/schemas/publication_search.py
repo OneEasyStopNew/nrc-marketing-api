@@ -12,6 +12,7 @@ from uuid import UUID
 from pydantic import AfterValidator, BeforeValidator, Field, model_validator
 
 from app.models.channel_accounts import AccountChannel
+from app.models.enums import CreativeKind
 from app.schemas.common import ApiModel, RequestModel
 
 MAX_SEARCH_CHARS: Final = 200
@@ -150,6 +151,11 @@ class PublicationTargetRead(ApiModel):
 
 class PublicationListItem(ApiModel):
     publication_id: UUID
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE,
+        description="Which creative creative_id names: client_creative for a validation-only "
+        "post (NRC-40).",
+    )
     creative_id: UUID
     creative_version: int
     study_title: str

@@ -38,6 +38,7 @@ from app.models import (
 from app.models.enums import (
     ApprovalDecision,
     Channel,
+    CreativeKind,
     IdentifiablePerson,
     UploadPurpose,
     UploadState,
@@ -110,6 +111,7 @@ class Clearance:
     # Every approved media item in order (NRC-32's carousels have several).
     asset_ids: tuple[UUID, ...]
     placement: DispatchPlacement
+    creative_kind: CreativeKind = CreativeKind.CREATIVE
 
 
 @dataclass

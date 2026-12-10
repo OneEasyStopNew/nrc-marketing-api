@@ -14,12 +14,14 @@ from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.config import get_settings
+from app.models.enums import CheckType
 from app.services.providers.base import ProviderError
 from app.services.providers.ocr import OcrResult, OcrWord
 from app.services.providers.text_judge import JudgeReply, JudgeRequest
 from app.services.storage import StorageError
 from app.services.validations import IMAGE_JOB_KIND, VALIDATION_RUN_EVENT
 from app.workers.connector import ImageValidationHandler, JobRunHandler, run_once
+from scripts.import_policy_graph import PolicyGraphImport, load_synthetic_graph
 from tests.conftest import AuthHeaders, Sessions, World, seed_uploaded_asset
 
 API = "/v1/marketing"
@@ -29,6 +31,7 @@ DISCLOSURE = "This is a research study. Taking part is voluntary."
 ELIGIBILITY = "Adults aged 18 to 75 with high blood pressure may be able to join."
 CLEAN = (ELIGIBILITY, DISCLOSURE)
 RISKY = ("A cure for high blood pressure", *CLEAN)
+CAPTION = f"{ELIGIBILITY} {DISCLOSURE}"
 
 
 def png(color: int = 255) -> bytes:
@@ -156,6 +159,7 @@ async def create_client_creative(
     world: World,
     media: list[str],
     caption: str | None = None,
+    sub: str = "creator-a",
 ) -> str:
     body: dict[str, Any] = {
         "study_id": str(world.a.study_id),
@@ -168,7 +172,7 @@ async def create_client_creative(
         body["caption"] = caption
     response = await client.post(
         CLIENT,
-        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        headers=auth(sub, world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
         json=body,
     )
     assert response.status_code == 201, response.text
@@ -223,3 +227,19 @@ async def report_and_refresh(
     running = await request_report(client, auth, world, creative)
     await run_image_jobs(sessions, rig)
     return running, await refresh_report(client, auth, world, creative, running["report_id"])
+
+
+def imagery_judged_rest_by_code() -> PolicyGraphImport:
+    # Every rule checked by code but the imagery rule (REC-09, images only), which the scripted
+    # vision judge decides: a clean caption can pass in the request and the image on the worker.
+    base = load_synthetic_graph()
+    return base.model_copy(
+        update={
+            "rules": [
+                rule
+                if rule.rule_id == "REC-09"
+                else rule.model_copy(update={"check_type": CheckType.DETERMINISTIC})
+                for rule in base.rules
+            ]
+        }
+    )

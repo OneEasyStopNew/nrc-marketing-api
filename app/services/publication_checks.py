@@ -26,11 +26,28 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ValidationNotPassedError
-from app.models import Asset, Creative, CreativeVersion, MediaUpload, StudySnapshot
-from app.models.enums import IdentifiablePerson, MediaKind, RecruitmentStatus, media_kind
+from app.models import (
+    Asset,
+    ClientCreative,
+    ClientCreativeVersion,
+    Creative,
+    CreativeVersion,
+    MediaUpload,
+    StudySnapshot,
+)
+from app.models.enums import (
+    CreativeKind,
+    IdentifiablePerson,
+    MediaKind,
+    RecruitmentStatus,
+    media_kind,
+)
+from app.schemas.approvals import BlockerCode
 from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import CapabilityRecord, ContentType, FormatRule, Network
 from app.schemas.uploads import AuthorizationStatus
+from app.services.approval_gate import StateLoader, report_gate
+from app.services.approval_gate_client import client_version_state
 from app.services.channel_capabilities import capability_record, format_rule, instagram
 from app.services.eligibility import assert_generation_allowed
 from app.services.uploads import authorization_status
@@ -185,6 +202,8 @@ class ContentTarget:
     asset_ids: tuple[UUID, ...]
     # The account's network: its capability record decides media and caption limits.
     network: Network
+    # Which creative creative_id names: a validation-only one is cleared by its report (NRC-40).
+    creative_kind: CreativeKind = CreativeKind.CREATIVE
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,15 +245,17 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
     Raises:
         PublicationBlockedError: the first check that fails.
     """
+    client = target.creative_kind is CreativeKind.CLIENT_CREATIVE
+    head = ClientCreative if client else Creative
+    version = ClientCreativeVersion if client else CreativeVersion
     row = (
         await db.execute(
-            select(Creative.current_version, Creative.study_id, CreativeVersion.caption)
+            select(head.current_version, head.study_id, version.caption)
             .join(
-                CreativeVersion,
-                (CreativeVersion.creative_id == Creative.id)
-                & (CreativeVersion.version == target.creative_version),
+                version,
+                (version.creative_id == head.id) & (version.version == target.creative_version),
             )
-            .where(Creative.tenant_id == target.tenant_id, Creative.id == target.creative_id)
+            .where(head.tenant_id == target.tenant_id, head.id == target.creative_id)
         )
     ).one_or_none()
     if row is None or row.current_version != target.creative_version:
@@ -250,14 +271,17 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
     )
     if status is not RecruitmentStatus.RECRUITING:
         raise blocked(BlockReason.STUDY_CLOSED)
-    try:
-        await assert_generation_allowed(
-            db, target.tenant_id, target.creative_id, target.creative_version
-        )
-    except ValidationNotPassedError as error:
-        raise blocked(
-            BlockReason.VALIDATION_NOT_CURRENT, status=(error.details or {}).get("status")
-        ) from None
+    if client:
+        await _check_client_report(db, target)
+    else:
+        try:
+            await assert_generation_allowed(
+                db, target.tenant_id, target.creative_id, target.creative_version
+            )
+        except ValidationNotPassedError as error:
+            raise blocked(
+                BlockReason.VALIDATION_NOT_CURRENT, status=(error.details or {}).get("status")
+            ) from None
     story = target.content_type is ContentType.STORY
     if not story:
         # A Story is sent without its caption, so the caption limits do not apply to it.
@@ -270,6 +294,30 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
     return PublishContent(
         study_id=row.study_id, caption=None if story else row.caption, items=items
     )
+
+
+async def _check_client_report(db: AsyncSession, target: ContentTarget) -> None:
+    """A validation-only version is published only while its validation report clears it, by
+    the approval gate's own rule (app.services.approval_gate.report_gate).
+
+    Raises:
+        PublicationBlockedError: VALIDATION_NOT_CURRENT, details.status the gate's blocker
+            code (no active policy: NO_ACTIVE_POLICY).
+    """
+    loader = StateLoader(db, target.tenant_id)
+    state = await client_version_state(
+        db, loader, target.tenant_id, target.creative_id, target.creative_version
+    )
+    if state is None:
+        raise blocked(BlockReason.CREATIVE_EDITED, current_version=None)
+    manifest = state.manifest
+    code = (
+        BlockerCode.NO_ACTIVE_POLICY
+        if manifest.policy is None
+        else report_gate(manifest.validation_report, manifest.policy)
+    )
+    if code is not None:
+        raise blocked(BlockReason.VALIDATION_NOT_CURRENT, status=code.value)
 
 
 def item_limits(
