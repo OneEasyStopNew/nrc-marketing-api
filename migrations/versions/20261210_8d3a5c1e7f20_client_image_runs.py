@@ -33,7 +33,6 @@ down_revision: str | None = "46b9077ad6c3"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-WORKER_ROLE = "marketing_worker"
 # Which rows may belong to a validation-only creative, per table. Constants, never input.
 CLIENT_ONLY: dict[str, str] = {
     "jobs": "kind = 'image_validation'",
@@ -77,11 +76,11 @@ def upgrade() -> None:
             table,
             ["tenant_id", "client_creative_id", "client_creative_version"],
         )
-    op.execute(f"GRANT SELECT ON client_creative_versions TO {WORKER_ROLE}")
+    op.execute("GRANT SELECT ON client_creative_versions TO marketing_worker")
 
 
 def downgrade() -> None:
-    op.execute(f"REVOKE SELECT ON client_creative_versions FROM {WORKER_ROLE}")
+    op.execute("REVOKE SELECT ON client_creative_versions FROM marketing_worker")
     op.execute("DELETE FROM validation_runs WHERE client_creative_id IS NOT NULL")
     op.execute(
         "DELETE FROM outbox_events WHERE job_id IN"

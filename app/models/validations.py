@@ -17,7 +17,6 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
-from app.models.jobs import one_creative_check
 from app.models.enums import (
     ExecutionState,
     Outcome,
@@ -25,6 +24,7 @@ from app.models.enums import (
     ValidationInputKind,
     enum_column,
 )
+from app.models.jobs import one_creative_check
 
 
 class ValidationRun(Base):
