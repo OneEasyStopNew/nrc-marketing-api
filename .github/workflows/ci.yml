@@ -312,8 +312,11 @@ jobs:
           }
           images=(--set image.tag=ci --set mediaWorker.image.tag=ci-worker)
           webhooks_arn=arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-stg-webhooks/0123456789abcdef
+          # Every optional object on, so ads live: the chart refuses an API HPA while
+          # ADS_MODE=simulator (#111).
           helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" \
-            "${images[@]}" --set api.hpa.enabled=true --set worker.keda.enabled=true \
+            "${images[@]}" --set env.ADS_MODE=live \
+            --set api.hpa.enabled=true --set worker.keda.enabled=true \
             --set networkPolicy.enabled=true \
             --set 'networkPolicy.apiIngressCIDRs={10.0.0.0/24}' \
             --set 'networkPolicy.postgres.cidrs={10.0.0.0/16}' \
