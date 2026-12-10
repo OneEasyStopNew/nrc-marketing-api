@@ -77,8 +77,8 @@ PUBLISH_FLOW_NETWORKS: Final = frozenset({Network.FACEBOOK, Network.INSTAGRAM})
 # credentials and no connector). Their accounts show waiting_for_platform_approval.
 WAITING_FOR_PLATFORM_APPROVAL: Final[Mapping[Network, str]] = MappingProxyType(
     {
-        Network.X: "X developer access and the app's OAuth 2.0 credentials are not set up yet; "
-        "the X connector (NRC-71) ships after that.",
+        Network.X: "Waiting for platform access: the X connector (NRC-71) is built, but NRC's "
+        "X app has no X API access and OAuth 2.0 credentials yet.",
     }
 )
 _NOT_BUILT_REASON: Final = "This app does not send posts to this channel yet."
