@@ -1,13 +1,14 @@
 # Studies from the app (NRC-72): create, edit as a new snapshot, and the eClinPro CSV import.
 
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.models import Membership, MembershipStudy
+from app.services.domain_events import STUDY_CHANGED_EVENT
 from tests.conftest import AuthHeaders, World, owner_session, owner_sql
 
 STUDIES = "/v1/marketing/studies"
@@ -97,6 +98,23 @@ async def _snapshots(connection: AsyncConnection, world: World) -> list[Any]:
         "FROM study_snapshots s JOIN studies st ON st.id = s.study_id "
         "WHERE st.external_ref IS NOT NULL ORDER BY st.external_ref, s.version",
     )
+
+
+async def _footprint(connection: AsyncConnection, tenant_id: UUID) -> tuple[Any, ...]:
+    # Everything a study save writes: studies (and their titles), snapshots, study.changed
+    # events and the members given each study. Equal before and after means nothing was saved.
+    [row] = await owner_sql(
+        connection,
+        tenant_id,
+        "SELECT (SELECT count(*) FROM studies) AS studies, "
+        "(SELECT string_agg(external_ref || '=' || title, '|' ORDER BY external_ref) "
+        " FROM studies WHERE external_ref IS NOT NULL) AS titles, "
+        "(SELECT count(*) FROM study_snapshots) AS snapshots, "
+        "(SELECT count(*) FROM outbox_events WHERE event_type = :event) AS events, "
+        "(SELECT count(*) FROM membership_studies) AS grants",
+        {"event": STUDY_CHANGED_EVENT},
+    )
+    return tuple(row)
 
 
 async def test_an_admin_creates_a_study_the_members_can_use(
@@ -256,13 +274,19 @@ async def test_a_csv_is_checked_then_committed_and_a_rerun_is_unchanged(
     auth: AuthHeaders,
     admin: dict[str, str],
 ) -> None:
+    before = await _footprint(connection, world.a.tenant_id)
     dry = await client.post(IMPORT, headers=admin, json=_import(THREE))
     assert dry.status_code == 200, dry.text
-    assert await _snapshots(connection, world) == []
+    assert await _footprint(connection, world.a.tenant_id) == before
 
     committed = await client.post(IMPORT, headers=admin, json=_import(THREE, commit=True))
+    saved = await _footprint(connection, world.a.tenant_id)
     rerun = await client.post(IMPORT, headers=admin, json=_import(THREE, commit=True))
 
+    # The commit adds 3 studies, 3 snapshots and 3 events; the unchanged rerun adds nothing.
+    assert (saved[0] - before[0], saved[2] - before[2], saved[3] - before[3]) == (3, 3, 3)
+    assert saved[4] > before[4]
+    assert await _footprint(connection, world.a.tenant_id) == saved
     report = dry.json()
     assert (report["committed"], report["created"], report["refused"]) == (False, 3, 0)
     assert [row["row"] for row in report["rows"]] == [2, 3, 4]
@@ -280,6 +304,30 @@ async def test_a_csv_is_checked_then_committed_and_a_rerun_is_unchanged(
     assert study["latest_snapshot"]["recruitment_starts_at"].startswith("2026-12-01T00:00:00")
     rows = await _snapshots(connection, world)
     assert {(r.version, r.recorded_via, r.recorded_by) for r in rows} == {(1, "import", "admin-a")}
+
+
+async def test_a_dry_run_over_saved_studies_writes_nothing(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, admin: dict[str, str]
+) -> None:
+    await client.post(IMPORT, headers=admin, json=_import(THREE, commit=True))
+    before = await _footprint(connection, world.a.tenant_id)
+    changed = _csv(
+        _row("ECP-301101", "Migraine study"),
+        _row("ECP-301102", "Asthma study (adults)"),
+        _row("ECP-301104", "Eczema study"),
+    )
+
+    dry = await client.post(IMPORT, headers=admin, json=_import(changed))
+
+    assert dry.status_code == 200, dry.text
+    assert dry.json()["committed"] is False
+    assert [(r["result"], r["version"]) for r in dry.json()["rows"]] == [
+        ("unchanged", 1),
+        ("new_version", 2),
+        ("created", 1),
+    ]
+    # No new study, snapshot, title, study.changed event or member grant.
+    assert await _footprint(connection, world.a.tenant_id) == before
 
 
 async def test_a_changed_row_is_a_new_version(
