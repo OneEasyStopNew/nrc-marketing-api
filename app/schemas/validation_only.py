@@ -40,7 +40,8 @@ class ContentStatus(StrEnum):
 
 
 class ApprovalStatus(StrEnum):
-    # NRC-12 approvals are not wired to validation-only content yet, so nothing is ever approved.
+    # Validation itself never approves. The approval state (NRC-12) is in
+    # GET /client-creatives/{id}/approvals (effective), not in this field.
     NOT_REQUESTED = "NOT_REQUESTED"
 
 
@@ -299,7 +300,10 @@ class ClientCreativeRead(ApiModel):
     version: int = Field(description='Send as If-Match: "<version>" when changing it.')
     current: ClientCreativeVersionRead
     content_status: ContentStatus
-    approval_status: ApprovalStatus
+    approval_status: ApprovalStatus = Field(
+        description="Always NOT_REQUESTED: read GET /client-creatives/{id}/approvals (effective) "
+        "for the approval state of the current version."
+    )
     latest_report: ValidationReportSummary | None = Field(
         description="Newest report of the current version."
     )

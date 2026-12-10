@@ -63,6 +63,12 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
 | `validation_runs` | per required kind, the newest succeeded run that is current (active policy, input_hash of the content now), else the newest succeeded one: id, outcome, input_hash, policy version |
 | `media_authorizations` | upload id, identifiable person, authorization ref, channels, expiry (empty: see below) |
 
+Validation-only posts (NRC-40) use `approval-manifest-client-v1`: `prompt` and the snapshot id
+are null, `validation_runs` is empty, and `validation_report` holds the passing report (id,
+content hash, state, outcome, policy and snapshot versions, run ids). The report replaces the
+per-run rules; see `validation-only.md`. v1 manifests hash exactly as before (the field is
+left out when null).
+
 ## Gate rules
 
 - The version is the current one; the study is recruiting and has no newer snapshot than the one

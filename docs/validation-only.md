@@ -1,13 +1,14 @@
 # Validation-only creatives (NRC-40)
 
 A client checks content they already have: pasted caption text and/or NRC-3 uploads. No
-prompt, no generation job, no Higgsfield call, no social account and no publish permission.
+prompt, no generation job and no Higgsfield call. Once the report passes, the post can be
+approved (NRC-12) and published (NRC-14) like a generated one: see "Approve and publish".
 Examples: `contracts/examples/nrc40.json`. All data there is synthetic.
 
 ## Setup
 
-Run `uv run alembic upgrade head` (revisions `6c2f8e4a9d31`, `8d3a5c1e7f20` and
-`f3c7a1d9e5b2`). The caption's model check uses NRC-7's `VALIDATION_MODEL_MODE` and the worker's
+Run `uv run alembic upgrade head` (revisions `6c2f8e4a9d31`, `8d3a5c1e7f20`, `f3c7a1d9e5b2`
+and `c9e4b7a1d3f6`). The caption's model check uses NRC-7's `VALIDATION_MODEL_MODE` and the worker's
 judge settings as they are (see `.env.example`). The image check uses NRC-8's settings as they are: `IMAGE_VALIDATION_MODE` (`off`, `simulator` outside
 production, `live`) and the worker's OCR, judge and storage settings (see `nrc8.md`). The
 regeneration estimate reuses `GENERATION_MAX_COST_USD_PER_IMAGE`.
@@ -25,6 +26,7 @@ regeneration estimate reuses `GENERATION_MAX_COST_USD_PER_IMAGE`.
    - `GET .../regeneration-estimate`, then `POST .../regeneration-requests` with
      `confirm: true` and the estimate shown (paid, explicit opt-in).
 5. `GET .../versions/{n}` reads any version. The original stays as it was.
+6. Approve and publish (below) once the current version's report passes.
 
 Every command takes `Idempotency-Key`. Commands that make a version need
 `If-Match: "<current version>"`: a stale one answers 412 with `details.current_version`.
@@ -65,7 +67,8 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
   NEEDS_REVIEW (see Pins).
 - No active policy: `RULES_MISSING` on caption and disclosures.
 - `ready_for_approval` is true only for PASS with no blockers. A report is never an approval:
-  `approval_status` stays `NOT_REQUESTED`.
+  `approval_status` stays `NOT_REQUESTED`; the approval state is in
+  `GET /client-creatives/{id}/approvals` (`effective`).
 
 ## Caption (NRC-7)
 
@@ -163,6 +166,33 @@ component (caption or image is enough).
 
 Usage: one `validation` event with provider `nrc7-rules-across+nrc5-context` when it completes.
 
+## Approve and publish
+
+Same endpoints and rules as a generated creative (`approvals.md`, `publications.md`), with
+`creative_kind: client_creative`:
+
+1. `GET /client-creatives/{id}/approval-manifest?channel_account_id=<Page>`. The manifest is
+   `approval-manifest-client-v1`: caption, first media item as `asset`, its upload's person
+   flag, and `validation_report` (the newest valid report whose hash and pins match the
+   version). There is no prompt and no per-run list to adjudicate.
+2. `POST /approvals` with `creative_kind: client_creative` and the manifest hash. The creator
+   cannot approve their own post. One approval per creative, as for generated posts: approving
+   another Page supersedes the last one until NRC-68.
+3. `POST /publications` with `creative_kind: client_creative`, the approval and its hash. The
+   worker re-checks the approval, the report and the media before the Meta call.
+
+Blockers: no report or one still running `VALIDATION_MISSING`; FAIL `VALIDATION_FAILED`;
+NEEDS_REVIEW `VALIDATION_UNRESOLVED` (no adjudication for reports yet); other not-ready
+`VALIDATION_INCOMPLETE`; another policy version `VALIDATION_STALE`; an image post without an
+image `IMAGE_MISSING`. The caption-or-image disclosure rule is part of the report, so it holds
+here too. A new version (manual replacement or accepted correction) records `CONTENT_CHANGED`
+on every approval of an older one; publish then answers 409 `PUBLICATION_NOT_ALLOWED`
+(`APPROVAL_NOT_FRESH`). `GET /client-creatives/{id}/approvals` lists decisions and the
+effective state.
+
+Instagram: client uploads are not converted, so an Instagram publication answers
+`MEDIA_NOT_INSTAGRAM_READY`. Facebook Pages work.
+
 ## States
 
 - Report `state` is execution (RUNNING, SUCCEEDED). `outcome` is the content result.
@@ -232,6 +262,13 @@ invalidates every report naming one of them (`components[].job_id` or `validatio
 `invalidation_reason` starting "Caption checks removed by a rollback") and clears those ids,
 then deletes those jobs, their outbox events and their runs, and restores the image-only CHECKs.
 
+`c9e4b7a1d3f6` lets `approvals` and `publications` belong to a validation-only version (same
+columns, foreign keys and `one_creative` CHECK as `jobs`), allows a `publication` carrier job
+for one, and grants the worker SELECT on `client_creatives` (and UPDATE of `updated_at`, for
+the dispatch lock), `client_creative_media` and `validation_reports`. Rolling it back deletes
+validation-only publications (items, attempts, carrier jobs, outbox events) and approvals
+(with their invalidations), then restores the NOT NULL creative columns.
+
 ## What is simulated
 
 Only in tests, and labelled SIMULATED: the video validator, the NRC-11 engine and the
@@ -247,7 +284,9 @@ cross-media components are real; their tests script only OCR, the judges and sto
 | Cross-media with a video | Firoz | NRC-9 transcripts. Images are wired (NRC-8 runs keep their OCR text). |
 | Correction proposals and overlay rendering | Firoz | NRC-11 not started. Port: `CorrectionEngine`. |
 | Carousel | Firoz / Dinesh | No carousel post format in main (NRC-32). `feed_image` takes 1 item. The image component already checks each image and reports per image. |
-| Approval invalidation | Dinesh | NRC-12 not in main. Plug `record_content_change` in as a `ContentChangeHook`. |
+| Several accounts in one approval | Dinesh | NRC-68 (branch `feature/NRC-68-multi-account`) not in this branch; client approvals follow it once merged. |
+| Instagram for client uploads | Product (Prabhu) | Publishing needs a converted JPEG; converting means the bytes posted differ from the bytes validated. |
+| Approving a NEEDS_REVIEW report | Product (Prabhu) | Reports have no per-finding adjudication yet, so NEEDS_REVIEW blocks approval. |
 | Paid regeneration handoff | Dinesh | No path from a client creative to an NRC-6 generation job yet. |
 | Export of corrected content and evidence | Firoz (ticket handoff; Jira lists NRC-30 under Praneeth) | NRC-30 (branch `feature/NRC-30-validation-report`) reads `validation_runs`, not these reports. |
 | Client journey UI | Praneeth | NRC-41. |

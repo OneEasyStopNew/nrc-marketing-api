@@ -27,6 +27,12 @@ this account, visibility of the creative, the time (refused: unknown zone, a tim
 type and media authorization), and NRC-31's `evaluate`, whose `DispatchAuthorization` is stored.
 One live publication per version and account (`PUBLICATION_EXISTS`).
 
+Validation-only posts (NRC-40): send `creative_kind: client_creative` with the client creative
+id and an approval of it. The content checks then use the version's passing report instead of
+the brief and caption runs (`VALIDATION_NOT_CURRENT` otherwise). Lists, search and the worker
+show `creative_kind`. Instagram refuses client uploads (`MEDIA_NOT_INSTAGRAM_READY`) until they
+can be converted.
+
 ## States
 
 ```mermaid

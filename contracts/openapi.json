@@ -23341,7 +23341,8 @@
             "$ref": "#/components/schemas/ContentStatus"
           },
           "approval_status": {
-            "$ref": "#/components/schemas/ApprovalStatus"
+            "$ref": "#/components/schemas/ApprovalStatus",
+            "description": "Always NOT_REQUESTED: read GET /client-creatives/{id}/approvals (effective) for the approval state of the current version."
           },
           "latest_report": {
             "anyOf": [

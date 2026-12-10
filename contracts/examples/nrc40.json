@@ -1,5 +1,5 @@
 {
-  "_note": "Synthetic examples for NRC-40 validation-only creatives (frontend: NRC-41). Each uploaded image is checked by an NRC-8 image validation job; image.media_checks holds one result per image (job_id while it runs, validation_run_id once stored). cross_media reads the caption with the text each image's run kept and reports only what no text shows alone (a phrase or study fact split across them, age ranges that differ); with a video it is NOT_AVAILABLE until NRC-9. With IMAGE_VALIDATION_MODE=off the image component answers NOT_AVAILABLE. The caption's code checks run in the request; the semantic rules they leave open are checked by an NRC-7 caption validation job on the worker (caption job_id while it runs, validation_run_id once stored); a caption the code checks already fail, or VALIDATION_MODEL_MODE=off, queues no job. A required disclosure in the caption or in an image is enough for an image post; only content with it in neither is flagged. Correction examples show the NRC-11 shape (proposals are unavailable until NRC-11 is wired).",
+  "_note": "Synthetic examples for NRC-40 validation-only creatives (frontend: NRC-41). Each uploaded image is checked by an NRC-8 image validation job; image.media_checks holds one result per image (job_id while it runs, validation_run_id once stored). cross_media reads the caption with the text each image's run kept and reports only what no text shows alone (a phrase or study fact split across them, age ranges that differ); with a video it is NOT_AVAILABLE until NRC-9. With IMAGE_VALIDATION_MODE=off the image component answers NOT_AVAILABLE. The caption's code checks run in the request; the semantic rules they leave open are checked by an NRC-7 caption validation job on the worker (caption job_id while it runs, validation_run_id once stored); a caption the code checks already fail, or VALIDATION_MODEL_MODE=off, queues no job. A required disclosure in the caption or in an image is enough for an image post; only content with it in neither is flagged. Correction examples show the NRC-11 shape (proposals are unavailable until NRC-11 is wired). Approve and publish (NRC-12, NRC-14): once the report of the current version passes, GET /client-creatives/{id}/approval-manifest?channel_account_id=<Page> shows a client manifest (approval-manifest-client-v1: the report in validation_report, no prompt), POST /approvals with creative_kind client_creative, then POST /publications with creative_kind client_creative as for any approved post. A failed or unresolved report blocks approval; a new version (manual replacement or accepted correction) makes the approval stale (CONTENT_CHANGED).",
   "client_creative_created": {
     "request": "POST /v1/marketing/client-creatives",
     "status": 201,
@@ -1959,6 +1959,360 @@
       "message": "Paid regeneration is not available yet. Replace the media by hand.",
       "request_id": "5d9a2e7c-3f18-4b64-8c02-a1e6d4b7f953",
       "details": null,
+      "retryable": false
+    }
+  },
+  "client_approval_manifest_ready": {
+    "request": "GET /v1/marketing/client-creatives/7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47/approval-manifest?channel_account_id=6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_kind": "client_creative",
+      "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+      "creative_version": 1,
+      "manifest": {
+        "manifest_schema": "approval-manifest-client-v1",
+        "creative": {
+          "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+          "version": 1,
+          "authors": [
+            "creator.demo"
+          ]
+        },
+        "content": {
+          "prompt": null,
+          "caption": "Adults aged 18 to 75 with high blood pressure may be able to join. This is a research study. Taking part is voluntary.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "facebook",
+          "post_format": "feed_image",
+          "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+          "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "s3_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo",
+          "mime_type": "image/png",
+          "size_bytes": 1482113,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [],
+        "media_authorizations": [
+          {
+            "upload_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+            "identifiable_person": "no",
+            "usage_authorization_ref": null,
+            "permitted_channels": [],
+            "authorization_expires_at": null
+          }
+        ],
+        "validation_report": {
+          "report_id": "b5e2d8a1-4c67-4f39-9a0d-7e3c1f6b2a58",
+          "content_sha256": "4b1f0c6e9a2d7385e1c4f6a0b9d2e8c7a5f3b1d9e6c4a2f0b8d7e5c3a1f9b6d4",
+          "state": "SUCCEEDED",
+          "outcome": "PASS",
+          "ready_for_approval": true,
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "policy_bundle_version": 1,
+          "study_snapshot_version": 1,
+          "validation_run_ids": [
+            "8a3c6e1f-5b92-4d07-a4e8-2c6f9b1d3e75",
+            "9b4d7f2a-6c03-4e18-b5f9-3d7a0c2e4f86"
+          ]
+        }
+      },
+      "manifest_sha256": "4ca4b90cfaa761644b62a58b053699595d05b4fee2d99b6c919beb3091124d26",
+      "approvable": true,
+      "blockers": [],
+      "adjudications_required": [],
+      "latest_sequence": 0
+    }
+  },
+  "client_approval_manifest_blocked": {
+    "request": "GET /v1/marketing/client-creatives/7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47/approval-manifest?channel_account_id=6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7  (the report failed: a cure claim, no disclosure)",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_kind": "client_creative",
+      "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+      "creative_version": 1,
+      "manifest": {
+        "manifest_schema": "approval-manifest-client-v1",
+        "creative": {
+          "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+          "version": 1,
+          "authors": [
+            "creator.demo"
+          ]
+        },
+        "content": {
+          "prompt": null,
+          "caption": "Adults aged 18 to 75 with high blood pressure may be able to join. This is a research study. Taking part is voluntary.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "facebook",
+          "post_format": "feed_image",
+          "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+          "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "s3_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo",
+          "mime_type": "image/png",
+          "size_bytes": 1482113,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [],
+        "media_authorizations": [
+          {
+            "upload_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+            "identifiable_person": "no",
+            "usage_authorization_ref": null,
+            "permitted_channels": [],
+            "authorization_expires_at": null
+          }
+        ],
+        "validation_report": {
+          "report_id": "b5e2d8a1-4c67-4f39-9a0d-7e3c1f6b2a58",
+          "content_sha256": "4b1f0c6e9a2d7385e1c4f6a0b9d2e8c7a5f3b1d9e6c4a2f0b8d7e5c3a1f9b6d4",
+          "state": "SUCCEEDED",
+          "outcome": "FAIL",
+          "ready_for_approval": false,
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "policy_bundle_version": 1,
+          "study_snapshot_version": 1,
+          "validation_run_ids": [
+            "8a3c6e1f-5b92-4d07-a4e8-2c6f9b1d3e75",
+            "9b4d7f2a-6c03-4e18-b5f9-3d7a0c2e4f86"
+          ]
+        }
+      },
+      "manifest_sha256": "9a9208f0fde7e0cd425f7aa2e2dc494ff7e9cb69944c8f1009faf61bfce93a7d",
+      "approvable": false,
+      "blockers": [
+        {
+          "code": "VALIDATION_FAILED",
+          "message": "The validation report failed. Fix the content and check it again.",
+          "input_kind": null,
+          "validation_run_id": null,
+          "rule_id": null
+        }
+      ],
+      "adjudications_required": [],
+      "latest_sequence": 0
+    }
+  },
+  "client_approved": {
+    "request": "POST /v1/marketing/approvals {creative_kind: client_creative, creative_id, creative_version: 1, channel_account_id, manifest_sha256, decision: APPROVE, expected_sequence: 0}",
+    "status": 201,
+    "schema": "ApprovalRead",
+    "body": {
+      "approval_id": "2d7f4a1c-8e35-4b96-a0c2-5f9e3d1b7a64",
+      "creative_kind": "client_creative",
+      "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+      "creative_version": 1,
+      "sequence": 1,
+      "decision": "APPROVE",
+      "manifest_sha256": "4ca4b90cfaa761644b62a58b053699595d05b4fee2d99b6c919beb3091124d26",
+      "manifest": {
+        "manifest_schema": "approval-manifest-client-v1",
+        "creative": {
+          "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+          "version": 1,
+          "authors": [
+            "creator.demo"
+          ]
+        },
+        "content": {
+          "prompt": null,
+          "caption": "Adults aged 18 to 75 with high blood pressure may be able to join. This is a research study. Taking part is voluntary.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "facebook",
+          "post_format": "feed_image",
+          "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+          "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "s3_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo",
+          "mime_type": "image/png",
+          "size_bytes": 1482113,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [],
+        "media_authorizations": [
+          {
+            "upload_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+            "identifiable_person": "no",
+            "usage_authorization_ref": null,
+            "permitted_channels": [],
+            "authorization_expires_at": null
+          }
+        ],
+        "validation_report": {
+          "report_id": "b5e2d8a1-4c67-4f39-9a0d-7e3c1f6b2a58",
+          "content_sha256": "4b1f0c6e9a2d7385e1c4f6a0b9d2e8c7a5f3b1d9e6c4a2f0b8d7e5c3a1f9b6d4",
+          "state": "SUCCEEDED",
+          "outcome": "PASS",
+          "ready_for_approval": true,
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "policy_bundle_version": 1,
+          "study_snapshot_version": 1,
+          "validation_run_ids": [
+            "8a3c6e1f-5b92-4d07-a4e8-2c6f9b1d3e75",
+            "9b4d7f2a-6c03-4e18-b5f9-3d7a0c2e4f86"
+          ]
+        }
+      },
+      "approver_sub": "reviewer-anand",
+      "approver_name": "Anand Rao",
+      "approver_roles": [
+        "reviewer"
+      ],
+      "reason": "Matches the approved study materials.",
+      "adjudications": [],
+      "permission_policy": {
+        "policy": "approval-permissions-v1",
+        "capability": "approval:decide",
+        "approver_roles": [
+          "reviewer"
+        ],
+        "separation_required": true,
+        "validity_days": 30
+      },
+      "expires_at": "2026-12-31T09:30:00Z",
+      "created_at": "2026-12-01T09:30:00Z",
+      "fresh": true,
+      "stale_reasons": [],
+      "invalidations": []
+    }
+  },
+  "client_publication_published": {
+    "request": "GET /v1/marketing/publications/{id} once the worker published it, after POST /v1/marketing/publications  {\"creative_kind\": \"client_creative\", \"creative_id\": \"7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47\", \"creative_version\": 1, \"approval_id\": \"2d7f4a1c-8e35-4b96-a0c2-5f9e3d1b7a64\", \"approval_manifest_hash\": \"4ca4b90cfaa761644b62a58b053699595d05b4fee2d99b6c919beb3091124d26\", \"channel_account_id\": \"6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7\", \"content_type\": \"image\", \"asset_id\": \"e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84\", \"publish_now\": true}",
+    "status": 200,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "8d1e4f7a-2b5c-4d8e-9f1a-3b6c9d2e5f8a",
+      "creative_kind": "client_creative",
+      "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+      "creative_version": 1,
+      "approval_id": "2d7f4a1c-8e35-4b96-a0c2-5f9e3d1b7a64",
+      "approval_manifest_hash": "4ca4b90cfaa761644b62a58b053699595d05b4fee2d99b6c919beb3091124d26",
+      "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+      "channel": "facebook",
+      "content_type": "image",
+      "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+      "asset_ids": [
+        "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84"
+      ],
+      "state": "PUBLISHED",
+      "state_code": null,
+      "state_message": null,
+      "version": 5,
+      "publish_now": true,
+      "scheduled_local_time": null,
+      "timezone": null,
+      "dispatch_at": "2026-12-10T14:30:00Z",
+      "provider_post_id": "104567890123456_789012345678901",
+      "permalink_url": "https://www.facebook.com/104567890123456/posts/789012345678901",
+      "simulated": false,
+      "published_at": "2026-12-10T14:30:06Z",
+      "unknown_since": null,
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-02T10:15:00Z",
+      "updated_at": "2026-12-10T14:30:06Z",
+      "cancelled_at": null,
+      "residual_risk": "Meta may already show this post. It cannot be withdrawn from this app (removal is not built yet); remove it on the Facebook Page if needed.",
+      "attempts": [
+        {
+          "attempt_id": "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e",
+          "number": 1,
+          "state": "PUBLISHED",
+          "trigger": "create",
+          "due_at": "2026-12-10T14:30:00Z",
+          "validating_at": "2026-12-10T14:30:01Z",
+          "submitted_at": "2026-12-10T14:30:02Z",
+          "finished_at": "2026-12-10T14:30:06Z",
+          "due_to_submit_ms": 2140,
+          "provider_post_id": "104567890123456_789012345678901",
+          "provider_media_id": "789012345678900",
+          "provider_container_id": null,
+          "provider_child_ids": [],
+          "publish_requested_at": null,
+          "provider_trace_id": "AbCdEf123GhIjK",
+          "simulated": false,
+          "failure_code": null,
+          "failure_message": null,
+          "outcome_source": "submit",
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-02T10:15:00Z"
+        }
+      ]
+    }
+  },
+  "client_publication_stale_after_edit": {
+    "request": "POST /v1/marketing/publications  (client_creative: the caption was replaced after approval)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_NOT_ALLOWED",
+      "message": "The approval no longer covers the creative as it is now. Get a new approval.",
+      "request_id": "req-9e0c1b2a3c4d",
+      "details": {
+        "reason": "APPROVAL_NOT_FRESH",
+        "approval_id": "2d7f4a1c-8e35-4b96-a0c2-5f9e3d1b7a64",
+        "decision": "APPROVE",
+        "stale_reasons": [
+          "CONTENT_CHANGED"
+        ]
+      },
       "retryable": false
     }
   }
