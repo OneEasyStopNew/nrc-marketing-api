@@ -867,9 +867,11 @@ def _late_activation(
     run_id: str,
     *,
     confirm: bool,
+    answer: MetaAdsError | None = None,
 ) -> None:
     # A person pauses once the ad and ad set are ACTIVE but before the campaign is, so the
-    # campaign goes ACTIVE after the pause. confirm=False: Meta times out on the re-pause.
+    # campaign goes ACTIVE after the pause. confirm=False: Meta answers the re-pause with
+    # answer, a timeout by default.
     sessions = worker_sessions(connection)
     original = ads.fake.set_status
     calls = 0
@@ -889,7 +891,7 @@ def _late_activation(
                     reason=PauseReason.MANUAL,
                 )
             if not confirm:
-                ads.fake.errors["set_status:PAUSED"] = [_timeout()]
+                ads.fake.errors["set_status:PAUSED"] = [answer or _timeout()]
         await original(token, object_id, status)
 
     ads.fake.set_status = racing  # type: ignore[method-assign]  # inject the race
@@ -950,6 +952,113 @@ async def test_an_unconfirmed_re_pause_after_a_late_activation_is_retried_until_
     assert (events[-1]["action"], events[-1]["actor"]) == ("PAUSED", None)
     assert events[-1]["details"]["confirmed_after"] == "PAUSE_UNCONFIRMED"
     assert "ACTIVATED" not in _actions(events)
+
+
+@pytest.mark.parametrize(
+    ("refusal", "hint"),
+    [
+        (MetaAdsError("(#100) Invalid parameter", code=100), "Pause the campaign in Meta Ads"),
+        (MetaAdsError("Error validating access token", code=190), "Reconnect the ad account"),
+    ],
+)
+async def test_a_refused_re_pause_after_a_late_activation_stays_visible_for_an_operator(
+    ads: Ads,
+    runtime: ad_runs.AdsRuntime,
+    connection: AsyncConnection,
+    refusal: MetaAdsError,
+    hint: str,
+) -> None:
+    run = await ads.paused_run()
+    _late_activation(ads, runtime, connection, run["ad_run_id"], confirm=False, answer=refusal)
+    sessions = worker_sessions(connection)
+
+    response = await ads.command(run, "activate", "reviewer-a")
+    held = await ads.read(run["ad_run_id"])
+    sent = _pauses(ads)
+    ads.clock.now += timedelta(minutes=5)
+    swept = await ad_runs.pause_due_runs(sessions, runtime)
+    sent_by_sweep = _pauses(ads)
+    still_held = await ads.read(run["ad_run_id"])
+    live_on_meta = ads.fake.status_of(AdStep.CAMPAIGN)
+    # The operator pauses it in Ads Manager, then presses Pause again here.
+    paused = await ads.client.post(f"{AD_RUNS}/{run['ad_run_id']}/pause", headers=ads.headers())
+    events = await ads.events(run["ad_run_id"])
+
+    assert response.status_code == 409
+    assert response.json()["details"]["state_code"] == "PAUSE_REFUSED"
+    assert (held["state"], held["state_code"]) == ("UNKNOWN", "PAUSE_REFUSED")
+    assert held["may_be_spending"] is True
+    assert held["operator_action"] == "PAUSE_IN_ADS_MANAGER"
+    assert held["pending_operation"] is None
+    assert "may still be spending" in held["state_message"]
+    assert hint in held["state_message"]
+    assert str(refusal) in held["state_message"]
+    # A definitive refusal is not retried by the worker; it waits for a person.
+    assert (swept, sent_by_sweep) == (0, sent)
+    assert still_held == held
+    assert live_on_meta == ["ACTIVE"]
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["state"] == "PAUSED"
+    assert paused.json()["may_be_spending"] is False
+    assert paused.json()["operator_action"] is None
+    refused = next(e for e in events if e["action"] == "META_REFUSED")
+    assert refused["details"]["cause"] == "LATE_ACTIVATION"
+    assert refused["details"]["code"] == "PAUSE_REFUSED"
+    assert refused["details"]["meta_code"] == refusal.code
+    assert refused["details"]["operator_action"] == "PAUSE_IN_ADS_MANAGER"
+    assert events[-1]["action"] == "PAUSED"
+    assert events[-1]["details"]["confirmed_after"] == "PAUSE_REFUSED"
+
+
+async def test_an_unconfirmed_stop_is_retried_through_throttling_and_outages_until_refused(
+    ads: Ads, runtime: ad_runs.AdsRuntime, connection: AsyncConnection
+) -> None:
+    run = await ads.paused_run()
+    throttled = MetaAdsError("User request limit reached", code=17)
+    _late_activation(ads, runtime, connection, run["ad_run_id"], confirm=False, answer=throttled)
+    sessions = worker_sessions(connection)
+    retryable = [
+        MetaAdsError("Service temporarily unavailable", code=2),
+        MetaAdsError("Meta not reachable (ConnectTimeout)"),
+        MetaAdsError("Application request limit reached", code=4),
+    ]
+
+    response = await ads.command(run, "activate", "reviewer-a")
+    first = await ads.read(run["ad_run_id"])
+    retried = []
+    for answer in retryable:
+        ads.clock.now += timedelta(minutes=5)
+        ads.fake.errors["set_status:PAUSED"] = [answer]
+        swept = await ad_runs.pause_due_runs(sessions, runtime)
+        retried.append((swept, await ads.read(run["ad_run_id"])))
+    sent = _pauses(ads)
+    ads.clock.now += timedelta(minutes=5)
+    ads.fake.errors["set_status:PAUSED"] = [MetaAdsError("(#200) Permissions error", code=200)]
+    refused_sweep = await ad_runs.pause_due_runs(sessions, runtime)
+    refused = await ads.read(run["ad_run_id"])
+    ads.clock.now += timedelta(minutes=5)
+    after_refusal = await ad_runs.pause_due_runs(sessions, runtime)
+    sent_after_refusal = _pauses(ads)
+
+    assert response.status_code == 409
+    assert response.json()["details"]["state_code"] == "PAUSE_UNCONFIRMED"
+    assert (first["state"], first["state_code"]) == ("UNKNOWN", "PAUSE_UNCONFIRMED")
+    assert first["pending_operation"] == "PAUSE"
+    for swept, current in retried:
+        assert swept == 0
+        assert (current["state"], current["state_code"]) == ("UNKNOWN", "PAUSE_UNCONFIRMED")
+        assert current["pending_operation"] == "PAUSE"
+        assert current["may_be_spending"] is True
+        assert current["operator_action"] is None
+        assert "may still be spending" in current["state_message"]
+    assert refused_sweep == 0
+    assert (refused["state"], refused["state_code"]) == ("UNKNOWN", "PAUSE_REFUSED")
+    assert refused["pending_operation"] is None
+    assert refused["may_be_spending"] is True
+    assert refused["operator_action"] == "PAUSE_IN_ADS_MANAGER"
+    assert "Permissions error" in refused["state_message"]
+    assert (after_refusal, sent_after_refusal) == (0, sent + 1)
+    assert ads.fake.status_of(AdStep.CAMPAIGN) == ["ACTIVE"]
 
 
 async def test_a_confirmed_re_pause_after_a_late_activation_stays_paused(

@@ -78,6 +78,7 @@ from app.models.publications import PublicationState
 from app.schemas.ad_runs import (
     AdAudienceRead,
     AdControlsRead,
+    AdOperatorAction,
     AdPauseOutcome,
     AdRunCreate,
     AdRunEventList,
@@ -125,6 +126,17 @@ _TO_PAUSE: Final = text("SELECT ad_run_id, tenant_id, reason FROM ad_runs_to_pau
 # A stop Meta has not confirmed: the run is UNKNOWN with a PAUSE claim until the worker's retry
 # (or a pause, the emergency stop or reconcile) settles it.
 PAUSE_UNCONFIRMED: Final = "PAUSE_UNCONFIRMED"
+PAUSE_REFUSED: Final = "PAUSE_REFUSED"
+# UNKNOWN codes where the campaign may be live on Meta.
+_MAY_SPEND_CODES: Final = frozenset({"ACTIVATION_UNCONFIRMED", PAUSE_UNCONFIRMED, PAUSE_REFUSED})
+_STOP_RETRYING: Final = (
+    "Meta did not confirm the pause yet: the ad may still be spending. The worker keeps "
+    "retrying the pause."
+)
+_STOP_REFUSED: Final = (
+    "The ad was paused while it was being activated, and Meta refused the pause: it may still "
+    "be spending. Pause the campaign in Meta Ads Manager, then press Pause again."
+)
 _STOP_UNCONFIRMED: Final = (
     "The ad was paused while it was being activated, but Meta did not confirm the pause: it may "
     "still be spending until Meta confirms. The worker keeps retrying the pause."
@@ -213,6 +225,11 @@ def to_read(run: AdRun) -> AdRunRead:
         pause_reason=run.pause_reason,
         pending_operation=run.pending_operation,
         pending_step=run.pending_step,
+        may_be_spending=run.state is AdRunState.ACTIVE
+        or (run.state is AdRunState.UNKNOWN and run.state_code in _MAY_SPEND_CODES),
+        operator_action=AdOperatorAction.PAUSE_IN_ADS_MANAGER
+        if run.state is AdRunState.UNKNOWN and run.state_code == PAUSE_REFUSED
+        else None,
         version=run.version,
         objective=run.objective,
         optimization_goal=run.optimization_goal,
@@ -545,6 +562,16 @@ def _refusal_code(error: MetaAdsError) -> str:
     if error.token_invalid:
         return "META_TOKEN_INVALID"
     return "META_REFUSED"
+
+
+def _stop_refused_message(error: MetaAdsError) -> str:
+    # The action first: _message cuts the end, and Meta's text can be long.
+    action = (
+        "Reconnect the ad account, pause the campaign in Meta Ads Manager, then press Pause again."
+        if error.token_invalid
+        else "Pause the campaign in Meta Ads Manager, then press Pause again."
+    )
+    return _message(f"Meta refused the pause, the ad may still be spending. {action} Meta: {error}")
 
 
 def _meta_details(error: MetaAdsError) -> dict[str, object]:
@@ -996,7 +1023,14 @@ async def _fail(
 
 
 async def _unknown(
-    db: AsyncSession, rt: AdsRuntime, run: AdRun, code: str, message: str, actor: str | None
+    db: AsyncSession,
+    rt: AdsRuntime,
+    run: AdRun,
+    code: str,
+    message: str,
+    actor: str | None,
+    *,
+    meta: dict[str, object] | None = None,
 ) -> None:
     # The pending operation and step stay: reconcile reads them.
     run.state = AdRunState.UNKNOWN
@@ -1014,6 +1048,7 @@ async def _unknown(
             "code": code,
             "operation": None if run.pending_operation is None else run.pending_operation.value,
             "step": None if run.pending_step is None else run.pending_step.value,
+            **(meta or {}),
         },
     )
     await db.commit()
@@ -1231,9 +1266,22 @@ async def _send_live(
             await _unknown(db, rt, run, unknown_code, str(error), actor)
             return None
         operation = run.pending_operation
+        if operation is AdOperation.PAUSE and error.retryable:
+            # A stop must hold: Meta was unreachable, busy or throttling. Keep the claim so the
+            # worker sends it again after ADS_IN_FLIGHT_GRACE_SECONDS.
+            await _unknown(
+                db, rt, run, PAUSE_UNCONFIRMED, _STOP_RETRYING, actor, meta=_meta_details(error)
+            )
+            return None
+        # Refusing to stop a run that may be spending keeps it UNKNOWN and visible for a person.
+        stop_refused = operation is AdOperation.PAUSE and run.state is AdRunState.UNKNOWN
         _clear_pending(run)
-        run.state_code = _refusal_code(error)
-        run.state_message = _message(str(error))
+        if stop_refused:
+            run.state_code = PAUSE_REFUSED
+            run.state_message = _stop_refused_message(error)
+        else:
+            run.state_code = _refusal_code(error)
+            run.state_message = _message(str(error))
         run.version += 1
         run.updated_at = rt.clock()
         await _event(
@@ -1245,6 +1293,11 @@ async def _send_live(
             details={
                 "operation": None if operation is None else operation.value,
                 **_meta_details(error),
+                **(
+                    {"code": PAUSE_REFUSED, "operator_action": "PAUSE_IN_ADS_MANAGER"}
+                    if stop_refused
+                    else {}
+                ),
             },
         )
         await db.commit()
@@ -1329,14 +1382,17 @@ async def activate(
         # the pause did. Pause it again so the pause wins, and keep the stop open if Meta did
         # not confirm it.
         error = await _repause(rt, claim.token, campaign_id, run_id)
-        if error is not None and await _hold_unconfirmed_stop(
-            db, rt, ctx.tenant_id, run_id, error, ctx.principal.sub
-        ):
+        held = None
+        if error is not None:
+            held = await _hold_unconfirmed_stop(
+                db, rt, ctx.tenant_id, run_id, error, ctx.principal.sub
+            )
+        if held is not None:
             raise AdRunStateError(
-                _STOP_UNCONFIRMED,
+                _STOP_REFUSED if held == PAUSE_REFUSED else _STOP_UNCONFIRMED,
                 details={
                     "state": AdRunState.UNKNOWN.value,
-                    "state_code": PAUSE_UNCONFIRMED,
+                    "state_code": held,
                     "action": action,
                 },
             ) from None
@@ -1395,12 +1451,14 @@ async def _hold_unconfirmed_stop(
     run_id: UUID,
     error: MetaAdsError,
     actor: str,
-) -> bool:
-    """Record that a stop may not hold on Meta: the run goes UNKNOWN/PAUSE_UNCONFIRMED with a
-    PAUSE claim, which the worker retries until Meta confirms.
+) -> str | None:
+    """Record that a stop may not hold on Meta, and return the state_code it recorded.
 
-    Only while the run is still being stopped (PAUSED, or a pause in flight, which this takes
-    over). Returns False, changing nothing, when a later change has taken the run since.
+    Retryable (timeout, throttled, transient): UNKNOWN/PAUSE_UNCONFIRMED with a PAUSE claim,
+    which the worker retries until Meta confirms. A pause in flight is taken over the same way.
+    Refused for good on a settled PAUSED run: UNKNOWN/PAUSE_REFUSED with no claim, Meta's reason
+    and an operator action. Only while the run is still being stopped; returns None, changing
+    nothing, when a later change has taken the run since.
     """
     run = await _locked(db, tenant_id, run_id)
     stopping = run.pending_operation is AdOperation.PAUSE or (
@@ -1408,8 +1466,32 @@ async def _hold_unconfirmed_stop(
     )
     if not stopping:
         await db.rollback()
-        return False
+        return None
     now = rt.clock()
+    if not error.retryable and run.pending_operation is None:
+        run.state = AdRunState.UNKNOWN
+        run.state_code = PAUSE_REFUSED
+        run.state_message = _stop_refused_message(error)
+        run.version += 1
+        run.updated_at = now
+        await _event(
+            db,
+            tenant_id,
+            AdRunAction.META_REFUSED,
+            actor,
+            run_id=run_id,
+            details={
+                "code": PAUSE_REFUSED,
+                "operation": AdOperation.PAUSE.value,
+                "cause": "LATE_ACTIVATION",
+                "campaign_id": run.meta_campaign_id,
+                "operator_action": "PAUSE_IN_ADS_MANAGER",
+                **_meta_details(error),
+            },
+        )
+        await db.commit()
+        logger.error("ad run stop refused after a late activation run=%s", run_id)
+        return PAUSE_REFUSED
     requested_by = run.pending_by if run.pending_operation is AdOperation.PAUSE else run.paused_by
     run.pending_operation = AdOperation.PAUSE
     run.pending_step = None
@@ -1438,7 +1520,7 @@ async def _hold_unconfirmed_stop(
     )
     await db.commit()
     logger.error("ad run stop unconfirmed after a late activation run=%s", run_id)
-    return True
+    return PAUSE_UNCONFIRMED
 
 
 async def pause(

@@ -86,6 +86,17 @@ class MetaAdsError(Exception):
     def token_invalid(self) -> bool:
         return self.code in TOKEN_INVALID_CODES
 
+    @property
+    def retryable(self) -> bool:
+        # Worth sending again later: no answer, not reachable, throttled or Meta's transient
+        # errors. Anything else is Meta's definitive refusal.
+        return (
+            self.maybe_applied
+            or self.code is None
+            or self.rate_limited
+            or self.code in UNCERTAIN_CODES
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class CampaignSpec:

@@ -54,18 +54,34 @@ change it reads the campaign status and the ad set budget. Nothing is ever creat
 A pause takes over any claim. If a pause lands while an activation is in flight, the pause wins
 and the activation puts the campaign back to PAUSED.
 
-If Meta does not confirm a pause (its answer is lost, or the re-pause after a late activation
-times out or is refused), the run is not reported PAUSED: it is `UNKNOWN` with `state_code`
-`PAUSE_UNCONFIRMED` and `pending_operation` `PAUSE`, and an activation that ran into it answers
-`409 AD_RUN_STATE_CONFLICT` with `details.state_code` `PAUSE_UNCONFIRMED`. The worker's sweep
-pauses it again (no sooner than `ADS_IN_FLIGHT_GRACE_SECONDS` after the last try, so two sweeps
-never send it together) until Meta confirms; then it is `PAUSED` and the `PAUSED` event has
-`confirmed_after: PAUSE_UNCONFIRMED`. Nothing is ever activated by the retry. A refusal by Meta
-ends the retry: the run stays `UNKNOWN` with Meta's code for the operator (Pause again or the
-emergency stop).
+If Meta does not confirm a pause, the run is never reported PAUSED. What happens depends on
+Meta's answer:
 
-**Web:** show `UNKNOWN` + `PAUSE_UNCONFIRMED` as "Pause requested, may still be spending until
-Meta confirms" (`state_message` says so) and keep Pause available; refresh until `PAUSED`.
+- **Retryable** (the answer is lost or times out, Meta is not reachable, throttling codes such as
+  4, 17 and 613, or Meta's transient codes 1 and 2): the run is `UNKNOWN` with `state_code`
+  `PAUSE_UNCONFIRMED` and `pending_operation` `PAUSE`. The worker's sweep pauses it again, no
+  sooner than `ADS_IN_FLIGHT_GRACE_SECONDS` after the last try so two sweeps never send it
+  together, until Meta confirms. Then it is `PAUSED` and the `PAUSED` event has
+  `confirmed_after: PAUSE_UNCONFIRMED`.
+- **Refused for good** (any other Meta error, for example a permission or parameter error, or an
+  invalid token): the run stays `UNKNOWN` with `state_code` `PAUSE_REFUSED`, no pending
+  operation, `operator_action` `PAUSE_IN_ADS_MANAGER`, and a `state_message` that starts with
+  what to do and ends with Meta's reason (for an invalid token it says to reconnect the ad
+  account first). The worker stops retrying it. The `META_REFUSED` event carries Meta's code,
+  subcode and message. Once the operator has paused it in Meta Ads Manager and pressed Pause
+  again, it is `PAUSED` with `confirmed_after: PAUSE_REFUSED`.
+
+An activation that runs into either case answers `409 AD_RUN_STATE_CONFLICT` with
+`details.state_code` `PAUSE_UNCONFIRMED` or `PAUSE_REFUSED`. Nothing is ever activated by the
+retry.
+
+`may_be_spending` is true while the ad may deliver: `ACTIVE`, or `UNKNOWN` with
+`ACTIVATION_UNCONFIRMED`, `PAUSE_UNCONFIRMED` or `PAUSE_REFUSED`.
+
+**Web:** while `may_be_spending` is true and the run is `UNKNOWN`, show "May still be spending"
+with `state_message`, and keep Pause available. With `PAUSE_UNCONFIRMED`, refresh until `PAUSED`.
+With `operator_action` `PAUSE_IN_ADS_MANAGER`, show it as an action for the operator: pause the
+campaign in Meta Ads Manager, then press Pause again.
 
 ## Two people
 

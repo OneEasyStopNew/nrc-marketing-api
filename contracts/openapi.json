@@ -19786,6 +19786,13 @@
         "title": "AdOperation",
         "description": "A change sent to Meta. Recorded (committed) before the call, cleared on its outcome."
       },
+      "AdOperatorAction": {
+        "type": "string",
+        "enum": [
+          "PAUSE_IN_ADS_MANAGER"
+        ],
+        "title": "AdOperatorAction"
+      },
       "AdPage": {
         "properties": {
           "window": {
@@ -20108,7 +20115,7 @@
               }
             ],
             "title": "State Code",
-            "description": "Why it is FAILED, UNKNOWN or paused: e.g. META_REFUSED, OUTCOME_UNKNOWN, ACTIVATION_UNCONFIRMED, PAUSE_UNCONFIRMED, EMERGENCY_STOP, RECRUITMENT_ENDED. UNKNOWN with PAUSE_UNCONFIRMED: a stop Meta has not confirmed; the ad may still be spending until the worker's retry is confirmed (then PAUSED)."
+            "description": "Why it is FAILED, UNKNOWN or paused: e.g. META_REFUSED, OUTCOME_UNKNOWN, ACTIVATION_UNCONFIRMED, PAUSE_UNCONFIRMED, EMERGENCY_STOP, RECRUITMENT_ENDED. UNKNOWN with PAUSE_UNCONFIRMED: a stop Meta has not confirmed; the ad may still be spending and the worker keeps retrying until Meta confirms (then PAUSED). UNKNOWN with PAUSE_REFUSED: Meta refused the stop for good; the ad may still be spending, state_message has Meta's reason and operator_action says what to do."
           },
           "state_message": {
             "anyOf": [
@@ -20152,6 +20159,22 @@
                 "type": "null"
               }
             ]
+          },
+          "may_be_spending": {
+            "type": "boolean",
+            "title": "May Be Spending",
+            "description": "True while the ad may be delivering: ACTIVE, or UNKNOWN after an activation or a stop Meta has not confirmed or has refused."
+          },
+          "operator_action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdOperatorAction"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the worker will not fix it alone and a person has to act."
           },
           "version": {
             "type": "integer",
@@ -20305,6 +20328,8 @@
           "pause_reason",
           "pending_operation",
           "pending_step",
+          "may_be_spending",
+          "operator_action",
           "version",
           "objective",
           "optimization_goal",

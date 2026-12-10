@@ -3,6 +3,7 @@
 
 from datetime import datetime
 from decimal import Decimal
+from enum import StrEnum
 from typing import Annotated, Self
 from uuid import UUID
 
@@ -115,6 +116,12 @@ class PendingBudgetRead(ApiModel):
     requested_at: datetime
 
 
+class AdOperatorAction(StrEnum):
+    # A person has to act: Meta refused a stop, so pause the campaign in Meta Ads Manager,
+    # then press Pause again here to record it.
+    PAUSE_IN_ADS_MANAGER = "PAUSE_IN_ADS_MANAGER"
+
+
 class AdRunRead(ApiModel):
     ad_run_id: UUID
     publication_id: UUID
@@ -126,7 +133,9 @@ class AdRunRead(ApiModel):
         description="Why it is FAILED, UNKNOWN or paused: e.g. META_REFUSED, OUTCOME_UNKNOWN, "
         "ACTIVATION_UNCONFIRMED, PAUSE_UNCONFIRMED, EMERGENCY_STOP, RECRUITMENT_ENDED. "
         "UNKNOWN with PAUSE_UNCONFIRMED: a stop Meta has not confirmed; the ad may still be "
-        "spending until the worker's retry is confirmed (then PAUSED)."
+        "spending and the worker keeps retrying until Meta confirms (then PAUSED). UNKNOWN with "
+        "PAUSE_REFUSED: Meta refused the stop for good; the ad may still be spending, "
+        "state_message has Meta's reason and operator_action says what to do."
     )
     state_message: str | None = Field(description="Shown as is to the user.")
     pause_reason: PauseReason | None
@@ -134,6 +143,13 @@ class AdRunRead(ApiModel):
         description="A change sent to Meta whose outcome is not known yet."
     )
     pending_step: AdStep | None
+    may_be_spending: bool = Field(
+        description="True while the ad may be delivering: ACTIVE, or UNKNOWN after an "
+        "activation or a stop Meta has not confirmed or has refused."
+    )
+    operator_action: AdOperatorAction | None = Field(
+        description="Set when the worker will not fix it alone and a person has to act."
+    )
     version: int = Field(description='Send it as If-Match: "<version>".')
     objective: str
     optimization_goal: str
