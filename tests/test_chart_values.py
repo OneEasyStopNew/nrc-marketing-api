@@ -17,11 +17,13 @@ from app.api.deps import get_approval_rules
 from app.core.config import Settings
 from app.main import create_app
 from app.services.channel_accounts import CALLBACK_PATH, meta_config
+from app.services.post_insights import FACEBOOK_INSIGHT_METRICS, INSTAGRAM_METRICS
 from app.services.providers.meta_publisher import HttpMetaPublisher
 from app.services.providers.ocr import TEXTRACT_ENGINE_VERSION, engine_version_for
 from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.providers.text_judge import image_judge_model_id
 from app.workers.ad_spend import check_settings as check_ad_spend_settings
+from app.workers.post_insights import check_settings as check_post_insights_settings
 from app.workers.publications import build_publishing, check_publishing_settings
 from tests.conftest import ROOT
 
@@ -289,3 +291,107 @@ def test_staging_ad_spend_settings_start_the_sync(monkeypatch: pytest.MonkeyPatc
     assert staging_keys <= fields
     assert settings.ad_spend_sync_enabled is True
     check_ad_spend_settings(settings)
+
+
+# The post insights CronJob (NRC-45): a copy of the ad spend sync's, for its own worker module.
+POST_INSIGHTS_TEMPLATE: Final = CHART / "templates" / "post-insights-cronjob.yaml"
+# Ad spend names -> post insights names, to compare the two templates line by line.
+AD_SPEND_TO_POST_INSIGHTS: Final = (
+    ("nrc.adSpendSyncName", "nrc.postInsightsName"),
+    ("app.workers.ad_spend", "app.workers.post_insights"),
+    ("adSpendSync", "postInsights"),
+    ("secrets.adSpend", "secrets.postInsights"),
+    ("ad-spend-sync", "post-insights"),
+    ("$sync", "$job"),
+)
+# A post read at worst: the first insights call, one call per metric after a refusal (#100),
+# and the Facebook post fields.
+POST_INSIGHTS_EXTRA_CALLS: Final = 2
+
+
+def _post_insights_value(path_name: str, key: str) -> str:
+    match = re.search(rf"^  {key}: (.+)$", _section(path_name, "postInsights"), re.MULTILINE)
+    assert match is not None, f"{path_name} postInsights has no {key}"
+    return match.group(1).strip().strip('"')
+
+
+def _template_body(text: str) -> list[str]:
+    # The template without comments and its fail message (the one line that names the Secrets).
+    return [
+        line
+        for line in text.splitlines()
+        if not line.lstrip().startswith("#") and "fail " not in line
+    ]
+
+
+def test_post_insights_runs_the_post_insights_module() -> None:
+    template = POST_INSIGHTS_TEMPLATE.read_text(encoding="utf-8")
+    match = re.search(r'command: \["python", "-m", "([a-z_.]+)"\]', template)
+
+    assert match is not None
+    assert match.group(1) == "app.workers.post_insights"
+    assert importlib.util.find_spec(match.group(1)) is not None
+
+
+def test_post_insights_template_is_the_ad_spend_template_with_its_own_names() -> None:
+    # Same worker account, Secrets wiring, security contexts, Forbid, limits, labels and toggles.
+    ad_spend = AD_SPEND_TEMPLATE.read_text(encoding="utf-8")
+    for old, new in AD_SPEND_TO_POST_INSIGHTS:
+        ad_spend = ad_spend.replace(old, new)
+    post_insights = POST_INSIGHTS_TEMPLATE.read_text(encoding="utf-8")
+
+    assert _template_body(post_insights) == _template_body(ad_spend)
+    assert "concurrencyPolicy: Forbid" in post_insights
+    assert "restartPolicy: Never" in post_insights
+    assert "secrets.postInsights is required" in post_insights
+
+
+def test_post_insights_values_mirror_the_ad_spend_sync() -> None:
+    for key in ("backoffLimit", "activeDeadlineSeconds", "startingDeadlineSeconds", "timeZone"):
+        assert _post_insights_value("values.yaml", key) == _ad_spend_value("values.yaml", key)
+    ad_spend, post_insights = (
+        _section("values.yaml", section) for section in ("adSpendSync", "postInsights")
+    )
+    for pattern in (r"requests: \{cpu: 100m, memory: (\d+)Mi\}", r"limits: \{memory: (\d+)Mi\}"):
+        assert _mebibytes(post_insights, pattern) == _mebibytes(ad_spend, pattern)
+
+
+def test_post_insights_is_off_by_default_and_on_in_staging() -> None:
+    assert _post_insights_value("values.yaml", "enabled") == "false"
+    assert _post_insights_value("values-staging.yaml", "enabled") == "true"
+    assert _staging_env()["POST_INSIGHTS_ENABLED"] == "true"
+    assert _staging_secrets("postInsights") == ["marketing-db-worker", "marketing-meta"]
+
+
+def test_staging_does_not_ask_for_the_insights_permissions_yet() -> None:
+    # Off until the Meta app has read_insights and instagram_manage_insights.
+    assert _staging_env()["META_INSIGHTS_SCOPES_ENABLED"] == "false"
+
+
+def test_post_insights_runs_more_often_than_a_post_falls_due() -> None:
+    minute, *rest = _post_insights_value("values.yaml", "schedule").split()
+    assert rest == ["*", "*", "*", "*"]
+    minutes = sorted(int(value) for value in minute.split(","))
+    gaps = [b - a for a, b in itertools.pairwise(minutes)]
+    gaps.append(minutes[0] + MINUTES_PER_HOUR - minutes[-1])
+    interval = int(Settings.model_fields["post_insights_interval_seconds"].default)
+
+    assert max(gaps) * 60 < interval
+
+
+def test_post_insights_grace_period_covers_one_post(monkeypatch: pytest.MonkeyPatch) -> None:
+    # On SIGTERM the run finishes the post it is reading; the pod must live that long.
+    grace = int(_post_insights_value("values.yaml", "terminationGracePeriodSeconds"))
+    settings = _staging_settings(monkeypatch)
+    calls = max(len(INSTAGRAM_METRICS), len(FACEBOOK_INSIGHT_METRICS)) + POST_INSIGHTS_EXTRA_CALLS
+
+    assert grace >= calls * settings.http_timeout_seconds + AD_SPEND_CLEANUP_SECONDS
+
+
+def test_staging_post_insights_settings_start_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    # With the Meta Secret's keys the job starts instead of refusing (check_settings).
+    settings = _staging_settings(monkeypatch)
+
+    assert settings.post_insights_enabled is True
+    assert settings.meta_insights_scopes_enabled is False
+    check_post_insights_settings(settings)

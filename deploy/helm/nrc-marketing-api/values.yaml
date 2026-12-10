@@ -27,6 +27,8 @@ secrets:
   policyWorker: []
   # The ad spend sync job (NRC-54): the worker database role and the Meta app and token key.
   adSpend: []
+  # The post insights job (NRC-45): the same two, for the sealed Page tokens.
+  postInsights: []
   migrations: []
 
 podSecurityContext:
@@ -288,6 +290,49 @@ adSpendSync:
   resources:
     # One Python process (about 300 MB with the app loaded) holding one ad account's report at a
     # time; Meta's report is paged and a too-large one is refused (REPORT_TOO_LARGE).
+    requests: {cpu: 100m, memory: 384Mi}
+    limits: {memory: 768Mi}
+  nodeSelector: {}
+  tolerations: []
+
+# Post insights (NRC-45, templates/post-insights-cronjob.yaml): a CronJob that runs one pass of
+# `python -m app.workers.post_insights` per schedule and exits: it reads the engagement of every
+# due Facebook and Instagram post, one after another, as marketing_worker. Needs
+# secrets.postInsights (the worker database Secret and the Meta Secret); the render fails without
+# it. It also needs env.POST_INSIGHTS_ENABLED "true": the app's default is off, and the job then
+# exits 0 at once without calling Meta. Posts of accounts without read_insights /
+# instagram_manage_insights are recorded as PERMISSION_MISSING without a Graph call.
+postInsights:
+  enabled: false
+  # CronJob name; empty means <release>-post-insights.
+  name: ""
+  # Hourly, between the ad spend sync's :22 and :37 runs. A post is due again
+  # POST_INSIGHTS_INTERVAL_SECONDS (6 h) after its last collection; tests/test_chart_values.py
+  # keeps the gap between runs below that interval.
+  schedule: "29 * * * *"
+  timeZone: Etc/UTC
+  # A run missed by more than this (cluster down, previous run still going) is skipped; the next
+  # one comes within the hour.
+  startingDeadlineSeconds: 300
+  # Longest a run may take: up to POST_INSIGHTS_BATCH_SIZE (200) posts, one after another, a few
+  # Graph calls each. At the deadline the pod gets SIGTERM and stops after the current post; the
+  # posts not reached wait for the next run.
+  activeDeadlineSeconds: 1800
+  # No retry in place: one post's failure is recorded on that post with a backoff, and a run that
+  # fails as a whole (no database, missing Meta Secret) fails the same way again at once.
+  backoffLimit: 0
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  # On SIGTERM the job finishes the post it is reading: at most one call per metric plus the
+  # first try and the post fields, each within HTTP_TIMEOUT_SECONDS (5). tests/test_chart_values.py
+  # checks it.
+  terminationGracePeriodSeconds: 60
+  serviceAccount:
+    # Not created by the chart. Empty means the connector worker's account (worker.serviceAccount):
+    # the job needs no AWS access, only the database and Meta.
+    name: ""
+  resources:
+    # One Python process (about 300 MB with the app loaded) reading one post at a time.
     requests: {cpu: 100m, memory: 384Mi}
     limits: {memory: 768Mi}
   nodeSelector: {}

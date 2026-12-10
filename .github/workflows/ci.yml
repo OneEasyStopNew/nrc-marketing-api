@@ -216,9 +216,9 @@ jobs:
             '[select(.kind == "Deployment" and .metadata.name == "marketing-api") | .spec.template.spec.containers[0].env[] | select(.name == "FORWARDED_ALLOW_IPS") | .value] | join(",")' \
             "10.40.64.0/19,10.40.96.0/19,10.40.128.0/19"
           # The upload cleanup job (NRC-3) stays off until its bucket and AWS role exist; the ad
-          # spend sync (NRC-54) is the only CronJob in staging.
-          expect "staging's only CronJob is the ad spend sync" \
-            '[select(.kind == "CronJob") | .metadata.name] | join(",")' ad-spend-sync
+          # spend sync (NRC-54) and post insights (NRC-45) are staging's CronJobs.
+          expect "staging's CronJobs are the ad spend sync and post insights" \
+            '[select(.kind == "CronJob") | .metadata.name] | join(",")' ad-spend-sync,post-insights
           # One pass per run, never overlapping or retried in place, under the connector worker's
           # account with its two Secrets, and a grace above AD_SPEND_STOP_GRACE_SECONDS (20).
           expect "the ad spend sync runs one pass at a time as the connector worker" \
@@ -226,6 +226,14 @@ jobs:
             "Forbid 0 connector-worker 60 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/marketing-api:ci python -m app.workers.ad_spend marketing-db-worker+marketing-meta"
           expect "the ad spend sync is on in the ConfigMap" \
             '[select(.kind == "ConfigMap") | .data.AD_SPEND_SYNC_ENABLED] | join(",")' true
+          # Post insights (NRC-45): the same shape as the ad spend sync, its own module.
+          expect "post insights runs one pass at a time as the connector worker" \
+            '[select(.kind == "CronJob" and .metadata.name == "post-insights") | .spec.concurrencyPolicy + " " + (.spec.jobTemplate.spec.backoffLimit | tostring) + " " + (.spec.jobTemplate.spec.template.spec | .serviceAccountName + " " + (.terminationGracePeriodSeconds | tostring) + " " + .containers[0].image + " " + (.containers[0].command | join(" ")) + " " + ([.containers[0].envFrom[] | select(has("secretRef")) | .secretRef.name] | join("+")))] | join(",")' \
+            "Forbid 0 connector-worker 60 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/marketing-api:ci python -m app.workers.post_insights marketing-db-worker+marketing-meta"
+          # Collection on; the optional insights permissions not asked for until the Meta app has them.
+          expect "post insights on, insights permissions off in the ConfigMap" \
+            '[select(.kind == "ConfigMap") | .data.POST_INSIGHTS_ENABLED + " " + .data.META_INSIGHTS_SCOPES_ENABLED] | join(",")' \
+            "true false"
           # The media worker (NRC-3): its own image and existing service account, the workers'
           # security context, a bounded /tmp, and no pods until the live malware scanner exists.
           # The full image, so infra can match the digest the deploy records to the pod spec.
@@ -314,7 +322,7 @@ jobs:
             '[select(.kind == "Deployment" and .metadata.name == "connector-worker") | .spec | has("replicas")] | join(",")' false
           expect "one network policy per workload plus the default deny" \
             '[select(.kind == "NetworkPolicy") | .metadata.name] | sort | join(",")' \
-            ad-spend-sync,connector-worker,marketing-api,media-worker,nrc-marketing-api-default-deny,nrc-marketing-api-migrations,nrc-marketing-api-upload-cleanup,policy-worker
+            ad-spend-sync,connector-worker,marketing-api,media-worker,nrc-marketing-api-default-deny,nrc-marketing-api-migrations,nrc-marketing-api-upload-cleanup,policy-worker,post-insights
           # The webhooks target group (API Gateway's /webhooks/... route) on the same Service, kept
           # by Helm like the API's own binding, and told apart by deploy/helm-deploy.sh's label.
           expect "two bindings on Service marketing-api:8000, both kept" \
@@ -354,3 +362,6 @@ jobs:
           # The ad spend sync can't start without the worker database and Meta Secrets.
           refuses "secrets.adSpend is required" \
             -f "$chart/values-staging.yaml" "${images[@]}" --set 'secrets.adSpend=null'
+          # Nor post insights.
+          refuses "secrets.postInsights is required" \
+            -f "$chart/values-staging.yaml" "${images[@]}" --set 'secrets.postInsights=null'

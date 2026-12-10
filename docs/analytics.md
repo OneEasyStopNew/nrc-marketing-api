@@ -130,6 +130,8 @@ When a section goes live, its type changes from `Unavailable` to `<Section> | Un
 
 Off unless `POST_INSIGHTS_ENABLED=true`. Run it on a schedule (hourly is enough) with no
 overlapping runs, as `marketing_worker`; it needs `META_APP_SECRET` and `TOKEN_ENCRYPTION_KEY`.
+The Helm chart's `postInsights` CronJob does this at :29 every hour (on in staging, see
+`docs/deploy.md`).
 
 - Reads posts `post_insights_due()` lists: PUBLISHED, not simulated, with Meta's id, published in
   the last `POST_INSIGHTS_BACKFILL_DAYS` (28), due every `POST_INSIGHTS_INTERVAL_SECONDS` (6 h).

@@ -9,6 +9,7 @@ Two images, six workloads, one Helm chart: `deploy/helm/nrc-marketing-api`.
 | `media-worker` | worker | `python -m app.workers.media` | inspects uploads (NRC-3, NRC-4); **0 replicas in staging** until the live malware scanner exists (below) |
 | `policy-worker` | API | `python -m app.workers.policy` | extracts policy sources and builds bundles (NRC-4); 1 replica, no HTTP port (below) |
 | `ad-spend-sync` | API | `python -m app.workers.ad_spend` | CronJob every 15 minutes: reads ad spend from Meta (NRC-54); one run at a time (below) |
+| `post-insights` | API | `python -m app.workers.post_insights` | CronJob hourly: reads engagement of published Facebook and Instagram posts (NRC-45); one run at a time (below) |
 | `nrc-marketing-api-migrations` | API | `scripts.ensure_db_roles --set-passwords`, then `alembic upgrade head` | Helm pre-install/pre-upgrade hook, before any new pod |
 
 The API image is a plain `docker build .` (the Dockerfile's last stage). The worker image is
@@ -263,6 +264,28 @@ gets DNS, Postgres and HTTPS out, and no ingress.
 Staging has it on. `helm upgrade --wait` doesn't wait for CronJobs, and until an ad account is
 bound to a social set each run finds nothing due and exits 0. Check runs with
 `kubectl -n nrc-marketing get jobs -l app.kubernetes.io/component=ad-spend-sync`.
+
+## Post insights job (on in staging)
+
+`postInsights.enabled` adds a CronJob that runs `python -m app.workers.post_insights` (NRC-45) at
+:29 every hour (UTC) from the API image, as `marketing_worker`. Each run reads the posts that are
+due (each one every 6 h) and exits; `docs/analytics.md` ("Post insights job") has the settings.
+`templates/post-insights-cronjob.yaml` is the ad spend sync's template with its own names
+(`tests/test_chart_values.py` compares them): one run at a time (`concurrencyPolicy: Forbid`), no
+retry in place (`backoffLimit: 0`), stopped after 30 minutes, 60 s grace on SIGTERM (it finishes
+the post it is reading). Off by default; the app also needs `env.POST_INSIGHTS_ENABLED: "true"`,
+or each run exits at once without calling Meta.
+
+Same ServiceAccount (`connector-worker`) and Secrets as the ad spend sync: `secrets.postInsights`
+is `marketing-db-worker` and `marketing-meta`. No AWS service; with network policies on it gets
+DNS, Postgres and HTTPS out, and no ingress.
+
+Staging has it on with `META_INSIGHTS_SCOPES_ENABLED: "false"`: the Meta app doesn't have
+`read_insights` (Facebook Page/post insights) or `instagram_manage_insights` (Instagram media
+insights) yet, so the login doesn't ask for them and every post shows `PERMISSION_MISSING`
+without a Graph call. Once Prabhu has both on the app, set it `"true"`; accounts then grant them on
+their next connect or reconnect. Check runs with
+`kubectl -n nrc-marketing get jobs -l app.kubernetes.io/component=post-insights`.
 
 ## Infra answers (Prabhu, 4 Dec)
 
