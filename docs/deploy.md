@@ -219,8 +219,10 @@ deploy, before CI and again in the deploy job, while any is left, and names the 
 ### Production choices (reviewed by Prabhu in the PR)
 
 - `APP_ENV=production`: the app refuses every simulator, `DEMO_STUBS` and `DEV_JWKS_FILE`.
-  Generation, text and image validation run live on the staging models; malware scanning is
-  `live` (the default).
+  Generation runs live; malware scanning is `live` (the default). Text and image validation
+  stay `off` (the run needs review, images 501) until the per-call spend reservation passes the
+  near-limit staging run (Vishnu, 11 Dec; [validation-only.md](validation-only.md#near-limit-staging-run)),
+  then turn `live` on the staging models, which stay set.
 - Publishing live to Facebook and Instagram (`PUBLISHING_MODE=live`, `META_APP_MODE=development`
   until the production Meta app passes App Review: only people with a role on the app can connect).
   `off` stops all publishing; a tenant's pause needs no deploy.

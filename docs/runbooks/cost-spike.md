@@ -12,8 +12,8 @@ Alerts: `ProviderBudgetNearlyUsed`, `ProviderBudgetExhausted`, `SpendRateSpike`,
 | Credits per tenant per 24 h | `GENERATION_DAILY_CREDIT_CEILING_PER_TENANT` (100) | 429 `GENERATION_LIMIT_REACHED`, reason `CREDIT_CEILING` |
 | Active jobs per tenant | `GENERATION_MAX_ACTIVE_JOBS_PER_TENANT` (default 2) | 429, reason `ACTIVE_JOB_LIMIT` |
 | Generations in flight per provider | `GENERATION_MAX_IN_FLIGHT_PER_PROVIDER` (default 4) | the job waits, then `DEADLINE_EXCEEDED` |
-| Worst case of one validation call | `VALIDATION_MAX_COST_USD_PER_CHECK` ($0.05) | call not made, run needs review (`VALIDATION_COST_LIMIT`) |
-| Validation spend per tenant per 24 h | `VALIDATION_DAILY_BUDGET_USD_PER_TENANT` ($15) | 429 `VALIDATION_DAILY_BUDGET_REACHED` |
+| Worst case of one validation check (all its calls) | `VALIDATION_MAX_COST_USD_PER_CHECK` ($0.05) | call not made, run needs review (`VALIDATION_COST_LIMIT`) |
+| Validation spend per tenant per 24 h | `VALIDATION_DAILY_BUDGET_USD_PER_TENANT` ($15) | 429 `VALIDATION_DAILY_BUDGET_REACHED`; in the worker, each paid call is reserved first and refused past it (run needs review) |
 
 Every one has a hard upper bound in `app/core/config.py`, so a typo can't remove a cap.
 `provider_spend` holds reserved (submitted, unsettled) and committed (billed) micro-USD per
@@ -23,9 +23,10 @@ provider.
 
 ```sql
 -- Validation spend per tenant in the last 24 hours (owner role)
-SELECT tenant_id, purpose, model_id, count(*) AS calls, sum(cost_usd_micros) / 1e6 AS usd
+-- (reserved rows count their worst case until settled)
+SELECT tenant_id, purpose, model_id, state, count(*) AS calls, sum(cost_usd_micros) / 1e6 AS usd
 FROM validation_spend WHERE created_at > now() - interval '24 hours'
-GROUP BY 1, 2, 3 ORDER BY usd DESC;
+GROUP BY 1, 2, 3, 4 ORDER BY usd DESC;
 
 -- Budget use per provider (owner role, or marketing_worker)
 SELECT provider, reserved_usd_micros / 1e6 AS reserved_usd,

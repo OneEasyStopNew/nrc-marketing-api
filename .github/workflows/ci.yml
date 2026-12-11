@@ -296,6 +296,9 @@ jobs:
           expect "production modes in the ConfigMap" \
             '[select(.kind == "ConfigMap") | .data | .APP_ENV + " " + .PUBLISHING_MODE + " " + .ADS_MODE + " " + .GENERATION_MODE + " " + .AD_SPEND_SYNC_ENABLED] | join(",")' \
             "production live off live false"
+          expect "production validation held off until the near-limit staging run (Vishnu, 11 Dec)" \
+            '[select(.kind == "ConfigMap") | .data | .VALIDATION_MODEL_MODE + " " + .IMAGE_VALIDATION_MODE] | join(",")' \
+            "off off"
           expect "production bindings on the nrc-prod target groups" \
             '[select(.kind == "TargetGroupBinding") | .metadata.name + " " + (.spec.targetGroupARN | sub("/[^/]+$", ""))] | join(",")' \
             "marketing-api arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-prod-api,marketing-api-webhooks arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-prod-webhooks"

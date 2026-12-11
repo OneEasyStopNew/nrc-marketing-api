@@ -48,14 +48,18 @@ env:
   # Off: policy search stays lexical. Turning embeddings on needs the embedding model settings
   # and a rebuild of every bundle, so it is not a values-only change.
   EMBEDDING_MODE: "off"
-  # Validation (NRC-7 text, NRC-8 image) runs live in the connector worker: simulated runs can't
-  # be approved, and production refuses the simulator modes.
+  # Validation (NRC-7 text, NRC-8 image) runs in the connector worker. Production refuses the
+  # simulator modes, so until live is on it stays "off": semantic rules are UNABLE_TO_ASSESS
+  # (the run needs review, never PASS) and image validation answers 501.
+  # Turns "live" only after the per-call spend reservation is proven by a near-limit run in the
+  # pre-production environment (Vishnu, 11 Dec; the runbook is in docs/validation-only.md).
   # Go-live stack (Prabhu's cost check, 10 Dec): text on Mistral Large 3 with Sonnet 4.6 as the
-  # fallback, images on Sonnet 4.6 plus Textract. Haiku is not used in production.
-  VALIDATION_MODEL_MODE: live
+  # fallback, images on Sonnet 4.6 plus Textract. Haiku is not used in production. The model ids
+  # stay set, so going live changes only the two modes.
+  VALIDATION_MODEL_MODE: "off"
   BEDROCK_VALIDATION_MODEL_ID: mistral.mistral-large-3-675b-instruct
   BEDROCK_VALIDATION_FALLBACK_MODEL_ID: us.anthropic.claude-sonnet-4-6
-  IMAGE_VALIDATION_MODE: live
+  IMAGE_VALIDATION_MODE: "off"
   BEDROCK_IMAGE_MODEL_ID: us.anthropic.claude-sonnet-4-6
   # Validation spend caps (Prabhu's cost check, 10 Dec): a check estimated above $0.05 isn't
   # sent (needs review), $15 per tenant per day, and $0.50 per video minute (not enforced yet).

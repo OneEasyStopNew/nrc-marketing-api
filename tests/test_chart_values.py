@@ -489,16 +489,22 @@ def test_production_publishes_live_to_meta_only_with_ads_off(
     check_publishing_settings(settings)
 
 
-def test_production_validates_live_and_generates_live(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_production_holds_validation_off_and_generates_live(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     settings = _production_settings(monkeypatch)
 
     assert settings.generation_mode == "live"
-    assert settings.validation_model_mode == "live"
-    assert settings.image_validation_mode == "live"
-    # Go-live stack (10 Dec): text on Mistral with Sonnet 4.6 behind it, images on Sonnet 4.6.
+    # Off, never the simulator, until the per-call spend reservation passes a near-limit staging
+    # run (Vishnu, 11 Dec).
+    assert settings.validation_model_mode == "off"
+    assert settings.image_validation_mode == "off"
+    assert image_judge_model_id(settings) is None
+    # The go-live stack (10 Dec) stays set, so going live changes only the two modes: text on
+    # Mistral with Sonnet 4.6 behind it, images on Sonnet 4.6.
     assert settings.bedrock_validation_model_id == STAGING_MODEL
     assert settings.bedrock_validation_fallback_model_id == "us.anthropic.claude-sonnet-4-6"
-    assert image_judge_model_id(settings) == "us.anthropic.claude-sonnet-4-6"
+    assert settings.bedrock_image_model_id == "us.anthropic.claude-sonnet-4-6"
     assert "haiku" not in str(settings.model_dump()).lower()
     assert set(settings.enabled_image_models) <= PINNED_MODELS.keys()
     assert settings.generation_prompt_templates_enabled is True
