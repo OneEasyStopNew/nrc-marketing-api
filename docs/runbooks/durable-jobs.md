@@ -107,7 +107,9 @@ This adds a new run event and restarts the deadline (202). The worker then resen
 request with the job's own idempotency key, so the provider returns the original request and never
 bills twice. Replay is refused (409 `JOB_OPERATION_NOT_ALLOWED`, `details.reason`) when the job is
 finished (`JOB_FINISHED`), is not `UNKNOWN` (`NOT_UNKNOWN`), or still has a run event pending
-(`RUN_EVENT_PENDING`). A `FAILED` job is never reopened: start a new job instead.
+(`RUN_EVENT_PENDING`). A `FAILED` job is never reopened: start a new job instead. Only generation
+jobs can be replayed or settled; a validation job's id gets 404 (it holds no credits, and a stuck
+validation clears when its lease expires).
 
 ### 2b. Settle: record what the provider did
 

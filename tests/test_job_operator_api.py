@@ -159,6 +159,54 @@ async def test_an_unknown_job_is_not_found(
     assert response.status_code == 404
 
 
+@pytest.mark.parametrize("action", ACTIONS)
+async def test_a_validation_job_is_never_replayed_or_settled(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    job_id: UUID,
+    connection: AsyncConnection,
+    action: str,
+) -> None:
+    # Validation jobs share the jobs table. Even one that looks like a stopped generation
+    # (UNKNOWN, credits HELD) must not get a "job.run" event or settle anything.
+    tenant = world.a.tenant_id
+    await connection.execute(
+        text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(tenant)}
+    )
+    validation_job = await connection.scalar(
+        text("SELECT id FROM jobs WHERE tenant_id = :t AND kind <> 'image_generation' LIMIT 1"),
+        {"t": tenant},
+    )
+    assert validation_job is not None
+    await connection.execute(
+        text("UPDATE jobs SET state = 'UNKNOWN' WHERE id = :j"), {"j": validation_job}
+    )
+    await connection.execute(
+        text(
+            "INSERT INTO credit_reservations"
+            " (id, tenant_id, job_id, units_reserved, units_committed, state)"
+            " VALUES (:id, :t, :j, 1, 0, 'HELD')"
+        ),
+        {"id": uuid4(), "t": tenant, "j": validation_job},
+    )
+
+    response = await client.post(
+        _url(validation_job, action), headers=auth(OPERATOR, tenant), json=_body(action)
+    )
+
+    assert response.status_code == 404
+    events = await connection.scalar(
+        text("SELECT count(*) FROM outbox_events WHERE job_id = :j AND event_type = 'job.run'"),
+        {"j": validation_job},
+    )
+    state = await connection.scalar(
+        text("SELECT state FROM credit_reservations WHERE job_id = :j"), {"j": validation_job}
+    )
+    assert (events, state) == (0, "HELD")
+    assert await _audit(connection, world, validation_job) == []
+
+
 # ---- what a call records
 
 

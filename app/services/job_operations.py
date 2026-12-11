@@ -42,7 +42,7 @@ from app.models.jobs import (
     OperatorSource,
     ReservationState,
 )
-from app.schemas.jobs import MAX_ACTUAL_USD_MICROS, JobOperatorActionRead
+from app.schemas.jobs import MAX_ACTUAL_USD_MICROS, JobKind, JobOperatorActionRead
 from app.services import spend
 from app.services.jobs import RUN_EVENT, TERMINAL_STATES, settle_reservation, transition
 
@@ -57,6 +57,8 @@ _SETTLED_MESSAGES: Final = MappingProxyType(
         False: "An operator checked the outcome with the provider: it did not bill this job.",
     }
 )
+# The kinds POST /creative-jobs creates: the only jobs with credits and "job.run" events.
+_GENERATION_KINDS: Final = tuple(kind.value for kind in JobKind)
 # SQLSTATE lock_not_available: lock_timeout expired.
 _LOCK_NOT_AVAILABLE: Final = "55P03"
 
@@ -133,9 +135,11 @@ async def _committed(db: AsyncSession, action: JobOperatorAction) -> JobOperator
 
 async def _locked_job(db: AsyncSession, tenant_id: UUID, job_id: UUID) -> Job:
     # The row lock makes two operators acting on one job take turns (the second sees the result).
+    # Generation jobs only: validation jobs share the table but run on "validation.run" events
+    # and hold no credits, so a replay's "job.run" event or a settle must never reach one.
     job = await db.scalar(
         select(Job)
-        .where(Job.tenant_id == tenant_id, Job.id == job_id)
+        .where(Job.tenant_id == tenant_id, Job.id == job_id, Job.kind.in_(_GENERATION_KINDS))
         .with_for_update()
         .execution_options(populate_existing=True)
     )

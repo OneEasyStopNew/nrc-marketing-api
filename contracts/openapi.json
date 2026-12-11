@@ -2790,7 +2790,7 @@
             }
           },
           "404": {
-            "description": "Job not found or not permitted.",
+            "description": "Job not found, not permitted, or not a generation job (validation jobs hold no credits and are never replayed or settled).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2921,7 +2921,7 @@
             }
           },
           "404": {
-            "description": "Job not found or not permitted.",
+            "description": "Job not found, not permitted, or not a generation job (validation jobs hold no credits and are never replayed or settled).",
             "content": {
               "application/json": {
                 "schema": {

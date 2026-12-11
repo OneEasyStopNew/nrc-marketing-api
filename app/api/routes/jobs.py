@@ -142,7 +142,11 @@ async def cancel_job(
 
 _OPERATOR_RESPONSES: dict[int | str, dict[str, object]] = {
     403: {"model": ErrorBody, "description": "Your role does not allow job:operate."},
-    404: {"model": ErrorBody, "description": "Job not found or not permitted."},
+    404: {
+        "model": ErrorBody,
+        "description": "Job not found, not permitted, or not a generation job (validation jobs "
+        "hold no credits and are never replayed or settled).",
+    },
     409: {
         "model": ErrorBody,
         "description": "JOB_OPERATION_NOT_ALLOWED: details.state and details.reason "
