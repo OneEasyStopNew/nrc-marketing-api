@@ -252,6 +252,12 @@ def test_ad_spend_sync_is_off_by_default_and_on_in_staging() -> None:
     assert _staging_secrets("adSpend") == ["marketing-db-worker", "marketing-meta"]
 
 
+def test_the_manual_recruitment_import_is_off_by_default_and_in_staging() -> None:
+    # NRC-54: NRC Connect's recruitment module is the system of record; staging says so outright.
+    assert Settings.model_fields["recruitment_import_enabled"].default is False
+    assert _staging_env()["RECRUITMENT_IMPORT_ENABLED"] == "false"
+
+
 def test_ad_spend_sync_runs_more_often_than_a_set_falls_due() -> None:
     # A set is due AD_SPEND_SYNC_INTERVAL_SECONDS after its last sync started, and a run lists the
     # due sets when it starts: runs exactly one interval apart would find most sets not yet due

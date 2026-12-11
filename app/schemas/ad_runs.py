@@ -1,7 +1,7 @@
 # Running a published Page post as a Meta ad (NRC-52): requests and responses.
 # Money is an integer in the ad account currency's basic unit (cents for USD), as Meta takes it.
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Self
 from uuid import UUID
@@ -17,7 +17,8 @@ from app.models.ad_runs import (
     BudgetType,
     PauseReason,
 )
-from app.schemas.common import ApiModel, RequestModel
+from app.schemas.ad_spend import RecruitmentFigures
+from app.schemas.common import ApiModel, DestinationUrl, RequestModel
 
 MAX_BUDGET = 100_000_000
 SiteKey = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
@@ -53,8 +54,8 @@ class AdRunCreate(RequestModel):
     end_at: AwareDatetime
     campaign_code: CampaignCode | None = Field(
         default=None,
-        description="NRC-63: code added to clicks on the post's apply link (url_tags). Only for "
-        "a post that carries an allow-listed apply link.",
+        description="NRC-63: code added to clicks on the apply link (url_tags). Leave it out and "
+        "the module makes one for a run with an apply link. Refused for a run without one.",
     )
 
     @model_validator(mode="after")
@@ -78,6 +79,12 @@ class StudyAdSettingsWrite(RequestModel):
         ge=100, le=MAX_BUDGET, description="Most the study may spend on ads per calendar month."
     )
     currency: str = Field(pattern=r"^[A-Z]{3}$", description="Must be the ad account's currency.")
+    apply_url: DestinationUrl | None = Field(
+        default=None,
+        description="NRC-63: the study's page on NRC's Apply to Study site (https, host in "
+        "ADS_APPLY_HOSTS). The study's ads send people there with their campaign code. Leave it "
+        "out and the study's ads run without a link (engagement).",
+    )
 
 
 class StudyAdSettingsRead(ApiModel):
@@ -85,6 +92,7 @@ class StudyAdSettingsRead(ApiModel):
     irb_number: str
     monthly_spend_cap: int
     currency: str
+    apply_url: str | None
     version: int
     updated_by: str
     updated_at: datetime
@@ -141,8 +149,13 @@ class AdRunRead(ApiModel):
     currency: str
     start_at: datetime
     end_at: datetime
-    apply_url: str | None = Field(description="The post's own apply link (NRC-63), if any.")
-    campaign_code: str | None
+    apply_url: str | None = Field(
+        description="NRC-63: where the ad sends people (the post's own apply link, else the "
+        "study's apply page). Null: the run promotes the post for engagement, without a link."
+    )
+    campaign_code: str | None = Field(
+        description="Added to every click on apply_url as ADS_CAMPAIGN_CODE_PARAM (nrc_cc)."
+    )
     pending_budget: PendingBudgetRead | None
     meta: MetaIdsRead
     simulated: bool = Field(description="True: sent to the labelled simulator, not to Meta.")
@@ -153,6 +166,45 @@ class AdRunRead(ApiModel):
     paused_by: str | None
     paused_at: datetime | None
     updated_at: datetime
+
+
+class AdRunResultsRead(ApiModel):
+    """NRC-63: what one ad brought in: NRC-54's synced Meta figures for its ad id, and NRC's
+    recorded recruitment totals for its campaign code."""
+
+    ad_run_id: UUID
+    publication_id: UUID
+    apply_url: str | None
+    campaign_code: str | None
+    currency: str
+    spend: Decimal = Field(description="In the ad account currency, e.g. 12.34.")
+    impressions: int
+    clicks: int = Field(description="Clicks as Meta reports them for the ad (NRC-54 sync).")
+    days_synced: int = Field(description="Days with figures; 0 before the first sync.")
+    first_day: date | None
+    last_day: date | None
+    last_synced_at: datetime | None = Field(
+        description="When Meta's figures for this ad were last read. Null: not synced yet."
+    )
+    leads: int | None = Field(
+        ge=0,
+        description="Deprecated: kept for Web #27 through the recruitment rollout; read "
+        "recruitment.leads instead. Leads for the run's campaign code: the recorded lead "
+        "total (0 is a real zero) once reported, null while recruitment is NOT_REPORTED. "
+        "Never 0 for unknown. Always equal to recruitment.leads.",
+        json_schema_extra={"deprecated": True},
+    )
+    recruitment: RecruitmentFigures = Field(
+        description="NRC-54: leads, screened and enrolled recorded for the run's campaign "
+        "code (every day), and spend / enrolled. NOT_REPORTED until totals are recorded."
+    )
+
+    @model_validator(mode="after")
+    def _leads_match_recruitment(self) -> Self:
+        # The deprecated top-level figure is only ever a copy of recruitment.leads.
+        if self.leads != self.recruitment.leads:
+            raise ValueError("leads must equal recruitment.leads (null while NOT_REPORTED)")
+        return self
 
 
 class AdRunPage(ApiModel):

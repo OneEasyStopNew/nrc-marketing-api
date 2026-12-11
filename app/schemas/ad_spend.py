@@ -126,8 +126,46 @@ class SpendDay(ApiModel):
     metrics: SpendMetrics | None
 
 
+class ReportStatus(StrEnum):
+    """Whether recruitment totals were recorded for these campaign codes and days."""
+
+    REPORTED = "REPORTED"
+    # Nothing recorded yet: show "not reported yet", never a zero.
+    NOT_REPORTED = "NOT_REPORTED"
+
+
+class RecruitmentFigures(ApiModel):
+    """Leads, screened and enrolled from the recorded stage-group totals, and cost per enrolled.
+
+    Written by NRC Connect's recruitment module (or, until it reports, an admin's import).
+    """
+
+    status: ReportStatus = Field(
+        description="NOT_REPORTED: nothing recorded for these campaign codes and days yet; the "
+        "counts and cost are then null (show 'not reported yet', never 0)."
+    )
+    leads: int | None
+    screened: int | None
+    enrolled: int | None
+    spend: Money | None = Field(
+        description="The spend cost_per_enrolled is worked out from (the same days); null "
+        "before Meta's figures are synced."
+    )
+    cost_per_enrolled: Money | None = Field(
+        description="spend / enrolled; null when not reported, no spend synced or 0 enrolled."
+    )
+    days_reported: int = Field(description="Days with recorded totals; 0 when NOT_REPORTED.")
+    first_day: date | None
+    last_day: date | None
+    last_recorded_at: datetime | None = Field(description="When the latest totals were recorded.")
+
+
 class PendingFigure(ApiModel):
-    """A figure the API can't give yet (after 15 Dec). Show the message, never a zero."""
+    """A figure the API can't give yet. Show the message, never a zero.
+
+    None are pending since NRC-54's recruitment results: pending is an empty list, kept
+    so a figure that depends on something not built yet can be listed again.
+    """
 
     figure: Literal["cost_per_enrolled", "screened_per_campaign", "enrolled_per_campaign"]
     status: Literal["unavailable"] = "unavailable"
@@ -173,6 +211,10 @@ class AdCampaignRead(ApiModel):
     lifetime_spend: Money
     pacing: PacingRead
     metrics: SpendMetrics = Field(description="Totals of the window's synced days.")
+    recruitment: RecruitmentFigures = Field(
+        description="Recorded recruitment totals for the campaign codes of the ad runs on this "
+        "campaign, same days; cost_per_enrolled is metrics.spend / enrolled."
+    )
     last_seen_at: datetime = Field(description="When Meta last listed this campaign.")
 
 
@@ -191,6 +233,9 @@ class AdRead(ApiModel):
     configured_status: str
     effective_status: str
     metrics: SpendMetrics
+    recruitment: RecruitmentFigures = Field(
+        description="Recorded recruitment totals for the campaign code of the ad run of this ad."
+    )
     last_seen_at: datetime
 
 
@@ -224,7 +269,14 @@ class AdSpendSummaryRead(ApiModel):
         description=f"Campaigns AHEAD or OVER_BUDGET, by Meta campaign id, at most "
         f"{MAX_PACING_ALERTS}; pacing_alert_count has the total.",
     )
-    pending: list[PendingFigure] = Field(description="Figures that come after 15 Dec.")
+    recruitment: RecruitmentFigures = Field(
+        description="Recorded recruitment totals for the campaign codes of every ad run on this ad "
+        "account, same days; spend and cost_per_enrolled count those runs' campaigns only."
+    )
+    pending: list[PendingFigure] = Field(
+        description="Figures the API can't give yet; empty since recruitment results are "
+        "recorded (NRC-54)."
+    )
 
 
 class AdSpendSyncRequestRead(ApiModel):

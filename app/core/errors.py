@@ -74,6 +74,14 @@ class ContextNotAvailableError(NotFoundError):
     default_message = "No policy context was stored for this validation run."
 
 
+class RecruitmentFileRejectedError(AppError):
+    # The recruitment results file can't be imported at all (NRC-54): not CSV, a patient-data,
+    # unknown, missing or repeated column, no rows or too many. details: reason and the columns.
+    # The run is still audited; nothing is saved.
+    code = "RECRUITMENT_FILE_REJECTED"
+    default_message = "The file cannot be imported."
+
+
 class ConflictError(AppError):
     code = "CONFLICT"
     default_message = "The request conflicts with the current state."
@@ -467,6 +475,20 @@ class PolicySourceStorageUnavailableError(DependencyUnavailableError):
 class FeatureNotAvailableError(AppError):
     code = "NOT_IMPLEMENTED"
     default_message = "This endpoint is part of the agreed contract but is not implemented yet."
+
+
+class RecruitmentImportDisabledError(FeatureNotAvailableError):
+    # NRC-54: the manual recruitment import is switched off (RECRUITMENT_IMPORT_ENABLED, off by
+    # default). NRC Connect's recruitment module is the system of record.
+    code = "RECRUITMENT_IMPORT_DISABLED"
+    default_message = "The recruitment results import is switched off here."
+
+
+class UnmappedRecruitmentStageError(AppError):
+    # NRC-54: the recruitment module sent a stage that is not in STAGE_GROUPS. Nothing is
+    # written; the stage list must be mapped first. details.stages names them.
+    code = "RECRUITMENT_STAGE_UNMAPPED"
+    default_message = "A recruitment stage has no stage group."
 
 
 class AdNotAllowedError(ConflictError):

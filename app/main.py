@@ -31,10 +31,12 @@ from app.api.routes import (
     policy_admin,
     policy_uploads,
     publications,
+    recruitment_results,
     social_access,
     studies,
     threads,
     tiktok_accounts,
+    usage,
     workflows,
     youtube,
 )
@@ -222,6 +224,8 @@ def create_app() -> FastAPI:
         youtube.router,
         analytics.router,
         client_creatives.router,
+        usage.router,
+        recruitment_results.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
     app.include_router(health.router)

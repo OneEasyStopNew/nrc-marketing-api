@@ -13,7 +13,7 @@ schedule, stores them per day, and serves spend, results, status, freshness and 
 | Pacing alert when spend runs ahead of budget | Built |
 | No Meta Pixel on study pages; nothing about patients sent to Meta | Holds: see Privacy |
 | Spend in the API from the real sandbox and staging ad account | **Pending**: needs NRC's ad account bound through NRC-51 on staging (see Staging) |
-| Campaign code on every lead, screened / enrolled per campaign, cost per enrolled per study and site | **After Dec 15.** The summary returns them as `pending` (`status: unavailable`), never as zero |
+| Campaign code on every lead, screened / enrolled per campaign, cost per enrolled per study and site | Built: totals per code, day and stage group, written by NRC Connect's recruitment module (or, while it is not live, an admin's import; `docs/ads.md`, Recruitment results) on the ad account's days, and shown as `recruitment` on the summary, campaigns and ads; `NOT_REPORTED` until recorded, never zero. `pending` is empty |
 
 ## Endpoints
 
@@ -24,7 +24,7 @@ unknown campaign. Dates are days in the ad account's time zone; `to_date` is inc
 
 | Method and path | What |
 |---|---|
-| `GET /social-sets/{set}/ad-spend?from_date&to_date` | Totals, a daily series (days not synced yet are `synced: false` with null metrics), freshness, `campaigns` (listed by Meta at the last successful sync), `pacing_alert_count` and up to 50 `pacing_alerts` (AHEAD or OVER_BUDGET), and the after-Dec-15 figures as `pending` |
+| `GET /social-sets/{set}/ad-spend?from_date&to_date` | Totals, a daily series (days not synced yet are `synced: false` with null metrics), freshness, `campaigns` (listed by Meta at the last successful sync), `pacing_alert_count` and up to 50 `pacing_alerts` (AHEAD or OVER_BUDGET), and `recruitment` (recorded leads, screened, enrolled and cost per enrolled of the ad runs' codes) |
 | `GET /social-sets/{set}/ad-campaigns?from_date&to_date&cursor&limit` | Campaigns with status, budget, lifetime spend, pacing and window metrics (cursor = Meta campaign id) |
 | `GET /social-sets/{set}/ad-campaigns/{meta_campaign_id}/ads?...` | Ads of one campaign with status and window metrics |
 | `POST /social-sets/{set}/ad-spend/sync` | Ask for a sync now: **202** with `requested_at` and the current freshness. Nothing calls Meta in the request; the set is marked due and the scheduled job takes it first on its next run. Poll `GET .../ad-spend` until `last_synced_at` (or `last_attempt_at` with a `last_error_code`) is after `requested_at`. 429 within `AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS` of the last attempt or request, or while Meta's limit cools down; 409 if the ad account isn't readable or a sync is running; 501 when the sync is off or Meta isn't configured |

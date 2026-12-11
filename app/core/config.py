@@ -231,6 +231,13 @@ class Settings(RetrievalSettings):
     # gives no expiry, counted from when the worker first saw it completed. Default: 7 days,
     # Higgsfield's documented minimum retention.
     provider_output_retention_fallback_seconds: int = Field(default=604_800, ge=3600, le=1_209_600)
+    # Usage page (NRC-42, NRC-62). The provider has no balance API, so the balance is the last
+    # figure an administrator recorded from its console less the generations recorded since; below
+    # this the page warns that funds are low.
+    usage_low_balance_usd: Decimal = Field(default=Decimal(5), ge=0, le=10_000)
+    # The provider console's billing page, where an administrator adds funds. Shown as the Top up
+    # link; funds are never added from the module. None hides the link.
+    usage_recharge_url: HttpUrl | None = None
 
     # Media storage (NRC-3). The bucket comes only from configuration, never from code. The
     # region (AWS_REGION) is in EmbeddingSettings.
@@ -275,6 +282,10 @@ class Settings(RetrievalSettings):
     # Ad spend sync (NRC-54). Off unless set: the scheduled job (python -m app.workers.ad_spend)
     # then exits without calling Meta, and asking for a sync (POST .../ad-spend/sync) answers 501.
     ad_spend_sync_enabled: bool = False
+    # Manual recruitment results import (NRC-54). Off unless set: NRC Connect's recruitment module
+    # is the system of record and writes the totals itself. While off, the import endpoints
+    # answer 501 RECRUITMENT_IMPORT_DISABLED; reading the totals is not affected.
+    recruitment_import_enabled: bool = False
     # A set's ad account is synced again this long after its last successful sync.
     ad_spend_sync_interval_seconds: int = Field(default=3600, ge=300, le=86_400)
     # Days read again on every sync (Meta revises recent days as attribution settles), and days

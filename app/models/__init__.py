@@ -30,6 +30,11 @@ from app.models.publications import (
     PublicationItem,
     TenantPublishingPause,
 )
+from app.models.recruitment_results import (
+    RecruitmentResult,
+    RecruitmentResultImport,
+    RecruitmentResultRevision,
+)
 from app.models.social_access import (
     AccessGroup,
     AccessGroupGrant,
@@ -49,6 +54,7 @@ from app.models.uploads import (
     StorageCleanupCursor,
     StorageCleanupIntent,
 )
+from app.models.usage import ProviderBalanceEntry
 from app.models.validation_only import (
     ClientCreative,
     ClientCreativeMedia,
@@ -104,11 +110,15 @@ __all__ = [
     "PolicyRuleWording",
     "PolicySource",
     "PolicySourceClause",
+    "ProviderBalanceEntry",
     "ProviderSpend",
     "Publication",
     "PublicationAccountBackoff",
     "PublicationAttempt",
     "PublicationItem",
+    "RecruitmentResult",
+    "RecruitmentResultImport",
+    "RecruitmentResultRevision",
     "SocialAccessEvent",
     "SocialEntitlement",
     "SocialSet",

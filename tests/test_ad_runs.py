@@ -3,8 +3,7 @@
 # is NRC-14's FakeGuard; nothing calls the network or can spend.
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -18,128 +17,28 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.api.routes.ad_runs import get_ads_runtime
 from app.api.routes.publications import get_approval_guard
-from app.core.config import AdSitePreset, Settings, get_settings
+from app.core.config import Settings, get_settings
 from app.core.errors import ApprovalNotFreshError
 from app.db.session import bind_tenant
-from app.models import (
-    AdRun,
-    AdRunEvent,
-    Membership,
-    MembershipStudy,
-    SocialSetAdAccount,
-    StudySnapshot,
-)
+from app.models import AdDailyMetric, AdRun, AdRunEvent, SocialSetAdAccount
 from app.models.ad_runs import AdOperation, AdRunState, AdStep, BudgetType, PauseReason
-from app.models.channel_accounts import AccountState
-from app.models.enums import Language, RecruitmentStatus
+from app.models.ad_spend import MetricLevel
 from app.services import ad_runs
 from app.services.ad_audience import PresetAudiencePolicy
-from app.services.providers.meta_ads_api import (
-    AdSetSpec,
-    AdSpec,
-    CampaignSpec,
-    CreativeSpec,
-    MetaAdsError,
-    MetaStatus,
-    SimulatedMetaAds,
+from app.services.providers.meta_ads_api import MetaAdsError, MetaStatus
+from tests.ad_world import (
+    AD_ACCOUNT,
+    AD_RUNS,
+    AD_TOKEN,
+    SITE,
+    Ads,
+    Clock,
+    FakeMetaAds,
+    build_ads,
 )
 from tests.conftest import AuthHeaders, Sessions, World, owner_session, worker_sessions
-from tests.publication_world import CIPHER, FakeGuard, FakeMedia, FakeMeta, Scene
-from tests.social_world import API, Api, seed_social_world
-
-AD_RUNS = f"{API}/ad-runs"
-AD_TOKEN = "ad-token-SECRET-nrc52"  # noqa: S105  fake, sealed with the test key only
-AD_ACCOUNT = "900000000000001"
-SITE = AdSitePreset(
-    label="[SYNTHETIC] Doral site", latitude=Decimal("25.819500"), longitude=Decimal("-80.355300")
-)
-
-
-@dataclass
-class Clock:
-    now: datetime = field(default_factory=lambda: datetime.now(UTC))
-
-    def __call__(self) -> datetime:
-        return self.now
-
-
-@dataclass
-class FakeMetaAds(SimulatedMetaAds):
-    """The Marketing API for the tests: errors[method] are raised in order; a method in
-    lose_answer applies the call on 'Meta' and then loses the answer (maybe_applied)."""
-
-    calls: list[str] = field(default_factory=list)
-    errors: dict[str, list[MetaAdsError]] = field(default_factory=dict)
-    lose_answer: set[str] = field(default_factory=set)
-    tokens: set[str] = field(default_factory=set)
-
-    @property
-    def simulated(self) -> bool:
-        return False
-
-    async def _do(self, name: str, token: SecretStr, call: Callable[[], Any]) -> Any:
-        self.calls.append(name)
-        self.tokens.add(token.get_secret_value())
-        if name in self.lose_answer:
-            self.lose_answer.discard(name)
-            await call()
-            raise MetaAdsError("Meta answer lost (ReadTimeout)", maybe_applied=True)
-        queue = self.errors.get(name)
-        if queue:
-            raise queue.pop(0)
-        return await call()
-
-    async def create_campaign(self, token: SecretStr, account_id: str, spec: CampaignSpec) -> str:
-        result: str = await self._do(
-            "create_campaign",
-            token,
-            lambda: SimulatedMetaAds.create_campaign(self, token, account_id, spec),
-        )
-        return result
-
-    async def create_ad_set(self, token: SecretStr, account_id: str, spec: AdSetSpec) -> str:
-        result: str = await self._do(
-            "create_ad_set",
-            token,
-            lambda: SimulatedMetaAds.create_ad_set(self, token, account_id, spec),
-        )
-        return result
-
-    async def create_creative(self, token: SecretStr, account_id: str, spec: CreativeSpec) -> str:
-        result: str = await self._do(
-            "create_creative",
-            token,
-            lambda: SimulatedMetaAds.create_creative(self, token, account_id, spec),
-        )
-        return result
-
-    async def create_ad(self, token: SecretStr, account_id: str, spec: AdSpec) -> str:
-        result: str = await self._do(
-            "create_ad", token, lambda: SimulatedMetaAds.create_ad(self, token, account_id, spec)
-        )
-        return result
-
-    async def set_status(self, token: SecretStr, object_id: str, status: MetaStatus) -> None:
-        await self._do(
-            f"set_status:{status}",
-            token,
-            lambda: SimulatedMetaAds.set_status(self, token, object_id, status),
-        )
-
-    async def set_budget(
-        self, token: SecretStr, ad_set_id: str, budget_type: BudgetType, amount: int
-    ) -> None:
-        await self._do(
-            "set_budget",
-            token,
-            lambda: SimulatedMetaAds.set_budget(self, token, ad_set_id, budget_type, amount),
-        )
-
-    def status_of(self, step: AdStep) -> list[str]:
-        return [item.status for item in self.objects.values() if item.step is step]
-
-    def spec_of(self, step: AdStep) -> Any:
-        return next(item.spec for item in self.objects.values() if item.step is step)
+from tests.publication_world import CIPHER, FakeGuard, FakeMedia
+from tests.social_world import API
 
 
 @pytest.fixture
@@ -169,8 +68,17 @@ def ads_settings() -> Settings:
 
 
 @pytest.fixture
+def link_media() -> FakeMedia:
+    return FakeMedia()
+
+
+@pytest.fixture
 def runtime(
-    fake_ads: FakeMetaAds, guard: FakeGuard, clock: Clock, ads_settings: Settings
+    fake_ads: FakeMetaAds,
+    guard: FakeGuard,
+    clock: Clock,
+    ads_settings: Settings,
+    link_media: FakeMedia,
 ) -> ad_runs.AdsRuntime:
     return ad_runs.AdsRuntime(
         api=fake_ads,
@@ -179,6 +87,7 @@ def runtime(
         audience=PresetAudiencePolicy({"doral": SITE}),
         guard=guard,
         clock=clock,
+        media=link_media,
     )
 
 
@@ -193,116 +102,6 @@ def app_overrides(
     }
 
 
-@dataclass
-class Ads:
-    scene: Scene
-    fake: FakeMetaAds
-    clock: Clock
-    set_id: str = ""
-    ad_account_row: UUID = field(default_factory=uuid4)
-
-    @property
-    def client(self) -> httpx.AsyncClient:
-        return self.scene.client
-
-    @property
-    def tenant(self) -> UUID:
-        return self.scene.tenant
-
-    def headers(self, sub: str = "publisher-a", **extra: str) -> dict[str, str]:
-        return self.scene.auth(sub, self.tenant, **extra)
-
-    async def settings(self, cap: int = 100_000, irb: str = "IRB-2026-0417") -> None:
-        url = f"{API}/studies/{self.scene.world.a.study_id}/ad-settings"
-        current = await self.client.get(url, headers=self.headers("admin-a"))
-        extra = {"If-Match": current.headers["ETag"]} if current.status_code == 200 else {}
-        response = await self.client.put(
-            url,
-            headers=self.headers("admin-a", **extra),
-            json={"irb_number": irb, "monthly_spend_cap": cap, "currency": "USD"},
-        )
-        assert response.status_code == 200, response.text
-
-    async def published(self) -> str:
-        publication = await self.scene.publish()
-        assert await self.scene.run() == 1
-        return str(publication["publication_id"])
-
-    def body(self, publication_id: str, **changes: Any) -> dict[str, Any]:
-        start = self.clock.now + timedelta(hours=2)
-        return {
-            "publication_id": publication_id,
-            "audience": {"site_key": "doral", "radius_miles": 15, "age_min": 18, "age_max": 65},
-            "budget_type": "DAILY",
-            "budget_amount": 2000,
-            "start_at": start.isoformat(),
-            "end_at": (start + timedelta(days=7)).isoformat(),
-            **changes,
-        }
-
-    async def create(
-        self, publication_id: str, *, key: str | None = None, **changes: Any
-    ) -> httpx.Response:
-        return await self.client.post(
-            AD_RUNS,
-            headers=self.headers(**{"Idempotency-Key": key or uuid4().hex}),
-            json=self.body(publication_id, **changes),
-        )
-
-    async def paused_run(self) -> dict[str, Any]:
-        response = await self.create(await self.published())
-        assert response.status_code == 201, response.text
-        body: dict[str, Any] = response.json()
-        assert body["state"] == "PAUSED", body
-        return body
-
-    async def command(
-        self, run: dict[str, Any], action: str, sub: str, json: object | None = None
-    ) -> httpx.Response:
-        return await self.client.post(
-            f"{AD_RUNS}/{run['ad_run_id']}/{action}",
-            headers=self.headers(sub, **{"If-Match": f'"{run["version"]}"'}),
-            json=json,
-        )
-
-    async def active_run(self) -> dict[str, Any]:
-        run = await self.paused_run()
-        response = await self.command(run, "activate", "reviewer-a")
-        assert response.status_code == 200, response.text
-        body: dict[str, Any] = response.json()
-        return body
-
-    async def read(self, run_id: str, sub: str = "publisher-a") -> dict[str, Any]:
-        response = await self.client.get(f"{AD_RUNS}/{run_id}", headers=self.headers(sub))
-        assert response.status_code == 200, response.text
-        body: dict[str, Any] = response.json()
-        return body
-
-    async def events(self, run_id: str) -> list[dict[str, Any]]:
-        response = await self.client.get(f"{AD_RUNS}/{run_id}/events", headers=self.headers())
-        assert response.status_code == 200, response.text
-        items: list[dict[str, Any]] = response.json()["items"]
-        return items
-
-    async def close_study(self) -> None:
-        async with owner_session(self.scene.connection, self.tenant) as db:
-            db.add(
-                StudySnapshot(
-                    tenant_id=self.tenant,
-                    study_id=self.scene.world.a.study_id,
-                    version=2,
-                    title="[SYNTHETIC] Open study",
-                    recruitment_status=RecruitmentStatus.CLOSED,
-                    language=Language.EN,
-                    facts={},
-                    source_ref="synthetic:test-fixture",
-                    approved_by="synthetic-fixture",
-                    approved_at=datetime(2026, 12, 1, tzinfo=UTC),
-                    is_synthetic=True,
-                )
-            )
-
-
 @pytest.fixture
 async def ads(
     client: httpx.AsyncClient,
@@ -314,51 +113,7 @@ async def ads(
     fake_ads: FakeMetaAds,
     clock: Clock,
 ) -> Ads:
-    scene = Scene(client, auth, connection, world, sessions, guard, FakeMeta(), FakeMedia())
-    scene.social = await seed_social_world(connection, world)
-    tenant = world.a.tenant_id
-    # lead-a may both publish and approve: the two-person rule must still stop them.
-    async with owner_session(connection, tenant) as db:
-        db.add(Membership(tenant_id=tenant, user_sub="lead-a", roles=["publisher", "reviewer"]))
-        await db.flush()
-        db.add(MembershipStudy(tenant_id=tenant, user_sub="lead-a", study_id=world.a.study_id))
-    api = Api(client, auth, tenant)
-    set_id, _ = await api.team(
-        "Brand North",
-        [scene.social.a_fb, scene.social.a_fb2],
-        ["publisher-a", "reviewer-a", "lead-a"],
-        "publish",
-    )
-    scene.set_id = set_id
-    for account in (scene.social.a_fb, scene.social.a_fb2):
-        await scene.seal_token(account)
-    built = Ads(scene, fake_ads, clock, set_id)
-    async with owner_session(connection, tenant) as db:
-        db.add(
-            SocialSetAdAccount(
-                id=built.ad_account_row,
-                tenant_id=tenant,
-                social_set_id=UUID(set_id),
-                ad_account_id=AD_ACCOUNT,
-                name="[SYNTHETIC] NRC Sandbox",
-                currency="USD",
-                timezone_name="America/New_York",
-                account_status=1,
-                disable_reason=0,
-                spend_cap=None,
-                amount_spent=0,
-                state=AccountState.CONNECTED,
-                granted_scopes=["ads_management", "ads_read"],
-                missing_permissions=[],
-                token_encrypted=CIPHER.encrypt(
-                    AD_TOKEN, context=f"meta-ad-account:{tenant}:{built.ad_account_row}"
-                ),
-                connected_by="admin-a",
-                connected_at=datetime(2026, 12, 4, tzinfo=UTC),
-            )
-        )
-    await built.settings()
-    return built
+    return await build_ads(client, auth, connection, world, sessions, guard, fake_ads, clock)
 
 
 def _actions(events: list[dict[str, Any]]) -> list[str]:
@@ -935,6 +690,159 @@ async def test_the_audit_is_append_only_for_the_api(ads: Ads, connection: AsyncC
     assert count == 6
     with pytest.raises(DBAPIError, match="permission denied"):
         await connection.execute(text("DELETE FROM ad_run_events"))
+
+
+# ---- Apply links (NRC-63)
+
+APPLY_PAGE = "https://apply.example.org/studies/synthetic-0417"
+
+
+async def test_a_study_apply_page_makes_a_link_ad_with_its_own_campaign_code(
+    ads: Ads, link_media: FakeMedia
+) -> None:
+    await ads.settings(apply_url=APPLY_PAGE)
+
+    run = await ads.paused_run()
+
+    assert run["apply_url"] == APPLY_PAGE
+    code = run["campaign_code"]
+    assert code == f"nrc-{UUID(run['ad_run_id']).hex[:12]}"
+    # A post with a link sends traffic there (docs/ads.md).
+    assert ads.fake.spec_of(AdStep.CAMPAIGN).objective == "OUTCOME_TRAFFIC"
+    assert ads.fake.spec_of(AdStep.AD_SET).optimization_goal == "LINK_CLICKS"
+    creative = ads.fake.spec_of(AdStep.CREATIVE)
+    assert creative.url_tags == f"nrc_cc={code}"
+    # Its own copy of the approved post, with the link and an Apply button.
+    post_id = run["meta"]["object_story_id"]
+    assert creative.link is not None
+    assert creative.link.page_id == post_id.split("_")[0]
+    assert creative.link.link == APPLY_PAGE
+    assert creative.link.call_to_action == "APPLY_NOW"
+    assert creative.link.message is not None
+    assert creative.link.message == ads.scene.meta.seen_text[-1]
+    # A text post: Meta builds the link preview from the apply page; nothing to sign.
+    assert creative.link.picture_url is None
+    assert link_media.signed == []
+    events = await ads.events(run["ad_run_id"])
+    assert events[0]["details"]["apply_url"] == APPLY_PAGE
+    assert events[0]["details"]["link_ad"] is True
+    # The signed URL is never stored or shown.
+    assert "X-Amz-Signature" not in str(run)
+    assert all("X-Amz-Signature" not in str(event) for event in events)
+
+
+async def test_a_campaign_code_given_by_the_publisher_is_kept(ads: Ads) -> None:
+    await ads.settings(apply_url=APPLY_PAGE)
+
+    response = await ads.create(await ads.published(), campaign_code="doral-dec-01")
+
+    assert response.status_code == 201, response.text
+    assert response.json()["campaign_code"] == "doral-dec-01"
+    assert ads.fake.spec_of(AdStep.CREATIVE).url_tags == "nrc_cc=doral-dec-01"
+
+
+async def test_an_apply_page_on_a_host_that_is_not_allowed_is_refused(ads: Ads) -> None:
+    response = await ads.put_settings(apply_url="https://apply.example.com/study")
+
+    assert response.status_code == 409, response.text
+    assert response.json()["details"]["reason"] == "APPLY_LINK_NOT_ALLOWED"
+    current = await ads.client.get(
+        f"{API}/studies/{ads.scene.world.a.study_id}/ad-settings", headers=ads.headers("admin-a")
+    )
+    assert current.json()["apply_url"] is None
+
+
+async def test_a_link_ad_whose_image_cannot_be_signed_fails_before_meta_is_called(
+    ads: Ads, runtime: ad_runs.AdsRuntime
+) -> None:
+    await ads.settings(apply_url=APPLY_PAGE)
+    object.__setattr__(runtime, "media", None)
+
+    response = await ads.create(await ads.published(image=True))
+
+    assert response.status_code == 201, response.text
+    run = response.json()
+    assert run["state"] == "FAILED"
+    assert run["state_code"] == "MEDIA_STORAGE_UNAVAILABLE"
+    assert run["meta"]["creative_id"] is None
+    assert "create_creative" not in ads.fake.calls
+
+
+async def test_results_show_what_the_ad_brought_in_from_the_synced_figures(
+    ads: Ads, connection: AsyncConnection
+) -> None:
+    await ads.settings(apply_url=APPLY_PAGE)
+    run = await ads.paused_run()
+    url = f"{AD_RUNS}/{run['ad_run_id']}/results"
+
+    before = await ads.client.get(url, headers=ads.headers())
+
+    assert before.status_code == 200, before.text
+    assert before.json()["days_synced"] == 0
+    assert before.json()["clicks"] == 0
+    assert before.json()["recruitment"]["status"] == "NOT_REPORTED"
+    assert before.json()["recruitment"]["leads"] is None
+    assert before.json()["leads"] is None
+    ad_id, campaign_id = run["meta"]["ad_id"], run["meta"]["campaign_id"]
+    async with owner_session(connection, ads.tenant) as db:
+        for day, (spend, impressions, clicks) in enumerate(
+            [(Decimal("4.10"), 900, 12), (Decimal("6.25"), 1300, 19)], start=1
+        ):
+            for level, object_id in ((MetricLevel.AD, ad_id), (MetricLevel.CAMPAIGN, campaign_id)):
+                db.add(
+                    AdDailyMetric(
+                        tenant_id=ads.tenant,
+                        social_set_id=UUID(ads.set_id),
+                        ad_account_id=AD_ACCOUNT,
+                        level=level,
+                        meta_object_id=object_id,
+                        meta_campaign_id=campaign_id,
+                        metric_date=date(2026, 12, day),
+                        currency="USD",
+                        spend=spend,
+                        impressions=impressions,
+                        clicks=clicks,
+                        results=None,
+                        result_indicator=None,
+                        synced_at=datetime(2026, 12, 9, 9, tzinfo=UTC),
+                    )
+                )
+
+    after = (await ads.client.get(url, headers=ads.headers())).json()
+
+    # The ad's own rows only: the campaign row of the same days is not counted again.
+    assert after["campaign_code"] == run["campaign_code"]
+    assert after["apply_url"] == APPLY_PAGE
+    assert Decimal(after["spend"]) == Decimal("10.35")
+    assert after["impressions"] == 2200
+    assert after["clicks"] == 31
+    assert after["days_synced"] == 2
+    assert after["first_day"] == "2026-12-01"
+    assert after["last_day"] == "2026-12-02"
+    other = await ads.client.get(
+        url, headers=ads.scene.auth("admin-b", ads.scene.world.b.tenant_id)
+    )
+    assert other.status_code == 404
+
+
+async def test_a_link_ad_of_an_image_post_carries_the_approved_image_signed_for_meta(
+    ads: Ads, link_media: FakeMedia
+) -> None:
+    await ads.settings(apply_url=APPLY_PAGE)
+
+    response = await ads.create(await ads.published(image=True))
+
+    assert response.status_code == 201, response.text
+    run = response.json()
+    assert run["state"] == "PAUSED", run
+    link = ads.fake.spec_of(AdStep.CREATIVE).link
+    assert link is not None
+    assert link.picture_url is not None
+    assert link.picture_url.startswith("https://media.example.test/")
+    # The same stored image the post went out with, signed once just before Meta fetches it.
+    assert link_media.signed == ads.scene.media.signed[-1:]
+    assert link.message == ads.scene.meta.seen_text[-1]
+    assert "X-Amz-Signature" not in str(run)
 
 
 async def test_activation_is_refused_while_the_ad_account_payment_failed(ads: Ads) -> None:

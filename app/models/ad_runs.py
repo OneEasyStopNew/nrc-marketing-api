@@ -119,6 +119,9 @@ class StudyAdSettings(Base):
     irb_number: Mapped[str] = mapped_column(String(IRB_NUMBER_MAX_CHARS))
     monthly_spend_cap: Mapped[int] = mapped_column(BigInteger)
     currency: Mapped[str] = mapped_column(String(3))
+    # NRC-63: the study's page on NRC's "Apply to Study" site (https, host in ADS_APPLY_HOSTS).
+    # An ad of this study sends people there with its campaign code; None: no link ads.
+    apply_url: Mapped[str | None] = mapped_column(Text)
     # The ETag that updates check (If-Match).
     version: Mapped[int] = mapped_column(server_default=text("1"))
     updated_by: Mapped[str] = mapped_column(String(128))
@@ -155,6 +158,8 @@ class AdRun(Base):
         ),
         CheckConstraint("end_at > start_at", name="dates_in_order"),
         Index("ix_ad_runs_tenant_id_created_at", "tenant_id", "created_at"),
+        # NRC-54's recruitment writer finds a campaign code's runs (and their ad account).
+        Index("ix_ad_runs_campaign_code", "tenant_id", "campaign_code"),
         # The sweep and the monthly cap read the runs that may still spend.
         Index(
             "ix_ad_runs_tenant_id_study_id_live",
@@ -199,6 +204,13 @@ class AdRun(Base):
     # NRC-63 seam: the post's apply link (host allow-listed) and the code added to clicks.
     apply_url: Mapped[str | None] = mapped_column(Text)
     campaign_code: Mapped[str | None] = mapped_column(String(CAMPAIGN_CODE_MAX_CHARS))
+    # NRC-63: a link ad is its own copy of the approved post (the organic post can't get a link
+    # or button). The approved caption and image, fixed when the run is created; the image URL
+    # Meta fetches is signed only when the creative is made, never stored.
+    ad_message: Mapped[str | None] = mapped_column(Text)
+    ad_image_bucket: Mapped[str | None] = mapped_column(String(255))
+    ad_image_key: Mapped[str | None] = mapped_column(Text)
+    ad_image_version_id: Mapped[str | None] = mapped_column(String(1024))
     state: Mapped[AdRunState] = mapped_column(enum_column(AdRunState))
     # Why it is FAILED/UNKNOWN or paused (a code the UI switches on).
     state_code: Mapped[str | None] = mapped_column(String(64))
