@@ -27180,6 +27180,30 @@
             "$ref": "#/components/schemas/IrbModelCheck",
             "description": "Whether the model's reading ran. A flag stored before it existed reads NOT_RUN.",
             "default": "NOT_RUN"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id",
+            "description": "The model that was asked; null when it was not asked."
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version",
+            "description": "The version of the instructions it was given; null as above."
           }
         },
         "type": "object",

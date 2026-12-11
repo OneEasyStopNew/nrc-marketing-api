@@ -1781,6 +1781,8 @@ async def test_a_run_that_read_no_text_still_carries_the_every_post_flag(
         "terms": [],
         "suspected": [],
         "model_check": "NOT_RUN",
+        "model_id": None,
+        "prompt_version": None,
     }
 
 

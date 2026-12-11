@@ -268,6 +268,8 @@ async def test_a_clean_caption_is_checked_and_has_no_flag(
         "terms": [],
         "suspected": [],
         "model_check": "NOT_RUN",
+        "model_id": None,
+        "prompt_version": None,
     }
 
 
@@ -314,6 +316,8 @@ async def test_a_study_marked_for_every_post_flags_a_post_with_no_name(
         "terms": [],
         "suspected": [],
         "model_check": "NOT_RUN",
+        "model_id": None,
+        "prompt_version": None,
     }
 
 
@@ -607,3 +611,55 @@ async def test_the_every_post_setting_and_a_suggestion_are_reported_apart(
     flag = done["irb_flag"]
     assert (flag["needed"], flag["reasons"]) == (True, ["STUDY_SETTING"])
     assert [item["text"] for item in flag["suspected"]] == [UNLISTED]
+
+
+@pytest.fixture
+def irb_check_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The API and the worker must agree: the switch is part of the reuse key. The model_on
+    # fixture clears the settings cache again at teardown.
+    monkeypatch.setenv("IRB_MODEL_CHECK", "true")
+    get_settings.cache_clear()
+
+
+@pytest.mark.usefixtures("irb_check_on")
+async def test_a_reused_run_keeps_the_suggestions_and_the_model_that_made_them(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    judge = _IrbJudge((UNLISTED,))
+    creative, first_id = await _queued(client, auth, world, prompt=BRIEF)
+    await _work(sessions, judge)
+    first = await _read(client, auth, world, first_id)
+
+    again = await _validate(client, auth, world.a.tenant_id, creative)
+    second = await _read(client, auth, world, again.json()["validation_run_id"])
+
+    assert first["irb_flag"]["model_check"] == "DONE"
+    assert second["irb_flag"] == first["irb_flag"]
+    assert (first["irb_flag"]["model_id"], first["irb_flag"]["prompt_version"]) == (
+        "test-irb-judge",
+        "irb-judge-prompt-v1",
+    )
+    # Reuse paid nothing: the model was asked once, for the first run.
+    assert judge.irb_calls == 1
+
+
+@pytest.mark.usefixtures("irb_check_on")
+async def test_a_run_whose_model_check_was_unavailable_is_asked_again_not_reused(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    down = _IrbJudge(error=ProviderUnavailableError("model down"))
+    creative, first_id = await _queued(client, auth, world, prompt=BRIEF)
+    await _work(sessions, down)
+    first = await _read(client, auth, world, first_id)
+    assert first["irb_flag"]["model_check"] == "UNAVAILABLE"
+
+    again = await _validate(client, auth, world.a.tenant_id, creative)
+    second_id = again.json()["validation_run_id"]
+    healthy = _IrbJudge((UNLISTED,))
+    assert await _work(sessions, healthy) == 1
+    second = await _read(client, auth, world, second_id)
+
+    assert second_id != first_id
+    assert second["irb_flag"]["model_check"] == "DONE"
+    assert [item["text"] for item in second["irb_flag"]["suspected"]] == [UNLISTED]
+    assert healthy.irb_calls == 1

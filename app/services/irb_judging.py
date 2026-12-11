@@ -127,8 +127,11 @@ def verify(reply: JudgeReply, text: str, listed: Sequence[TextSpan]) -> tuple[Ir
         raise judging.InvalidJudgeAnswerError(JudgeFailure.MALFORMED) from None
     found: dict[tuple[int, int], IrbSuspicion] = {}
     for mention in answer.mentions:
-        if _has_control_characters(mention.reason) or _has_control_characters(mention.excerpt):
+        if _has_control_characters(mention.reason):
             raise judging.InvalidJudgeAnswerError(JudgeFailure.MALFORMED)
+        if _has_control_characters(mention.excerpt):
+            # The name's own characters come from the post: drop this one, keep the rest.
+            continue
         start, end = judging.quote_span(mention.excerpt, mention.start, mention.end, text)
         if any(start < span.end and span.start < end for span in listed):
             continue
@@ -216,9 +219,25 @@ async def with_suggestions(
     except ProviderError as error:
         # The class only: never the prompt, the text or the reply.
         logger.warning("irb model check failed error=%s", type(error).__name__)
-        return flag.model_copy(update={"model_check": IrbModelCheck.UNAVAILABLE})
+        return _asked(flag, IrbModelCheck.UNAVAILABLE, judge.model_id)
     if not asked.checked:
-        return flag.model_copy(update={"model_check": IrbModelCheck.UNAVAILABLE})
+        return _asked(flag, IrbModelCheck.UNAVAILABLE, asked.model_id)
+    return _asked(flag, IrbModelCheck.DONE, asked.model_id, list(asked.items))
+
+
+def _asked(
+    flag: IrbFlag,
+    check: IrbModelCheck,
+    model_id: str,
+    suspected: list[IrbSuspicion] | None = None,
+) -> IrbFlag:
+    # The model and instructions that gave (or failed to give) the suggestions stay on the run, so
+    # a result can be traced like the rule judge's.
     return flag.model_copy(
-        update={"suspected": list(asked.items), "model_check": IrbModelCheck.DONE}
+        update={
+            "suspected": suspected or [],
+            "model_check": check,
+            "model_id": model_id,
+            "prompt_version": IRB_PROMPT_TEMPLATE_VERSION,
+        }
     )

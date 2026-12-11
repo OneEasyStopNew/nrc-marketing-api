@@ -76,6 +76,7 @@ from app.schemas.validations import (
     Finding,
     GateResult,
     IrbFlag,
+    IrbModelCheck,
     RuleResult,
     RuleResultValue,
     SourceReference,
@@ -148,6 +149,13 @@ _DEFINITE_NEEDS_REVIEW: Final = and_(
     ValidationRun.outcome == Outcome.NEEDS_REVIEW,
     func.jsonb_array_length(ValidationRun.result["coverage_gaps"]) == 0,
     ~func.jsonb_path_exists(ValidationRun.result, _UNASSESSED_RULE),
+)
+
+# A run whose "Check IRB" model call could not answer (NRC-67) is not copied: the next equal
+# request asks again, so a one-off outage does not pin missing suggestions for the day.
+_IRB_MODEL_ANSWERED: Final = (
+    func.coalesce(ValidationRun.result["irb_flag"]["model_check"].astext, "")
+    != IrbModelCheck.UNAVAILABLE.value
 )
 
 logger = logging.getLogger(__name__)
@@ -1125,6 +1133,7 @@ async def reusable(db: AsyncSession, tenant_id: UUID, key: str) -> ValidationRun
             ValidationRun.reuse_key == key,
             ValidationRun.state == ExecutionState.SUCCEEDED,
             or_(ValidationRun.outcome.in_(_REUSABLE), _DEFINITE_NEEDS_REVIEW),
+            _IRB_MODEL_ANSWERED,
         )
         .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
         .limit(1)

@@ -176,6 +176,12 @@ class IrbFlag(ApiModel):
         description="Whether the model's reading ran. A flag stored before it existed reads "
         "NOT_RUN.",
     )
+    model_id: str | None = Field(
+        default=None, description="The model that was asked; null when it was not asked."
+    )
+    prompt_version: str | None = Field(
+        default=None, description="The version of the instructions it was given; null as above."
+    )
 
 
 class ValidationRunSummary(ApiModel):

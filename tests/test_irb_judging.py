@@ -144,6 +144,19 @@ def test_a_name_the_lists_already_found_is_dropped_and_repeats_collapse() -> Non
     assert [item.text for item in found] == ["Globex Therapeutics"]
 
 
+def test_a_name_with_a_hidden_character_is_dropped_and_the_rest_kept() -> None:
+    text = "Ask about Dupi\u200bxent, made by Globex Therapeutics."
+    answer = [
+        {**_mention("Dupixent"), "start": 10, "end": 19, "excerpt": "Dupi\u200bxent"},
+        {**_mention("Globex Therapeutics"), "start": text.index("Globex"), "end": len(text) - 1},
+    ]
+    answer[1]["excerpt"] = "Globex Therapeutics"
+
+    found = irb_judging.verify(_reply(answer), text, [])
+
+    assert [item.text for item in found] == ["Globex Therapeutics"]
+
+
 def test_suggestions_come_in_the_order_of_the_text() -> None:
     answer = [_mention("Globex Therapeutics", kind="LABORATORY"), _mention("Dupixent")]
 
@@ -211,6 +224,11 @@ async def test_a_suggestion_never_changes_what_the_lists_decided() -> None:
     assert (flag.needed, flag.reasons, flag.terms) == (True, [IrbReason.STUDY_SETTING], [])
     assert [item.text for item in flag.suspected] == ["Ask"]
     assert flag.model_check is IrbModelCheck.DONE
+    # Which model and instructions gave them stays on the flag, like the rule judge's.
+    assert (flag.model_id, flag.prompt_version) == (
+        SimulatedTextJudge().model_id,
+        irb_judging.IRB_PROMPT_TEMPLATE_VERSION,
+    )
 
 
 async def test_a_post_the_lists_do_not_flag_can_still_get_a_suggestion_but_never_a_need() -> None:
@@ -271,6 +289,8 @@ async def test_a_model_that_cannot_answer_leaves_the_list_result_and_says_so(
 
     assert (flag.needed, flag.reasons, flag.suspected) == (True, [IrbReason.STUDY_SETTING], [])
     assert flag.model_check is IrbModelCheck.UNAVAILABLE
+    # Asked, so the model is named; past the deadline it was never asked.
+    assert (flag.model_id is not None) == in_time
 
 
 def test_a_flag_stored_before_the_model_check_reads_as_not_run_with_no_suggestions() -> None:

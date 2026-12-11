@@ -204,7 +204,9 @@
           }
         ],
         "suspected": [],
-        "model_check": "NOT_RUN"
+        "model_check": "NOT_RUN",
+        "model_id": null,
+        "prompt_version": null
       },
       "gates": [
         {

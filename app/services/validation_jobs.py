@@ -13,8 +13,9 @@ Nothing here starts generation: the generation gate only reads stored brief runs
 """
 
 import logging
+import time
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -52,6 +53,7 @@ async def run(
     """
     if job.state not in _ACTIVE:
         return None
+    started = time.monotonic()
     kind = validations.INPUT_BY_JOB_KIND[job.kind]
     version = validations.pinned_policy_version(job)
     if version is None:
@@ -128,7 +130,8 @@ async def run(
         settings,
         kind,
         text,
-        in_time=now < job.deadline_at,
+        # `now` is fixed for the run: add the time that has passed since it began.
+        in_time=now + timedelta(seconds=time.monotonic() - started) < job.deadline_at,
         before_call=lambda: heartbeat(db),
     )
     # Moved first, in the same transaction as the insert. The row is locked since the move to
