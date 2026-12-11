@@ -20,8 +20,8 @@ gathers, for that build and environment:
 
 Every test suite, eval output, drill and smoke check must carry provenance: the commit, the image
 digest and the environment the evidence came from (source_environment). Missing, partial or
-mismatched provenance is a blocker. The one exception: an approved destructive drill run on
-staging with the same build stands in for production, and the report shows its source.
+mismatched provenance is a blocker. Test suites may also come from "ci", and an approved
+destructive drill run on staging with the same build stands in for production (shown as such).
 
 It writes release-<environment>-<commit>-<digest>.md and .json to --out-dir. "Release ready" is
 NO while any sign-off isn't APPROVED or any blocker is listed. Missing evidence is a blocker: no
@@ -111,6 +111,8 @@ RETRIEVAL_THRESHOLD: Final = "mandatory-rule coverage = 100%"
 # these names (pytest: record_testsuite_property).
 PROVENANCE_FIELDS: Final = ("commit", "image_digest", "source_environment")
 _PROPERTY_MAX_CHARS: Final = 100
+# Test suites run in CI against the build, not in an environment: "ci" is accepted for them.
+CI_SOURCE: Final = "ci"
 _SHA256: Final = re.compile(r"[0-9a-f]{64}", re.ASCII)
 _MODE_LABELS: Final[Mapping[str, str]] = {"live": "real", "simulator": "simulated", "off": "off"}
 
@@ -784,7 +786,10 @@ def build_report(inputs: Inputs, generated_at: datetime) -> Report:
         problem
         for suite in suites
         for problem in _provenance_blockers(
-            f"suite {suite.name}", suite.provenance, inputs.build, (inputs.environment.value,)
+            f"suite {suite.name}",
+            suite.provenance,
+            inputs.build,
+            (inputs.environment.value, CI_SOURCE),
         )
     ]
     blockers += _eval_provenance_blockers(inputs, recorded)

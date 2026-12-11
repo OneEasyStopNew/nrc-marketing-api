@@ -689,7 +689,7 @@ def _staging_cases(tmp_path: Path) -> dict[str, tuple[dict[str, Any], tuple[str,
         ),
         "junit-from-production": (
             {"junit": (_junit(tmp_path / "jp" / "unit.xml", source="production"),)},
-            (f"suite unit: {from_production}",),
+            ("suite unit: recorded source_environment production, report accepts staging or ci",),
         ),
         "no-eval-provenance-file": (
             {"eval_provenance": None},
@@ -892,7 +892,7 @@ def _production_cases(tmp_path: Path) -> dict[str, tuple[dict[str, Any], tuple[s
         ),
         "junit-from-staging": (
             {"junit": (_junit(tmp_path / "j" / "unit.xml"),)},
-            (f"suite unit: {from_staging}",),
+            ("suite unit: recorded source_environment staging, report accepts production or ci",),
         ),
         "evals-from-staging": (
             _evals_with(tmp_path / "e"),
@@ -1059,3 +1059,44 @@ def test_eval_listed_twice_in_the_provenance_file_is_an_invalid_input(tmp_path: 
 
     with pytest.raises(ReportInputError, match=r"evals\.json: eval judge is listed twice"):
         release_report.build_report(_inputs(tmp_path, eval_provenance=path), NOW)
+
+
+@pytest.mark.parametrize("environment", [Environment.STAGING, Environment.PRODUCTION])
+def test_ci_labelled_suite_for_the_same_build_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], environment: Environment
+) -> None:
+    junit = _junit(tmp_path / "ci" / "unit.xml", source="ci")
+    inputs = _inputs(tmp_path, environment, junit=(junit,))
+
+    status = release_report.main(
+        [*_argv(inputs), "--out-dir", str(tmp_path / "out"), "--require-ready"]
+    )
+
+    assert status == 0, release_report.build_report(inputs, NOW).blockers
+    assert "Release ready: YES" in capsys.readouterr().out
+    markdown = release_report.report_markdown(release_report.build_report(inputs, NOW))
+    assert f"{COMMIT[:12]} / {'ab' * 6} / ci |" in markdown
+
+
+@pytest.mark.parametrize("environment", [Environment.STAGING, Environment.PRODUCTION])
+@pytest.mark.parametrize(
+    ("changes", "blocker"),
+    [
+        ({"commit": OTHER_COMMIT}, f"recorded commit {OTHER_COMMIT}, report is for {COMMIT}"),
+        (
+            {"image_digest": OTHER_DIGEST},
+            f"recorded image_digest {OTHER_DIGEST}, report is for {DIGEST}",
+        ),
+    ],
+)
+def test_ci_labelled_suite_for_another_build_blocks(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    environment: Environment,
+    changes: dict[str, str],
+    blocker: str,
+) -> None:
+    junit = _junit(tmp_path / "ci" / "unit.xml", source="ci", **changes)
+    inputs = _inputs(tmp_path, environment, junit=(junit,))
+
+    _assert_require_ready_fails(inputs, (f"suite unit: {blocker}",), tmp_path / "out", capsys)

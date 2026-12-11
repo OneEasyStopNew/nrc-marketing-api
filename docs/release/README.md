@@ -66,14 +66,14 @@ Every piece of evidence records three values, and all three are required:
 |---|---|
 | `commit` | the report's commit |
 | `image_digest` | the report's image digest |
-| `source_environment` | where the evidence was produced: the report's environment (one exception below) |
+| `source_environment` | where the evidence was produced: the report's environment; for JUnit suites also `ci`; for drills see the exception below |
 
 No provenance, a missing field, or a value for another build or environment is a blocker that
 names the input and the field, so `--require-ready` fails. Where each input carries it:
 
 | Input | Where the provenance is |
 |---|---|
-| JUnit XML | `<testsuite>` properties `commit`, `image_digest`, `source_environment` (pytest `record_testsuite_property`). A file with none of them is a blocker; two different values for one property is an invalid input (exit 2) |
+| JUnit XML | `<testsuite>` properties `commit`, `image_digest`, `source_environment` (pytest `record_testsuite_property`). `source_environment` is `ci` when the suite ran in CI against the build, or the report's environment; any other environment (a staging suite on a production report) is a blocker. Commit and digest must still match. A file with none of them is a blocker; two different values for one property is an invalid input (exit 2) |
 | Eval outputs | `evals.json`: one entry per output with `output_sha256` (the `sha256sum` of that exact file) and `provenance`. The eval scripts' own output has no room for it, so the hash ties the entry to the file |
 | Drills | `provenance` on each drill |
 | Smoke checks | `provenance` on each check |
@@ -174,7 +174,7 @@ In JUnit XML (pytest `record_testsuite_property` in a session fixture):
   <properties>
     <property name="commit" value="4d1d0c9a3a09f8ef6627392815e115419cb660dc"/>
     <property name="image_digest" value="sha256:9f2c4e7a1b3d5f6e8a0c2e4b6d8f1a3c5e7b9d1f3a5c7e9b2d4f6a8c0e2b4d6f"/>
-    <property name="source_environment" value="production"/>
+    <property name="source_environment" value="ci"/>
   </properties>
   ...
 </testsuite>
