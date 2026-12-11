@@ -24,14 +24,13 @@ from app.models.jobs import SpendState
 from app.models.usage import BalanceEntryKind
 from app.schemas.usage import BillingAlertList, BillingAlertRead
 from app.services.analytics.common import usd_from_micros
-from app.services.providers.higgsfield import HiggsfieldInsufficientBalanceError
+from app.services.providers.base import INSUFFICIENT_BALANCE_CODE
 from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.spend import usd_micros
 from app.services.usage import BalanceFigures, is_stale, provider_name, snapshot_age_seconds
 
 logger = logging.getLogger(__name__)
 
-INSUFFICIENT_BALANCE: Final = HiggsfieldInsufficientBalanceError.code
 ALERTS_SHOWN: Final = 50
 # The models the usage report can confirm image by image (app.services.usage_reconciliation).
 FIXED_PRICE_MODELS: Final = tuple(m for m, p in PINNED_MODELS.items() if p.price_is_fixed)
@@ -48,7 +47,7 @@ async def _refused_since(
     conditions = [
         Job.tenant_id == tenant_id,
         Job.provider == provider,
-        Job.failure_code == INSUFFICIENT_BALANCE,
+        Job.failure_code == INSUFFICIENT_BALANCE_CODE,
     ]
     if since is not None:
         conditions.append(_billed_at() > since)

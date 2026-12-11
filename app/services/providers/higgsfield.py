@@ -49,6 +49,7 @@ from app.core.config import Settings
 from app.services.fetch import SafeFetcher, build_fetch_client
 from app.services.providers.base import (
     HIGGSFIELD_NAME,
+    INSUFFICIENT_BALANCE_CODE,
     FetchedImage,
     ImageRequest,
     OutputFetcher,
@@ -166,7 +167,7 @@ class _StatusResponse(BaseModel):
 
 
 class HiggsfieldInsufficientBalanceError(ProviderConfigError):
-    code: ClassVar[str] = "PROVIDER_INSUFFICIENT_BALANCE"
+    code: ClassVar[str] = INSUFFICIENT_BALANCE_CODE
 
 
 class HiggsfieldIdempotencyConflictError(ProviderOutcomeUnknownError):
