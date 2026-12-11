@@ -69,12 +69,14 @@ async def test_each_draft_shows_its_check_and_review_state(
         not_run = await add_draft(db, a)
         passed = await add_draft(db, a)
         await add_run(db, a, passed)
+        await add_run(db, a, passed, kind=ValidationInputKind.IMAGE)
         failed = await add_draft(db, a)
         await add_run(db, a, failed, outcome=Outcome.FAIL)
         await add_run(db, a, failed, kind=ValidationInputKind.TEXT)
         needs_review = await add_draft(db, a, caption="Taking part is voluntary.")
         await add_run(db, a, needs_review, outcome=Outcome.NEEDS_REVIEW, findings=2)
         await add_run(db, a, needs_review, kind=ValidationInputKind.TEXT)
+        await add_run(db, a, needs_review, kind=ValidationInputKind.IMAGE)
         caption_unchecked = await add_draft(db, a, caption="Taking part is voluntary.")
         await add_run(db, a, caption_unchecked)
         running = await add_draft(db, a)
@@ -102,6 +104,7 @@ async def test_each_draft_shows_its_check_and_review_state(
         await add_run(db, a, approved_then_edited, version=1)
         await add_decision(db, a, approved_then_edited, version=1)
         await add_run(db, a, approved_then_edited, version=2)
+        await add_run(db, a, approved_then_edited, version=2, kind=ValidationInputKind.IMAGE)
 
     page = await _search(client, auth, a.tenant_id)
 
@@ -188,6 +191,7 @@ async def test_filters_narrow_the_rows_but_counts_ignore_the_validation_filter(
     async with owner_session(connection, a.tenant_id) as db:
         early = await add_draft(db, a, created_at=BASE_TIME - timedelta(days=3))
         await add_run(db, a, early)
+        await add_run(db, a, early, kind=ValidationInputKind.IMAGE)
         late = await add_draft(db, a, created_at=BASE_TIME + timedelta(days=2))
         await add_run(db, a, late, outcome=Outcome.FAIL)
         other_author = await add_draft(db, a, created_by="reviewer-a")
