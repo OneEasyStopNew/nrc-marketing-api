@@ -2018,7 +2018,7 @@ async def test_a_short_unsupported_phrase_among_sure_english_words_starts_the_la
     assert "PASS" not in {r["result"] for r in done["rule_results"] if r["mandatory"]}
 
 
-async def test_a_language_job_that_fails_for_good_on_a_track_with_no_words_means_no_speech(
+async def test_a_language_job_that_fails_for_good_on_a_track_with_no_words_cannot_pass(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
     world: World,
@@ -2026,15 +2026,18 @@ async def test_a_language_job_that_fails_for_good_on_a_track_with_no_words_means
     connection: AsyncConnection,
     rig: Rig,
 ) -> None:
-    # Music over an audio track: the service has no speech to identify and may end the job FAILED.
+    # An audio track whose first transcript has no words (music, or speech the engine could not
+    # read) and a language job that ends FAILED: that is missing evidence, not a result that says
+    # no speech, so the speech stays unchecked (Vishnu, api#57, 11 Dec).
     rig.transcriber.transcript = _transcript("", languages=frozenset())
     rig.transcriber.language_errors = [ProviderRejectedError("could not process")]
 
     done, _ = await _speech_run(client, auth, world, sessions, connection, rig)
 
     assert rig.transcriber.language_calls == 1
-    assert done["video_coverage"]["audio"]["status"] == "PROCESSED"
-    assert done["outcome"] == "PASS"
+    assert done["video_coverage"]["audio"]["status"] == "TRANSCRIPT_FAILED"
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert "PASS" not in {r["result"] for r in done["rule_results"] if r["mandatory"]}
 
 
 async def test_a_silent_audio_track_is_processed_when_the_language_check_hears_nothing(
