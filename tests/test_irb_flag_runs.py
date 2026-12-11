@@ -2,15 +2,17 @@
 # raise a notice beside the outcome; it never changes the outcome, a rule result or a gap.
 
 import json
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.core.config import get_settings
 from app.db.session import bind_tenant
 from app.models import Creative
 from app.models.enums import (
@@ -35,6 +37,9 @@ from app.services.policy_context.manifest import (
     ManifestRule,
     MissingContext,
 )
+from app.services.providers.text_judge import SimulatedJudgeScenario, SimulatedTextJudge
+from app.services.validations import JOB_KIND_BY_INPUT, VALIDATION_RUN_EVENT
+from app.workers.connector import JobRunHandler, ValidationJobHandler, run_once
 from scripts.import_policy_graph import NodeImport, PolicyGraphImport, RuleImport
 from scripts.seed_demo import SYNTHETIC_FACTS, demo_policy_rules
 from tests import conftest
@@ -47,13 +52,8 @@ from tests.conftest import (
     as_role,
     deterministic_synthetic_graph,
 )
-from tests.test_validation_jobs import (  # noqa: F401  model_on is autouse there
-    _queued,
-    _read,
-    _validate,
-    _work,
-    model_on,
-)
+
+API = "/v1/marketing"
 
 # Labelled synthetic names: not real products, laboratories or sponsors.
 PRODUCT = "Zorvelex"
@@ -125,6 +125,61 @@ def bundle_lists_the_irb_rule(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def graph() -> PolicyGraphImport:
     return _irb_graph()
+
+
+@pytest.fixture(autouse=True)
+def model_on() -> Iterator[None]:
+    # The env is restored before the cache is cleared, so later tests never see these settings.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("APP_ENV", "local")
+        patch.setenv("VALIDATION_MODEL_MODE", "simulator")
+        get_settings.cache_clear()
+        yield
+    get_settings.cache_clear()
+
+
+async def _work(sessions: Sessions) -> int:
+    # One worker pass with the SIMULATED judge answering PASS for every rule.
+    handler = ValidationJobHandler(judge=SimulatedTextJudge(SimulatedJudgeScenario.PASS_ALL))
+    handlers = dict.fromkeys(JOB_KIND_BY_INPUT.values(), handler)
+    return await run_once(
+        sessions,
+        {},
+        None,
+        get_settings(),
+        event_handlers={VALIDATION_RUN_EVENT: JobRunHandler(handlers)},
+    )
+
+
+async def _validate(
+    client: httpx.AsyncClient, auth: AuthHeaders, tenant_id: UUID, creative: dict[str, Any]
+) -> httpx.Response:
+    return await client.post(
+        f"{API}/validations",
+        headers=auth("creator-a", tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={
+            "creative_id": creative["id"],
+            "creative_version": creative["version"],
+            "input_kind": "brief",
+        },
+    )
+
+
+async def _queued(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, prompt: str
+) -> tuple[dict[str, Any], str]:
+    creative = await create_creative(client, auth, world.a, prompt=prompt, caption=None)
+    response = await _validate(client, auth, world.a.tenant_id, creative)
+    assert response.status_code == 202, response.text
+    return creative, response.json()["validation_run_id"]
+
+
+async def _read(client: httpx.AsyncClient, auth: AuthHeaders, world: World, run_id: str) -> Any:
+    response = await client.get(
+        f"{API}/validations/{run_id}", headers=auth("creator-a", world.a.tenant_id)
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
 
 
 async def _flagged_run(
