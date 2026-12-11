@@ -473,8 +473,8 @@ uv run python -m app.workers.policy
 
 A bundle moves `DRAFT` → `REVIEW` → `APPROVED` → `BUILDING` → `READY` → `ACTIVE` → `RETIRED`.
 Approval and activation are separate roles (policy bundle decision D-16).
-`policy_approver` (the policy owner) approves or rejects the bundle and reviews exception and
-disclosure items, `except_when` edges and study-wording pointers; it cannot edit, build or
+`policy_approver` (the policy owner) approves or rejects the bundle and reviews exception,
+disclosure and interpretation items, `except_when` edges and study-wording pointers; it cannot edit, build or
 activate. `policy_admin` registers sources, creates and edits drafts, reviews every other item,
 submits, and builds, activates, retires and rolls back an approved bundle; it cannot approve.
 One person may hold both roles (`grant_access --member <sub>=policy_admin --member
