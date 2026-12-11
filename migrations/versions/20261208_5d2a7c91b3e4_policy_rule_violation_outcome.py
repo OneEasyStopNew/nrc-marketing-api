@@ -6,7 +6,7 @@ today's behaviour (FAIL). Nothing reads it yet; NRC-7 applies it. No new table, 
 change: policy_rules already has both.
 
 Revision ID: 5d2a7c91b3e4
-Revises: 46b9077ad6c3
+Revises: b5d2e8a4c6f1
 Create Date: 2026-12-08 12:00:00.000000
 """
 
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "5d2a7c91b3e4"
-down_revision: str | None = "46b9077ad6c3"
+down_revision: str | None = "b5d2e8a4c6f1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

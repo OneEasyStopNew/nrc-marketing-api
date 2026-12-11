@@ -23367,7 +23367,8 @@
         "enum": [
           "deterministic",
           "semantic",
-          "manual_attestation"
+          "manual_attestation",
+          "irb_flag"
         ],
         "title": "CheckType",
         "description": "What makes the final decision for a rule: code alone, or the model after a phrase check."
