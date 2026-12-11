@@ -26,6 +26,7 @@ from scripts.seed_demo import DEMO_POLICY_NAME, SYNTHETIC_FACTS
 
 BUNDLE_ID = UUID("00000000-0000-4000-8000-000000000001")
 SNAPSHOT_ID = UUID("00000000-0000-4000-8000-000000000002")
+STUDY_ID = UUID("00000000-0000-4000-8000-000000000003")
 DAY = date(2026, 11, 26)
 
 BASE_TARGET = validations.Target(
@@ -35,6 +36,7 @@ BASE_TARGET = validations.Target(
     channel=Channel.FACEBOOK,
     post_format=PostFormat.FEED_IMAGE,
     facts=StudyFacts.model_validate(SYNTHETIC_FACTS),
+    study_id=STUDY_ID,
     snapshot_id=SNAPSHOT_ID,
     snapshot_version=1,
 )
