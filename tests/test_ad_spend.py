@@ -924,6 +924,188 @@ async def test_spend_running_ahead_of_budget_raises_a_pacing_alert_and_clears_it
     )
 
 
+def _disapproved(ad_id: str, *reasons: str) -> MetaAd:
+    return MetaAd(
+        ad_id=ad_id,
+        name=f"Synthetic ad {ad_id}",
+        campaign_id=AWARENESS.campaign_id,
+        adset_id=None,
+        status="ACTIVE",
+        effective_status="DISAPPROVED",
+        reasons=reasons,
+    )
+
+
+async def _policy_alerts(connection: AsyncConnection, tenant: UUID) -> list[Any]:
+    return list(
+        await owner_sql(
+            connection,
+            tenant,
+            "SELECT meta_ad_id, ad_name, reasons, social_set_id, resolved_at, dismissed_at,"
+            " dismissed_by, opened_at, last_seen_at FROM policy_alerts ORDER BY meta_ad_id",
+        )
+    )
+
+
+async def test_disapproved_ads_open_one_alert_each_and_syncing_again_adds_none(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    worker: Worker,
+) -> None:
+    # Two disapproved ads in one sync (each opens its own alert) next to the approved ones.
+    first_ad = _disapproved("120000000000401", "policy: Ad was rejected for health claims")
+    second_ad = _disapproved("120000000000402", "policy: Prohibited content", "placement: Story")
+    meta_graph.ads = [*AWARENESS_ADS, first_ad, second_ad]
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+
+    await _sync(client, auth, tenant, set_id, worker)
+
+    first, second = await _policy_alerts(connection, tenant)
+    assert (first.meta_ad_id, first.ad_name, first.reasons) == (
+        first_ad.ad_id,
+        first_ad.name,
+        ["policy: Ad was rejected for health claims"],
+    )
+    assert (second.meta_ad_id, second.reasons) == (
+        second_ad.ad_id,
+        ["policy: Prohibited content", "placement: Story"],
+    )
+    assert str(first.social_set_id) == set_id
+    assert (first.resolved_at, first.dismissed_at, first.dismissed_by) == (None, None, None)
+
+    # A login dismisses the first alert; the next sync still sees both ads disapproved. Nothing is
+    # added, the dismissal holds, and the alert is refreshed (reasons, last seen).
+    dismissed = await owner_sql(
+        connection,
+        tenant,
+        "UPDATE policy_alerts SET dismissed_at = now(), dismissed_by = 'admin-a'"
+        " WHERE meta_ad_id = :a RETURNING id",
+        {"a": first_ad.ad_id},
+    )
+    assert len(dismissed) == 1
+    meta_graph.ads = [
+        *AWARENESS_ADS,
+        replace(first_ad, reasons=("policy: Reworded by Meta",)),
+        second_ad,
+    ]
+    await _sync(client, auth, tenant, set_id, worker)
+
+    again_first, again_second = await _policy_alerts(connection, tenant)
+    assert again_first.reasons == ["policy: Reworded by Meta"]
+    assert (again_first.dismissed_by, again_first.opened_at) == ("admin-a", first.opened_at)
+    assert again_first.last_seen_at > first.last_seen_at
+    assert (again_second.dismissed_at, again_second.opened_at) == (None, second.opened_at)
+
+
+async def test_an_alert_resolves_when_meta_accepts_the_ad_and_reopens_if_it_disapproves_again(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    worker: Worker,
+) -> None:
+    ad = _disapproved("120000000000401", "policy: Ad was rejected")
+    meta_graph.ads = [*AWARENESS_ADS, ad]
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+    await _sync(client, auth, tenant, set_id, worker)
+    await owner_sql(
+        connection,
+        tenant,
+        "UPDATE policy_alerts SET dismissed_at = now(), dismissed_by = 'admin-a' RETURNING id",
+    )
+
+    # Meta accepts the ad after an appeal: the alert is resolved, and kept (not deleted).
+    meta_graph.ads = [*AWARENESS_ADS, replace(ad, effective_status="ACTIVE", reasons=())]
+    await _sync(client, auth, tenant, set_id, worker)
+    (resolved,) = await _policy_alerts(connection, tenant)
+    assert resolved.resolved_at is not None
+    assert resolved.dismissed_by == "admin-a"
+
+    # An ad Meta no longer lists does not resolve or change anything.
+    meta_graph.ads = list(AWARENESS_ADS)
+    await _sync(client, auth, tenant, set_id, worker)
+    (unlisted,) = await _policy_alerts(connection, tenant)
+    assert unlisted.resolved_at == resolved.resolved_at
+
+    # Meta disapproves it again for another reason: the same row opens again, undismissed.
+    meta_graph.ads = [*AWARENESS_ADS, replace(ad, reasons=("policy: A new reason",))]
+    await _sync(client, auth, tenant, set_id, worker)
+    (reopened,) = await _policy_alerts(connection, tenant)
+    assert (reopened.resolved_at, reopened.dismissed_at, reopened.dismissed_by) == (
+        None,
+        None,
+        None,
+    )
+    assert reopened.reasons == ["policy: A new reason"]
+    assert reopened.opened_at > resolved.opened_at
+
+
+async def test_no_alert_opens_for_ads_meta_does_not_disapprove(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    worker: Worker,
+) -> None:
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+
+    await _sync(client, auth, tenant, set_id, worker)
+
+    assert await _policy_alerts(connection, tenant) == []
+
+
+async def test_the_ads_listing_reads_metas_review_feedback_as_short_reasons() -> None:
+    long_reason = "x" * 500
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/v26.0/act_900000000000001/")
+        if path != "ads":
+            return httpx.Response(200, json={"data": []})
+        requested.append(request.url.params["fields"])
+        ad = {
+            "id": "120000000000401",
+            "name": "Rejected ad",
+            "campaign_id": "120000000000101",
+            "status": "ACTIVE",
+            "effective_status": "DISAPPROVED",
+            "ad_review_feedback": {
+                "global": {"policy": "Health claims", "number": 7, "long": long_reason},
+                # Only text is kept: nested objects and lists are dropped.
+                "placement_specific": {"facebook": {"nested": "x"}, "story": ["x"]},
+                "ignored": "not a group",
+            }
+            | {f"group{n}": {f"reason{n}": "text"} for n in range(12)},
+        }
+        plain = {**ad, "id": "120000000000402", "effective_status": "ACTIVE"}
+        del plain["ad_review_feedback"]
+        return httpx.Response(200, json={"data": [ad, plain]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        report = await _graph(http).ads_report(
+            SecretStr("user-tok"),
+            "900000000000001",
+            since=date(2026, 11, 6),
+            until=date(2026, 12, 4),
+            usage_ceiling_pct=75,
+        )
+
+    rejected, plain_ad = report.ads
+    assert "ad_review_feedback" in requested[0].split(",")
+    # At most 10 reasons, each at most 300 characters, in Meta's order.
+    assert len(rejected.reasons) == 10
+    assert rejected.reasons[0] == "policy: Health claims"
+    assert rejected.reasons[1] == f"long: {long_reason}"[:300]
+    assert plain_ad.reasons == ()
+
+
 async def test_figures_and_alerts_of_an_earlier_binding_are_not_shown_again(
     client: httpx.AsyncClient,
     world: World,

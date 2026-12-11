@@ -120,6 +120,7 @@ from app.services.meta_graph import (
     MetaReportTooLargeError,
     MetaThrottledError,
 )
+from app.services.policy_alerts import record_disapprovals
 
 logger = logging.getLogger(__name__)
 
@@ -1148,6 +1149,8 @@ async def _store(
     unique = _deduplicated(report, today.day)
     alerts = await _upsert_campaigns(db, account, unique, report, today, now, settings)
     await _upsert_ads(db, account, unique.ads, now)
+    # Same transaction as the ads, so an alert never exists for an ad the sync did not store.
+    await record_disapprovals(db, account, unique.ads, now)
     await _replace_metrics(db, account, unique, window, now)
     sync.synced_from_date, sync.synced_to_date = coverage(
         sync.synced_from_date, sync.synced_to_date, window
