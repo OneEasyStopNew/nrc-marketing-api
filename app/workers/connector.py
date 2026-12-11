@@ -128,7 +128,7 @@ from app.workers.common import (
     stop_on_signals,
     worker_database_url,
 )
-from app.workers.job_classes import JobClass, class_cap, classes_for
+from app.workers.job_classes import ClassTurns, JobClass, class_cap, classes_for
 from app.workers.limits import guard_providers, submit_slot_free
 from app.workers.publications import (
     PublicationDispatchHandler,
@@ -909,12 +909,16 @@ async def run_once(
     event_handlers: Mapping[str, EventHandler] = EVENT_HANDLERS,
     max_events: int | None = None,
     tracer: Tracer | None = None,
+    turns: ClassTurns | None = None,
 ) -> int:
     # Lease and run up to max_events (default WORKER_MAX_EVENTS_PER_RUN) due events, one lease
     # per event. Returns how many ran. tracer: the global one (a no-op while tracing is off)
-    # unless a test passes its own.
+    # unless a test passes its own. turns: the worker loop's, so the class rotation carries on
+    # from the last call; a fresh one starts at the first class.
     if max_events is None:
         max_events = settings.worker_max_events_per_run
+    if turns is None:
+        turns = ClassTurns()
     run = _Run(
         sessions,
         providers,
@@ -930,11 +934,10 @@ async def run_once(
     leased = 0
     # The classes take turns, so one class's backlog never holds up another; a class that is
     # at its cap or has nothing due is skipped. Stops once every class came back empty in a row.
-    turn = 0
     empty_in_a_row = 0
     while leased < max_events and empty_in_a_row < len(run.classes):
-        job_class, event_types = run.classes[turn % len(run.classes)]
-        turn += 1
+        job_class, event_types = run.classes[turns.next % len(run.classes)]
+        turns.next = (turns.next + 1) % len(run.classes)
         # An idle worker polls every WORKER_POLL_INTERVAL_SECONDS; a trace per poll would bury
         # the real ones, so the lease statement is not traced.
         with suppress_instrumentation():
@@ -1535,16 +1538,22 @@ async def _serve(
     )
     try:
         async with httpx.AsyncClient(timeout=settings.http_timeout_seconds) as http:
-            handlers = {
-                **EVENT_HANDLERS,
-                PUBLICATION_EVENT: PublicationDispatchHandler(build_publishing(settings, http)),
-            }
+            handlers = build_worker_handlers(settings, http)
             # Refuse to start, not fail each poll, when an event type has no job class (cap).
             classes_for(handlers)
             ads = ad_runs.worker_runtime(settings, http)
             await _loop(sessions, providers, sink, settings, handlers, stop, ads)
     finally:
         await engine.dispose()
+
+
+def build_worker_handlers(settings: Settings, http: httpx.AsyncClient) -> dict[str, EventHandler]:
+    # Every event type the running worker leases. One builder, so the test that each type has a
+    # job class (tests/test_job_classes.py) checks the same map the worker starts with.
+    return {
+        **EVENT_HANDLERS,
+        PUBLICATION_EVENT: PublicationDispatchHandler(build_publishing(settings, http)),
+    }
 
 
 async def _loop(
@@ -1559,9 +1568,12 @@ async def _loop(
     # The schedule reconciler and the ads sweep run between leases on a monotonic clock (PY-123).
     repaired_at = float("-inf")
     swept_at = float("-inf")
+    turns = ClassTurns()
     while not stop.is_set():
         try:
-            leased = await run_once(sessions, providers, sink, settings, event_handlers=handlers)
+            leased = await run_once(
+                sessions, providers, sink, settings, event_handlers=handlers, turns=turns
+            )
             if time.monotonic() - repaired_at >= settings.publication_reconcile_interval_seconds:
                 repaired_at = time.monotonic()
                 await repair_schedules(sessions)

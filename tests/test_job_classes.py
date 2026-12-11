@@ -20,8 +20,8 @@ from app.services.jobs import RUN_EVENT
 from app.services.publications import PUBLICATION_EVENT
 from app.services.validations import VALIDATION_RUN_EVENT
 from app.workers.common import WorkerConfigError
-from app.workers.connector import EVENT_HANDLERS, LeasedEvent, Step, run_once
-from app.workers.job_classes import EVENT_CLASSES, JobClass, class_cap, classes_for
+from app.workers.connector import LeasedEvent, Step, build_worker_handlers, run_once
+from app.workers.job_classes import EVENT_CLASSES, ClassTurns, JobClass, class_cap, classes_for
 from tests.conftest import (
     APP_ROLE,
     WORKER_ROLE,
@@ -248,14 +248,17 @@ async def _wait_for_advisory_waiter(engine: Any, pid: int | None) -> None:
 # ---- classes and settings
 
 
-def test_every_job_class_has_a_cap_and_every_handled_event_a_class() -> None:
+async def test_every_job_class_has_a_cap_and_every_handled_event_a_class() -> None:
     settings = get_settings()
     assert {job_class: class_cap(settings, job_class) for job_class in JobClass} == {
         JobClass.GENERATION: 4,
         JobClass.VALIDATION: 8,
         JobClass.PUBLICATION: 4,
     }
-    assert set(classes_for([*EVENT_HANDLERS, PUBLICATION_EVENT])) == {
+    # The map the running worker builds, so a type added there without a class fails here.
+    async with httpx.AsyncClient() as http:
+        handlers = build_worker_handlers(settings, http)
+    assert set(classes_for(handlers)) == {
         (JobClass.GENERATION, (RUN_EVENT,)),
         (JobClass.VALIDATION, (VALIDATION_RUN_EVENT,)),
         (JobClass.PUBLICATION, (PUBLICATION_EVENT,)),
@@ -343,6 +346,33 @@ async def test_a_validation_backlog_does_not_hold_up_generation(
     )
 
     assert (leased, sorted(seen)) == (2, sorted([RUN_EVENT, VALIDATION_RUN_EVENT]))
+
+
+async def test_one_event_per_run_still_serves_every_class_in_turn(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    recorders: dict[str, Recorder],
+    seen: list[str],
+) -> None:
+    # WORKER_MAX_EVENTS_PER_RUN=1 and a generation backlog: the loop's turns carry on between
+    # calls, so the second call serves validation instead of starting at generation again.
+    generation = await _generation_job(client, auth, world, sessions)
+    validation = await _validation_job(connection, world)
+    await _add_event(connection, world.a.tenant_id, RUN_EVENT, job_id=generation, age_seconds=9)
+    await _add_event(
+        connection, world.a.tenant_id, VALIDATION_RUN_EVENT, job_id=validation, age_seconds=1
+    )
+    turns = ClassTurns()
+
+    for _ in range(2):
+        await run_once(
+            sessions, {}, None, get_settings(), event_handlers=recorders, max_events=1, turns=turns
+        )
+
+    assert seen == [RUN_EVENT, VALIDATION_RUN_EVENT]
 
 
 async def test_a_class_at_its_cap_is_skipped_and_the_other_class_runs(

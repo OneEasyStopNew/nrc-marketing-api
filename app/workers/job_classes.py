@@ -5,6 +5,7 @@
 # gets a class here before the worker can lease it; classes_for() refuses to start otherwise.
 
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
@@ -38,6 +39,13 @@ _CAPS: Final[Mapping[JobClass, Callable[[Settings], int]]] = MappingProxyType(
         JobClass.PUBLICATION: lambda settings: settings.publication_max_concurrent_events,
     }
 )
+
+
+@dataclass(slots=True)
+class ClassTurns:
+    # Whose turn is next, kept across run_once calls by the worker loop: each call starts after
+    # the class tried last, so a low WORKER_MAX_EVENTS_PER_RUN can't serve only the first class.
+    next: int = 0
 
 
 def class_cap(settings: Settings, job_class: JobClass) -> int:
