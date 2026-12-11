@@ -48,7 +48,15 @@ def _section(path_name: str, key: str) -> str:
 
 def _staging_env() -> dict[str, str]:
     pairs = re.findall(r"^  ([A-Z][A-Z0-9_]*): (.+)$", _section("values-staging.yaml", "env"), re.M)
-    return {key: value.strip().strip('"') for key, value in pairs}
+    return {key: _scalar(value) for key, value in pairs}
+
+
+def _scalar(value: str) -> str:
+    # YAML quoting: single quotes keep JSON's double quotes (ADS_SITE_PRESETS), '' is one quote.
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] == "'":
+        return value[1:-1].replace("''", "'")
+    return value.strip('"')
 
 
 def _mebibytes(section: str, pattern: str) -> int:
@@ -79,6 +87,11 @@ def test_staging_env_is_accepted_by_the_settings(monkeypatch: pytest.MonkeyPatch
     assert settings.policy_source_bucket != settings.aws_s3_bucket
     # Never the simulator in staging: the media worker waits for the live scanner instead.
     assert settings.malware_scan_mode == "live"
+    # Ads run live with the Doral test site (NRC-52).
+    assert settings.ads_mode == "live"
+    assert list(settings.ads_site_presets) == ["doral"]
+    # Apply links may only point at NRC's study and apply pages.
+    assert settings.ads_apply_hosts == ("www.nrcinc.com",)
 
 
 def _staging_settings(monkeypatch: pytest.MonkeyPatch) -> Settings:

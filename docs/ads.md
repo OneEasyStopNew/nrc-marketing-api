@@ -162,7 +162,8 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
 - **Access**: Standard (now "Limited") access is enough for our own ad accounts; Advanced needs App
   Review (NRC-51).
 - **Deploy (Prabhu):** `ADS_MODE=live`, `ADS_SITE_PRESETS`, `ADS_APPLY_HOSTS`. Then an admin sets
-  each study's IRB number and cap.
+  each study's IRB number and cap. Staging's `ADS_APPLY_HOSTS` is `www.nrcinc.com`, where NRC's
+  study and apply pages live.
 - **Pending elsewhere:** link posts (NRC-63 and the web), audiences (NRC-53), spend reporting
   (NRC-54).
 
