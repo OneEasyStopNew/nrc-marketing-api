@@ -28,6 +28,9 @@ secrets:
   # The ad spend sync job (NRC-54): the worker database role and the Meta app and token key.
   adSpend: []
   migrations: []
+  # Names from the lists above that may not exist yet (secretRef optional: true): a channel
+  # whose Secret is missing stays off instead of the pod failing to start.
+  optional: []
 
 podSecurityContext:
   runAsNonRoot: true

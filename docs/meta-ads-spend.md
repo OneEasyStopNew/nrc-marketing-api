@@ -193,6 +193,21 @@ AHEAD or OVER_BUDGET writes `AD_PACING_ALERT` to `social_access_events` (the aud
 uses for ad account changes) and logs `ad pacing alert ...` at WARNING; leaving it writes
 `AD_PACING_CLEARED`. A campaign staying in the same state writes nothing more.
 
+## Alerts
+
+Defined in `deploy/monitoring/alerts.yaml`.
+
+- `AdSpendSyncFailing` (`ad spend sync failed ...`, `ad spend sync crashed ...`, `ad spend sync
+  could not record its end ...`): read `last_error_code` on the set (`GET .../ad-spend`).
+  `TOKEN_INVALID`: run NRC-51's check and reconnect the ad account. `THROTTLED` and `META_ERROR`
+  back off by themselves; act only if they last past `AD_SPEND_RETRY_MAX_SECONDS`.
+  `TOKEN_UNREADABLE`: `TOKEN_ENCRYPTION_KEY` differs from the one that sealed the token.
+  `INTERNAL_ERROR`: the job log has the traceback.
+- `AdSpendSyncRefusedToStart` (`ad spend sync refused to start: ...`): the message names what
+  is missing, `META_APP_ID`, `META_APP_SECRET` or `TOKEN_ENCRYPTION_KEY` (Secret `marketing-meta`)
+  or `WORKER_DATABASE_URL` (`marketing-db-worker`); check `secrets.adSpend` (docs/deploy.md),
+  then wait for the next run.
+
 ## Privacy
 
 - Only aggregate figures come from Meta: spend, impressions, clicks, results and statuses of

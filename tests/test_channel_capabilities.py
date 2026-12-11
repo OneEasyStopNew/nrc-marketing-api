@@ -49,8 +49,8 @@ KNOWN = {
     Network.YOUTUBE: ("youtube-v3-2026-12-01-nrc37", "ef22d4d6240f48a1"),
     Network.PINTEREST: ("pinterest-v5-2026-12-01", "a018fb72d3d9aa4d"),
     Network.SNAPCHAT: ("snapchat-ppapi-v1-2026-12-01", "055949ee15df808f"),
-    # NRC-31: X API v2, nothing enabled until NRC-71.
-    Network.X: ("x-api-v2-2026-12-09-nrc31", "dd3872b7b0e00169"),
+    # Bumped by NRC-71 (text and text with one image built; media.write; PKCE required).
+    Network.X: ("x-api-v2-2026-12-10-nrc71", "300d0347f330f620"),
 }
 
 
@@ -182,7 +182,7 @@ def test_registry_values_cannot_be_changed_at_runtime() -> None:
 
 
 @pytest.mark.parametrize(
-    ("state", "facebook", "threads"),
+    ("state", "facebook", "tiktok"),
     [
         (AccountState.CONNECTED, ConnectionState.READY, ConnectionState.CONNECTED),
         (AccountState.TEST_ONLY, ConnectionState.TEST_ONLY, ConnectionState.TEST_ONLY),
@@ -198,18 +198,19 @@ def test_registry_values_cannot_be_changed_at_runtime() -> None:
     ],
 )
 def test_every_channel_uses_one_set_of_connection_states(
-    state: AccountState, facebook: ConnectionState, threads: ConnectionState | None
+    state: AccountState, facebook: ConnectionState, tiktok: ConnectionState | None
 ) -> None:
     # None: the same state as Facebook. "connected" means the account is fine but this app does
-    # not send to its channel yet; only Facebook and Instagram are "ready".
-    threads = facebook if threads is None else threads
+    # not send to its channel yet (TikTok); Facebook, Instagram, Threads and LinkedIn are
+    # "ready".
+    tiktok = facebook if tiktok is None else tiktok
+    available = facebook in {ConnectionState.READY, ConnectionState.TEST_ONLY}
 
-    assert connection_state(state, RECORDS[Network.FACEBOOK]) is facebook
-    assert connection_state(state, RECORDS[Network.THREADS]) is threads
-    assert publishing_available(state, RECORDS[Network.FACEBOOK]) is (
-        facebook in {ConnectionState.READY, ConnectionState.TEST_ONLY}
-    )
-    assert publishing_available(state, RECORDS[Network.THREADS]) is False
+    for network in (Network.FACEBOOK, Network.THREADS, Network.LINKEDIN):
+        assert connection_state(state, RECORDS[network]) is facebook, network
+        assert publishing_available(state, RECORDS[network]) is available, network
+    assert connection_state(state, RECORDS[Network.TIKTOK]) is tiktok
+    assert publishing_available(state, RECORDS[Network.TIKTOK]) is False
 
 
 def test_publishing_is_available_only_where_the_publish_flow_sends() -> None:
@@ -229,15 +230,30 @@ def test_publishing_is_available_only_where_the_publish_flow_sends() -> None:
     assert {n for n, r in RECORDS.items() if channel_status(r) is ChannelStatus.READY} == {
         Network.FACEBOOK,
         Network.INSTAGRAM,
+        Network.THREADS,
+        Network.LINKEDIN,
     }
 
 
-def test_x_waits_for_platform_approval_until_its_connector_ships() -> None:
+def test_threads_linkedin_and_x_offer_text_and_single_image_posts_only() -> None:
+    # Their records enable more (carousels, video), but approvals cover only text and feed image
+    # drafts for them, so the flow offers those two.
+    for network in (Network.THREADS, Network.LINKEDIN):
+        read = channel_read(RECORDS[network])
+        assert read.publishable_content_types == [ContentType.TEXT, ContentType.IMAGE], network
+    assert publishable_types(AccountState.CONNECTED, RECORDS[Network.X]) == []
+
+
+def test_x_waits_for_platform_approval_although_its_connector_is_built() -> None:
     record = RECORDS[Network.X]
 
     assert Network.X in WAITING_FOR_PLATFORM_APPROVAL
     assert channel_status(record) is ChannelStatus.WAITING_FOR_PLATFORM_APPROVAL
-    assert not any(rule.enabled for rule in record.formats)
+    # NRC-71 built text and text with one image; nothing is publishable until X access lands.
+    assert {rule.content_type for rule in record.formats if rule.enabled} == {
+        ContentType.TEXT,
+        ContentType.IMAGE,
+    }
     for state in (AccountState.CONNECTED, AccountState.TEST_ONLY):
         assert availability(state, record) is Availability.APP_REVIEW_PENDING
         assert connection_state(state, record) is ConnectionState.WAITING_FOR_PLATFORM_APPROVAL

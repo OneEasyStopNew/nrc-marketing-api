@@ -418,6 +418,20 @@ class Settings(RetrievalSettings):
     threads_app_mode: Literal["development", "in_review", "live"] = "development"
     threads_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
 
+    # X (NRC-71). OAuth 2.0 client id and secret of NRC's X app (console.x.com, "Web App"
+    # type, a confidential client). Connecting answers 501 until id, secret, callback URL,
+    # WEB_APP_URL and TOKEN_ENCRYPTION_KEY are all set. See docs/x-accounts.md.
+    x_client_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{8,128}$")
+    x_client_secret: SecretStr | None = None
+    x_api_base_url: HttpUrl = HttpUrl("https://api.x.com")
+    x_authorize_url: HttpUrl = HttpUrl("https://x.com/i/oauth2/authorize")
+    # This API's /webhooks/x/oauth/callback, exactly as in the X app's callback URLs.
+    x_oauth_redirect_uri: HttpUrl | None = None
+    # waiting: no X platform access yet, accounts show waiting_for_platform_approval and nothing
+    # is published. test_only: a test X account only. live: X access granted.
+    x_access_mode: Literal["waiting", "test_only", "live"] = "waiting"
+    x_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+
     # Running a published Page post as a Meta ad (NRC-52). See docs/ads.md.
     # off: creating and changing ads answers 501 and nothing is sent. simulator: a labelled fake
     # Marketing API in memory (APP_ENV=local or demo only). live: the Marketing API on the social
@@ -728,6 +742,9 @@ class Settings(RetrievalSettings):
         "google_oauth_client_id",
         "google_oauth_client_secret",
         "youtube_oauth_redirect_uri",
+        "x_client_id",
+        "x_client_secret",
+        "x_oauth_redirect_uri",
         mode="before",
     )
     @classmethod

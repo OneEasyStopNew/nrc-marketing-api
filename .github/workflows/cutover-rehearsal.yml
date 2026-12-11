@@ -45,7 +45,7 @@ jobs:
         run: |
           shellcheck deploy/helm-deploy.sh deploy/ops-job.sh deploy/rehearsal/rehearse-first-cutover.sh \
             deploy/rehearsal/standin/serve deploy/rehearsal/standin/python \
-            deploy/rehearsal/standin/alembic
+            deploy/rehearsal/standin/alembic deploy/build-secrets.sh
 
       # yq (mikefarah v4) and jq are preinstalled on GitHub's Ubuntu runners.
       - name: Rehearse the first cutover

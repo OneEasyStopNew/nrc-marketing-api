@@ -537,8 +537,8 @@ async def test_the_accounts_list_shows_ready_meta_accounts_and_channels_waiting_
     }
     assert shown[str(social.a_fb)] == ("ready", True, True)
     assert shown[str(social.a_ig)] == ("ready", True, True)
-    # Connected and the account allows it, but nothing sends Threads publications yet.
-    assert shown[str(threads)] == ("connected", False, True)
+    # The publication worker sends Threads text and image posts (NRC-34).
+    assert shown[str(threads)] == ("ready", True, True)
     assert shown[str(waiting)] == ("waiting_for_platform_approval", False, False)
     # X has no approved developer app: even a CONNECTED row waits and never publishes.
     assert shown[str(x_account)] == ("waiting_for_platform_approval", False, True)
@@ -600,9 +600,9 @@ async def test_the_registry_says_which_channels_this_app_publishes_to(
     assert {n: (i["status"], i["publishing_available"]) for n, i in items.items()} == {
         "facebook": ("ready", True),
         "instagram": ("ready", True),
-        "threads": ("not_built", False),
+        "threads": ("ready", True),
         "tiktok": ("not_built", False),
-        "linkedin": ("not_built", False),
+        "linkedin": ("ready", True),
         "youtube": ("not_built", False),
         "pinterest": ("not_built", False),
         "snapchat": ("not_built", False),
@@ -615,7 +615,7 @@ async def test_the_registry_says_which_channels_this_app_publishes_to(
         "short_video",
         "story",
     ]
-    # Threads formats are built, but publishing is not available, so none are offered.
-    assert items["threads"]["publishable_content_types"] == []
-    assert items["x"]["status_reason"].startswith("X developer access")
+    # The flow sends Threads text and one image (FLOW_CONTENT_TYPES), even where it builds more.
+    assert items["threads"]["publishable_content_types"] == ["text", "image"]
+    assert items["x"]["status_reason"].startswith("Waiting for platform access")
     assert items["x"]["text_max_chars"] == 280

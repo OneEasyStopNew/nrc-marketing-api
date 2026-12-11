@@ -2,8 +2,8 @@ name: Deploy staging
 
 # Manual for now: Actions > Deploy staging > Run workflow, from main. Runs the full CI first,
 # builds two images tagged with the commit (the API image and the media worker's, which adds
-# ffmpeg), pushes them to ECR, rebuilds the database and Meta Secrets from Secrets Manager and
-# upgrades the Helm release (deploy/helm-deploy.sh). The release's
+# ffmpeg), pushes them to ECR, rebuilds the database and channel (Meta, Threads, LinkedIn, X)
+# Secrets from Secrets Manager and upgrades the Helm release (deploy/helm-deploy.sh). The release's
 # pre-upgrade job syncs the DB login roles and migrates before any new pod starts;
 # --rollback-on-failure puts the previous pods back if the rollout fails (the schema stays, so
 # migrations must be backward compatible).
@@ -138,7 +138,7 @@ jobs:
 
       # Plain k8s Secrets rebuilt on every deploy (no External Secrets yet). RDS rotates the
       # nrc_admin password, so it is read fresh each time. Values never reach the log or argv.
-      - name: Build the database and Meta Secrets from Secrets Manager
+      - name: Build the database and channel Secrets from Secrets Manager
         env:
           DB_HOST: nrc-stg.proxy-c8pockw8afo3.us-east-1.rds.amazonaws.com
           DB_NAME: marketing
@@ -146,76 +146,12 @@ jobs:
           WORKER_SECRET: nrc/stg/db-worker
           ADMIN_SECRET: arn:aws:secretsmanager:us-east-1:694702802041:secret:rds!cluster-c8ae2ea8-42a2-4575-ba0b-4e1cd7889adf-52QMHO
           META_SECRET: nrc/stg/meta
-        run: |
-          set -euo pipefail
-          umask 077
-
-          # <secret id> <key>: one field of a JSON secret, non-empty and on one line (each value
-          # becomes one KEY=VALUE line of an env file below).
-          field() {
-            aws secretsmanager get-secret-value --secret-id "$1" \
-                --query SecretString --output text \
-              | jq -er --arg k "$2" '.[$k] | strings | select(length > 0 and (test("[\r\n]") | not))' \
-              || { echo "secret $1 has no usable '$2'" >&2; return 1; }
-          }
-          enc() { jq -rn --arg v "$1" '$v | @uri'; }
-
-          app_user="$(field "$APP_SECRET" username)"
-          app_pass="$(field "$APP_SECRET" password)"
-          worker_user="$(field "$WORKER_SECRET" username)"
-          worker_pass="$(field "$WORKER_SECRET" password)"
-          admin_user="$(field "$ADMIN_SECRET" username)"
-          admin_pass="$(field "$ADMIN_SECRET" password)"
-          for value in "$app_pass" "$worker_pass" "$admin_pass"; do
-            echo "::add-mask::$value"
-            echo "::add-mask::$(enc "$value")"
-          done
-          # The staging Meta app (NRC-13). The app id is public; the app secret and the key that
-          # seals provider tokens at rest are not.
-          meta_app_id="$(field "$META_SECRET" app_id)"
-          meta_app_secret="$(field "$META_SECRET" app_secret)"
-          token_key="$(field "$META_SECRET" token_encryption_key)"
-          echo "::add-mask::$meta_app_secret"
-          echo "::add-mask::$token_key"
-
-          url() {  # <user> <password>
-            printf 'postgresql+asyncpg://%s:%s@%s:5432/%s?ssl=require' \
-              "$(enc "$1")" "$(enc "$2")" "$DB_HOST" "$DB_NAME"
-          }
-          libpq_url() {  # <user> <password>: the form KEDA's PostgreSQL scaler reads
-            printf 'postgresql://%s:%s@%s:5432/%s?sslmode=require' \
-              "$(enc "$1")" "$(enc "$2")" "$DB_HOST" "$DB_NAME"
-          }
-          apply_secret() {  # <name>, KEY=VALUE lines on stdin
-            local file="$RUNNER_TEMP/$1.env"
-            cat > "$file"
-            kubectl -n "$NAMESPACE" create secret generic "$1" --from-env-file="$file" \
-              --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-            rm -f "$file"
-            echo "Secret $1 updated"
-          }
-
-          apply_secret marketing-db-app <<EOF
-          DATABASE_URL=$(url "$app_user" "$app_pass")
-          EOF
-          apply_secret marketing-db-worker <<EOF
-          DATABASE_URL=$(url "$worker_user" "$worker_pass")
-          WORKER_DATABASE_URL=$(url "$worker_user" "$worker_pass")
-          KEDA_DATABASE_URL=$(libpq_url "$worker_user" "$worker_pass")
-          EOF
-          # The migration job sets these passwords on the two login roles (as SCRAM verifiers),
-          # so RDS Proxy, which logs in with the same secrets, keeps working.
-          apply_secret marketing-db-admin <<EOF
-          MIGRATION_DATABASE_URL=$(url "$admin_user" "$admin_pass")
-          APP_DB_PASSWORD=$app_pass
-          WORKER_DB_PASSWORD=$worker_pass
-          EOF
-          # Read by the API (connect flow, token sealing) and the connector worker (publishing).
-          apply_secret marketing-meta <<EOF
-          META_APP_ID=$meta_app_id
-          META_APP_SECRET=$meta_app_secret
-          TOKEN_ENCRYPTION_KEY=$token_key
-          EOF
+          # Optional until infra creates them: a missing one keeps that channel off and deletes
+          # its Secret left from an earlier deploy (deploy/build-secrets.sh).
+          THREADS_SECRET: nrc/stg/threads
+          LINKEDIN_SECRET: nrc/stg/linkedin
+          X_SECRET: nrc/stg/x
+        run: deploy/build-secrets.sh
 
       # What is in the way of the release, read-only. On the first Helm deploy these are the old
       # plain manifests' objects; the next step hands them over only when the run asks for it.
