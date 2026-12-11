@@ -53,6 +53,7 @@ from app.schemas.policy_admin import (
     PolicyRuleList,
     PolicySourceRead,
 )
+from app.schemas.policy_alerts import PolicyAlertList, PolicyAlertRead, PolicyReminderRead
 from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
 from app.schemas.publication_search import PublicationSearchPage
 from app.schemas.publications import PublicationPage, PublicationRead, PublishingControlsRead
@@ -168,12 +169,15 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         MetaConnectionRead,
         MetaAdsConnectionRead,
         PlatformCapabilities,
+        PolicyAlertList,
+        PolicyAlertRead,
         PolicyAuditPage,
         PolicyBundleChecks,
         PolicyBundleDetail,
         PolicyBundleRead,
         PolicyClauseList,
         PolicyBundleRulesRead,
+        PolicyReminderRead,
         PolicyRuleList,
         PolicySourceRead,
         PolicyUploadRead,

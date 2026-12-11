@@ -1,0 +1,86 @@
+# Meta policy alerts and the review reminder (NRC-70)
+
+Builds on the ad spend sync (`docs/meta-ads-spend.md`) and the bound ad account (`docs/meta-ads-accounts.md`).
+When Meta disapproves an ad of a bound ad account, the hourly sync opens an in-app alert with
+Meta's reasons. The same screen shows a weekly reminder to review Meta's ad rules. Samples:
+`contracts/examples/policy_alerts.json`.
+
+## What an alert is
+
+- One alert per ad (`META_AD_DISAPPROVED`). It holds the ad's name, Meta's reasons as Meta words
+  them, `opened_at` and `last_seen_at`.
+- It opens when the sync sees the ad with `effective_status` DISAPPROVED.
+- It resolves (`resolved_at` set) when a later sync sees Meta no longer disapproving the ad. A
+  resolved alert stays listed until someone dismisses it.
+- It reopens if Meta disapproves the ad again. An alert that was resolved and then reopens is
+  undismissed, so people see it again.
+- A dismissal hides the alert for everyone in the tenant (`dismissed_at`, `dismissed_by` = the
+  login's token subject). Dismissing it again changes nothing.
+- Only ads in a bound ad account that the sync can read produce alerts. Nothing else is checked.
+
+## Who sees it
+
+Capability `policy_alert:manage`, held by roles `policy_admin` and `admin`. Other roles get 403 on
+all three routes.
+
+## Routes (all under `/v1/marketing`, with `X-Tenant-Id`)
+
+| Method and path | What |
+|---|---|
+| `GET /policy-alerts?limit&cursor&include_dismissed` | Alerts newest opened first. Dismissed alerts are hidden unless `include_dismissed=true`. `limit` 1 to 100, default 50. Response: `items`, `next_cursor`, `review_links`, `reminder`. 404 when the cursor names no alert of the tenant. |
+| `POST /policy-alerts/{alert_id}/dismiss` | Hides the alert for the tenant. Returns the alert. 404 for an unknown alert or another tenant's. |
+| `POST /policy-review-reminder/dismiss` | Records that this login reviewed the rules now. Returns the reminder state. Other logins are not affected. |
+
+## The reminder
+
+- Per login. `reminder.due` is true when this login never dismissed it, or the interval has
+  passed since its last dismissal. `next_due_at` is when it is due again.
+- The interval is `POLICY_REVIEW_REMINDER_INTERVAL_DAYS` (default 7).
+- `META_POLICY_REVIEW_LINKS` sets the `review_links` shown with it (label and URL; a URL listed
+  twice is refused at startup, and 1 to 10 https links are required). Unset, it lists Meta's
+  advertising standards and community standards pages.
+
+## Settings
+
+| Name | Meaning |
+|---|---|
+| `AD_SPEND_SYNC_ENABLED` | Must be `true`, or no alert is ever opened. The alerts come from the sync. |
+| `META_POLICY_REVIEW_LINKS` | Review links shown with the reminder. |
+| `POLICY_REVIEW_REMINDER_INTERVAL_DAYS` | Days until the reminder is due again for a login. |
+
+## What it does NOT do
+
+- It does not detect changes to Meta's policy text. The reminder only asks people to look.
+- It does not cover organic post rejections, only ads in a bound ad account the sync can read.
+- It does not notify anyone outside the app (no email, no Slack).
+- It does not change or appeal anything on Meta.
+
+## Rollback
+
+The migration's downgrade drops the alert and reminder tables. That forgets every alert and every
+dismissal and reminder. Roll back only if you accept that (see `docs/migrations.md`).
+
+## API changes (for the frontend)
+
+- New routes: `GET /v1/marketing/policy-alerts`, `POST /v1/marketing/policy-alerts/{alert_id}/dismiss`,
+  `POST /v1/marketing/policy-review-reminder/dismiss`.
+- `GET /policy-alerts` query parameters: `limit` (1 to 100, default 50), `cursor` (UUID from
+  `next_cursor`), `include_dismissed` (default false).
+- Response `PolicyAlertList`: `items` (`PolicyAlertRead`), `next_cursor`, `review_links`
+  (`label`, `url`), `reminder` (`due`, `last_dismissed_at`, `next_due_at`).
+- `PolicyAlertRead`: `id`, `social_set_id`, `ad_account_id`, `kind`, `meta_ad_id`, `ad_name`,
+  `reasons` (list of strings), `opened_at`, `last_seen_at`, `resolved_at`, `dismissed_at`,
+  `dismissed_by`.
+- `PolicyReminderRead` (also the response of the reminder dismiss): `due`, `last_dismissed_at`,
+  `next_due_at`.
+- Statuses: 200 on all three; 403 `FORBIDDEN` without `policy_alert:manage`; 404 `NOT_FOUND` on an
+  unknown alert or another tenant's, and on a cursor that names no alert.
+- New capability `policy_alert:manage`. The web should use it, not `membership:manage`, to show the
+  alerts and the reminder on Home. Both roles that hold it are `policy_admin` and `admin`.
+- New response enum value `kind: META_AD_DISAPPROVED`. Release order: the web build that reads these
+  routes must ship with or after this API. Its strict zod enums reject an unknown value, so an
+  older web build fails on the list. Records with this kind already exist once a sync has run, so
+  this is not only for new alerts.
+
+Dismiss, list and reminder are tenant-scoped. Nothing in these routes takes an `Idempotency-Key`
+or `If-Match`.

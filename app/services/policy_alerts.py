@@ -34,6 +34,8 @@ logger = logging.getLogger(__name__)
 
 # Meta's effective_status of an ad it refused on policy grounds.
 DISAPPROVED_STATUS: Final = "DISAPPROVED"
+# One statement per chunk: the loops below run over batches, never over single ads (asyncpg takes
+# at most 32,767 bind parameters per statement).
 _UPSERT_CHUNK: Final = 500
 
 
