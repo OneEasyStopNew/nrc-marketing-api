@@ -8,7 +8,7 @@ import os
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from typing import Any
 from uuid import UUID, uuid4
@@ -1566,16 +1566,25 @@ async def test_a_deadline_that_passes_while_the_text_is_read_stops_every_later_p
     queued = await _queued(client, auth, world, connection, rig, person="yes")
     async with sessions() as db:
         await db.execute(
-            text("UPDATE jobs SET deadline_at = now() + interval '2 seconds' WHERE id = :id"),
+            text("UPDATE jobs SET deadline_at = now() + interval '1 minute' WHERE id = :id"),
             {"id": queued.run_id},
         )
         await db.commit()
     read = rig.ocr.read
+    # The job's clock jumps past the deadline while the text is read, instead of sleeping across
+    # a short one: a slow CI runner could pass a 2 s deadline before the read even started.
+    skipped = timedelta()
+    current = image_validation_jobs._JobContext.current
+
+    def shifted(self: Any) -> datetime:
+        return current(self) + skipped
 
     async def slow(image: bytes) -> OcrResult:
-        await asyncio.sleep(2.3)
+        nonlocal skipped
+        skipped = timedelta(hours=1)
         return await read(image)
 
+    monkeypatch.setattr(image_validation_jobs._JobContext, "current", shifted)
     monkeypatch.setattr(rig.ocr, "read", slow)
 
     await _work(sessions, rig)
