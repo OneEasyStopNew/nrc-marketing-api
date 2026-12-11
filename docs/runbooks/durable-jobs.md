@@ -162,6 +162,26 @@ the provider mean the cap (or the deadline) is too low for the load, not a provi
 `UNKNOWN` jobs are not counted as in flight while they wait (their outcome is unknown); a replay
 only resends once a slot is free.
 
+### Job classes in the connector worker
+
+Every connector worker leases three classes of event, each with its own cap across all replicas:
+
+| Class | Event | Setting (default) |
+|---|---|---|
+| generation | `job.run` | `GENERATION_MAX_CONCURRENT_EVENTS` (4) |
+| validation (text and image) | `validation.run` | `VALIDATION_MAX_CONCURRENT_EVENTS` (8) |
+| publication | `publication.dispatch` | `PUBLICATION_MAX_CONCURRENT_EVENTS` (4) |
+
+A class at its cap is skipped until one of its leases ends; its events wait as they are, with
+nothing failed or counted. The classes take turns, so a validation backlog never holds up
+generation or publishing. The defaults are placeholders until the provider quotas are known.
+
+- A worker that crashes keeps its slot until its lease expires (`WORKER_LEASE_SECONDS`, 60 s):
+  the class runs one below its cap for up to a minute, then the event is leased again.
+- Adding replicas does not raise a cap: it is counted in the database under a lock per class.
+- A new event type needs a job class in `app/workers/job_classes.py`; the worker refuses to start
+  without one.
+
 ## Crash recovery (what to expect, nothing to do)
 
 - The API answers 202 only after the job, its reservation and its outbox row commit together. A
