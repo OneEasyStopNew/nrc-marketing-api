@@ -460,8 +460,9 @@ Endpoints, freshness, the pacing formula, throttling and what is still pending:
 ### Usage reconciliation (NRC-42)
 
 Reads Higgsfield's hourly usage report for this environment's key, confirms the cost of billed
-generations whose hour matches, stores each organisation's computed balance and opens or clears
-its billing alerts. Off unless `USAGE_RECONCILE_ENABLED=true`, and only in live generation mode.
+generations whose hour matches (only when `USAGE_RECONCILE_DEDICATED_KEY=true`: on a shared key
+the figures are kept and jobs stay estimated), stores each organisation's computed balance and
+opens or clears its billing alerts. Off unless `USAGE_RECONCILE_ENABLED=true`, and only in live generation mode.
 One run exits when done; the Helm CronJob (`usageReconcile`, off by default) runs it hourly. It
 connects as `marketing_worker` (`WORKER_DATABASE_URL`) and reads the Higgsfield key like the
 connector worker (`HIGGSFIELD_SECRET_ID` on servers, `HIGGSFIELD_API_KEY` locally):

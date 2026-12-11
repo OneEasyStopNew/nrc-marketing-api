@@ -19,8 +19,11 @@ API key, how many generations completed and what they cost. Each run:
 4. records each tenant's balance as COMPUTED (usage_balance_records) and opens or clears its
    billing alerts (app.services.billing_alerts).
 
-On a shared key (staging) the counts cover every tenant on it, and anything else using the key
-(a laptop, a demo) makes hours mismatch: shown, never attributed to a tenant.
+An equal count is not identity: the report counts per key, so a request from outside the app can
+stand in for one of ours that is late or was never billed. Step 3 writes nothing unless the key is
+used by this environment's worker alone (USAGE_RECONCILE_DEDICATED_KEY) and no hour of the window
+shows usage our jobs don't explain. On a shared key (staging) every run still stores the figures
+and counts matches and mismatches, but every job stays estimated.
 """
 
 import asyncio
@@ -119,6 +122,10 @@ class MatchResult:
     confirmations: list[Confirmation] = field(default_factory=list)
     hours_matched: int = 0
     hours_mismatched: int = 0
+    # Mismatched hours where the report counts more than our jobs: usage that isn't ours.
+    hours_unexplained: int = 0
+    # Confirmations an exact hour would give, not written because the key isn't ours alone.
+    confirmations_withheld: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +147,7 @@ class RunSummary:
     hours_matched: int = 0
     hours_mismatched: int = 0
     jobs_confirmed: int = 0
+    jobs_withheld: int = 0
     confirmed_usd_micros: int = 0
     tenants_failed: int = 0
 
@@ -206,9 +214,17 @@ def match(
     rows: Iterable[UsageRow],
     jobs: Iterable[BilledJob],
     hours: Sequence[datetime],
+    *,
+    dedicated_key: bool,
     fixed_price: Callable[[str], bool] = has_fixed_price,
 ) -> MatchResult:
-    """Compare the report with our billed jobs, model by model and hour by hour (pure)."""
+    """Compare the report with our billed jobs, model by model and hour by hour (pure).
+
+    An equal count is not identity: the report counts per key, so an outside request can stand
+    in for one of ours that is late or was never billed. Confirmations are kept only when the key
+    is ours alone (USAGE_RECONCILE_DEDICATED_KEY) and no hour of the window shows usage our jobs
+    don't explain; otherwise they are counted as withheld and every job stays estimated.
+    """
     provider = _merge(rows)
     ours: dict[tuple[str, datetime], list[BilledJob]] = defaultdict(list)
     for job in jobs:
@@ -239,6 +255,8 @@ def match(
                 continue
             if mine or theirs:
                 result.hours_mismatched += 1
+                if theirs > mine:
+                    result.hours_unexplained += 1
                 logger.warning(
                     "usage hour mismatch model=%s hour=%s ours=%s provider=%s",
                     model,
@@ -247,6 +265,9 @@ def match(
                     theirs,
                 )
             i += 1
+    if not dedicated_key or result.hours_unexplained:
+        result.confirmations_withheld = len(result.confirmations)
+        result.confirmations = []
     return result
 
 
@@ -513,12 +534,13 @@ async def reconcile(
     await _finish(sessions, summary)
     logger.info(
         "usage reconciliation finished run=%s status=%s matched=%s mismatched=%s confirmed=%s "
-        "skipped=%s tenants_failed=%s",
+        "withheld=%s skipped=%s tenants_failed=%s",
         summary.run_id,
         summary.status.value,
         summary.hours_matched,
         summary.hours_mismatched,
         summary.jobs_confirmed,
+        summary.jobs_withheld,
         summary.rows_skipped,
         summary.tenants_failed,
     )
@@ -542,8 +564,11 @@ async def _reconcile(
         await _store(db, summary.run_id, provider, report, now)
         jobs = await _billed(db, provider, span)
         await db.commit()
-    result = match(report.rows, jobs, _hours(span))
+    result = match(
+        report.rows, jobs, _hours(span), dedicated_key=settings.usage_reconcile_dedicated_key
+    )
     summary.hours_matched, summary.hours_mismatched = result.hours_matched, result.hours_mismatched
+    summary.jobs_withheld = result.confirmations_withheld
     await _apply(sessions, provider, result.confirmations, now, summary)
     await _tenants(sessions, summary.run_id, settings, now, summary)
     if summary.tenants_failed:

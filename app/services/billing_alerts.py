@@ -158,7 +158,13 @@ async def evaluate(
         db, tenant_id, provider, await _last_figure(db, tenant_id, provider)
     )
     await _set(db, tenant_id, provider, BillingAlertKind.RECHARGE_NEEDED, now, holds=refused)
-    unconfirmed = await _unconfirmed(db, tenant_id, provider, settings, now)
+    # On a shared key nothing is ever confirmed (usage_reconciliation.match): an alert would
+    # never clear, so it stays off there and any open one clears.
+    unconfirmed = (
+        await _unconfirmed(db, tenant_id, provider, settings, now)
+        if settings.usage_reconcile_dedicated_key
+        else 0
+    )
     await _set(
         db,
         tenant_id,

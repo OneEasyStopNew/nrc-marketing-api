@@ -247,6 +247,11 @@ class Settings(RetrievalSettings):
     # Hourly usage reconciliation (NRC-42), `python -m app.workers.usage_reconcile` as a CronJob.
     # Off unless true; live generation mode only (the simulator bills nothing).
     usage_reconcile_enabled: bool = False
+    # True only when the Higgsfield key is used by this environment's connector worker alone (no
+    # other environment, laptop or tool). The report counts per key, so on a shared key an
+    # outside request can stand in for one of ours: then nothing is confirmed, the report is kept
+    # as evidence and jobs stay estimated (app.services.usage_reconciliation.match).
+    usage_reconcile_dedicated_key: bool = False
     # Hours younger than this are not read yet: the provider's usage report lags.
     usage_reconcile_lag_minutes: int = Field(default=90, ge=0, le=1440)
     # How far back each run reads (the report allows 31 days per call). Hours confirmed earlier

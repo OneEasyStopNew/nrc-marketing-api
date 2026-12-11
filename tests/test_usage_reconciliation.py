@@ -86,7 +86,7 @@ def _job(model: str, at: datetime, tenant: UUID = TENANT_A, actual: int | None =
 def test_a_matched_flat_price_hour_confirms_every_job_at_the_unit_price() -> None:
     jobs = [_job(SOUL, H1 + timedelta(minutes=5)), _job(SOUL, H1 + timedelta(minutes=50))]
 
-    result = match([_row(SOUL, H1, 2, 5_600)], jobs, HOURS)
+    result = match([_row(SOUL, H1, 2, 5_600)], jobs, HOURS, dedicated_key=True)
 
     assert result.confirmations == [
         Confirmation(TENANT_A, job.job_id, 5_600, ActualCostSource.USAGE_FLAT) for job in jobs
@@ -97,7 +97,7 @@ def test_a_matched_flat_price_hour_confirms_every_job_at_the_unit_price() -> Non
 def test_a_token_priced_hour_with_one_image_confirms_its_whole_cost() -> None:
     job = _job(STUDIO, H1 + timedelta(minutes=10))
 
-    result = match([_row(STUDIO, H1, 1, 25_200)], [job], HOURS)
+    result = match([_row(STUDIO, H1, 1, 25_200)], [job], HOURS, dedicated_key=True)
 
     assert result.confirmations == [
         Confirmation(TENANT_A, job.job_id, 25_200, ActualCostSource.USAGE_SINGLE)
@@ -107,7 +107,7 @@ def test_a_token_priced_hour_with_one_image_confirms_its_whole_cost() -> None:
 def test_a_token_priced_hour_with_several_images_stays_estimated() -> None:
     jobs = [_job(STUDIO, H1 + timedelta(minutes=m)) for m in (5, 30)]
 
-    result = match([_row(STUDIO, H1, 2, 26_900, cost=53_800)], jobs, HOURS)
+    result = match([_row(STUDIO, H1, 2, 26_900, cost=53_800)], jobs, HOURS, dedicated_key=True)
 
     assert result.confirmations == []
     assert result.hours_matched == 1
@@ -116,7 +116,7 @@ def test_a_token_priced_hour_with_several_images_stays_estimated() -> None:
 def test_counts_that_differ_confirm_nothing_and_are_counted() -> None:
     jobs = [_job(SOUL, H1 + timedelta(minutes=5))]
 
-    result = match([_row(SOUL, H1, 2, 5_600)], jobs, [H1])
+    result = match([_row(SOUL, H1, 2, 5_600)], jobs, [H1], dedicated_key=True)
 
     assert result.confirmations == []
     assert (result.hours_matched, result.hours_mismatched) == (0, 1)
@@ -126,7 +126,9 @@ def test_a_generation_counted_in_the_next_hour_matches_the_pair() -> None:
     # Both of ours finished in H1; the provider counted one of them in H2.
     jobs = [_job(SOUL, H1 + timedelta(minutes=58)), _job(SOUL, H1 + timedelta(minutes=59))]
 
-    result = match([_row(SOUL, H1, 1, 5_600), _row(SOUL, H2, 1, 5_600)], jobs, HOURS)
+    result = match(
+        [_row(SOUL, H1, 1, 5_600), _row(SOUL, H2, 1, 5_600)], jobs, HOURS, dedicated_key=True
+    )
 
     assert {c.job_id for c in result.confirmations} == {job.job_id for job in jobs}
     assert (result.hours_matched, result.hours_mismatched) == (2, 0)
@@ -166,7 +168,7 @@ def test_hours_younger_than_the_lag_are_not_read_yet(
     ],
 )
 def test_usage_on_one_side_only_is_a_mismatch(rows: list[UsageRow], jobs: list[BilledJob]) -> None:
-    result = match(rows, jobs, [H1])
+    result = match(rows, jobs, [H1], dedicated_key=True)
 
     assert (result.confirmations, result.hours_mismatched) == ([], 1)
 
@@ -174,7 +176,7 @@ def test_usage_on_one_side_only_is_a_mismatch(rows: list[UsageRow], jobs: list[B
 def test_figures_that_do_not_add_up_are_never_confirmed_at_a_flat_price() -> None:
     jobs = [_job(SOUL, H1 + timedelta(minutes=m)) for m in (5, 6)]
 
-    result = match([_row(SOUL, H1, 2, 5_600, cost=11_000)], jobs, HOURS)
+    result = match([_row(SOUL, H1, 2, 5_600, cost=11_000)], jobs, HOURS, dedicated_key=True)
 
     assert result.confirmations == []
     assert result.hours_matched == 1
@@ -183,7 +185,9 @@ def test_figures_that_do_not_add_up_are_never_confirmed_at_a_flat_price() -> Non
 def test_two_rows_with_different_prices_are_not_a_flat_price() -> None:
     jobs = [_job(SOUL, H1 + timedelta(minutes=m)) for m in (5, 6)]
 
-    result = match([_row(SOUL, H1, 1, 5_600), _row(SOUL, H1, 1, 6_000)], jobs, HOURS)
+    result = match(
+        [_row(SOUL, H1, 1, 5_600), _row(SOUL, H1, 1, 6_000)], jobs, HOURS, dedicated_key=True
+    )
 
     assert result.confirmations == []
 
@@ -192,16 +196,16 @@ def test_jobs_already_confirmed_are_left_alone() -> None:
     done = _job(SOUL, H1 + timedelta(minutes=5), actual=5_600)
     open_ = _job(SOUL, H1 + timedelta(minutes=6))
 
-    result = match([_row(SOUL, H1, 2, 5_600)], [done, open_], HOURS)
+    result = match([_row(SOUL, H1, 2, 5_600)], [done, open_], HOURS, dedicated_key=True)
 
     assert [c.job_id for c in result.confirmations] == [open_.job_id]
 
 
-def test_a_shared_key_hour_confirms_each_tenants_jobs_at_the_flat_price() -> None:
+def test_a_dedicated_key_two_tenants_use_confirms_each_tenants_jobs_at_the_flat_price() -> None:
     a = _job(SOUL, H1 + timedelta(minutes=5), TENANT_A)
     b = _job(SOUL, H1 + timedelta(minutes=6), TENANT_B)
 
-    result = match([_row(SOUL, H1, 2, 5_600)], [a, b], HOURS)
+    result = match([_row(SOUL, H1, 2, 5_600)], [a, b], HOURS, dedicated_key=True)
 
     assert {(c.tenant_id, c.amount_usd_micros) for c in result.confirmations} == {
         (TENANT_A, 5_600),
@@ -212,9 +216,51 @@ def test_a_shared_key_hour_confirms_each_tenants_jobs_at_the_flat_price() -> Non
 def test_an_unpinned_model_is_confirmed_only_when_alone_in_its_hour() -> None:
     job = _job("someone/else", H1 + timedelta(minutes=5))
 
-    assert match([_row("someone/else", H1, 1, 9_000)], [job], HOURS).confirmations[0].source == (
-        ActualCostSource.USAGE_SINGLE
-    )
+    assert match(
+        [_row("someone/else", H1, 1, 9_000)], [job], HOURS, dedicated_key=True
+    ).confirmations[0].source == (ActualCostSource.USAGE_SINGLE)
+
+
+@pytest.mark.parametrize(
+    ("model", "row"),
+    [(STUDIO, _row(STUDIO, H1, 1, 25_200)), (SOUL, _row(SOUL, H1, 1, 5_600))],
+)
+def test_an_outside_request_on_a_shared_key_never_becomes_a_confirmed_cost(
+    model: str, row: UsageRow
+) -> None:
+    # Our job is missing from the report (late, or never billed) and a request from outside the
+    # app on the same key fills its hour: the counts match, yet the figure isn't ours.
+    ours = _job(model, H1 + timedelta(minutes=10))
+
+    result = match([row], [ours], HOURS, dedicated_key=False)
+
+    assert result.confirmations == []
+    assert (result.hours_matched, result.confirmations_withheld) == (1, 1)
+
+
+def test_a_dedicated_key_with_usage_we_cannot_account_for_confirms_nothing() -> None:
+    # The report shows a generation in the last hour that none of our jobs explains: the key
+    # isn't ours alone, so no equal count in the window can be trusted either.
+    ours = _job(STUDIO, H1 + timedelta(minutes=10))
+    rows = [_row(STUDIO, H1, 1, 25_200), _row(SOUL, HOURS[-1], 1, 5_600)]
+
+    result = match(rows, [ours], HOURS, dedicated_key=True)
+
+    assert result.confirmations == []
+    assert (result.hours_unexplained, result.confirmations_withheld) == (1, 1)
+
+
+def test_a_dedicated_key_still_confirms_while_the_report_lags_behind_our_jobs() -> None:
+    # One of ours not in the report yet is our own usage, not someone else's.
+    ours = _job(STUDIO, H1 + timedelta(minutes=10))
+    late = _job(SOUL, HOURS[-1] + timedelta(minutes=5))
+
+    result = match([_row(STUDIO, H1, 1, 25_200)], [ours, late], HOURS, dedicated_key=True)
+
+    assert result.confirmations == [
+        Confirmation(TENANT_A, ours.job_id, 25_200, ActualCostSource.USAGE_SINGLE)
+    ]
+    assert (result.hours_mismatched, result.hours_unexplained) == (1, 0)
 
 
 # ---- Whole runs
@@ -245,11 +291,14 @@ class FakeUsage:
 
 @pytest.fixture
 def live() -> Settings:
+    # A key only this environment's worker uses, as production has it; staging's shared key is
+    # tested on its own.
     return get_settings().model_copy(
         update={
             "generation_mode": "live",
             "usage_low_balance_usd": Decimal(5),
             "usage_snapshot_max_age_hours": 24,
+            "usage_reconcile_dedicated_key": True,
         }
     )
 
@@ -442,7 +491,37 @@ async def test_a_mismatched_hour_confirms_nothing(
     assert await _committed(connection) == 1_000_000
 
 
-async def test_a_shared_key_confirms_both_tenants_and_each_sees_only_its_own(
+async def test_a_shared_key_confirms_nothing_and_raises_no_unconfirmed_alert(
+    connection: AsyncConnection, world: World, sessions: Sessions, live: Settings
+) -> None:
+    shared = live.model_copy(update={"usage_reconcile_dedicated_key": False})
+    assert get_settings().usage_reconcile_dedicated_key is False
+    job = await _billed(connection, world.a, NOW - timedelta(hours=7))
+    hour = usage_reconciliation.floor_hour(NOW - timedelta(hours=7))
+    # Opened while the key was treated as dedicated and the report had nothing yet.
+    await reconcile(sessions, FakeUsage(), live, NOW)
+    assert set(await _open_alerts(connection, world.a)) == {BillingAlertKind.UNCONFIRMED_USAGE}
+
+    summary = await reconcile(sessions, FakeUsage([_row(SOUL, hour, 1, 5_600)]), shared, NOW)
+
+    row = await _job_row(connection, world.a, job)
+    assert (row.provider_cost_actual_usd_micros, row.provider_cost_actual_source) == (None, None)
+    assert await _committed(connection) == 1_000_000
+    run = await _run_row(connection, summary.run_id)
+    assert (run.status, run.hours_matched, run.jobs_confirmed) == (
+        ReconciliationStatus.SUCCEEDED,
+        1,
+        0,
+    )
+    # The figure is still kept as evidence.
+    assert (
+        await _owner_scalar(connection, select(func.count()).select_from(ProviderUsageBucket)) == 1
+    )
+    # Billed seven hours ago and never confirmable on this key: the alert clears, none reopens.
+    assert await _open_alerts(connection, world.a) == {}
+
+
+async def test_a_dedicated_key_two_tenants_use_confirms_both_and_each_sees_only_its_own(
     connection: AsyncConnection, world: World, sessions: Sessions, live: Settings
 ) -> None:
     a = await _billed(connection, world.a, H1 + timedelta(minutes=20))

@@ -84,6 +84,13 @@ Each run:
    - an hour with exactly one image of a token-priced model: that job gets the hour's cost
      (`USAGE_SINGLE`);
    - several images of a token-priced model in one hour stay at their estimate.
+   An equal count is not proof that the provider's figure is ours: the report counts per key, so
+   a request from outside the module can stand in for one of ours that is late or was never
+   billed. So nothing is confirmed unless `USAGE_RECONCILE_DEDICATED_KEY=true` (the key is used
+   by this environment's worker alone) and no hour of the window shows usage our jobs don't
+   explain. Otherwise the run still stores the figures and counts matches, mismatches and the
+   confirmations it withheld, and every job stays estimated. Staging shares its key, so it never
+   confirms.
    A confirmed job's cost is written once; the global spend total moves by the difference.
 4. Stores each organisation's computed balance (`usage_balance_records`, basis `COMPUTED`; never a
    console `SNAPSHOT`, so staleness still shows) and updates its alerts.
@@ -101,7 +108,7 @@ next run.
 | `LOW_BALANCE` | balance less reserved is at or below `USAGE_LOW_BALANCE_USD` | it is above again |
 | `STALE_SNAPSHOT` | the console figure is older than `USAGE_SNAPSHOT_MAX_AGE_HOURS` | a new figure is recorded |
 | `RECHARGE_NEEDED` | the provider refused a generation for lack of funds after the latest figure or top-up | a new figure or top-up is recorded |
-| `UNCONFIRMED_USAGE` | billed generations of a fixed-price model still unconfirmed after `USAGE_UNCONFIRMED_ALERT_HOURS` (token-priced ones often stay estimated, so they never alert) | the report confirms them or they leave the window |
+| `UNCONFIRMED_USAGE` | billed generations of a fixed-price model still unconfirmed after `USAGE_UNCONFIRMED_ALERT_HOURS` (token-priced ones often stay estimated, so they never alert); only with `USAGE_RECONCILE_DEDICATED_KEY=true`, since a shared key confirms nothing | the report confirms them or they leave the window |
 
 ## Monthly allocation (NRC-43)
 
