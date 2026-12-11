@@ -9,11 +9,26 @@
 tests
 contracts
 docker
-# Only the one-off database jobs run from the image (seed, grant access, the deploy's role
-# setup). Dev tokens, the paid Higgsfield smoke test and local-storage helpers stay out.
+# Only the one-off database and operations jobs run from the image, as the database owner
+# (docs/runbooks/ops-scripts.md). Dev tokens, the paid Higgsfield smoke test, local-storage
+# helpers and the evaluation tools stay out, and so do their data files.
 scripts/*
 !scripts/__init__.py
+!scripts/ensure_db_roles.py
 !scripts/seed_demo.py
 !scripts/grant_access.py
 !scripts/set_one_person_mode.py
-!scripts/ensure_db_roles.py
+!scripts/embedding_setup.py
+!scripts/import_policy_graph.py
+!scripts/import_policy_bundle.py
+!scripts/build_policy_index.py
+!scripts/import_study_snapshot.py
+!scripts/set_social_limits.py
+!scripts/first_social_set.py
+!scripts/reconcile_approvals.py
+!scripts/list_unknown_jobs.py
+!scripts/job_operations.py
+!scripts/data
+scripts/data/*
+!scripts/data/synthetic_policy_graph.json
+!scripts/data/nrc-ipb-candidate-bundle-v0.3.json
