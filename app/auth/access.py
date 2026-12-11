@@ -41,6 +41,9 @@ class Capability(StrEnum):
     # files they created; admins on any file in the studies they can access
     # (app.services.archive).
     MEDIA_ARCHIVE = "media:archive"
+    # List and dismiss the alerts about Meta's ad policies, and the weekly review reminder
+    # (NRC-70). Held by the people who keep the rules and by admins.
+    POLICY_ALERT_MANAGE = "policy_alert:manage"
 
 
 # Admin is not a super-role: it manages memberships and the library's archive, but cannot
@@ -72,6 +75,7 @@ ROLE_CAPABILITIES: Final[Mapping[Role, frozenset[Capability]]] = MappingProxyTyp
                 Capability.CREATIVE_READ,
                 Capability.POLICY_MANAGE,
                 Capability.POLICY_ACTIVATE,
+                Capability.POLICY_ALERT_MANAGE,
                 Capability.ANALYTICS_READ,
             }
         ),
@@ -84,6 +88,7 @@ ROLE_CAPABILITIES: Final[Mapping[Role, frozenset[Capability]]] = MappingProxyTyp
                 Capability.CREATIVE_READ,
                 Capability.MEMBERSHIP_MANAGE,
                 Capability.MEDIA_ARCHIVE,
+                Capability.POLICY_ALERT_MANAGE,
                 Capability.ANALYTICS_READ,
                 Capability.SPEND_READ,
             }
