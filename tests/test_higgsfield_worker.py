@@ -22,7 +22,7 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import bind_tenant
 from app.models import Asset
-from app.models.enums import ExecutionState, JobStage
+from app.models.enums import EstimateBasis, ExecutionState, JobStage
 from app.models.jobs import ReservationState, SpendState
 from app.services.assets import StoredImageSink
 from app.services.fetch import SafeFetcher
@@ -279,6 +279,8 @@ async def test_an_unpriced_token_priced_model_is_priced_at_the_reserve(
     assert job.provider_cost_estimate_usd_micros == int(reserve * 1_000_000)
     assert job.failure_code is None
     assert (fake.estimates, len(fake.submit_keys)) == (1, 1)
+    # The reserve is saved as a reserve ceiling, never as a quote (NRC-43).
+    assert job.provider_estimate_basis is EstimateBasis.RESERVE_CEILING
 
 
 async def test_transient_submit_errors_retry_with_the_same_key(

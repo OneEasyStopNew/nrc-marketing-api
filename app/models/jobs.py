@@ -23,7 +23,13 @@ from sqlalchemy.orm import Mapped, Mapper, mapped_column
 
 from app.core.trace_context import with_trace_context
 from app.db.base import Base
-from app.models.enums import ExecutionState, JobStage, enum_column
+from app.models.enums import (
+    ActualCostSource,
+    EstimateBasis,
+    ExecutionState,
+    JobStage,
+    enum_column,
+)
 
 # jobs.failure_message column size; writers truncate to it.
 FAILURE_MESSAGE_MAX_CHARS = 500
@@ -102,6 +108,13 @@ class Job(Base):
             "provider",
             postgresql_where=text("state IN ('RUNNING', 'WAITING_PROVIDER', 'CANCEL_REQUESTED')"),
         ),
+        # The hourly usage reconciliation (NRC-42) reads billed jobs over a time range.
+        Index(
+            "ix_jobs_provider_billed",
+            "provider",
+            text("COALESCE(completed_at, updated_at)"),
+            postgresql_where=text("provider_spend_state = 'COMMITTED'"),
+        ),
         # An equal validation request looks for an in-flight job to join (F74).
         Index(
             "ix_jobs_active_reuse_key",
@@ -136,6 +149,11 @@ class Job(Base):
     reuse_key: Mapped[str | None] = mapped_column(String(64))
     # Provider's price estimate taken before the first submit, in micro-USD (integer money).
     provider_cost_estimate_usd_micros: Mapped[int | None] = mapped_column(BigInteger)
+    # Whether that estimate is the provider's quote or the configured reserve for a model with no
+    # dollar quote (NRC-43). Set with the estimate; NULL for jobs priced before this column.
+    provider_estimate_basis: Mapped[EstimateBasis | None] = mapped_column(
+        enum_column(EstimateBasis)
+    )
     # The style template (app.services.providers.prompt_templates) the request was priced with,
     # set together with the estimate. NULL: the brief was sent as typed (every job from before
     # this column, and any model without a template). A same-key resend reads it, so changing
@@ -143,6 +161,12 @@ class Job(Base):
     prompt_template_version: Mapped[str | None] = mapped_column(String(32))
     # The provider's reported cost, when its status response states one (micro-USD).
     provider_cost_actual_usd_micros: Mapped[int | None] = mapped_column(BigInteger)
+    # Where that cost came from when the usage reconciliation (NRC-42) confirmed it; NULL with a
+    # cost set means the status response stated it. Set once, with provider_cost_confirmed_at.
+    provider_cost_actual_source: Mapped[ActualCostSource | None] = mapped_column(
+        enum_column(ActualCostSource)
+    )
+    provider_cost_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Set with the reservation in provider_spend and changed only by app.services.spend.
     provider_spend_state: Mapped[SpendState | None] = mapped_column(enum_column(SpendState))
     failure_code: Mapped[str | None] = mapped_column(String(64))

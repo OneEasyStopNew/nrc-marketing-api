@@ -238,6 +238,40 @@ class Settings(RetrievalSettings):
     # The provider console's billing page, where an administrator adds funds. Shown as the Top up
     # link; funds are never added from the module. None hides the link.
     usage_recharge_url: HttpUrl | None = None
+    # A recorded console figure older than this is shown as stale (NRC-43): the balance and what
+    # is available to spend still come from it, but the page must say it may be out of date.
+    usage_snapshot_max_age_hours: int = Field(default=24, ge=1, le=24 * 31)
+    # Kept back from available-to-spend so a forecast never promises the last dollars (NRC-43).
+    # 0 means none: the product owner sets the amount.
+    usage_safety_reserve_usd: Decimal = Field(default=Decimal(0), ge=0, le=10_000)
+    # Hourly usage reconciliation (NRC-42), `python -m app.workers.usage_reconcile` as a CronJob.
+    # Off unless true; live generation mode only (the simulator bills nothing).
+    usage_reconcile_enabled: bool = False
+    # True only when the Higgsfield key is used by this environment's connector worker alone (no
+    # other environment, laptop or tool). The report counts per key, so on a shared key an
+    # outside request can stand in for one of ours: then nothing is confirmed, the report is kept
+    # as evidence and jobs stay estimated (app.services.usage_reconciliation.match).
+    usage_reconcile_dedicated_key: bool = False
+    # Hours younger than this are not read yet: the provider's usage report lags.
+    usage_reconcile_lag_minutes: int = Field(default=90, ge=0, le=1440)
+    # How far back each run reads (the report allows 31 days per call). Hours confirmed earlier
+    # are skipped, so a longer window only costs a bigger report.
+    usage_reconcile_lookback_hours: int = Field(default=48, ge=2, le=24 * 31)
+    # One run's whole report fetch must end within this.
+    usage_reconcile_timeout_seconds: float = Field(default=120, ge=1, le=1800)
+    # Report pages per run (100 hours a page). A longer report fails the run, never half-reads it.
+    usage_reconcile_max_pages: int = Field(default=10, ge=1, le=100)
+    # A billed generation still unconfirmed after this many hours opens an UNCONFIRMED_USAGE
+    # alert for its tenant. Above the lag, so a normal delay alerts nobody.
+    usage_unconfirmed_alert_hours: int = Field(default=6, ge=2, le=24 * 31)
+    # Forecasts (NRC-43) price a model from the tenant's generations the usage report confirmed
+    # at most this long ago (app.services.forecasts.unit_price), else at its pinned estimate.
+    usage_price_max_age_days: int = Field(default=14, ge=1, le=366)
+    # Extra attempts a forecast expects per usable image (0.5: one regeneration in two). 0 means
+    # none: the product owner sets it.
+    usage_regeneration_allowance: Decimal = Field(default=Decimal(0), ge=0, le=10)
+    # Items one forecast request may list.
+    usage_forecast_max_items: int = Field(default=20, ge=1, le=100)
 
     # Media storage (NRC-3). The bucket comes only from configuration, never from code. The
     # region (AWS_REGION) is in EmbeddingSettings.
@@ -829,6 +863,32 @@ class Settings(RetrievalSettings):
                 "confirms the retention policy; leave it unset (dry_run)"
             )
         return self
+
+    # Field validators reading the earlier field, not a model validator: pydantic puts a model
+    # validator's whole input (HIGGSFIELD_API_KEY included) in its error.
+    @field_validator("usage_reconcile_lookback_hours")
+    @classmethod
+    def _usage_window_past_the_lag(cls, hours: int, info: ValidationInfo) -> int:
+        # The window must reach past the lag by an hour plus its neighbour, or a run reads nothing.
+        lag = info.data.get("usage_reconcile_lag_minutes")
+        if lag is not None and hours * 60 < lag + 120:
+            raise ValueError(
+                "USAGE_RECONCILE_LOOKBACK_HOURS must cover USAGE_RECONCILE_LAG_MINUTES plus two "
+                "hours"
+            )
+        return hours
+
+    @field_validator("usage_unconfirmed_alert_hours")
+    @classmethod
+    def _unconfirmed_alert_past_the_lag(cls, hours: int, info: ValidationInfo) -> int:
+        # An alert must not fire before the usage report could have confirmed the generation.
+        lag = info.data.get("usage_reconcile_lag_minutes")
+        if lag is not None and hours * 60 <= lag + 60:
+            raise ValueError(
+                "USAGE_UNCONFIRMED_ALERT_HOURS must be over USAGE_RECONCILE_LAG_MINUTES plus an "
+                "hour"
+            )
+        return hours
 
     @model_validator(mode="after")
     def _ad_spend_timings_consistent(self) -> Self:

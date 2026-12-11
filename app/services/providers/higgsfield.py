@@ -49,6 +49,7 @@ from app.core.config import Settings
 from app.services.fetch import SafeFetcher, build_fetch_client
 from app.services.providers.base import (
     HIGGSFIELD_NAME,
+    INSUFFICIENT_BALANCE_CODE,
     FetchedImage,
     ImageRequest,
     OutputFetcher,
@@ -166,7 +167,7 @@ class _StatusResponse(BaseModel):
 
 
 class HiggsfieldInsufficientBalanceError(ProviderConfigError):
-    code: ClassVar[str] = "PROVIDER_INSUFFICIENT_BALANCE"
+    code: ClassVar[str] = INSUFFICIENT_BALANCE_CODE
 
 
 class HiggsfieldIdempotencyConflictError(ProviderOutcomeUnknownError):
@@ -428,35 +429,42 @@ class HiggsfieldProvider:
     def _raise_for_status(
         self, response: httpx.Response, *, submit: bool, status_lookup: bool = False
     ) -> None:
-        code = response.status_code
-        if 200 <= code < 300:
-            return
-        logger.warning("higgsfield error status_code=%s", code)
-        if code == 429:
-            raise ProviderRateLimitedError(
-                "Higgsfield rate limit reached", retry_after_seconds=_retry_after(response)
-            )
-        if code == 423:
-            raise ProviderUnavailableError("Higgsfield model is temporarily blocked (HTTP 423)")
-        if code in _BALANCE_STATUSES:
-            raise HiggsfieldInsufficientBalanceError(
-                f"Higgsfield account has insufficient balance or the key is disabled (HTTP {code})"
-            )
-        if code == 404 and status_lookup:
-            raise ProviderConfigError("Higgsfield request was not found or has expired (HTTP 404)")
-        if code == 422 and _IDEMPOTENCY_CONFLICT_TEXT in response.text.lower():
-            raise HiggsfieldIdempotencyConflictError(
-                "Higgsfield idempotency key was reused with different parameters"
-            )
-        if code in _CONFIG_STATUSES:
-            raise ProviderConfigError(
-                f"Higgsfield rejected the account or model configuration (HTTP {code})"
-            )
-        if code >= 500:
-            if submit:
-                raise ProviderOutcomeUnknownError(f"Higgsfield server error (HTTP {code})")
-            raise ProviderUnavailableError(f"Higgsfield server error (HTTP {code})")
-        raise ProviderRejectedError(f"Higgsfield rejected the request (HTTP {code})")
+        raise_for_status(response, submit=submit, status_lookup=status_lookup)
+
+
+def raise_for_status(
+    response: httpx.Response, *, submit: bool, status_lookup: bool = False
+) -> None:
+    # Maps a Higgsfield error status to a ProviderError; shared with the usage report client.
+    code = response.status_code
+    if 200 <= code < 300:
+        return
+    logger.warning("higgsfield error status_code=%s", code)
+    if code == 429:
+        raise ProviderRateLimitedError(
+            "Higgsfield rate limit reached", retry_after_seconds=_retry_after(response)
+        )
+    if code == 423:
+        raise ProviderUnavailableError("Higgsfield model is temporarily blocked (HTTP 423)")
+    if code in _BALANCE_STATUSES:
+        raise HiggsfieldInsufficientBalanceError(
+            f"Higgsfield account has insufficient balance or the key is disabled (HTTP {code})"
+        )
+    if code == 404 and status_lookup:
+        raise ProviderConfigError("Higgsfield request was not found or has expired (HTTP 404)")
+    if code == 422 and _IDEMPOTENCY_CONFLICT_TEXT in response.text.lower():
+        raise HiggsfieldIdempotencyConflictError(
+            "Higgsfield idempotency key was reused with different parameters"
+        )
+    if code in _CONFIG_STATUSES:
+        raise ProviderConfigError(
+            f"Higgsfield rejected the account or model configuration (HTTP {code})"
+        )
+    if code >= 500:
+        if submit:
+            raise ProviderOutcomeUnknownError(f"Higgsfield server error (HTTP {code})")
+        raise ProviderUnavailableError(f"Higgsfield server error (HTTP {code})")
+    raise ProviderRejectedError(f"Higgsfield rejected the request (HTTP {code})")
 
 
 def _retry_after(response: httpx.Response) -> float | None:

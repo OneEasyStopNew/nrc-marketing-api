@@ -2307,7 +2307,7 @@
             }
           },
           "429": {
-            "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits (retryable).",
+            "description": "GENERATION_LIMIT_REACHED: details.reason is ACTIVE_JOB_LIMIT (retry when a generation finishes), CREDIT_CEILING (the daily allowance; retry tomorrow) or ALLOCATION_EXHAUSTED (this month's allocation, GET /usage/allocation, can't cover the model's highest price with the generations already admitted; an administrator raises it or it resets next month).",
             "content": {
               "application/json": {
                 "schema": {
@@ -18776,7 +18776,7 @@
           "usage"
         ],
         "summary": "Generation balance: last console figure less what was billed since, and reserved",
-        "description": "The image provider has no balance API and is topped up only in its own console (recharge_url). An administrator records the console figure (POST /usage/balance-entries); the amount is that figure plus recorded top-ups less every generation billed since (basis LEDGER). UNAVAILABLE until a figure is recorded.",
+        "description": "The image provider has no balance API and is topped up only in its own console (recharge_url). An administrator records the console figure (POST /usage/balance-entries); the amount is that figure plus recorded top-ups less every generation billed since (basis LEDGER). UNAVAILABLE until a figure is recorded. available_to_spend is amount less reserved and safety_reserve; stale is true when the console figure is older than the configured age. billed_since_snapshot is split into confirmed (provider-reported), estimated and at_reserve (counted at the configured reserve because the provider quoted no dollar price: an upper bound, not the charge).",
         "operationId": "get_balance",
         "security": [
           {
@@ -19121,6 +19121,308 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AttemptPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters or body (VALIDATION_FAILED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/usage/alerts": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Billing alerts: low balance, stale figure, recharge needed, unconfirmed usage",
+        "description": "Opened and cleared by the hourly usage reconciliation; at most one open per kind. Open alerts first, then the most recently cleared (last 50). Read-only.",
+        "operationId": "list_billing_alerts",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingAlertList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/usage/allocation": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "This organisation's monthly cap on image generation spend, and its use",
+        "description": "Separate from the provider balance. No cap (amount null) until an administrator sets one. While one is set, POST /creative-jobs answers 429 with details.reason ALLOCATION_EXHAUSTED when the model's highest price is more than what remains after the generations already admitted and not priced yet, and a job the worker prices above what remains fails ALLOCATION_EXHAUSTED, unbilled.",
+        "operationId": "get_allocation",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAllocationRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Set or remove this organisation's monthly cap on image generation spend",
+        "description": "Insert-only and audited (who, when): the latest setting is in force. null removes the cap. Applies to generations created this month, including ones already billed.",
+        "operationId": "set_allocation",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantAllocationSet"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAllocationRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters or body (VALIDATION_FAILED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/usage/forecasts": {
+      "post": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "How many images a plan can afford, and whether the whole plan fits",
+        "description": "Read-only: nothing is stored or reserved (no Idempotency-Key). Checks the plan against available_to_spend of GET /usage/balance, capped by the monthly allocation. Prices per attempt come from this organisation's provider-confirmed generations (price_source USAGE), else the checked estimates (PINNED); token-priced models get a range up to the reserve. status UNAVAILABLE with reason NO_BALANCE or STALE_BALANCE when no current console figure is recorded, VIDEO_NOT_PRICED for a video line, MODEL_NOT_ENABLED for a model that isn't enabled. 422 above USAGE_FORECAST_MAX_ITEMS lines.",
+        "operationId": "forecast_usage",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForecastRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Forecast"
                 }
               }
             }
@@ -21165,6 +21467,13 @@
         ],
         "title": "AdjudicationCreate"
       },
+      "AllocationPeriod": {
+        "type": "string",
+        "enum": [
+          "MONTH"
+        ],
+        "title": "AllocationPeriod"
+      },
       "AnalyticsNetwork": {
         "type": "string",
         "enum": [
@@ -22872,7 +23181,7 @@
                 "type": "null"
               }
             ],
-            "description": "This organisation's share of a shared balance; none is set."
+            "description": "This organisation's monthly allocation (GET /usage/allocation), separate from the provider balance; null when no cap is set. confirmed_used is what was billed this month (provider-confirmed, else estimated)."
           },
           "low_threshold": {
             "type": "string",
@@ -22943,6 +23252,97 @@
             "examples": [
               "0.094000"
             ]
+          },
+          "billed_confirmed_since_snapshot": {
+            "type": "string",
+            "title": "Billed Confirmed Since Snapshot",
+            "description": "Part of billed_since_snapshot the provider reported itself: confirmed from its hourly usage report when that hour's count matched exactly.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "billed_estimated_since_snapshot": {
+            "type": "string",
+            "title": "Billed Estimated Since Snapshot",
+            "description": "Part of billed_since_snapshot counted at the job's estimate (the provider reports no cost per request): the quote when it gave one, or a job priced before the estimate's basis was recorded.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "billed_at_reserve_since_snapshot": {
+            "type": "string",
+            "title": "Billed At Reserve Since Snapshot",
+            "description": "Part of billed_since_snapshot counted at the configured reserve because the provider quoted no dollar price (Marketing Studio). An upper bound, not the charge.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "snapshot_age_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Age Seconds",
+            "description": "Seconds since the console figure was taken; null when none."
+          },
+          "stale": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale",
+            "description": "True when the console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS: the amount may be out of date. Null when nothing is recorded."
+          },
+          "reconciled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reconciled At",
+            "description": "When the hourly usage reconciliation last worked out this balance; null before its first run (or with nothing recorded)."
+          },
+          "unconfirmed_since_snapshot": {
+            "type": "integer",
+            "title": "Unconfirmed Since Snapshot",
+            "description": "Billed generations since the console figure whose cost the provider has not confirmed yet (counted at their estimate or the reserve).",
+            "default": 0
+          },
+          "safety_reserve": {
+            "type": "string",
+            "title": "Safety Reserve",
+            "description": "Kept back from available_to_spend (a setting).",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "available_to_spend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available To Spend",
+            "description": "amount - reserved - safety_reserve, never below zero: what new generations may use. Null when nothing is recorded. Only right when one organisation uses the provider account (production): organisations sharing an account (staging) each count only their own spending, so each sees more than is left."
           }
         },
         "type": "object",
@@ -22957,7 +23357,14 @@
           "basis",
           "snapshot",
           "billed_since_snapshot",
-          "top_ups_since_snapshot"
+          "top_ups_since_snapshot",
+          "billed_confirmed_since_snapshot",
+          "billed_estimated_since_snapshot",
+          "billed_at_reserve_since_snapshot",
+          "snapshot_age_seconds",
+          "stale",
+          "safety_reserve",
+          "available_to_spend"
         ],
         "title": "Balance"
       },
@@ -23187,6 +23594,102 @@
           "UNAVAILABLE"
         ],
         "title": "BalanceSource"
+      },
+      "BillingAlertKind": {
+        "type": "string",
+        "enum": [
+          "LOW_BALANCE",
+          "STALE_SNAPSHOT",
+          "RECHARGE_NEEDED",
+          "UNCONFIRMED_USAGE"
+        ],
+        "title": "BillingAlertKind"
+      },
+      "BillingAlertList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BillingAlertRead"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Open alerts first, then the most recently cleared; at most 50."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "BillingAlertList"
+      },
+      "BillingAlertRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/BillingAlertKind",
+            "description": "LOW_BALANCE: what is left after running generations is at or below low_threshold. STALE_SNAPSHOT: the latest console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS; record a new one. RECHARGE_NEEDED: the provider refused a generation for lack of funds since the latest figure or top-up; add funds in its console, then record the top-up. UNCONFIRMED_USAGE: billed generations of a fixed-price model the provider's usage report has not confirmed after USAGE_UNCONFIRMED_ALERT_HOURS; they stay counted at their estimate. Token-priced models often stay estimated and never raise it."
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "cleared_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cleared At",
+            "description": "Null while the alert is open."
+          },
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "LOW_BALANCE only: what was left when the alert opened."
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count",
+            "description": "UNCONFIRMED_USAGE only: generations unconfirmed when the alert opened."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "opened_at",
+          "cleared_at",
+          "amount",
+          "count"
+        ],
+        "title": "BillingAlertRead"
       },
       "BlockerCode": {
         "type": "string",
@@ -26857,6 +27360,426 @@
           "needs_human_decision"
         ],
         "title": "Finding"
+      },
+      "Forecast": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "currency": {
+            "type": "string",
+            "const": "USD",
+            "title": "Currency",
+            "default": "USD"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ForecastStatus",
+            "description": "UNAVAILABLE when there is no current balance or a line has no price; the lines that have one are still priced."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastUnavailableReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "NO_BALANCE, STALE_BALANCE, or the first unpriced line's reason."
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "When the forecast was made. Nothing is stored."
+          },
+          "balance_as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Balance As Of",
+            "description": "as_of of GET /usage/balance."
+          },
+          "available_to_spend": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available To Spend",
+            "description": "available_to_spend of GET /usage/balance; null when unavailable or stale."
+          },
+          "allocation_remaining": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocation Remaining",
+            "description": "What remains of the monthly allocation; null with no cap."
+          },
+          "spendable": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spendable",
+            "description": "The lower of available_to_spend and allocation_remaining."
+          },
+          "regeneration_allowance": {
+            "type": "string",
+            "title": "Regeneration Allowance",
+            "description": "Extra attempts counted per usable image (0.5: one regeneration in two)."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total_cost": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Cost",
+            "description": "Sum of cost; null if a line is unpriced."
+          },
+          "total_cost_max": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Cost Max",
+            "description": "Sum of cost_max; null if a line is unpriced."
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastFit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FITS: total_cost_max is within spendable. MAY_FIT: only total_cost is. DOES_NOT_FIT: total_cost is more. Null when status is UNAVAILABLE. Not a reservation: each generation is priced and reserved again when it is submitted."
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "status",
+          "reason",
+          "as_of",
+          "balance_as_of",
+          "available_to_spend",
+          "allocation_remaining",
+          "spendable",
+          "regeneration_allowance",
+          "items",
+          "total_cost",
+          "total_cost_max",
+          "fit"
+        ],
+        "title": "Forecast"
+      },
+      "ForecastFit": {
+        "type": "string",
+        "enum": [
+          "FITS",
+          "MAY_FIT",
+          "DOES_NOT_FIT"
+        ],
+        "title": "ForecastFit"
+      },
+      "ForecastItem": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ForecastStatus"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastUnavailableReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this line has no price: VIDEO_NOT_PRICED or MODEL_NOT_ENABLED."
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price",
+            "description": "Expected price per attempt: the latest provider-confirmed price of a fixed-price model, the average confirmed price of a token-priced one, else the pinned estimate."
+          },
+          "unit_price_max": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price Max",
+            "description": "Highest price per attempt: unit_price for a fixed-price model, the per-image cost cap (GENERATION_MAX_COST_USD_PER_IMAGE) for a token-priced one, whose quote can be anything up to it."
+          },
+          "price_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ForecastPriceSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where unit_price comes from: USAGE (provider-confirmed generations of this organisation, within USAGE_PRICE_MAX_AGE_DAYS) or PINNED (the checked estimate)."
+          },
+          "price_as_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price As Of",
+            "description": "When unit_price was confirmed or checked."
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost",
+            "description": "count at unit_price, with the regeneration allowance."
+          },
+          "cost_max": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Max",
+            "description": "count at unit_price_max, with the regeneration allowance."
+          },
+          "affordable_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Affordable Min",
+            "description": "Usable images of this model alone that what can be spent covers at unit_price_max; null without a balance."
+          },
+          "affordable_max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Affordable Max",
+            "description": "The same at unit_price; null without a balance."
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "model",
+          "count",
+          "status",
+          "reason",
+          "unit_price",
+          "unit_price_max",
+          "price_source",
+          "price_as_of",
+          "cost",
+          "cost_max",
+          "affordable_min",
+          "affordable_max"
+        ],
+        "title": "ForecastItem"
+      },
+      "ForecastItemRequest": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "video"
+            ],
+            "title": "Kind",
+            "default": "image"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._/:-]{0,99}$",
+            "title": "Model"
+          },
+          "count": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "description": "Usable images planned."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model",
+          "count"
+        ],
+        "title": "ForecastItemRequest"
+      },
+      "ForecastPriceSource": {
+        "type": "string",
+        "enum": [
+          "USAGE",
+          "PINNED"
+        ],
+        "title": "ForecastPriceSource"
+      },
+      "ForecastRequest": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ForecastItemRequest"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Items",
+            "description": "The plan, one line per model. At most USAGE_FORECAST_MAX_ITEMS lines (422 above it)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ForecastRequest"
+      },
+      "ForecastStatus": {
+        "type": "string",
+        "enum": [
+          "AVAILABLE",
+          "UNAVAILABLE"
+        ],
+        "title": "ForecastStatus"
+      },
+      "ForecastUnavailableReason": {
+        "type": "string",
+        "enum": [
+          "NO_BALANCE",
+          "STALE_BALANCE",
+          "VIDEO_NOT_PRICED",
+          "MODEL_NOT_ENABLED"
+        ],
+        "title": "ForecastUnavailableReason"
       },
       "FormatRule": {
         "properties": {
@@ -35680,6 +36603,129 @@
           "MANUAL"
         ],
         "title": "SyncTrigger"
+      },
+      "TenantAllocationRead": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "The monthly cap; null when none is set."
+          },
+          "period": {
+            "$ref": "#/components/schemas/AllocationPeriod",
+            "description": "MONTH: generations created in the current calendar month (UTC)."
+          },
+          "period_start": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Period Start"
+          },
+          "billed": {
+            "type": "string",
+            "title": "Billed",
+            "description": "Billed this month: the provider-confirmed cost, else the estimate.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "reserved": {
+            "type": "string",
+            "title": "Reserved",
+            "description": "Held for generations still running.",
+            "examples": [
+              "0.094000"
+            ]
+          },
+          "remaining": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining",
+            "description": "amount - billed - reserved, never below zero; null with no cap. A new generation is refused (429 ALLOCATION_EXHAUSTED) when the model's highest price is more than this."
+          },
+          "set_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set By"
+          },
+          "set_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "period",
+          "period_start",
+          "billed",
+          "reserved",
+          "remaining",
+          "set_by",
+          "set_at"
+        ],
+        "title": "TenantAllocationRead"
+      },
+      "TenantAllocationSet": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "This organisation's monthly cap on image generation spend, in USD; null removes the cap. Required (send null explicitly)."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "amount"
+        ],
+        "title": "TenantAllocationSet"
       },
       "TenantMembershipRead": {
         "properties": {

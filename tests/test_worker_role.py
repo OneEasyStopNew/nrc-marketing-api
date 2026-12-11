@@ -264,6 +264,16 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         "ad_runs": {"SELECT", "UPDATE"},
         "ad_run_events": {"INSERT"},
         "tenant_ad_controls": {"SELECT"},
+        # The usage reconciliation (NRC-42, NRC-43) records its runs and the provider's usage
+        # hours (last_seen_at is a column grant, next tests), computes each tenant's balance from
+        # the recorded figures, opens and clears alerts (cleared_at, a column grant) and reads the
+        # tenant allocation when a job reserves.
+        "usage_reconciliation_runs": {"SELECT", "INSERT", "UPDATE"},
+        "provider_usage_buckets": {"SELECT", "INSERT"},
+        "provider_balance_entries": {"SELECT"},
+        "usage_balance_records": {"SELECT", "INSERT"},
+        "billing_alerts": {"SELECT", "INSERT"},
+        "tenant_allocations": {"SELECT"},
         # GuardDuty scan results taken off the media queue; the status and report time are a
         # column grant not listed here, and there is no delete.
     }
@@ -303,6 +313,26 @@ async def test_worker_may_update_only_the_linkedin_dispatch_check_columns(
         "last_checked_at",
         "updated_at",
     }
+
+
+@pytest.mark.parametrize(
+    ("table", "column"),
+    [("provider_usage_buckets", "last_seen_at"), ("billing_alerts", "cleared_at")],
+)
+async def test_worker_may_update_one_usage_column(
+    connection: AsyncConnection, table: str, column: str
+) -> None:
+    # NRC-42/43: a usage hour's figures and an alert's opening are never rewritten.
+    rows = await connection.execute(
+        text(
+            "SELECT column_name FROM information_schema.column_privileges"
+            " WHERE grantee = 'marketing_worker' AND privilege_type = 'UPDATE'"
+            " AND table_name = :table"
+        ),
+        {"table": table},
+    )
+
+    assert {row.column_name for row in rows} == {column}
 
 
 async def test_worker_cannot_update_other_channel_account_columns(

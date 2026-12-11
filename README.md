@@ -213,7 +213,8 @@ storage.
   `GENERATION_MAX_COST_USD_PER_IMAGE` the job fails `COST_ABOVE_LIMIT`. It then reserves the estimate
   against `GENERATION_GLOBAL_BUDGET_USD` (default 40, across all tenants, table `provider_spend`) in
   the same transaction that marks it submitting; past the budget it fails `BUDGET_EXHAUSTED` and
-  nothing is sent. Failed, rejected and canceled requests give the amount back, completed ones commit
+  nothing is sent. Past the tenant's monthly allocation (`docs/usage.md`) it fails
+  `ALLOCATION_EXHAUSTED` the same way. Failed, rejected and canceled requests give the amount back, completed ones commit
   it (the actual cost if Higgsfield ever reports one, else the estimate), and `UNKNOWN` jobs keep it
   until reconciled.
 - **Output host not allowed.** Images are downloaded only from `HIGGSFIELD_OUTPUT_HOSTS`. If
@@ -456,6 +457,22 @@ uv run python -m app.workers.ad_spend
 Endpoints, freshness, the pacing formula, throttling and what is still pending:
 `docs/meta-ads-spend.md`.
 
+### Usage reconciliation (NRC-42)
+
+Reads Higgsfield's hourly usage report for this environment's key, confirms the cost of billed
+generations whose hour matches (only when `USAGE_RECONCILE_DEDICATED_KEY=true`: on a shared key
+the figures are kept and jobs stay estimated), stores each organisation's computed balance and
+opens or clears its billing alerts. Off unless `USAGE_RECONCILE_ENABLED=true`, and only in live generation mode.
+One run exits when done; the Helm CronJob (`usageReconcile`, off by default) runs it hourly. It
+connects as `marketing_worker` (`WORKER_DATABASE_URL`) and reads the Higgsfield key like the
+connector worker (`HIGGSFIELD_SECRET_ID` on servers, `HIGGSFIELD_API_KEY` locally):
+
+```powershell
+uv run python -m app.workers.usage_reconcile
+```
+
+How it matches, the alerts, the monthly allocation and forecasts: `docs/usage.md`.
+
 ### Policy source extraction (NRC-4)
 
 A policy source is registered from a `READY` policy upload. The policy worker then reads the file
@@ -558,6 +575,9 @@ Sign-off before activating a real (non-synthetic) bundle:
 - Ad spend sync (NRC-54): a schedule for `python -m app.workers.ad_spend` with
   `WORKER_DATABASE_URL`, the Meta app settings and `TOKEN_ENCRYPTION_KEY`, and
   `AD_SPEND_SYNC_ENABLED=true`; NRC's ad account bound through NRC-51.
+- Usage reconciliation (NRC-42): Helm `usageReconcile.enabled=true` with
+  `USAGE_RECONCILE_ENABLED=true`, live generation mode and the worker's Higgsfield secret
+  (`HIGGSFIELD_SECRET_ID`, read with `secretsmanager:GetSecretValue`, the same as the connector).
 
 ## Not done yet
 

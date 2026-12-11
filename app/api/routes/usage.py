@@ -1,5 +1,6 @@
-# Usage page (NRC-42, NRC-62): generation balance, paid attempts and prices.
-# Balance and attempts are cost, so they need spend:read (admin); recording a console figure needs
+# Usage page (NRC-42, NRC-43, NRC-62): generation balance, paid attempts, alerts, forecasts and
+# prices. Forecasts are read-only but show the balance, so they need spend:read too.
+# Balance, attempts and alerts are cost, so they need spend:read (admin); recording a figure needs
 # membership:manage (admin); prices are the same estimates the model picker shows any creator.
 
 from datetime import date
@@ -17,9 +18,14 @@ from app.schemas.usage import (
     BalanceEntryCreate,
     BalanceEntryList,
     BalanceEntryRead,
+    BillingAlertList,
+    Forecast,
+    ForecastRequest,
     PriceList,
+    TenantAllocationRead,
+    TenantAllocationSet,
 )
-from app.services import usage
+from app.services import allocations, billing_alerts, forecasts, usage
 
 
 async def _no_store(response: Response) -> None:
@@ -44,10 +50,16 @@ _422: dict[int | str, dict[str, object]] = {
     description="The image provider has no balance API and is topped up only in its own console "
     "(recharge_url). An administrator records the console figure (POST /usage/balance-entries); "
     "the amount is that figure plus recorded top-ups less every generation billed since "
-    "(basis LEDGER). UNAVAILABLE until a figure is recorded.",
+    "(basis LEDGER). UNAVAILABLE until a figure is recorded. available_to_spend is amount "
+    "less reserved and safety_reserve; stale is true when the console figure is older than the "
+    "configured age. billed_since_snapshot is split into confirmed (provider-reported), "
+    "estimated and at_reserve (counted at the configured reserve because the provider quoted no "
+    "dollar price: an upper bound, not the charge).",
 )
-async def get_balance(ctx: SpendReader, db: DbSession, settings: SettingsDep) -> Balance:
-    return await usage.balance(db, ctx, settings)
+async def get_balance(
+    ctx: SpendReader, db: DbSession, settings: SettingsDep, now: RequestTime
+) -> Balance:
+    return await usage.balance(db, ctx, settings, now)
 
 
 @router.get(
@@ -104,6 +116,73 @@ async def list_attempts(
         limit=limit,
     )
     return await usage.attempts(db, ctx, flt)
+
+
+@router.get(
+    "/alerts",
+    summary="Billing alerts: low balance, stale figure, recharge needed, unconfirmed usage",
+    description="Opened and cleared by the hourly usage reconciliation; at most one open per "
+    "kind. Open alerts first, then the most recently cleared (last 50). Read-only.",
+)
+async def list_billing_alerts(
+    ctx: SpendReader, db: DbSession, settings: SettingsDep
+) -> BillingAlertList:
+    return await billing_alerts.list_alerts(db, ctx, settings)
+
+
+@router.get(
+    "/allocation",
+    summary="This organisation's monthly cap on image generation spend, and its use",
+    description="Separate from the provider balance. No cap (amount null) until an "
+    "administrator sets one. While one is set, POST /creative-jobs answers 429 with "
+    "details.reason ALLOCATION_EXHAUSTED when the model's highest price is more than what "
+    "remains after the generations already admitted and not priced yet, and a job the worker "
+    "prices above what remains fails ALLOCATION_EXHAUSTED, unbilled.",
+)
+async def get_allocation(
+    ctx: SpendReader, db: DbSession, settings: SettingsDep, now: RequestTime
+) -> TenantAllocationRead:
+    return await allocations.read(db, ctx, usage.provider_name(settings), now)
+
+
+@router.put(
+    "/allocation",
+    summary="Set or remove this organisation's monthly cap on image generation spend",
+    description="Insert-only and audited (who, when): the latest setting is in force. null "
+    "removes the cap. Applies to generations created this month, including ones already "
+    "billed.",
+    responses=_422,
+)
+async def set_allocation(
+    data: TenantAllocationSet,
+    ctx: BalanceRecorder,
+    db: DbSession,
+    settings: SettingsDep,
+    now: RequestTime,
+) -> TenantAllocationRead:
+    return await allocations.set_allocation(db, ctx, data, usage.provider_name(settings), now)
+
+
+@router.post(
+    "/forecasts",
+    summary="How many images a plan can afford, and whether the whole plan fits",
+    description="Read-only: nothing is stored or reserved (no Idempotency-Key). Checks the plan "
+    "against available_to_spend of GET /usage/balance, capped by the monthly allocation. "
+    "Prices per attempt come from this organisation's provider-confirmed generations "
+    "(price_source USAGE), else the checked estimates (PINNED); token-priced models get a range "
+    "up to the reserve. status UNAVAILABLE with reason NO_BALANCE or STALE_BALANCE when no "
+    "current console figure is recorded, VIDEO_NOT_PRICED for a video line, MODEL_NOT_ENABLED "
+    "for a model that isn't enabled. 422 above USAGE_FORECAST_MAX_ITEMS lines.",
+    responses=_422,
+)
+async def forecast_usage(
+    data: ForecastRequest,
+    ctx: SpendReader,
+    db: DbSession,
+    settings: SettingsDep,
+    now: RequestTime,
+) -> Forecast:
+    return await forecasts.forecast(db, ctx, data, settings, now)
 
 
 @router.get(

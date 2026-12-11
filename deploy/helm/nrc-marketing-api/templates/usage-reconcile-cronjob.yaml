@@ -1,0 +1,75 @@
+{{- if .Values.usageReconcile.enabled }}
+{{- $run := .Values.usageReconcile }}
+{{- $selector := include "nrc.selector" (dict "root" . "component" "usage-reconcile") }}
+{{- if not .Values.secrets.worker }}
+{{- fail "secrets.worker is required when usageReconcile.enabled: the worker database Secret" }}
+{{- end }}
+# Usage reconciliation (NRC-42, NRC-43): one run of `python -m app.workers.usage_reconcile` per
+# schedule, as marketing_worker. It reads Higgsfield's hourly usage report for the environment's
+# key, confirms billed costs that match exactly, records each tenant's computed balance and opens
+# or clears billing alerts, then exits. With USAGE_RECONCILE_ENABLED unset or false, or in
+# simulator generation mode, it exits 0 at once without calling Higgsfield. Runs never overlap. A
+# failed run is recorded and not retried in place: the next run reads the same hours again.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "nrc.usageReconcileName" . }}
+  labels:
+    {{- include "nrc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: usage-reconcile
+spec:
+  schedule: {{ $run.schedule | quote }}
+  timeZone: {{ $run.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ $run.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ $run.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $run.failedJobsHistoryLimit }}
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "nrc.labels" . | nindent 8 }}
+        app.kubernetes.io/component: usage-reconcile
+    spec:
+      backoffLimit: {{ $run.backoffLimit }}
+      activeDeadlineSeconds: {{ $run.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            {{- include "nrc.labels" . | nindent 12 }}
+            {{- $selector | nindent 12 }}
+          annotations:
+            checksum/env: {{ toYaml .Values.env | sha256sum }}
+        spec:
+          restartPolicy: Never
+          # The connector worker's account unless set: it may read the Higgsfield key secret.
+          serviceAccountName: {{ $run.serviceAccount.name | default .Values.worker.serviceAccount.name }}
+          automountServiceAccountToken: false
+          # On SIGTERM the run is cancelled and recorded as CANCELLED (one database write).
+          terminationGracePeriodSeconds: {{ $run.terminationGracePeriodSeconds }}
+          securityContext:
+            {{- toYaml .Values.podSecurityContext | nindent 12 }}
+          {{- with $run.nodeSelector }}
+          nodeSelector:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $run.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: usage-reconcile
+              image: {{ include "nrc.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["python", "-m", "app.workers.usage_reconcile"]
+              envFrom:
+                {{- include "nrc.envFrom" (dict "root" . "secrets" .Values.secrets.worker) | nindent 16 }}
+              resources:
+                {{- toYaml $run.resources | nindent 16 }}
+              securityContext:
+                {{- toYaml .Values.containerSecurityContext | nindent 16 }}
+              volumeMounts:
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: tmp
+              emptyDir: {sizeLimit: 64Mi}
+{{- end }}

@@ -115,6 +115,93 @@ class ExecutionState(StrEnum):
     UNKNOWN = "UNKNOWN"
 
 
+class EstimateBasis(StrEnum):
+    # What a job's saved provider cost estimate is (jobs.provider_estimate_basis, NRC-43).
+    # QUOTE: the provider's own price for this request.
+    QUOTE = "QUOTE"
+    # No quote exists (token-priced model): the configured worst case, never a price.
+    RESERVE_CEILING = "RESERVE_CEILING"
+
+
+class ActualCostSource(StrEnum):
+    # Where a job's confirmed cost (jobs.provider_cost_actual_usd_micros) came from (NRC-42).
+    # NULL with a cost set: the provider's status response stated it (Higgsfield never does).
+    # USAGE_FLAT: a usage-report hour whose count matched ours, at one flat price per image.
+    USAGE_FLAT = "USAGE_FLAT"
+    # USAGE_SINGLE: a usage-report hour that held exactly one image of the model: its whole cost.
+    USAGE_SINGLE = "USAGE_SINGLE"
+
+
+class ReconciliationStatus(StrEnum):
+    # One hourly usage reconciliation run (usage_reconciliation_runs).
+    RUNNING = "RUNNING"
+    SUCCEEDED = "SUCCEEDED"
+    FAILED = "FAILED"
+
+
+class BalanceRecordBasis(StrEnum):
+    # COMPUTED: recorded top-ups and snapshot less the module's own billed generations, worked
+    # out by a reconciliation run. Never a figure the provider showed (that is a SNAPSHOT entry).
+    COMPUTED = "COMPUTED"
+
+
+class BillingAlertKind(StrEnum):
+    # The balance (after reservations) is at or below USAGE_LOW_BALANCE_USD.
+    LOW_BALANCE = "LOW_BALANCE"
+    # The latest console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS.
+    STALE_SNAPSHOT = "STALE_SNAPSHOT"
+    # The provider refused a generation for lack of funds since the latest figure or top-up.
+    RECHARGE_NEEDED = "RECHARGE_NEEDED"
+    # Billed generations older than USAGE_UNCONFIRMED_ALERT_HOURS still have no confirmed cost.
+    UNCONFIRMED_USAGE = "UNCONFIRMED_USAGE"
+
+
+class AllocationPeriod(StrEnum):
+    # A tenant allocation applies to generations created in the same calendar month (UTC).
+    MONTH = "MONTH"
+
+
+class GenerationLimitReason(StrEnum):
+    # details.reason of a 429 GenerationLimitError on POST /creative-jobs.
+    ACTIVE_JOB_LIMIT = "ACTIVE_JOB_LIMIT"
+    CREDIT_CEILING = "CREDIT_CEILING"
+    # The tenant's monthly allocation can't cover the model's highest price (NRC-43).
+    ALLOCATION_EXHAUSTED = "ALLOCATION_EXHAUSTED"
+
+
+class ForecastStatus(StrEnum):
+    # POST /usage/forecasts (NRC-43): whether the plan could be checked against the balance.
+    AVAILABLE = "AVAILABLE"
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+class ForecastUnavailableReason(StrEnum):
+    # No console figure is recorded, so there is no balance to forecast against.
+    NO_BALANCE = "NO_BALANCE"
+    # The latest console figure is older than USAGE_SNAPSHOT_MAX_AGE_HOURS.
+    STALE_BALANCE = "STALE_BALANCE"
+    # Video has no spend policy or price yet.
+    VIDEO_NOT_PRICED = "VIDEO_NOT_PRICED"
+    # The model is not one of the enabled image models.
+    MODEL_NOT_ENABLED = "MODEL_NOT_ENABLED"
+
+
+class ForecastPriceSource(StrEnum):
+    # USAGE: from this organisation's generations the provider's usage report confirmed.
+    USAGE = "USAGE"
+    # PINNED: the model's checked estimate (GET /usage/prices).
+    PINNED = "PINNED"
+
+
+class ForecastFit(StrEnum):
+    # The plan's highest cost fits what can be spent.
+    FITS = "FITS"
+    # Fits at the expected price, not at the highest (token-priced models).
+    MAY_FIT = "MAY_FIT"
+    # Even the expected cost is more than what can be spent.
+    DOES_NOT_FIT = "DOES_NOT_FIT"
+
+
 class ValidationInputKind(StrEnum):
     BRIEF = "brief"
     TEXT = "text"

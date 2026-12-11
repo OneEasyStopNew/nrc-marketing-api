@@ -27,6 +27,7 @@ from app.models.enums import (
     Channel,
     ExecutionState,
     FormatSpec,
+    GenerationLimitReason,
     GenerationRequestReason,
     JobStage,
     PostFormat,
@@ -41,7 +42,7 @@ from app.schemas.jobs import (
     JobKind,
     JobRead,
 )
-from app.services import generation_checks, idempotency
+from app.services import allocations, generation_checks, idempotency
 from app.services.providers.base import HIGGSFIELD_NAME
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
 from app.services.providers.prompt_templates import (
@@ -130,6 +131,9 @@ async def accept_creative_job(
         select(func.pg_advisory_xact_lock(func.hashtextextended(f"generation:{ctx.tenant_id}", 0)))
     )
     await _check_limits(db, ctx.tenant_id, settings)
+    await allocations.check_admission(
+        db, ctx.tenant_id, provider, model, settings, datetime.now(UTC)
+    )
 
     job_id = uuid4()
     db.add(
@@ -618,7 +622,7 @@ async def _check_limits(db: AsyncSession, tenant_id: UUID, settings: Settings) -
     if (active or 0) >= settings.generation_max_active_jobs_per_tenant:
         raise GenerationLimitError(
             "Too many image generations are running. Try again when one finishes.",
-            details={"reason": "ACTIVE_JOB_LIMIT"},
+            details={"reason": GenerationLimitReason.ACTIVE_JOB_LIMIT},
         )
     used = await db.scalar(
         select(func.coalesce(func.sum(CreditReservation.units_reserved), 0)).where(
@@ -632,5 +636,5 @@ async def _check_limits(db: AsyncSession, tenant_id: UUID, settings: Settings) -
     ):
         raise GenerationLimitError(
             "The daily image generation allowance is used up.",
-            details={"reason": "CREDIT_CEILING"},
+            details={"reason": GenerationLimitReason.CREDIT_CEILING},
         )
