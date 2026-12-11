@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -935,3 +935,75 @@ async def test_the_audit_is_append_only_for_the_api(ads: Ads, connection: AsyncC
     assert count == 6
     with pytest.raises(DBAPIError, match="permission denied"):
         await connection.execute(text("DELETE FROM ad_run_events"))
+
+
+async def test_activation_is_refused_while_the_ad_account_payment_failed(ads: Ads) -> None:
+    # NRC-62: Meta could not charge the card (account_status 3, UNSETTLED). The paused run stays
+    # paused, nothing is sent to Meta, and the refusal says where to fix it.
+    run = await ads.paused_run()
+    async with owner_session(ads.scene.connection, ads.tenant) as db:
+        await db.execute(
+            update(SocialSetAdAccount)
+            .where(SocialSetAdAccount.id == ads.ad_account_row)
+            .values(account_status=3)
+        )
+
+    refused = await ads.command(run, "activate", "reviewer-a")
+
+    assert refused.status_code == 409, refused.text
+    body = refused.json()
+    assert body["code"] == "AD_NOT_ALLOWED"
+    assert body["details"]["reason"] == "AD_ACCOUNT_NOT_READY"
+    assert body["details"]["payment_state"] == "PAYMENT_FAILED"
+    assert "billing_hub" in body["details"]["billing_url"]
+    assert "ACTIVE" not in ads.fake.status_of(AdStep.CAMPAIGN)
+    async with owner_session(ads.scene.connection, ads.tenant) as db:
+        await db.execute(
+            update(SocialSetAdAccount)
+            .where(SocialSetAdAccount.id == ads.ad_account_row)
+            .values(account_status=1)
+        )
+    activated = await ads.command(run, "activate", "reviewer-a")
+    assert activated.status_code == 200, activated.text
+
+
+async def _set_account(ads: Ads, **values: object) -> None:
+    async with owner_session(ads.scene.connection, ads.tenant) as db:
+        await db.execute(
+            update(SocialSetAdAccount)
+            .where(SocialSetAdAccount.id == ads.ad_account_row)
+            .values(**values)
+        )
+
+
+async def test_activation_is_refused_while_an_active_account_is_at_its_spending_limit(
+    ads: Ads,
+) -> None:
+    # NRC-84 review: Meta reports the account ACTIVE, but its spending limit is used up, so Meta
+    # pauses every campaign. Recording an activation then would claim ads that cannot spend.
+    run = await ads.paused_run()
+    await _set_account(ads, account_status=1, spend_cap=100_000, amount_spent=100_000)
+
+    refused = await ads.command(run, "activate", "reviewer-a")
+
+    assert refused.status_code == 409, refused.text
+    details = refused.json()["details"]
+    assert details["reason"] == "AD_ACCOUNT_NOT_READY"
+    assert details["payment_state"] == "OK"
+    assert details["spend_cap_reached"] is True
+    assert "spending limit" in refused.json()["message"]
+    assert "ACTIVE" not in ads.fake.status_of(AdStep.CAMPAIGN)
+
+
+async def test_activation_goes_ahead_below_the_limit_and_without_one(ads: Ads) -> None:
+    # Controls for the case above: one unit under the limit, and Meta's 0 (no limit) with any
+    # amount spent, both deliver.
+    run = await ads.paused_run()
+    await _set_account(ads, account_status=1, spend_cap=100_000, amount_spent=99_999)
+    below = await ads.command(run, "activate", "reviewer-a")
+    assert below.status_code == 200, below.text
+
+    other = await ads.paused_run()
+    await _set_account(ads, account_status=1, spend_cap=0, amount_spent=50_000_000)
+    uncapped = await ads.command(other, "activate", "reviewer-a")
+    assert uncapped.status_code == 200, uncapped.text
