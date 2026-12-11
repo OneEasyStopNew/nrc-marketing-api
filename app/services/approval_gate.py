@@ -858,6 +858,10 @@ def _image_unchecked(approved: ApprovalManifest) -> bool:
         return False
     if approved.asset is None:
         return True
+    if approved.manifest_schema == CLIENT_MANIFEST_SCHEMA:
+        # A client post's image is checked in its validation report, pinned to the version's
+        # media; a report that clears the gate had to complete that image check.
+        return report_gate(approved.validation_report, approved.policy) is not None
     return all(run.input_kind is not ValidationInputKind.IMAGE for run in approved.validation_runs)
 
 
