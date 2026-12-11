@@ -26,7 +26,14 @@ from app.services.validation_only.ports import (
     ValidationOnlyPorts,
     ValidationSubject,
 )
-from tests.conftest import AuthHeaders, IntegrationEnv, SeededTenant, StaticKeys
+from tests.conftest import (
+    AuthHeaders,
+    IntegrationEnv,
+    SeededTenant,
+    Sessions,
+    StaticKeys,
+    store_validations,
+)
 
 API = "/v1/marketing/client-creatives"
 CLEAN = "Learn about a research study near you. Taking part is voluntary."
@@ -124,7 +131,7 @@ async def _create(
 
 
 async def _with_proposals(
-    http: httpx.AsyncClient, auth: AuthHeaders, tenant: SeededTenant
+    http: httpx.AsyncClient, auth: AuthHeaders, tenant: SeededTenant, worker: Sessions
 ) -> tuple[str, list[dict[str, Any]]]:
     created = await _create(http, auth, tenant)
     creative_id: str = created.json()["id"]
@@ -134,6 +141,15 @@ async def _with_proposals(
         json={"version": 1},
     )
     assert report.status_code == 201, report.text
+    # Proposals need a finished report: the worker stores the caption's run, then a refresh.
+    await store_validations(worker)
+    refreshed = await http.post(
+        f"{API}/{creative_id}/validation-reports/{report.json()['report_id']}/refresh",
+        headers=_headers(auth, tenant),
+        json={},
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["state"] == "SUCCEEDED", refreshed.text
     proposals = await http.post(
         f"{API}/{creative_id}/correction-proposals", headers=_headers(auth, tenant)
     )
@@ -147,9 +163,12 @@ async def test_two_corrections_accepted_at_once_make_one_version(
     committed_tenant: SeededTenant,
     signing_key: RSAPrivateKey,
     test_env: IntegrationEnv,
+    committed_worker_sessions: Sessions,
 ) -> None:
     auth = AuthHeaders(signing_key)
-    creative_id, items = await _with_proposals(http, auth, committed_tenant)
+    creative_id, items = await _with_proposals(
+        http, auth, committed_tenant, committed_worker_sessions
+    )
 
     responses = await asyncio.gather(
         *(
@@ -180,9 +199,12 @@ async def test_one_correction_accepted_twice_at_once_applies_once(
     committed_tenant: SeededTenant,
     signing_key: RSAPrivateKey,
     test_env: IntegrationEnv,
+    committed_worker_sessions: Sessions,
 ) -> None:
     auth = AuthHeaders(signing_key)
-    creative_id, items = await _with_proposals(http, auth, committed_tenant)
+    creative_id, items = await _with_proposals(
+        http, auth, committed_tenant, committed_worker_sessions
+    )
     path = f"{API}/{creative_id}/correction-proposals/{items[0]['proposal_id']}/accept"
 
     responses = await asyncio.gather(

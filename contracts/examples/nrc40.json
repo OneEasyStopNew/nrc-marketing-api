@@ -1,5 +1,5 @@
 {
-  "_note": "Synthetic examples for NRC-40 validation-only creatives (frontend: NRC-41). Each uploaded image is checked by an NRC-8 image validation job; image.media_checks holds one result per image (job_id while it runs, validation_run_id once stored). cross_media reads the caption with the text each image's run kept and reports only what no text shows alone (a phrase or study fact split across them, age ranges that differ); with a video it is NOT_AVAILABLE until NRC-9. With IMAGE_VALIDATION_MODE=off the image component answers NOT_AVAILABLE. The caption's code checks run in the request; the semantic rules they leave open are checked by an NRC-7 caption validation job on the worker (caption job_id while it runs, validation_run_id once stored); a caption the code checks already fail, or VALIDATION_MODEL_MODE=off, queues no job. A required disclosure in the caption or in an image is enough for an image post; only content with it in neither is flagged. Correction examples show the NRC-11 shape (proposals are unavailable until NRC-11 is wired). Approve and publish (NRC-12, NRC-14): once the report of the current version passes, GET /client-creatives/{id}/approval-manifest?channel_account_id=<Page> shows a client manifest (approval-manifest-client-v1: the report in validation_report, no prompt), POST /approvals with creative_kind client_creative, then POST /publications with creative_kind client_creative as for any approved post. A failed or unresolved report blocks approval; a new version (manual replacement or accepted correction) makes the approval stale (CONTENT_CHANGED).",
+  "_note": "Synthetic examples for NRC-40 validation-only creatives (frontend: NRC-41). Each uploaded image is checked by an NRC-8 image validation job; image.media_checks holds one result per image (job_id while it runs, validation_run_id once stored). cross_media reads the caption with the text each image's run kept and reports only what no text shows alone (a phrase or study fact split across them, age ranges that differ); with a video it is NOT_AVAILABLE until NRC-9. With IMAGE_VALIDATION_MODE=off the image component answers NOT_AVAILABLE. Each caption is checked by an NRC-7 caption validation job on the worker (caption job_id while it runs, validation_run_id once stored), also when the code checks fail it or VALIDATION_MODEL_MODE=off, so each version has a stored caption run; without an approved study snapshot no job can run and the caption can't pass. A required disclosure in the caption or in an image is enough for an image post; only content with it in neither is flagged. Correction examples show the NRC-11 shape (proposals are unavailable until NRC-11 is wired). Approve and publish (NRC-12, NRC-14): once the report of the current version passes, GET /client-creatives/{id}/approval-manifest?channel_account_id=<Page> shows a client manifest (approval-manifest-client-v1: the report in validation_report, no prompt), POST /approvals with creative_kind client_creative, then POST /publications with creative_kind client_creative as for any approved post. A failed or unresolved report blocks approval; a new version (manual replacement or accepted correction) makes the approval stale (CONTENT_CHANGED).",
   "client_creative_created": {
     "request": "POST /v1/marketing/client-creatives",
     "status": 201,
@@ -45,8 +45,8 @@
     }
   },
   "report_blocked_image_not_available": {
-    "request": "POST /v1/marketing/client-creatives/{id}/validation-reports",
-    "status": 201,
+    "request": "POST /v1/marketing/client-creatives/{id}/validation-reports/{report_id}/refresh",
+    "status": 200,
     "schema": "ValidationReportRead",
     "body": {
       "report_id": "2f9b6d1c-8a47-4e35-b0c2-7d4e1a9f3b68",
@@ -75,7 +75,7 @@
           "mandatory": true,
           "status": "COMPLETED",
           "outcome": "FAIL",
-          "detail": "Checked by NRC-7's code checks against the rules the policy context selected. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "detail": "Checked by an NRC-7 caption validation job on the worker: the code checks, then the model check of the semantic rules they left open when it is on. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
           "waits_on": null,
           "rule_results": [
             {
@@ -161,8 +161,8 @@
             }
           ],
           "media_checks": [],
-          "job_id": null,
-          "validation_run_id": null,
+          "job_id": "3d7a9c41-6b2e-4f85-a1d0-8c5e2b9f7a63",
+          "validation_run_id": "3d7a9c41-6b2e-4f85-a1d0-8c5e2b9f7a63",
           "overrides": []
         },
         {
@@ -287,7 +287,7 @@
           "mandatory": true,
           "status": "COMPLETED",
           "outcome": "PASS",
-          "detail": "Checked by NRC-7's code checks against the rules the policy context selected. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "detail": "Checked by an NRC-7 caption validation job on the worker: the code checks, then the model check of the semantic rules they left open when it is on. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
           "waits_on": null,
           "rule_results": [
             {
@@ -355,8 +355,8 @@
             }
           ],
           "media_checks": [],
-          "job_id": null,
-          "validation_run_id": null,
+          "job_id": "7f2c5e18-9a4d-4b63-8e01-b6d3a7c4f925",
+          "validation_run_id": "7f2c5e18-9a4d-4b63-8e01-b6d3a7c4f925",
           "overrides": []
         },
         {
@@ -496,7 +496,7 @@
           "mandatory": true,
           "status": "COMPLETED",
           "outcome": "PASS",
-          "detail": "Checked by NRC-7's code checks against the rules the policy context selected. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "detail": "Checked by an NRC-7 caption validation job on the worker: the code checks, then the model check of the semantic rules they left open when it is on. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
           "waits_on": null,
           "rule_results": [
             {
@@ -564,8 +564,8 @@
             }
           ],
           "media_checks": [],
-          "job_id": null,
-          "validation_run_id": null,
+          "job_id": "a4e8b2d6-1c73-4f09-9d5a-2e6f8c1b7d34",
+          "validation_run_id": "a4e8b2d6-1c73-4f09-9d5a-2e6f8c1b7d34",
           "overrides": []
         },
         {
@@ -1157,7 +1157,7 @@
           "mandatory": true,
           "status": "PENDING",
           "outcome": null,
-          "detail": "The code checks ran; waiting for the worker's model check of the semantic rules they left open.",
+          "detail": "Waiting for the worker's NRC-7 caption validation job.",
           "waits_on": "NRC-7 caption validation job (worker)",
           "rule_results": [],
           "findings": [],
@@ -1274,7 +1274,7 @@
           "mandatory": true,
           "status": "COMPLETED",
           "outcome": "PASS",
-          "detail": "Checked by an NRC-7 caption validation job: the code checks and the model check of the semantic rules. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "detail": "Checked by an NRC-7 caption validation job on the worker: the code checks, then the model check of the semantic rules they left open when it is on. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
           "waits_on": null,
           "rule_results": [
             {
@@ -1442,7 +1442,7 @@
           "mandatory": true,
           "status": "COMPLETED",
           "outcome": "FAIL",
-          "detail": "Checked by NRC-7's code checks against the rules the policy context selected. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "detail": "Checked by an NRC-7 caption validation job on the worker: the code checks, then the model check of the semantic rules they left open when it is on. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
           "waits_on": null,
           "rule_results": [
             {
@@ -1528,8 +1528,8 @@
             }
           ],
           "media_checks": [],
-          "job_id": null,
-          "validation_run_id": null,
+          "job_id": "c9b3f6a2-8e15-4d70-b4a8-5f1d3e7c2b96",
+          "validation_run_id": "c9b3f6a2-8e15-4d70-b4a8-5f1d3e7c2b96",
           "overrides": []
         },
         {
@@ -1780,7 +1780,7 @@
             "mandatory": true,
             "status": "COMPLETED",
             "outcome": "PASS",
-            "detail": "Checked by NRC-7's code checks against the rules the policy context selected. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+            "detail": "Checked by an NRC-7 caption validation job on the worker: the code checks, then the model check of the semantic rules they left open when it is on. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
             "waits_on": null,
             "rule_results": [
               {
@@ -1848,8 +1848,8 @@
               }
             ],
             "media_checks": [],
-            "job_id": null,
-            "validation_run_id": null,
+            "job_id": "e1d5a8c3-4f62-4b97-8c2e-9a7b6d3f1e58",
+            "validation_run_id": "e1d5a8c3-4f62-4b97-8c2e-9a7b6d3f1e58",
             "overrides": []
           },
           {

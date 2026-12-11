@@ -42,14 +42,14 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
 
 | Component | Mandatory when | Today |
 |---|---|---|
-| caption | there is a caption | Wired: NRC-5 policy context + NRC-7 code checks in the request, and an NRC-7 caption validation job for the semantic rules they leave open (see Caption) |
+| caption | there is a caption | Wired: one NRC-7 caption validation job per version (NRC-5 policy context, code checks, model check of the semantic rules); its stored run is the result (see Caption) |
 | image | an image is attached | Wired: one NRC-8 image validation job per image (see Images). NOT_AVAILABLE while `IMAGE_VALIDATION_MODE=off` |
 | video | a video is attached | NOT_AVAILABLE (NRC-9). NRC-3 accepts MP4 since #54; a video is never read as an image |
 | disclosures | always | Wired: disclosure rules over every text read |
 | cross_media | caption + media, or 2+ media | Wired for images: the caption and each image's OCR text read together (see Cross-media). NOT_AVAILABLE with a video (NRC-9 transcripts) |
 
-- The caption's code checks run in the request; its semantic rules go to the worker (see
-  Caption). Without policy context the legacy bundle rules decide and the caption can't pass.
+- The caption is checked on the worker and its stored run decides it (see Caption). Without
+  policy context the legacy bundle rules decide and the caption can't pass.
 - Disclosure rules are the policy rules citing the snapshot clause `required_disclosures`
   (REC-07). Found in the caption or in an image: PASS (product decision by Prabhu on Jira
   [NRC-40](https://24hlogistics.atlassian.net/browse/NRC-40), 10 Dec: for an image post a
@@ -77,30 +77,34 @@ body answers 409 `IDEMPOTENCY_KEY_REUSED`.
 
 ## Caption (NRC-7)
 
-The code checks run in the request through the same helpers a caption validation job uses
-(`validations.gather_context`, `validations.graph_rules`, `rules.evaluate_graph_rules`). The
-semantic rules they leave open (no prohibited phrase or wording hit) need the model, which runs
-only on the worker: the report queues the same caption validation job (`text_validation`, outbox
-event `validation.run`) a generated creative's caption gets, owned by the validation-only
-version (`client_creative_id`, `client_creative_version`). The worker gathers the context again,
-runs the code checks and the judge, and stores a `validation_runs` row (input kind `text`).
+Every caption goes through the same caption validation job (`text_validation`, outbox event
+`validation.run`) a generated creative's caption gets, owned by the validation-only version
+(`client_creative_id`, `client_creative_version`). The worker gathers the policy context, runs
+the code checks, asks the judge about the semantic rules they left open, and stores a
+`validation_runs` row (input kind `text`). So each version has a stored caption run, the same
+run a generated caption has. The request only queues; it never calls the model.
 
 1. `POST .../validation-reports`: the caption is `PENDING`, `components[caption].job_id` names
    the job, `waits_on` is "NRC-7 caption validation job (worker)" and the report is `RUNNING`.
 2. The worker runs the job. `POST .../refresh` then reads it: the stored run becomes the caption
    result (`validation_run_id`, outcome, rule results, findings, coverage gaps).
 
-- No job when nothing needs the model: no semantic rule left open, no policy context, no
-  approved snapshot, `VALIDATION_MODEL_MODE=off` (those rules stay UNABLE_TO_ASSESS and the
-  caption needs review, as before), or the code checks already FAIL the caption (FAIL wins, so
-  no model call is paid for).
+- Queued also when the code checks FAIL the caption (the run stores the FAIL) and with
+  `VALIDATION_MODEL_MODE=off` (the semantic rules stay UNABLE_TO_ASSESS and the run needs
+  review). With the model on, the worker asks it about the open rules as it does for a generated
+  caption, under the worker's budget checks.
 - Reuse: a finished run with an equal NRC-7 reuse key (same caption, target, policy version,
   study snapshot, judge setup and day) is copied to this version at once (`source_run_id`), with
   no job. A job still running for this creative with an equal key is joined.
 - Limits: NRC-7's per-tenant active validation limit applies. At the limit the caption stays
-  `PENDING` with no job and a later refresh tries again.
-- A job that stops without a run (failed, cancelled, gone): the code checks' result stands, held
-  at NEEDS_REVIEW at best, with a coverage gap saying the model check did not finish. Never a pass.
+  `PENDING` with no job and a later refresh tries again. `POST /validations` answers 429 there
+  and the worker runs every job it is given, so the report never queues past the limit.
+- No job without an approved study snapshot (a job pins the snapshot): the phrase checks run in
+  the request and the caption can't pass (`STUDY_CONTEXT_MISSING`). No active policy or no
+  caption rule: `RULES_MISSING`, no job.
+- A job that stops without a run (failed, cancelled, gone): the request runs the code checks and
+  holds their result at NEEDS_REVIEW at best, with a coverage gap saying the job did not finish.
+  Never a pass.
 - `GET /validations/{id}` and `GET /jobs/{id}` serve generated creatives only, so they answer 404
   for these jobs and runs.
 
@@ -236,7 +240,8 @@ are different content: another hash, never matched.
 ## Usage
 
 `usage_events` is insert-only, by category: `validation` (per component that ran; the caption's
-code checks as `nrc7-rules+nrc5-context` and its stored job run as `nrc7-caption-job`; the image
+stored job run as `nrc7-caption-job`, and its code checks as `nrc7-rules+nrc5-context` only
+when they run in the request: no approved snapshot, or a job that stopped; the image
 component as `nrc8-image`, on the report and on each refresh that read its jobs), `correction`
 (proposals, accepts) and `generation` (only after a confirmed opt-in). The validation-only flow
 never writes `generation`. The image jobs' OCR and judge calls are bounded by NRC-8's limits.

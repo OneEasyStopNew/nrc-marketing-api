@@ -20,7 +20,7 @@ from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 from app.models import CreditReservation, Job, ValidationRun
-from app.models.enums import ExecutionState, PostFormat
+from app.models.enums import ExecutionState, PostFormat, ValidationInputKind
 from app.schemas import validation_only as validation_only_schemas
 from app.schemas.policies import PolicyBundleRead
 from app.services.providers.base import ProviderRejectedError
@@ -65,7 +65,7 @@ from tests.validation_only_world import (
     refresh_report,
     report_and_refresh,
     request_report,
-    run_image_jobs,
+    run_validation_jobs,
     upload_image,
 )
 
@@ -99,15 +99,23 @@ def _blockers(report: dict[str, Any]) -> set[tuple[str, str | None]]:
     return {(b["code"], b.get("component")) for b in report["blockers"]}
 
 
+# The image runs and jobs only: a captioned version also gets an NRC-7 caption job and run, which
+# test_validation_only_captions covers.
 async def _runs(connection: AsyncConnection, world: World) -> list[ValidationRun]:
     await bind_test_tenant(connection, world.a.tenant_id)
-    result = await connection.execute(select(ValidationRun).order_by(ValidationRun.created_at))
+    result = await connection.execute(
+        select(ValidationRun)
+        .where(ValidationRun.input_kind == ValidationInputKind.IMAGE)
+        .order_by(ValidationRun.created_at)
+    )
     return [ValidationRun(**row._mapping) for row in result]
 
 
 async def _jobs(connection: AsyncConnection, world: World) -> list[tuple[str, ExecutionState]]:
     await bind_test_tenant(connection, world.a.tenant_id)
-    rows = await connection.execute(select(Job.kind, Job.state).order_by(Job.created_at))
+    rows = await connection.execute(
+        select(Job.kind, Job.state).where(Job.kind == IMAGE_JOB_KIND).order_by(Job.created_at)
+    )
     return [(kind, state) for kind, state in rows]
 
 
@@ -390,7 +398,7 @@ async def test_an_edit_that_keeps_the_image_joins_its_running_check(
     [first_check] = _image_component(first)["media_checks"]
     [second_check] = _image_component(second)["media_checks"]
     assert second_check["job_id"] == first_check["job_id"]
-    await run_image_jobs(sessions, rig)
+    await run_validation_jobs(sessions, rig)
     done = await refresh_report(client, auth, world, creative, second["report_id"])
 
     [check] = _image_component(done)["media_checks"]

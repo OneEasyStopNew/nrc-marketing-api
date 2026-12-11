@@ -1,7 +1,7 @@
 """Component validators wired from what main has today (NRC-40).
 
-- caption: NRC-7's code checks in the request, and the model check of the semantic rules they
-  leave open as an NRC-7 caption validation job on the worker (validation_only.captions).
+- caption: NRC-7's caption validation job on the worker, which stores a run for each version
+  (validation_only.captions).
 - disclosures: the policy's disclosure rules (those citing the study's required_disclosures)
   run over every text the other components read; media that could not be read keeps it open.
 - image: NRC-8's image validation job on each uploaded image (validation_only.images).
@@ -49,8 +49,8 @@ from app.services.validation_only.ports import (
 DISCLOSURE_PROVIDER: Final = "nrc7-rules"
 # Policy rules that cite this study-snapshot clause are disclosure rules (REC-07 in the seed).
 DISCLOSURE_CLAUSE: Final = "required_disclosures"
-# The caption's text is the content itself, read even while its model check runs; media is read
-# by its own component.
+# The caption's text is the content itself, read even while its validation job runs; media is
+# read by its own component.
 _EXTRACTORS: Final = (ComponentKind.IMAGE, ComponentKind.VIDEO)
 # Which unread component the disclosure check reports first: a pending one makes it wait.
 _UNREAD_RANK: Final[Mapping[ComponentStatus, int]] = {

@@ -1,6 +1,6 @@
 # Shared helpers for validation-only image tests (NRC-40): a scripted NRC-8 image check (OCR,
-# judges and storage are fakes) and the client creative calls. Test modules import these from
-# here, never from each other.
+# judges and storage are fakes), the NRC-7 caption job and the client creative calls. Test
+# modules import these from here, never from each other.
 
 import hashlib
 import json
@@ -14,13 +14,19 @@ from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.config import get_settings
-from app.models.enums import CheckType
+from app.models.enums import CheckType, ValidationInputKind
 from app.services.providers.base import ProviderError
 from app.services.providers.ocr import OcrResult, OcrWord
 from app.services.providers.text_judge import JudgeReply, JudgeRequest
 from app.services.storage import StorageError
-from app.services.validations import IMAGE_JOB_KIND, VALIDATION_RUN_EVENT
-from app.workers.connector import ImageValidationHandler, JobRunHandler, run_once
+from app.services.validations import IMAGE_JOB_KIND, JOB_KIND_BY_INPUT, VALIDATION_RUN_EVENT
+from app.workers.connector import (
+    ImageValidationHandler,
+    JobHandler,
+    JobRunHandler,
+    ValidationJobHandler,
+    run_once,
+)
 from scripts.import_policy_graph import PolicyGraphImport, load_synthetic_graph
 from tests.conftest import AuthHeaders, Sessions, World, seed_uploaded_asset
 
@@ -205,13 +211,18 @@ async def refresh_report(
     return body
 
 
-async def run_image_jobs(sessions: Sessions, rig: Rig) -> int:
+async def run_validation_jobs(sessions: Sessions, rig: Rig) -> int:
+    # The image jobs, and the caption job every captioned version gets, with the rig's text judge.
+    handlers: dict[str, JobHandler] = {
+        IMAGE_JOB_KIND: rig.handler(),
+        JOB_KIND_BY_INPUT[ValidationInputKind.TEXT]: ValidationJobHandler(judge=rig.text_judge),
+    }
     return await run_once(
         sessions,
         {},
         None,
         get_settings(),
-        event_handlers={VALIDATION_RUN_EVENT: JobRunHandler({IMAGE_JOB_KIND: rig.handler()})},
+        event_handlers={VALIDATION_RUN_EVENT: JobRunHandler(handlers)},
     )
 
 
@@ -223,15 +234,16 @@ async def report_and_refresh(
     rig: Rig,
     creative: str,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    # Report, let the worker run the image job(s), refresh: the running and the settled report.
+    # Report, let the worker run the image and caption jobs, refresh: the running and the
+    # settled report.
     running = await request_report(client, auth, world, creative)
-    await run_image_jobs(sessions, rig)
+    await run_validation_jobs(sessions, rig)
     return running, await refresh_report(client, auth, world, creative, running["report_id"])
 
 
 def imagery_judged_rest_by_code() -> PolicyGraphImport:
     # Every rule checked by code but the imagery rule (REC-09, images only), which the scripted
-    # vision judge decides: a clean caption can pass in the request and the image on the worker.
+    # vision judge decides: a clean caption and a clean image can pass.
     base = load_synthetic_graph()
     return base.model_copy(
         update={

@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.core.config import get_settings
 from app.main import create_app
 from app.models import ValidationRun
+from app.models.enums import ValidationInputKind
 from scripts.import_policy_graph import PolicyGraphImport, load_synthetic_graph
 from tests.conftest import AuthHeaders, Sessions, World, bind_test_tenant
 from tests.validation_only_world import (
@@ -29,7 +30,7 @@ from tests.validation_only_world import (
     ocr_of,
     refresh_report,
     request_report,
-    run_image_jobs,
+    run_validation_jobs,
     upload_image,
 )
 
@@ -96,7 +97,7 @@ async def test_the_stored_ocr_text_is_never_returned_or_logged(
     headers = auth("creator-a", world.a.tenant_id)
 
     running = await request_report(client, auth, world, creative)
-    await run_image_jobs(sessions, rig)
+    await run_validation_jobs(sessions, rig)
     done = await refresh_report(client, auth, world, creative, running["report_id"])
     paths = [f"validation-reports/{done['report_id']}", "", "versions/1"]
     reads = [
@@ -106,7 +107,11 @@ async def test_the_stored_ocr_text_is_never_returned_or_logged(
 
     # Stored: the run keeps the text the rules read, and the cross-media check used it.
     await bind_test_tenant(connection, world.a.tenant_id)
-    [run] = (await connection.execute(select(ValidationRun.result))).scalars().all()
+    # The image's run (the caption has its own NRC-7 run, with no OCR text).
+    image_runs = select(ValidationRun.result).where(
+        ValidationRun.input_kind == ValidationInputKind.IMAGE
+    )
+    [run] = (await connection.execute(image_runs)).scalars().all()
     assert IMAGE_ONLY_LINE in json.dumps(run["ocr"])
     cross = next(c for c in done["components"] if c["component"] == "cross_media")
     assert cross["status"] == "COMPLETED"

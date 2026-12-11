@@ -1,23 +1,26 @@
 """The caption component of a validation-only report: NRC-7's caption check (NRC-40).
 
-The code checks run in the request, through the same helpers a caption validation job uses: the
-policy context (validations.gather_context, NRC-5) and the rules it selects (graph_rules and
-rules.evaluate_graph_rules). Without context the legacy rules decide and the caption can't pass.
-
-The model check of the semantic rules the code left open runs only on the worker, so it is
-handed to the same caption validation job a generated creative's caption gets
+Every caption is checked by the same caption validation job a generated creative's caption gets
 (app.services.validation_jobs), queued with validations.queue_job on the "validation.run"
 outbox event. The job and its run belong to the validation-only version (client_creative_id).
+The worker gathers the policy context (NRC-5), runs the code checks, asks the model about the
+semantic rules they left open when VALIDATION_MODEL_MODE is on, and stores the run. So each
+version gets a stored run, also when the code checks FAIL the caption or the model is off (then
+those rules stay UNABLE_TO_ASSESS and the run needs review). The request never calls the model.
 
 - While the job runs the component is PENDING (job_id set) and the report RUNNING; a refresh
   reads the job again, and its stored run becomes the component's result (validation_run_id).
 - A finished run with an equal reuse key is copied to this version at once (no job, no second
   model call); a job already running for this creative with an equal key is joined.
-- At the tenant's validation limit the component stays PENDING with no job; a refresh tries
-  again. With VALIDATION_MODEL_MODE=off, or when the code checks already FAIL the caption, no
-  job is queued and the code checks' result stands (open semantic rules need review).
-- A job that stops without a run never turns into a pass: the code checks' result stands, with
-  a coverage gap saying the model check did not finish.
+- At the tenant's validation limit the component stays PENDING with no job and a refresh tries
+  again. POST /validations answers 429 there, and the worker does not hold queued jobs back,
+  so queueing past the limit would bypass it.
+- No job without an approved study snapshot (a job pins the snapshot it checks against): the
+  phrase checks run in the request and the caption can't pass. No policy or no caption rule:
+  RULES_MISSING.
+- A job that stops without a run never turns into a pass: the request runs the code checks
+  and holds their result at NEEDS_REVIEW at best, with a coverage gap saying the job did not
+  finish.
 """
 
 from collections.abc import Mapping
@@ -34,6 +37,7 @@ from app.core.errors import ValidationLimitError
 from app.models import Job, ValidationRun
 from app.models.enums import ExecutionState, Outcome, PolicyContextReason, ValidationInputKind
 from app.models.validation_only import ComponentKind, ComponentStatus
+from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
 from app.schemas.validations import CoverageGap, Gate
 from app.services import rules, validations
@@ -49,21 +53,19 @@ CAPTION_JOB_KIND: Final = validations.JOB_KIND_BY_INPUT[TEXT]
 STUDY_CONTEXT_GAP: Final = CoverageGap(
     reason="The study has no approved snapshot, so study-fact checks could not run."
 )
-WAITING_DETAIL: Final = (
-    "The code checks ran; waiting for the worker's model check of the semantic rules they left "
-    "open."
-)
+WAITING_DETAIL: Final = "Waiting for the worker's NRC-7 caption validation job."
 WAITING_FOR_SLOT_DETAIL: Final = (
-    "The tenant's validation limit is reached; refresh the report later to start the model "
-    "check of the caption's semantic rules."
+    "The tenant's validation limit is reached; refresh the report later to queue the caption's "
+    "validation job."
 )
 JOB_STOPPED_GAP: Final = (
-    "The model check of the caption's semantic rules did not finish ({reason}), so they stay "
-    "unassessed; a person must review them."
+    "The caption validation job did not finish ({reason}), so only the code checks ran here and "
+    "the semantic rules stay unassessed; a person must review them."
 )
 RUN_DETAIL: Final = (
-    "Checked by an NRC-7 caption validation job: the code checks and the model check of the "
-    "semantic rules. Policy context manifest {manifest}."
+    "Checked by an NRC-7 caption validation job on the worker: the code checks, then the model "
+    "check of the semantic rules they left open when it is on. Policy context manifest "
+    "{manifest}."
 )
 # Stand-in facts when the study has none: only phrase checks run, never study-fact checks.
 NO_FACTS: Final = StudyFacts(
@@ -77,14 +79,7 @@ NO_FACTS: Final = StudyFacts(
 )
 
 
-@dataclass(frozen=True, slots=True)
-class _Inline:
-    # The code checks' result, and whether semantic rules were left for the model.
-    result: ComponentResult
-    needs_model: bool
-
-
-# The caption checked as a caption validation job checks it (see the module docstring).
+# The caption checked by a caption validation job (see the module docstring).
 @dataclass(frozen=True, slots=True)
 class CaptionRulesValidator:
     context_provider: PolicyContextProvider
@@ -101,27 +96,26 @@ class CaptionRulesValidator:
     ) -> ComponentResult:
         if previous is not None and previous.job_id is not None:
             return await self._from_job(db, subject, previous.job_id)
-        inline = await self._inline(db, subject)
-        if (
-            not inline.needs_model
-            or self.settings.validation_model_mode == "off"
-            or inline.result.outcome is Outcome.FAIL
-        ):
-            return inline.result
-        return await self._handed_off(db, subject, inline.result)
+        policy = subject.policy
+        target = caption_target(subject)
+        if policy is None or target is None or not rules.applicable_rules(policy, TEXT):
+            # No job can check it: RULES_MISSING, or the phrase checks without a snapshot.
+            return await self._code_checks(db, subject)
+        return await self._queued(db, subject, target, policy)
 
-    async def _inline(self, db: AsyncSession, subject: ValidationSubject) -> _Inline:
+    async def _code_checks(self, db: AsyncSession, subject: ValidationSubject) -> ComponentResult:
+        # The code checks in the request, never the model: only where no job can run, and to
+        # hold a stopped job's caption at review (_stopped).
         caption = subject.caption or ""
         policy = subject.policy
         if policy is None:
-            return _Inline(_rules_missing("The tenant has no active policy."), needs_model=False)
+            return _rules_missing("The tenant has no active policy.")
         checked = rules.applicable_rules(policy, TEXT)
         if not checked:
-            return _Inline(_rules_missing("No policy rule applies to captions."), needs_model=False)
+            return _rules_missing("No policy rule applies to captions.")
 
         target = caption_target(subject)
         detail = "Checked against the active policy with NRC-7 phrase and study-fact rules."
-        needs_model = False
         if target is None:
             # No approved snapshot: no context (it needs one) and phrase checks only; a
             # study-fact rule without facts stays UNABLE_TO_ASSESS.
@@ -166,12 +160,11 @@ class CaptionRulesValidator:
                     {rule.rule_id: rule for rule in selected},
                     stored.manifest,
                 )
-                needs_model = bool(rules.rules_for_model(caption, selected, target.facts))
                 detail = (
                     "Checked by NRC-7's code checks against the rules the policy context "
                     f"selected. Policy context manifest {stored.id}."
                 )
-        result = ComponentResult(
+        return ComponentResult(
             component=self.component,
             status=ComponentStatus.COMPLETED,
             outcome=evaluation.outcome,
@@ -182,18 +175,17 @@ class CaptionRulesValidator:
             extracted_text=caption,
             provider=CAPTION_PROVIDER,
         )
-        return _Inline(result, needs_model=needs_model)
 
-    async def _handed_off(
-        self, db: AsyncSession, subject: ValidationSubject, inline: ComponentResult
+    async def _queued(
+        self,
+        db: AsyncSession,
+        subject: ValidationSubject,
+        target: validations.Target,
+        policy: PolicyBundleRead,
     ) -> ComponentResult:
-        # The model check on the worker: a reused run, a joined job, or a new one.
+        # This version's run from the caption validation job: a reused run, a joined job, or a
+        # new one, whatever the code checks would find and whether the model is on.
         caption = subject.caption or ""
-        target = caption_target(subject)
-        policy = subject.policy
-        if target is None or policy is None:
-            # Unreachable: only a caption with policy context gets here; never a pass without.
-            return inline
         now = datetime.now(tz=UTC)
         key = validations.reuse_key(TEXT, caption, target, policy, self.settings, now.date())
         reused = await validations.reusable(db, subject.tenant_id, key)
@@ -207,11 +199,12 @@ class CaptionRulesValidator:
             db, subject.tenant_id, subject.creative_id, subject.version, key, client=True
         )
         if joined is not None:
-            return _waiting(joined.id, provider=CAPTION_PROVIDER)
+            return _waiting(joined.id)
         try:
             await validations.check_active_limit(db, subject.tenant_id, self.settings)
         except ValidationLimitError:
-            return _waiting(None, provider=CAPTION_PROVIDER)
+            # The limit is only enforced here, at admission: the worker runs every queued job.
+            return _waiting(None)
         job_id = await validations.queue_job(
             db,
             subject.tenant_id,
@@ -226,7 +219,7 @@ class CaptionRulesValidator:
             reuse_key=key,
             client=True,
         )
-        return _waiting(job_id, provider=CAPTION_PROVIDER)
+        return _waiting(job_id)
 
     async def _from_job(
         self, db: AsyncSession, subject: ValidationSubject, job_id: UUID
@@ -243,7 +236,7 @@ class CaptionRulesValidator:
             )
         )
         if job is not None and job.state not in TERMINAL_STATES:
-            return _waiting(job.id, provider=None)
+            return _waiting(job.id)
         run = None
         if job is not None and job.state is ExecutionState.SUCCEEDED:
             run = await db.scalar(
@@ -266,8 +259,8 @@ class CaptionRulesValidator:
     async def _stopped(
         self, db: AsyncSession, subject: ValidationSubject, job_id: UUID, reason: str
     ) -> ComponentResult:
-        # The code checks' result again, held from passing, with a gap saying why.
-        inline = (await self._inline(db, subject)).result
+        # The code checks' result, held from passing, with a gap saying why.
+        inline = await self._code_checks(db, subject)
         if inline.outcome is None:
             return inline
         held = rules.strictest([inline.outcome, Outcome.NEEDS_REVIEW])
@@ -345,14 +338,14 @@ def _from_run(run: ValidationRun, caption: str, *, job_id: UUID | None) -> Compo
     )
 
 
-def _waiting(job_id: UUID | None, *, provider: str | None) -> ComponentResult:
-    # provider: the code checks ran in this request (usage), or None when only the job was read.
+def _waiting(job_id: UUID | None) -> ComponentResult:
+    # No provider: nothing was checked in this request, so no usage row (the job's run logs one
+    # when a refresh reads it).
     return ComponentResult(
         component=ComponentKind.CAPTION,
         status=ComponentStatus.PENDING,
         detail=WAITING_DETAIL if job_id is not None else WAITING_FOR_SLOT_DETAIL,
         waits_on=CAPTION_WAITS_ON,
-        provider=provider,
         job_id=job_id,
     )
 

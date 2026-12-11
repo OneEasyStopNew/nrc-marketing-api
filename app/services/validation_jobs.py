@@ -1,8 +1,8 @@
 """The worker's half of brief and caption validation (NRC-7): one validation job, start to end.
 
 POST /validations queued the job with everything pinned (creative version, study snapshot,
-policy bundle version); a validation-only report (NRC-40) queues the same caption job for a
-client creative version whose caption has semantic rules the code left open. Here the worker
+policy bundle version); a validation-only report (NRC-40) queues the same caption job for each
+client creative version with a caption and an approved study snapshot. Here the worker
 gathers the policy context, runs the code checks, asks the model about the semantic rules the
 code left open, and inserts the finished run under the job's id. Runs are insert-only, so a run
 is written exactly once, with the job's move to SUCCEEDED, in one transaction.

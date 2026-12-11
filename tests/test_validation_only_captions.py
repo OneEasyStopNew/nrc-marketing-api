@@ -1,13 +1,13 @@
-# The caption of a validation-only creative (NRC-40) and NRC-7's model check: the report runs
-# the code checks in the request and hands the semantic rules they leave open to the same caption
-# validation job a generated creative's caption gets. The worker stores the run for the client
-# creative version and a refresh puts it in the combined report. The judges are scripted fakes.
+# The caption of a validation-only creative (NRC-40): every version's caption goes to the same
+# NRC-7 caption validation job a generated creative's caption gets, also when the code checks fail
+# it or the model is off. The worker stores the run for the client creative version and a refresh
+# puts it in the combined report. The judges are scripted fakes.
 
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.config import get_settings
 from app.models import CreditReservation, Job, ValidationRun
-from app.models.enums import ExecutionState, ValidationInputKind
+from app.models.enums import ExecutionState, Outcome, ValidationInputKind
 from app.services.providers.text_judge import (
     JudgeReply,
     JudgeRequest,
@@ -24,13 +24,14 @@ from app.services.providers.text_judge import (
     SimulatedTextJudge,
     TextJudge,
 )
+from app.services.rules import EVALUATION_VERSION
 from app.services.validation_only.captions import (
     CAPTION_JOB_KIND,
     CAPTION_JOB_PROVIDER,
     CAPTION_WAITS_ON,
     WAITING_FOR_SLOT_DETAIL,
 )
-from app.services.validations import JOB_KIND_BY_INPUT, VALIDATION_RUN_EVENT
+from app.services.validations import JOB_KIND_BY_INPUT, VALIDATION_RUN_EVENT, StoredResult
 from app.workers.connector import JobRunHandler, ValidationJobHandler, run_once
 from scripts.import_policy_graph import PolicyGraphImport, load_synthetic_graph
 from tests.conftest import (
@@ -88,7 +89,8 @@ class PassingJudge:
         )
 
 
-async def _work(sessions: Sessions, judge: TextJudge) -> int:
+async def _work(sessions: Sessions, judge: TextJudge | None) -> int:
+    # judge None: the worker builds it from the settings (none with VALIDATION_MODEL_MODE=off).
     handler = ValidationJobHandler(judge=judge)
     return await run_once(
         sessions,
@@ -150,6 +152,18 @@ def _caption(report: dict[str, Any]) -> dict[str, Any]:
     return found
 
 
+async def _job(
+    connection: AsyncConnection, world: World, job_id: str
+) -> tuple[str, ExecutionState, str | None]:
+    await bind_test_tenant(connection, world.a.tenant_id)
+    row = (
+        await connection.execute(
+            select(Job.kind, Job.state, Job.model).where(Job.id == UUID(job_id))
+        )
+    ).one()
+    return row.kind, row.state, row.model
+
+
 async def _jobs(connection: AsyncConnection, world: World) -> list[tuple[str, ExecutionState]]:
     await bind_test_tenant(connection, world.a.tenant_id)
     rows = await connection.execute(select(Job.kind, Job.state).order_by(Job.created_at))
@@ -173,7 +187,7 @@ async def test_the_caption_model_check_runs_as_a_worker_job_and_its_run_decides_
 
     running = await _report(client, auth, world, creative)
 
-    # The code checks left semantic rules open: the report waits for the worker's job.
+    # The report waits for the worker's caption job.
     assert (running["state"], running["outcome"]) == ("RUNNING", None)
     waiting = _caption(running)
     assert (waiting["status"], waiting["waits_on"]) == ("PENDING", CAPTION_WAITS_ON)
@@ -201,6 +215,10 @@ async def test_the_caption_model_check_runs_as_a_worker_job_and_its_run_decides_
     assert run.input_kind is ValidationInputKind.TEXT
     assert (run.creative_id, run.creative_version) == (None, None)
     assert (str(run.client_creative_id), run.client_creative_version) == (creative, 1)
+    # The run the worker stores for a generated caption (validation_jobs.run), with its result:
+    # what later readers of the run (the NRC-67 IRB flag) look at.
+    assert (run.source_run_id, run.evaluation_version) == (None, EVALUATION_VERSION)
+    assert StoredResult.model_validate(run.result).rule_results
     # Nothing is generated: no generation job and no credits.
     assert await _jobs(connection, world) == [(CAPTION_JOB_KIND, ExecutionState.SUCCEEDED)]
     assert await count_rows(connection, CreditReservation) == 0
@@ -229,30 +247,42 @@ async def test_a_semantic_rule_the_model_fails_fails_the_caption_and_the_report(
     assert (done["outcome"], done["ready_for_approval"]) == ("FAIL", False)
 
 
-async def test_a_caption_the_code_checks_fail_queues_no_model_check(
+async def test_a_caption_the_code_checks_fail_still_gets_a_stored_run_from_the_job(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
     world: World,
+    sessions: Sessions,
     connection: AsyncConnection,
 ) -> None:
     creative = await _create(client, auth, world, caption=RISKY)
 
-    report = await _report(client, auth, world, creative)
+    running = await _report(client, auth, world, creative)
 
-    caption = _caption(report)
-    assert (caption["status"], caption["outcome"], caption["job_id"]) == (
-        "COMPLETED",
-        "FAIL",
-        None,
-    )
-    assert (report["state"], report["outcome"]) == ("SUCCEEDED", "FAIL")
-    assert await _jobs(connection, world) == []
+    # No result from the request: the job is queued as for any caption.
+    waiting = _caption(running)
+    assert (waiting["status"], waiting["outcome"]) == ("PENDING", None)
+    assert waiting["job_id"] is not None
+    assert running["state"] == "RUNNING"
+    assert await _jobs(connection, world) == [(CAPTION_JOB_KIND, ExecutionState.QUEUED)]
+
+    await _work(sessions, PassingJudge())
+    done = await _refresh(client, auth, world, creative, running["report_id"])
+
+    caption = _caption(done)
+    assert (caption["status"], caption["outcome"]) == ("COMPLETED", "FAIL")
+    assert caption["validation_run_id"] == waiting["job_id"]
+    assert caption["findings"], "the code checks' finding is in the stored run"
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "FAIL")
+    [run] = await _runs(connection, world)
+    assert (str(run.id), run.outcome) == (waiting["job_id"], Outcome.FAIL)
+    assert (str(run.client_creative_id), run.client_creative_version) == (creative, 1)
 
 
-async def test_with_the_model_check_off_the_caption_needs_review_in_the_request(
+async def test_with_the_model_check_off_the_job_stores_a_run_that_needs_review(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
     world: World,
+    sessions: Sessions,
     connection: AsyncConnection,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -260,16 +290,31 @@ async def test_with_the_model_check_off_the_caption_needs_review_in_the_request(
     get_settings.cache_clear()
     creative = await _create(client, auth, world)
 
-    report = await _report(client, auth, world, creative)
+    running = await _report(client, auth, world, creative)
 
-    caption = _caption(report)
-    assert (caption["status"], caption["outcome"], caption["job_id"]) == (
-        "COMPLETED",
-        "NEEDS_REVIEW",
+    waiting = _caption(running)
+    assert (waiting["status"], waiting["outcome"]) == ("PENDING", None)
+    assert await _job(connection, world, waiting["job_id"]) == (
+        CAPTION_JOB_KIND,
+        ExecutionState.QUEUED,
         None,
     )
+
+    # The worker's judge comes from the same settings: none, so no model call.
+    assert await _work(sessions, None) == 1
+    done = await _refresh(client, auth, world, creative, running["report_id"])
+
+    caption = _caption(done)
+    assert (caption["status"], caption["outcome"]) == ("COMPLETED", "NEEDS_REVIEW")
+    assert caption["validation_run_id"] == waiting["job_id"]
     assert "UNABLE_TO_ASSESS" in {r["result"] for r in caption["rule_results"]}
-    assert await _jobs(connection, world) == []
+    assert (done["outcome"], done["ready_for_approval"]) == ("NEEDS_REVIEW", False)
+    [run] = await _runs(connection, world)
+    assert (str(run.id), run.outcome, run.judge_model_id) == (
+        waiting["job_id"],
+        Outcome.NEEDS_REVIEW,
+        None,
+    )
 
 
 async def test_an_equal_caption_reuses_the_stored_run_without_a_second_job(
@@ -299,6 +344,9 @@ async def test_an_equal_caption_reuses_the_stored_run_without_a_second_job(
     assert str(copy.id) == caption["validation_run_id"]
     assert copy.source_run_id == original.id
     assert str(copy.client_creative_id) == second
+    # The copy carries the stored result as it is, so anything the job wrote into it (the
+    # NRC-67 IRB flag) holds for this version too.
+    assert copy.result == original.result
 
 
 async def test_a_second_report_joins_the_caption_job_still_running(
