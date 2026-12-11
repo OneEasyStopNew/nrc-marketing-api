@@ -118,6 +118,10 @@ _PATIENT_WORDS: Final = frozenset(
 )
 _PATIENT_PHRASES: Final = ("date_of_birth", "medical_record", "e_mail", "social_security")
 _DATE_ONLY: Final = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_MONTH_ONLY: Final = re.compile(r"^\d{4}-\d{2}$")
+# ClinicalTrials.gov writes ages as "18 Years" or "6 Months"; we store whole years.
+_AGE_IN_YEARS: Final = re.compile(r"^(\d+)\s*years?$", re.IGNORECASE)
+_AGE_UNDER_A_YEAR: Final = re.compile(r"^\d+\s*(months?|weeks?|days?)$", re.IGNORECASE)
 
 
 async def create_study(db: AsyncSession, ctx: TenantContext, body: StudyCreate) -> StudySaved:
@@ -483,14 +487,22 @@ def _wordings(column: str, cell: str, reasons: list[str]) -> list[dict[str, str]
 def _age(column: str, cell: str, reasons: list[str]) -> int | None:
     if not cell:
         return None
+    if years := _AGE_IN_YEARS.match(cell):
+        return int(years.group(1))
+    if _AGE_UNDER_A_YEAR.match(cell):
+        reasons.append(f"{column} must be in whole years; write 0 for an age under one year")
+        return None
     if not cell.isdigit():
-        reasons.append(f"{column} must be a whole number")
+        reasons.append(f"{column} must be a whole number of years")
         return None
     return int(cell)
 
 
 def _when(column: str, cell: str, reasons: list[str]) -> str | None:
     if not cell:
+        return None
+    if _MONTH_ONLY.match(cell):
+        reasons.append(f"{column} needs a day: write YYYY-MM-DD, or leave it empty when unknown")
         return None
     if _DATE_ONLY.match(cell):
         try:

@@ -44,7 +44,7 @@ e-mail, address, subject, patient, MRN, SSN) is listed in `details.patient_data_
 
 | Column | Required | Format |
 | --- | --- | --- |
-| `external_ref` | yes | the study's protocol number in eClinPro (the key the import matches on) |
+| `external_ref` | yes | the study's protocol number in eClinPro (the key the import matches on); single spaces allowed (`515-PNEUMO PCV`) |
 | `title` | yes | |
 | `recruitment_status` | yes | `recruiting` or `closed` |
 | `condition` | yes | |
@@ -53,12 +53,25 @@ e-mail, address, subject, patient, MRN, SSN) is listed in `details.patient_data_
 | `approved_claims` | yes | one per line as `key: text`; keep the key the same across versions |
 | `required_disclosures` | no | same as claims |
 | `language` | no | `en` (default) |
-| `recruitment_starts_at`, `recruitment_ends_at` | no | `YYYY-MM-DD` (midnight UTC) or ISO 8601 with a zone |
-| `min_age`, `max_age` | no | whole numbers |
+| `recruitment_starts_at`, `recruitment_ends_at` | no | `YYYY-MM-DD` (midnight UTC) or ISO 8601 with a zone; a month alone (`2027-12`) is refused |
+| `min_age`, `max_age` | no | whole years: `18` or `18 Years`; `6 Months` is refused (write `0`) |
 | `compensation_statement`, `contact_url` (https), `protocol_number`, `sponsor` | no | |
 | `source_ref` | no | the source version; derived from the row when left out |
 
 `approved_by` and `approved_at` are given once for the file, in the request body.
+
+## Filling the CSV from eClinPro and ClinicalTrials.gov
+
+- `title`: the ClinicalTrials.gov brief title; eClinPro has none. Studies with no NCT number need
+  one written.
+- `recruitment_status`: eClinPro's recruiting flag (`active` is `recruiting`, `inactive` is
+  `closed`). It wins when ClinicalTrials.gov says something else.
+- `recruitment_ends_at`: leave it empty unless D&H gives an end date. The primary completion date
+  is when the study ends, not recruitment.
+- `sites`: one row per protocol, every site it runs at, each with its clinic address.
+- `source_ref`: leave it empty. The eClinPro study id never changes, so using it here would refuse
+  every later edit.
+- Sex (a women-only study) has no column yet; say it in `eligibility_summary`.
 
 ## IRB number
 

@@ -44,6 +44,8 @@ MAX_FILE_BYTES: Final = 256 * 1024
 SYNTHETIC_LABEL: Final = "[SYNTHETIC]"
 # Source ids and approvers: ASCII record ids or e-mail addresses, no spaces or control characters.
 _REF_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9._:/@-]*$"
+# eClinPro protocol numbers can hold a space ("515-PNEUMO PCV"): single spaces between parts only.
+_EXTERNAL_REF_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9._:/@-]*(?: [A-Za-z0-9._:/@-]+)*$"
 
 
 def _text(max_chars: int) -> Callable[[str], str]:
@@ -61,9 +63,9 @@ def _text(max_chars: int) -> Callable[[str], str]:
     return clean
 
 
-def _ref(max_chars: int) -> StringConstraints:
+def _ref(max_chars: int, pattern: str = _REF_PATTERN) -> StringConstraints:
     return StringConstraints(
-        strip_whitespace=True, min_length=1, max_length=max_chars, pattern=_REF_PATTERN
+        strip_whitespace=True, min_length=1, max_length=max_chars, pattern=pattern
     )
 
 
@@ -72,7 +74,7 @@ LongText = Annotated[str, AfterValidator(_text(1000))]
 Statement = Annotated[str, AfterValidator(_text(500))]
 Title = Annotated[str, AfterValidator(_text(300))]
 # The study's id at the source, the source version of its facts, and who approved them.
-ExternalRef = Annotated[str, _ref(100)]
+ExternalRef = Annotated[str, _ref(100, _EXTERNAL_REF_PATTERN)]
 SourceRef = Annotated[str, _ref(300)]
 Approver = Annotated[str, _ref(200)]
 

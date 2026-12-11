@@ -65,6 +65,10 @@ def _row(
     )
 
 
+def _with(line: str, cells: str) -> str:
+    return line.rstrip("\n") + f",{cells}\n"
+
+
 def _csv(*rows: str, header: str = CSV_HEADER) -> str:
     return header + "".join(rows)
 
@@ -448,6 +452,48 @@ async def test_a_refused_row_saves_nothing(
     assert report["rows"][2]["reasons"] == ["approved_claims line 1 must be 'key: text'"]
     assert "earlier row" in report["rows"][3]["reasons"][0]
     assert await _snapshots(connection, world) == []
+
+
+async def test_real_eclinpro_rows_import_with_registry_ages_and_spaced_protocols(
+    client: httpx.AsyncClient, admin: dict[str, str]
+) -> None:
+    # Shapes from the real eClinPro and ClinicalTrials.gov data: "515-PNEUMO PCV", "18 Years".
+    csv = _csv(
+        _with(_row("515-PNEUMO PCV", "Pneumococcal vaccine study"), "18 Years,"),
+        _with(_row("ECP-301102", "Asthma study"), "12 years,80"),
+        header=_with(CSV_HEADER, "Min Age,Max Age"),
+    )
+
+    report = (await client.post(IMPORT, headers=admin, json=_import(csv, commit=True))).json()
+
+    assert report["committed"] is True, report
+    assert [r["external_ref"] for r in report["rows"]] == ["515-PNEUMO PCV", "ECP-301102"]
+
+
+@pytest.mark.parametrize(
+    ("column", "cell", "reason"),
+    [
+        (
+            "Min Age",
+            "6 Months",
+            "min_age must be in whole years; write 0 for an age under one year",
+        ),
+        ("Min Age", "N/A", "min_age must be a whole number of years"),
+        (
+            "Recruitment Ends At",
+            "2027-12",
+            "recruitment_ends_at needs a day: write YYYY-MM-DD, or leave it empty when unknown",
+        ),
+    ],
+)
+async def test_registry_cells_we_cannot_store_exactly_are_refused_with_a_clear_reason(
+    client: httpx.AsyncClient, admin: dict[str, str], column: str, cell: str, reason: str
+) -> None:
+    csv = _csv(_with(_row("ECP-301101", "Migraine study"), cell), header=_with(CSV_HEADER, column))
+
+    report = (await client.post(IMPORT, headers=admin, json=_import(csv))).json()
+
+    assert report["rows"][0]["reasons"] == [reason]
 
 
 async def test_a_mixed_csv_over_saved_studies_is_refused_whole(
