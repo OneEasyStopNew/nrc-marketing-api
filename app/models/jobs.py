@@ -188,6 +188,13 @@ class OutboxEvent(Base):
             "available_at",
             postgresql_where=text("processed_at IS NULL"),
         ),
+        # Live leases per event type, counted by lease_outbox_event_capped() against a job
+        # class's cap (NRC-6).
+        Index(
+            "ix_outbox_events_leased",
+            "event_type",
+            postgresql_where=text("processed_at IS NULL AND leased_until IS NOT NULL"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)

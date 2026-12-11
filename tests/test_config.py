@@ -45,6 +45,22 @@ def test_operator_limits_have_an_upper_bound(field: str, too_high: object) -> No
 
 
 @pytest.mark.parametrize(
+    "field",
+    [
+        "generation_max_concurrent_events",
+        "validation_max_concurrent_events",
+        "publication_max_concurrent_events",
+    ],
+)
+def test_job_class_caps_are_bounded_at_exactly_the_limit(field: str) -> None:
+    assert getattr(_settings(**{field: 1}), field) == 1
+    assert getattr(_settings(**{field: 100}), field) == 100
+    for bad in (0, 101):
+        with pytest.raises(ValidationError, match=field):
+            _settings(**{field: bad})
+
+
+@pytest.mark.parametrize(
     "field", ["job_cancel_lock_timeout_seconds", "job_operation_lock_timeout_seconds"]
 )
 def test_lock_timeouts_never_round_to_postgres_no_timeout(field: str) -> None:

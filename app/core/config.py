@@ -209,6 +209,12 @@ class Settings(RetrievalSettings):
     worker_lease_seconds: int = Field(default=60, ge=LEASE_MIN_SECONDS, le=LEASE_MAX_SECONDS)
     # Events one worker leases and runs, one at a time, before it polls again.
     worker_max_events_per_run: int = Field(default=10, ge=1, le=100)
+    # How many events of one job class may hold a live lease at once, across every connector
+    # worker (NRC-6). Placeholders until the provider quotas are known (Vishnu; Higgsfield Q7):
+    # generation matches GENERATION_MAX_IN_FLIGHT_PER_PROVIDER.
+    generation_max_concurrent_events: int = Field(default=4, ge=1, le=100)
+    validation_max_concurrent_events: int = Field(default=8, ge=1, le=100)
+    publication_max_concurrent_events: int = Field(default=4, ge=1, le=100)
     # Retry delay for an event whose job has no handler (e.g. a kind deployed before its worker).
     worker_no_handler_retry_seconds: float = Field(default=60, gt=0, le=3600)
     higgsfield_base_url: str = "https://api.higgsfield.ai"
