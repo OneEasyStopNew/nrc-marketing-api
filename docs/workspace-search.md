@@ -124,6 +124,22 @@ per state.
 `exclude_own` leaves out `is_own` entries. `due_before` matches nothing (no due dates); sorting
 by `due_at` leaves the `approval_id` order.
 
+## Studies: `POST /studies/search`
+
+For the Studies page (web `StudySearchQuery` in `src/api/studies.ts`, proposed 8 Dec 2026 in the
+web repo's `docs/contracts/workspace.md`). `GET /studies` stays for pickers. Any member who can
+read creatives may call it, and it lists only the studies they are granted, like `GET /studies`.
+
+| Field | Rule |
+|---|---|
+| `sort` | `title` or `approved_at` (the latest snapshot's). Ties by `study_id`. Studies with no approved snapshot sort last in both directions. |
+| `availability` | Any of `recruiting`, `not_yet_recruiting`, `recruitment_ended`, `closed`, `no_approved_snapshot`. Read at the time of the request with the same rules as each item's `availability`, so a study can move from `not_yet_recruiting` to `recruiting` between two calls. |
+| `approved_from`, `approved_to` | The latest snapshot's approval, as whole UTC days with both ends included. A study with no snapshot matches no range. |
+| `q` | Words of the title or `external_ref`, any case, matched literally. |
+
+The reply is `{items, total, page, page_size}` with no `counts`; each item is a `StudyRead` as
+`GET /studies` gives it. Sample: `contracts/examples/studies_search.json`.
+
 ## What is approximate
 
 - **Ready for review** checks the run outcomes, not every gate rule. The approval manifest
