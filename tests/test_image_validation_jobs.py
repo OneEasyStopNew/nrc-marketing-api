@@ -45,6 +45,7 @@ from app.workers import connector
 from app.workers.common import WorkerConfigError
 from app.workers.connector import ImageValidationHandler, JobRunHandler, run_once
 from scripts.import_policy_graph import PolicyGraphImport, load_synthetic_graph
+from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.conftest import (
     AuthHeaders,
     SeededTenant,
@@ -1699,3 +1700,54 @@ async def test_another_creative_version_or_tenant_or_an_unfinished_run_clears_no
     assert await _image_outcome(sessions, world.b, done, _pin_of(done)) is None
     # Queued, not run yet: no outcome to clear anything.
     assert await _image_outcome(sessions, world.a, waiting, _pin_of(waiting)) is None
+
+
+# ---- the IRB flag on image runs (NRC-67)
+
+
+@pytest.fixture(autouse=True)
+def snapshot_facts(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The seeded study's facts, changed before the world is seeded (autouse runs first).
+    for key, value in getattr(request, "param", {}).items():
+        monkeypatch.setitem(SYNTHETIC_FACTS, key, value)
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"sponsor": "Globex Therapeutics"}], indirect=True)
+async def test_a_sponsor_named_in_the_text_read_from_an_image_gets_the_irb_flag(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig(_ocr_of(*CLEAN, "Funded by Globex Therapeutics"))
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    flag = done["irb_flag"]
+    assert flag["needed"] is True
+    assert [(t["text"], t["source"]) for t in flag["terms"]] == [
+        ("Globex Therapeutics", "STUDY_SPONSOR")
+    ]
+    # A notice only: nothing about the outcome comes from it.
+    assert "IRB" not in json.dumps(done["rule_results"])
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"irb_review_every_post": True}], indirect=True)
+async def test_a_run_that_read_no_text_still_carries_the_every_post_flag(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig(ProviderRejectedError("unsupported image"))
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert done["irb_flag"] == {"needed": True, "reasons": ["STUDY_SETTING"], "terms": []}

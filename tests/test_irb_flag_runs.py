@@ -50,6 +50,7 @@ from tests.conftest import (
 from tests.test_validation_jobs import (  # noqa: F401  model_on is autouse there
     _queued,
     _read,
+    _validate,
     _work,
     model_on,
 )
@@ -66,7 +67,10 @@ SEEDED_BUNDLE_VERSION = 1
 
 
 def _irb_graph(
-    *, study_ids: list[UUID] | None = None, input_kinds: list[ValidationInputKind] | None = None
+    *,
+    study_ids: list[UUID] | None = None,
+    input_kinds: list[ValidationInputKind] | None = None,
+    effective_to: datetime | None = None,
 ) -> PolicyGraphImport:
     base = deterministic_synthetic_graph()
     node = NodeImport(
@@ -77,6 +81,7 @@ def _irb_graph(
         clause_ref="FDA-4",
         study_ids=study_ids or [],
         input_kinds=input_kinds or [],
+        effective_to=effective_to,
     )
     rule = RuleImport(
         node_key=IRB_RULE_ID,
@@ -347,3 +352,31 @@ def test_an_irb_flag_rule_is_never_mandatory_and_its_context_gaps_name_no_rule()
     # incomplete validation), and a cut-short walk has no mandatory rule left to affect.
     assert result.coverage_gaps == []
     assert result.outcome is Outcome.PASS
+
+
+async def test_a_reused_run_carries_the_flag_of_the_run_it_copies(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    prompt = f"Try {PRODUCT} today."
+    creative, first_id = await _queued(client, auth, world, prompt=prompt)
+    await _work(sessions)
+    first = await _read(client, auth, world, first_id)
+
+    again = await _validate(client, auth, world.a.tenant_id, creative)
+    assert again.status_code == 202, again.text
+    second = await _read(client, auth, world, again.json()["validation_run_id"])
+
+    assert first["irb_flag"]["needed"] is True
+    assert second["irb_flag"] == first["irb_flag"]
+
+
+@pytest.mark.parametrize(
+    "graph",
+    [_irb_graph(effective_to=datetime(2020, 1, 1, tzinfo=UTC))],
+)
+async def test_a_rule_past_its_effective_date_does_not_flag(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    done = await _flagged_run(client, auth, world, sessions, f"Try {PRODUCT} today.")
+
+    assert done["irb_flag"]["needed"] is False
