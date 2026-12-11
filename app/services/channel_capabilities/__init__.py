@@ -40,6 +40,7 @@ from app.services.channel_capabilities import (
 )
 
 __all__ = [
+    "FLOW_CONTENT_TYPES",
     "PUBLISH_FLOW_NETWORKS",
     "RECORDS",
     "WAITING_FOR_PLATFORM_APPROVAL",
@@ -48,6 +49,7 @@ __all__ = [
     "channel_read",
     "channel_status",
     "connection_state",
+    "flow_sends",
     "format_rule",
     "publishable_types",
     "publishing_available",
@@ -71,14 +73,25 @@ RECORDS: Final[Mapping[Network, CapabilityRecord]] = MappingProxyType(
     }
 )
 # Networks POST /publications and the NRC-14 scheduler send to now (NRC-14 Facebook, NRC-15
-# Instagram). Other connectors have publish clients, but nothing routes a publication to them yet.
-PUBLISH_FLOW_NETWORKS: Final = frozenset({Network.FACEBOOK, Network.INSTAGRAM})
+# Instagram, NRC-34 Threads, NRC-36 LinkedIn, NRC-71 X). TikTok and YouTube have publish clients,
+# but nothing routes a publication to them yet.
+PUBLISH_FLOW_NETWORKS: Final = frozenset(
+    {Network.FACEBOOK, Network.INSTAGRAM, Network.THREADS, Network.LINKEDIN, Network.X}
+)
+# Where the flow sends fewer content types than the record enables: approvals cover only text and
+# single image posts for these networks (app.services.approval_placement.CROSS_NETWORK_FORMATS).
+FLOW_CONTENT_TYPES: Final[Mapping[Network, frozenset[ContentType]]] = MappingProxyType(
+    {
+        network: frozenset({ContentType.TEXT, ContentType.IMAGE})
+        for network in (Network.THREADS, Network.LINKEDIN, Network.X)
+    }
+)
 # Networks whose provider has not given this app access yet (no approved developer app, so no
 # credentials and no connector). Their accounts show waiting_for_platform_approval.
 WAITING_FOR_PLATFORM_APPROVAL: Final[Mapping[Network, str]] = MappingProxyType(
     {
-        Network.X: "X developer access and the app's OAuth 2.0 credentials are not set up yet; "
-        "the X connector (NRC-71) ships after that.",
+        Network.X: "Waiting for platform access: the X connector (NRC-71) is built, but NRC's "
+        "X app has no X API access and OAuth 2.0 credentials yet.",
     }
 )
 _NOT_BUILT_REASON: Final = "This app does not send posts to this channel yet."
@@ -129,6 +142,12 @@ def availability(state: AccountState, record: CapabilityRecord | None) -> Availa
     return Availability.TEST_ONLY if state is AccountState.TEST_ONLY else Availability.AVAILABLE
 
 
+def flow_sends(network: Network, content_type: ContentType) -> bool:
+    # Whether the publish flow routes this content type to the network (FLOW_CONTENT_TYPES).
+    types = FLOW_CONTENT_TYPES.get(network)
+    return types is None or content_type in types
+
+
 def publishable_types(state: AccountState, record: CapabilityRecord | None) -> list[ContentType]:
     # Content types this app can publish to an account in this state now.
     if record is None or availability(state, record) not in PUBLISHABLE_AVAILABILITY:
@@ -136,7 +155,9 @@ def publishable_types(state: AccountState, record: CapabilityRecord | None) -> l
     return [
         rule.content_type
         for rule in record.formats
-        if rule.enabled and rule.support is not Support.UNSUPPORTED
+        if rule.enabled
+        and rule.support is not Support.UNSUPPORTED
+        and flow_sends(record.network, rule.content_type)
     ]
 
 

@@ -1,6 +1,7 @@
 # Publications (NRC-14, Instagram NRC-15, carousels and Stories NRC-32): one approved creative
 # version sent to one connected channel account, its ordered media items, its dispatch attempts,
-# the tenant's emergency pause and per-account backoff.
+# the tenant's emergency pause and per-account backoff. NRC-68: a batch groups the publications
+# of one version created together for several accounts.
 
 from datetime import datetime
 from enum import StrEnum
@@ -16,6 +17,7 @@ from sqlalchemy import (
     SmallInteger,
     String,
     UniqueConstraint,
+    Uuid,
     func,
     text,
 )
@@ -39,6 +41,8 @@ MAX_PUBLICATION_ITEMS = 20
 GRAPH_ID_PATTERN: Final = r"^[0-9]{1,64}(_[0-9]{1,64})?$"
 # The carrier job kind (jobs.kind). Not a JobKind: /creative-jobs must never accept it.
 PUBLICATION_JOB_KIND: Final = "publication"
+# NRC-68: accounts one batch (and one approval) may cover.
+MAX_BATCH_ACCOUNTS: Final = 10
 
 
 class PublicationState(StrEnum):
@@ -63,6 +67,37 @@ class PublicationState(StrEnum):
     UNKNOWN = "UNKNOWN"
 
 
+class PublicationBatch(Base):
+    """NRC-68: one POST /publication-batches, which created one publication per account in one
+    transaction. Insert-only; each publication keeps its own state, attempts and retry.
+    channel_account_ids is the request order, the order the batch lists its publications in."""
+
+    __tablename__ = "publication_batches"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        ForeignKeyConstraint(["tenant_id", "creative_id"], ["creatives.tenant_id", "creatives.id"]),
+        ForeignKeyConstraint(
+            ["creative_id", "creative_version"],
+            ["creative_versions.creative_id", "creative_versions.version"],
+        ),
+        ForeignKeyConstraint(["tenant_id", "approval_id"], ["approvals.tenant_id", "approvals.id"]),
+        CheckConstraint(
+            f"cardinality(channel_account_ids) BETWEEN 1 AND {MAX_BATCH_ACCOUNTS}",
+            name="account_count",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID]
+    creative_id: Mapped[UUID]
+    creative_version: Mapped[int]
+    approval_id: Mapped[UUID]
+    channel_account_ids: Mapped[list[UUID]] = mapped_column(ARRAY(Uuid()))
+    correlation_id: Mapped[str] = mapped_column(String(128))
+    created_by: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class Publication(Base):
     """One request to publish one creative version to one channel account.
 
@@ -85,6 +120,9 @@ class Publication(Base):
         ),
         ForeignKeyConstraint(["tenant_id", "asset_id"], ["assets.tenant_id", "assets.id"]),
         ForeignKeyConstraint(["tenant_id", "approval_id"], ["approvals.tenant_id", "approvals.id"]),
+        ForeignKeyConstraint(
+            ["tenant_id", "batch_id"], ["publication_batches.tenant_id", "publication_batches.id"]
+        ),
         CheckConstraint(
             "(publish_now AND scheduled_local_time IS NULL AND timezone IS NULL)"
             " OR (NOT publish_now AND scheduled_local_time IS NOT NULL AND timezone IS NOT NULL)",
@@ -109,6 +147,12 @@ class Publication(Base):
             postgresql_where=text("state <> 'CANCELLED'"),
         ),
         Index("ix_publications_tenant_id_created_at", "tenant_id", "created_at"),
+        Index(
+            "ix_publications_tenant_id_batch_id",
+            "tenant_id",
+            "batch_id",
+            postgresql_where=text("batch_id IS NOT NULL"),
+        ),
         # The schedule reconciler scans only publications still waiting or in flight.
         Index(
             "ix_publications_due",
@@ -127,6 +171,8 @@ class Publication(Base):
     # its placement before every send.
     approval_id: Mapped[UUID]
     approval_manifest_hash: Mapped[str] = mapped_column(String(64))
+    # NRC-68: the batch it was created in; null for a publication created on its own.
+    batch_id: Mapped[UUID | None]
     channel_account_id: Mapped[UUID]
     channel: Mapped[AccountChannel] = mapped_column(enum_column(AccountChannel))
     content_type: Mapped[ContentType] = mapped_column(enum_column(ContentType))
@@ -222,6 +268,9 @@ class PublicationAttempt(Base):
     # NRC-32's Facebook multi-photo feed post and Page Story publish): from then on the post may
     # be live, so this attempt is reconciled, never sent again. Null means nothing is visible yet.
     publish_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Threads, LinkedIn and X (NRC-34/36/71): the publisher's step progress (provider ids, the
+    # "post requested" mark), stored after every step and before the next provider call.
+    provider_progress: Mapped[dict[str, object] | None] = mapped_column(JSONB)
     # x-fb-trace-id of the last provider answer, for redacted traces and Meta support.
     provider_trace_id: Mapped[str | None] = mapped_column(String(PROVIDER_ID_MAX_CHARS))
     # True when this attempt was sent to the labelled simulator, not to Facebook.

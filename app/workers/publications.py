@@ -41,8 +41,9 @@ import json
 import logging
 import secrets
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Protocol
 from uuid import UUID
 
@@ -58,7 +59,9 @@ from app.core.crypto import TokenCipher, TokenDecryptError
 from app.core.request_context import request_id_var
 from app.db.session import bind_tenant
 from app.models import (
+    Asset,
     ChannelAccount,
+    CreativeVersion,
     OutboxEvent,
     Publication,
     PublicationAccountBackoff,
@@ -67,6 +70,7 @@ from app.models import (
 from app.models.channel_accounts import AccountChannel
 from app.models.enums import ExecutionState, JobStage
 from app.models.publications import STATE_MESSAGE_MAX_CHARS, PublicationState
+from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import ContentType, Network
 from app.schemas.social_access import DispatchAuthorization
 from app.services import dispatch_gate, jobs
@@ -97,6 +101,7 @@ from app.services.publication_approval import (
     build_approval_guard,
 )
 from app.services.publication_checks import (
+    MESSAGES,
     BlockReason,
     ContentTarget,
     MediaObject,
@@ -118,6 +123,16 @@ from app.services.publications import (
 )
 from app.services.storage import ObjectStorage, StorageError
 from app.workers.common import WorkerConfigError, backoff_seconds, lease_seconds
+from app.workers.publication_steps import (
+    STEP_CHANNELS,
+    StepContent,
+    StepResult,
+    StepSender,
+    TargetRefusedError,
+    TargetUnavailableError,
+    build_step_senders,
+)
+from app.workers.publication_steps import Step as StepKind
 
 if TYPE_CHECKING:
     from app.workers.connector import LeasedEvent, Step
@@ -162,6 +177,11 @@ SIMULATED_MESSAGE: Final = (
 _DAY: Final = timedelta(hours=24)
 _MAX_BACKOFF_EXPONENT: Final = 20
 _RECONCILE_BATCH: Final = 100
+# Step publishers make one provider write per call; this many calls per delivery, then the event
+# comes back (the lease is renewed after every stored step).
+_MAX_STEPS_PER_DELIVERY: Final = 12
+# Why a step publisher refused or could not confirm (state_code), besides the Meta codes above.
+ACCOUNT_NOT_PUBLISHABLE: Final = "ACCOUNT_NOT_PUBLISHABLE"
 _NEEDS_DISPATCH = text(
     "SELECT publication_id, tenant_id FROM publications_needing_dispatch(:batch)"
 )
@@ -195,6 +215,9 @@ class Publishing:
     # The time the approval is re-checked at right before the call that makes a post visible
     # (_recheck_approval). Not step.now: container processing and uploads take a while.
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    # Threads, LinkedIn and X (NRC-34/36/71), see app/workers/publication_steps.py. A network
+    # with no sender here is BLOCKED with PUBLISHING_DISABLED.
+    steps: Mapping[AccountChannel, StepSender] = field(default_factory=lambda: MappingProxyType({}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -486,6 +509,8 @@ class PublicationDispatchHandler:
             )
             await self._finish(db, locked, attempt, PublicationState.BLOCKED, refusal, step)
             return None
+        if locked.channel in STEP_CHANNELS:
+            return await self._submit_steps(db, locked, attempt, approved, step)
         try:
             ready = await self._ready(db, locked, approved, step)
         except PublicationBlockedError as error:
@@ -1219,6 +1244,8 @@ class PublicationDispatchHandler:
                 None,
                 step,
             )
+        if publication.channel in STEP_CHANNELS:
+            return await self._lookup_steps(db, publication, attempt, step)
         publisher, instagram = self._p.publisher, self._p.instagram
         account = await _account(db, publication)
         on_instagram = publication.channel is AccountChannel.INSTAGRAM
@@ -1442,6 +1469,312 @@ class PublicationDispatchHandler:
         metric = "publication.blocked" if to is PublicationState.BLOCKED else "publication.failed"
         _metric(metric, 1, publication, attempt, level=logging.WARNING)
 
+    # ---- Threads, LinkedIn and X (NRC-34/36/71): step publishers
+
+    async def _submit_steps(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        approved: tuple[UUID, ...],
+        step: Step,
+    ) -> float | None:
+        """VALIDATING, everything checked: read the content, commit SUBMITTING, then drive the
+        network's step publisher with the attempt's stored progress (empty on a first send)."""
+        sender = self._p.steps.get(publication.channel)
+        try:
+            if sender is None:
+                raise blocked(BlockReason.PUBLISHING_DISABLED)
+            content = await self._step_content(db, publication, approved, sender, step)
+        except PublicationBlockedError as error:
+            await self._finish(db, publication, attempt, PublicationState.BLOCKED, error, step)
+            return None
+        except StorageError:
+            return backoff_seconds(step.event_attempts, step.settings)
+        first_submit = attempt.due_to_submit_ms is None
+        lag = _ms(step.now - publication.dispatch_at) if first_submit else attempt.due_to_submit_ms
+        if not await _move(
+            db,
+            publication,
+            PublicationState.SUBMITTING,
+            allowed_from=frozenset({PublicationState.VALIDATING}),
+            simulated=sender.simulated,
+        ):
+            return None
+        await _update_attempt(
+            db,
+            attempt,
+            state=PublicationState.SUBMITTING,
+            submitted_at=step.now,
+            due_to_submit_ms=lag,
+            simulated=sender.simulated,
+        )
+        await _job(db, attempt, ExecutionState.RUNNING, stage=JobStage.SUBMITTING)
+        if first_submit and lag is not None:
+            _metric("publication.due_to_submit_lag_ms", lag, publication, attempt)
+        await db.commit()
+        await step.heartbeat(db)
+        return await self._run_steps(db, publication, attempt, sender, content, step)
+
+    async def _step_content(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        approved: tuple[UUID, ...],
+        sender: StepSender,
+        step: Step,
+    ) -> StepContent:
+        # The full content checks on the account's network (caption limits counted its way).
+        checked = await check_content(
+            db,
+            ContentTarget(
+                publication.tenant_id,
+                publication.creative_id,
+                publication.creative_version,
+                publication.content_type,
+                approved,
+                Network(publication.channel.value),
+            ),
+            step.now,
+        )
+        image = checked.media if publication.content_type is ContentType.IMAGE else None
+        url = None
+        if image is not None and sender.needs_image_url:
+            url = await self._media_url(image, step.settings)
+        return StepContent(
+            content_type=publication.content_type,
+            caption=checked.caption or "",
+            image=image,
+            image_url=url,
+            image_url_expires_at=None
+            if url is None
+            else step.now + timedelta(seconds=step.settings.asset_url_ttl_seconds),
+        )
+
+    async def _run_steps(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        sender: StepSender,
+        content: StepContent,
+        step: Step,
+    ) -> float | None:
+        async def mark(progress: dict[str, object]) -> None:
+            # The approval again on a fresh clock, then the mark: from this commit on the post
+            # may be live, and this attempt is only reconciled.
+            await self._recheck_approval(db, publication)
+            await _update_attempt(
+                db, attempt, provider_progress=progress, publish_requested_at=step.now
+            )
+            await db.commit()
+            await step.heartbeat(db)
+
+        for _ in range(_MAX_STEPS_PER_DELIVERY):
+            try:
+                result = await sender.advance(
+                    db, publication, content, attempt.provider_progress, mark=mark
+                )
+            except PublicationBlockedError as error:
+                # The approval no longer holds at the mark: nothing was sent.
+                await self._finish(db, publication, attempt, PublicationState.BLOCKED, error, step)
+                return None
+            except TargetRefusedError as error:
+                await _reload(db, publication, attempt)
+                return await self._step_account_refused(db, publication, attempt, error, step)
+            except TargetUnavailableError:
+                await _reload(db, publication, attempt)
+                return backoff_seconds(step.event_attempts, step.settings)
+            await self._store_step(db, attempt, result, step)
+            if result.step is not StepKind.CONTINUE:
+                return await self._step_outcome(db, publication, attempt, result, step)
+        return 0.0
+
+    async def _store_step(
+        self, db: AsyncSession, attempt: PublicationAttempt, result: StepResult, step: Step
+    ) -> None:
+        # Every progress is committed before the next provider call; the publish mark follows
+        # the progress (Threads lifts it again when the container was not published).
+        if result.progress == attempt.provider_progress:
+            return
+        requested_at = (attempt.publish_requested_at or step.now) if result.requested else None
+        await _update_attempt(
+            db, attempt, provider_progress=result.progress, publish_requested_at=requested_at
+        )
+        await db.commit()
+        await step.heartbeat(db)
+
+    async def _step_outcome(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        result: StepResult,
+        step: Step,
+    ) -> float | None:
+        network = publication.channel.value
+        delay = (
+            result.retry_after.total_seconds()
+            if result.retry_after is not None
+            else step.settings.publication_poll_seconds
+        )
+        match result.step:
+            case StepKind.WAIT:
+                return delay
+            case StepKind.UNKNOWN:
+                if publication.state is not PublicationState.UNKNOWN:
+                    message = (
+                        f"{network} may have the post ({result.error_code}); it is looked up, "
+                        "never sent again."
+                    )
+                    await self._unknown(
+                        db, publication, attempt, OUTCOME_UNKNOWN, message, None, step
+                    )
+                    await db.commit()
+                if result.error_code == "needs_operator":
+                    logger.error(
+                        "publication needs operator review publication=%s tenant=%s network=%s",
+                        publication.id,
+                        publication.tenant_id,
+                        network,
+                    )
+                    return None
+                return delay
+            case StepKind.PUBLISHED:
+                await self._step_published(db, publication, attempt, result, step)
+                return None
+            case _:
+                await self._step_failed(db, publication, attempt, result, step)
+                return None
+
+    async def _step_published(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        result: StepResult,
+        step: Step,
+    ) -> None:
+        if publication.state is PublicationState.SUBMITTING and not await _move(
+            db,
+            publication,
+            PublicationState.PROCESSING,
+            allowed_from=frozenset({PublicationState.SUBMITTING}),
+            provider_post_id=result.post_id,
+        ):
+            return
+        await _update_attempt(db, attempt, provider_post_id=result.post_id)
+        source = _outcome_source(publication, attempt)
+        await self._published(db, publication, attempt, result.permalink, source, step)
+        await _reset_backoff(db, publication)
+        await db.commit()
+
+    async def _step_failed(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        result: StepResult,
+        step: Step,
+    ) -> None:
+        # The publisher only fails a post that cannot be live.
+        network = publication.channel.value
+        details = {"provider_code": result.error_code, **result.details}
+        if result.reconnect_required:
+            failure = PublicationBlockedError(
+                BlockReason.ACCOUNT_TOKEN_INVALID.value,
+                f"{network} no longer accepts the account's access. Reconnect the account.",
+                details,
+            )
+            await self._finish(db, publication, attempt, PublicationState.BLOCKED, failure, step)
+        else:
+            code = (
+                PROVIDER_RETRIES_EXHAUSTED
+                if result.error_code == "retries_exhausted"
+                else PROVIDER_REJECTED
+            )
+            failure = PublicationBlockedError(
+                code, f"{network} did not publish the post ({result.error_code}).", details
+            )
+            await self._finish(db, publication, attempt, PublicationState.FAILED, failure, step)
+        await db.commit()
+
+    async def _step_account_refused(
+        self,
+        db: AsyncSession,
+        publication: Publication,
+        attempt: PublicationAttempt,
+        error: TargetRefusedError,
+        step: Step,
+    ) -> float | None:
+        # The account check right before a call refused: BLOCKED while nothing can be live,
+        # otherwise the outcome stays unknown until the account can be asked again.
+        network = publication.channel.value
+        if attempt.publish_requested_at is None:
+            failure = PublicationBlockedError(
+                ACCOUNT_NOT_PUBLISHABLE,
+                f"The {network} account cannot publish now. Check or reconnect it.",
+                error.details,
+            )
+            await self._finish(db, publication, attempt, PublicationState.BLOCKED, failure, step)
+            await db.commit()
+            return None
+        if publication.state is not PublicationState.UNKNOWN:
+            await self._unknown(
+                db,
+                publication,
+                attempt,
+                CONFIRMATION_UNAVAILABLE,
+                f"The {network} account cannot be asked about the post now.",
+                None,
+                step,
+            )
+            await db.commit()
+        return step.settings.publication_poll_seconds
+
+    async def _lookup_steps(
+        self, db: AsyncSession, publication: Publication, attempt: PublicationAttempt, step: Step
+    ) -> float | None:
+        """UNKNOWN (or PROCESSING): the publisher reconciles from the stored progress; it never
+        sends again once the mark is stored."""
+        sender = self._p.steps.get(publication.channel)
+        if sender is None:
+            return await self._unknown(
+                db,
+                publication,
+                attempt,
+                CONFIRMATION_UNAVAILABLE,
+                MESSAGES[BlockReason.PUBLISHING_DISABLED],
+                None,
+                step,
+            )
+        content = await _stored_content(db, publication, await media_ids(db, publication))
+        if content.image is not None and sender.needs_image_url:
+            try:
+                url = await self._media_url(content.image, step.settings)
+            except PublicationBlockedError, StorageError:
+                return step.settings.publication_poll_seconds
+            expires = step.now + timedelta(seconds=step.settings.asset_url_ttl_seconds)
+            content = StepContent(
+                content.content_type, content.caption, content.image, url, expires
+            )
+
+        async def no_send(progress: dict[str, object]) -> None:
+            # A reconcile never arms a send; a publisher that tries is refused.
+            raise blocked(BlockReason.PUBLISHING_DISABLED)
+
+        try:
+            result = await sender.advance(
+                db, publication, content, attempt.provider_progress, mark=no_send
+            )
+        except PublicationBlockedError, TargetRefusedError, TargetUnavailableError:
+            await _reload(db, publication, attempt)
+            return step.settings.publication_poll_seconds
+        await self._store_step(db, attempt, result, step)
+        if result.step is StepKind.CONTINUE:
+            return 0.0
+        return await self._step_outcome(db, publication, attempt, result, step)
+
     async def give_up(self, db: AsyncSession, event: LeasedEvent, code: str) -> None:
         ids = _event_ids(event.payload)
         publication = None if ids is None else await _load(db, event.tenant_id, ids.publication_id)
@@ -1499,10 +1832,11 @@ class _Handled:
 
 
 def _staged(publication: Publication) -> bool:
-    """Sent in steps with a publish mark before the visible call: everything on Instagram, and
-    Facebook multi-photo posts and Page Stories (NRC-32)."""
+    """Sent in steps with a publish mark before the visible call: everything on Instagram,
+    Threads, LinkedIn and X, and Facebook multi-photo posts and Page Stories (NRC-32)."""
     return (
         publication.channel is AccountChannel.INSTAGRAM
+        or publication.channel in STEP_CHANNELS
         or publication.content_type in _FACEBOOK_STAGED
     )
 
@@ -1558,6 +1892,45 @@ async def _record_container(
         publication.tenant_id,
         container_id,
     )
+
+
+async def _reload(db: AsyncSession, publication: Publication, attempt: PublicationAttempt) -> None:
+    # An account check may roll back, which expires every loaded row: read them again.
+    await db.refresh(publication)
+    await db.refresh(attempt)
+
+
+async def _stored_content(
+    db: AsyncSession, publication: Publication, approved: tuple[UUID, ...]
+) -> StepContent:
+    """The approved caption and image as stored, without the scheduling checks: a reconcile
+    must still be able to find a post after the study closed or the version changed."""
+    caption = await db.scalar(
+        select(CreativeVersion.caption).where(
+            CreativeVersion.tenant_id == publication.tenant_id,
+            CreativeVersion.creative_id == publication.creative_id,
+            CreativeVersion.version == publication.creative_version,
+        )
+    )
+    image: MediaObject | None = None
+    if publication.content_type is ContentType.IMAGE and approved:
+        asset = await db.scalar(
+            select(Asset).where(Asset.tenant_id == publication.tenant_id, Asset.id == approved[0])
+        )
+        if asset is not None:
+            image = MediaObject(
+                bucket=asset.bucket,
+                key=asset.s3_key,
+                version_id=asset.s3_version_id,
+                mime_type=asset.mime_type,
+                asset_id=asset.id,
+                size_bytes=asset.size_bytes,
+                checksum_sha256=asset.checksum_sha256,
+                width_px=asset.width_px,
+                height_px=asset.height_px,
+                generated=asset.origin == AssetOrigin.GENERATED.value,
+            )
+    return StepContent(publication.content_type, caption or "", image)
 
 
 async def _mark_publish_requested(
@@ -1808,6 +2181,7 @@ def check_publishing_settings(settings: Settings) -> None:
 
 def build_publishing(settings: Settings, http: httpx.AsyncClient) -> Publishing:
     guard = build_approval_guard()
+    storage = ObjectStorage(settings) if settings.aws_s3_bucket else None
     publisher: MetaPublisher | None = None
     instagram: InstagramPublisher | None = None
     if settings.publishing_mode == "live":
@@ -1841,5 +2215,6 @@ def build_publishing(settings: Settings, http: httpx.AsyncClient) -> Publishing:
         cipher=TokenCipher(settings.token_encryption_key)
         if settings.token_encryption_key
         else None,
-        media=ObjectStorage(settings) if settings.aws_s3_bucket else None,
+        media=storage,
+        steps=build_step_senders(settings, http, storage),
     )

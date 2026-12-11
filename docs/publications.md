@@ -5,7 +5,8 @@ time, and sees the confirmed outcome. Builds on NRC-13 (connected accounts, encr
 tokens), NRC-31 (social sets, the publish gate, the capability registry) and NRC-6 (the durable
 job/outbox worker). Instagram runs on the same records and worker:
 [instagram-publishing.md](instagram-publishing.md) (NRC-15). Frontend samples:
-`contracts/examples/publications.json` and `instagram_publications.json`.
+`contracts/examples/publications.json` and `instagram_publications.json`. One post to several
+accounts with one approval: [publication-batches.md](publication-batches.md) (NRC-68).
 
 ## API (role `publisher`, capability `publication:manage`)
 
@@ -20,7 +21,8 @@ job/outbox worker). Instagram runs on the same records and worker:
 | `POST /publications/{id}/reconcile` | UNKNOWN: `lookup`, `confirmed_published` (+ post id, verified with Meta), `confirmed_not_published`. See the runbook. |
 | `GET /publishing-controls`, `POST .../pause`, `POST .../resume` | Tenant emergency pause. |
 
-At scheduling the API runs, in order: visibility of the account, the approval guard (NRC-12) for
+At scheduling the API runs, in order: visibility of the account, that `content_type` fits the
+version's post format (`CONTENT_TYPE_MISMATCH`, below), the approval guard (NRC-12) for
 this account, visibility of the creative, the time (refused: unknown zone, a time skipped or repeated by a DST change, under
 `PUBLICATION_MIN_LEAD_SECONDS` or over `PUBLICATION_MAX_SCHEDULE_DAYS`), the content checks
 (current version, study recruiting, brief PASS against the active policy, caption for text, media
@@ -101,7 +103,7 @@ person to retry instead of posting late.
 
 | Content | Calls |
 |---|---|
-| text | `POST /{page}/feed` (`message`) |
+| text | `POST /{page}/feed` (`message` = the version's caption; no photo call) |
 | image | `POST /{page}/photos` (`url` = 15-minute signed S3 URL, `caption`); JPEG/PNG, 10 MB |
 | short video | Page Reel: `POST /{page}/video_reels` start, `rupload.facebook.com` hosted `file_url`, finish `video_state=PUBLISHED`, then `GET /{video}?fields=status`; MP4, 3-90 s, 9:16; 30 API reels per Page per 24 h |
 | confirm | `GET /{post}?fields=id,permalink_url,is_published` |
@@ -156,14 +158,21 @@ publication is BLOCKED with that `state_code` and nothing is sent. A clearance c
 approved media in order (`asset_ids`): a `feed_image` approval covers the image post, not a
 caption-only text post of the same version.
 
+`content_type` must fit the version's `post_format`: `text` goes with the `text` post format
+only (Facebook), and a `text` version goes out only as `text`. Anything else is
+`CONTENT_TYPE_MISMATCH` (`details.content_type`, `details.post_format`), checked before the
+guard at scheduling and again in the worker.
+
 Consequences to know for the demo:
-- Published creatives are `feed_image` (Facebook or Instagram), so an approval always includes
-  its image and the publication must be an `image` post of that image. The approval is for one
+- An image creative (`feed_image`, `story_image`) is approved with its image and published as an
+  `image` (or `story`) post of that image. A Facebook `text` creative is approved without an image
+  (brief and caption runs only; no caption is `CAPTION_MISSING`) and published as a `text` post
+  with no `asset_id`. The approval is for one
   account on the version's channel: a Facebook approval never covers Instagram and the other way
-  round (`APPROVAL_PLACEMENT_MISMATCH`, `fields: ["channel", "channel_account_id"]`). A `text` post of an approved creative is
-  refused (`APPROVAL_MISMATCH`) until a text post format exists (NRC-32).
+  round (`APPROVAL_PLACEMENT_MISMATCH`, `fields: ["channel", "channel_account_id"]`).
 - A version with a `destination_url` is refused (`APPROVAL_PLACEMENT_MISMATCH`, `fields:
-  ["destination_url"]`) because the post would go out without the approved link. Leave the link
+  ["destination_url"]`) because the post would go out without the approved link. This holds for
+  text posts too: the feed call sends `message` only, no `link`. Leave the link
   empty for demo creatives, or build link posting.
 - Approving an image needs its stored image validation (NRC-8, `IMAGE_NOT_VALIDATED` otherwise).
 
@@ -194,6 +203,32 @@ is simulated, and it is labelled everywhere:
   `uv run python -m scripts.seed_simulated_page --tenant-id <tenant> --by <operator>` (database
   owner, worker's `TOKEN_ENCRYPTION_KEY`). It is named `<name> (SIMULATED)` and must be added to a
   social set with a PUBLISH group before anyone can publish to it.
+
+## Threads, LinkedIn and X (NRC-34, NRC-36, NRC-71)
+
+An approval of a Facebook or Instagram text or feed image draft may also cover Threads, LinkedIn
+and X accounts (`CROSS_NETWORK_FORMATS` in `app/services/approval_placement.py`):
+
+| Draft | Threads | LinkedIn | X |
+| --- | --- | --- | --- |
+| text | yes | yes | yes |
+| feed image | if the image type and size fit | same | same |
+| story, multi-image, video, link | `ACCOUNT_FORMAT_NOT_SUPPORTED` | same | same |
+
+The caption is counted as each network counts it (X weighted, 280; Threads emoji as bytes, 500);
+over the limit gives `CAPTION_TOO_LONG` at approval and `CAPTION_TOO_LONG` again before sending.
+One cross-network account makes an `approval-manifest-v2` manifest; one account on the draft's
+network keeps v1 and its hash.
+
+The worker runs each send as steps (`app/workers/publication_steps.py`), keeping the network's
+progress in `publication_attempts.provider_progress`. Before the visible call (X post, Threads
+publish, LinkedIn post) it re-checks the approval and commits the progress, so a lost answer
+ends in `UNKNOWN` and is reconciled from the stored ids, never posted twice. A lost connection
+ends in `BLOCKED` with `ACCOUNT_TOKEN_INVALID`. X stays refused (`ACCOUNT_NOT_PUBLISHABLE`,
+`connection_state` `waiting_for_platform_approval`) until it leaves `WAITING_FOR_PLATFORM_APPROVAL`.
+Live sends need `PUBLISHING_MODE=live` and each network's app settings (`docs/threads-accounts.md`,
+`docs/linkedin-accounts.md`, `docs/x-accounts.md`); without them the post is `BLOCKED` with
+`PUBLISHING_DISABLED`.
 
 ## Simulated, pending, out of scope
 

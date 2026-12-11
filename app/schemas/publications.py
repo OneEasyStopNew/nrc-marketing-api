@@ -88,14 +88,15 @@ class ScheduleInput(RequestModel):
         return self
 
 
-class PublicationCreate(ScheduleInput):
+class PublicationRequest(ScheduleInput):
+    # What one publication and a batch (NRC-68) share: everything but the account field.
+
     creative_id: UUID
     creative_version: int = Field(ge=1)
     approval_id: UUID = Field(description="The NRC-12 approval of this exact version.")
     approval_manifest_hash: ManifestHash = Field(
         description="manifest_sha256 of that approval; dispatch refuses any other."
     )
-    channel_account_id: UUID
     content_type: PublicationContentType
     asset_id: UUID | None = Field(
         default=None,
@@ -133,6 +134,10 @@ class PublicationCreate(ScheduleInput):
         if self.asset_ids is not None:
             return tuple(self.asset_ids)
         return () if self.asset_id is None else (self.asset_id,)
+
+
+class PublicationCreate(PublicationRequest):
+    channel_account_id: UUID
 
 
 class PublicationReschedule(ScheduleInput):
@@ -208,6 +213,10 @@ class PublicationAttemptRead(ApiModel):
 
 class PublicationSummary(ApiModel):
     publication_id: UUID
+    batch_id: UUID | None = Field(
+        description="NRC-68: the batch it was created in (POST /publication-batches); null for "
+        "a publication created on its own."
+    )
     creative_id: UUID
     creative_version: int
     approval_id: UUID
