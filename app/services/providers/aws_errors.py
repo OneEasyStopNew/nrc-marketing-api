@@ -26,7 +26,7 @@ CONTAINER_CREDENTIAL_PROVIDER: Final = "container-role"
 
 
 def is_transient_credential_error(error: Exception) -> bool:
-    """True for a credential agent that didn't answer, which a later attempt may reach."""
+    # True for a credential agent that didn't answer, which a later attempt may reach.
     return (
         isinstance(error, CredentialRetrievalError)
         and error.kwargs.get("provider") == CONTAINER_CREDENTIAL_PROVIDER

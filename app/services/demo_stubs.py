@@ -71,7 +71,7 @@ Clock = Callable[[], float]
 
 @dataclass(frozen=True, slots=True)
 class StubTimings:
-    """How long simulated work takes, so the UI can exercise its progress and polling states."""
+    # How long simulated work takes, so the UI can exercise its progress and polling states.
 
     validation_seconds: float = 2.0
     generation_seconds: float = 6.0
@@ -125,7 +125,7 @@ class _GenerationRecord:
 
 
 class DemoStubs:
-    """In-memory stand-in for image validation, generation, assets and export."""
+    # In-memory stand-in for image validation, generation, assets and export.
 
     def __init__(
         self,

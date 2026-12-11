@@ -42,7 +42,7 @@ Money = Annotated[
 
 
 class SpendWindowQuery(RequestModel):
-    """Days in the ad account's time zone; to_date is inclusive."""
+    # Days in the ad account's time zone; to_date is inclusive.
 
     from_date: date = Field(description="First day counted, e.g. 2026-12-01.")
     to_date: date = Field(description="Last day counted (inclusive).")

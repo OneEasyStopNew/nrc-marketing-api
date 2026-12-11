@@ -51,7 +51,7 @@ CONTENT_CHANGED: Final = "CONTENT_CHANGED: version {version} replaced it."
 
 @dataclass(frozen=True, slots=True)
 class VersionContent:
-    """What a new version holds; the hash is computed from exactly this."""
+    # What a new version holds; the hash is computed from exactly this.
 
     caption: str | None
     media: tuple[MediaInput, ...]
@@ -98,7 +98,7 @@ def content_sha256(content: VersionContent) -> str:
 
 
 def check_media_count(media: Sequence[MediaInput], post_format: PostFormat) -> None:
-    """Raises ContentNotAcceptedError when the format takes fewer media items."""
+    # Raises ContentNotAcceptedError when the format takes fewer media items.
     limit = MAX_MEDIA_BY_FORMAT[post_format]
     if len(media) > limit:
         raise ContentNotAcceptedError(
@@ -482,8 +482,8 @@ async def supersede_older(
     *,
     keep_proposal_id: UUID | None = None,
 ) -> None:
-    """In the change's transaction: older reports are invalidated, open proposals for older
-    versions superseded, and the change hooks (NRC-12 approvals, once wired) told."""
+    # In the change's transaction: older reports are invalidated, open proposals for older
+    # versions superseded, and the change hooks (NRC-12 approvals, once wired) told.
     await db.execute(
         update(ValidationReport)
         .where(

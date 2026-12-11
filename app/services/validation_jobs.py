@@ -212,9 +212,9 @@ async def review_text(
 async def retry_or_give_up(
     db: AsyncSession, job: Job, error: ProviderError, retry_delay: Callable[[int], float]
 ) -> float | ModelCheckFailure | None:
-    """What a provider error (the judge, or OCR) means for the job: the seconds before it should
-    run again (a retryable error with tries left), why to give up and store the run as needing
-    review, or None when another path finished the job meanwhile."""
+    # What a provider error (the judge, or OCR) means for the job: the seconds before it should
+    # run again (a retryable error with tries left), why to give up and store the run as needing
+    # review, or None when another path finished the job meanwhile.
     attempts = job.attempt_count + 1
     if error.retryable and attempts < job.max_attempts:
         if not await transition(

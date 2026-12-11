@@ -27,7 +27,7 @@ from app.services.approvals import reconcile_approvals
 
 
 async def reconcile(engine: AsyncEngine, tenant_ids: list[UUID] | None = None) -> list[str]:
-    """Reconcile each tenant in its own transaction, bound to that tenant (RLS)."""
+    # Reconcile each tenant in its own transaction, bound to that tenant (RLS).
     async with AsyncSession(engine, sync_session_class=TenantSession) as db:
         if tenant_ids is None:
             tenant_ids = list(await db.scalars(select(Tenant.id).order_by(Tenant.id)))

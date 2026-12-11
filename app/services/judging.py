@@ -145,7 +145,7 @@ class JudgedRule:
 
 @dataclass(frozen=True, slots=True)
 class JudgeContext:
-    """What one judge call may see and cite, taken from the run's context manifest."""
+    # What one judge call may see and cite, taken from the run's context manifest.
 
     rules: tuple[JudgedRule, ...]
     # node_key -> excerpt
@@ -162,7 +162,7 @@ class InvalidJudgeAnswerError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class Judgement:
-    """One run of the judge: verified answers by rule id, or why there are none."""
+    # One run of the judge: verified answers by rule id, or why there are none.
 
     answers: Mapping[str, JudgeRuleAnswer] | None
     failure: JudgeFailure | None
@@ -179,8 +179,8 @@ def judge_context(
     evidence: Sequence[EvidenceItem],
     exceptions: Sequence[ExceptionItem],
 ) -> JudgeContext:
-    """The evidence and applicable exceptions for these rules, from the run's context manifest,
-    bounded for one prompt."""
+    # The evidence and applicable exceptions for these rules, from the run's context manifest,
+    # bounded for one prompt.
     rule_keys = {rule.node_key for rule in rules}
     rule_ids = {rule.rule_id for rule in rules}
     own = [item for item in evidence if any(p and p[0] in rule_keys for p in item.paths)]
@@ -213,7 +213,7 @@ def system_prompt(kind: ValidationInputKind) -> str:
 
 
 def context_payload(context: JudgeContext) -> dict[str, object]:
-    """The rules, evidence and exceptions of one call, as the prompt's JSON shows them."""
+    # The rules, evidence and exceptions of one call, as the prompt's JSON shows them.
     return {
         "rules": [
             {"rule_id": r.rule_id, "title": r.title, "requirement": r.requirement}
@@ -245,7 +245,7 @@ def build_request(
 def verify(
     reply: JudgeReply, request: JudgeRequest, context: JudgeContext
 ) -> dict[str, JudgeRuleAnswer]:
-    """The answers by rule id, or InvalidJudgeAnswerError naming the first problem."""
+    # The answers by rule id, or InvalidJudgeAnswerError naming the first problem.
     if truncated(reply):
         raise InvalidJudgeAnswerError(JudgeFailure.TRUNCATED)
     answer = parse_answer(reply.raw)
@@ -257,8 +257,8 @@ def verify(
 
 
 def parse_answer(raw: str) -> JudgeAnswer:
-    """The answer's JSON in the exact shape, or InvalidJudgeAnswerError(MALFORMED). Nothing in it
-    is checked against the request or the context yet (verify does that)."""
+    # The answer's JSON in the exact shape, or InvalidJudgeAnswerError(MALFORMED). Nothing in it
+    # is checked against the request or the context yet (verify does that).
     try:
         return JudgeAnswer.model_validate_json(unfenced(raw))
     except ValidationError:
@@ -363,7 +363,7 @@ async def run_judge(
 
 @dataclass(frozen=True, slots=True)
 class Asked[T]:
-    """What asking a judge until it gives a verified answer came to."""
+    # What asking a judge until it gives a verified answer came to.
 
     # The verified answer, or None when none of the tries gave one.
     value: T | None

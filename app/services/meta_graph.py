@@ -33,7 +33,7 @@ PUBLISH_TASK: Final = "CREATE_CONTENT"
 
 
 class MetaGraphError(Exception):
-    """A Graph API failure. code/subcode are Meta's numbers; message is Meta's text, no token."""
+    # A Graph API failure. code/subcode are Meta's numbers; message is Meta's text, no token.
 
     def __init__(self, message: str, *, code: int | None = None, subcode: int | None = None):
         super().__init__(message)
@@ -71,7 +71,8 @@ class MetaThrottledError(MetaGraphError):
 
 
 class MetaReportTooLargeError(MetaGraphError):
-    """The report has more pages than one sync reads; none of it is stored."""
+    # The report has more pages than one sync reads; none of it is stored.
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,7 +106,7 @@ class TokenInfo:
 
 @dataclass(frozen=True, slots=True)
 class MetaAdAccount:
-    """An ad account as the Marketing API describes it. Money is in the currency's basic unit."""
+    # An ad account as the Marketing API describes it. Money is in the currency's basic unit.
 
     account_id: str
     name: str
@@ -145,7 +146,7 @@ class RejectedAd:
 
 @dataclass(frozen=True, slots=True)
 class MetaCampaign:
-    """A campaign as the Marketing API lists it. Budgets are in the currency's minor unit."""
+    # A campaign as the Marketing API lists it. Budgets are in the currency's minor unit.
 
     campaign_id: str
     name: str
@@ -202,7 +203,7 @@ class MetaInsightDay:
 
 @dataclass(frozen=True, slots=True)
 class AdsReport:
-    """Everything one spend sync reads for one ad account: GETs, aggregate figures only."""
+    # Everything one spend sync reads for one ad account: GETs, aggregate figures only.
 
     campaigns: tuple[MetaCampaign, ...]
     ad_sets: tuple[MetaAdSet, ...]
@@ -503,7 +504,7 @@ def _numbers(node: object, found: dict[str, list[float]]) -> None:
 
 @dataclass(frozen=True, slots=True)
 class Usage:
-    """What Meta's rate-limit headers say about one response."""
+    # What Meta's rate-limit headers say about one response.
 
     peak_pct: int
     # Seconds until access is regained, when Meta estimates it.
@@ -511,8 +512,8 @@ class Usage:
 
 
 def read_usage(headers: Mapping[str, str]) -> Usage:
-    """Peak use (percent) and regain estimate from X-Business-Use-Case-Usage, X-Ad-Account-Usage
-    and X-FB-Ads-Insights-Throttle. A header that is missing or unreadable counts as no use."""
+    # Peak use (percent) and regain estimate from X-Business-Use-Case-Usage, X-Ad-Account-Usage
+    # and X-FB-Ads-Insights-Throttle. A header that is missing or unreadable counts as no use.
     found: dict[str, list[float]] = {}
     for name in _USAGE_HEADERS:
         raw = headers.get(name)
@@ -566,7 +567,7 @@ class MetaGraph(Protocol):
 
 
 class MetaAdsGraph(Protocol):
-    """Read-only Marketing API calls (NRC-51). Nothing here creates, edits or spends."""
+    # Read-only Marketing API calls (NRC-51). Nothing here creates, edits or spends.
 
     async def granted_scopes(self, token: SecretStr) -> frozenset[str]: ...
 
@@ -580,7 +581,7 @@ class MetaAdsGraph(Protocol):
 
 
 class MetaAdsReportGraph(Protocol):
-    """The read-only listing and Insights calls of the ad spend sync (NRC-54)."""
+    # The read-only listing and Insights calls of the ad spend sync (NRC-54).
 
     async def ads_report(
         self, token: SecretStr, account_id: str, *, since: date, until: date, usage_ceiling_pct: int
@@ -588,7 +589,8 @@ class MetaAdsReportGraph(Protocol):
 
 
 class MetaConnectGraph(MetaGraph, MetaAdsGraph, Protocol):
-    """Everything the shared OAuth callback may need: organic (NRC-13) and ads (NRC-51) logins."""
+    # Everything the shared OAuth callback may need: organic (NRC-13) and ads (NRC-51) logins.
+    pass
 
 
 AD_ACCOUNT_FIELDS: Final = (

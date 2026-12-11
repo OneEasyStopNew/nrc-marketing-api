@@ -130,7 +130,7 @@ _BUILT_TYPES: Final = frozenset(
 
 
 def escape_commentary(text: str) -> str:
-    """Escape LinkedIn's reserved characters, keeping "#word" hashtags as hashtags."""
+    # Escape LinkedIn's reserved characters, keeping "#word" hashtags as hashtags.
     parts: list[str] = []
     position = 0
     for match in _HASHTAG.finditer(text):
@@ -146,7 +146,7 @@ def _escape(text: str) -> str:
 
 
 def plain_commentary(little: str) -> str:
-    """LinkedIn's stored commentary back to plain text, for comparing posts."""
+    # LinkedIn's stored commentary back to plain text, for comparing posts.
     text = _HASHTAG_TEMPLATE.sub(lambda match: f"#{match.group(1)}", little)
     return _ESCAPED.sub(lambda match: match.group(1), text)
 
@@ -157,7 +157,7 @@ class LinkedInMediaKind(StrEnum):
 
 
 class LinkedInMedia(BaseModel):
-    """One approved image or video. Its bytes come from the scheduler's MediaReader."""
+    # One approved image or video. Its bytes come from the scheduler's MediaReader.
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -173,7 +173,7 @@ class LinkedInMedia(BaseModel):
 
 
 class LinkedInPost(BaseModel):
-    """The exact content to publish. The scheduler builds it from the approved creative."""
+    # The exact content to publish. The scheduler builds it from the approved creative.
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -183,7 +183,7 @@ class LinkedInPost(BaseModel):
     title: str | None = Field(default=None, max_length=VIDEO_TITLE_MAX_CHARS)
 
     def fingerprint(self) -> str:
-        """SHA-256 of what was approved."""
+        # SHA-256 of what was approved.
         canonical = json.dumps(
             self.model_dump(mode="json"), sort_keys=True, ensure_ascii=False, allow_nan=False
         )
@@ -238,7 +238,7 @@ def _media_problems(item: LinkedInMedia) -> list[str]:
 def build_post_body(
     author: str, post: LinkedInPost, media_urns: Sequence[str]
 ) -> dict[str, object]:
-    """The Posts API body for an organic post (sources in app/services/linkedin_api.py)."""
+    # The Posts API body for an organic post (sources in app/services/linkedin_api.py).
     body: dict[str, object] = {
         "author": author,
         "commentary": escape_commentary(post.text),
@@ -267,10 +267,10 @@ def build_post_body(
 
 
 class MediaReader(Protocol):
-    """Reads approved media bytes (e.g. from the media bucket). Supplied by the scheduler."""
+    # Reads approved media bytes (e.g. from the media bucket). Supplied by the scheduler.
 
     async def read(self, media: LinkedInMedia, first_byte: int, last_byte: int) -> bytes:
-        """Bytes first_byte..last_byte (inclusive) of the file."""
+        # Bytes first_byte..last_byte (inclusive) of the file.
         ...
 
 
@@ -311,7 +311,7 @@ class PartState(BaseModel):
 
 
 class MediaProgress(BaseModel):
-    """One asset's upload. Stored before its bytes are sent."""
+    # One asset's upload. Stored before its bytes are sent.
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -329,7 +329,7 @@ class MediaProgress(BaseModel):
 
 
 class LinkedInPublishProgress(BaseModel):
-    """Everything advance() needs to resume after a restart. Store it after every call."""
+    # Everything advance() needs to resume after a restart. Store it after every call.
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -350,7 +350,7 @@ class LinkedInPublishProgress(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class LinkedInPublishTarget:
-    """A LinkedIn account checked as publishable right now (see publish_target())."""
+    # A LinkedIn account checked as publishable right now (see publish_target()).
 
     tenant_id: UUID
     account_id: UUID
@@ -377,7 +377,7 @@ def _utc_now() -> datetime:
 
 
 class LinkedInPublisher:
-    """Stateless apart from its collaborators; one instance can serve every publication."""
+    # Stateless apart from its collaborators; one instance can serve every publication.
 
     def __init__(
         self,
@@ -398,7 +398,7 @@ class LinkedInPublisher:
         post: LinkedInPost,
         progress: LinkedInPublishProgress,
     ) -> PublishStep:
-        """Make the next step of one publication. At most one LinkedIn write per call."""
+        # Make the next step of one publication. At most one LinkedIn write per call.
         if progress.stage is PublishStage.PUBLISHED:
             # A duplicate command or event: report the stored result, send nothing.
             return PublishStep(StepOutcome.PUBLISHED, progress)
@@ -428,7 +428,7 @@ class LinkedInPublisher:
         return await self._wait_for_media(target, progress)
 
     async def lookup(self, target: LinkedInPublishTarget, post_urn: str) -> PostRecord | None:
-        """The post as LinkedIn has it now; None where it cannot be read (member posts)."""
+        # The post as LinkedIn has it now; None where it cannot be read (member posts).
         if not target.readable:
             return None
         return await self._api.get_post(target.access_token, post_urn)
@@ -609,7 +609,7 @@ class LinkedInPublisher:
     async def _reconcile(
         self, target: LinkedInPublishTarget, post: LinkedInPost, progress: LinkedInPublishProgress
     ) -> PublishStep | None:
-        """A step when the post is found or cannot be ruled out; None when it is surely not live."""
+        # A step when the post is found or cannot be ruled out; None when it is surely not live.
         progress = progress.model_copy(update={"stage": PublishStage.RECONCILING})
         if not target.readable:
             return self._unknown(progress, "needs_operator", details={"reason": "member_post"})
@@ -694,7 +694,7 @@ class LinkedInPublisher:
         return PublishStep(StepOutcome.CONTINUE, fresh, error_code=code)
 
     def _on_error(self, progress: LinkedInPublishProgress, exc: LinkedInError) -> PublishStep:
-        """A failed call that published nothing (an upload, a read, or a clear refusal)."""
+        # A failed call that published nothing (an upload, a read, or a clear refusal).
         details: dict[str, object] = {"status": exc.status, "linkedin_code": exc.code}
         if exc.token_invalid:
             return _failed(progress, "access_revoked", details=details, reconnect=True)

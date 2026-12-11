@@ -387,9 +387,9 @@ def _configured_models(judge: TextJudge) -> str:
 
 
 def reuse_key(fields: Sequence[_Field], model_id: str) -> str | None:
-    """sha256 of every field's run reuse key, the model and the prompt version, or None when a
-    field's run has no reuse key. A run's key covers its text, policy, snapshot, configuration
-    and day, so an equal key means the same inputs to this step."""
+    # sha256 of every field's run reuse key, the model and the prompt version, or None when a
+    # field's run has no reuse key. A run's key covers its text, policy, snapshot, configuration
+    # and day, so an equal key means the same inputs to this step.
     keys = {field.kind.value: field.run.reuse_key for field in fields}
     if not keys or any(value is None for value in keys.values()):
         return None
@@ -460,9 +460,9 @@ async def ask(
     max_attempts: int,
     before_call: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[SuggestAnswer | None, int, str]:
-    """The verified answer, the calls made and the model that gave it (or the model last asked),
-    retrying only an invalid answer; a fallback model gets one more try after the first model's
-    attempts. Provider errors propagate, so the job decides when to try again."""
+    # The verified answer, the calls made and the model that gave it (or the model last asked),
+    # retrying only an invalid answer; a fallback model gets one more try after the first model's
+    # attempts. Provider errors propagate, so the job decides when to try again.
     fallback = judge.fallback if isinstance(judge, FallbackTextJudge) else None
     total = max_attempts + (1 if fallback is not None else 0)
     answered_by = judge.model_id
@@ -493,7 +493,7 @@ async def ask(
 
 
 def verify(raw: str, cut_off: bool, flagged: Sequence[_Field]) -> SuggestAnswer:
-    """The answer, or InvalidSuggestionError naming the first problem."""
+    # The answer, or InvalidSuggestionError naming the first problem.
     if cut_off:
         raise InvalidSuggestionError("truncated")
     try:
@@ -535,7 +535,7 @@ def verify(raw: str, cut_off: bool, flagged: Sequence[_Field]) -> SuggestAnswer:
 
 
 def _check_item(item: SuggestAnswerItem, field: _Field) -> str:
-    """The option's text as it will be stored, or InvalidSuggestionError."""
+    # The option's text as it will be stored, or InvalidSuggestionError.
     if not set(item.rule_ids) <= set(field.failed_rule_ids):
         raise InvalidSuggestionError("rule not failed")
     replacement = item.replacement

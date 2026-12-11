@@ -117,7 +117,7 @@ logger = logging.getLogger(__name__)
 
 
 class AssetReader(Protocol):
-    """Reads one stored object version (app.services.storage.ObjectStorage)."""
+    # Reads one stored object version (app.services.storage.ObjectStorage).
 
     @property
     def bucket(self) -> str: ...
@@ -279,8 +279,8 @@ async def _prepare(
     now: datetime,
     started: float,
 ) -> tuple[_JobContext, Asset]:
-    """The pinned creative version, policy version and asset row, checked against the pin, and the
-    state of the asset's usage authorization. Database reads only; the transaction ends here."""
+    # The pinned creative version, policy version and asset row, checked against the pin, and the
+    # state of the asset's usage authorization. Database reads only; the transaction ends here.
     try:
         target = await validations.load_target(
             db, (Creative.tenant_id == job.tenant_id,), job.creative_id, job.creative_version
@@ -574,9 +574,9 @@ def _with_regions(
     read: OcrResult,
     vision_answers: Mapping[str, ImageRuleAnswer],
 ) -> rules.Evaluation:
-    """Each finding's place in the image: a text finding gets the box of the words it covers (from
-    OCR), a vision finding gets the model's box, labelled as an estimate. The text span is
-    dropped: it points into text the caller never sees."""
+    # Each finding's place in the image: a text finding gets the box of the words it covers (from
+    # OCR), a vision finding gets the model's box, labelled as an estimate. The text span is
+    # dropped: it points into text the caller never sees.
     findings: list[Finding] = []
     for finding in evaluation.findings:
         update: dict[str, object] = {}

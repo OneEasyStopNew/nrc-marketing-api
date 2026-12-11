@@ -35,7 +35,7 @@ PROMPT_PREVIEW_CHARS: Final = 80
 async def search_drafts(
     db: AsyncSession, ctx: TenantContext, query: DraftQuery, now: datetime
 ) -> DraftPage:
-    """One page of the caller's drafts, with the counts per check result. Read-only."""
+    # One page of the caller's drafts, with the counts per check result. Read-only.
     policy = await policies.get_active_policy_summary(db, ctx.tenant_id)
     drafts = _draft_rows(StatusScope(ctx, policy, now))
     common = _filters(drafts, query)

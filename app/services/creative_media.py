@@ -55,7 +55,7 @@ _STORAGE_UNAVAILABLE: Final = "Image storage is temporarily unavailable."
 
 
 def instagram_feed_target() -> JpegTarget:
-    """What an Instagram feed image must be, from Instagram's capability record (NRC-31)."""
+    # What an Instagram feed image must be, from Instagram's capability record (NRC-31).
     rule = format_rule(RECORDS[Network.INSTAGRAM], ContentType.IMAGE)
     if (
         rule is None

@@ -69,7 +69,7 @@ class FetchedImage:
 
 
 class OutputFetcher(Protocol):
-    """Downloads one provider output URL with host allowlist, size cap and SSRF protection."""
+    # Downloads one provider output URL with host allowlist, size cap and SSRF protection.
 
     def __call__(
         self, url: str, *, allowed_hosts: frozenset[str], max_bytes: int
@@ -77,7 +77,7 @@ class OutputFetcher(Protocol):
 
 
 class ImageProvider(Protocol):
-    """One image model behind one provider account. Implementations hold no per-job state."""
+    # One image model behind one provider account. Implementations hold no per-job state.
 
     name: str
     model: str
@@ -91,13 +91,13 @@ class ImageProvider(Protocol):
         ...
 
     async def submit(self, request: ImageRequest) -> SubmitResult:
-        """Submit a generation. Raises a ProviderError subclass on failure."""
+        # Submit a generation. Raises a ProviderError subclass on failure.
         ...
 
     async def get_status(self, provider_request_id: str) -> StatusResult: ...
 
     async def fetch_output(self, result: StatusResult) -> FetchedImage:
-        """Download the first output of a COMPLETED result."""
+        # Download the first output of a COMPLETED result.
         ...
 
 

@@ -478,7 +478,7 @@ async def bind_channel(
     connection_id: UUID,
     body: YouTubeBindRequest,
 ) -> ChannelAccountRead:
-    """Connect the channel the admin picked. Only a channel this sign-in listed can be bound."""
+    # Connect the channel the admin picked. Only a channel this sign-in listed can be bound.
     session = await _own_session(db, ctx, connection_id, lock=True)
     if session.status is not YouTubeConnectStatus.AWAITING_SELECTION:
         raise ConnectSessionClosedError(
@@ -590,7 +590,7 @@ async def _claim_account(
 async def check_channel(
     db: AsyncSession, ctx: TenantContext, config: YouTubeConfig, api: YouTubeApi, account_id: UUID
 ) -> ChannelAccountRead:
-    """Ask Google whether the stored refresh token still works and reaches the channel."""
+    # Ask Google whether the stored refresh token still works and reaches the channel.
     account = await youtube_account(db, ctx.tenant_id, account_id, lock=True)
     if account.state is AccountState.DISCONNECTED or account.token_encrypted is None:
         await db.rollback()

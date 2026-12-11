@@ -486,7 +486,7 @@ def _strays(
 
 
 async def _clean_stray_versions(run: _Run, versions: Sequence[ObjectVersion]) -> None:
-    """Delete the strays among these versions; versions storage refuses are counted in failed."""
+    # Delete the strays among these versions; versions storage refuses are counted in failed.
     keys = {v.key for v in versions}
     planned = _strays(versions, await _referenced(run, keys))
     if not planned:

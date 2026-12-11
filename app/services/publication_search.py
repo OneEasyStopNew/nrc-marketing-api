@@ -107,7 +107,7 @@ ItemRow = Row[Publication, str, str | None, str]
 
 
 def like_pattern(words: str) -> str:
-    """An ILIKE pattern matching `words` anywhere, with its own %, _ and \\ taken literally."""
+    # An ILIKE pattern matching `words` anywhere, with its own %, _ and \ taken literally.
     escaped = (
         words.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
         .replace("%", _LIKE_ESCAPE + "%")
@@ -150,7 +150,7 @@ def _joined[*Ts](query: Select[*Ts]) -> Select[*Ts]:
 
 
 def _filters(ctx: TenantContext, search: PublicationSearch) -> list[ColumnElement[bool]]:
-    """Visibility and every filter except view (the counts and the calendar ignore the view)."""
+    # Visibility and every filter except view (the counts and the calendar ignore the view).
     conditions = list(visible_filters(ctx))
     if search.state:
         conditions.append(Publication.state.in_(_backend_states(search.state)))

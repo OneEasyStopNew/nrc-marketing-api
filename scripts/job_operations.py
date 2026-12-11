@@ -160,7 +160,7 @@ async def settle_job(
 
 
 async def run(args: argparse.Namespace, database_url: str, settings: Settings) -> int:
-    """Run the parsed command. Returns the exit code; prints ids and codes only."""
+    # Run the parsed command. Returns the exit code; prints ids and codes only.
     try:
         if args.command == "replay":
             event_id = await replay_job(

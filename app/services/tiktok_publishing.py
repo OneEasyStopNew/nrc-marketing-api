@@ -132,7 +132,7 @@ class PostMode(StrEnum):
 
 
 class TikTokMedia(BaseModel):
-    """One approved image or video. ``url`` is for pulls; a video file comes to advance()."""
+    # One approved image or video. ``url`` is for pulls; a video file comes to advance().
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -145,7 +145,7 @@ class TikTokMedia(BaseModel):
 
 
 class CreatorConsent(BaseModel):
-    """What the person who scheduled the post agreed to on TikTok's post screen."""
+    # What the person who scheduled the post agreed to on TikTok's post screen.
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -158,7 +158,7 @@ class CreatorConsent(BaseModel):
 
 
 class TikTokPost(BaseModel):
-    """The exact post to publish. The scheduler builds it from the approved creative."""
+    # The exact post to publish. The scheduler builds it from the approved creative.
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -185,7 +185,7 @@ class TikTokPost(BaseModel):
     consent: CreatorConsent
 
     def fingerprint(self) -> str:
-        """SHA-256 of what was approved: everything but the media links and the consent."""
+        # SHA-256 of what was approved: everything but the media links and the consent.
         payload = self.model_dump(
             mode="json",
             exclude={"consent": True, "media": {"__all__": {"url", "url_expires_at"}}},
@@ -195,7 +195,7 @@ class TikTokPost(BaseModel):
 
 
 class VideoFile(Protocol):
-    """The approved video's bytes, read in ranges (e.g. from S3). Only for file uploads."""
+    # The approved video's bytes, read in ranges (e.g. from S3). Only for file uploads.
 
     @property
     def size(self) -> int: ...
@@ -289,7 +289,7 @@ def _expiring(item: TikTokMedia, now: datetime) -> bool:
 
 
 def check_creator(post: TikTokPost, target: TikTokPublishTarget) -> list[str]:
-    """What the creator's current options (creator_info, read for this send) refuse."""
+    # What the creator's current options (creator_info, read for this send) refuse.
     granted = target.granted_scopes
     if post.mode is PostMode.MEDIA_UPLOAD:
         return [] if SCOPE_UPLOAD in granted else ["SCOPE_MISSING"]
@@ -320,7 +320,7 @@ def check_creator(post: TikTokPost, target: TikTokPublishTarget) -> list[str]:
 
 
 def plan_chunks(size: int) -> tuple[int, int]:
-    """(chunk_size, chunk_count) per the media transfer guide; the last chunk takes the rest."""
+    # (chunk_size, chunk_count) per the media transfer guide; the last chunk takes the rest.
     if size <= CHUNK_BYTES:
         return size, 1
     return CHUNK_BYTES, size // CHUNK_BYTES
@@ -372,7 +372,7 @@ _TERMINAL: Final = {
 
 
 class TikTokPublishProgress(BaseModel):
-    """Everything advance() needs to resume after a restart. Store it after every call."""
+    # Everything advance() needs to resume after a restart. Store it after every call.
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -395,7 +395,7 @@ class TikTokPublishProgress(BaseModel):
 
     @property
     def counts_as_published(self) -> bool:
-        """Only a Direct Post TikTok completed while visible beyond the creator."""
+        # Only a Direct Post TikTok completed while visible beyond the creator.
         return self.stage is PublishStage.PUBLISHED
 
 
@@ -419,7 +419,7 @@ def _utc_now() -> datetime:
 
 
 class TikTokPublisher:
-    """Stateless apart from its collaborators; one instance can serve every publication."""
+    # Stateless apart from its collaborators; one instance can serve every publication.
 
     def __init__(
         self,
@@ -479,7 +479,7 @@ class TikTokPublisher:
         return await self._start(target, post, progress, save=save, video=video)
 
     async def lookup(self, target: TikTokPublishTarget, publish_id: str) -> tuple[str, ...]:
-        """Post ids TikTok shows for a publish now (they appear after moderation; analytics)."""
+        # Post ids TikTok shows for a publish now (they appear after moderation; analytics).
         return (await self._api.fetch_status(target.access_token, publish_id)).post_ids
 
     # ---- sending

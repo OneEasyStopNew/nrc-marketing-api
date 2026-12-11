@@ -129,7 +129,7 @@ class PublicationCreate(ScheduleInput):
 
     @property
     def media_ids(self) -> tuple[UUID, ...]:
-        """Every media item in order: asset_ids, the single asset_id, or none for text."""
+        # Every media item in order: asset_ids, the single asset_id, or none for text.
         if self.asset_ids is not None:
             return tuple(self.asset_ids)
         return () if self.asset_id is None else (self.asset_id,)

@@ -288,7 +288,7 @@ CROSS_MEDIA_WAITS_ON: Final = "NRC-8 OCR text (PR #36) and NRC-9 transcripts (Fi
 def default_validators(
     context_provider: PolicyContextProvider, context_timeout_seconds: float
 ) -> dict[ComponentKind, ComponentValidator]:
-    """What main can run today; the rest answers NOT_AVAILABLE, which blocks readiness."""
+    # What main can run today; the rest answers NOT_AVAILABLE, which blocks readiness.
     return {
         ComponentKind.CAPTION: CaptionRulesValidator(context_provider, context_timeout_seconds),
         ComponentKind.IMAGE: NotAvailableValidator(

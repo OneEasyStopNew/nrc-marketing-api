@@ -33,7 +33,7 @@ UsdAmount = Annotated[
 
 
 class AnalyticsQuery(RequestModel):
-    """Shared filters. Dates are calendar days in time_zone; to_date is inclusive."""
+    # Shared filters. Dates are calendar days in time_zone; to_date is inclusive.
 
     from_date: date = Field(description="First local day counted, e.g. 2026-11-01.")
     to_date: date = Field(description="Last local day counted (inclusive).")

@@ -119,7 +119,7 @@ async def get(db: AsyncSession, ctx: TenantContext, creative_id: UUID) -> Client
 async def get_version(
     db: AsyncSession, ctx: TenantContext, creative_id: UUID, version: int
 ) -> ClientCreativeVersionRead:
-    """Any version, including the original after corrections. Raises NotFoundError."""
+    # Any version, including the original after corrections. Raises NotFoundError.
     return (await versions.load_version(db, ctx, creative_id, version)).read()
 
 

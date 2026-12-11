@@ -47,7 +47,7 @@ class MissingFrom(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class DispatchPlacement:
-    """Where a dispatch will publish. NRC-14 builds it from the publication it is sending."""
+    # Where a dispatch will publish. NRC-14 builds it from the publication it is sending.
 
     channel: Channel
     channel_account_id: UUID | None

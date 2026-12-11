@@ -234,8 +234,8 @@ class AdRun(Base):
 
 
 class TenantAdControl(Base):
-    """A tenant's emergency stop for ads: while stopped, every run is paused on Meta and none
-    can be activated. The row stays after the stop is lifted so the last change is visible."""
+    # A tenant's emergency stop for ads: while stopped, every run is paused on Meta and none
+    # can be activated. The row stays after the stop is lifted so the last change is visible.
 
     __tablename__ = "tenant_ad_controls"
 

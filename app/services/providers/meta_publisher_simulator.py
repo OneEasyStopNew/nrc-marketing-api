@@ -29,7 +29,7 @@ _REEL_POLLS: Final = 1
 
 @dataclass
 class SimulatedMetaPublisher:
-    """In-memory stand-in for the Graph API with the same outcomes as HttpMetaPublisher."""
+    # In-memory stand-in for the Graph API with the same outcomes as HttpMetaPublisher.
 
     posts: dict[str, bool] = field(default_factory=dict)
     reels: dict[str, int] = field(default_factory=dict)

@@ -57,7 +57,7 @@ _VERSIONED: Final[dict[int | str, dict[str, Any]]] = {
 async def get_validation_only_ports(
     context_provider: ContextProviderDep, context_timeout: ContextTimeoutDep
 ) -> ValidationOnlyPorts:
-    """Validators, correction engine and generation handoff; tests override this."""
+    # Validators, correction engine and generation handoff; tests override this.
     return ValidationOnlyPorts(validators=default_validators(context_provider, context_timeout))
 
 

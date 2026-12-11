@@ -250,8 +250,8 @@ async def check_dispatch(
 async def publish_check(
     db: AsyncSession, ctx: TenantContext, body: PublishCheckRequest
 ) -> PublishCheckRead:
-    """The composer's preflight: may the caller publish this now? 404 for accounts they cannot
-    see, so the answer never confirms that another group's account exists."""
+    # The composer's preflight: may the caller publish this now? 404 for accounts they cannot
+    # see, so the answer never confirms that another group's account exists.
     visible = await db.scalar(
         select(ChannelAccount.id).where(
             ChannelAccount.tenant_id == ctx.tenant_id,

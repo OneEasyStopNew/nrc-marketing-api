@@ -54,7 +54,7 @@ class MediaInput:
 
 @dataclass(frozen=True, slots=True)
 class ValidationSubject:
-    """Exactly what one report checks: one immutable version and the context pinned with it."""
+    # Exactly what one report checks: one immutable version and the context pinned with it.
 
     tenant_id: UUID
     creative_id: UUID
@@ -122,7 +122,7 @@ class ComponentValidator(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class NotAvailableValidator:
-    """Stands in for a validator that is not built or not wired. Always blocks readiness."""
+    # Stands in for a validator that is not built or not wired. Always blocks readiness.
 
     component: ComponentKind
     waits_on: str
@@ -155,11 +155,12 @@ class ProposedCorrection:
 
 
 class CorrectionsUnavailable(Exception):
-    """The correction engine cannot propose or apply anything (NRC-11 not wired)."""
+    # The correction engine cannot propose or apply anything (NRC-11 not wired).
+    pass
 
 
 class CorrectionEngine(Protocol):
-    """NRC-11: constrained copy/overlay/subtitle corrections. Never repairs the picture itself."""
+    # NRC-11: constrained copy/overlay/subtitle corrections. Never repairs the picture itself.
 
     @property
     def name(self) -> str: ...
@@ -173,7 +174,7 @@ class CorrectionEngine(Protocol):
         subject: ValidationSubject,
         findings: Sequence[Finding],
     ) -> list[ProposedCorrection]:
-        """Proposals for the findings of one report. Raises CorrectionsUnavailable."""
+        # Proposals for the findings of one report. Raises CorrectionsUnavailable.
         ...
 
     async def apply_to_media(
@@ -234,11 +235,12 @@ class RegenerationHandoffRequest:
 
 
 class RegenerationUnavailable(Exception):
-    """No generation handoff is wired; nothing was started and nothing was charged."""
+    # No generation handoff is wired; nothing was started and nothing was charged.
+    pass
 
 
 class RegenerationHandoff(Protocol):
-    """Starts a paid generation after an explicit, confirmed opt-in. Returns its job id."""
+    # Starts a paid generation after an explicit, confirmed opt-in. Returns its job id.
 
     @property
     def available(self) -> bool: ...
@@ -260,7 +262,7 @@ class UnavailableRegenerationHandoff:
 
 @dataclass(frozen=True, slots=True)
 class ValidationOnlyPorts:
-    """Everything the orchestration depends on, built per request (tests swap in fakes)."""
+    # Everything the orchestration depends on, built per request (tests swap in fakes).
 
     validators: Mapping[ComponentKind, ComponentValidator]
     corrections: CorrectionEngine = field(default_factory=UnavailableCorrectionEngine)

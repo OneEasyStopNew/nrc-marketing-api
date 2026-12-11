@@ -333,7 +333,7 @@ TEXT_CHECKS: Final[Mapping[str, _Check]] = {
 def evaluate_text(
     kind: ValidationInputKind, text: str, policy: PolicyBundleRead, facts: StudyFacts
 ) -> Evaluation:
-    """Check a brief (kind BRIEF) or caption (kind TEXT) against the rules that apply to it."""
+    # Check a brief (kind BRIEF) or caption (kind TEXT) against the rules that apply to it.
     rules = applicable_rules(policy, kind)
     hits = {
         rule_id: TEXT_CHECKS[rule_id](text, facts) for rule_id in rules if rule_id in TEXT_CHECKS
@@ -546,8 +546,8 @@ def summarise(
 
 
 def outcome_of(results: Iterable[tuple[RuleInfo, RuleResultValue]]) -> Outcome:
-    """A failed mandatory rule fails; a failed optional rule, or a mandatory rule that is
-    unchecked or waiting for a person, needs a human decision; otherwise the input passes."""
+    # A failed mandatory rule fails; a failed optional rule, or a mandatory rule that is
+    # unchecked or waiting for a person, needs a human decision; otherwise the input passes.
     outcome = Outcome.PASS
     for rule, result in results:
         if result is RuleResultValue.FAIL and rule.mandatory:
@@ -623,8 +623,8 @@ def apply_policy_context(
 def apply_missing_policy_context(
     evaluation: Evaluation, rules: Mapping[str, RuleInfo], reason: str
 ) -> Evaluation:
-    """No policy context at all: every mandatory rule is UNABLE_TO_ASSESS (FAIL stays FAIL), and
-    the run can't pass even when it has no mandatory rule."""
+    # No policy context at all: every mandatory rule is UNABLE_TO_ASSESS (FAIL stays FAIL), and
+    # the run can't pass even when it has no mandatory rule.
     changes = {
         rule_id: (RuleResultValue.UNABLE_TO_ASSESS, reason)
         for rule_id, rule in rules.items()
@@ -639,9 +639,9 @@ def with_results(
     changes: Mapping[str, tuple[RuleResultValue, str]],
     gaps: Iterable[CoverageGap],
 ) -> Evaluation:
-    """The evaluation with rule results changed from outside the checks, gates and outcome
-    recomputed. A change only ever makes a result stricter: FAIL stays FAIL. So does the
-    recomputed outcome and each gate: one already held back (e.g. no rules selected) stays so."""
+    # The evaluation with rule results changed from outside the checks, gates and outcome
+    # recomputed. A change only ever makes a result stricter: FAIL stays FAIL. So does the
+    # recomputed outcome and each gate: one already held back (e.g. no rules selected) stays so.
     rule_results = [
         result.model_copy(
             update={"result": changes[result.rule_id][0], "reason": changes[result.rule_id][1]}

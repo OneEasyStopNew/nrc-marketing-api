@@ -205,7 +205,7 @@ def load_cases(path: Path) -> EvalCaseFile:
 
 
 def percentile(values: Sequence[float], pct: float) -> float:
-    """Nearest-rank percentile (0 for no values): always one of the measured values."""
+    # Nearest-rank percentile (0 for no values): always one of the measured values.
     if not values:
         return 0.0
     ordered = sorted(values)

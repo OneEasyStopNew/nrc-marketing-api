@@ -66,7 +66,7 @@ def _grants_for(user_sub: str) -> ColumnElement[bool]:
 
 
 def visible_accounts(ctx: TenantContext) -> ColumnElement[bool]:
-    """Filter on ChannelAccount rows: the ones this caller may see (tenant filter not included)."""
+    # Filter on ChannelAccount rows: the ones this caller may see (tenant filter not included).
     if is_admin(ctx):
         return true()
     # An alias, and correlation to ChannelAccount only, so callers may also join the bindings.
@@ -89,7 +89,7 @@ def visible_accounts(ctx: TenantContext) -> ColumnElement[bool]:
 async def set_permissions(
     db: AsyncSession, tenant_id: UUID, user_sub: str
 ) -> dict[UUID, SetPermission]:
-    """The strongest permission user_sub holds on each social set, through any of their groups."""
+    # The strongest permission user_sub holds on each social set, through any of their groups.
     rows = await db.execute(
         select(AccessGroupGrant.social_set_id, AccessGroupGrant.permission)
         .join(AccessGroupMember, _grants_for(user_sub))

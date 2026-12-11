@@ -108,9 +108,9 @@ class JudgeAnswer(_AnswerModel):
 
 
 class ImageFinding(_AnswerModel):
-    """One offending part of an image. excerpt is visible text copied exactly (None for a picture
-    or a layout problem); box is the model's estimate, [x0, y0, x1, y1] as fractions of the image,
-    never trusted as exact (text boxes come from OCR)."""
+    # One offending part of an image. excerpt is visible text copied exactly (None for a picture
+    # or a layout problem); box is the model's estimate, [x0, y0, x1, y1] as fractions of the image,
+    # never trusted as exact (text boxes come from OCR).
 
     excerpt: str | None = Field(default=None, min_length=1, max_length=_MAX_EXCERPT_CHARS)
     box: list[float] | None = Field(default=None, max_length=4)
@@ -132,8 +132,8 @@ class ImageRuleAnswer(_AnswerModel):
 
 
 class ImageAnswer(_AnswerModel):
-    """The JSON an image judge call must answer with (NRC-8); untrusted until
-    app.services.image_judging verifies it."""
+    # The JSON an image judge call must answer with (NRC-8); untrusted until
+    # app.services.image_judging verifies it.
 
     results: list[ImageRuleAnswer] = Field(min_length=1, max_length=MAX_RULES_PER_CALL)
 
@@ -148,8 +148,8 @@ class SuggestAnswerItem(_AnswerModel):
 
 
 class SuggestAnswer(_AnswerModel):
-    """The JSON a suggestion call must answer with (one-click text validation, NRC-7); untrusted
-    until app.services.text_suggestions verifies it."""
+    # The JSON a suggestion call must answer with (one-click text validation, NRC-7); untrusted
+    # until app.services.text_suggestions verifies it.
 
     suggestions: list[SuggestAnswerItem] = Field(
         max_length=MAX_VARIANTS_PER_FIELD * len(ValidationInputKind)
@@ -206,7 +206,7 @@ class JudgeReply:
 
 
 class TextJudge(Protocol):
-    """One judge model. Implementations hold no per-call state."""
+    # One judge model. Implementations hold no per-call state.
 
     @property
     def model_id(self) -> str: ...
@@ -215,7 +215,7 @@ class TextJudge(Protocol):
     def is_simulated(self) -> bool: ...
 
     async def judge(self, request: JudgeRequest) -> JudgeReply:
-        """The model's reply to one request. Raises a ProviderError subclass on failure."""
+        # The model's reply to one request. Raises a ProviderError subclass on failure.
         ...
 
 

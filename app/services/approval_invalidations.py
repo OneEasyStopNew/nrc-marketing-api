@@ -36,7 +36,7 @@ async def record(
     findings: Sequence[StaleFinding],
     source: InvalidationSource,
 ) -> int:
-    """Insert one row per finding not recorded yet. Returns how many were new."""
+    # Insert one row per finding not recorded yet. Returns how many were new.
     return await record_many(db, tenant_id, [(approval_id, findings)], source)
 
 

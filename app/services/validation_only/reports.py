@@ -79,7 +79,7 @@ async def validate_version(
     version: int,
     ports: ValidationOnlyPorts,
 ) -> ValidationReport:
-    """Run the components on one version and add the report. Does not commit."""
+    # Run the components on one version and add the report. Does not commit.
     loaded = await versions.load_version(db, ctx, creative_id, version)
     policy = await versions.active_policy(db, ctx)
     subject = versions.subject_of(ctx, loaded, policy)
@@ -170,7 +170,7 @@ async def get_report(
     report_id: UUID,
     ports: ValidationOnlyPorts,
 ) -> ValidationReportRead:
-    """Raises NotFoundError when no such report is visible to the caller."""
+    # Raises NotFoundError when no such report is visible to the caller.
     row = (
         await db.execute(
             _visible_report(ctx, creative_id, report_id)

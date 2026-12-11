@@ -193,7 +193,7 @@ def sync_lease(settings: Settings) -> timedelta:
 
 
 def to_major(minor: int | None, currency: str) -> Decimal | None:
-    """A Marketing API budget (minor units, e.g. cents) in the currency's major unit."""
+    # A Marketing API budget (minor units, e.g. cents) in the currency's major unit.
     if minor is None:
         return None
     return Decimal(minor) / (1 if currency in _OFFSET_ONE else 100)
@@ -291,7 +291,7 @@ def budget_spend(
     adset_today: Mapping[str, Decimal],
     adset_lifetime: Mapping[str, Decimal],
 ) -> tuple[Decimal, Decimal]:
-    """Today's and lifetime spend of what the budget covers: the campaign, or its summed ad sets."""
+    # Today's and lifetime spend of what the budget covers: the campaign, or its summed ad sets.
     if budget.level is not BudgetLevel.AD_SET:
         return campaign_today, campaign_lifetime
     today = sum((adset_today.get(i, Decimal(0)) for i in budget.adset_ids), Decimal(0))
@@ -301,7 +301,7 @@ def budget_spend(
 
 @dataclass(frozen=True, slots=True)
 class LocalDay:
-    """The ad account's calendar day at a moment, with how much of it has passed (seconds)."""
+    # The ad account's calendar day at a moment, with how much of it has passed (seconds).
 
     day: date
     elapsed_seconds: int
@@ -404,7 +404,7 @@ async def _ad_account(
 
 
 def unreadable_reason(account: SocialSetAdAccount) -> str | None:
-    """Why the account can't be synced now, or None when it can."""
+    # Why the account can't be synced now, or None when it can.
     if account.state not in PUBLISHABLE or account.token_encrypted is None:
         return f"The ad account is {account.state.value}; connect it again to sync spend."
     if READ_SCOPE not in account.granted_scopes:
@@ -445,7 +445,7 @@ class SyncResult:
 
 
 def retry_delay(failures: int, settings: Settings) -> float:
-    """Exponential backoff with jitter (50-100%), from the base up to the max."""
+    # Exponential backoff with jitter (50-100%), from the base up to the max.
     exponent = min(max(failures - 1, 0), 20)
     delay = min(
         settings.ad_spend_retry_max_seconds, settings.ad_spend_retry_base_seconds * 2.0**exponent
@@ -459,7 +459,7 @@ def _lease_is_free(now: datetime) -> ColumnElement[bool]:
 
 @dataclass(slots=True)
 class _Lease:
-    """The lease a sync holds: until when, as written on its sync row (extended per slice)."""
+    # The lease a sync holds: until when, as written on its sync row (extended per slice).
 
     until: datetime
 
@@ -554,7 +554,7 @@ async def _fence(db: AsyncSession, tenant_id: UUID, set_id: UUID, lease: _Lease)
 async def _extend(
     db: AsyncSession, tenant_id: UUID, set_id: UUID, lease: _Lease, settings: Settings
 ) -> None:
-    """Hold the set for one more slice of the report, if this sync still holds it."""
+    # Hold the set for one more slice of the report, if this sync still holds it.
     sync = await _fence(db, tenant_id, set_id, lease)
     lease.until = lease.until + sync_lease(settings)
     sync.lease_until = lease.until
@@ -578,8 +578,8 @@ def _window(sync: AdSpendSync, today: date, settings: Settings) -> tuple[date, d
 
 
 def slices(window: tuple[date, date]) -> list[tuple[date, date]]:
-    """The window in REPORT_SLICE_DAYS slices, oldest first: one report per slice keeps each
-    within REPORT_MAX_PAGES pages (a 90-day first sync is three 30-day reports)."""
+    # The window in REPORT_SLICE_DAYS slices, oldest first: one report per slice keeps each
+    # within REPORT_MAX_PAGES pages (a 90-day first sync is three 30-day reports).
     since, until = window
     parts: list[tuple[date, date]] = []
     while since <= until:
@@ -616,7 +616,7 @@ async def _record_failure(
     now: datetime,
     settings: Settings,
 ) -> AdSpendSync:
-    """Record a failed attempt, back off and free the lease; the figures stay as they are."""
+    # Record a failed attempt, back off and free the lease; the figures stay as they are.
     sync = await _fence(db, tenant_id, set_id, lease)
     failures = sync.consecutive_failures + 1
     if code is SyncErrorCode.REPORT_TOO_LARGE:
@@ -881,7 +881,7 @@ async def _pacing_event(
 
 @dataclass(frozen=True, slots=True)
 class _Report:
-    """The report with each campaign, ad and day once (Meta may repeat one across pages)."""
+    # The report with each campaign, ad and day once (Meta may repeat one across pages).
 
     campaigns: tuple[MetaCampaign, ...]
     ads: tuple[MetaAd, ...]
@@ -1267,7 +1267,7 @@ def freshness(
     settings: Settings,
     window: tuple[date, date] | None,
 ) -> AdSpendFreshness:
-    """NRC-45-style freshness of the stored figures for the set's current ad account."""
+    # NRC-45-style freshness of the stored figures for the set's current ad account.
     current = sync if sync is not None and sync.ad_account_id == account.ad_account_id else None
     paused = (
         "Ad spend sync is not switched on here (AD_SPEND_SYNC_ENABLED)."
