@@ -701,3 +701,9 @@ class GenerationRequestReason(StrEnum):
     # The text can't go in the model's prompt as it is (for example a line with a quote mark).
     IMAGE_TEXT_INVALID = "IMAGE_TEXT_INVALID"
     BRIEF_TOO_LONG = "BRIEF_TOO_LONG"
+
+
+class PolicyAlertKind(StrEnum):
+    # What a policy alert (NRC-70) is about; the frontend branches on these.
+    # Meta disapproved an ad of the ad account (effective_status DISAPPROVED).
+    META_AD_DISAPPROVED = "META_AD_DISAPPROVED"
