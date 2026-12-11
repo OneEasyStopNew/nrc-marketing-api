@@ -6,10 +6,17 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import AwareDatetime
 
-from app.api.deps import CreativeReader, DbSession, TenantCtx, require_capability
+from app.api.deps import CreativeReader, DbSession, RequestTime, TenantCtx, require_capability
 from app.auth.access import Capability, TenantContext
 from app.schemas.common import ErrorBody
-from app.schemas.studies import PlatformCapabilities, StudyPage, StudyRead, StudySnapshotPage
+from app.schemas.studies import (
+    PlatformCapabilities,
+    StudyPage,
+    StudyRead,
+    StudySearchPage,
+    StudySearchQuery,
+    StudySnapshotPage,
+)
 from app.schemas.study_admin import (
     StudyCreate,
     StudyImportReport,
@@ -120,6 +127,23 @@ async def add_study_snapshot(
     if saved.result is StudySaveResult.UNCHANGED:
         response.status_code = status.HTTP_200_OK
     return saved
+
+
+@router.post(
+    "/studies/search",
+    summary="Search the studies, one numbered page at a time",
+    description="Read-only, so no Idempotency-Key; a POST like the other list searches. Lists "
+    "the studies the caller may use, each as GET /studies gives it. availability is read at "
+    "the time of the request. approved_from and approved_to filter on the latest snapshot's "
+    "approval, as whole UTC days with both ends included; studies without an approved "
+    "snapshot match no date range and sort last by approved_at in either direction. A page "
+    "past the end returns the last page. Ties sort by study_id.",
+    responses={422: {"model": ErrorBody, "description": "Unknown field, sort or page size."}},
+)
+async def search_studies(
+    body: StudySearchQuery, ctx: CreativeReader, db: DbSession, now: RequestTime
+) -> StudySearchPage:
+    return await studies.search_studies(db, ctx, body, now)
 
 
 @router.get(

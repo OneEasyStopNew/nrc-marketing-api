@@ -74,6 +74,7 @@ from app.schemas.studies import (
     StudyAvailability,
     StudyPage,
     StudyRead,
+    StudySearchPage,
     StudySnapshotPage,
 )
 from app.schemas.study_admin import StudyImportReport, StudyImportRunPage, StudySaved
@@ -195,6 +196,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         StudyPage,
         StudyRead,
         StudySaved,
+        StudySearchPage,
         StudySnapshotPage,
         TextSetAccepted,
         TextSetRead,
