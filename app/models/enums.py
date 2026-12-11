@@ -362,8 +362,11 @@ class ModelCheckFailure(StrEnum):
     # Refused in a way retrying can't fix (configuration, rejected request); the log has the code.
     MODEL_REJECTED = "MODEL_REJECTED"
     # The call's worst-case cost was above VALIDATION_MAX_COST_USD_PER_CHECK (or the model has
-    # no known price), so it was never made.
+    # no known price), or it would take the job's calls together past that cap; never made.
     VALIDATION_COST_LIMIT = "VALIDATION_COST_LIMIT"
+    # The call's worst case would take the tenant's validation spend in the last 24 hours past
+    # VALIDATION_DAILY_BUDGET_USD_PER_TENANT, so it was never made.
+    VALIDATION_DAILY_BUDGET_REACHED = "VALIDATION_DAILY_BUDGET_REACHED"
 
 
 class SuggestionState(StrEnum):
@@ -395,6 +398,8 @@ class SuggestionFailure(StrEnum):
     DEADLINE_PASSED = "DEADLINE_PASSED"
     # The suggestion call's worst-case cost was above the per-check cap; it was never made.
     VALIDATION_COST_LIMIT = "VALIDATION_COST_LIMIT"
+    # The suggestion call would take the tenant past its daily validation budget; never made.
+    VALIDATION_DAILY_BUDGET_REACHED = "VALIDATION_DAILY_BUDGET_REACHED"
 
 
 class ValidationSpendPurpose(StrEnum):
@@ -404,6 +409,18 @@ class ValidationSpendPurpose(StrEnum):
     SUGGEST = "suggest"
     IMAGE = "image"
     OCR = "ocr"
+
+
+class ValidationSpendState(StrEnum):
+    """Where one paid validation call's reservation stands (validation_spend.state)."""
+
+    # Reserved before the call at its worst case, which is what it counts as until settled. A
+    # worker that dies mid-call leaves it here, so it keeps counting at the worst case.
+    RESERVED = "reserved"
+    # The call was made: the cost is what it was billed (or the worst case when unknown).
+    SETTLED = "settled"
+    # The call was refused before any billable work (throttled, rejected): it counts as zero.
+    RELEASED = "released"
 
 
 class CheckType(StrEnum):

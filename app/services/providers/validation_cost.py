@@ -1,12 +1,16 @@
-"""Per-check spend cap for policy validation (NRC-26, Prabhu's go-live caps of 10 Dec 2026).
+"""Spend caps for policy validation (NRC-26, Prabhu's go-live caps of 10 Dec 2026).
 
 Before every live model call (text judge, its fallback, the suggestion step, the image judge) and
 every OCR page, the worst case is priced: the prompt's input tokens, estimated from its size,
 plus the call's whole output allowance, at that model's list price. A call above
-VALIDATION_MAX_COST_USD_PER_CHECK, or with a model that has no price here, is never made: it
-raises ValidationCostLimitError and the run is stored needing review (never PASS). After a call
-the cost from the reported usage (or the estimate, when none is reported) goes to the job's
-SpendRecorder, which writes a validation_spend row.
+VALIDATION_MAX_COST_USD_PER_CHECK, or with a model that has no price here, is never made
+(ValidationCostLimitError). Otherwise the worst case is reserved in the job's SpendLedger, which
+refuses it when the job's calls together would pass that cap (ValidationCostLimitError) or the
+tenant's last 24 hours would pass VALIDATION_DAILY_BUDGET_USD_PER_TENANT
+(ValidationBudgetReachedError); a refused call is never made and the run is stored needing review
+(never PASS). After the call the reservation is settled at the cost from the reported usage (or
+the worst case, when none is reported or the call failed in a way that may be billed), or released
+when the provider refused it before any billable work.
 
 Simulated judges and OCR are never wrapped: they cost nothing and are never capped. No boto3
 here, so the API process may import the price table.
@@ -18,13 +22,15 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, Decimal
 from types import MappingProxyType
-from typing import Final
+from typing import Final, Protocol
+from uuid import UUID
 
 from app.models.enums import ValidationSpendPurpose
 from app.services.providers.base import (
+    ProviderConfigError,
     ProviderError,
-    ProviderOutputError,
-    ProviderUnavailableError,
+    ProviderRateLimitedError,
+    ProviderRejectedError,
 )
 from app.services.providers.ocr import OcrProvider, OcrResult
 from app.services.providers.text_judge import (
@@ -98,14 +104,22 @@ _PAGES_PER_IMAGE: Final = 1
 
 
 class ValidationCostLimitError(ProviderError):
-    # The call was not made: its worst case is above the per-check cap, or it has no price.
+    # The call was not made: its worst case is above the per-check cap, alone or added to what
+    # the job's earlier calls cost, or it has no price.
     code = "VALIDATION_COST_LIMIT"
+    retryable = False
+
+
+class ValidationBudgetReachedError(ProviderError):
+    # The call was not made: its worst case would take the tenant's validation spend in the last
+    # 24 hours past VALIDATION_DAILY_BUDGET_USD_PER_TENANT. The run needs review, never retried.
+    code = "VALIDATION_DAILY_BUDGET_REACHED"
     retryable = False
 
 
 @dataclass(frozen=True, slots=True)
 class SpendEntry:
-    # One paid call, as a validation_spend row records it (the worker adds tenant and job).
+    # One paid call as it is settled in its validation_spend row (the ledger knows tenant and job).
     purpose: ValidationSpendPurpose
     model_id: str
     estimate_usd_micros: int
@@ -116,7 +130,58 @@ class SpendEntry:
     pages: int | None = None
 
 
-SpendRecorder = Callable[[SpendEntry], Awaitable[None]]
+@dataclass(frozen=True, slots=True)
+class Reservation:
+    # A paid call's worst case, held against the budget until it is settled or released.
+    id: UUID
+    purpose: ValidationSpendPurpose
+    model_id: str
+    estimate_usd_micros: int
+
+
+class SpendLedger(Protocol):
+    """Where one job's paid calls are reserved and settled (validation_spend in the worker)."""
+
+    async def reserve(
+        self, purpose: ValidationSpendPurpose, model_id: str, estimate_usd_micros: int
+    ) -> Reservation:
+        """Hold the call's worst case. Raises ValidationCostLimitError (the job's calls would
+        pass the per-check cap) or ValidationBudgetReachedError (the tenant's daily budget)."""
+        ...
+
+    async def settle(self, reservation: Reservation, entry: SpendEntry) -> None: ...
+
+    async def release(self, reservation: Reservation) -> None: ...
+
+
+# Refused before any billable work: throttled, retired or denied model, rejected request.
+_NOT_BILLED: Final = (ProviderRateLimitedError, ProviderConfigError, ProviderRejectedError)
+
+
+async def _paid_call[T](
+    ledger: SpendLedger,
+    reservation: Reservation,
+    call: Callable[[], Awaitable[T]],
+    billed: Callable[[T], SpendEntry],
+) -> T:
+    # The reservation is settled or released on every way out but cancellation, which leaves it
+    # reserved: it then keeps counting at its worst case, as a call that may have been billed.
+    try:
+        result = await call()
+    except _NOT_BILLED:
+        await ledger.release(reservation)
+        raise
+    except Exception:
+        # A timeout, an unreadable answer or anything unexpected may still be billed.
+        await ledger.settle(reservation, _worst_case(reservation))
+        raise
+    await ledger.settle(reservation, billed(result))
+    return result
+
+
+def _worst_case(reservation: Reservation) -> SpendEntry:
+    estimate = reservation.estimate_usd_micros
+    return SpendEntry(reservation.purpose, reservation.model_id, estimate, estimate, False)
 
 
 def input_tokens_estimate(request: JudgeRequest, price: TokenPrice) -> int:
@@ -145,14 +210,14 @@ def ocr_estimate_usd_micros() -> int:
 
 
 class CostCappedJudge:
-    """One live model behind the per-check cap: priced before the call, recorded after."""
+    """One live model behind the spend caps: priced and reserved before the call, settled after."""
 
     is_simulated = False
 
-    def __init__(self, inner: TextJudge, cap_usd_micros: int, record: SpendRecorder) -> None:
+    def __init__(self, inner: TextJudge, cap_usd_micros: int, ledger: SpendLedger) -> None:
         self.inner = inner
         self._cap = cap_usd_micros
-        self._record = record
+        self._ledger = ledger
 
     @property
     def model_id(self) -> str:
@@ -178,14 +243,13 @@ class CostCappedJudge:
                 else f"No price is known for {self.model_id}, so its cost can't be capped"
             )
         purpose = ValidationSpendPurpose(request.purpose)
-        try:
-            reply = await self.inner.judge(request)
-        except ProviderUnavailableError, ProviderOutputError:
-            # A timeout or an unreadable answer may still be billed: count the worst case.
-            await self._record(SpendEntry(purpose, self.model_id, estimate, estimate, False))
-            raise
-        await self._record(_entry(purpose, reply, estimate))
-        return reply
+        reservation = await self._ledger.reserve(purpose, self.model_id, estimate)
+        return await _paid_call(
+            self._ledger,
+            reservation,
+            lambda: self.inner.judge(request),
+            lambda reply: _entry(purpose, reply, estimate),
+        )
 
 
 def _entry(purpose: ValidationSpendPurpose, reply: JudgeReply, estimate: int) -> SpendEntry:
@@ -206,15 +270,15 @@ def _entry(purpose: ValidationSpendPurpose, reply: JudgeReply, estimate: int) ->
 
 
 class CostCappedOcr:
-    """Live OCR behind the per-check cap: one page priced before the read, recorded after."""
+    """Live OCR behind the spend caps: one page reserved before the read, settled after."""
 
     is_simulated = False
 
-    def __init__(self, inner: OcrProvider, cap_usd_micros: int, record: SpendRecorder) -> None:
+    def __init__(self, inner: OcrProvider, cap_usd_micros: int, ledger: SpendLedger) -> None:
         self.inner = inner
         self.engine_version = inner.engine_version
         self._cap = cap_usd_micros
-        self._record = record
+        self._ledger = ledger
 
     def __repr__(self) -> str:
         return f"CostCappedOcr({self.inner!r}, cap_usd_micros={self._cap})"
@@ -226,44 +290,47 @@ class CostCappedOcr:
                 "validation OCR refused estimate_usd_micros=%s cap=%s", estimate, self._cap
             )
             raise ValidationCostLimitError("The OCR page is above the per-check cost cap")
-        try:
-            result = await self.inner.read(image)
-        except ProviderUnavailableError, ProviderOutputError:
-            await self._record(_ocr_entry(estimate, _PAGES_PER_IMAGE, reported=False))
-            raise
-        await self._record(_ocr_entry(estimate, result.pages, reported=True))
-        return result
+        reservation = await self._ledger.reserve(
+            ValidationSpendPurpose.OCR, TEXTRACT_MODEL_ID, estimate
+        )
+        return await _paid_call(
+            self._ledger,
+            reservation,
+            lambda: self.inner.read(image),
+            lambda result: _ocr_entry(estimate, result.pages),
+        )
 
 
-def _ocr_entry(estimate: int, pages: int, *, reported: bool) -> SpendEntry:
+def _ocr_entry(estimate: int, pages: int) -> SpendEntry:
     return SpendEntry(
         ValidationSpendPurpose.OCR,
         TEXTRACT_MODEL_ID,
         estimate,
         usd_micros(TEXTRACT_USD_PER_PAGE * pages),
-        reported,
+        True,
         pages=pages,
     )
 
 
 def capped_judge(
-    judge: TextJudge | None, cap_usd_micros: int, record: SpendRecorder
+    judge: TextJudge | None, cap_usd_micros: int, ledger: SpendLedger
 ) -> TextJudge | None:
-    """The judge with every live model behind the cap (a fallback's model at its own price).
-    A simulated judge, or none, is returned as it is."""
+    """The judge with every live model behind the caps (a fallback's model at its own price, and
+    reserved only if the first model is given up on). A simulated judge, or none, is returned
+    as it is."""
     if judge is None or judge.is_simulated:
         return judge
     if isinstance(judge, FallbackTextJudge):
         return FallbackTextJudge(
-            CostCappedJudge(judge.primary, cap_usd_micros, record),
-            CostCappedJudge(judge.fallback, cap_usd_micros, record),
+            CostCappedJudge(judge.primary, cap_usd_micros, ledger),
+            CostCappedJudge(judge.fallback, cap_usd_micros, ledger),
         )
-    return CostCappedJudge(judge, cap_usd_micros, record)
+    return CostCappedJudge(judge, cap_usd_micros, ledger)
 
 
 def capped_ocr(
-    ocr: OcrProvider | None, cap_usd_micros: int, record: SpendRecorder
+    ocr: OcrProvider | None, cap_usd_micros: int, ledger: SpendLedger
 ) -> OcrProvider | None:
     if ocr is None or ocr.is_simulated:
         return ocr
-    return CostCappedOcr(ocr, cap_usd_micros, record)
+    return CostCappedOcr(ocr, cap_usd_micros, ledger)

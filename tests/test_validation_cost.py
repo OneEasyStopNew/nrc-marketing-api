@@ -17,7 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.core.config import Settings, get_settings
 from app.models.enums import ModelCheckFailure, ValidationSpendPurpose
 from app.services import rules
-from app.services.providers.base import ProviderConfigError, ProviderUnavailableError
+from app.services.providers.base import (
+    ProviderConfigError,
+    ProviderRateLimitedError,
+    ProviderRejectedError,
+    ProviderUnavailableError,
+)
 from app.services.providers.ocr import OcrResult, OcrWord, SimulatedOcr, parse_textract
 from app.services.providers.text_judge import (
     CLAUDE_SONNET_4_6_MODEL_ID,
@@ -28,18 +33,22 @@ from app.services.providers.text_judge import (
     JudgeReply,
     JudgeRequest,
     SimulatedTextJudge,
+    TextJudge,
 )
 from app.services.providers.validation_cost import (
     MODEL_PRICES,
     TEXTRACT_MODEL_ID,
     CostCappedJudge,
+    Reservation,
     SpendEntry,
+    ValidationBudgetReachedError,
     ValidationCostLimitError,
     capped_judge,
     capped_ocr,
     estimate_usd_micros,
     ocr_estimate_usd_micros,
 )
+from app.services.validation_spend import JobSpendLedger
 from app.services.validations import JOB_KIND_BY_INPUT, VALIDATION_RUN_EVENT
 from app.workers.connector import JobRunHandler, ValidationJobHandler, run_once
 from scripts.import_policy_graph import PolicyGraphImport, load_synthetic_graph
@@ -116,10 +125,23 @@ class FakeModel:
 
 @dataclass
 class Recorded:
+    # An in-memory SpendLedger that admits every reservation; entries are the settled calls.
     entries: list[SpendEntry] = field(default_factory=list)
+    reserved: list[Reservation] = field(default_factory=list)
+    released: list[Reservation] = field(default_factory=list)
 
-    async def __call__(self, entry: SpendEntry) -> None:
+    async def reserve(
+        self, purpose: ValidationSpendPurpose, model_id: str, estimate_usd_micros: int
+    ) -> Reservation:
+        reservation = Reservation(uuid4(), purpose, model_id, estimate_usd_micros)
+        self.reserved.append(reservation)
+        return reservation
+
+    async def settle(self, reservation: Reservation, entry: SpendEntry) -> None:
         self.entries.append(entry)
+
+    async def release(self, reservation: Reservation) -> None:
+        self.released.append(reservation)
 
 
 def _micros(usd: str) -> int:
@@ -290,7 +312,7 @@ def _worker_settings(**update: Any) -> Settings:
     return get_settings().model_copy(update={"validation_model_mode": "live", **update})
 
 
-async def _work(sessions: Sessions, model: FakeModel, settings: Settings) -> None:
+async def _work(sessions: Sessions, model: TextJudge, settings: Settings) -> None:
     handler = ValidationJobHandler(judge=model)
     await run_once(
         sessions,
@@ -359,7 +381,8 @@ async def _spend_rows(connection: AsyncConnection, tenant_id: UUID) -> list[Any]
     return await owner_sql(
         connection,
         tenant_id,
-        "SELECT job_id, purpose, model_id, cost_usd_micros, usage_reported FROM validation_spend",
+        "SELECT job_id, purpose, model_id, cost_usd_micros, usage_reported, state"
+        " FROM validation_spend",
     )
 
 
@@ -405,6 +428,7 @@ async def test_a_live_job_under_the_cap_records_its_cost_for_its_tenant_only(
         (run_id, "judge", MISTRAL_LARGE_3_MODEL_ID, 2050)
     }
     assert len(rows) == model.calls
+    assert {r.state for r in rows} == {"settled"}
     # Forced RLS: as the API's role, the other tenant sees none of them.
     await as_role(connection, APP_ROLE)
     await bind_test_tenant(connection, world.b.tenant_id)
@@ -455,8 +479,8 @@ async def test_the_api_role_can_only_read_spend(
     sql = {
         "INSERT": (
             "INSERT INTO validation_spend (id, tenant_id, job_id, purpose, model_id,"
-            " estimate_usd_micros, cost_usd_micros, usage_reported)"
-            " VALUES (gen_random_uuid(), :t, :j, 'judge', 'm', 0, 0, true)"
+            " estimate_usd_micros, cost_usd_micros, usage_reported, state)"
+            " VALUES (gen_random_uuid(), :t, :j, 'judge', 'm', 0, 0, true, 'settled')"
         ),
         "UPDATE": "UPDATE validation_spend SET cost_usd_micros = 0",
         "DELETE": "DELETE FROM validation_spend",
@@ -487,14 +511,49 @@ async def test_spend_records_are_forced_row_level_security_tables(
     )
 
     assert [tuple(row) for row in rows] == [(True, True, 1, False, False)]
+    # The worker settles a reservation, so it may update what settling writes and nothing else.
+    columns = await owner_sql(
+        connection,
+        world.a.tenant_id,
+        "SELECT a.attname,"
+        " has_column_privilege('marketing_worker', 'validation_spend', a.attname, 'UPDATE') AS w,"
+        " has_column_privilege('marketing_app', 'validation_spend', a.attname, 'UPDATE') AS api"
+        " FROM pg_attribute a WHERE a.attrelid = 'validation_spend'::regclass AND a.attnum > 0"
+        " AND NOT a.attisdropped",
+    )
+    assert {row.attname for row in columns if row.w} == {
+        "state",
+        "model_id",
+        "input_tokens",
+        "output_tokens",
+        "pages",
+        "cost_usd_micros",
+        "usage_reported",
+        "settled_at",
+    }
+    assert not any(row.api for row in columns)
 
 
 # ---- The daily budget per tenant (API admission).
 
 
 async def _seed_spend(connection: AsyncConnection, tenant_id: UUID, cost_usd_micros: int) -> UUID:
-    # A finished live job on the tenant's first creative version and one spend row for it,
-    # written as the owner.
+    # A finished live job on the tenant's first creative version and one settled spend row for
+    # it, written as the owner.
+    job_id = await _seed_job(connection, tenant_id)
+    await owner_sql(
+        connection,
+        tenant_id,
+        "INSERT INTO validation_spend (id, tenant_id, job_id, purpose, model_id,"
+        " estimate_usd_micros, cost_usd_micros, usage_reported, state)"
+        " VALUES (gen_random_uuid(), :t, :j, 'judge', :m, :c, :c, true, 'settled')",
+        {"t": tenant_id, "j": job_id, "m": MISTRAL_LARGE_3_MODEL_ID, "c": cost_usd_micros},
+    )
+    return job_id
+
+
+async def _seed_job(connection: AsyncConnection, tenant_id: UUID) -> UUID:
+    # A finished brief job on the tenant's first creative version, written as the owner.
     job_id = uuid4()
     await owner_sql(
         connection,
@@ -507,14 +566,6 @@ async def _seed_spend(connection: AsyncConnection, tenant_id: UUID, cost_usd_mic
         " ON s.tenant_id = v.tenant_id AND s.id = v.study_snapshot_id"
         " WHERE v.tenant_id = :t LIMIT 1",
         {"j": job_id, "t": tenant_id},
-    )
-    await owner_sql(
-        connection,
-        tenant_id,
-        "INSERT INTO validation_spend (id, tenant_id, job_id, purpose, model_id,"
-        " estimate_usd_micros, cost_usd_micros, usage_reported)"
-        " VALUES (gen_random_uuid(), :t, :j, 'judge', :m, :c, :c, true)",
-        {"t": tenant_id, "j": job_id, "m": MISTRAL_LARGE_3_MODEL_ID, "c": cost_usd_micros},
     )
     return job_id
 
@@ -594,3 +645,168 @@ async def test_simulator_mode_is_never_refused_for_the_budget(
     get_settings.cache_clear()
 
     assert (await _validate(client, auth, world, creative)).status_code == 202
+
+
+# ---- The per-call reservation: every paid call reserves its worst case before it is made.
+
+
+def _ledger(
+    sessions: Sessions, tenant_id: UUID, job_id: UUID, *, cap: int, budget: int
+) -> JobSpendLedger:
+    return JobSpendLedger(sessions, tenant_id, job_id, cap_usd_micros=cap, budget_usd_micros=budget)
+
+
+async def _job_rows(connection: AsyncConnection, tenant_id: UUID, job_id: UUID) -> list[Any]:
+    return await owner_sql(
+        connection,
+        tenant_id,
+        "SELECT state, estimate_usd_micros, cost_usd_micros, settled_at IS NOT NULL AS done"
+        " FROM validation_spend WHERE job_id = :j",
+        {"j": job_id},
+    )
+
+
+async def _window_total(connection: AsyncConnection, tenant_id: UUID) -> int:
+    rows = await owner_sql(
+        connection,
+        tenant_id,
+        "SELECT coalesce(sum(cost_usd_micros), 0) AS total FROM validation_spend"
+        " WHERE tenant_id = :t AND created_at >= now() - interval '24 hours'",
+        {"t": tenant_id},
+    )
+    return int(rows[0].total)
+
+
+async def test_a_fallback_that_would_pass_the_budget_is_never_called(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    run_id = await _queued(client, auth, world)
+    await _seed_spend(connection, world.a.tenant_id, _micros("14.90"))
+    # $0.02 of the budget left: Mistral's worst case (well under a cent) fits, Sonnet 4.6's
+    # doesn't ($0.033 for the 2,000 output tokens alone). A $1 cap keeps the per-check cap
+    # out of it.
+    settings = _worker_settings(
+        validation_max_cost_usd_per_check=Decimal(1),
+        validation_daily_budget_usd_per_tenant=Decimal("14.92"),
+    )
+    primary = FakeModel(MISTRAL_LARGE_3_MODEL_ID, errors=[ProviderConfigError("retired")] * 5)
+    fallback = FakeModel(CLAUDE_SONNET_4_6_MODEL_ID)
+
+    await _work(sessions, FallbackTextJudge(primary, fallback), settings)
+    done = await _stored(client, auth, world, run_id)
+
+    assert primary.calls >= 1
+    assert fallback.calls == 0
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    reasons = {r["reason"] for r in done["rule_results"] if r["result"] == "UNABLE_TO_ASSESS"}
+    assert reasons == {
+        rules.MODEL_CHECK_FAILED.format(failure=ModelCheckFailure.VALIDATION_DAILY_BUDGET_REACHED)
+    }
+    # The retired first model billed nothing, so its reservation was released; the refused
+    # fallback left no row.
+    rows = await _job_rows(connection, world.a.tenant_id, UUID(run_id))
+    assert {(r.state, r.cost_usd_micros, r.done) for r in rows} == {("released", 0, True)}
+    assert await _window_total(connection, world.a.tenant_id) == _micros("14.90")
+
+
+async def test_the_per_check_cap_counts_every_call_of_the_job(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    await _creative(client, auth, world.a.tenant_id, world.a.study_id)
+    job_id = await _seed_job(connection, world.a.tenant_id)
+    other_job_id = await _seed_job(connection, world.a.tenant_id)
+    estimate = estimate_usd_micros(MISTRAL_LARGE_3_MODEL_ID, SMALL)
+    assert estimate is not None
+    # One call fits the cap on its own; two together don't. No usage reported: each call is
+    # settled at its worst case.
+    cap = estimate * 3 // 2
+    budget = _micros("15")
+    model = FakeModel(MISTRAL_LARGE_3_MODEL_ID, input_tokens=None, output_tokens=None)
+    ledger = _ledger(sessions, world.a.tenant_id, job_id, cap=cap, budget=budget)
+    judge = CostCappedJudge(model, cap, ledger)
+
+    await judge.judge(SMALL)
+    with pytest.raises(ValidationCostLimitError, match="past the per-check cost cap"):
+        await judge.judge(SMALL)
+
+    assert model.calls == 1
+    rows = await _job_rows(connection, world.a.tenant_id, job_id)
+    assert [(r.state, r.cost_usd_micros) for r in rows] == [("settled", estimate)]
+    # Another job of the same tenant has a cap of its own.
+    other_ledger = _ledger(sessions, world.a.tenant_id, other_job_id, cap=cap, budget=budget)
+    await CostCappedJudge(model, cap, other_ledger).judge(SMALL)
+    assert model.calls == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "state", "billed"),
+    [
+        (ProviderRateLimitedError("throttled"), "released", False),
+        (ProviderRejectedError("bad request"), "released", False),
+        (ProviderConfigError("access denied"), "released", False),
+        (ProviderUnavailableError("timed out"), "settled", True),
+        (RuntimeError("unexpected"), "settled", True),
+    ],
+)
+async def test_a_failed_call_releases_or_settles_its_reservation(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    error: Exception,
+    state: str,
+    billed: bool,
+) -> None:
+    # Refused before any billable work: released to zero. Anything that may have been billed:
+    # settled at the worst case. Never left reserved.
+    await _creative(client, auth, world.a.tenant_id, world.a.study_id)
+    job_id = await _seed_job(connection, world.a.tenant_id)
+    model = FakeModel(MISTRAL_LARGE_3_MODEL_ID, errors=[error])
+    cap = _micros("0.05")
+    ledger = _ledger(sessions, world.a.tenant_id, job_id, cap=cap, budget=_micros("15"))
+
+    with pytest.raises(type(error), match=str(error)):
+        await CostCappedJudge(model, cap, ledger).judge(SMALL)
+
+    (row,) = await _job_rows(connection, world.a.tenant_id, job_id)
+    assert (row.state, row.done) == (state, True)
+    assert row.cost_usd_micros == (row.estimate_usd_micros if billed else 0)
+
+
+async def test_calls_stop_at_the_daily_budget_and_spend_never_passes_it(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    await _creative(client, auth, world.a.tenant_id, world.a.study_id)
+    await _creative(client, auth, world.b.tenant_id, world.b.study_id, "creator-b")
+    # Another tenant's spend never counts.
+    await _seed_spend(connection, world.b.tenant_id, _micros("100"))
+    estimate = estimate_usd_micros(MISTRAL_LARGE_3_MODEL_ID, SMALL)
+    assert estimate is not None
+    budget = estimate * 3 + estimate // 2
+    cap = _micros("0.05")
+    model = FakeModel(MISTRAL_LARGE_3_MODEL_ID, input_tokens=None, output_tokens=None)
+    refused = 0
+
+    for _ in range(5):
+        job_id = await _seed_job(connection, world.a.tenant_id)
+        ledger = _ledger(sessions, world.a.tenant_id, job_id, cap=cap, budget=budget)
+        try:
+            await CostCappedJudge(model, cap, ledger).judge(SMALL)
+        except ValidationBudgetReachedError:
+            refused += 1
+
+    assert (model.calls, refused) == (3, 2)
+    assert await _window_total(connection, world.a.tenant_id) == estimate * 3 <= budget

@@ -20,7 +20,6 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from types import MappingProxyType
 from typing import Final, Protocol, runtime_checkable
 from uuid import UUID
@@ -31,7 +30,6 @@ from opentelemetry.instrumentation.utils import suppress_instrumentation
 from opentelemetry.trace import SpanKind, Tracer
 from pydantic import SecretStr
 from sqlalchemy import ARRAY, Row, Text, Update, bindparam, func, select, text, update
-from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm.attributes import set_committed_value
 
@@ -46,7 +44,7 @@ from app.core.tracing import (
     tracing_enabled,
 )
 from app.db.session import bind_tenant, create_engine, create_sessionmaker
-from app.models import Job, OutboxEvent, ValidationSpend
+from app.models import Job, OutboxEvent
 from app.models.enums import ExecutionState, JobStage
 from app.models.jobs import FAILURE_MESSAGE_MAX_CHARS, ReservationState
 from app.schemas.jobs import JobKind
@@ -112,15 +110,11 @@ from app.services.providers.text_judge import (
     suggestion_judge_from_settings,
     text_judge_from_settings,
 )
-from app.services.providers.validation_cost import (
-    SpendEntry,
-    SpendRecorder,
-    capped_judge,
-    capped_ocr,
-)
+from app.services.providers.validation_cost import capped_judge, capped_ocr
 from app.services.publications import PUBLICATION_EVENT
 from app.services.spend import usd_micros as _usd_micros
 from app.services.storage import ObjectStorage
+from app.services.validation_spend import JobSpendLedger
 from app.services.validations import (
     IMAGE_JOB_KIND,
     TEXT_SUGGESTION_JOB_KIND,
@@ -221,9 +215,9 @@ class Step:
     event_attempts: int
     # Renews this worker's lease; raises LeaseLostError if another worker owns the event.
     heartbeat: Callable[[AsyncSession], Awaitable[None]]
-    # Writes what one paid validation call cost (tenant id, job id, entry), in its own
-    # transaction (record_validation_spend).
-    record_spend: Callable[[UUID, UUID, SpendEntry], Awaitable[None]]
+    # Sessions for writes that must outlive the step's transaction: the validation spend
+    # ledger reserves and settles each paid call in its own (app.services.validation_spend).
+    sessions: async_sessionmaker[AsyncSession]
 
 
 @dataclass(frozen=True, slots=True)
@@ -690,9 +684,9 @@ class ValidationJobHandler:
     async def handle(self, db: AsyncSession, job: Job, step: Step) -> float | None:
         judge, suggestion_judge, provider = self._dependencies(step.settings)
         if step.settings.validation_model_mode == "live":
-            cap, record = _spend_guard(step, job)
-            judge = capped_judge(judge, cap, record)
-            suggestion_judge = capped_judge(suggestion_judge, cap, record)
+            cap, ledger = _spend_guard(step, job)
+            judge = capped_judge(judge, cap, ledger)
+            suggestion_judge = capped_judge(suggestion_judge, cap, ledger)
         try:
             if job.kind == TEXT_SUGGESTION_JOB_KIND:
                 return await text_suggestions.run(
@@ -765,10 +759,10 @@ class ImageValidationHandler:
         deps = self._dependencies(step.settings)
         ocr, text_judge, image_judge = deps.ocr, deps.text_judge, deps.image_judge
         if step.settings.image_validation_mode == "live":
-            cap, record = _spend_guard(step, job)
-            ocr = capped_ocr(ocr, cap, record)
-            text_judge = capped_judge(text_judge, cap, record)
-            image_judge = capped_judge(image_judge, cap, record)
+            cap, ledger = _spend_guard(step, job)
+            ocr = capped_ocr(ocr, cap, ledger)
+            text_judge = capped_judge(text_judge, cap, ledger)
+            image_judge = capped_judge(image_judge, cap, ledger)
         try:
             return await image_validation_jobs.run(
                 db,
@@ -817,45 +811,16 @@ class ImageValidationHandler:
         return self._built[1]
 
 
-def _spend_guard(step: Step, job: Job) -> tuple[int, SpendRecorder]:
-    # Live validation only: the per-check cap and where this job's calls are recorded.
+def _spend_guard(step: Step, job: Job) -> tuple[int, JobSpendLedger]:
+    # Live validation only: the per-check cap, and the ledger that reserves each of this job's
+    # paid calls against that cap and the tenant's daily budget before it is made.
     cap = _usd_micros(step.settings.validation_max_cost_usd_per_check)
-    return cap, partial(step.record_spend, job.tenant_id, job.id)
-
-
-async def record_validation_spend(
-    sessions: async_sessionmaker[AsyncSession], tenant_id: UUID, job_id: UUID, entry: SpendEntry
-) -> None:
-    # Its own short transaction, so a billed call stays recorded when the job's step rolls back
-    # (a lost lease). A failed write is logged, not raised: retrying the job would pay again.
-    try:
-        async with sessions() as db:
-            await bind_tenant(db, tenant_id)
-            db.add(
-                ValidationSpend(
-                    tenant_id=tenant_id,
-                    job_id=job_id,
-                    purpose=entry.purpose,
-                    model_id=entry.model_id,
-                    input_tokens=entry.input_tokens,
-                    output_tokens=entry.output_tokens,
-                    pages=entry.pages,
-                    estimate_usd_micros=entry.estimate_usd_micros,
-                    cost_usd_micros=entry.cost_usd_micros,
-                    usage_reported=entry.usage_reported,
-                )
-            )
-            await db.commit()
-    except SQLAlchemyError:
-        logger.exception("validation spend not recorded job=%s tenant=%s", job_id, tenant_id)
-        return
-    logger.info(
-        "validation spend job=%s tenant=%s purpose=%s model=%s cost_usd_micros=%s",
-        job_id,
-        tenant_id,
-        entry.purpose.value,
-        entry.model_id,
-        entry.cost_usd_micros,
+    return cap, JobSpendLedger(
+        step.sessions,
+        job.tenant_id,
+        job.id,
+        cap_usd_micros=cap,
+        budget_usd_micros=_usd_micros(step.settings.validation_daily_budget_usd_per_tenant),
     )
 
 
@@ -1126,7 +1091,7 @@ async def _handle_event(
         run.now or datetime.now(UTC),
         leased.attempts,
         heartbeat,
-        partial(record_validation_spend, run.sessions),
+        run.sessions,
     )
     try:
         if handler is None:

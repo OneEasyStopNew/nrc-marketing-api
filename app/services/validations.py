@@ -97,6 +97,7 @@ from app.services.providers.ocr import engine_version_for
 from app.services.providers.text_judge import image_judge_model_id, judge_model_id
 from app.services.spend import usd_micros
 from app.services.uploads import authorization_status
+from app.services.validation_spend import BUDGET_WINDOW
 
 VALIDATE_ROUTE: Final = "POST /validations"
 # Postgres "query_canceled": a statement hit statement_timeout.
@@ -127,9 +128,6 @@ IMAGE_JOB_KIND: Final = "image_validation"
 # same per-tenant limit.
 TEXT_SUGGESTION_JOB_KIND: Final = "text_suggestion"
 VALIDATION_JOB_KINDS: Final = (*INPUT_BY_JOB_KIND, TEXT_SUGGESTION_JOB_KIND)
-# The window of VALIDATION_DAILY_BUDGET_USD_PER_TENANT: rolling, like the generation credit
-# ceiling's (GENERATION_DAILY_CREDIT_CEILING_PER_TENANT).
-BUDGET_WINDOW: Final = timedelta(hours=24)
 # Its own outbox event type, so validation never queues behind (or runs with) paid generation.
 VALIDATION_RUN_EVENT: Final = "validation.run"
 # Only a definite result is reused. PASS and FAIL always are. NEEDS_REVIEW is when nothing in it
@@ -1009,9 +1007,11 @@ async def check_daily_image_quota(
 async def check_daily_budget(
     db: AsyncSession, tenant_id: UUID, settings: Settings, needed: int = 1, *, live: bool
 ) -> None:
-    """Refuse new paid jobs when the tenant's validation spend recorded in the last 24 hours, plus
-    the worst case of its queued or running jobs and of the new ones (each priced at
-    VALIDATION_MAX_COST_USD_PER_CHECK), passes VALIDATION_DAILY_BUDGET_USD_PER_TENANT.
+    """Refuse new paid jobs when the tenant's validation spend in the last 24 hours (reserved
+    calls at their worst case), plus the worst case of its queued or running jobs and of the new
+    ones (each priced at VALIDATION_MAX_COST_USD_PER_CHECK), passes
+    VALIDATION_DAILY_BUDGET_USD_PER_TENANT. An early refusal only: the worker reserves every
+    paid call against the same budget before making it (app.services.validation_spend).
 
     Call under admission_lock, after check_active_limit. `live`: the jobs will call paid models;
     simulated and model-off runs record nothing and are never capped.

@@ -24,6 +24,7 @@ from app.models.enums import (
     SuggestionState,
     ValidationInputKind,
     ValidationSpendPurpose,
+    ValidationSpendState,
     enum_column,
 )
 
@@ -167,16 +168,25 @@ class TextSuggestion(Base):
 
 
 class ValidationSpend(Base):
-    """What one paid call of a validation job cost (NRC-26 spend caps): a model call or an OCR
-    page. Insert-only: the worker adds a row after each live call; the API reads the last 24 hours
-    for the daily budget and nobody updates or deletes them. No row for simulated calls."""
+    """One paid call of a validation job (NRC-26 spend caps): a model call or an OCR page.
+
+    The worker inserts the row before the call, reserved at its worst case, under a per-tenant
+    lock and only if it fits the daily budget and the job's per-check cap
+    (app.services.validation_spend); after the call it settles the row at the billed cost, or
+    releases it to zero when nothing was billed. The API reads the last 24 hours for the daily
+    budget. Nobody deletes a row. No row for simulated calls.
+    """
 
     __tablename__ = "validation_spend"
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id", "job_id"], ["jobs.tenant_id", "jobs.id"]),
         CheckConstraint("cost_usd_micros >= 0", name="cost_not_negative"),
         CheckConstraint("estimate_usd_micros >= 0", name="estimate_not_negative"),
+        CheckConstraint(
+            "state <> 'released' OR cost_usd_micros = 0", name="released_costs_nothing"
+        ),
         Index("ix_validation_spend_tenant_id_created_at", "tenant_id", "created_at"),
+        Index("ix_validation_spend_tenant_id_job_id", "tenant_id", "job_id"),
     )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
@@ -188,9 +198,12 @@ class ValidationSpend(Base):
     input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
     pages: Mapped[int | None]
-    # The worst case checked before the call, and the cost: from the reported usage, or the
-    # estimate when the provider reported none (usage_reported false).
+    # The worst case reserved before the call, and what the row counts against the budget: the
+    # worst case while reserved; once settled, the cost from the reported usage (or the worst
+    # case when the provider reported none, usage_reported false); zero once released.
     estimate_usd_micros: Mapped[int] = mapped_column(BigInteger)
     cost_usd_micros: Mapped[int] = mapped_column(BigInteger)
     usage_reported: Mapped[bool]
+    state: Mapped[ValidationSpendState] = mapped_column(enum_column(ValidationSpendState))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
