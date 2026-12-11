@@ -47,6 +47,7 @@
       "outcome": null,
       "is_current": true,
       "irb_needed": null,
+      "irb_suspected": false,
       "gates": [],
       "fields": [
         {
@@ -171,6 +172,7 @@
       "outcome": "FAIL",
       "is_current": true,
       "irb_needed": null,
+      "irb_suspected": false,
       "gates": [
         {
           "gate": "completeness",

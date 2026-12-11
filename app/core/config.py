@@ -488,6 +488,12 @@ class Settings(RetrievalSettings):
     # Judge calls per validation when the answer fails verification (provider errors are retried
     # by the job, not here).
     validation_model_max_attempts: int = Field(default=2, ge=1, le=3)
+    # "Check IRB" (NRC-67): one more judge call per checked text, asking for names the IRB lists
+    # miss. Needs VALIDATION_MODEL_MODE on; its result only suggests, never changes an outcome.
+    # Temporary switch: owner Firoz; off until the labelled cases pass, removed after the go-live
+    # review of NRC-67. To undo: delete this setting, the "irb_model" part of reuse_key, the
+    # branch in the validation and image jobs and its tests (the off-path tests stay until then).
+    irb_model_check: bool = False
     # A validation job's tries after throttling or timeouts, and how long it may take in all;
     # after either, the run is stored as needing review (never PASS).
     validation_job_max_attempts: int = Field(default=5, ge=1, le=20)

@@ -236,6 +236,7 @@ async def get_text_set(db: AsyncSession, ctx: TenantContext, text_set_id: UUID) 
         not_provided=empty,
         suggestions=_suggestions(stored, state),
         irb_needed=irb_flag.any_needed(field.irb_flag for field in fields),
+        irb_suspected=irb_flag.any_suspected(field.irb_flag for field in fields),
     )
 
 

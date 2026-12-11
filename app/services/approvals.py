@@ -230,6 +230,7 @@ async def get_manifest(
         adjudications_required=evaluation.adjudications_required,
         latest_sequence=0 if latest is None else latest.sequence,
         irb_needed=irb_flag.any_needed(item.irb_flag for item in irb_flags),
+        irb_suspected=irb_flag.any_suspected(item.irb_flag for item in irb_flags),
         irb_flags=irb_flags,
     )
 

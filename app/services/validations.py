@@ -87,6 +87,7 @@ from app.schemas.validations import (
 from app.services import (
     idempotency,
     irb_flag,
+    irb_judging,
     irb_rules,
     judging,
     policies,
@@ -671,6 +672,8 @@ def reuse_key(
         "judge": judge_model_id(settings),
         "judge_fallback": settings.bedrock_validation_fallback_model_id,
         "prompt": judging.PROMPT_TEMPLATE_VERSION,
+        # The "Check IRB" suggestions are part of the stored result (NRC-67).
+        "irb_model": irb_judging.IRB_PROMPT_TEMPLATE_VERSION if settings.irb_model_check else None,
         "embedding": f"{settings.embedding_mode}:{settings.bedrock_embedding_model_id}",
         "retrieval": {
             "max_hops": settings.policy_retrieval_max_hops,

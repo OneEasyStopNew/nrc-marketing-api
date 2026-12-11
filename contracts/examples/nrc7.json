@@ -202,7 +202,9 @@
             "rule_id": "IRB-01",
             "rule_version": 1
           }
-        ]
+        ],
+        "suspected": [],
+        "model_check": "NOT_RUN"
       },
       "gates": [
         {

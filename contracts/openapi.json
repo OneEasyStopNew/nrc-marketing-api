@@ -21336,6 +21336,12 @@
             "title": "Irb Needed",
             "description": "\"Needs IRB\" (NRC-67): true when any required run carries the flag. A notice beside approvable: it never blocks, adds no adjudication and is not part of the manifest hash. Null when no required run has been checked for it."
           },
+          "irb_suspected": {
+            "type": "boolean",
+            "title": "Irb Suspected",
+            "description": "\"Check IRB\": true when the model suggests a name on no list in any required run (see irb_flags[].irb_flag.suspected). A suggestion for the reviewer: it never blocks and never sets irb_needed.",
+            "default": false
+          },
           "irb_flags": {
             "items": {
               "$ref": "#/components/schemas/ReviewIrbFlag"
@@ -27161,6 +27167,19 @@
             },
             "type": "array",
             "title": "Terms"
+          },
+          "suspected": {
+            "items": {
+              "$ref": "#/components/schemas/IrbSuspicion"
+            },
+            "type": "array",
+            "title": "Suspected",
+            "description": "Names the model suggests, not on any list. Empty when the model check did not run or found none (see model_check)."
+          },
+          "model_check": {
+            "$ref": "#/components/schemas/IrbModelCheck",
+            "description": "Whether the model's reading ran. A flag stored before it existed reads NOT_RUN.",
+            "default": "NOT_RUN"
           }
         },
         "type": "object",
@@ -27170,7 +27189,16 @@
           "terms"
         ],
         "title": "IrbFlag",
-        "description": "\"Needs IRB\": a notice beside the outcome. It never changes the outcome or blocks."
+        "description": "\"Needs IRB\": a notice beside the outcome. It never changes the outcome or blocks.\n\nneeded is certain: the lists, the study's sponsor or terms, or its every-post setting.\nsuspected is what the model thinks, for a reviewer to check; it never sets needed."
+      },
+      "IrbModelCheck": {
+        "type": "string",
+        "enum": [
+          "NOT_RUN",
+          "DONE",
+          "UNAVAILABLE"
+        ],
+        "title": "IrbModelCheck"
       },
       "IrbReason": {
         "type": "string",
@@ -27179,6 +27207,44 @@
           "STUDY_SETTING"
         ],
         "title": "IrbReason"
+      },
+      "IrbSuspicion": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "The words as they appear in the text."
+          },
+          "span": {
+            "$ref": "#/components/schemas/TextSpan"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/IrbSuspicionKind"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "One sentence from the model: why it looks like this kind."
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "span",
+          "kind",
+          "reason"
+        ],
+        "title": "IrbSuspicion",
+        "description": "A name the model thinks may need IRB review. A suggestion for the reviewer, never a fact."
+      },
+      "IrbSuspicionKind": {
+        "type": "string",
+        "enum": [
+          "MEDICATION",
+          "LABORATORY",
+          "SPONSOR"
+        ],
+        "title": "IrbSuspicionKind"
       },
       "IrbTerm": {
         "properties": {
@@ -35553,6 +35619,12 @@
             ],
             "title": "Irb Needed",
             "description": "True when any field has an IRB flag (see each field's irb_flag for the words); false when every field was checked and none has; null when no field has been checked for it yet."
+          },
+          "irb_suspected": {
+            "type": "boolean",
+            "title": "Irb Suspected",
+            "description": "\"Check IRB\": true when the model suggests a name in any field that is on no list (see each field's irb_flag.suspected). A suggestion for the reviewer; it never sets irb_needed.",
+            "default": false
           }
         },
         "type": "object",

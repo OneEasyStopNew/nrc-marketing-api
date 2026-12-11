@@ -204,6 +204,12 @@ class ApprovalManifestRead(ApiModel):
         "beside approvable: it never blocks, adds no adjudication and is not part of the "
         "manifest hash. Null when no required run has been checked for it.",
     )
+    irb_suspected: bool = Field(
+        default=False,
+        description='"Check IRB": true when the model suggests a name on no list in any required '
+        "run (see irb_flags[].irb_flag.suspected). A suggestion for the reviewer: it never blocks "
+        "and never sets irb_needed.",
+    )
     irb_flags: list[ReviewIrbFlag] = Field(
         default_factory=list,
         description="The flag of each required run, with the words found, for the review screen.",

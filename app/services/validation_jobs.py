@@ -23,7 +23,7 @@ from app.core.config import Settings
 from app.core.errors import AppError, ValidationJobError
 from app.models import Creative, Job
 from app.models.enums import ExecutionState, JobStage, ModelCheckFailure, ValidationInputKind
-from app.services import judging, policies, rules, validations
+from app.services import irb_judging, judging, policies, rules, validations
 from app.services.jobs import transition
 from app.services.policy_context import PolicyContextProvider, StoredManifest
 from app.services.providers.base import ProviderError
@@ -121,6 +121,16 @@ async def run(
             {rule.rule_id: rule for rule in selected},
             stored.manifest,
         )
+    # Before the move to SUCCEEDED: the model call renews the lease, which commits.
+    irb_flag = await irb_judging.with_suggestions(
+        await validations.irb_flag_of(db, job.tenant_id, policy, kind, text, target, now),
+        judge,
+        settings,
+        kind,
+        text,
+        in_time=now < job.deadline_at,
+        before_call=lambda: heartbeat(db),
+    )
     # Moved first, in the same transaction as the insert. The row is locked since the move to
     # RUNNING above, so this fails only if that stops holding; then no run is stored.
     if not await transition(
@@ -147,9 +157,7 @@ async def run(
             reuse_key=validations.reuse_key(
                 kind, text, target, policy, settings, job.created_at.astimezone(UTC).date()
             ),
-            irb_flag=await validations.irb_flag_of(
-                db, job.tenant_id, policy, kind, text, target, now
-            ),
+            irb_flag=irb_flag,
         )
     )
     logger.info(

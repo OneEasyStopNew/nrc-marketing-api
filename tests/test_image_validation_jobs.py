@@ -143,11 +143,15 @@ class RulesJudge:
     errors: list[ProviderError] = field(default_factory=list)
     requests: list[JudgeRequest] = field(default_factory=list)
     is_simulated: bool = False
+    # Names it suggests when asked the IRB question (NRC-67), each quoted from the text.
+    irb_names: list[str] = field(default_factory=list)
 
     async def judge(self, request: JudgeRequest) -> JudgeReply:
         self.requests.append(request)
         if self.errors:
             raise self.errors.pop(0)
+        if request.purpose == "irb":
+            return self._irb_reply(request)
         results = []
         for rule_id in request.rule_ids:
             item: dict[str, Any] = {
@@ -161,6 +165,27 @@ class RulesJudge:
             results.append(item)
         return JudgeReply(
             raw=self.raw if self.raw is not None else json.dumps({"results": results}),
+            model_id=self.model_id,
+            stop_reason="end_turn",
+            input_tokens=None,
+            output_tokens=None,
+            latency_ms=0,
+            is_simulated=False,
+        )
+
+    def _irb_reply(self, request: JudgeRequest) -> JudgeReply:
+        mentions = [
+            {
+                "start": request.text.index(name),
+                "end": request.text.index(name) + len(name),
+                "excerpt": name,
+                "kind": "MEDICATION",
+                "reason": "It reads like a drug brand name.",
+            }
+            for name in self.irb_names
+        ]
+        return JudgeReply(
+            raw=json.dumps({"mentions": mentions}),
             model_id=self.model_id,
             stop_reason="end_turn",
             input_tokens=None,
@@ -1750,4 +1775,50 @@ async def test_a_run_that_read_no_text_still_carries_the_every_post_flag(
     done = await _read(client, auth, world, queued.run_id)
 
     assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
-    assert done["irb_flag"] == {"needed": True, "reasons": ["STUDY_SETTING"], "terms": []}
+    assert done["irb_flag"] == {
+        "needed": True,
+        "reasons": ["STUDY_SETTING"],
+        "terms": [],
+        "suspected": [],
+        "model_check": "NOT_RUN",
+    }
+
+
+async def test_the_model_suggests_a_name_in_the_text_read_from_an_image(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    rig = _rig(_ocr_of(*CLEAN, "Ask about Dupixent"), text_judge=RulesJudge(irb_names=["Dupixent"]))
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig, irb_model_check=True)
+    done = await _read(client, auth, world, queued.run_id)
+
+    flag = done["irb_flag"]
+    assert (flag["needed"], flag["model_check"]) == (False, "DONE")
+    assert [(item["text"], item["kind"]) for item in flag["suspected"]] == [
+        ("Dupixent", "MEDICATION")
+    ]
+    # A suggestion is a notice: no rule result mentions it.
+    assert "IRB" not in json.dumps(done["rule_results"])
+
+
+async def test_an_image_run_is_not_asked_for_suggestions_unless_the_check_is_on(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    judge = RulesJudge(irb_names=["Dupixent"])
+    rig = _rig(_ocr_of(*CLEAN, "Ask about Dupixent"), text_judge=judge)
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert [request.purpose for request in judge.requests].count("irb") == 0
+    assert (done["irb_flag"]["suspected"], done["irb_flag"]["model_check"]) == ([], "NOT_RUN")

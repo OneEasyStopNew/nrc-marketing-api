@@ -37,7 +37,14 @@ from app.services.policy_context.manifest import (
     ManifestRule,
     MissingContext,
 )
-from app.services.providers.text_judge import SimulatedJudgeScenario, SimulatedTextJudge
+from app.services.providers.base import ProviderError, ProviderUnavailableError
+from app.services.providers.text_judge import (
+    JudgeReply,
+    JudgeRequest,
+    SimulatedJudgeScenario,
+    SimulatedTextJudge,
+    TextJudge,
+)
 from app.services.validations import JOB_KIND_BY_INPUT, VALIDATION_RUN_EVENT
 from app.workers.connector import JobRunHandler, ValidationJobHandler, run_once
 from scripts.import_policy_graph import NodeImport, PolicyGraphImport, RuleImport
@@ -138,17 +145,67 @@ def model_on() -> Iterator[None]:
     get_settings.cache_clear()
 
 
-async def _work(sessions: Sessions) -> int:
-    # One worker pass with the SIMULATED judge answering PASS for every rule.
-    handler = ValidationJobHandler(judge=SimulatedTextJudge(SimulatedJudgeScenario.PASS_ALL))
+async def _work(sessions: Sessions, judge: TextJudge | None = None, **settings: Any) -> int:
+    # One worker pass; the SIMULATED judge answers PASS for every rule unless another is given.
+    handler = ValidationJobHandler(
+        judge=judge or SimulatedTextJudge(SimulatedJudgeScenario.PASS_ALL)
+    )
     handlers = dict.fromkeys(JOB_KIND_BY_INPUT.values(), handler)
     return await run_once(
         sessions,
         {},
         None,
-        get_settings(),
+        get_settings().model_copy(update=settings),
         event_handlers={VALIDATION_RUN_EVENT: JobRunHandler(handlers)},
     )
+
+
+class _IrbJudge:
+    """PASS for every rule and a chosen answer to the IRB question; counts both kinds of call."""
+
+    model_id = "test-irb-judge"
+    is_simulated = True
+
+    def __init__(
+        self, names: tuple[str, ...] = (), *, error: ProviderError | None = None, fake: bool = False
+    ) -> None:
+        self.names = names
+        self.error = error
+        self.fake = fake
+        self.rule_calls = 0
+        self.irb_calls = 0
+        self._rules = SimulatedTextJudge(SimulatedJudgeScenario.PASS_ALL)
+
+    async def judge(self, request: JudgeRequest) -> JudgeReply:
+        if request.purpose != "irb":
+            self.rule_calls += 1
+            return await self._rules.judge(request)
+        self.irb_calls += 1
+        if self.error is not None:
+            raise self.error
+        mentions = [self._mention(request.text, name) for name in self.names]
+        if self.fake:
+            mentions = [{**mention, "excerpt": "Not in the text"} for mention in mentions]
+        return JudgeReply(
+            raw=json.dumps({"mentions": mentions}),
+            model_id=self.model_id,
+            stop_reason="end_turn",
+            input_tokens=None,
+            output_tokens=None,
+            latency_ms=0,
+            is_simulated=True,
+        )
+
+    @staticmethod
+    def _mention(text: str, name: str) -> dict[str, Any]:
+        start = text.index(name)
+        return {
+            "start": start,
+            "end": start + len(name),
+            "excerpt": name,
+            "kind": "MEDICATION",
+            "reason": "It reads like a drug brand name.",
+        }
 
 
 async def _validate(
@@ -205,7 +262,13 @@ async def test_a_clean_caption_is_checked_and_has_no_flag(
     done = await _flagged_run(client, auth, world, sessions, CLEAN)
 
     _assert_outcome_untouched(done)
-    assert done["irb_flag"] == {"needed": False, "reasons": [], "terms": []}
+    assert done["irb_flag"] == {
+        "needed": False,
+        "reasons": [],
+        "terms": [],
+        "suspected": [],
+        "model_check": "NOT_RUN",
+    }
 
 
 async def test_a_bundle_irb_rule_flags_the_word_and_leaves_the_outcome(
@@ -245,7 +308,13 @@ async def test_a_study_marked_for_every_post_flags_a_post_with_no_name(
     done = await _flagged_run(client, auth, world, sessions, CLEAN)
 
     _assert_outcome_untouched(done)
-    assert done["irb_flag"] == {"needed": True, "reasons": ["STUDY_SETTING"], "terms": []}
+    assert done["irb_flag"] == {
+        "needed": True,
+        "reasons": ["STUDY_SETTING"],
+        "terms": [],
+        "suspected": [],
+        "model_check": "NOT_RUN",
+    }
 
 
 @pytest.mark.parametrize("graph", [_irb_graph(study_ids=[OTHER_STUDY])])
@@ -303,6 +372,7 @@ async def test_the_review_read_carries_the_flag_beside_the_manifest(
     view = await get_manifest(client, auth, world.a.tenant_id, creative["id"], account=None)
 
     assert view["irb_needed"] is True
+    assert view["irb_suspected"] is False
     by_kind = {item["input_kind"]: item["irb_flag"] for item in view["irb_flags"]}
     assert by_kind["brief"]["needed"] is True
     assert by_kind["text"]["needed"] is False
@@ -435,3 +505,105 @@ async def test_a_rule_past_its_effective_date_does_not_flag(
     done = await _flagged_run(client, auth, world, sessions, f"Try {PRODUCT} today.")
 
     assert done["irb_flag"]["needed"] is False
+
+
+# ---- the model's "Check IRB" suggestions (NRC-67)
+
+UNLISTED = "Dupixent"
+BRIEF = f"Ask about {UNLISTED} in our research study."
+
+
+async def _suggested_run(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    judge: _IrbJudge,
+    prompt: str,
+    **settings: Any,
+) -> Any:
+    _, run_id = await _queued(client, auth, world, prompt=prompt)
+    assert await _work(sessions, judge, **settings) == 1
+    return await _read(client, auth, world, run_id)
+
+
+async def test_the_model_suggests_a_name_on_no_list_and_the_run_still_passes(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    judge = _IrbJudge((UNLISTED,))
+
+    done = await _suggested_run(client, auth, world, sessions, judge, BRIEF, irb_model_check=True)
+
+    _assert_outcome_untouched(done)
+    flag = done["irb_flag"]
+    # Not a need: only the lists, the sponsor and the setting can make one.
+    assert (flag["needed"], flag["reasons"], flag["terms"]) == (False, [], [])
+    assert flag["model_check"] == "DONE"
+    [suggestion] = flag["suspected"]
+    assert (suggestion["text"], suggestion["kind"]) == (UNLISTED, "MEDICATION")
+    assert BRIEF[suggestion["span"]["start"] : suggestion["span"]["end"]] == UNLISTED
+    assert judge.irb_calls == 1
+
+
+async def test_the_model_is_not_asked_unless_the_check_is_switched_on(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    judge = _IrbJudge((UNLISTED,))
+
+    done = await _suggested_run(client, auth, world, sessions, judge, BRIEF)
+
+    assert judge.irb_calls == 0
+    assert (done["irb_flag"]["suspected"], done["irb_flag"]["model_check"]) == ([], "NOT_RUN")
+
+
+async def test_a_name_the_lists_found_is_not_suggested_again(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    judge = _IrbJudge((PRODUCT,))
+
+    done = await _suggested_run(
+        client, auth, world, sessions, judge, f"Learn about {PRODUCT} today.", irb_model_check=True
+    )
+
+    flag = done["irb_flag"]
+    assert (flag["needed"], flag["suspected"], flag["model_check"]) == (True, [], "DONE")
+    assert [term["text"] for term in flag["terms"]] == [PRODUCT]
+
+
+@pytest.mark.parametrize(
+    ("judge", "calls"),
+    [
+        # An error is not retried; an answer that fails verification is asked again, as the rule
+        # judge's is (VALIDATION_MODEL_MAX_ATTEMPTS, 2 by default), then given up.
+        (_IrbJudge(error=ProviderUnavailableError("model down")), 1),
+        (_IrbJudge((UNLISTED,), fake=True), 2),
+    ],
+    ids=["provider-error", "quote-not-in-text"],
+)
+async def test_a_model_that_cannot_answer_never_fails_or_retries_the_validation(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    judge: _IrbJudge,
+    calls: int,
+) -> None:
+    done = await _suggested_run(client, auth, world, sessions, judge, BRIEF, irb_model_check=True)
+
+    # The job ended once and stored its run: the advisory call neither failed nor re-ran it.
+    _assert_outcome_untouched(done)
+    assert (done["irb_flag"]["suspected"], done["irb_flag"]["model_check"]) == ([], "UNAVAILABLE")
+    assert judge.irb_calls == calls
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"irb_review_every_post": True}], indirect=True)
+async def test_the_every_post_setting_and_a_suggestion_are_reported_apart(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, sessions: Sessions
+) -> None:
+    done = await _suggested_run(
+        client, auth, world, sessions, _IrbJudge((UNLISTED,)), BRIEF, irb_model_check=True
+    )
+
+    flag = done["irb_flag"]
+    assert (flag["needed"], flag["reasons"]) == (True, ["STUDY_SETTING"])
+    assert [item["text"] for item in flag["suspected"]] == [UNLISTED]

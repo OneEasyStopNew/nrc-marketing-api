@@ -78,6 +78,11 @@ def any_needed(flags: Iterable[IrbFlag | None]) -> bool | None:
     return None
 
 
+def any_suspected(flags: Iterable[IrbFlag | None]) -> bool:
+    """True when the model suggested a name in any of the flags."""
+    return any(flag is not None and bool(flag.suspected) for flag in flags)
+
+
 def _terms(
     phrases: Iterable[str],
     text: str,

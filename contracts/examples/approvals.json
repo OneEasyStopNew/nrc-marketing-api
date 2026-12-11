@@ -79,6 +79,7 @@
       "adjudications_required": [],
       "latest_sequence": 0,
       "irb_needed": null,
+      "irb_suspected": false,
       "irb_flags": []
     }
   },
@@ -169,6 +170,7 @@
       "adjudications_required": [],
       "latest_sequence": 0,
       "irb_needed": null,
+      "irb_suspected": false,
       "irb_flags": []
     }
   },
@@ -260,6 +262,7 @@
       ],
       "latest_sequence": 0,
       "irb_needed": null,
+      "irb_suspected": false,
       "irb_flags": []
     }
   },
@@ -343,6 +346,7 @@
       "adjudications_required": [],
       "latest_sequence": 0,
       "irb_needed": null,
+      "irb_suspected": false,
       "irb_flags": []
     }
   },

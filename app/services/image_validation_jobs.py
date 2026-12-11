@@ -55,8 +55,16 @@ from app.models.enums import (
     ValidationInputKind,
 )
 from app.schemas.policies import PolicyBundleRead
-from app.schemas.validations import CoverageGap, Finding, GateResult, RuleResultValue
-from app.services import image_judging, judging, policies, rules, validation_jobs, validations
+from app.schemas.validations import CoverageGap, Finding, GateResult, IrbFlag, RuleResultValue
+from app.services import (
+    image_judging,
+    irb_judging,
+    judging,
+    policies,
+    rules,
+    validation_jobs,
+    validations,
+)
 from app.services.jobs import transition
 from app.services.media import ImageInfo, MediaRejectedError, inspect_header
 from app.services.policy_context import PolicyContextProvider, StoredManifest
@@ -185,8 +193,9 @@ class _Checked:
     vision: validations.Judged | None = None
     # The engine that read the image; the pinned one when none did.
     engine: str | None = None
-    # The text read, for the IRB flag (empty when none was read).
-    read_text: str = ""
+    # The IRB flag of the text read, with the model's suggestions; None on a path that read no
+    # text (the flag is then the study's every-post setting alone).
+    irb_flag: IrbFlag | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -461,13 +470,25 @@ async def _check(
         )
     evaluation = _with_regions(evaluation, read, reporting)
     evaluation = _with_ocr_gaps(evaluation, read, ctx.settings.ocr_min_word_confidence)
+    # Before the store: the model call renews the lease, which commits.
+    irb_flag = await irb_judging.with_suggestions(
+        await validations.irb_flag_of(
+            db, job.tenant_id, ctx.policy, IMAGE, text, ctx.target, ctx.now
+        ),
+        tools.text_judge,
+        ctx.settings,
+        IMAGE,
+        text,
+        in_time=not ctx.expired(),
+        before_call=lambda: tools.heartbeat(db),
+    )
     checked = _Checked(
         stored=stored,
         context_gaps=context_gaps,
         judged=text_judged,
         vision=vision_judged,
         engine=read.engine_version,
-        read_text=text,
+        irb_flag=irb_flag,
     )
     return await _store(db, ctx, evaluation, checked)
 
@@ -705,8 +726,10 @@ async def _store(
             ocr_engine_version=checked.engine or job.ocr_engine_version,
             # Every store path carries the flag: with no text read, the study's every-post
             # setting still applies.
-            irb_flag=await validations.irb_flag_of(
-                db, job.tenant_id, ctx.policy, IMAGE, checked.read_text, ctx.target, ctx.now
+            irb_flag=checked.irb_flag
+            if checked.irb_flag is not None
+            else await validations.irb_flag_of(
+                db, job.tenant_id, ctx.policy, IMAGE, "", ctx.target, ctx.now
             ),
         )
     )
