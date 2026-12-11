@@ -528,6 +528,25 @@ def _require_manage(row: SocialSetAdAccount) -> None:
         )
 
 
+def _require_deliverable(row: SocialSetAdAccount) -> None:
+    # Turning ads on (activate, resume) needs an account Meta will deliver on: refused while a
+    # payment failed, the account is disabled, under review or closed, or its spending limit in
+    # Meta is used up (an ACTIVE account at its cap delivers nothing). Creating paused ads and
+    # pausing stay allowed, so nothing waits on a fix to stop spending.
+    _require_manage(row)
+    capabilities = meta_ads.capabilities(row)
+    if not capabilities.can_deliver:
+        state = meta_ads.payment(row)
+        raise _not_allowed(
+            "AD_ACCOUNT_NOT_READY",
+            state.message or "Meta will not deliver ads on this account now.",
+            reasons=capabilities.reasons,
+            payment_state=state.state.value,
+            spend_cap_reached=meta_ads.spend_cap_reached(row),
+            billing_url=state.billing_url,
+        )
+
+
 async def _token(db: AsyncSession, rt: AdsRuntime, run: AdRun, *, strict: bool) -> SecretStr:
     """The ad account's token. strict: the account must be usable (create, activate, budget);
     a pause only needs a token that opens."""
@@ -1315,6 +1334,7 @@ async def activate(
         raise _busy(run, action)
     if await tenant_stopped(db, ctx.tenant_id):
         raise AdsStoppedError()
+    _require_deliverable(await _ad_account(db, run))
     claim = await _claim_live(db, rt, run, AdOperation.ACTIVATE, ctx.principal.sub)
     campaign_id = run.meta_campaign_id
     ids = [i for i in (run.meta_ad_id, run.meta_ad_set_id, campaign_id) if i is not None]
