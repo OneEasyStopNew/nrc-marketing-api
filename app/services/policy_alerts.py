@@ -34,6 +34,8 @@ logger = logging.getLogger(__name__)
 
 # Meta's effective_status of an ad it refused on policy grounds.
 DISAPPROVED_STATUS: Final = "DISAPPROVED"
+# Meta's effective_status of an ad that delivers, so its review passed.
+ACCEPTED_STATUS: Final = "ACTIVE"
 # One statement per chunk: the loops below run over batches, never over single ads (asyncpg takes
 # at most 32,767 bind parameters per statement).
 _UPSERT_CHUNK: Final = 500
@@ -46,8 +48,8 @@ async def record_disapprovals(
 
     Runs in the sync's transaction, bound to the account's tenant. An alert the people already
     dismissed stays dismissed while Meta keeps disapproving the ad; one Meta had accepted
-    (resolved) opens again, undismissed, if Meta disapproves the ad again. Returns how many ads
-    are disapproved.
+    (resolved) opens again, undismissed, if Meta disapproves the ad again, keeping its opened_at.
+    Returns how many ads are disapproved.
     """
     disapproved = [ad for ad in ads if ad.effective_status == DISAPPROVED_STATUS]
     for chunk in batched(disapproved, _UPSERT_CHUNK, strict=False):
@@ -78,18 +80,18 @@ async def record_disapprovals(
                     "ad_name": statement.excluded.ad_name,
                     "reasons": statement.excluded.reasons,
                     "last_seen_at": statement.excluded.last_seen_at,
-                    "social_set_id": statement.excluded.social_set_id,
-                    "ad_account_id": statement.excluded.ad_account_id,
-                    "opened_at": case(
-                        (was_resolved, statement.excluded.opened_at), else_=PolicyAlert.opened_at
-                    ),
+                    # social_set_id and ad_account_id keep the first sync's values: two social sets
+                    # bound to one ad account see the same ad, and the alert must not flip between
+                    # them. opened_at stays too, so the list order (the paging cursor) is stable.
                     "dismissed_at": case((was_resolved, None), else_=PolicyAlert.dismissed_at),
                     "dismissed_by": case((was_resolved, None), else_=PolicyAlert.dismissed_by),
                     "resolved_at": None,
                 },
             )
         )
-    accepted = [ad.ad_id for ad in ads if ad.effective_status != DISAPPROVED_STATUS]
+    # Only ACTIVE shows Meta accepted the ad. PENDING_REVIEW, IN_PROCESS, PAUSED and the rest say
+    # nothing about the verdict, so their alert stays open.
+    accepted = [ad.ad_id for ad in ads if ad.effective_status == ACCEPTED_STATUS]
     for ad_ids in batched(accepted, _UPSERT_CHUNK, strict=False):
         await db.execute(
             update(PolicyAlert)
@@ -99,7 +101,7 @@ async def record_disapprovals(
                 PolicyAlert.meta_ad_id.in_(ad_ids),
                 PolicyAlert.resolved_at.is_(None),
             )
-            .values(resolved_at=now, last_seen_at=now)
+            .values(resolved_at=now)
         )
     if disapproved:
         logger.info(

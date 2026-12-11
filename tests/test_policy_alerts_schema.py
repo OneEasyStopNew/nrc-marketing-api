@@ -166,6 +166,28 @@ async def test_the_api_role_can_update_but_not_insert_or_delete_alerts(
     assert updated.rowcount == 1
 
 
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "resolved_at = now()",
+        "reasons = '[\"x\"]'::jsonb",
+        "ad_name = 'Changed'",
+        "opened_at = now()",
+    ],
+)
+async def test_the_api_role_can_update_only_the_dismissal_columns(
+    connection: AsyncConnection, world: World, alerts: Alerts, assignment: str
+) -> None:
+    await as_role(connection, APP_ROLE)
+    await bind_test_tenant(connection, world.a.tenant_id)
+    # Fixed statements from the list above, never input.
+    statement = text(f"UPDATE policy_alerts SET {assignment} WHERE id = :id")  # noqa: S608
+
+    with pytest.raises(DBAPIError, match="permission denied for table policy_alerts"):
+        async with _refused(connection):
+            await connection.execute(statement, {"id": alerts.alert_a})
+
+
 async def test_the_worker_can_insert_and_update_but_not_delete_alerts(
     connection: AsyncConnection, world: World, alerts: Alerts
 ) -> None:
@@ -174,7 +196,7 @@ async def test_the_worker_can_insert_and_update_but_not_delete_alerts(
 
     inserted = await _insert_alert(connection, world.a.tenant_id, alerts.set_a, ad="ad-2")
     updated = await connection.execute(
-        text("UPDATE policy_alerts SET resolved_at = now(), last_seen_at = now() WHERE id = :id"),
+        text("UPDATE policy_alerts SET resolved_at = now() WHERE id = :id"),
         {"id": inserted},
     )
     with pytest.raises(DBAPIError, match="permission denied for table policy_alerts"):
@@ -204,7 +226,6 @@ async def test_a_new_alert_defaults_to_no_reasons_and_is_open(
         ("dismissed_at = now(), dismissed_by = 'admin-a'", True),
         ("dismissed_at = now()", False),
         ("dismissed_by = 'admin-a'", False),
-        ("resolved_at = now()", True),
     ],
 )
 async def test_dismissed_by_is_set_exactly_when_dismissed_at_is(
@@ -285,7 +306,22 @@ async def test_the_grants_are_exactly_the_agreed_ones(connection: AsyncConnectio
         granted.setdefault((row.grantee, row.table_name), set()).add(row.privilege_type)
 
     assert granted == {
-        (APP_ROLE, "policy_alerts"): {"SELECT", "UPDATE"},
+        # The API's UPDATE on alerts is per column (next test), so no table-level UPDATE shows here.
+        (APP_ROLE, "policy_alerts"): {"SELECT"},
         (APP_ROLE, "policy_review_reminders"): {"SELECT", "INSERT", "UPDATE"},
         (WORKER_ROLE, "policy_alerts"): {"SELECT", "INSERT", "UPDATE"},
     }
+
+
+async def test_the_api_role_updates_exactly_the_dismissal_columns(
+    connection: AsyncConnection,
+) -> None:
+    rows = await connection.execute(
+        text(
+            "SELECT attname FROM pg_attribute WHERE attrelid = 'policy_alerts'::regclass"
+            " AND attnum > 0 AND NOT attisdropped"
+            " AND has_column_privilege('marketing_app', 'policy_alerts', attname, 'UPDATE')"
+        )
+    )
+
+    assert {row.attname for row in rows} == {"dismissed_at", "dismissed_by"}

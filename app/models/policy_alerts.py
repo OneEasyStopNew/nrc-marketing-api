@@ -61,7 +61,7 @@ class PolicyAlert(Base):
     last_seen_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
-    # Meta no longer disapproves the ad.
+    # Meta shows the ad ACTIVE again.
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The login (token subject) that dismissed it.

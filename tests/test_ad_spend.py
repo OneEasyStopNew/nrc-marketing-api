@@ -20,7 +20,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.api.routes.channel_accounts import get_meta_config, get_meta_graph
 from app.core.config import Settings, get_settings
@@ -1020,9 +1020,11 @@ async def test_an_alert_resolves_when_meta_accepts_the_ad_and_reopens_if_it_disa
         "UPDATE policy_alerts SET dismissed_at = now(), dismissed_by = 'admin-a' RETURNING id",
     )
 
+    before_resolve = await _policy_alerts(connection, tenant)
     # Meta accepts the ad after an appeal: the alert is resolved, and kept (not deleted).
     meta_graph.ads = [*AWARENESS_ADS, replace(ad, effective_status="ACTIVE", reasons=())]
     await _sync(client, auth, tenant, set_id, worker)
+    (resolved_before,) = before_resolve
     (resolved,) = await _policy_alerts(connection, tenant)
     assert resolved.resolved_at is not None
     assert resolved.dismissed_by == "admin-a"
@@ -1043,7 +1045,83 @@ async def test_an_alert_resolves_when_meta_accepts_the_ad_and_reopens_if_it_disa
         None,
     )
     assert reopened.reasons == ["policy: A new reason"]
-    assert reopened.opened_at > resolved.opened_at
+    # opened_at is the list's paging key, so a reopened alert keeps its place.
+    assert reopened.opened_at == resolved.opened_at
+    # Resolving did not move last_seen_at: it still dates Meta's last disapproval.
+    assert resolved.last_seen_at == resolved_before.last_seen_at
+
+
+@pytest.mark.parametrize("status", ["PENDING_REVIEW", "IN_PROCESS", "PAUSED", "WITH_ISSUES"])
+async def test_an_alert_stays_open_while_the_ad_is_not_active_on_meta(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    worker: Worker,
+    status: str,
+) -> None:
+    ad = _disapproved("120000000000403", "policy: Ad was rejected")
+    meta_graph.ads = [*AWARENESS_ADS, ad]
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+    await _sync(client, auth, tenant, set_id, worker)
+
+    # The ad was edited and is back in review (or paused): Meta has not accepted it.
+    meta_graph.ads = [*AWARENESS_ADS, replace(ad, effective_status=status)]
+    await _sync(client, auth, tenant, set_id, worker)
+
+    (alert,) = await _policy_alerts(connection, tenant)
+    assert alert.resolved_at is None
+
+
+async def test_two_social_sets_on_one_ad_account_keep_the_alert_on_the_first_set(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    worker: Worker,
+) -> None:
+    meta_graph.ads = [*AWARENESS_ADS, _disapproved("120000000000404", "policy: Rejected")]
+    tenant = world.a.tenant_id
+    first_set = await _bound_set(client, auth, tenant)
+    await _sync(client, auth, tenant, first_set, worker)
+    second_set = await _bound_set(client, auth, tenant)
+    await _sync(client, auth, tenant, second_set, worker)
+
+    (alert,) = await _policy_alerts(connection, tenant)
+    assert str(alert.social_set_id) == first_set
+
+
+async def test_a_failing_alert_write_is_logged_and_the_spend_sync_still_succeeds(
+    client: httpx.AsyncClient,
+    connection: AsyncConnection,
+    world: World,
+    auth: AuthHeaders,
+    meta_graph: FakeAdsGraph,
+    worker: Worker,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def failing(db: AsyncSession, *_: object) -> int:
+        await db.execute(text("SELECT 1 / 0"))
+        return 0
+
+    monkeypatch.setattr("app.services.ad_spend.record_disapprovals", failing)
+    meta_graph.ads = [*AWARENESS_ADS, _disapproved("120000000000405", "policy: Rejected")]
+    tenant = world.a.tenant_id
+    set_id = await _bound_set(client, auth, tenant)
+
+    with caplog.at_level(logging.ERROR, logger="app.services.ad_spend"):
+        freshness = await _sync(client, auth, tenant, set_id, worker)
+
+    assert freshness["last_outcome"] == SyncOutcome.SUCCEEDED
+    assert await _policy_alerts(connection, tenant) == []
+    assert any(
+        "policy alert write failed" in r.getMessage() and "sqlstate=22012" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 async def test_no_alert_opens_for_ads_meta_does_not_disapprove(

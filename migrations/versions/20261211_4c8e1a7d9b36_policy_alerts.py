@@ -4,7 +4,7 @@ Two tables, both with the tenant pattern (RLS on app.tenant_id, FORCE):
 
 - policy_alerts: one row per ad Meta disapproved. The hourly ad spend sync (marketing_worker)
   opens, refreshes and resolves them; the API only lists and dismisses them, so marketing_app
-  gets SELECT, UPDATE and no INSERT.
+  gets SELECT, UPDATE on dismissed_at and dismissed_by only, and no INSERT.
 - policy_review_reminders: when each login last dismissed the weekly "review Meta's ad rules"
   reminder, one row per (tenant, login).
 
@@ -29,7 +29,7 @@ WORKER_ROLE = "marketing_worker"
 CURRENT_TENANT = "NULLIF(current_setting('app.tenant_id', true), '')::uuid"
 TABLES = ("policy_alerts", "policy_review_reminders")
 APP_GRANTS = {
-    "policy_alerts": "SELECT, UPDATE",
+    "policy_alerts": "SELECT",
     "policy_review_reminders": "SELECT, INSERT, UPDATE",
 }
 WORKER_GRANTS = {"policy_alerts": "SELECT, INSERT, UPDATE"}
@@ -116,6 +116,8 @@ def upgrade() -> None:
         )
     for table, privileges in APP_GRANTS.items():
         op.execute(f"GRANT {privileges} ON {table} TO {APP_ROLE}")
+    # The API only dismisses alerts, so it may change just these two columns.
+    op.execute(f"GRANT UPDATE (dismissed_at, dismissed_by) ON policy_alerts TO {APP_ROLE}")
     for table, privileges in WORKER_GRANTS.items():
         op.execute(f"GRANT {privileges} ON {table} TO {WORKER_ROLE}")
 
