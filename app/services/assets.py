@@ -332,6 +332,8 @@ async def list_media(
     limit: int,
     include_archived: bool = False,
     kind: MediaKind = MediaKind.IMAGE,
+    creative_id: UUID | None = None,
+    creative_version: int | None = None,
 ) -> MediaPage:
     """List finished generated images and uploads that passed inspection, newest first.
 
@@ -340,6 +342,10 @@ async def list_media(
     which only people who may archive can ask for (to find and restore them). Only files of the
     given kind are listed: images by default, so clients that draw every item as an image never
     receive a video; ask for kind=video to list videos.
+
+    creative_id keeps only the files generated or uploaded for that creative; creative_version
+    then keeps the images generated for that version (uploads carry no version). A creative of
+    another tenant or study matches nothing, so the page is empty, like other list filters.
 
     Raises:
         PermissionDeniedError: include_archived without media:archive.
@@ -363,6 +369,10 @@ async def list_media(
     )
     if not include_archived:
         query = query.where(not_archived())
+    if creative_id is not None:
+        query = query.where(Asset.creative_id == creative_id)
+    if creative_version is not None:
+        query = query.where(Asset.creative_version == creative_version)
     page, next_cursor = await newest_first_page(
         db,
         query,

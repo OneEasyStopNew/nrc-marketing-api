@@ -108,6 +108,9 @@ same list sent again changes nothing. Refusals: 409 `MEDIA_ITEMS_NOT_SUPPORTED`
 (`details.reason` `POST_FORMAT`, `MEDIA_ITEM_COUNT` with count/min/max, `MEDIA_TYPE_MISMATCH`
 with position), 409 `ASSET_ARCHIVED`, 404 for an image the version can't list
 (`details.asset_ids`), 412 for an old version, 422 for one image or a repeat.
+To fill a picker, `GET /media?creative_id=...` lists only that draft's images (generated or uploaded
+for it; add `creative_version` for one version's generated images, 422 without `creative_id`); a
+creative of another tenant or of a study you can't see gives an empty page.
 
 With a list, the manifest adds `assets` (the images in order; `asset` is the first of them) and
 holds one image run per image in `validation_runs`, in the list's order, each with `asset_id`.

@@ -3953,7 +3953,7 @@
           "assets"
         ],
         "summary": "Generated images and checked uploads in this tenant, newest first (read-only)",
-        "description": "Only finished images and READY uploads from studies the caller can use; uploads still in progress are in GET /assets/uploads. Files removed from the library are left out unless include_archived=true (needs media:archive). download_url is short-lived: list again, or GET /assets/{asset_id}, for a fresh one. A page includes all images tied at its last timestamp, so it may exceed limit.",
+        "description": "Only finished images and READY uploads from studies the caller can use; uploads still in progress are in GET /assets/uploads. Files removed from the library are left out unless include_archived=true (needs media:archive). download_url is short-lived: list again, or GET /assets/{asset_id}, for a fresh one. A page includes all images tied at its last timestamp, so it may exceed limit. creative_id lists only one draft's files (generated for it or uploaded for it); a creative the caller can't see gives an empty page. creative_version narrows that to the images generated for one version.",
         "operationId": "list_media",
         "security": [
           {
@@ -4014,6 +4014,44 @@
               "default": "image"
             },
             "description": "image (default) or video. Videos are listed only when asked for."
+          },
+          {
+            "name": "creative_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only files generated or uploaded for this creative.",
+              "title": "Creative Id"
+            },
+            "description": "Only files generated or uploaded for this creative."
+          },
+          {
+            "name": "creative_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With creative_id: only images generated for this version.",
+              "title": "Creative Version"
+            },
+            "description": "With creative_id: only images generated for this version."
           },
           {
             "name": "X-Tenant-Id",
