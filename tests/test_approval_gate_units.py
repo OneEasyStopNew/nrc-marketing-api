@@ -32,6 +32,7 @@ from app.schemas.approvals import (
     ManifestPlacement,
     ManifestPolicy,
     ManifestStudy,
+    ManifestValidationRun,
 )
 from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
 from app.services.approval_gate import (
@@ -42,6 +43,7 @@ from app.services.approval_gate import (
     evaluate,
     manifest_sha256,
     media_blockers,
+    required_kinds,
     stale_findings,
 )
 from app.services.approval_placement import (
@@ -99,6 +101,27 @@ def test_media_needs_a_current_authorization_for_the_channel(
     assert [blocker.code.value for blocker in blockers] == codes
 
 
+_ASSET = ManifestAsset(
+    asset_id=UUID(int=7),
+    checksum_sha256="a" * 64,
+    s3_version_id=None,
+    mime_type="image/jpeg",
+    size_bytes=1000,
+    width_px=1080,
+    height_px=1350,
+)
+
+
+def _image_run() -> ManifestValidationRun:
+    return ManifestValidationRun(
+        input_kind=ValidationInputKind.IMAGE,
+        validation_run_id=uuid4(),
+        outcome=Outcome.PASS,
+        input_hash=_ASSET.checksum_sha256,
+        policy_bundle_version=1,
+    )
+
+
 def _state(media: list[ManifestMediaAuthorization]) -> VersionState:
     snapshot_id = uuid4()
     manifest = ApprovalManifest(
@@ -117,10 +140,10 @@ def _state(media: list[ManifestMediaAuthorization]) -> VersionState:
             site=None,
             destination_url=None,
         ),
-        asset=None,
+        asset=_ASSET,
         study=ManifestStudy(study_id=uuid4(), snapshot_id=snapshot_id, snapshot_version=1),
         policy=None,
-        validation_runs=[],
+        validation_runs=[_image_run()],
         media_authorizations=media,
     )
     return VersionState(
@@ -264,7 +287,8 @@ def test_a_text_clearance_carries_no_media() -> None:
         update={
             "placement": _state([]).manifest.placement.model_copy(
                 update={"channel_account_id": ACCOUNT}
-            )
+            ),
+            "asset": None,
         }
     )
     approval = Approval(
@@ -473,3 +497,44 @@ def test_a_list_is_never_judged_without_its_archive_state() -> None:
         evaluate(unread, NOW)
     # The same state with the archive read is judged normally.
     assert evaluate(replace(unread, archived_items=frozenset()), NOW).blockers
+
+
+@pytest.mark.parametrize("post_format", [PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE])
+def test_every_image_format_needs_a_validated_image(post_format: PostFormat) -> None:
+    # A Story image skipped the image check before NRC-32.
+    kinds = required_kinds(caption="c", post_format=post_format)
+
+    assert ValidationInputKind.IMAGE in kinds
+
+
+@pytest.mark.parametrize(
+    ("post_format", "asset", "runs", "stale"),
+    [
+        pytest.param(PostFormat.STORY_IMAGE, _ASSET, [], True, id="story-approved-before-nrc-32"),
+        pytest.param(PostFormat.STORY_IMAGE, None, [], True, id="story-without-image"),
+        pytest.param(PostFormat.FEED_IMAGE, _ASSET, [], True, id="feed-without-image-run"),
+        pytest.param(PostFormat.STORY_IMAGE, _ASSET, [_image_run()], False, id="story-checked"),
+    ],
+)
+def test_an_approval_without_an_image_check_is_stale_for_an_image_format(
+    post_format: PostFormat,
+    asset: ManifestAsset | None,
+    runs: list[ManifestValidationRun],
+    stale: bool,
+) -> None:
+    # An approval given before Story images were checked (NRC-32) holds no image run: dispatch,
+    # reconcile and the history read must all see it as stale.
+    state = _state([])
+    placement = state.manifest.placement.model_copy(update={"post_format": post_format})
+    manifest = state.manifest.model_copy(
+        update={"placement": placement, "asset": asset, "validation_runs": runs}
+    )
+    state = replace(state, manifest=manifest)
+
+    findings = stale_findings(manifest, NOW + DAY, state, NOW)
+
+    assert [finding.reason for finding in findings] == (
+        [StaleReason.IMAGE_NOT_VALIDATED] if stale else []
+    )
+    if stale:
+        assert findings[0].details == {"post_format": post_format.value}

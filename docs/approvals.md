@@ -144,7 +144,8 @@ Hash stability: `assets`, a run's `asset_id` and a blocker's `asset_id`/`positio
   `recruitment_phase`): an end date that has passed (the end instant counts as passed) or a start
   date still ahead blocks with `STUDY_CLOSED` even while the stored status says `recruiting`. A
   bound the source did not give does not limit the window (open-ended or unknown).
-- Brief always, caption when there is one, image for `feed_image` (Facebook or Instagram): each
+- Brief always, caption when there is one, image for `feed_image` and `story_image` (Facebook or
+  Instagram; Story images since NRC-32): each
   needs a stored succeeded run of this version against the active policy version, with
   `input_hash` equal to the text now
   (`sha256("kind:text")`) or, for the image, the asset's `checksum_sha256` and the same asset id
@@ -192,6 +193,7 @@ Approvals are never updated. Staleness is computed on every read and recorded in
 | New image for the version | `ASSET_CHANGED` | reconcile, dispatch guard |
 | Image list reordered, or an image added or removed (NRC-32; `details.approved_asset_ids`, `current_asset_ids`) | `ASSET_CHANGED` | reconcile, dispatch guard |
 | New validation run for the version | `VALIDATION_CHANGED` | reconcile, dispatch guard |
+| Image format approved without an image check (a Story approved before NRC-32) | `IMAGE_NOT_VALIDATED` | reconcile, dispatch guard |
 | Policy activated or retracted | `POLICY_CHANGED` | reconcile, dispatch guard |
 | New study snapshot | `STUDY_CHANGED` | reconcile, dispatch guard |
 | Study closed, or its approved recruitment end date passed (`details.recruitment`: `closed`, `past`, `future`) | `STUDY_CLOSED` | reconcile, dispatch guard (its clock after the locks) |
