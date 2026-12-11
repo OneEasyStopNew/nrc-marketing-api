@@ -1048,24 +1048,24 @@
       "can_publish": false,
       "publishing_available": false,
       "granted_scopes": [
-        "media",
+        "media.write",
         "offline.access",
         "tweet.read",
         "tweet.write",
         "users.read"
       ],
       "missing_permissions": [],
-      "capability_version": "x-api-v2-2026-12-09-nrc31",
-      "connected_under_version": "x-api-v2-2026-12-09-nrc31",
+      "capability_version": "x-api-v2-2026-12-10-nrc71",
+      "connected_under_version": "x-api-v2-2026-12-10-nrc71",
       "capability_stale": false,
       "social_set_id": "b4f6d8e0-2c3a-4b7d-9f1e-3a5b7d9f1c22",
       "publishable_content_types": [],
       "record": {
         "network": "x",
         "display_name": "X account",
-        "version": "x-api-v2-2026-12-09-nrc31",
+        "version": "x-api-v2-2026-12-10-nrc71",
         "api_version": "X API v2",
-        "verified_on": "2026-12-09",
+        "verified_on": "2026-12-10",
         "account_types": [
           "x_user"
         ],
@@ -1073,10 +1073,10 @@
           "tweet.read",
           "tweet.write",
           "users.read",
-          "media",
+          "media.write",
           "offline.access"
         ],
-        "pkce": "not_documented",
+        "pkce": "required",
         "access_expiry": "OAuth 2.0 user access token lasts 2 h; offline.access issues a refresh token so the app renews it without asking the user again.",
         "text_max_chars": 280,
         "daily_post_cap": null,
@@ -1084,8 +1084,8 @@
           {
             "content_type": "text",
             "support": "supported",
-            "enabled": false,
-            "note": "Up to 280 characters unless the account has X Premium; a link counts as 23.",
+            "enabled": true,
+            "note": "Up to 280 characters unless the account has X Premium; a link counts as 23 and CJK characters and emoji count as 2. Longer text is refused, never shortened.",
             "max_items": null,
             "min_items": null,
             "mime_types": [],
@@ -1098,15 +1098,13 @@
           {
             "content_type": "image",
             "support": "supported",
-            "enabled": false,
-            "note": "Text plus one image is the first format NRC-71 enables. Animated GIF up to 15 MB (chunked upload), one per post.",
+            "enabled": true,
+            "note": "Text plus one JPEG or PNG (NRC-71). X also takes GIF and WEBP, and an animated GIF up to 15 MB through the chunked upload; those are not built.",
             "max_items": 1,
             "min_items": null,
             "mime_types": [
               "image/jpeg",
-              "image/png",
-              "image/gif",
-              "image/webp"
+              "image/png"
             ],
             "max_bytes": 5242880,
             "min_duration_seconds": null,
@@ -1561,9 +1559,9 @@
         {
           "network": "x",
           "display_name": "X account",
-          "version": "x-api-v2-2026-12-09-nrc31",
+          "version": "x-api-v2-2026-12-10-nrc71",
           "api_version": "X API v2",
-          "verified_on": "2026-12-09",
+          "verified_on": "2026-12-10",
           "account_types": [
             "x_user"
           ],
@@ -1571,10 +1569,10 @@
             "tweet.read",
             "tweet.write",
             "users.read",
-            "media",
+            "media.write",
             "offline.access"
           ],
-          "pkce": "not_documented",
+          "pkce": "required",
           "access_expiry": "OAuth 2.0 user access token lasts 2 h; offline.access issues a refresh token so the app renews it without asking the user again.",
           "text_max_chars": 280,
           "daily_post_cap": null,
@@ -1582,8 +1580,8 @@
             {
               "content_type": "text",
               "support": "supported",
-              "enabled": false,
-              "note": "Up to 280 characters unless the account has X Premium; a link counts as 23.",
+              "enabled": true,
+              "note": "Up to 280 characters unless the account has X Premium; a link counts as 23 and CJK characters and emoji count as 2. Longer text is refused, never shortened.",
               "max_items": null,
               "min_items": null,
               "mime_types": [],
@@ -1596,15 +1594,13 @@
             {
               "content_type": "image",
               "support": "supported",
-              "enabled": false,
-              "note": "Text plus one image is the first format NRC-71 enables. Animated GIF up to 15 MB (chunked upload), one per post.",
+              "enabled": true,
+              "note": "Text plus one JPEG or PNG (NRC-71). X also takes GIF and WEBP, and an animated GIF up to 15 MB through the chunked upload; those are not built.",
               "max_items": 1,
               "min_items": null,
               "mime_types": [
                 "image/jpeg",
-                "image/png",
-                "image/gif",
-                "image/webp"
+                "image/png"
               ],
               "max_bytes": 5242880,
               "min_duration_seconds": null,
@@ -1712,7 +1708,7 @@
           ],
           "status": "waiting_for_platform_approval",
           "publishing_available": false,
-          "status_reason": "X developer access and the app's OAuth 2.0 credentials are not set up yet; the X connector (NRC-71) ships after that.",
+          "status_reason": "Waiting for platform access: the X connector (NRC-71) is built, but NRC's X app has no X API access and OAuth 2.0 credentials yet.",
           "publishable_content_types": []
         }
       ]

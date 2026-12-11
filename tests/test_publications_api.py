@@ -399,7 +399,7 @@ async def test_media_without_a_usable_authorization_is_refused(scene: Scene) -> 
     too_large = await scene.add_upload(size_bytes=10 * 1024 * 1024 + 1)
     reasons = []
     for asset in (missing, other_channel, expired, video_as_image, too_large):
-        creative = await scene.creative()
+        creative = await scene.creative(post_format="feed_image")
         response = await scene.post(
             scene.body(
                 creative,
@@ -456,7 +456,8 @@ async def test_instagram_takes_no_text_only_posts(scene: Scene) -> None:
 
 
 async def test_an_x_account_is_refused_while_x_waits_for_platform_approval(scene: Scene) -> None:
-    # NRC-31: X accounts fit the model, but nothing is sent to X until NRC-71 ships.
+    # NRC-71 routes publications to X, but the publish gate refuses X accounts while X is listed
+    # in WAITING_FOR_PLATFORM_APPROVAL (no X API access yet).
     x_account = await add_account(
         scene.connection,
         scene.tenant,
@@ -474,8 +475,9 @@ async def test_an_x_account_is_refused_while_x_waits_for_platform_approval(scene
 
     assert response.status_code == 409
     assert response.json()["details"] == {
-        "reason": "CHANNEL_NOT_SUPPORTED",
-        "channel": "x",
+        "reason": "ACCOUNT_NOT_PUBLISHABLE",
+        "availability": "app_review_pending",
+        "state": "CONNECTED",
         "connection_state": "waiting_for_platform_approval",
     }
 

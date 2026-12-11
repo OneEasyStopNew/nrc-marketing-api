@@ -7,6 +7,7 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
+from app.models.creatives import MAX_MEDIA_ITEMS
 from app.models.enums import (
     BriefField,
     CallToAction,
@@ -14,7 +15,7 @@ from app.models.enums import (
     ImageAdjustment,
     Language,
     PostFormat,
-    format_spec,
+    brief_spec,
 )
 from app.schemas.common import (
     ApiModel,
@@ -53,7 +54,7 @@ class CreativeCreate(RequestModel):
 
     @model_validator(mode="after")
     def _format_matches_channel(self) -> Self:
-        if format_spec(self.channel, self.post_format) is None:
+        if brief_spec(self.channel, self.post_format) is None:
             raise ValueError(
                 f"post_format {self.post_format.value!r} is not offered on {self.channel.value!r}"
             )
@@ -202,3 +203,36 @@ class AttachedMedia(ApiModel):
         description="What changed besides the re-encode, e.g. padded (white bars to reach 4:5 "
         "or 1.91:1; nothing is cropped), downscaled, converted_to_srgb, first_frame_only."
     )
+
+
+class MediaItemsSet(RequestModel):
+    """The images of a carousel or multi-photo post, in the order they are shown (NRC-32)."""
+
+    asset_ids: list[UUID] = Field(
+        min_length=2,
+        max_length=MAX_MEDIA_ITEMS,
+        description="2 or more images, no repeats; the version's network sets the maximum "
+        "(Instagram and Facebook 10, GET /channel-accounts/{id}/capabilities: multi_image "
+        "max_items). Each is an image of this version (generated for it, or an upload's "
+        "Instagram copy attached to it) or, on Facebook, an uploaded image of the study.",
+    )
+
+    @model_validator(mode="after")
+    def _no_repeats(self) -> Self:
+        if len(set(self.asset_ids)) != len(self.asset_ids):
+            raise ValueError("asset_ids must not repeat an image")
+        return self
+
+
+class MediaItemsRead(ApiModel):
+    """A version's image list now. Approvals bind it: any change makes them stale."""
+
+    creative_id: UUID
+    creative_version: int
+    revision: int = Field(
+        description="How many times the list was set for this version; 0 when it never was "
+        "(a single-image post, asset_ids empty)."
+    )
+    asset_ids: list[UUID] = Field(description="In the order they are shown.")
+    set_by: str | None = Field(description="Who set this list; null when it never was.")
+    set_at: datetime | None

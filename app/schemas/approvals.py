@@ -24,6 +24,10 @@ from app.schemas.common import ApiModel, RequestModel, ReviewText, optional_text
 from app.schemas.validations import RuleResultValue
 
 MANIFEST_SCHEMA: Final = "approval-manifest-v1"
+# NRC-68: only a manifest covering more than one account uses v2, so every single-account
+# manifest (and every hash already recorded) stays exactly as it was.
+MULTI_ACCOUNT_MANIFEST_SCHEMA: Final = "approval-manifest-v2"
+MAX_APPROVAL_ACCOUNTS: Final = 10
 PERMISSION_POLICY: Final = "approval-permissions-v1"
 # An adjudication must say why the reviewer accepts the item, not just "ok".
 MIN_ADJUDICATION_REASON_CHARS: Final = 20
@@ -56,15 +60,50 @@ class ManifestContent(ApiModel):
     script: str | None = Field(description="No scripts yet (video formats); always null in v1.")
 
 
+class ManifestAccount(ApiModel):
+    """One channel account a multi-account approval covers (approval-manifest-v2 only)."""
+
+    channel_account_id: UUID
+    channel: Channel = Field(
+        description="The account's network. An Instagram image draft may also cover Facebook "
+        "Pages; a Facebook draft never covers Instagram accounts. Text and feed image drafts "
+        "may also cover Threads, LinkedIn and X accounts where the network takes the image, "
+        "and an image list Threads and LinkedIn accounts where their multi-image rule takes it."
+    )
+
+
+def _absent(value: object) -> bool:
+    return value is None
+
+
 class ManifestPlacement(ApiModel):
     """Where the post appears and who sees it. An approval covers this placement only."""
 
-    channel: Channel
+    channel: Channel = Field(description="The network the draft was made and checked for.")
     post_format: PostFormat
     channel_account_id: UUID | None = Field(
         description="The account the post goes to, as chosen by the reviewer. Required to "
-        "approve; null in a manifest asked for without one."
+        "approve; null in a manifest asked for without one, and null in approval-manifest-v2 "
+        "(see channel_accounts)."
     )
+    channel_accounts: list[ManifestAccount] | None = Field(
+        default=None,
+        exclude_if=_absent,
+        min_length=1,
+        max_length=MAX_APPROVAL_ACCOUNTS,
+        description="approval-manifest-v2 only: every account the approval covers, in the "
+        "order the reviewer chose them; two or more, or one on another network than the "
+        "draft's. Absent (not null) from a manifest for one account on the draft's network, so "
+        "its canonical JSON and hash stay as in v1.",
+    )
+
+    @property
+    def account_ids(self) -> list[UUID]:
+        # Every covered account in order, from whichever field this manifest version uses.
+        if self.channel_accounts is not None:
+            return [account.channel_account_id for account in self.channel_accounts]
+        return [] if self.channel_account_id is None else [self.channel_account_id]
+
     audience: str | None = Field(description="The version's audience (NRC-2 brief).")
     site: str | None = Field(description="The version's study site (NRC-2 brief).")
     destination_url: str | None = Field(
@@ -101,6 +140,12 @@ class ManifestValidationRun(ApiModel):
     outcome: Outcome | None
     input_hash: str
     policy_bundle_version: int
+    asset_id: UUID | None = Field(
+        default=None,
+        exclude_if=_absent,
+        description="NRC-32, image runs of a manifest with assets only: the image this run "
+        "checked. Absent (not null) otherwise, so single-image manifests hash as before.",
+    )
 
 
 class ManifestMediaAuthorization(ApiModel):
@@ -114,19 +159,36 @@ class ManifestMediaAuthorization(ApiModel):
 class ApprovalManifest(ApiModel):
     """What a reviewer approves. Its SHA-256 over canonical JSON is the approval's binding."""
 
-    manifest_schema: Literal["approval-manifest-v1"] = MANIFEST_SCHEMA
+    manifest_schema: Literal["approval-manifest-v1", "approval-manifest-v2"] = Field(
+        default=MANIFEST_SCHEMA,
+        description="approval-manifest-v1 for one account (or none yet); approval-manifest-v2 "
+        "only when it covers two or more accounts (placement.channel_accounts).",
+    )
     creative: ManifestCreative
     content: ManifestContent
     placement: ManifestPlacement
-    asset: ManifestAsset | None = Field(description="The version's image; null when none yet.")
+    asset: ManifestAsset | None = Field(
+        description="The version's image; null when none yet. With assets, the first of them."
+    )
+    assets: list[ManifestAsset] | None = Field(
+        default=None,
+        exclude_if=_absent,
+        min_length=2,
+        description="NRC-32: the images of a carousel or multi-photo post in the order they are "
+        "shown (PUT /creatives/{id}/media-items). A dispatch must publish exactly these, in this "
+        "order. Absent (not null) for a single-image post, so its canonical JSON and hash stay "
+        "as before.",
+    )
     study: ManifestStudy
     policy: ManifestPolicy | None = Field(description="The active policy; null when none.")
     validation_runs: list[ManifestValidationRun] = Field(
-        description="Latest stored run per required input kind (brief, caption text, image)."
+        description="Latest stored run per required input kind (brief, caption text, image). "
+        "With assets, one image run per image, in the images' order, each naming its asset_id."
     )
     media_authorizations: list[ManifestMediaAuthorization] = Field(
         description="Usage authorizations of uploaded media in the version: the upload behind "
-        "an attached image (POST /creatives/{id}/media). Empty for a generated image."
+        "an attached image (POST /creatives/{id}/media), or behind each image of assets. Empty "
+        "for a generated image."
     )
 
 
@@ -150,6 +212,8 @@ class BlockerCode(StrEnum):
     # simulated model check). Not adjudicable: the evidence is missing.
     VALIDATION_INCOMPLETE = "VALIDATION_INCOMPLETE"
     IMAGE_MISSING = "IMAGE_MISSING"
+    # A text post (post_format "text") with no caption: the caption is the whole post.
+    CAPTION_MISSING = "CAPTION_MISSING"
     # No stored image validation for this exact image under the active policy.
     IMAGE_NOT_VALIDATED = "IMAGE_NOT_VALIDATED"
     MEDIA_AUTHORIZATION_MISSING = "MEDIA_AUTHORIZATION_MISSING"
@@ -157,6 +221,22 @@ class BlockerCode(StrEnum):
     MEDIA_CHANNEL_NOT_PERMITTED = "MEDIA_CHANNEL_NOT_PERMITTED"
     # No channel account chosen: an approval must say where the post goes.
     PLACEMENT_MISSING = "PLACEMENT_MISSING"
+    # NRC-68: the draft's format can't go to this account (a Facebook draft to an Instagram
+    # account). channel_account_id names the account; drop it or make a draft for its network.
+    ACCOUNT_FORMAT_NOT_SUPPORTED = "ACCOUNT_FORMAT_NOT_SUPPORTED"
+    # NRC-68: the active policy has a rule for a network the draft was not checked against
+    # (rule_id, channel_account_id). Drop the account or validate a draft for that network.
+    CHANNEL_RULES_NOT_CHECKED = "CHANNEL_RULES_NOT_CHECKED"
+    # NRC-34/36/71: the caption is over the limit of this account's network, counted as it
+    # counts (X weighted 280, Threads 500). channel_account_id names the account.
+    CAPTION_TOO_LONG = "CAPTION_TOO_LONG"
+    # NRC-32: the network takes no multi-image post of this many images (or of this image type:
+    # asset_id, position). NRC-34/36: also per covered Threads or LinkedIn account
+    # (channel_account_id), from that network's own rule.
+    MEDIA_ITEMS_NOT_SUPPORTED = "MEDIA_ITEMS_NOT_SUPPORTED"
+    # NRC-32: an image of the list was removed from the library (asset_id, position), the code
+    # a single archived image gets as an error (409 ASSET_ARCHIVED).
+    ASSET_ARCHIVED = "ASSET_ARCHIVED"
 
 
 class ApprovalBlocker(ApiModel):
@@ -165,6 +245,23 @@ class ApprovalBlocker(ApiModel):
     input_kind: ValidationInputKind | None = None
     validation_run_id: UUID | None = None
     rule_id: str | None = None
+    channel_account_id: UUID | None = Field(
+        default=None,
+        description="The account this blocker is about (ACCOUNT_FORMAT_NOT_SUPPORTED, "
+        "CHANNEL_RULES_NOT_CHECKED, CAPTION_TOO_LONG, MEDIA_ITEMS_NOT_SUPPORTED); null when it "
+        "concerns the draft itself.",
+    )
+    asset_id: UUID | None = Field(
+        default=None,
+        exclude_if=_absent,
+        description="NRC-32: the image of a multi-image manifest this blocker is about (for "
+        "example IMAGE_NOT_VALIDATED); absent otherwise.",
+    )
+    position: int | None = Field(
+        default=None,
+        exclude_if=_absent,
+        description="That image's place in assets, from 0; absent with asset_id.",
+    )
 
 
 class RequiredAdjudication(ApiModel):
@@ -274,7 +371,18 @@ class ApprovalCreate(RequestModel):
     channel_account_id: UUID | None = Field(
         default=None,
         description="The channel account the reviewer approves the post for: the same one the "
-        "manifest was loaded with. Required for APPROVE.",
+        "manifest was loaded with. Required for APPROVE, unless channel_account_ids is sent.",
+    )
+    # Left out of the dump when not sent, so idempotency fingerprints of single-account
+    # requests recorded before NRC-68 still match.
+    channel_account_ids: list[UUID] | None = Field(
+        default=None,
+        exclude_if=_absent,
+        min_length=1,
+        max_length=MAX_APPROVAL_ACCOUNTS,
+        description="NRC-68, instead of channel_account_id: every account the approval covers, "
+        "the same list, in the same order, the manifest was loaded with. One id is the same as "
+        "channel_account_id. Never both.",
     )
     decision: ApprovalDecision
     reason: ReviewText | None = Field(
@@ -300,6 +408,22 @@ class ApprovalCreate(RequestModel):
         default=None,
         description="Optional IRB approval of the ad. Only with post_for_ad true.",
     )
+
+    @model_validator(mode="after")
+    def _one_account_field(self) -> Self:
+        if self.channel_account_id is not None and self.channel_account_ids is not None:
+            raise ValueError("send channel_account_id or channel_account_ids, not both")
+        ids = self.channel_account_ids
+        if ids is not None and len(set(ids)) != len(ids):
+            raise ValueError("channel_account_ids must not repeat an account")
+        return self
+
+    @property
+    def account_ids(self) -> tuple[UUID, ...]:
+        # Whichever account field was sent, as one ordered tuple (empty when neither).
+        if self.channel_account_ids is not None:
+            return tuple(self.channel_account_ids)
+        return () if self.channel_account_id is None else (self.channel_account_id,)
 
     @model_validator(mode="after")
     def _fields_match_decision(self) -> Self:
@@ -366,6 +490,10 @@ class ApprovalRead(ApiModel):
     decision: ApprovalDecision
     manifest_sha256: str
     manifest: ApprovalManifest
+    channel_account_ids: list[UUID] = Field(
+        description="Every account this decision covers, in the manifest's order: one for a "
+        "single-account approval, empty when the manifest named none."
+    )
     approver_sub: str
     approver_name: str | None = Field(description="Display name in this tenant, when set.")
     approver_roles: list[str]

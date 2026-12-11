@@ -137,7 +137,7 @@ async def _refusal(
     approved: Sequence[UUID] | None = None,
     creative: UUID | None = None,
 ) -> httpx.Response:
-    creative = creative or await scene.creative()
+    creative = creative or await scene.creative(post_format="feed_image")
     approval = await scene.approve(
         creative, 1, asset_id, asset_ids=asset_ids if approved is None else approved
     )
@@ -168,7 +168,7 @@ def _copy_key(asset: UUID) -> str:
 async def test_an_instagram_carousel_is_one_post_with_its_items_in_the_approved_order(
     scene: Scene, connection: AsyncConnection, world: World
 ) -> None:
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     items = [
         await _photo(scene, creative),
         await _video(scene, **FOUR_BY_FIVE),
@@ -222,7 +222,7 @@ async def test_an_instagram_carousel_is_one_post_with_its_items_in_the_approved_
 async def test_a_restart_between_carousel_items_resumes_with_the_recorded_items(
     scene: Scene, connection: AsyncConnection, world: World
 ) -> None:
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     items = [await _photo(scene, creative) for _ in range(3)]
     published = await _schedule(
         scene, "multi_image", account=scene.ig_account, asset_ids=items, creative=creative
@@ -250,7 +250,7 @@ async def test_a_restart_between_carousel_items_resumes_with_the_recorded_items(
 async def test_a_carousel_item_in_error_fails_the_post_and_publishes_nothing(
     scene: Scene, connection: AsyncConnection, world: World
 ) -> None:
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     items = [
         await _photo(scene, creative),
         await _video(scene, **FOUR_BY_FIVE),
@@ -278,7 +278,7 @@ async def test_a_carousel_item_in_error_fails_the_post_and_publishes_nothing(
 
 
 async def test_a_refused_carousel_item_publishes_nothing(scene: Scene) -> None:
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     items = [await _photo(scene, creative) for _ in range(3)]
     published = await _schedule(
         scene, "multi_image", account=scene.ig_account, asset_ids=items, creative=creative
@@ -306,7 +306,7 @@ async def test_a_refused_carousel_item_publishes_nothing(scene: Scene) -> None:
 async def test_a_lost_carousel_publish_answer_is_reconciled_by_the_carousel_not_resent(
     scene: Scene, connection: AsyncConnection, world: World
 ) -> None:
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     items = [await _photo(scene, creative), await _photo(scene, creative)]
     published = await _schedule(
         scene, "multi_image", account=scene.ig_account, asset_ids=items, creative=creative
@@ -342,7 +342,7 @@ async def test_each_carousel_item_is_checked_at_scheduling_with_its_position(
     scene: Scene,
 ) -> None:
     ig = scene.ig_account
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     # An upload as uploaded, not its Instagram copy (NRC-15 converts uploads for Instagram).
     as_uploaded = await scene.add_upload(
         mime_type="image/png", channels=BOTH, width=1080, height=1350
@@ -401,7 +401,7 @@ async def test_each_carousel_item_is_checked_at_scheduling_with_its_position(
 async def test_an_item_that_stops_passing_after_scheduling_blocks_the_whole_carousel(
     scene: Scene,
 ) -> None:
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     items = [await _photo(scene, creative) for _ in range(3)]
     published = await _schedule(
         scene, "multi_image", account=scene.ig_account, asset_ids=items, creative=creative
@@ -434,7 +434,7 @@ async def test_an_item_that_stops_passing_after_scheduling_blocks_the_whole_caro
 
 async def test_a_carousel_with_mixed_framing_is_refused_at_scheduling(scene: Scene) -> None:
     ig = scene.ig_account
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     square = await _refusal(
         scene,
         "multi_image",
@@ -470,7 +470,7 @@ async def test_a_carousel_with_mixed_framing_is_refused_at_scheduling(scene: Sce
 
 async def test_framing_within_one_percent_is_the_same_and_publishes(scene: Scene) -> None:
     # 1080x1349 is 4:5 within pixel rounding.
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     items = [await _photo(scene, creative), await _photo(scene, creative, width=1080, height=1349)]
     published = await _schedule(
         scene, "multi_image", account=scene.ig_account, asset_ids=items, creative=creative
@@ -484,7 +484,7 @@ async def test_framing_within_one_percent_is_the_same_and_publishes(scene: Scene
 
 
 async def test_mixed_framing_found_before_sending_blocks_the_carousel(scene: Scene) -> None:
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     items = [await _photo(scene, creative) for _ in range(3)]
     published = await _schedule(
         scene, "multi_image", account=scene.ig_account, asset_ids=items, creative=creative
@@ -557,7 +557,7 @@ def _late(scene: Scene) -> Publishing:
 async def test_a_carousel_whose_approval_expires_before_the_mark_is_not_published(
     scene: Scene,
 ) -> None:
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     items = [await _photo(scene, creative) for _ in range(2)]
     published = await _schedule(
         scene, "multi_image", account=scene.ig_account, asset_ids=items, creative=creative
@@ -577,7 +577,7 @@ async def test_a_carousel_whose_approval_expires_before_the_mark_is_not_publishe
 async def test_an_instagram_story_whose_approval_expires_before_the_mark_is_not_published(
     scene: Scene,
 ) -> None:
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     story = await _photo(scene, creative, height=1920)
     published = await _schedule(
         scene, "story", account=scene.ig_account, asset_id=story, creative=creative
@@ -624,7 +624,7 @@ async def test_a_page_story_whose_approval_expires_before_the_mark_is_not_posted
 
 
 async def test_the_approval_must_cover_the_items_in_the_same_order(scene: Scene) -> None:
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     items = [await _photo(scene, creative) for _ in range(3)]
     reordered = await _refusal(
         scene,
@@ -665,7 +665,7 @@ async def test_the_approval_must_cover_the_items_in_the_same_order(scene: Scene)
 async def test_carousel_requests_with_the_wrong_media_fields_are_rejected(
     scene: Scene, body_changes: dict[str, Any]
 ) -> None:
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     first, second = await _photo(scene, creative), await _photo(scene, creative)
     body = scene.body(
         creative,
@@ -696,7 +696,7 @@ async def test_an_instagram_image_story_is_sent_without_its_caption(
     # 9:16: refused as a feed image, fine as a Story. The caption is over Instagram's hashtag
     # limit, which does not matter because a Story is sent without it.
     hashtags = " ".join(f"#study{i}" for i in range(31))
-    creative = await scene.creative(caption=f"Join the study. {hashtags}")
+    creative = await scene.creative(caption=f"Join the study. {hashtags}", post_format="feed_image")
     story = await _photo(scene, creative, mime_type=mime_type, height=1920)
     feed = await scene.post(
         scene.body(
@@ -761,7 +761,7 @@ async def test_an_instagram_video_story_waits_for_processing_then_publishes(
 
 async def test_a_story_video_over_the_story_size_limit_is_refused(scene: Scene) -> None:
     big = await _video(scene, size_bytes=100 * 1024 * 1024 + 1)
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     image = await _photo(scene, creative, size_bytes=8 * 1024 * 1024 + 1, height=1920)
 
     video_refusal = await _refusal(scene, "story", account=scene.ig_account, asset_id=big)

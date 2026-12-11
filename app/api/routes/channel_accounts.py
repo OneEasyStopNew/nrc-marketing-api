@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import RedirectResponse
 
 from app.api.deps import CreativeReader, DbSession, require_capability
-from app.api.youtube_deps import DisconnectHookDep
+from app.api.disconnect_deps import DisconnectHooksDep
 from app.auth.access import Capability, TenantContext
 from app.schemas.channel_accounts import (
     ChannelAccountList,
@@ -168,11 +168,12 @@ async def check_channel_account(
     "/channel-accounts/{account_id}/disconnect",
     summary="Stop publishing to an account and forget its token",
     description="The account stays listed as DISCONNECTED. Posts already live are not removed. "
-    "For a YouTube channel the Google grant is also revoked (best effort).",
+    "For a YouTube channel the Google grant, and for an X account its X token, is also revoked "
+    "(best effort).",
     responses={404: {"model": ErrorBody}},
 )
 async def disconnect_channel_account(
-    account_id: UUID, ctx: AccountAdmin, db: DbSession, before_wipe: DisconnectHookDep
+    account_id: UUID, ctx: AccountAdmin, db: DbSession, before_wipe: DisconnectHooksDep
 ) -> ChannelAccountRead:
     return await channel_accounts.disconnect(db, ctx, account_id, before_wipe=before_wipe)
 

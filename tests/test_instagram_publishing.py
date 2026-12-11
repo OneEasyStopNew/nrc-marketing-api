@@ -103,7 +103,7 @@ async def _reel(scene: Scene) -> UUID:
 
 
 async def _ig_post(scene: Scene, *, content_type: str = "image", **changes: Any) -> dict[str, Any]:
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     asset = await (
         _reel(scene) if content_type == "short_video" else _photo(scene, creative, **changes)
     )
@@ -437,11 +437,11 @@ async def test_instagram_media_and_caption_limits_are_refused_with_a_reason(
         "expired release": {"expires_at": datetime.now(UTC) - timedelta(days=1)},
     }
     for name, changes in shapes.items():
-        creative = await scene.creative()
+        creative = await scene.creative(post_format="feed_image")
         cases[name] = (creative, await _photo(scene, creative, **changes))
     for name, mime_type in (("uploaded png", "image/png"), ("uploaded jpeg", "image/jpeg")):
         upload = await scene.add_upload(mime_type=mime_type, channels=BOTH, height=1350)
-        cases[name] = (await scene.creative(), upload)
+        cases[name] = (await scene.creative(post_format="feed_image"), upload)
     reasons: dict[str, str] = {}
     for name, (creative, asset) in cases.items():
         response = await scene.post(
@@ -458,7 +458,9 @@ async def test_instagram_media_and_caption_limits_are_refused_with_a_reason(
     hashtags = " ".join(f"#study{i}" for i in range(31))
     mentions = " ".join(f"@clinic.{i}" for i in range(21))
     for name, caption in (("hashtags", hashtags), ("mentions", mentions)):
-        creative = await scene.creative(caption=f"Join the study. {caption}")
+        creative = await scene.creative(
+            caption=f"Join the study. {caption}", post_format="feed_image"
+        )
         asset = await _photo(scene, creative)
         response = await scene.post(
             scene.body(
@@ -490,7 +492,7 @@ async def test_the_same_media_and_caption_still_go_to_facebook(scene: Scene) -> 
     # Instagram's limits are Instagram's: a 9:16 PNG with 31 hashtags is fine on a Page.
     asset = await scene.add_upload(mime_type="image/png", channels=BOTH)
     hashtags = " ".join(f"#study{i}" for i in range(31))
-    creative = await scene.creative(caption=f"Join the study. {hashtags}")
+    creative = await scene.creative(caption=f"Join the study. {hashtags}", post_format="feed_image")
 
     published = await scene.publish(content_type="image", asset_id=asset, creative_id=creative)
 
@@ -582,7 +584,7 @@ async def test_missing_instagram_permissions_block_at_scheduling_and_at_dispatch
         )
 
     await scene.owner(missing)
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     asset = await _photo(scene, creative)
     scheduled = await scene.post(
         scene.body(
@@ -643,7 +645,7 @@ async def test_a_refused_caption_at_instagram_fails_with_the_subcode(scene: Scen
 async def test_a_failed_instagram_attempt_never_touches_the_facebook_post_of_the_same_version(
     scene: Scene, connection: AsyncConnection, world: World
 ) -> None:
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     asset = await _photo(scene, creative)
     approval = await scene.approve(creative, 1, asset)
     facebook = await scene.post(
@@ -693,7 +695,7 @@ async def test_a_failed_instagram_attempt_never_touches_the_facebook_post_of_the
 
 
 async def test_one_publication_per_account_even_across_channels(scene: Scene) -> None:
-    creative = await scene.creative()
+    creative = await scene.creative(post_format="feed_image")
     asset = await _photo(scene, creative)
     approval = await scene.approve(creative, 1, asset)
     body = scene.body(
@@ -894,14 +896,17 @@ def test_the_instagram_story_format_is_a_9_16_jpeg() -> None:
     )
 
 
-def test_every_channel_offers_both_post_formats_with_a_matching_spec() -> None:
-    for channel in Channel:
-        for post_format in PostFormat:
+def test_every_channel_offers_both_image_formats_with_a_matching_spec() -> None:
+    # Text posts (NRC-14) have no image, so no image spec: see tests/test_text_posts.py.
+    # Threads, LinkedIn and X offer no creative formats of their own.
+    for channel in (Channel.FACEBOOK, Channel.INSTAGRAM):
+        for post_format in (PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE):
             spec = format_spec(channel, post_format)
             assert spec is not None
             assert spec.channel is channel
             assert Fraction(spec.width_px, spec.height_px) == _ratio(spec.aspect_ratio)
     # Instagram posts carry no link; Facebook keeps its link fields.
+    assert {spec.channel for spec in FORMAT_SPECS.values()} == {Channel.FACEBOOK, Channel.INSTAGRAM}
     assert {spec.channel for spec in FORMAT_SPECS.values() if spec.refused_fields} == {
         Channel.INSTAGRAM
     }

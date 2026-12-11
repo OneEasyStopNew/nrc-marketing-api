@@ -47,10 +47,15 @@ class PolicyLanguage(StrEnum):
 
 
 class Channel(StrEnum):
-    # Networks a creative is made for and a media authorization can cover. FORMAT_SPECS says
-    # which post formats each channel offers.
+    # Networks a creative is made for, an approval covers and a media authorization can cover.
+    # FORMAT_SPECS and TEXT_FORMAT_SPECS say which post formats each channel offers a creative;
+    # Threads, LinkedIn and X offer none of their own: an approval may cover their accounts for a
+    # Facebook or Instagram draft (app.services.approval_placement.CROSS_NETWORK_FORMATS).
     FACEBOOK = "facebook"
     INSTAGRAM = "instagram"
+    THREADS = "threads"
+    LINKEDIN = "linkedin"
+    X = "x"
 
 
 class PostFormat(StrEnum):
@@ -59,6 +64,9 @@ class PostFormat(StrEnum):
     FEED_IMAGE = "feed_image"
     # Published as a Story on either network (content_type "story", NRC-32).
     STORY_IMAGE = "story_image"
+    # The caption alone, no image (content_type "text", NRC-14). Facebook only: Instagram has no
+    # text posts. Its spec is in TEXT_FORMAT_SPECS, not FORMAT_SPECS.
+    TEXT = "text"
 
 
 class ImageAdjustment(StrEnum):
@@ -636,9 +644,42 @@ FORMAT_SPECS: Final[Mapping[tuple[Channel, PostFormat], FormatSpec]] = MappingPr
 )
 
 
+@dataclass(frozen=True, slots=True)
+class TextFormatSpec:
+    # A post without an image: only the brief rules of FormatSpec apply.
+    channel: Channel
+    link_fields: frozenset[BriefField]
+    refused_fields: frozenset[BriefField] = frozenset()
+
+
+# Post formats with no image (NRC-14). Kept apart from FORMAT_SPECS so every image path (generation,
+# media attach, image size and type) finds no spec for them and refuses them.
+TEXT_FORMAT_SPECS: Final[Mapping[tuple[Channel, PostFormat], TextFormatSpec]] = MappingProxyType(
+    {
+        # A Page feed post with the caption as its message. The link fields match the feed image
+        # ones; like an image post, it is published without the link for now.
+        (Channel.FACEBOOK, PostFormat.TEXT): TextFormatSpec(
+            Channel.FACEBOOK,
+            frozenset({BriefField.DESTINATION_URL, BriefField.CALL_TO_ACTION, BriefField.HEADLINE}),
+        ),
+    }
+)
+# Formats published as the caption alone (content_type "text"): no image, and a caption is
+# required to approve or publish one.
+TEXT_POST_FORMATS: Final = frozenset(post_format for _, post_format in TEXT_FORMAT_SPECS)
+
+
 def format_spec(channel: Channel, post_format: PostFormat) -> FormatSpec | None:
-    """The spec of a post format on a channel; None when the channel does not offer it."""
+    """The image spec of a post format on a channel; None when the channel does not offer it,
+    or the format has no image (see TEXT_FORMAT_SPECS)."""
     return FORMAT_SPECS.get((channel, post_format))
+
+
+def brief_spec(channel: Channel, post_format: PostFormat) -> FormatSpec | TextFormatSpec | None:
+    """The link and refused brief fields of a post format on a channel, image or text; None
+    when the channel does not offer it."""
+    spec = FORMAT_SPECS.get((channel, post_format))
+    return spec if spec is not None else TEXT_FORMAT_SPECS.get((channel, post_format))
 
 
 def enum_column[E: StrEnum](enum_cls: type[E]) -> Enum:

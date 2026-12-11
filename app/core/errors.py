@@ -310,6 +310,13 @@ class PublicationExistsError(ConflictError):
     default_message = "This version already has a publication for that account."
 
 
+class PublicationBatchNotAllowedError(ConflictError):
+    # NRC-68: one or more accounts of a batch failed their checks, so nothing was created.
+    # details.accounts lists every failing account (PublicationBatchRefusal).
+    code = "PUBLICATION_BATCH_NOT_ALLOWED"
+    default_message = "Some accounts cannot take this post. Nothing was created."
+
+
 class PublicationStateError(ConflictError):
     # details.state, and details.residual_risk when the post may already be live.
     code = "PUBLICATION_STATE_CONFLICT"
@@ -343,6 +350,14 @@ class MediaAttachNotSupportedError(ConflictError):
     default_message = "Uploaded images can be attached to Instagram feed posts only."
 
 
+class MediaItemsNotSupportedError(ConflictError):
+    # The version can't be a carousel or multi-photo post with these images (NRC-32).
+    # details.reason: POST_FORMAT (channel, post_format), MEDIA_ITEM_COUNT (count, min_items,
+    # max_items) or MEDIA_TYPE_MISMATCH (position, mime_type).
+    code = "MEDIA_ITEMS_NOT_SUPPORTED"
+    default_message = "These images can't be one post on this version's network."
+
+
 class MediaNotConvertibleError(AppError):
     # The upload cannot be made into an image Instagram takes. details.reason: MEDIA_TOO_SMALL,
     # MEDIA_TOO_LARGE, MEDIA_CORRUPT, MEDIA_UNSUPPORTED_TYPE or MEDIA_CHANGED (the stored file no
@@ -352,7 +367,8 @@ class MediaNotConvertibleError(AppError):
 
 
 class AssetInUseError(ConflictError):
-    # details.creatives: the drafts showing this file as their current image.
+    # details.creatives: the drafts showing this file as their current image or listing it in
+    # their current image list (NRC-32).
     code = "ASSET_IN_USE"
     default_message = "This file is in use. Remove it from the drafts that use it first."
 

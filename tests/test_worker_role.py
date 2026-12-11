@@ -193,6 +193,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
 ) -> None:
     expected = {
         "creative_versions": {"SELECT"},
+        # The dispatch guard reads a carousel's ordered images (NRC-32).
+        "creative_media_items": {"SELECT"},
         "jobs": {"SELECT", "UPDATE"},
         "credit_reservations": {"SELECT", "UPDATE"},
         "outbox_events": {"SELECT", "INSERT", "UPDATE"},
@@ -285,7 +287,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
 async def test_worker_may_update_only_the_linkedin_dispatch_check_columns(
     connection: AsyncConnection,
 ) -> None:
-    # NRC-36: publish_target() stores a refreshed token and the state LinkedIn reports.
+    # NRC-36: publish_target() stores a refreshed token and the state LinkedIn reports. Threads'
+    # token refresh in the publish flow also bumps capability_version (NRC-34).
     rows = await connection.execute(
         text(
             "SELECT table_name, column_name FROM information_schema.column_privileges"
@@ -302,6 +305,7 @@ async def test_worker_may_update_only_the_linkedin_dispatch_check_columns(
         "missing_permissions",
         "last_checked_at",
         "updated_at",
+        "capability_version",
     }
 
 

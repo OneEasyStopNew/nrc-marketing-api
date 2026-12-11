@@ -97,6 +97,45 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
 | `validation_runs` | per required kind, the newest succeeded run that is current (active policy, input_hash of the content now), else the newest succeeded one: id, outcome, input_hash, policy version |
 | `media_authorizations` | upload id, identifiable person, authorization ref, channels, expiry (empty: see below) |
 
+### Carousels and multi-photo posts (NRC-32)
+
+A feed_image version on Instagram or Facebook may list 2 to 10 images in the order they are shown:
+`PUT /creatives/{id}/media-items` (If-Match: the current version) with `asset_ids`, read back with
+`GET /creatives/{id}/media-items`. Each image is one of the version's own (generated for it, or an
+upload's Instagram copy attached to it) or, on Facebook only, an uploaded image of the study. The
+list is stored as insert-only revisions (`creative_media_items`, migration `768b63092bd8`); the
+same list sent again changes nothing. Refusals: 409 `MEDIA_ITEMS_NOT_SUPPORTED`
+(`details.reason` `POST_FORMAT`, `MEDIA_ITEM_COUNT` with count/min/max, `MEDIA_TYPE_MISMATCH`
+with position), 409 `ASSET_ARCHIVED`, 404 for an image the version can't list
+(`details.asset_ids`), 412 for an old version, 422 for one image or a repeat.
+
+With a list, the manifest adds `assets` (the images in order; `asset` is the first of them) and
+holds one image run per image in `validation_runs`, in the list's order, each with `asset_id`.
+Every image needs its own current image run, judged like a single image (same asset, checksum and
+stored version, active policy); a missing or stale one blocks with `IMAGE_NOT_VALIDATED` and the
+image's `asset_id` and `position` (from 0). `MEDIA_ITEMS_NOT_SUPPORTED` blocks a list the
+network's multi_image rule does not take (count, or an image type). For several accounts
+(NRC-68), every other network must take the whole list too (`ACCOUNT_FORMAT_NOT_SUPPORTED`).
+Threads and LinkedIn accounts (NRC-34, NRC-36) take a list as a carousel or multi-image post; their
+own rule's count, image types and sizes give `MEDIA_ITEMS_NOT_SUPPORTED` with that account's
+`channel_account_id` (and `asset_id` and `position` for one image). X takes no list.
+
+Archived images: like a draft's current single image, an image in a draft's current list can't be
+archived (409 `ASSET_IN_USE`, `details.creatives`); change the list first. If one is archived
+anyway (an older event), the gate blocks with `ASSET_ARCHIVED` and its `asset_id` and `position`.
+
+Review queue and drafts list (`app.services.review_status`): a version with a list waits for
+review only when every image in its current list has a run that clears it now (the gate's rule,
+`approval_gate.current_image_run`) and that image's newest such run did not `FAIL`. One unchecked
+image keeps it out of the queue (`NOT_SUBMITTED` in the drafts list), and runs of images no
+longer in the list are ignored. An approval of a list stays `APPROVED` in both lists while the
+current list holds the same images in the same order (the gate's `ASSET_CHANGED`), and shows
+`STALE` once it changes. Versions without a list are judged as before.
+
+Hash stability: `assets`, a run's `asset_id` and a blocker's `asset_id`/`position` are left out
+(not null) when unused, so a single-image manifest serializes and hashes exactly as before and
+`manifest_schema` stays v1 (v2 only for several accounts).
+
 ## Gate rules
 
 - The version is the current one; the study is recruiting and has no newer snapshot than the one
@@ -114,6 +153,9 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
   of the asset, do not count, and an image without a stored version is never cleared. No run:
   `VALIDATION_MISSING` / `IMAGE_NOT_VALIDATED`. Wrong policy or hash: `VALIDATION_STALE` /
   `IMAGE_NOT_VALIDATED`. No image: `IMAGE_MISSING`.
+- A Facebook `text` post (NRC-14) has no image: brief and caption runs only. Its caption is the
+  whole post, so a `text` version without one is blocked with `CAPTION_MISSING` and never waits
+  in the review queue (it shows there as "Facebook · Text post" once it has one).
 - Outcome `FAIL`, or any mandatory rule `FAIL`: `VALIDATION_FAILED`. Never adjudicable.
 - Mandatory `UNABLE_TO_ASSESS`: `RULE_UNABLE_TO_ASSESS`. Never adjudicable (missing evidence).
 - `NEEDS_REVIEW` rules and failed optional rules must each be adjudicated: `validation_run_id`,
@@ -149,6 +191,7 @@ Approvals are never updated. Staleness is computed on every read and recorded in
 |---|---|---|
 | Edit (new version: text, caption, later channel/format/language) | `CONTENT_CHANGED` | the edit, in its own transaction |
 | New image for the version | `ASSET_CHANGED` | reconcile, dispatch guard |
+| Image list reordered, or an image added or removed (NRC-32; `details.approved_asset_ids`, `current_asset_ids`) | `ASSET_CHANGED` | reconcile, dispatch guard |
 | New validation run for the version | `VALIDATION_CHANGED` | reconcile, dispatch guard |
 | Image format approved without an image check (a Story approved before NRC-32) | `IMAGE_NOT_VALIDATED` | reconcile, dispatch guard |
 | Policy activated or retracted | `POLICY_CHANGED` | reconcile, dispatch guard |
@@ -168,7 +211,8 @@ owner, on a schedule. It checks approvals with no recorded invalidation and prin
 now=None)` is for NRC-14. Call it first in the dispatch transaction. It locks the creative row
 (`FOR UPDATE`) and takes the study lock shared, rechecks freshness from the database and returns
 a `DispatchClearance`: approval id, creative id and version, manifest hash, `asset_id`,
-`asset_ids` (every approved media item in order: one for an image post, none for text) and the
+`asset_ids` (every approved media item in order: the image list for a carousel or multi-photo
+post, one for an image post, none for text) and the
 approved `placement`. Record the dispatch in the same transaction and commit; edits and study
 closures wait until then.
 
