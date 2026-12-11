@@ -88,8 +88,9 @@ from app.services.approval_placement import DispatchPlacement, missing_fields
 from app.services.image_run_pins import ImageRunPin
 from app.services.validations import input_hash
 
-# Formats published as an image: the version needs a validated image to be approved.
-IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE})
+# Formats published as an image: the version needs a validated image to be approved. A Story
+# image is checked like a feed image (NRC-32).
+IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE})
 _KIND_ORDER: Final = tuple(ValidationInputKind)
 # Outcomes from least to most strict, and the rule results a person must still settle (as in
 # app.services.rules).
@@ -737,6 +738,13 @@ def stale_findings(
                     },
                 )
             )
+    if _image_unchecked(approved):
+        findings.append(
+            StaleFinding(
+                StaleReason.IMAGE_NOT_VALIDATED,
+                {"post_format": approved.placement.post_format.value},
+            )
+        )
     if approved.policy != now_manifest.policy:
         findings.append(
             StaleFinding(
@@ -760,6 +768,16 @@ def stale_findings(
     if expires_at is not None and expires_at <= now:
         findings.append(StaleFinding(StaleReason.EXPIRED, {"expires_at": expires_at.isoformat()}))
     return findings
+
+
+def _image_unchecked(approved: ApprovalManifest) -> bool:
+    # The format needs a validated image but the approval holds no image check: a Story approved
+    # before NRC-32 made Story images go through the same check as feed images.
+    if approved.placement.post_format not in IMAGE_POST_FORMATS:
+        return False
+    if approved.asset is None:
+        return True
+    return all(run.input_kind is not ValidationInputKind.IMAGE for run in approved.validation_runs)
 
 
 def _blocker(

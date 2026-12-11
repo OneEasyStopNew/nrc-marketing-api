@@ -233,6 +233,87 @@
         }
       }
     },
+    "/v1/marketing/studies/search": {
+      "post": {
+        "tags": [
+          "studies"
+        ],
+        "summary": "Search the studies, one numbered page at a time",
+        "description": "Read-only, so no Idempotency-Key; a POST like the other list searches. Lists the studies the caller may use, each as GET /studies gives it. availability is read at the time of the request. approved_from and approved_to filter on the latest snapshot's approval, as whole UTC days with both ends included; studies without an approved snapshot match no date range and sort last by approved_at in either direction. A page past the end returns the last page. Ties sort by study_id.",
+        "operationId": "search_studies",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudySearchQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudySearchPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unknown field, sort or page size.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/studies/{study_id}": {
       "get": {
         "tags": [
@@ -19355,7 +19436,7 @@
           "can_deliver": {
             "type": "boolean",
             "title": "Can Deliver",
-            "description": "manage_ads, and Meta reports the account ACTIVE."
+            "description": "manage_ads, Meta reports the account ACTIVE, and its spending limit in Meta is not used up (as of the last check)."
           },
           "reasons": {
             "items": {
@@ -19502,6 +19583,89 @@
           "recent_rejections"
         ],
         "title": "AdAccountHealthRead"
+      },
+      "AdAccountPaymentRead": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/PaymentState"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message",
+            "description": "What is wrong and where to fix it; null when OK."
+          },
+          "spend_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spend Cap",
+            "description": "Account spending limit set in Meta, in the basic unit; null for none."
+          },
+          "amount_spent": {
+            "type": "integer",
+            "title": "Amount Spent",
+            "description": "Spent against the limit (or in total), basic unit."
+          },
+          "remaining_before_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Before Cap",
+            "description": "Left before Meta pauses every campaign of the account; null without a limit."
+          },
+          "cap_used_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cap Used Pct",
+            "description": "Share of the limit spent, 0-100+."
+          },
+          "near_cap": {
+            "type": "boolean",
+            "title": "Near Cap",
+            "description": "True at 80% of the limit or more."
+          },
+          "billing_url": {
+            "type": "string",
+            "title": "Billing Url",
+            "description": "Meta's billing settings for this ad account."
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "message",
+          "spend_cap",
+          "amount_spent",
+          "remaining_before_cap",
+          "cap_used_pct",
+          "near_cap",
+          "billing_url"
+        ],
+        "title": "AdAccountPaymentRead",
+        "description": "Money and payment state of the ad account. The module never adds or moves money: payment\nmethods and funds are managed in Meta's billing settings (billing_url)."
       },
       "AdAudienceInput": {
         "properties": {
@@ -29238,6 +29402,18 @@
         ],
         "title": "PauseReason"
       },
+      "PaymentState": {
+        "type": "string",
+        "enum": [
+          "OK",
+          "PAYMENT_FAILED",
+          "UNDER_REVIEW",
+          "DISABLED",
+          "CLOSED",
+          "UNKNOWN"
+        ],
+        "title": "PaymentState"
+      },
       "PendingBudgetRead": {
         "properties": {
           "budget_amount": {
@@ -33887,6 +34063,9 @@
           },
           "capabilities": {
             "$ref": "#/components/schemas/AdAccountCapabilities"
+          },
+          "payment": {
+            "$ref": "#/components/schemas/AdAccountPaymentRead"
           }
         },
         "type": "object",
@@ -33914,7 +34093,8 @@
           "expires_at",
           "last_checked_at",
           "disconnected_at",
-          "capabilities"
+          "capabilities",
+          "payment"
         ],
         "title": "SocialSetAdAccountRead"
       },
@@ -34327,6 +34507,7 @@
           "CONTENT_CHANGED",
           "ASSET_CHANGED",
           "VALIDATION_CHANGED",
+          "IMAGE_NOT_VALIDATED",
           "POLICY_CHANGED",
           "STUDY_CHANGED",
           "STUDY_CLOSED",
@@ -34626,6 +34807,137 @@
           "latest_snapshot"
         ],
         "title": "StudyRead"
+      },
+      "StudySearchPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StudyRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "description": "Studies matching every filter."
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "title": "StudySearchPage"
+      },
+      "StudySearchQuery": {
+        "properties": {
+          "sort": {
+            "type": "string",
+            "enum": [
+              "title",
+              "approved_at"
+            ],
+            "title": "Sort",
+            "description": "approved_at is the latest snapshot's; studies without one sort last."
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ],
+            "title": "Direction"
+          },
+          "page": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "description": "From 1. A page past the end returns the last."
+          },
+          "page_size": {
+            "type": "integer",
+            "enum": [
+              10,
+              20,
+              30,
+              50
+            ],
+            "title": "Page Size"
+          },
+          "q": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200,
+                "description": "Search words; case does not matter."
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q",
+            "description": "Words of the title or the external reference; any case."
+          },
+          "availability": {
+            "items": {
+              "$ref": "#/components/schemas/StudyAvailability"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Availability"
+          },
+          "approved_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved From",
+            "description": "Latest snapshot approved on or after this day."
+          },
+          "approved_to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved To",
+            "description": "Latest snapshot approved on or before this day."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "sort",
+          "direction",
+          "page",
+          "page_size"
+        ],
+        "title": "StudySearchQuery",
+        "description": "A search of the studies the caller may use (web app's StudySearchQuery). Arrays mean any\nof these; empty or left out means any. Days are whole UTC days, both ends included."
       },
       "StudySnapshotPage": {
         "properties": {
