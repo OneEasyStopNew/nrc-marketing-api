@@ -16,6 +16,7 @@ points: the contract's unit (see TextSpan).
 """
 
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Final, Protocol
@@ -466,18 +467,30 @@ def _phrase_hits(content: RuleContent, text: str) -> list[Hit]:
     # for a phrase that starts or ends with a symbol. A space in a phrase matches any whitespace
     # run. Linear: the alternatives are escaped literals.
     alternatives = "|".join(
-        r"\s+".join(re.escape(word) for word in phrase.split())
+        r"\s+".join(re.escape(_fold_accents(word)) for word in phrase.split())
         for phrase in content.prohibited_phrases
     )
     pattern = re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)", re.IGNORECASE)
+    # Matched on the accent-folded text (same length as the NFC text), reported from the NFC text
+    # itself so the span and excerpt keep the writer's accents.
+    shown = unicodedata.normalize("NFC", text)
     return [
         Hit(
             f'Uses a phrase the rule "{content.title}" prohibits.',
             span=TextSpan(start=match.start(), end=match.end()),
-            excerpt=match.group(),
+            excerpt=shown[match.start() : match.end()],
         )
-        for match in pattern.finditer(text)
+        for match in pattern.finditer(_fold_accents(shown))
     ]
+
+
+# The bundle's matching_rules: a e i o u and the diaeresis on u fold to the plain letter (curacion
+# matches curación); ñ stays distinct (año is not ano). One character to one, so spans line up.
+_ACCENT_FOLD: Final = str.maketrans("áéíóúüÁÉÍÓÚÜ", "aeiouuAEIOUU")
+
+
+def _fold_accents(value: str) -> str:
+    return unicodedata.normalize("NFC", value).translate(_ACCENT_FOLD)
 
 
 def applicable_rules(policy: PolicyBundleRead, kind: ValidationInputKind) -> dict[str, PolicyRule]:

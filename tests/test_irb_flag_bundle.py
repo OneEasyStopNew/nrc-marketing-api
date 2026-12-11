@@ -53,7 +53,15 @@ def test_the_next_bundle_version_adds_irb_01_and_changes_nothing_else() -> None:
     assert V1_1["bundle"]["bundle_id"] == V1["bundle"]["bundle_id"]
     assert [r["rule_id"] for r in V1_1["rules"]] == [r["rule_id"] for r in V1["rules"]] + ["IRB-01"]
     for old in V1["rules"]:
-        assert rule_of(V1_1, old["rule_id"]) == old
+        new = rule_of(V1_1, old["rule_id"])
+        if old["rule_id"] == "IMG-01":
+            # Only the "video is deferred" wording changed (changelog_1_1 item 3).
+            assert new["requirement"] != old["requirement"]
+            assert new["check"]["input_note"] != old["check"]["input_note"]
+            new = copy.deepcopy(new)
+            new["requirement"] = old["requirement"]
+            new["check"]["input_note"] = old["check"]["input_note"]
+        assert new == old
     verify_document(V1_1)
 
 
@@ -146,3 +154,13 @@ def test_a_rule_scoped_to_studies_keeps_its_study_ids_in_the_graph() -> None:
 def test_a_study_id_that_is_not_a_uuid_is_refused() -> None:
     with pytest.raises(PolicyGraphImportError, match="study_ids"):
         to_graph(verify_document(edited_irb(applicability__study_ids=["not-a-uuid"])))
+
+
+def test_img_01_text_does_not_say_video_is_deferred() -> None:
+    rule = rule_of(V1_1, "IMG-01")
+
+    assert "deferred" not in rule["requirement"]
+    assert "deferred" not in rule["check"]["input_note"]
+    assert "frames" in rule["requirement"]
+    # Wording only: the input kinds wait for the video job to be on main.
+    assert rule["check"]["inputs"] == ["image"]

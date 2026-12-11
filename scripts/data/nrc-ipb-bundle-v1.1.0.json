@@ -6,7 +6,7 @@
     "status": "DRAFT",
     "is_synthetic": false,
     "prepared_at": "2026-12-10",
-    "content_sha256": "09b9ab8fb99ada6702efbf19d383ca5cbd8ee653985b3a2f82eb8031a68fd6ce",
+    "content_sha256": "6a80984fd7b3ab8cd301b6b5aba6b45a8e9ee93245b7c656e6fdf19f76a0315f",
     "approval": {
       "status": "PENDING",
       "policy_owner": null,
@@ -1668,7 +1668,7 @@
       "stage": "validation",
       "gate": "media",
       "title": "Imagery must not imply cure, guaranteed results or endorsement",
-      "requirement": "Images must not show a cure, a before-and-after result, or a clinician endorsing the investigational product. Video is deferred until NRC-9 lands.",
+      "requirement": "Images must not show a cure, a before-and-after result, or a clinician endorsing the investigational product. In a video the same rule is checked on the frames.",
       "severity": "critical",
       "basis": {
         "type": "NRC_INTERPRETATION_PROPOSED",
@@ -1700,7 +1700,7 @@
         "inputs": [
           "image"
         ],
-        "input_note": "video removed in v0.4 (deferred until NRC-9). Gate is 'media' so the vision judge runs it on the image alone."
+        "input_note": "Gate is 'media' so the vision judge runs it on the image alone. A video is checked on its frames by the video job (NRC-9); the 'video' input kind is added to this rule's inputs once that job is on main."
       },
       "outcome_policy": {
         "mandatory": true,
@@ -5021,6 +5021,10 @@
     {
       "item": 2,
       "change": "Rules may carry applicability.study_ids to apply to given studies only. No rule in this bundle uses it (D-05: study-scoped IRB rules stay out of the bundle until NRC supplies them)."
+    },
+    {
+      "item": 3,
+      "change": "IMG-01 requirement and input note no longer say video is deferred: video is now checked, IMG-01 runs on its frames. The rule's input kinds are unchanged until the video job is on main."
     }
   ]
 }
