@@ -1,13 +1,15 @@
 # Studies, their approved snapshots, and what drafts may use.
 
 from enum import StrEnum
+from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.models.enums import CallToAction, Language
-from app.schemas.common import ApiModel
+from app.schemas.common import ApiModel, RequestModel
 from app.schemas.tenancy import PostFormatOption, StudySnapshotRead
+from app.schemas.workspace_search import MAX_PAGE, Day, PageSize, SearchText
 
 
 class StudyAvailability(StrEnum):
@@ -42,6 +44,49 @@ class StudyRead(ApiModel):
 class StudyPage(ApiModel):
     items: list[StudyRead]
     next_cursor: UUID | None = Field(description="Pass as cursor for the next page.")
+
+
+class StudySearchQuery(RequestModel):
+    """A search of the studies the caller may use (web app's StudySearchQuery). Arrays mean any
+    of these; empty or left out means any. Days are whole UTC days, both ends included."""
+
+    sort: Literal["title", "approved_at"] = Field(
+        description="approved_at is the latest snapshot's; studies without one sort last."
+    )
+    direction: Literal["asc", "desc"]
+    page: int = Field(
+        ge=1, le=MAX_PAGE, description="From 1. A page past the end returns the last."
+    )
+    page_size: PageSize
+    q: SearchText | None = Field(
+        default=None, description="Words of the title or the external reference; any case."
+    )
+    availability: list[StudyAvailability] = Field(
+        default_factory=list, max_length=len(StudyAvailability)
+    )
+    approved_from: Day | None = Field(
+        default=None, description="Latest snapshot approved on or after this day."
+    )
+    approved_to: Day | None = Field(
+        default=None, description="Latest snapshot approved on or before this day."
+    )
+
+    @model_validator(mode="after")
+    def _range_in_order(self) -> Self:
+        if (
+            self.approved_from is not None
+            and self.approved_to is not None
+            and self.approved_from > self.approved_to
+        ):
+            raise ValueError("approved_from must not be after approved_to")
+        return self
+
+
+class StudySearchPage(ApiModel):
+    items: list[StudyRead]
+    total: int = Field(ge=0, description="Studies matching every filter.")
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1)
 
 
 class StudySnapshotPage(ApiModel):

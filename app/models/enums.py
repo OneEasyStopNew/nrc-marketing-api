@@ -550,6 +550,9 @@ class StaleReason(StrEnum):
     # A validation run newer than the approved one exists for the version (for a validation-only
     # creative: another validation report, or the same one with another result).
     VALIDATION_CHANGED = "VALIDATION_CHANGED"
+    # The format needs a validated image and the approval has none: a Story approved before
+    # NRC-32 added the Story image check. Revalidate and approve again.
+    IMAGE_NOT_VALIDATED = "IMAGE_NOT_VALIDATED"
     # Another policy version is active, or none is (activation or retraction).
     POLICY_CHANGED = "POLICY_CHANGED"
     # The study has a newer snapshot than the one the version was written against.
