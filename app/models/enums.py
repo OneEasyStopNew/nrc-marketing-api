@@ -43,6 +43,14 @@ class StudyRecordedVia(StrEnum):
     IMPORT = "import"  # a CSV exported from eClinPro, uploaded in the app
 
 
+class StudyWording(StrEnum):
+    # The approved wording a study needs before it may advertise (NRC-72, option B). A study
+    # missing either is an internal draft: no image generation, publishing or ads.
+
+    APPROVED_CLAIMS = "approved_claims"
+    REQUIRED_DISCLOSURES = "required_disclosures"
+
+
 class Language(StrEnum):
     # Spanish is planned; unsupported languages are rejected until they are evaluated.
     EN = "en"

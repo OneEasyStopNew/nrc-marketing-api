@@ -518,6 +518,22 @@ async def _close_study(scene: Scene, published: dict[str, Any]) -> None:
     await scene.owner(change)
 
 
+async def _draft_study(scene: Scene, published: dict[str, Any]) -> None:
+    # NRC-72 option B: the study's facts lose their required disclosures (an internal draft).
+    async def change(db: AsyncSession) -> None:
+        study = await db.scalar(
+            select(Creative.study_id).where(Creative.id == UUID(published["creative_id"]))
+        )
+        snapshot = await db.scalar(select(StudySnapshot).where(StudySnapshot.study_id == study))
+        assert snapshot is not None
+        facts = {**snapshot.facts, "required_disclosures": [], "required_disclosure_records": []}
+        await db.execute(
+            update(StudySnapshot).where(StudySnapshot.id == snapshot.id).values(facts=facts)
+        )
+
+    await scene.owner(change)
+
+
 async def _new_rules(scene: Scene, published: dict[str, Any]) -> None:
     async def change(db: AsyncSession) -> None:
         await db.execute(update(PolicyBundle).values(version=PolicyBundle.version + 1))
@@ -556,6 +572,7 @@ async def _stale_approval(scene: Scene, published: dict[str, Any]) -> None:
     [
         (_edit, "CREATIVE_EDITED"),
         (_close_study, "STUDY_CLOSED"),
+        (_draft_study, "STUDY_NOT_READY"),
         (_new_rules, "VALIDATION_NOT_CURRENT"),
         (_expire_consent, "MEDIA_AUTHORIZATION_EXPIRED"),
         (_disconnect, "ACCOUNT_NOT_PUBLISHABLE"),

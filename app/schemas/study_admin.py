@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from app.models.enums import Language, RecruitmentStatus
+from app.models.enums import Language, RecruitmentStatus, StudyWording
 from app.schemas.common import ApiModel, RequestModel
 from app.services.study_import import (
     SYNTHETIC_LABEL,
@@ -90,11 +90,13 @@ class StudyImportRequest(RequestModel):
     """A CSV exported from eClinPro: one study per row, study facts only.
 
     Columns (header names, any order, case and spaces ignored): external_ref, title,
-    recruitment_status, condition, eligibility_summary, sites and approved_claims are required;
-    language, recruitment_starts_at, recruitment_ends_at, min_age, max_age,
-    required_disclosures, compensation_statement, contact_url, protocol_number, sponsor and
-    source_ref are optional. Any other column refuses the whole file, and a column that looks
-    like patient data (name, birth date, phone, e-mail, address, subject, MRN) is named as such.
+    recruitment_status, condition, eligibility_summary and sites are required; approved_claims,
+    required_disclosures, language, recruitment_starts_at, recruitment_ends_at, min_age, max_age,
+    compensation_statement, contact_url, protocol_number, sponsor and source_ref are optional.
+    A row without approved claims or required disclosures is saved as an internal draft: image
+    generation, publishing and ads are refused (STUDY_NOT_READY) until a later snapshot brings
+    both. Any other column refuses the whole file, and a column that looks like patient data
+    (name, birth date, phone, e-mail, address, subject, MRN) is named as such.
     """
 
     csv: str = Field(
@@ -136,6 +138,14 @@ class StudyImportRow(ApiModel):
     study_id: UUID | None = Field(
         description="None for a study a dry run would create, and for a refused row."
     )
+    internal_draft: bool = Field(
+        description="true when the row has no approved claims or no required disclosures: the "
+        "study is (or would be) saved as an internal draft that cannot generate, publish or "
+        "advertise yet. false for a refused row."
+    )
+    missing_wording: list[StudyWording] = Field(
+        description="What an internal draft row lacks; empty otherwise."
+    )
     reasons: list[str] = Field(description="Why the row is refused; empty otherwise.")
 
 
@@ -146,6 +156,10 @@ class StudyImportReport(ApiModel):
     new_version: int
     unchanged: int
     refused: int
+    internal_drafts: int = Field(
+        description="Rows saved (or that a dry run would save) as internal drafts; they are "
+        "also counted in created, new_version or unchanged."
+    )
     rows: list[StudyImportRow]
 
 

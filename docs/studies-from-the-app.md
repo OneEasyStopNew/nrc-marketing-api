@@ -10,8 +10,9 @@ rules as `scripts.import_study_snapshot`:
   keep the snapshot they were made with;
 - the same facts saved again are `unchanged` (nothing is written);
 - an approved claim or disclosure keeps its approval record while its text is unchanged;
-- facts must already be approved: `approved_by` and `approved_at` are required, and at least one
-  approved claim;
+- facts must already be approved: `approved_by` and `approved_at` are required. `POST /studies`,
+  a new snapshot and the script also need at least one approved claim; the CSV import does not
+  (see Internal drafts);
 - the app only saves real studies (`is_synthetic` false); synthetic fixtures stay with the script.
 
 A study created in the app is given to every active member of the tenant (as
@@ -35,6 +36,24 @@ checked, leaves no record. The API may only read and insert these records.
 `source_ref` (the source version) is optional on every call. Left out, the server derives it from
 the content, so a re-run of the same file or the same edit reports `unchanged`.
 
+## Internal drafts (option B, from the #94 review)
+
+None of the eClinPro studies has approved claims yet, so the import lets a row in without
+approved claims or required disclosures. That study is an **internal draft**:
+
+- `GET /studies` and `GET /studies/{id}` show `internal_draft: true` and `missing_wording`
+  (`approved_claims`, `required_disclosures`); the import report shows the same per row and
+  counts them in `internal_drafts`;
+- drafts (creatives) can be written and validated for it;
+- image generation (`POST /jobs`: 409 `GENERATION_NOT_ELIGIBLE`), publishing (`POST
+  /publications` and the dispatch worker: 409 `PUBLICATION_NOT_ALLOWED` / state `BLOCKED`) and
+  ads (create and activate: 409 `AD_NOT_ALLOWED`) are refused with reason `STUDY_NOT_READY` and
+  `details.missing`; `GET /creatives/{id}/generation-eligibility` says `STUDY_NOT_READY`;
+- it stops being a draft when a later snapshot (the app's edit, or a re-import) brings both
+  approved claims and required disclosures.
+
+The study's latest snapshot decides, so a new snapshot that drops them makes it a draft again.
+
 ## CSV columns
 
 Header names are matched with case, spaces and punctuation ignored (`Recruitment Status` is
@@ -50,8 +69,8 @@ e-mail, address, subject, patient, MRN, SSN) is listed in `details.patient_data_
 | `condition` | yes | |
 | `eligibility_summary` | yes | up to 1000 characters |
 | `sites` | yes | one per line, or separated by `;` |
-| `approved_claims` | yes | one per line as `key: text`; keep the key the same across versions |
-| `required_disclosures` | no | same as claims |
+| `approved_claims` | no | one per line as `key: text`; keep the key the same across versions. Empty: the study is an internal draft |
+| `required_disclosures` | no | same as claims. Empty: the study is an internal draft |
 | `language` | no | `en` (default) |
 | `recruitment_starts_at`, `recruitment_ends_at` | no | `YYYY-MM-DD` (midnight UTC) or ISO 8601 with a zone; a month alone (`2027-12`) is refused |
 | `min_age`, `max_age` | no | whole years: `18` or `18 Years`; `6 Months` is refused (write `0`) |
@@ -68,10 +87,22 @@ e-mail, address, subject, patient, MRN, SSN) is listed in `details.patient_data_
   `closed`). It wins when ClinicalTrials.gov says something else.
 - `recruitment_ends_at`: leave it empty unless D&H gives an end date. The primary completion date
   is when the study ends, not recruitment.
+- `approved_claims`, `required_disclosures`: leave them empty until D&H approves the wording; the
+  study then comes in as an internal draft.
 - `sites`: one row per protocol, every site it runs at, each with its clinic address.
 - `source_ref`: leave it empty. The eClinPro study id never changes, so using it here would refuse
   every later edit.
-- Sex (a women-only study) has no column yet; say it in `eligibility_summary`.
+- Sex has no column and ad targeting cannot limit it. A women-only study stays **out of the
+  file** until that constraint can be enforced: as a draft it would become targetable as soon as
+  its claims arrive.
+
+## What stays out of the first batch
+
+Held until D&H confirms them, so they are not in the file at all:
+
+- protocols with no ClinicalTrials.gov match (no title or NCT number);
+- a protocol that matched more than one registry entry;
+- the women-only study (above).
 
 ## IRB number
 

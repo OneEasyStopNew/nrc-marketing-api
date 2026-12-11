@@ -27,7 +27,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.access import TenantContext
 from app.core.errors import NotFoundError, StudyFileRejectedError, StudySnapshotRefusedError
 from app.models import Membership, MembershipStudy, Study, StudyImportRun, StudySnapshot
-from app.models.enums import StudyRecordedVia
+from app.models.enums import StudyRecordedVia, StudyWording
+from app.models.studies import missing_wording
 from app.schemas.study_admin import (
     StudyCreate,
     StudyImportReport,
@@ -42,6 +43,7 @@ from app.schemas.study_admin import (
 )
 from app.services.paging import newest_first_page
 from app.services.study_import import (
+    DRAFTS_ALLOWED,
     ImportOutcome,
     ImportResult,
     SaveExpectation,
@@ -62,9 +64,9 @@ REQUIRED_COLUMNS: Final = (
     "condition",
     "eligibility_summary",
     "sites",
-    "approved_claims",
 )
 OPTIONAL_COLUMNS: Final = (
+    "approved_claims",
     "language",
     "recruitment_starts_at",
     "recruitment_ends_at",
@@ -232,6 +234,7 @@ async def import_csv(
         except SnapshotImportRefusedError as err:
             report.append(_refused(number, external_ref, title, [str(err)]))
             continue
+        missing = _missing_wording(doc)
         report.append(
             StudyImportRow(
                 row=number,
@@ -240,6 +243,8 @@ async def import_csv(
                 result=StudyImportRowResult(outcome.result.value),
                 version=outcome.version,
                 study_id=outcome.study_id,
+                internal_draft=bool(missing),
+                missing_wording=missing,
                 reasons=[],
             )
         )
@@ -282,6 +287,7 @@ async def import_csv(
         new_version=counts[StudyImportRowResult.NEW_VERSION],
         unchanged=counts[StudyImportRowResult.UNCHANGED],
         refused=refused,
+        internal_drafts=sum(row.internal_draft for row in report),
         rows=report,
     )
 
@@ -353,7 +359,18 @@ def _refused(
         result=StudyImportRowResult.REFUSED,
         version=None,
         study_id=None,
+        internal_draft=False,
+        missing_wording=[],
         reasons=reasons,
+    )
+
+
+def _missing_wording(doc: SnapshotDocument) -> list[StudyWording]:
+    return missing_wording(
+        {
+            StudyWording.APPROVED_CLAIMS.value: doc.facts.approved_claims,
+            StudyWording.REQUIRED_DISCLOSURES.value: doc.facts.required_disclosures,
+        }
     )
 
 
@@ -513,9 +530,24 @@ def _when(column: str, cell: str, reasons: list[str]) -> str | None:
     return cell
 
 
-async def _row_document(
-    db: AsyncSession, tenant_id: UUID, values: dict[str, str], body: StudyImportRequest
+def check_row(
+    values: Mapping[str, str], body: StudyImportRequest
 ) -> tuple[SnapshotDocument | None, list[str]]:
+    """Check one CSV row without the database: the document it makes, or why it is refused.
+
+    The source version is a placeholder ("pending") unless the row gives one; import_csv derives
+    the real one from the checked content. A row without approved claims or required
+    disclosures is accepted and saved as an internal draft (NRC-72, option B).
+    """
+    content, reasons = _row_content(values, body)
+    if reasons:
+        return None, reasons
+    return _validated({**content, "source_ref": values.get("source_ref") or "pending"})
+
+
+def _row_content(
+    values: Mapping[str, str], body: StudyImportRequest
+) -> tuple[dict[str, object], list[str]]:
     reasons: list[str] = []
     facts: dict[str, object] = {column: values.get(column) or None for column in FACT_COLUMNS}
     facts |= {
@@ -543,13 +575,27 @@ async def _row_document(
         "approved_at": body.approved_at.isoformat(),
         "is_synthetic": False,
     }
-    if reasons:
-        return None, reasons
+    return content, reasons
+
+
+def _validated(content: Mapping[str, object]) -> tuple[SnapshotDocument | None, list[str]]:
     try:
-        # Validated once without the source version, so the derived one hashes checked content.
-        checked = SnapshotDocument.model_validate({**content, "source_ref": "pending"})
+        doc = SnapshotDocument.model_validate(content, context={DRAFTS_ALLOWED: True})
     except ValidationError as err:
         return None, [_reason(error) for error in err.errors()]
+    return doc, []
+
+
+async def _row_document(
+    db: AsyncSession, tenant_id: UUID, values: dict[str, str], body: StudyImportRequest
+) -> tuple[SnapshotDocument | None, list[str]]:
+    content, reasons = _row_content(values, body)
+    if reasons:
+        return None, reasons
+    # Validated once without the source version, so the derived one hashes checked content.
+    checked, reasons = _validated({**content, "source_ref": "pending"})
+    if checked is None:
+        return None, reasons
     source_ref = values.get("source_ref") or await _derived_source_ref(
         db,
         tenant_id,
@@ -557,10 +603,7 @@ async def _row_document(
         "eclinpro",
         checked.model_dump(mode="json", exclude={"source_ref"}),
     )
-    try:
-        return SnapshotDocument.model_validate({**content, "source_ref": source_ref}), []
-    except ValidationError as err:
-        return None, [_reason(error) for error in err.errors()]
+    return _validated({**content, "source_ref": source_ref})
 
 
 def _reason(error: ErrorDetails) -> str:

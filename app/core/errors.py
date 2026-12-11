@@ -109,7 +109,8 @@ class StudySnapshotMissingError(ConflictError):
 
 
 class GenerationNotEligibleError(ConflictError):
-    # details.reason says which check failed (e.g. STUDY_CLOSED).
+    # details.reason says which check failed (e.g. STUDY_CLOSED, or STUDY_NOT_READY with
+    # details.missing for an internal draft study).
     code = "GENERATION_NOT_ELIGIBLE"
     default_message = "This creative version cannot be sent for image generation."
 
@@ -485,8 +486,8 @@ class FeatureNotAvailableError(AppError):
 
 class AdNotAllowedError(ConflictError):
     # NRC-52: a check refused creating or activating an ad. details.reason says which one (e.g.
-    # POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, STUDY_NOT_RECRUITING, IRB_NUMBER_MISSING,
-    # AD_ACCOUNT_NOT_READY, AUDIENCE_NOT_ALLOWED); the rest of details is its evidence.
+    # POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, STUDY_NOT_RECRUITING, STUDY_NOT_READY,
+    # IRB_NUMBER_MISSING, AD_ACCOUNT_NOT_READY, AUDIENCE_NOT_ALLOWED); the rest is its evidence.
     code = "AD_NOT_ALLOWED"
     default_message = "This ad cannot be run."
 

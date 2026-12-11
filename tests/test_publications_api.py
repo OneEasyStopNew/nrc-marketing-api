@@ -4,6 +4,7 @@
 
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -15,13 +16,14 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from app.api.routes.publications import get_approval_guard
 from app.core.config import Settings, get_settings
 from app.core.errors import ApprovalNotFreshError
-from app.models import Job, OutboxEvent, PolicyBundle
+from app.models import Job, OutboxEvent, PolicyBundle, StudySnapshot
 from app.models.channel_accounts import AccountChannel
 from app.models.enums import Channel
 from app.models.publications import PUBLICATION_JOB_KIND
 from app.services.approval_placement import DispatchPlacement
 from app.services.channel_capabilities import x as x_record
 from app.services.publications import PUBLICATION_EVENT
+from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.conftest import AuthHeaders, Sessions, World, bind_test_tenant
 from tests.publication_world import (
     MANIFEST,
@@ -389,6 +391,40 @@ async def test_checks_at_scheduling_refuse_unpublishable_content(scene: Scene) -
 
     assert text_only.json()["details"]["reason"] == "CAPTION_MISSING"
     assert stale.json()["details"]["reason"] == "CREATIVE_EDITED"
+
+
+def _study_facts(scene: Scene, **changes: object) -> Callable[[AsyncSession], Any]:
+    # The open study's snapshot facts: the seeded ones with changes applied.
+    async def change(db: AsyncSession) -> None:
+        await db.execute(
+            update(StudySnapshot)
+            .where(StudySnapshot.study_id == scene.world.a.study_id)
+            .values(facts={**SYNTHETIC_FACTS, **changes})
+        )
+
+    return change
+
+
+async def test_an_internal_draft_study_cannot_be_published_until_its_wording_is_approved(
+    scene: Scene,
+) -> None:
+    # NRC-72 option B: a study without approved claims (an imported internal draft) is refused
+    # at scheduling; once its claims are approved the same approval schedules.
+    creative = await scene.creative()
+    approval = await scene.approve(creative)
+    await scene.owner(_study_facts(scene, approved_claims=[], approved_claim_records=[]))
+
+    refused = await scene.post(scene.body(creative, approval))
+    await scene.owner(_study_facts(scene))
+    allowed = await scene.post(scene.body(creative, approval))
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["code"] == "PUBLICATION_NOT_ALLOWED"
+    assert refused.json()["details"] == {
+        "reason": "STUDY_NOT_READY",
+        "missing": ["approved_claims"],
+    }
+    assert allowed.status_code == 202, allowed.text
 
 
 async def test_media_without_a_usable_authorization_is_refused(scene: Scene) -> None:

@@ -26277,6 +26277,7 @@
           "ELIGIBLE",
           "STALE_VERSION",
           "STUDY_CLOSED",
+          "STUDY_NOT_READY",
           "NO_ACTIVE_POLICY",
           "NOT_VALIDATED",
           "VALIDATION_FAILED",
@@ -34155,8 +34156,8 @@
             },
             "type": "array",
             "maxItems": 50,
-            "minItems": 1,
-            "title": "Approved Claims"
+            "title": "Approved Claims",
+            "description": "At least one. Only the CSV import may leave them out: the study is then an internal draft, and image generation, publishing and ads are refused until a later snapshot brings approved claims and required disclosures."
           },
           "required_disclosures": {
             "items": {
@@ -35354,6 +35355,11 @@
             "type": "integer",
             "title": "Refused"
           },
+          "internal_drafts": {
+            "type": "integer",
+            "title": "Internal Drafts",
+            "description": "Rows saved (or that a dry run would save) as internal drafts; they are also counted in created, new_version or unchanged."
+          },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/StudyImportRow"
@@ -35370,6 +35376,7 @@
           "new_version",
           "unchanged",
           "refused",
+          "internal_drafts",
           "rows"
         ],
         "title": "StudyImportReport"
@@ -35410,7 +35417,7 @@
           "approved_at"
         ],
         "title": "StudyImportRequest",
-        "description": "A CSV exported from eClinPro: one study per row, study facts only.\n\nColumns (header names, any order, case and spaces ignored): external_ref, title,\nrecruitment_status, condition, eligibility_summary, sites and approved_claims are required;\nlanguage, recruitment_starts_at, recruitment_ends_at, min_age, max_age,\nrequired_disclosures, compensation_statement, contact_url, protocol_number, sponsor and\nsource_ref are optional. Any other column refuses the whole file, and a column that looks\nlike patient data (name, birth date, phone, e-mail, address, subject, MRN) is named as such."
+        "description": "A CSV exported from eClinPro: one study per row, study facts only.\n\nColumns (header names, any order, case and spaces ignored): external_ref, title,\nrecruitment_status, condition, eligibility_summary and sites are required; approved_claims,\nrequired_disclosures, language, recruitment_starts_at, recruitment_ends_at, min_age, max_age,\ncompensation_statement, contact_url, protocol_number, sponsor and source_ref are optional.\nA row without approved claims or required disclosures is saved as an internal draft: image\ngeneration, publishing and ads are refused (STUDY_NOT_READY) until a later snapshot brings\nboth. Any other column refuses the whole file, and a column that looks like patient data\n(name, birth date, phone, e-mail, address, subject, MRN) is named as such."
       },
       "StudyImportRow": {
         "properties": {
@@ -35469,6 +35476,19 @@
             "title": "Study Id",
             "description": "None for a study a dry run would create, and for a refused row."
           },
+          "internal_draft": {
+            "type": "boolean",
+            "title": "Internal Draft",
+            "description": "true when the row has no approved claims or no required disclosures: the study is (or would be) saved as an internal draft that cannot generate, publish or advertise yet. false for a refused row."
+          },
+          "missing_wording": {
+            "items": {
+              "$ref": "#/components/schemas/StudyWording"
+            },
+            "type": "array",
+            "title": "Missing Wording",
+            "description": "What an internal draft row lacks; empty otherwise."
+          },
           "reasons": {
             "items": {
               "type": "string"
@@ -35486,6 +35506,8 @@
           "result",
           "version",
           "study_id",
+          "internal_draft",
+          "missing_wording",
           "reasons"
         ],
         "title": "StudyImportRow"
@@ -35656,6 +35678,19 @@
               }
             ],
             "description": "Null until an approved snapshot is imported."
+          },
+          "internal_draft": {
+            "type": "boolean",
+            "title": "Internal Draft",
+            "description": "true while the latest snapshot has no approved claims or no required disclosures (or there is no snapshot). Drafts can be written for it, but image generation, publishing and ads are refused with reason STUDY_NOT_READY until a new snapshot brings both."
+          },
+          "missing_wording": {
+            "items": {
+              "$ref": "#/components/schemas/StudyWording"
+            },
+            "type": "array",
+            "title": "Missing Wording",
+            "description": "What the latest snapshot lacks; empty when the study may advertise."
           }
         },
         "type": "object",
@@ -35664,7 +35699,9 @@
           "title",
           "external_ref",
           "availability",
-          "latest_snapshot"
+          "latest_snapshot",
+          "internal_draft",
+          "missing_wording"
         ],
         "title": "StudyRead"
       },
@@ -36066,6 +36103,14 @@
         ],
         "title": "StudySnapshotWrite",
         "description": "The approved facts of one snapshot. Saving them never changes an earlier snapshot."
+      },
+      "StudyWording": {
+        "type": "string",
+        "enum": [
+          "approved_claims",
+          "required_disclosures"
+        ],
+        "title": "StudyWording"
       },
       "StudyWordingSource": {
         "type": "string",

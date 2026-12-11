@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import ValidationNotPassedError
 from app.models import Asset, Creative, CreativeVersion, MediaUpload, StudySnapshot
 from app.models.enums import IdentifiablePerson, MediaKind, RecruitmentStatus, media_kind
+from app.models.studies import missing_wording
 from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import CapabilityRecord, ContentType, FormatRule, Network
 from app.schemas.uploads import AuthorizationStatus
@@ -53,6 +54,9 @@ class BlockReason(StrEnum):
     APPROVAL_PLACEMENT_MISMATCH = "APPROVAL_PLACEMENT_MISMATCH"
     CREATIVE_EDITED = "CREATIVE_EDITED"
     STUDY_CLOSED = "STUDY_CLOSED"
+    # No approved claims or required disclosures yet: an internal draft study (NRC-72);
+    # details.missing says which.
+    STUDY_NOT_READY = "STUDY_NOT_READY"
     # The brief has no PASS against the active policy version (new rules, or never validated).
     VALIDATION_NOT_CURRENT = "VALIDATION_NOT_CURRENT"
     CAPTION_MISSING = "CAPTION_MISSING"
@@ -98,6 +102,8 @@ MESSAGES: Final = {
     "destination. Get an approval for this account.",
     BlockReason.CREATIVE_EDITED: "The creative was edited after this version was approved.",
     BlockReason.STUDY_CLOSED: "The study is closed to recruitment.",
+    BlockReason.STUDY_NOT_READY: "The study has no approved claims or required disclosures "
+    "yet, so it is an internal draft and cannot be published.",
     BlockReason.VALIDATION_NOT_CURRENT: "The brief has not passed validation against the active "
     "policy (the rules may have changed).",
     BlockReason.CAPTION_MISSING: "A text post needs a caption on the approved version.",
@@ -242,14 +248,21 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
             BlockReason.CREATIVE_EDITED,
             current_version=None if row is None else row.current_version,
         )
-    status = await db.scalar(
-        select(StudySnapshot.recruitment_status)
-        .where(StudySnapshot.tenant_id == target.tenant_id, StudySnapshot.study_id == row.study_id)
-        .order_by(StudySnapshot.version.desc())
-        .limit(1)
-    )
-    if status is not RecruitmentStatus.RECRUITING:
+    study = (
+        await db.execute(
+            select(StudySnapshot.recruitment_status, StudySnapshot.facts)
+            .where(
+                StudySnapshot.tenant_id == target.tenant_id,
+                StudySnapshot.study_id == row.study_id,
+            )
+            .order_by(StudySnapshot.version.desc())
+            .limit(1)
+        )
+    ).one_or_none()
+    if study is None or study.recruitment_status is not RecruitmentStatus.RECRUITING:
         raise blocked(BlockReason.STUDY_CLOSED)
+    if missing := missing_wording(study.facts):
+        raise blocked(BlockReason.STUDY_NOT_READY, missing=[wording.value for wording in missing])
     try:
         await assert_generation_allowed(
             db, target.tenant_id, target.creative_id, target.creative_version

@@ -81,7 +81,12 @@
           "title": "[SYNTHETIC] Asthma study (awaiting approval)",
           "external_ref": null,
           "availability": "no_approved_snapshot",
-          "latest_snapshot": null
+          "latest_snapshot": null,
+          "internal_draft": true,
+          "missing_wording": [
+            "approved_claims",
+            "required_disclosures"
+          ]
         },
         {
           "study_id": "c3a1f9d2-5b7e-4f10-8d2a-6e9b4c7a2b02",
@@ -118,7 +123,9 @@
             "approved_by": "synthetic-fixture",
             "approved_at": "2026-11-04T09:00:00Z",
             "is_synthetic": true
-          }
+          },
+          "internal_draft": false,
+          "missing_wording": []
         },
         {
           "study_id": "b8e2c4a6-3d5f-4e71-9a2b-7c1d3e5f6a20",
@@ -155,7 +162,9 @@
               "approved_by": "reviewer.synthetic@example.org",
               "approved_at": "2026-10-15T10:00:00Z",
               "is_synthetic": true
-          }
+          },
+          "internal_draft": false,
+          "missing_wording": []
         }
       ],
       "next_cursor": null
@@ -201,7 +210,9 @@
         "approved_by": "reviewer.synthetic@example.org",
         "approved_at": "2026-11-28T14:00:00Z",
         "is_synthetic": true
-      }
+      },
+      "internal_draft": false,
+      "missing_wording": []
     }
   },
   "study_snapshots": {

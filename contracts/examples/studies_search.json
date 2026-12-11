@@ -59,13 +59,17 @@
                 }
               ],
               "compensation_statement": null,
-              "contact_url": "https://example.org/synthetic-demo-study"
+              "contact_url": "https://example.org/synthetic-demo-study",
+              "protocol_number": null,
+              "sponsor": null
             },
             "source_ref": "synthetic:demo-seed-v1",
             "approved_by": "synthetic-fixture",
             "approved_at": "2026-11-04T09:00:00Z",
             "is_synthetic": true
-          }
+          },
+          "internal_draft": false,
+          "missing_wording": []
         },
         {
           "study_id": "b8e2c4a6-3d5f-4e71-9a2b-7c1d3e5f6a20",
@@ -120,13 +124,17 @@
                 }
               ],
               "compensation_statement": null,
-              "contact_url": "https://example.org/synthetic-migraine-study"
+              "contact_url": "https://example.org/synthetic-migraine-study",
+              "protocol_number": null,
+              "sponsor": null
             },
             "source_ref": "study-management:SM-2026-0177:v4",
             "approved_by": "reviewer.synthetic@example.org",
             "approved_at": "2026-10-15T10:00:00Z",
             "is_synthetic": true
-          }
+          },
+          "internal_draft": false,
+          "missing_wording": []
         }
       ],
       "total": 2,

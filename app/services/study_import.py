@@ -29,6 +29,8 @@ from pydantic import (
     HttpUrl,
     StrictBool,
     StringConstraints,
+    ValidationInfo,
+    field_validator,
     model_validator,
 )
 from sqlalchemy import func, select
@@ -41,6 +43,9 @@ from app.services.domain_events import StudyChange, add_study_changed
 from app.services.study_locks import lock_study_for_change
 
 MAX_FILE_BYTES: Final = 256 * 1024
+# Validation context key: the eClinPro CSV import may save a study without approved claims, as
+# an internal draft (NRC-72, option B). The API and the script still need at least one.
+DRAFTS_ALLOWED: Final = "drafts_allowed"
 SYNTHETIC_LABEL: Final = "[SYNTHETIC]"
 # Source ids and approvers: ASCII record ids or e-mail addresses, no spaces or control characters.
 _REF_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9._:/@-]*$"
@@ -116,12 +121,24 @@ class SnapshotFacts(BaseModel):
     min_age: int | None = Field(default=None, ge=0, le=120)
     max_age: int | None = Field(default=None, ge=0, le=120)
     sites: list[ShortText] = Field(min_length=1, max_length=50)
-    approved_claims: Wordings = Field(min_length=1, max_length=50)
+    approved_claims: Wordings = Field(
+        max_length=50,
+        description="At least one. Only the CSV import may leave them out: the study is then an "
+        "internal draft, and image generation, publishing and ads are refused until a later "
+        "snapshot brings approved claims and required disclosures.",
+    )
     required_disclosures: Wordings = Field(max_length=20)
     compensation_statement: Statement | None = None
     contact_url: Annotated[HttpUrl, AfterValidator(_https)] | None = None
     protocol_number: ShortText | None = None
     sponsor: ShortText | None = None
+
+    @field_validator("approved_claims")
+    @classmethod
+    def _claims_unless_draft(cls, value: list[Wording], info: ValidationInfo) -> list[Wording]:
+        if not value and not (info.context or {}).get(DRAFTS_ALLOWED):
+            raise ValueError("must have at least 1 item")
+        return value
 
     @model_validator(mode="after")
     def _ages_in_order(self) -> Self:

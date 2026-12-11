@@ -1,5 +1,6 @@
 # Studies and their approved, marketing-safe snapshots.
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Final
 from uuid import UUID, uuid4
@@ -24,12 +25,15 @@ from app.models.enums import (
     RecruitmentPhase,
     RecruitmentStatus,
     StudyRecordedVia,
+    StudyWording,
     TitleSource,
     enum_column,
 )
 
 # Recruitment is over: no new drafts or generation. A future study may still be prepared.
 RECRUITMENT_OVER: Final = frozenset({RecruitmentPhase.PAST, RecruitmentPhase.CLOSED})
+# The refusal reason every advertising gate gives an internal draft study (NRC-72, option B).
+STUDY_NOT_READY: Final = "STUDY_NOT_READY"
 
 
 class Study(Base):
@@ -101,6 +105,9 @@ class StudySnapshot(Base):
             self.recruitment_status, self.recruitment_starts_at, self.recruitment_ends_at, at
         )
 
+    def missing_wording(self) -> list[StudyWording]:
+        return missing_wording(self.facts)
+
 
 class StudyImportRun(Base):
     # One committed eClinPro CSV import (NRC-72): who ran it, when, the file's sha256 (never its
@@ -128,6 +135,16 @@ class StudyImportRun(Base):
     unchanged: Mapped[int]
     refused: Mapped[int]
     refused_whole: Mapped[bool]
+
+
+def missing_wording(facts: Mapping[str, object]) -> list[StudyWording]:
+    """The approved wording these snapshot facts lack; empty when the study may advertise.
+
+    A study imported without approved claims or required disclosures is an internal draft
+    (NRC-72, option B): drafts may be written, but image generation, publishing and ads are
+    refused with STUDY_NOT_READY until a later snapshot brings both.
+    """
+    return [wording for wording in StudyWording if not facts.get(wording.value)]
 
 
 def recruitment_phase(

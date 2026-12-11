@@ -56,11 +56,14 @@ def _edit(body: dict[str, Any]) -> dict[str, Any]:
 
 
 def _row(
-    ref: str, title: str, claims: str = "investigational: Tests an investigational medicine."
+    ref: str,
+    title: str,
+    claims: str = "investigational: Tests an investigational medicine.",
+    disclosures: str = "voluntary: Taking part is voluntary.",
 ) -> str:
     return (
         f'{ref},{title},Recruiting,migraine,Adults 18 to 65.,"NRC Orlando; NRC Tampa",'
-        f'"{claims}",voluntary: Taking part is voluntary.,MIG-{ref[-3:]},Synthetic Pharma,'
+        f'"{claims}",{disclosures},MIG-{ref[-3:]},Synthetic Pharma,'
         "2026-12-01\n"
     )
 
@@ -447,11 +450,50 @@ async def test_a_refused_row_saves_nothing(
 
     assert report["committed"] is False
     assert await _footprint(connection, world.a.tenant_id) == before
-    assert [r["result"] for r in report["rows"]] == ["created", "refused", "refused", "refused"]
-    assert any("approved_claims" in reason for reason in report["rows"][1]["reasons"])
+    # A row without claims is not refused (it would be an internal draft); the others are.
+    assert [r["result"] for r in report["rows"]] == ["created", "created", "refused", "refused"]
+    assert (report["rows"][1]["internal_draft"], report["rows"][1]["reasons"]) == (True, [])
     assert report["rows"][2]["reasons"] == ["approved_claims line 1 must be 'key: text'"]
     assert "earlier row" in report["rows"][3]["reasons"][0]
     assert await _snapshots(connection, world) == []
+
+
+async def test_a_row_without_claims_or_disclosures_is_imported_as_an_internal_draft(
+    client: httpx.AsyncClient, admin: dict[str, str]
+) -> None:
+    # Option B (NRC-72): no eClinPro study has approved claims yet, so a row without them (or
+    # without disclosures) comes in as an internal draft instead of refusing the file.
+    csv = _csv(
+        _row("ECP-301201", "Migraine study"),
+        _row("ECP-301202", "Asthma study", claims=""),
+        _row("ECP-301203", "Psoriasis study", claims="", disclosures=""),
+    )
+
+    report = (await client.post(IMPORT, headers=admin, json=_import(csv, commit=True))).json()
+    listed = await _listed(client, admin)
+    draft_id = report["rows"][1]["study_id"]
+    promoted = await client.post(
+        f"{STUDIES}/{draft_id}/snapshots",
+        headers=admin,
+        json=_edit(_study(title="Asthma study")),
+    )
+    after = await client.get(f"{STUDIES}/{draft_id}", headers=admin)
+
+    assert (report["committed"], report["created"], report["internal_drafts"]) == (True, 3, 2)
+    assert [(r["internal_draft"], r["missing_wording"]) for r in report["rows"]] == [
+        (False, []),
+        (True, ["approved_claims"]),
+        (True, ["approved_claims", "required_disclosures"]),
+    ]
+    assert [listed[ref]["internal_draft"] for ref in ("ECP-301201", "ECP-301202")] == [
+        False,
+        True,
+    ]
+    assert listed["ECP-301203"]["missing_wording"] == ["approved_claims", "required_disclosures"]
+    assert listed["ECP-301202"]["latest_snapshot"]["facts"]["approved_claims"] == []
+    # Approved claims arrive as a new snapshot: the study is no longer a draft.
+    assert promoted.status_code == 201, promoted.text
+    assert (after.json()["internal_draft"], after.json()["missing_wording"]) == (False, [])
 
 
 async def test_real_eclinpro_rows_import_with_registry_ages_and_spaced_protocols(
@@ -599,7 +641,6 @@ async def test_files_that_are_not_study_csvs_are_refused(
         "condition",
         "eligibility_summary",
         "sites",
-        "approved_claims",
     ]
     assert empty.json()["details"]["reason"] == "EMPTY"
     assert short.json()["details"]["reason"] == "ROW_LENGTH"
