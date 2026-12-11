@@ -81,6 +81,7 @@ from app.schemas.studies import (
     StudyAvailability,
     StudyPage,
     StudyRead,
+    StudySearchPage,
     StudySnapshotPage,
 )
 from app.schemas.tenancy import ContextRead, MeRead
@@ -208,6 +209,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         StudyAdSettingsRead,
         StudyPage,
         StudyRead,
+        StudySearchPage,
         StudySnapshotPage,
         TextSetAccepted,
         TextSetRead,

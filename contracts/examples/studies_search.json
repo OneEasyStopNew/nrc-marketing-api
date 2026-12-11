@@ -1,0 +1,148 @@
+{
+  "_note": "POST /studies/search for the web app's Studies page (StudySearchQuery in src/api/studies.ts). All data is synthetic. Read-only POST with no Idempotency-Key, like the other list searches. Each item is a StudyRead exactly as GET /studies gives it; these two are the d1.json studies.",
+  "study_search_page": {
+    "request": "POST /v1/marketing/studies/search  (creator, X-Tenant-Id: 7b0e6a52-...)  {\"sort\": \"approved_at\", \"direction\": \"desc\", \"page\": 1, \"page_size\": 10, \"availability\": [\"recruiting\", \"recruitment_ended\"], \"approved_from\": \"2026-10-01\"}",
+    "status": 200,
+    "schema": "StudySearchPage",
+    "body": {
+      "items": [
+        {
+          "study_id": "c3a1f9d2-5b7e-4f10-8d2a-6e9b4c7a2b02",
+          "title": "[SYNTHETIC] Demo study",
+          "external_ref": null,
+          "availability": "recruiting",
+          "latest_snapshot": {
+            "study_id": "c3a1f9d2-5b7e-4f10-8d2a-6e9b4c7a2b02",
+            "study_title": "[SYNTHETIC] Demo study",
+            "study_title_source": "source",
+            "study_external_ref": null,
+            "snapshot_id": "e5d2a8c4-1f3b-4a6d-9c7e-8b2f5d1a3c03",
+            "version": 1,
+            "recruitment_status": "recruiting",
+            "recruitment_starts_at": "2026-11-04T00:00:00Z",
+            "recruitment_ends_at": null,
+            "language": "en",
+            "facts": {
+              "condition": "high blood pressure",
+              "eligibility_summary": "Adults aged 18 to 75 who have been told they have high blood pressure.",
+              "min_age": 18,
+              "max_age": 75,
+              "sites": [
+                "Synthetic Demo Site"
+              ],
+              "approved_claims": [
+                "The study is testing an investigational treatment for blood pressure."
+              ],
+              "required_disclosures": [
+                "This is a research study. Taking part is voluntary."
+              ],
+              "approved_claim_records": [
+                {
+                  "key": "claim-1",
+                  "text": "The study is testing an investigational treatment for blood pressure.",
+                  "language": "en",
+                  "version": 1,
+                  "text_sha256": "9d11219d3db0a3abd2d02491808e1f5dd95fdfb3ad6f32f427b7dd9fd096c468",
+                  "approved_by": "synthetic-fixture",
+                  "approved_at": "2026-11-01T00:00:00Z"
+                }
+              ],
+              "required_disclosure_records": [
+                {
+                  "key": "disclosure-1",
+                  "text": "This is a research study. Taking part is voluntary.",
+                  "language": "en",
+                  "version": 1,
+                  "text_sha256": "151b5365280672fd1c77cd20844959a39fcd3b7bb4b56c88e5677d4ede4c9395",
+                  "approved_by": "synthetic-fixture",
+                  "approved_at": "2026-11-01T00:00:00Z"
+                }
+              ],
+              "compensation_statement": null,
+              "contact_url": "https://example.org/synthetic-demo-study"
+            },
+            "source_ref": "synthetic:demo-seed-v1",
+            "approved_by": "synthetic-fixture",
+            "approved_at": "2026-11-04T09:00:00Z",
+            "is_synthetic": true
+          }
+        },
+        {
+          "study_id": "b8e2c4a6-3d5f-4e71-9a2b-7c1d3e5f6a20",
+          "title": "[SYNTHETIC] Migraine prevention study",
+          "external_ref": "SM-2026-0177",
+          "availability": "recruitment_ended",
+          "latest_snapshot": {
+            "study_id": "b8e2c4a6-3d5f-4e71-9a2b-7c1d3e5f6a20",
+            "study_title": "[SYNTHETIC] Migraine prevention study",
+            "study_title_source": "source",
+            "study_external_ref": "SM-2026-0177",
+            "snapshot_id": "a4f6b8d0-2c4e-4a60-8b1d-3e5f7a9c1b22",
+            "version": 2,
+            "recruitment_status": "recruiting",
+            "recruitment_starts_at": "2026-09-01T00:00:00Z",
+            "recruitment_ends_at": "2026-11-30T00:00:00Z",
+            "language": "en",
+            "facts": {
+              "condition": "migraine",
+              "eligibility_summary": "Adults aged 18 to 65 who have migraine headaches at least four days a month.",
+              "min_age": 18,
+              "max_age": 65,
+              "sites": [
+                "Synthetic Demo Site"
+              ],
+              "approved_claims": [
+                "The study is testing an investigational treatment for migraine."
+              ],
+              "required_disclosures": [
+                "This is a research study. Taking part is voluntary."
+              ],
+              "approved_claim_records": [
+                {
+                  "key": "claim-1",
+                  "text": "The study is testing an investigational treatment for migraine.",
+                  "language": "en",
+                  "version": 1,
+                  "text_sha256": "80c6515a4be383a644bdda3406b72471db79b0364c97ce66f8e14b85d9b52d17",
+                  "approved_by": "reviewer.synthetic@example.org",
+                  "approved_at": "2026-08-20T10:00:00Z"
+                }
+              ],
+              "required_disclosure_records": [
+                {
+                  "key": "disclosure-1",
+                  "text": "This is a research study. Taking part is voluntary.",
+                  "language": "en",
+                  "version": 1,
+                  "text_sha256": "151b5365280672fd1c77cd20844959a39fcd3b7bb4b56c88e5677d4ede4c9395",
+                  "approved_by": "reviewer.synthetic@example.org",
+                  "approved_at": "2026-08-20T10:00:00Z"
+                }
+              ],
+              "compensation_statement": null,
+              "contact_url": "https://example.org/synthetic-migraine-study"
+            },
+            "source_ref": "study-management:SM-2026-0177:v4",
+            "approved_by": "reviewer.synthetic@example.org",
+            "approved_at": "2026-10-15T10:00:00Z",
+            "is_synthetic": true
+          }
+        }
+      ],
+      "total": 2,
+      "page": 1,
+      "page_size": 10
+    }
+  },
+  "study_search_empty": {
+    "request": "POST /v1/marketing/studies/search  (creator)  {\"sort\": \"title\", \"direction\": \"asc\", \"page\": 1, \"page_size\": 20, \"q\": \"no such study\"}",
+    "status": 200,
+    "schema": "StudySearchPage",
+    "body": {
+      "items": [],
+      "total": 0,
+      "page": 1,
+      "page_size": 20
+    }
+  }
+}

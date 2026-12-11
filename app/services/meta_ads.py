@@ -33,11 +33,14 @@ from app.models import SocialSet, SocialSetAdAccount
 from app.models.channel_accounts import AccountState, ConnectPurpose, ConnectStatus
 from app.models.social_access import AccessEventAction
 from app.schemas.ad_accounts import (
+    NEAR_CAP_PCT,
     AdAccountBindRequest,
     AdAccountCapabilities,
     AdAccountFacts,
     AdAccountHealthRead,
+    AdAccountPaymentRead,
     MetaAdsConnectionRead,
+    PaymentState,
     RejectedAdRead,
     SocialSetAdAccountRead,
 )
@@ -97,6 +100,20 @@ DISABLE_REASON: Final[Mapping[int, str]] = MappingProxyType(
     }
 )
 ACTIVE: Final = 1
+# account_status values that mean Meta could not charge the payment method.
+PAYMENT_FAILED_STATUSES: Final = frozenset({3, 8, 9})
+DISABLED: Final = 2
+RISK_PAYMENT: Final = 3
+UNDER_REVIEW_STATUSES: Final = frozenset({7})
+CLOSED_STATUSES: Final = frozenset({100, 101})
+# Meta's Billing & payments page for one ad account (funds, payment methods, receipts).
+BILLING_URL: Final = (
+    "https://business.facebook.com/billing_hub/payment_settings/?asset_id={account}"
+)
+SPEND_CAP_REACHED: Final = (
+    "The account spending limit set in Meta is used up; Meta pauses every campaign of the "
+    "account until it is raised or reset there."
+)
 # Graph error 100: the object does not exist or this token can no longer load it.
 OBJECT_NOT_REACHABLE: Final = 100
 READ_SCOPE: Final = "ads_read"
@@ -183,11 +200,71 @@ def capabilities(row: SocialSetAdAccount) -> AdAccountCapabilities:
     if row.account_status != ACTIVE:
         status = _name(ACCOUNT_STATUS, row.account_status)
         reasons.append(f"Meta reports the ad account as {status}; ads will not deliver.")
+    capped = spend_cap_reached(row)
+    if capped:
+        reasons.append(SPEND_CAP_REACHED)
     return AdAccountCapabilities(
         read_ads=usable and READ_SCOPE in granted,
         manage_ads=manage,
-        can_deliver=manage and row.account_status == ACTIVE,
+        can_deliver=manage and row.account_status == ACTIVE and not capped,
         reasons=reasons,
+    )
+
+
+def spend_cap_reached(row: SocialSetAdAccount) -> bool:
+    """The account spending limit set in Meta is used up, as of the last check: Meta pauses every
+    campaign of the account, even an ACTIVE one, until the limit is raised or reset there."""
+    # Meta reports spend_cap 0 for an account without a limit.
+    cap = row.spend_cap
+    return cap is not None and cap > 0 and row.amount_spent >= cap
+
+
+def payment(row: SocialSetAdAccount) -> AdAccountPaymentRead:
+    """Payment state and spend against the account limit, from the last check.
+
+    Nothing here calls Meta or changes money; billing_url sends the admin to Meta to fix it.
+    """
+    status, reason = row.account_status, row.disable_reason
+    message: str | None = None
+    if status == ACTIVE:
+        state = PaymentState.OK
+    elif status in PAYMENT_FAILED_STATUSES or (status == DISABLED and reason == RISK_PAYMENT):
+        state = PaymentState.PAYMENT_FAILED
+        message = (
+            "Meta could not charge the ad account's payment method, so ads stop until it is "
+            "paid. Fix it in Meta's billing settings."
+        )
+    elif status in UNDER_REVIEW_STATUSES:
+        state = PaymentState.UNDER_REVIEW
+        message = "Meta is reviewing the ad account; ads will not deliver until it is cleared."
+    elif status == DISABLED:
+        state = PaymentState.DISABLED
+        message = (
+            f"Meta disabled the ad account ({_name(DISABLE_REASON, reason)}). "
+            "Check Account Quality in Meta Business Suite."
+        )
+    elif status in CLOSED_STATUSES:
+        state = PaymentState.CLOSED
+        message = "The ad account is closed in Meta."
+    else:
+        state = PaymentState.UNKNOWN
+        message = f"Meta reports the ad account as {_name(ACCOUNT_STATUS, status)}."
+    # Meta reports spend_cap 0 for an account without a limit.
+    cap = row.spend_cap or None
+    remaining = None if cap is None else max(0, cap - row.amount_spent)
+    used_pct = None if cap is None else (row.amount_spent * 100) // cap
+    near = used_pct is not None and used_pct >= NEAR_CAP_PCT
+    if state is PaymentState.OK and spend_cap_reached(row):
+        message = SPEND_CAP_REACHED
+    return AdAccountPaymentRead(
+        state=state,
+        message=message,
+        spend_cap=cap,
+        amount_spent=row.amount_spent,
+        remaining_before_cap=remaining,
+        cap_used_pct=used_pct,
+        near_cap=near,
+        billing_url=BILLING_URL.format(account=row.ad_account_id),
     )
 
 
@@ -207,6 +284,7 @@ def to_read(row: SocialSetAdAccount) -> SocialSetAdAccountRead:
             "last_checked_at": row.last_checked_at,
             "disconnected_at": row.disconnected_at,
             "capabilities": capabilities(row),
+            "payment": payment(row),
         }
     )
 
