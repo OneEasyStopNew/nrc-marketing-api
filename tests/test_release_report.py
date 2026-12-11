@@ -1,9 +1,10 @@
 # The release readiness report (NRC-28) from fixture inputs: readiness, real or simulated labels,
-# sign-off checks and secret hygiene. Offline: eval outputs are written with the eval scripts' own
-# report types, so a change to their shape breaks these tests.
+# sign-off checks, evidence provenance and secret hygiene. Offline: eval outputs are written with
+# the eval scripts' own report types, so a change to their shape breaks these tests.
 
+import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -16,10 +17,12 @@ import pytest
 from app.core.config import Settings
 from app.models.enums import RetrievalMode
 from scripts import eval_image, eval_judge, eval_retrieval, release_report
-from scripts.release_report import Build, Environment, Inputs, ReportInputError, RunLabel
+from scripts.release_report import Build, Environment, EvalKind, Inputs, ReportInputError, RunLabel
 
 COMMIT: Final = "4d1d0c9a3a09f8ef6627392815e115419cb660dc"
 DIGEST: Final = "sha256:" + "ab" * 32
+OTHER_COMMIT: Final = "0" * 40
+OTHER_DIGEST: Final = "sha256:" + "cd" * 32
 BUILD: Final = Build(commit=COMMIT, image_digest=DIGEST)
 NOW: Final = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
 EVIDENCE: Final = "https://github.com/OneEasyStopNew/nrc-marketing-api/actions/runs/1"
@@ -50,6 +53,7 @@ STAGING_VALUES: Final = """env:
   PUBLISHING_MODE: live
   EMBEDDING_MODE: "off"
 """
+PRODUCTION_VALUES: Final = STAGING_VALUES.replace("APP_ENV: staging", "APP_ENV: production")
 
 
 def _signoff(role: str, overrides: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -79,11 +83,13 @@ def _all_approved(tmp_path: Path, **changes: dict[str, Any]) -> Path:
     return _signoff_file(tmp_path / "signoffs.json", records)
 
 
-def _chart(tmp_path: Path, staging: str = STAGING_VALUES) -> Path:
+def _chart(tmp_path: Path, staging: str = STAGING_VALUES, production: str | None = None) -> Path:
     chart = tmp_path / "chart"
     chart.mkdir(exist_ok=True)
     (chart / "values.yaml").write_text("env:\n  APP_ENV: staging\n", encoding="utf-8")
     (chart / "values-staging.yaml").write_text(staging, encoding="utf-8")
+    if production is not None:
+        (chart / "values-production.yaml").write_text(production, encoding="utf-8")
     return chart
 
 
@@ -135,17 +141,56 @@ def _image_output(path: Path) -> Path:
     return _write(path, json.dumps(payload, indent=1, default=str))
 
 
+def _provenance(source: str = "staging", **changes: str | None) -> dict[str, str]:
+    # The report's build from the given source; a None change drops that field.
+    recorded = {"commit": COMMIT, "image_digest": DIGEST, "source_environment": source} | changes
+    return {name: value for name, value in recorded.items() if value is not None}
+
+
 def _drills(path: Path, outcome: str = "PASSED", **changes: Any) -> Path:
     drill = {
         "name": "provider-outage",
         "outcome": outcome,
         "run_on": "2026-12-08",
-        "build": {"commit": COMMIT, "image_digest": DIGEST},
-        "environment": "staging",
+        "provenance": _provenance(),
         "provider_mode": "real",
         "evidence": EVIDENCE,
-    }
-    return _write(path, json.dumps({"drills": [drill | changes]}))
+    } | changes
+    return _write(path, json.dumps({"drills": [{k: v for k, v in drill.items() if v is not None}]}))
+
+
+def _smoke_checks(path: Path, outcome: str = "PASSED", **changes: Any) -> Path:
+    check = {
+        "name": "health-and-sign-in",
+        "outcome": outcome,
+        "run_on": "2026-12-09",
+        "provenance": _provenance(),
+        "evidence": EVIDENCE,
+    } | changes
+    payload = {"smoke_checks": [{k: v for k, v in check.items() if v is not None}]}
+    return _write(path, json.dumps(payload))
+
+
+def _eval_provenance(
+    path: Path,
+    outputs: Mapping[EvalKind, Path | None],
+    source: str = "staging",
+    **changes: dict[str, Any] | None,
+) -> Path:
+    # One entry per eval output given, bound to its file by sha256; changes[kind] replaces
+    # fields of that entry, and None leaves the eval out.
+    entries = []
+    for kind, output in outputs.items():
+        change = changes.get(kind.value, {})
+        if output is None or change is None:
+            continue
+        entry = {
+            "eval": kind.value,
+            "output_sha256": hashlib.sha256(output.read_bytes()).hexdigest(),
+            "provenance": _provenance(source),
+        }
+        entries.append({k: v for k, v in (entry | change).items() if v is not None})
+    return _write(path, json.dumps({"evals": entries}))
 
 
 def _bundle(path: Path, approval: str = "APPROVED") -> Path:
@@ -155,32 +200,50 @@ def _bundle(path: Path, approval: str = "APPROVED") -> Path:
     return _write(path, json.dumps(document))
 
 
-def _junit_recording(path: Path, **recorded: str) -> Path:
-    # pytest's record_testsuite_property output: <properties> on the <testsuite>.
+def _junit(
+    path: Path, text: str = PASSING_JUNIT, source: str = "staging", **changes: str | None
+) -> Path:
+    # pytest's record_testsuite_property output: <properties> on the first <testsuite>, the
+    # report's build from the source by default; a None change drops that property.
     path.parent.mkdir(exist_ok=True)
-    props = "".join(f'<property name="{k}" value="{v}"/>' for k, v in recorded.items())
+    props = "".join(
+        f'<property name="{k}" value="{v}"/>' for k, v in _provenance(source, **changes).items()
+    )
     return _write(
-        path, PASSING_JUNIT.replace('tests="3">', f'tests="3"><properties>{props}</properties>')
+        path, text.replace('">\n<testcase', f'"><properties>{props}</properties>\n<testcase', 1)
     )
 
 
-def _inputs(tmp_path: Path, **overrides: Any) -> Inputs:
-    # Defaults are written only for what the test doesn't override, in their own folder.
+def _inputs(
+    tmp_path: Path, environment: Environment = Environment.STAGING, **overrides: Any
+) -> Inputs:
+    # Defaults are written only for what the test doesn't override, in their own folder, with
+    # provenance for the report's build from the report's environment.
     base = tmp_path / "defaults"
     base.mkdir(exist_ok=True)
+    source = environment.value
     defaults: dict[str, Callable[[], Any]] = {
         "signoffs": lambda: _all_approved(base),
-        "junit": lambda: (_write(base / "unit.xml", PASSING_JUNIT),),
+        "junit": lambda: (_junit(base / "unit.xml", source=source),),
         "eval_retrieval": lambda: _retrieval_output(base / "retrieval.json"),
         "eval_judge": lambda: _judge_output(base / "judge.json"),
         "eval_image": lambda: _image_output(base / "image.json"),
-        "drills": lambda: _drills(base / "drills.json"),
-        "chart": lambda: _chart(base),
+        "drills": lambda: _drills(base / "drills.json", provenance=_provenance(source)),
+        "smoke_checks": lambda: _smoke_checks(base / "smoke.json", provenance=_provenance(source)),
+        "chart": lambda: _chart(base, production=PRODUCTION_VALUES),
         "policy_bundle": lambda: _bundle(base / "bundle.json"),
     }
     values = {key: make() for key, make in defaults.items() if key not in overrides}
-    fixed: dict[str, Any] = {"build": BUILD, "environment": Environment.STAGING}
-    return Inputs(**(fixed | values | overrides))
+    chosen = values | overrides
+    if "eval_provenance" not in overrides:
+        outputs = {
+            EvalKind.RETRIEVAL: chosen["eval_retrieval"],
+            EvalKind.JUDGE: chosen["eval_judge"],
+            EvalKind.IMAGE: chosen["eval_image"],
+        }
+        chosen["eval_provenance"] = _eval_provenance(base / "evals.json", outputs, source)
+    fixed: dict[str, Any] = {"build": BUILD, "environment": environment}
+    return Inputs(**(fixed | chosen))
 
 
 def test_report_from_fixture_inputs_is_ready_and_named_by_build(tmp_path: Path) -> None:
@@ -314,8 +377,8 @@ def test_failed_suite_or_retrieval_threshold_makes_the_release_not_ready(tmp_pat
     inputs = _inputs(
         tmp_path,
         junit=(
-            _write(tmp_path / "unit.xml", PASSING_JUNIT),
-            _write(tmp_path / "integration.xml", FAILING_JUNIT),
+            _junit(tmp_path / "unit.xml"),
+            _junit(tmp_path / "integration.xml", FAILING_JUNIT),
         ),
         eval_retrieval=_retrieval_output(tmp_path / "r.json", found=3),
     )
@@ -440,7 +503,7 @@ def test_main_rejects_a_short_commit(capsys: pytest.CaptureFixture[str]) -> None
 
 
 def test_production_without_chart_values_is_not_ready(tmp_path: Path) -> None:
-    inputs = _inputs(tmp_path, environment=Environment.PRODUCTION)
+    inputs = _inputs(tmp_path, Environment.PRODUCTION, chart=_chart(tmp_path))
 
     report = release_report.build_report(inputs, NOW)
 
@@ -530,7 +593,9 @@ def _argv(inputs: Inputs) -> list[str]:
         ("--eval-retrieval", inputs.eval_retrieval),
         ("--eval-judge", inputs.eval_judge),
         ("--eval-image", inputs.eval_image),
+        ("--eval-provenance", inputs.eval_provenance),
         ("--drills", inputs.drills),
+        ("--smoke-checks", inputs.smoke_checks),
     ):
         if path is not None:
             argv += [flag, str(path)]
@@ -543,67 +608,340 @@ def test_decision_dated_today_is_accepted(tmp_path: Path) -> None:
     assert release_report.build_report(_inputs(tmp_path, signoffs=signoffs), NOW).ready
 
 
-def _missing_or_mismatched(tmp_path: Path) -> dict[str, tuple[dict[str, Any], str]]:
-    # One input missing, empty, pending or recorded for another build: overrides and the blocker.
-    other_digest = "sha256:" + "cd" * 32
-    other_build = Build(commit="0" * 40, image_digest=DIGEST)
-    judge = "Text judge (scripts.eval_judge)"
-    image = "Image validation (scripts.eval_image)"
+RETRIEVAL: Final = release_report.EVAL_NAMES[EvalKind.RETRIEVAL]
+JUDGE: Final = release_report.EVAL_NAMES[EvalKind.JUDGE]
+IMAGE: Final = release_report.EVAL_NAMES[EvalKind.IMAGE]
+NO_PROVENANCE: Final = "no provenance (commit, image_digest, source_environment are required)"
+STAGING_APPROVAL: Final = {
+    "approved_by": "Prabhu",
+    "approved_on": "2026-12-08",
+    "evidence": EVIDENCE,
+}
+
+
+def _evals_with(folder: Path, source: str = "staging", **changes: dict[str, Any] | None) -> Any:
+    # All three eval outputs and their provenance file, with changes to some entries.
+    folder.mkdir()
+    outputs = {
+        EvalKind.RETRIEVAL: _retrieval_output(folder / "retrieval.json"),
+        EvalKind.JUDGE: _judge_output(folder / "judge.json"),
+        EvalKind.IMAGE: _image_output(folder / "image.json"),
+    }
+    return {
+        "eval_retrieval": outputs[EvalKind.RETRIEVAL],
+        "eval_judge": outputs[EvalKind.JUDGE],
+        "eval_image": outputs[EvalKind.IMAGE],
+        "eval_provenance": _eval_provenance(folder / "evals.json", outputs, source, **changes),
+    }
+
+
+def _staging_cases(tmp_path: Path) -> dict[str, tuple[dict[str, Any], tuple[str, ...]]]:
+    # A staging report with one input missing, empty, pending, without provenance, with partial
+    # provenance or with provenance for another build or source: overrides and the blockers.
+    other_commit = f"recorded commit {OTHER_COMMIT}, report is for {COMMIT}"
+    other_digest = f"recorded image_digest {OTHER_DIGEST}, report is for {DIGEST}"
+    from_production = "recorded source_environment production, report accepts staging"
+    drill = "drill provider-outage"
+    smoke = "smoke check health-and-sign-in"
     return {
         "no-drills-file": (
             {"drills": None},
-            "failure drills: not run (run them, then pass --drills)",
+            ("failure drills: not run (run them, then pass --drills)",),
         ),
         "empty-drills": (
             {"drills": _write(tmp_path / "empty.json", '{"drills": []}')},
-            "failure drills: the drills file lists none",
+            ("failure drills: the drills file lists none",),
         ),
-        "no-retrieval-eval": (
-            {"eval_retrieval": None},
-            "Policy retrieval (scripts.eval_retrieval): not run",
-        ),
-        "no-judge-eval": ({"eval_judge": None}, f"{judge}: not run"),
+        "no-retrieval-eval": ({"eval_retrieval": None}, (f"{RETRIEVAL}: not run",)),
+        "no-judge-eval": ({"eval_judge": None}, (f"{JUDGE}: not run",)),
         "empty-judge-eval": (
             {"eval_judge": _write(tmp_path / "j.json", "[]")},
-            f"{judge}: not run",
+            (f"{JUDGE}: not run",),
         ),
-        "no-image-eval": ({"eval_image": None}, f"{image}: not run"),
+        "no-image-eval": ({"eval_image": None}, (f"{IMAGE}: not run",)),
         "image-eval-without-models": (
             {"eval_image": _write(tmp_path / "i.json", '{"textract": {"a": {}}, "models": []}')},
-            f"{image}: vision judge: not run",
+            (f"{IMAGE}: vision judge: not run",),
         ),
         "pending-policy-bundle": (
             {"policy_bundle": _bundle(tmp_path / "b.json", "PENDING")},
-            "policy bundle nrc-ipb-candidate 0.3.0: approval PENDING, not APPROVED",
+            ("policy bundle nrc-ipb-candidate 0.3.0: approval PENDING, not APPROVED",),
+        ),
+        "junit-without-provenance": (
+            {"junit": (_write(tmp_path / "unit.xml", PASSING_JUNIT),)},
+            (f"suite unit: {NO_PROVENANCE}",),
+        ),
+        "junit-without-image-digest": (
+            {"junit": (_junit(tmp_path / "jd" / "unit.xml", image_digest=None),)},
+            ("suite unit: provenance has no image_digest",),
+        ),
+        "junit-without-source": (
+            {"junit": (_junit(tmp_path / "js" / "unit.xml", source_environment=None),)},
+            ("suite unit: provenance has no source_environment",),
+        ),
+        "junit-for-another-commit": (
+            {"junit": (_junit(tmp_path / "jc" / "unit.xml", commit=OTHER_COMMIT),)},
+            (f"suite unit: {other_commit}",),
+        ),
+        "junit-for-another-image": (
+            {"junit": (_junit(tmp_path / "ji" / "unit.xml", image_digest=OTHER_DIGEST),)},
+            (f"suite unit: {other_digest}",),
+        ),
+        "junit-from-production": (
+            {"junit": (_junit(tmp_path / "jp" / "unit.xml", source="production"),)},
+            (f"suite unit: {from_production}",),
+        ),
+        "no-eval-provenance-file": (
+            {"eval_provenance": None},
+            (
+                f"{RETRIEVAL}: {NO_PROVENANCE}",
+                f"{JUDGE}: {NO_PROVENANCE}",
+                f"{IMAGE}: {NO_PROVENANCE}",
+            ),
+        ),
+        "retrieval-without-provenance-entry": (
+            _evals_with(tmp_path / "e-none", retrieval=None),
+            (f"{RETRIEVAL}: {NO_PROVENANCE}",),
+        ),
+        "retrieval-with-empty-provenance": (
+            _evals_with(tmp_path / "e-empty", retrieval={"provenance": {}}),
+            (f"{RETRIEVAL}: {NO_PROVENANCE}",),
+        ),
+        "judge-provenance-without-commit": (
+            _evals_with(tmp_path / "e-commit", judge={"provenance": _provenance(commit=None)}),
+            (f"{JUDGE}: provenance has no commit",),
+        ),
+        "image-provenance-without-digest-and-source": (
+            _evals_with(
+                tmp_path / "e-partial",
+                image={"provenance": _provenance(image_digest=None, source_environment=None)},
+            ),
+            (
+                f"{IMAGE}: provenance has no image_digest",
+                f"{IMAGE}: provenance has no source_environment",
+            ),
+        ),
+        "judge-provenance-for-another-commit": (
+            _evals_with(
+                tmp_path / "e-other-commit", judge={"provenance": _provenance(commit=OTHER_COMMIT)}
+            ),
+            (f"{JUDGE}: {other_commit}",),
+        ),
+        "image-provenance-for-another-image": (
+            _evals_with(
+                tmp_path / "e-other-image",
+                image={"provenance": _provenance(image_digest=OTHER_DIGEST)},
+            ),
+            (f"{IMAGE}: {other_digest}",),
+        ),
+        "retrieval-provenance-from-production": (
+            _evals_with(tmp_path / "e-prod", retrieval={"provenance": _provenance("production")}),
+            (f"{RETRIEVAL}: {from_production}",),
+        ),
+        "retrieval-provenance-for-another-file": (
+            _evals_with(tmp_path / "e-file", retrieval={"output_sha256": "0" * 64}),
+            (f"{RETRIEVAL}: provenance output_sha256 is not the sha256 of retrieval.json",),
+        ),
+        "drill-without-provenance": (
+            {"drills": _drills(tmp_path / "d-none.json", provenance=None)},
+            (f"{drill}: {NO_PROVENANCE}",),
+        ),
+        "drill-without-image-digest": (
+            {
+                "drills": _drills(
+                    tmp_path / "d-part.json", provenance=_provenance(image_digest=None)
+                )
+            },
+            (f"{drill}: provenance has no image_digest",),
         ),
         "drill-on-another-commit": (
-            {"drills": _drills(tmp_path / "commit.json", build=other_build.model_dump())},
-            f"drill provider-outage ran on build {other_build.name}, report is for {BUILD.name}",
+            {"drills": _drills(tmp_path / "d-c.json", provenance=_provenance(commit=OTHER_COMMIT))},
+            (f"{drill}: {other_commit}",),
         ),
         "drill-on-another-image": (
             {
                 "drills": _drills(
-                    tmp_path / "image.json", build={"commit": COMMIT, "image_digest": other_digest}
+                    tmp_path / "d-i.json", provenance=_provenance(image_digest=OTHER_DIGEST)
                 )
             },
-            f"drill provider-outage ran on build {COMMIT[:12]}-{'cd' * 6}, "
-            f"report is for {BUILD.name}",
+            (f"{drill}: {other_digest}",),
         ),
-        "drill-in-another-environment": (
-            {"drills": _drills(tmp_path / "env.json", environment="production")},
-            "drill provider-outage ran on production, report is for staging",
+        "drill-from-production": (
+            {"drills": _drills(tmp_path / "d-p.json", provenance=_provenance("production"))},
+            (f"{drill}: {from_production}",),
         ),
-        "junit-for-another-commit": (
-            {"junit": (_junit_recording(tmp_path / "c" / "unit.xml", commit="0" * 40),)},
-            f"suite unit records commit={'0' * 40}, report is for {COMMIT}",
+        "smoke-check-failed": (
+            {"smoke_checks": _smoke_checks(tmp_path / "s-f.json", "FAILED")},
+            (f"{smoke} failed",),
         ),
-        "junit-for-another-image": (
-            {"junit": (_junit_recording(tmp_path / "i" / "unit.xml", image_digest=other_digest),)},
-            f"suite unit records image_digest={other_digest}, report is for {DIGEST}",
+        "empty-smoke-checks": (
+            {"smoke_checks": _write(tmp_path / "s-e.json", '{"smoke_checks": []}')},
+            ("smoke checks: the smoke checks file lists none",),
         ),
-        "junit-in-another-environment": (
-            {"junit": (_junit_recording(tmp_path / "e" / "unit.xml", environment="production"),)},
-            "suite unit records environment=production, report is for staging",
+        "smoke-check-without-provenance": (
+            {"smoke_checks": _smoke_checks(tmp_path / "s-n.json", provenance=None)},
+            (f"{smoke}: {NO_PROVENANCE}",),
+        ),
+        "smoke-check-without-commit": (
+            {
+                "smoke_checks": _smoke_checks(
+                    tmp_path / "s-c.json", provenance=_provenance(commit=None)
+                )
+            },
+            (f"{smoke}: provenance has no commit",),
+        ),
+        "smoke-check-for-another-image": (
+            {
+                "smoke_checks": _smoke_checks(
+                    tmp_path / "s-i.json", provenance=_provenance(image_digest=OTHER_DIGEST)
+                )
+            },
+            (f"{smoke}: {other_digest}",),
+        ),
+        "smoke-check-from-production": (
+            {
+                "smoke_checks": _smoke_checks(
+                    tmp_path / "s-p.json", provenance=_provenance("production")
+                )
+            },
+            (f"{smoke}: {from_production}",),
+        ),
+    }
+
+
+STAGING_CASES: Final = (
+    "no-drills-file",
+    "empty-drills",
+    "no-retrieval-eval",
+    "no-judge-eval",
+    "empty-judge-eval",
+    "no-image-eval",
+    "image-eval-without-models",
+    "pending-policy-bundle",
+    "junit-without-provenance",
+    "junit-without-image-digest",
+    "junit-without-source",
+    "junit-for-another-commit",
+    "junit-for-another-image",
+    "junit-from-production",
+    "no-eval-provenance-file",
+    "retrieval-without-provenance-entry",
+    "retrieval-with-empty-provenance",
+    "judge-provenance-without-commit",
+    "image-provenance-without-digest-and-source",
+    "judge-provenance-for-another-commit",
+    "image-provenance-for-another-image",
+    "retrieval-provenance-from-production",
+    "retrieval-provenance-for-another-file",
+    "drill-without-provenance",
+    "drill-without-image-digest",
+    "drill-on-another-commit",
+    "drill-on-another-image",
+    "drill-from-production",
+    "smoke-check-failed",
+    "empty-smoke-checks",
+    "smoke-check-without-provenance",
+    "smoke-check-without-commit",
+    "smoke-check-for-another-image",
+    "smoke-check-from-production",
+)
+
+
+def _assert_require_ready_fails(
+    inputs: Inputs, blockers: tuple[str, ...], out_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report = release_report.build_report(inputs, NOW)
+    status = release_report.main([*_argv(inputs), "--out-dir", str(out_dir), "--require-ready"])
+
+    assert report.blockers == blockers
+    assert status == release_report.EXIT_NOT_READY
+    assert "Release ready: NO" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("case", STAGING_CASES)
+def test_require_ready_fails_on_each_missing_or_mismatched_input(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str
+) -> None:
+    overrides, blockers = _staging_cases(tmp_path)[case]
+
+    _assert_require_ready_fails(_inputs(tmp_path, **overrides), blockers, tmp_path / "out", capsys)
+
+
+def _production_cases(tmp_path: Path) -> dict[str, tuple[dict[str, Any], tuple[str, ...]]]:
+    # A production report: smoke checks are required and must come from production; a drill
+    # from staging counts only when destructive, approved and on the same build.
+    from_staging = "recorded source_environment staging, report accepts production"
+    drill = "drill provider-outage"
+    smoke = "smoke check health-and-sign-in"
+    staging_only = (
+        f"{drill}: staging evidence counts for production only for a destructive drill with a "
+        "staging_approval"
+    )
+    return {
+        "no-smoke-checks": (
+            {"smoke_checks": None},
+            ("production smoke checks: not run (run them, then pass --smoke-checks)",),
+        ),
+        "smoke-check-from-staging": (
+            {"smoke_checks": _smoke_checks(tmp_path / "s-s.json", provenance=_provenance())},
+            (f"{smoke}: {from_staging}",),
+        ),
+        "smoke-check-without-provenance": (
+            {"smoke_checks": _smoke_checks(tmp_path / "s-n.json", provenance=None)},
+            (f"{smoke}: {NO_PROVENANCE}",),
+        ),
+        "junit-from-staging": (
+            {"junit": (_junit(tmp_path / "j" / "unit.xml"),)},
+            (f"suite unit: {from_staging}",),
+        ),
+        "evals-from-staging": (
+            _evals_with(tmp_path / "e"),
+            (
+                f"{RETRIEVAL}: {from_staging}",
+                f"{JUDGE}: {from_staging}",
+                f"{IMAGE}: {from_staging}",
+            ),
+        ),
+        "staging-drill-without-approval": (
+            {"drills": _drills(tmp_path / "d-a.json", destructive=True)},
+            (staging_only,),
+        ),
+        "staging-drill-not-destructive": (
+            {"drills": _drills(tmp_path / "d-d.json", staging_approval=STAGING_APPROVAL)},
+            (staging_only,),
+        ),
+        "staging-drill-on-another-image": (
+            {
+                "drills": _drills(
+                    tmp_path / "d-i.json",
+                    provenance=_provenance(image_digest=OTHER_DIGEST),
+                    destructive=True,
+                    staging_approval=STAGING_APPROVAL,
+                )
+            },
+            (f"{drill}: recorded image_digest {OTHER_DIGEST}, report is for {DIGEST}",),
+        ),
+        "staging-drill-on-another-commit": (
+            {
+                "drills": _drills(
+                    tmp_path / "d-c.json",
+                    provenance=_provenance(commit=OTHER_COMMIT),
+                    destructive=True,
+                    staging_approval=STAGING_APPROVAL,
+                )
+            },
+            (f"{drill}: recorded commit {OTHER_COMMIT}, report is for {COMMIT}",),
+        ),
+        "staging-drill-without-source": (
+            {
+                "drills": _drills(
+                    tmp_path / "d-s.json",
+                    provenance=_provenance(source_environment=None),
+                    destructive=True,
+                    staging_approval=STAGING_APPROVAL,
+                )
+            },
+            (f"{drill}: provenance has no source_environment",),
         ),
     }
 
@@ -611,45 +949,31 @@ def _missing_or_mismatched(tmp_path: Path) -> dict[str, tuple[dict[str, Any], st
 @pytest.mark.parametrize(
     "case",
     [
-        "no-drills-file",
-        "empty-drills",
-        "no-retrieval-eval",
-        "no-judge-eval",
-        "empty-judge-eval",
-        "no-image-eval",
-        "image-eval-without-models",
-        "pending-policy-bundle",
-        "drill-on-another-commit",
-        "drill-on-another-image",
-        "drill-in-another-environment",
-        "junit-for-another-commit",
-        "junit-for-another-image",
-        "junit-in-another-environment",
+        "no-smoke-checks",
+        "smoke-check-from-staging",
+        "smoke-check-without-provenance",
+        "junit-from-staging",
+        "evals-from-staging",
+        "staging-drill-without-approval",
+        "staging-drill-not-destructive",
+        "staging-drill-on-another-image",
+        "staging-drill-on-another-commit",
+        "staging-drill-without-source",
     ],
 )
-def test_require_ready_fails_on_each_missing_or_mismatched_input(
+def test_production_require_ready_fails_on_each_missing_or_mismatched_input(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str
 ) -> None:
-    overrides, blocker = _missing_or_mismatched(tmp_path)[case]
-    inputs = _inputs(tmp_path, **overrides)
+    overrides, blockers = _production_cases(tmp_path)[case]
+    inputs = _inputs(tmp_path, Environment.PRODUCTION, **overrides)
 
-    report = release_report.build_report(inputs, NOW)
-    status = release_report.main(
-        [*_argv(inputs), "--out-dir", str(tmp_path / "out"), "--require-ready"]
-    )
-
-    assert report.blockers == (blocker,)
-    assert status == release_report.EXIT_NOT_READY
-    assert "Release ready: NO" in capsys.readouterr().out
+    _assert_require_ready_fails(inputs, blockers, tmp_path / "out", capsys)
 
 
-def test_require_ready_passes_when_every_input_is_present_and_approved(
+def test_require_ready_passes_when_every_input_matches_the_build(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    junit = _junit_recording(
-        tmp_path / "unit.xml", commit=COMMIT, image_digest=DIGEST, environment="staging"
-    )
-    inputs = _inputs(tmp_path, junit=(junit,))
+    inputs = _inputs(tmp_path)
 
     status = release_report.main(
         [*_argv(inputs), "--out-dir", str(tmp_path / "out"), "--require-ready"]
@@ -658,18 +982,80 @@ def test_require_ready_passes_when_every_input_is_present_and_approved(
     assert status == 0
     assert "Release ready: YES" in capsys.readouterr().out
     report = release_report.build_report(inputs, NOW)
-    assert report.suites[0].recorded == (
-        ("commit", COMMIT),
-        ("environment", "staging"),
-        ("image_digest", DIGEST),
+    matched = release_report.Provenance(
+        commit=COMMIT, image_digest=DIGEST, source_environment="staging"
     )
-    assert not any(item.startswith("suite unit records no build") for item in report.open_items)
+    assert report.suites[0].provenance == matched
+    assert {run.provenance for run in report.evals} == {matched}
+    assert report.drills is not None
+    assert report.drills[0].provenance == matched
+    assert report.open_items == (
+        f"{JUDGE}: mistral.mistral-large-3-675b-instruct: no pass mark defined by the script; "
+        "signers judge the numbers",
+        f"{IMAGE}: Textract OCR: no pass mark defined by the script; signers judge the numbers",
+        f"{IMAGE}: mistral.mistral-large-3-675b-instruct: no pass mark defined by the script; "
+        "signers judge the numbers",
+        f"{RETRIEVAL}: labelled by 'developer (synthetic)'",
+    )
+    markdown = release_report.report_markdown(report)
+    shown = f"{COMMIT[:12]} / {'ab' * 6} / staging"
+    assert f"| PASSED | {shown} |" in markdown
+    assert f"- Provenance: {shown}" in markdown
 
 
-def test_a_drill_without_its_build_is_an_invalid_input(tmp_path: Path) -> None:
-    drills = json.loads(_drills(tmp_path / "d.json").read_text(encoding="utf-8"))
-    del drills["drills"][0]["build"]
-    path = _write(tmp_path / "d.json", json.dumps(drills))
+def test_production_accepts_an_approved_same_image_staging_drill_and_shows_its_source(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    drills = _drills(
+        tmp_path / "drills.json",
+        name="database-restore",
+        provenance=_provenance("staging"),
+        destructive=True,
+        staging_approval=STAGING_APPROVAL,
+    )
+    inputs = _inputs(tmp_path, Environment.PRODUCTION, drills=drills)
 
-    with pytest.raises(ReportInputError, match=r"drills\.0\.build: Field required"):
-        release_report.build_report(_inputs(tmp_path, drills=path), NOW)
+    status = release_report.main(
+        [*_argv(inputs), "--out-dir", str(tmp_path / "out"), "--require-ready"]
+    )
+    report = release_report.build_report(inputs, NOW)
+
+    assert status == 0, report.blockers
+    assert "Release ready: YES" in capsys.readouterr().out
+    markdown = release_report.report_markdown(report)
+    assert (
+        "| staging, standing in for production (destructive; approved by Prabhu on 2026-12-08, "
+        f"{EVIDENCE}) |" in markdown
+    )
+    assert (
+        f"| health-and-sign-in | PASSED | 2026-12-09 | {COMMIT[:12]} / {'ab' * 6} / production |"
+        in (markdown)
+    )
+    data = json.loads(release_report.report_json(report))
+    assert data["drills"][0]["provenance"]["source_environment"] == "staging"
+    assert data["drills"][0]["staging_approval"]["approved_by"] == "Prabhu"
+    assert data["smoke_checks"][0]["provenance"]["source_environment"] == "production"
+
+
+def test_staging_report_does_not_require_smoke_checks(tmp_path: Path) -> None:
+    report = release_report.build_report(_inputs(tmp_path, smoke_checks=None), NOW)
+
+    assert report.ready, report.blockers
+    assert "## Smoke checks\n\nNot given." in release_report.report_markdown(report)
+
+
+def test_junit_recording_two_commits_is_an_invalid_input(tmp_path: Path) -> None:
+    suite = '<testsuite name="{0}" tests="1"><properties><property name="commit" value="{1}"/>'
+    suite += '</properties><testcase classname="t" name="x"/></testsuite>'
+    xml = f"<testsuites>{suite.format('a', COMMIT)}{suite.format('b', OTHER_COMMIT)}</testsuites>"
+
+    with pytest.raises(ReportInputError, match=r"unit\.xml: records two values for commit"):
+        release_report.parse_junit(_write(tmp_path / "unit.xml", xml))
+
+
+def test_eval_listed_twice_in_the_provenance_file_is_an_invalid_input(tmp_path: Path) -> None:
+    entry = {"eval": "judge", "output_sha256": "0" * 64, "provenance": _provenance()}
+    path = _write(tmp_path / "evals.json", json.dumps({"evals": [entry, entry]}))
+
+    with pytest.raises(ReportInputError, match=r"evals\.json: eval judge is listed twice"):
+        release_report.build_report(_inputs(tmp_path, eval_provenance=path), NOW)

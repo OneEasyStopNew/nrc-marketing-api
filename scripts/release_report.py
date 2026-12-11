@@ -3,8 +3,9 @@
 Usage (offline: no database, no provider calls, no secrets read):
     uv run python -m scripts.release_report --commit <40-hex sha> --image-digest sha256:<hex>
         --environment staging|production [--junit <file> ...] [--eval-retrieval <file>]
-        [--eval-judge <file>] [--eval-image <file>] [--drills <file>]
-        [--signoffs docs/release/signoffs.json] [--out-dir release-reports] [--require-ready]
+        [--eval-judge <file>] [--eval-image <file>] [--eval-provenance <file>]
+        [--drills <file>] [--smoke-checks <file>] [--signoffs docs/release/signoffs.json]
+        [--out-dir release-reports] [--require-ready]
 
 The build is the git commit and the API image digest the deploy workflow records. The report
 gathers, for that build and environment:
@@ -14,23 +15,29 @@ gathers, for that build and environment:
 - test suite results from pytest JUnit XML (one suite per file, named by the file),
 - the outputs of scripts.eval_retrieval, eval_judge and eval_image (--json-out / --out-json) with
   their thresholds where the script defines one,
-- failure drill results, each recording the build and environment it ran on,
+- failure drill results and, for production, the post-deploy smoke checks,
 - the sign-offs, checked: an inconsistent record stops the script with exit status 2.
+
+Every test suite, eval output, drill and smoke check must carry provenance: the commit, the image
+digest and the environment the evidence came from (source_environment). Missing, partial or
+mismatched provenance is a blocker. The one exception: an approved destructive drill run on
+staging with the same build stands in for production, and the report shows its source.
 
 It writes release-<environment>-<commit>-<digest>.md and .json to --out-dir. "Release ready" is
 NO while any sign-off isn't APPROVED or any blocker is listed. Missing evidence is a blocker: no
-drills, an eval not run, a policy bundle not APPROVED, or an input recorded for another build or
-environment. Only setting names, modes, model ids and versions are read from the chart values;
-secret values are never read or written.
+drills, an eval not run, no production smoke checks, a policy bundle not APPROVED, or evidence
+without provenance for this build. Only setting names, modes, model ids and versions are read from
+the chart values; secret values are never read or written.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, fields, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from datetime import UTC, date, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -100,9 +107,11 @@ CODE_VERSIONS: Final[Mapping[str, str]] = {
 }
 # The only threshold an eval script defines: eval_retrieval exits non-zero below 100%.
 RETRIEVAL_THRESHOLD: Final = "mandatory-rule coverage = 100%"
-# JUnit <testsuite> properties that tie a run to a build (pytest: record_testsuite_property).
-JUNIT_BUILD_PROPERTIES: Final = ("commit", "image_digest", "environment")
+# The provenance every piece of evidence records; in JUnit XML as <testsuite> properties of
+# these names (pytest: record_testsuite_property).
+PROVENANCE_FIELDS: Final = ("commit", "image_digest", "source_environment")
 _PROPERTY_MAX_CHARS: Final = 100
+_SHA256: Final = re.compile(r"[0-9a-f]{64}", re.ASCII)
 _MODE_LABELS: Final[Mapping[str, str]] = {"live": "real", "simulator": "simulated", "off": "off"}
 
 
@@ -158,6 +167,12 @@ def _digest(value: str) -> str:
     return value
 
 
+def _sha256(value: str) -> str:
+    if not _SHA256.fullmatch(value):
+        raise ValueError(f"output_sha256 must be 64 lower-case hex, got {value!r}")
+    return value
+
+
 def _https(value: str) -> str:
     parts = urlsplit(value)
     if parts.scheme != "https" or not parts.netloc:
@@ -203,22 +218,85 @@ class SignOffFile(_Strict):
     signoffs: tuple[SignOff, ...]
 
 
+class Provenance(_Strict):
+    # Where a piece of evidence came from. Every field is optional here so that a missing or
+    # partial record is listed as a blocker by name instead of stopping the script.
+    commit: str | None = Field(default=None, max_length=_PROPERTY_MAX_CHARS)
+    image_digest: str | None = Field(default=None, max_length=_PROPERTY_MAX_CHARS)
+    source_environment: str | None = Field(default=None, max_length=_PROPERTY_MAX_CHARS)
+
+    def values(self) -> dict[str, str | None]:
+        return {
+            "commit": self.commit,
+            "image_digest": self.image_digest,
+            "source_environment": self.source_environment,
+        }
+
+
+class StagingApproval(_Strict):
+    # Who agreed that a destructive drill's staging run stands in for production.
+    approved_by: str = Field(min_length=1, max_length=80)
+    approved_on: date
+    evidence: Annotated[str, AfterValidator(_https)]
+
+
 class DrillRun(_Strict):
     name: str = Field(min_length=1, max_length=120)
     outcome: Literal[Outcome.PASSED, Outcome.FAILED]
     run_on: date
     # The deployment the drill ran against: checked against the report's build and environment.
-    build: Build
-    environment: Environment
+    provenance: Provenance | None = None
+    # A drill that breaks the environment it runs in (outage, failover, restore).
+    destructive: bool = False
+    staging_approval: StagingApproval | None = None
     # Whether the providers in the drill were real or simulators.
     provider_mode: Literal[RunLabel.REAL, RunLabel.SIMULATED]
     evidence: Annotated[str, AfterValidator(_https)]
     note: str = ""
 
+    def stands_in_from_staging(self, environment: Environment) -> bool:
+        # Staging evidence counts for production only for an approved destructive drill.
+        return (
+            environment == Environment.PRODUCTION
+            and self.destructive
+            and self.staging_approval is not None
+        )
+
 
 class DrillFile(_Strict):
     # An empty list is read, then reported as a blocker: no drill is no evidence.
     drills: tuple[DrillRun, ...]
+
+
+class SmokeCheck(_Strict):
+    # A check run against the environment right after the deploy (health, sign-in, one read).
+    name: str = Field(min_length=1, max_length=120)
+    outcome: Literal[Outcome.PASSED, Outcome.FAILED]
+    run_on: date
+    provenance: Provenance | None = None
+    evidence: Annotated[str, AfterValidator(_https)]
+    note: str = ""
+
+
+class SmokeCheckFile(_Strict):
+    smoke_checks: tuple[SmokeCheck, ...]
+
+
+class EvalKind(StrEnum):
+    RETRIEVAL = "retrieval"
+    JUDGE = "judge"
+    IMAGE = "image"
+
+
+class EvalProvenance(_Strict):
+    eval: EvalKind
+    # sha256 of the eval output file: ties this record to that exact file.
+    output_sha256: Annotated[str, AfterValidator(_sha256)]
+    provenance: Provenance | None = None
+
+
+class EvalProvenanceFile(_Strict):
+    evals: tuple[EvalProvenance, ...]
 
 
 class _RetrievalRatio(_Loose):
@@ -281,6 +359,13 @@ _JUDGE_OUTPUT: Final = TypeAdapter(tuple[_JudgeModel, ...])
 _IMAGE_OUTPUT: Final = TypeAdapter(_ImageOutput)
 _RETRIEVAL_OUTPUT: Final = TypeAdapter(_RetrievalOutput)
 _DRILL_FILE: Final = TypeAdapter(DrillFile)
+_SMOKE_FILE: Final = TypeAdapter(SmokeCheckFile)
+_EVAL_PROVENANCE_FILE: Final = TypeAdapter(EvalProvenanceFile)
+EVAL_NAMES: Final[Mapping[EvalKind, str]] = {
+    EvalKind.RETRIEVAL: "Policy retrieval (scripts.eval_retrieval)",
+    EvalKind.JUDGE: "Text judge (scripts.eval_judge)",
+    EvalKind.IMAGE: "Image validation (scripts.eval_image)",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -295,8 +380,8 @@ class Suite:
     failing: tuple[str, ...]
     # Tests run offline against fakes and simulators.
     label: RunLabel = RunLabel.SIMULATED
-    # (property, value) pairs from JUNIT_BUILD_PROPERTIES; empty when the file records none.
-    recorded: tuple[tuple[str, str], ...] = ()
+    # From the PROVENANCE_FIELDS properties; None when the file records none of them.
+    provenance: Provenance | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,6 +392,7 @@ class EvalRun:
     threshold: str | None = None
     source: str | None = None
     metrics: dict[str, str] = field(default_factory=dict)
+    provenance: Provenance | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -357,6 +443,7 @@ class Report:
     suites: tuple[Suite, ...]
     evals: tuple[EvalRun, ...]
     drills: tuple[DrillRun, ...] | None
+    smoke_checks: tuple[SmokeCheck, ...] | None
     deployment: Deployment
     policy_bundle: PolicyBundleInfo
 
@@ -370,7 +457,9 @@ class Inputs:
     eval_retrieval: Path | None = None
     eval_judge: Path | None = None
     eval_image: Path | None = None
+    eval_provenance: Path | None = None
     drills: Path | None = None
+    smoke_checks: Path | None = None
     chart: Path = DEFAULT_CHART
     policy_bundle: Path = DEFAULT_POLICY_BUNDLE
 
@@ -450,12 +539,6 @@ def parse_junit(path: Path) -> Suite:
         elif case.find("skipped") is not None:
             skipped += 1
     bad = len(failed) + len(errored)
-    recorded = {
-        (name, prop.get("value", "")[:_PROPERTY_MAX_CHARS])
-        for suite in root.iter("testsuite")
-        for prop in suite.findall("properties/property")
-        if (name := prop.get("name", "")) in JUNIT_BUILD_PROPERTIES
-    }
     return Suite(
         name=path.stem,
         tests=tests,
@@ -466,15 +549,28 @@ def parse_junit(path: Path) -> Suite:
         # An empty suite proves nothing.
         outcome=Outcome.FAILED if bad or tests == 0 else Outcome.PASSED,
         failing=tuple(failed + errored),
-        recorded=tuple(sorted(recorded)),
+        provenance=_junit_provenance(root, path),
     )
+
+
+def _junit_provenance(root: ElementTree.Element, path: Path) -> Provenance | None:
+    recorded: dict[str, str] = {}
+    for suite in root.iter("testsuite"):
+        for prop in suite.findall("properties/property"):
+            name = prop.get("name", "")
+            if name not in PROVENANCE_FIELDS:
+                continue
+            value = prop.get("value", "")[:_PROPERTY_MAX_CHARS]
+            if recorded.setdefault(name, value) != value:
+                raise ReportInputError([f"{path.name}: records two values for {name}"])
+    return Provenance.model_validate(recorded) if recorded else None
 
 
 # ---- evals -------------------------------------------------------------------------------------
 
 
 def retrieval_run(path: Path | None) -> EvalRun:
-    name = "Policy retrieval (scripts.eval_retrieval)"
+    name = EVAL_NAMES[EvalKind.RETRIEVAL]
     if path is None:
         return EvalRun(name, Outcome.NOT_RUN, RunLabel.UNKNOWN, RETRIEVAL_THRESHOLD)
     data = _load(_RETRIEVAL_OUTPUT, path)
@@ -504,7 +600,7 @@ def retrieval_run(path: Path | None) -> EvalRun:
 
 
 def judge_runs(path: Path | None) -> list[EvalRun]:
-    name = "Text judge (scripts.eval_judge)"
+    name = EVAL_NAMES[EvalKind.JUDGE]
     if path is None:
         return [EvalRun(name, Outcome.NOT_RUN, RunLabel.UNKNOWN)]
     models = _load(_JUDGE_OUTPUT, path)
@@ -530,7 +626,7 @@ def judge_runs(path: Path | None) -> list[EvalRun]:
 
 
 def image_runs(path: Path | None) -> list[EvalRun]:
-    name = "Image validation (scripts.eval_image)"
+    name = EVAL_NAMES[EvalKind.IMAGE]
     if path is None:
         return [EvalRun(name, Outcome.NOT_RUN, RunLabel.UNKNOWN)]
     data = _load(_IMAGE_OUTPUT, path)
@@ -659,23 +755,46 @@ def build_report(inputs: Inputs, generated_at: datetime) -> Report:
 
     Raises:
         ReportInputError: an input can't be read, or the sign-off file is inconsistent (unknown
-            or missing role, a decision without signer, date, build or evidence, build mismatch).
+            or missing role, a decision without signer, date, build or evidence, build mismatch),
+            or a JUnit file records two values for one provenance property, or the eval
+            provenance file lists an eval twice.
     """
     signoffs = load_signoffs(inputs.signoffs).signoffs
     problems = check_signoffs(signoffs, inputs.build, generated_at.date())
     if problems:
         raise ReportInputError(problems)
     suites = tuple(parse_junit(path) for path in inputs.junit)
+    recorded = load_eval_provenance(inputs.eval_provenance)
     evals = (
-        retrieval_run(inputs.eval_retrieval),
-        *judge_runs(inputs.eval_judge),
-        *image_runs(inputs.eval_image),
+        *_with_provenance(recorded.get(EvalKind.RETRIEVAL), [retrieval_run(inputs.eval_retrieval)]),
+        *_with_provenance(recorded.get(EvalKind.JUDGE), judge_runs(inputs.eval_judge)),
+        *_with_provenance(recorded.get(EvalKind.IMAGE), image_runs(inputs.eval_image)),
     )
     drills = None if inputs.drills is None else _load(_DRILL_FILE, inputs.drills).drills
+    smoke_checks = (
+        None
+        if inputs.smoke_checks is None
+        else _load(_SMOKE_FILE, inputs.smoke_checks).smoke_checks
+    )
     config = deployment(inputs.chart, inputs.environment)
     bundle = policy_bundle(inputs.policy_bundle)
     blockers = _blockers(signoffs, suites, evals, config, inputs.environment)
-    blockers += _evidence_blockers(suites, evals, drills, bundle, inputs.build, inputs.environment)
+    blockers += [f"{run.name}: not run" for run in evals if run.outcome == Outcome.NOT_RUN]
+    blockers += [
+        problem
+        for suite in suites
+        for problem in _provenance_blockers(
+            f"suite {suite.name}", suite.provenance, inputs.build, (inputs.environment.value,)
+        )
+    ]
+    blockers += _eval_provenance_blockers(inputs, recorded)
+    blockers += _drill_blockers(drills, inputs.build, inputs.environment)
+    blockers += _smoke_check_blockers(smoke_checks, inputs.build, inputs.environment)
+    if bundle.approval_status != "APPROVED":
+        blockers.append(
+            f"policy bundle {bundle.bundle_id} {bundle.bundle_version}: approval "
+            f"{bundle.approval_status}, not APPROVED"
+        )
     return Report(
         schema=REPORT_SCHEMA,
         generated_at=generated_at,
@@ -683,11 +802,12 @@ def build_report(inputs: Inputs, generated_at: datetime) -> Report:
         build=inputs.build,
         ready=not blockers,
         blockers=tuple(blockers),
-        open_items=tuple(_open_items(suites, evals)),
+        open_items=tuple(_open_items(evals)),
         signoffs=signoffs,
         suites=suites,
         evals=evals,
         drills=drills,
+        smoke_checks=smoke_checks,
         deployment=config,
         policy_bundle=bundle,
     )
@@ -735,61 +855,118 @@ def _blockers(
     return blockers
 
 
-def _evidence_blockers(
-    suites: Sequence[Suite],
-    evals: Sequence[EvalRun],
-    drills: Sequence[DrillRun] | None,
-    bundle: PolicyBundleInfo,
-    build: Build,
-    environment: Environment,
+def _provenance_blockers(
+    what: str, provenance: Provenance | None, build: Build, sources: Sequence[str]
 ) -> list[str]:
-    # Required evidence that is missing, failed, pending or recorded for another build.
-    blockers = [f"{run.name}: not run" for run in evals if run.outcome == Outcome.NOT_RUN]
-    expected = {
-        "commit": build.commit,
-        "image_digest": build.image_digest,
-        "environment": environment.value,
-    }
+    # Missing, partial or mismatched provenance: each is a blocker, named.
+    values = provenance.values() if provenance is not None else {}
+    missing = [name for name in PROVENANCE_FIELDS if values.get(name) is None]
+    if len(missing) == len(PROVENANCE_FIELDS):
+        return [f"{what}: no provenance ({', '.join(PROVENANCE_FIELDS)} are required)"]
+    blockers = [f"{what}: provenance has no {name}" for name in missing]
+    expected = {"commit": build.commit, "image_digest": build.image_digest}
     blockers += [
-        f"suite {suite.name} records {name}={value}, report is for {expected[name]}"
-        for suite in suites
-        for name, value in suite.recorded
-        if value != expected[name]
+        f"{what}: recorded {name} {values[name]}, report is for {want}"
+        for name, want in expected.items()
+        if values.get(name) not in (None, want)
     ]
-    if drills is None:
-        blockers.append("failure drills: not run (run them, then pass --drills)")
-    elif not drills:
-        blockers.append("failure drills: the drills file lists none")
-    for drill in drills or ():
-        if drill.outcome == Outcome.FAILED:
-            blockers.append(f"drill {drill.name} failed")
-        if drill.build != build:
-            blockers.append(
-                f"drill {drill.name} ran on build {drill.build.name}, report is for {build.name}"
-            )
-        if drill.environment != environment:
-            blockers.append(
-                f"drill {drill.name} ran on {drill.environment}, report is for {environment}"
-            )
-    if bundle.approval_status != "APPROVED":
+    source = values.get("source_environment")
+    if source is not None and source not in sources:
         blockers.append(
-            f"policy bundle {bundle.bundle_id} {bundle.bundle_version}: approval "
-            f"{bundle.approval_status}, not APPROVED"
+            f"{what}: recorded source_environment {source}, report accepts {' or '.join(sources)}"
         )
     return blockers
 
 
-def _open_items(suites: Sequence[Suite], evals: Sequence[EvalRun]) -> list[str]:
-    items = [
-        f"suite {suite.name} records no build or environment; not checked against this build"
-        for suite in suites
-        if not suite.recorded
-    ]
-    if any(run.source for run in evals):
-        items.append(
-            "eval outputs record no build or environment; check they were run for this build"
+def load_eval_provenance(path: Path | None) -> dict[EvalKind, EvalProvenance]:
+    # The eval provenance file by eval; empty when none is given (every eval output then
+    # becomes a blocker). An eval listed twice is an invalid input.
+    if path is None:
+        return {}
+    recorded: dict[EvalKind, EvalProvenance] = {}
+    for entry in _load(_EVAL_PROVENANCE_FILE, path).evals:
+        if recorded.setdefault(entry.eval, entry) is not entry:
+            raise ReportInputError([f"{path.name}: eval {entry.eval} is listed twice"])
+    return recorded
+
+
+def _with_provenance(entry: EvalProvenance | None, runs: Sequence[EvalRun]) -> list[EvalRun]:
+    if entry is None:
+        return list(runs)
+    return [replace(run, provenance=entry.provenance) if run.source else run for run in runs]
+
+
+def _eval_provenance_blockers(
+    inputs: Inputs, recorded: Mapping[EvalKind, EvalProvenance]
+) -> list[str]:
+    # Each eval output given needs an entry for that exact file (by sha256) and this build.
+    outputs = {
+        EvalKind.RETRIEVAL: inputs.eval_retrieval,
+        EvalKind.JUDGE: inputs.eval_judge,
+        EvalKind.IMAGE: inputs.eval_image,
+    }
+    blockers: list[str] = []
+    for kind, path in outputs.items():
+        if path is None:
+            continue
+        entry = recorded.get(kind)
+        what = EVAL_NAMES[kind]
+        if entry is not None and entry.output_sha256 != _file_sha256(path):
+            blockers.append(f"{what}: provenance output_sha256 is not the sha256 of {path.name}")
+        provenance = None if entry is None else entry.provenance
+        blockers += _provenance_blockers(
+            what, provenance, inputs.build, (inputs.environment.value,)
         )
-    items += [
+    return blockers
+
+
+def _drill_blockers(
+    drills: Sequence[DrillRun] | None, build: Build, environment: Environment
+) -> list[str]:
+    if drills is None:
+        return ["failure drills: not run (run them, then pass --drills)"]
+    if not drills:
+        return ["failure drills: the drills file lists none"]
+    blockers: list[str] = []
+    for drill in drills:
+        what = f"drill {drill.name}"
+        if drill.outcome == Outcome.FAILED:
+            blockers.append(f"{what} failed")
+        sources: tuple[str, ...] = (environment.value,)
+        source = None if drill.provenance is None else drill.provenance.source_environment
+        if environment == Environment.PRODUCTION and source == Environment.STAGING:
+            # Same-build staging evidence: only for an approved destructive drill.
+            sources += (Environment.STAGING.value,)
+            if not drill.stands_in_from_staging(environment):
+                blockers.append(
+                    f"{what}: staging evidence counts for production only for a destructive "
+                    "drill with a staging_approval"
+                )
+        blockers += _provenance_blockers(what, drill.provenance, build, sources)
+    return blockers
+
+
+def _smoke_check_blockers(
+    checks: Sequence[SmokeCheck] | None, build: Build, environment: Environment
+) -> list[str]:
+    # Required for production; a staging report checks them when given.
+    if checks is None:
+        if environment == Environment.PRODUCTION:
+            return ["production smoke checks: not run (run them, then pass --smoke-checks)"]
+        return []
+    if not checks:
+        return ["smoke checks: the smoke checks file lists none"]
+    blockers: list[str] = []
+    for check in checks:
+        what = f"smoke check {check.name}"
+        if check.outcome == Outcome.FAILED:
+            blockers.append(f"{what} failed")
+        blockers += _provenance_blockers(what, check.provenance, build, (environment.value,))
+    return blockers
+
+
+def _open_items(evals: Sequence[EvalRun]) -> list[str]:
+    items = [
         f"{run.name}: no pass mark defined by the script; signers judge the numbers"
         for run in evals
         if run.outcome == Outcome.REPORTED
@@ -837,7 +1014,8 @@ def report_markdown(report: Report) -> str:
     ]
     lines += _suite_lines(report.suites)
     lines += _eval_lines(report.evals)
-    lines += _drill_lines(report.drills)
+    lines += _drill_lines(report.drills, report.environment)
+    lines += _smoke_check_lines(report.smoke_checks)
     lines += _deployment_lines(report.deployment, report.policy_bundle)
     return "\n".join(lines) + "\n"
 
@@ -865,11 +1043,21 @@ def _suite_lines(suites: Sequence[Suite]) -> list[str]:
     if not suites:
         return [*lines, "No test results given.", ""]
     lines += [
-        "| Suite | Run | Tests | Passed | Failed | Errors | Skipped | Result |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Suite | Run | Tests | Passed | Failed | Errors | Skipped | Result | Provenance |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     lines += [
-        _row(s.name, s.label, s.tests, s.passed, s.failed, s.errors, s.skipped, s.outcome)
+        _row(
+            s.name,
+            s.label,
+            s.tests,
+            s.passed,
+            s.failed,
+            s.errors,
+            s.skipped,
+            s.outcome,
+            _provenance_text(s.provenance),
+        )
         for s in suites
     ]
     for suite in suites:
@@ -885,17 +1073,18 @@ def _eval_lines(evals: Sequence[EvalRun]) -> list[str]:
         lines.append(f"- Threshold: {run.threshold or 'none defined by the script'}")
         if run.source:
             lines.append(f"- Source: `{run.source}`")
+            lines.append(f"- Provenance: {_provenance_text(run.provenance)}")
         lines += [f"- {key}: {value}" for key, value in run.metrics.items()]
         lines.append("")
     return lines
 
 
-def _drill_lines(drills: Sequence[DrillRun] | None) -> list[str]:
+def _drill_lines(drills: Sequence[DrillRun] | None, environment: Environment) -> list[str]:
     lines = ["## Failure drills", ""]
     if not drills:
         return [*lines, "Not run.", ""]
     lines += [
-        "| Drill | Result | Run on | Build | Environment | Providers | Evidence | Note |",
+        "| Drill | Result | Run on | Provenance | Source | Providers | Evidence | Note |",
         "|---|---|---|---|---|---|---|---|",
     ]
     lines += [
@@ -903,8 +1092,8 @@ def _drill_lines(drills: Sequence[DrillRun] | None) -> list[str]:
             d.name,
             d.outcome,
             d.run_on,
-            d.build.name,
-            d.environment,
+            _provenance_text(d.provenance),
+            _drill_source(d, environment),
             d.provider_mode,
             d.evidence,
             d.note,
@@ -912,6 +1101,44 @@ def _drill_lines(drills: Sequence[DrillRun] | None) -> list[str]:
         for d in drills
     ]
     return [*lines, ""]
+
+
+def _drill_source(drill: DrillRun, environment: Environment) -> str:
+    source = None if drill.provenance is None else drill.provenance.source_environment
+    approval = drill.staging_approval
+    if source != Environment.STAGING or approval is None:
+        return source or "-"
+    if not drill.stands_in_from_staging(environment):
+        return source
+    return (
+        f"staging, standing in for {environment} (destructive; approved by "
+        f"{approval.approved_by} on {approval.approved_on}, {approval.evidence})"
+    )
+
+
+def _smoke_check_lines(checks: Sequence[SmokeCheck] | None) -> list[str]:
+    lines = ["## Smoke checks", ""]
+    if checks is None:
+        return [*lines, "Not given.", ""]
+    lines += [
+        "| Check | Result | Run on | Provenance | Evidence | Note |",
+        "|---|---|---|---|---|---|",
+    ]
+    lines += [
+        _row(c.name, c.outcome, c.run_on, _provenance_text(c.provenance), c.evidence, c.note)
+        for c in checks
+    ]
+    return [*lines, ""]
+
+
+def _provenance_text(provenance: Provenance | None) -> str:
+    # commit / image digest / source, shortened like the build name; "-" for a missing value.
+    if provenance is None:
+        return "none"
+    commit = provenance.commit[:12] if provenance.commit else "-"
+    digest = provenance.image_digest
+    short = digest.removeprefix("sha256:")[:12] if digest else "-"
+    return f"{commit} / {short} / {provenance.source_environment or '-'}"
 
 
 def _deployment_lines(config: Deployment, bundle: PolicyBundleInfo) -> list[str]:
@@ -965,11 +1192,24 @@ def write_report(report: Report, out_dir: Path) -> tuple[Path, Path]:
 
 def _read(path: Path) -> str:
     try:
-        if path.stat().st_size > MAX_INPUT_BYTES:
-            raise ReportInputError([f"{path.name}: larger than {MAX_INPUT_BYTES} bytes"])
+        _check_size(path)
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
         raise ReportInputError([f"{path.name}: cannot read ({type(error).__name__})"]) from None
+
+
+def _file_sha256(path: Path) -> str:
+    # Of the bytes on disk, as `sha256sum` prints it.
+    try:
+        _check_size(path)
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError as error:
+        raise ReportInputError([f"{path.name}: cannot read ({type(error).__name__})"]) from None
+
+
+def _check_size(path: Path) -> None:
+    if path.stat().st_size > MAX_INPUT_BYTES:
+        raise ReportInputError([f"{path.name}: larger than {MAX_INPUT_BYTES} bytes"])
 
 
 def _load[T](adapter: TypeAdapter[T], path: Path) -> T:
@@ -994,7 +1234,8 @@ def _ratio(ratio: _RetrievalRatio) -> str:
 
 
 def _bullets(items: Iterable[str]) -> list[str]:
-    return [f"- {item}" for item in items]
+    # Recorded values can carry a line break; keep each item on its bullet.
+    return [f"- {' '.join(item.splitlines())}" for item in items]
 
 
 def _row(*cells: object) -> str:
@@ -1040,7 +1281,9 @@ def _arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--eval-retrieval", type=Path)
     parser.add_argument("--eval-judge", type=Path)
     parser.add_argument("--eval-image", type=Path)
+    parser.add_argument("--eval-provenance", type=Path)
     parser.add_argument("--drills", type=Path)
+    parser.add_argument("--smoke-checks", type=Path)
     parser.add_argument("--signoffs", type=Path, default=DEFAULT_SIGNOFFS)
     parser.add_argument("--chart", type=Path, default=DEFAULT_CHART)
     parser.add_argument("--policy-bundle", type=Path, default=DEFAULT_POLICY_BUNDLE)
@@ -1062,7 +1305,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             eval_retrieval=args.eval_retrieval,
             eval_judge=args.eval_judge,
             eval_image=args.eval_image,
+            eval_provenance=args.eval_provenance,
             drills=args.drills,
+            smoke_checks=args.smoke_checks,
             chart=args.chart,
             policy_bundle=args.policy_bundle,
         )
