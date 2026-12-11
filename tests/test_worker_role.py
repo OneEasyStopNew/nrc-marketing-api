@@ -193,6 +193,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
 ) -> None:
     expected = {
         "creative_versions": {"SELECT"},
+        # The dispatch guard reads a carousel's ordered images (NRC-32).
+        "creative_media_items": {"SELECT"},
         "jobs": {"SELECT", "UPDATE"},
         "credit_reservations": {"SELECT", "UPDATE"},
         "outbox_events": {"SELECT", "INSERT", "UPDATE"},

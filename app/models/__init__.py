@@ -7,7 +7,7 @@ from app.models.approvals import Approval, ApprovalInvalidation
 from app.models.assets import Asset, AssetArchiveEvent
 from app.models.channel_accounts import ChannelAccount, MetaConnectSession
 from app.models.context_manifests import ContextManifestRecord
-from app.models.creatives import Creative, CreativeVersion
+from app.models.creatives import Creative, CreativeMediaItem, CreativeVersion
 from app.models.idempotency import IdempotencyRecord
 from app.models.jobs import CreditReservation, Job, JobOperatorAction, OutboxEvent, ProviderSpend
 from app.models.linkedin import LinkedInConnectSession
@@ -27,6 +27,7 @@ from app.models.publications import (
     Publication,
     PublicationAccountBackoff,
     PublicationAttempt,
+    PublicationBatch,
     PublicationItem,
     TenantPublishingPause,
 )
@@ -83,6 +84,7 @@ __all__ = [
     "ContextManifestRecord",
     "CorrectionProposal",
     "Creative",
+    "CreativeMediaItem",
     "CreativeVersion",
     "CreditReservation",
     "IdempotencyRecord",
@@ -108,6 +110,7 @@ __all__ = [
     "Publication",
     "PublicationAccountBackoff",
     "PublicationAttempt",
+    "PublicationBatch",
     "PublicationItem",
     "SocialAccessEvent",
     "SocialEntitlement",

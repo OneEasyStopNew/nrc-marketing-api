@@ -3,7 +3,16 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import DateTime, ForeignKeyConstraint, String, Text, UniqueConstraint, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKeyConstraint,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -62,5 +71,44 @@ class CreativeVersion(Base):
     language: Mapped[Language] = mapped_column(enum_column(Language))
     channel: Mapped[Channel] = mapped_column(enum_column(Channel))
     post_format: Mapped[PostFormat] = mapped_column(enum_column(PostFormat))
+    created_by: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# Upper bound of any network's multi-image post; the capability registry sets the real one.
+MAX_MEDIA_ITEMS = 20
+
+
+class CreativeMediaItem(Base):
+    """One image of a creative version's ordered list (NRC-32): a carousel or multi-photo post.
+
+    Insert only: each change of the list is a new revision of the version's whole list, and the
+    highest revision is the list now. A version without rows is a single-image post. The version
+    is checked by the service under the creative's row lock (creative_versions has no tenant key
+    to reference).
+    """
+
+    __tablename__ = "creative_media_items"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "creative_id",
+            "creative_version",
+            "revision",
+            "asset_id",
+            name="uq_creative_media_items_revision_asset",
+        ),
+        ForeignKeyConstraint(["tenant_id", "creative_id"], ["creatives.tenant_id", "creatives.id"]),
+        ForeignKeyConstraint(["tenant_id", "asset_id"], ["assets.tenant_id", "assets.id"]),
+        CheckConstraint(f"position BETWEEN 0 AND {MAX_MEDIA_ITEMS - 1}", name="position_in_range"),
+        CheckConstraint("revision >= 1", name="revision_positive"),
+    )
+
+    tenant_id: Mapped[UUID] = mapped_column(primary_key=True)
+    creative_id: Mapped[UUID] = mapped_column(primary_key=True)
+    creative_version: Mapped[int] = mapped_column(primary_key=True)
+    revision: Mapped[int] = mapped_column(primary_key=True)
+    position: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    asset_id: Mapped[UUID]
     created_by: Mapped[str] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

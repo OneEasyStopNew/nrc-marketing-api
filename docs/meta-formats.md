@@ -52,8 +52,12 @@ reference (developers.facebook.com/docs/graph-api/reference/page/photos/) says F
 photos for display and says nothing about cropping them to the first one.
 
 The approval must cover the items in the same order: the clearance's `asset_ids` must equal the
-publication's (`APPROVAL_MISMATCH` otherwise). NRC-12's guard is wired, but its manifest approves
-one asset, so a carousel or multi-photo post is BLOCKED `APPROVAL_MISMATCH` for now, see pending.
+publication's (`APPROVAL_MISMATCH` otherwise). Set the version's images first with
+`PUT /creatives/{id}/media-items`, validate each image, then approve: the manifest lists them in
+`assets` and the clearance carries exactly those ids in that order ([approvals.md](approvals.md),
+carousels). Reordering, adding or removing an image after approval makes it stale
+(`APPROVAL_NOT_FRESH`, `ASSET_CHANGED`). Images only: a carousel video item has no image run to
+approve, so a list holds images.
 
 The approval guard runs twice per send: with the other checks, and again on a fresh clock after
 the preparatory calls (item containers, carousel container, quota, unpublished photo uploads,
@@ -152,11 +156,10 @@ posts already live stay live. `PUBLISHING_MODE=simulator` simulates the new call
   photo/video Page Story on test accounts, with redacted traces; confirming the
   `GET /{page}/stories` fields and that a story `post_id` matches, and the carousel video item
   limits (the reference states none).
-- **Pending, NRC-12:** its guard is wired (NRC-49) and its DispatchClearance carries
-  `asset_ids`, but the approval manifest holds one asset, so `asset_ids` has at most one item.
-  Until the manifest approves an ordered list, carousels and multi-photo posts are BLOCKED
-  `APPROVAL_MISMATCH` (fail closed, nothing sent); single-media Stories go through. The tests use
-  a fake guard that clears several items.
+- **Approvals (done):** the manifest approves an ordered image list (`assets`), so carousels and
+  multi-photo posts publish through the real guard (`tests/test_carousel_approvals.py`). Most
+  tests here still use a fake guard that clears several items, including video items, which the
+  approval list does not take yet.
 - **Separate story, not in NRC-32:** removing an already-live post (agreed in review). Instagram
   would need `instagram_manage_contents`, which we do not request.
 - **Not built:** Facebook long video, approving Instagram's final crops (mixed framing is refused

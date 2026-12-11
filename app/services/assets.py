@@ -3,6 +3,7 @@
 
 import asyncio
 import logging
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Final
 from uuid import UUID
@@ -218,6 +219,17 @@ def not_archived() -> ColumnElement[bool]:
     )
 
 
+async def lock_archive_state(db: AsyncSession, asset_ids: Iterable[UUID]) -> None:
+    # Until commit, archive, restore and a new use of these files wait for each other, so each
+    # reads the other's committed outcome. Sorted, so two callers never wait on each other.
+    for asset_id in sorted(set(asset_ids)):
+        await db.execute(
+            select(
+                func.pg_advisory_xact_lock(func.hashtextextended(f"asset-archive:{asset_id}", 0))
+            )
+        )
+
+
 async def archived_states(
     db: AsyncSession, tenant_id: UUID, asset_ids: list[UUID]
 ) -> dict[UUID, AssetArchive]:
@@ -320,6 +332,8 @@ async def list_media(
     limit: int,
     include_archived: bool = False,
     kind: MediaKind = MediaKind.IMAGE,
+    creative_id: UUID | None = None,
+    creative_version: int | None = None,
 ) -> MediaPage:
     """List finished generated images and uploads that passed inspection, newest first.
 
@@ -328,6 +342,10 @@ async def list_media(
     which only people who may archive can ask for (to find and restore them). Only files of the
     given kind are listed: images by default, so clients that draw every item as an image never
     receive a video; ask for kind=video to list videos.
+
+    creative_id keeps only the files generated or uploaded for that creative; creative_version
+    then keeps the images generated for that version (uploads carry no version). A creative of
+    another tenant or study matches nothing, so the page is empty, like other list filters.
 
     Raises:
         PermissionDeniedError: include_archived without media:archive.
@@ -351,6 +369,10 @@ async def list_media(
     )
     if not include_archived:
         query = query.where(not_archived())
+    if creative_id is not None:
+        query = query.where(Asset.creative_id == creative_id)
+    if creative_version is not None:
+        query = query.where(Asset.creative_version == creative_version)
     page, next_cursor = await newest_first_page(
         db,
         query,

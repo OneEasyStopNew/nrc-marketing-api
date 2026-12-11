@@ -161,7 +161,8 @@
           "message": "Choose the channel account the post goes to. An approval covers that account only.",
           "input_kind": null,
           "validation_run_id": null,
-          "rule_id": null
+          "rule_id": null,
+          "channel_account_id": null
         }
       ],
       "adjudications_required": [],
@@ -331,7 +332,8 @@
           "message": "This image has no stored validation under the active policy.",
           "input_kind": "image",
           "validation_run_id": null,
-          "rule_id": null
+          "rule_id": null,
+          "channel_account_id": null
         }
       ],
       "adjudications_required": [],
@@ -415,6 +417,9 @@
         ],
         "media_authorizations": []
       },
+      "channel_account_ids": [
+        "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7"
+      ],
       "approver_sub": "reviewer-anand",
       "approver_name": "Anand Rao",
       "approver_roles": [
@@ -527,6 +532,9 @@
         ],
         "media_authorizations": []
       },
+      "channel_account_ids": [
+        "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7"
+      ],
       "approver_sub": "reviewer-anand",
       "approver_name": "Anand Rao",
       "approver_roles": [
@@ -646,6 +654,9 @@
             ],
             "media_authorizations": []
           },
+          "channel_account_ids": [
+            "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7"
+          ],
           "approver_sub": "reviewer-anand",
           "approver_name": "Anand Rao",
           "approver_roles": [
@@ -710,21 +721,24 @@
             "message": "Validate this input for this version.",
             "input_kind": "brief",
             "validation_run_id": null,
-            "rule_id": null
+            "rule_id": null,
+            "channel_account_id": null
           },
           {
             "code": "VALIDATION_MISSING",
             "message": "Validate this input for this version.",
             "input_kind": "text",
             "validation_run_id": null,
-            "rule_id": null
+            "rule_id": null,
+            "channel_account_id": null
           },
           {
             "code": "IMAGE_MISSING",
             "message": "Generate an image for this version.",
             "input_kind": null,
             "validation_run_id": null,
-            "rule_id": null
+            "rule_id": null,
+            "channel_account_id": null
           }
         ]
       }

@@ -473,6 +473,32 @@ def test_the_content_hash_refuses_a_kind_the_gate_does_not_check() -> None:
         _content_hash(ValidationInputKind.IMAGE_TEXT, prompt="p", caption="c", checksum=None)
 
 
+def _listed(asset_id: UUID) -> ManifestAsset:
+    return ManifestAsset(
+        asset_id=asset_id,
+        checksum_sha256="c" * 64,
+        s3_version_id="v1",
+        mime_type="image/png",
+        size_bytes=2048,
+        width_px=1080,
+        height_px=1080,
+    )
+
+
+def test_a_list_is_never_judged_without_its_archive_state() -> None:
+    # NRC-32: a loader built with read_archive=False (dispatch, reconciliation) gives no archive
+    # state; evaluate() must refuse it rather than pass an archived image.
+    state = _state([])
+    items = [_listed(uuid4()), _listed(uuid4())]
+    manifest = state.manifest.model_copy(update={"asset": items[0], "assets": items})
+    unread = replace(state, manifest=manifest, archived_items=None)
+
+    with pytest.raises(AppError, match="archive state of the listed images"):
+        evaluate(unread, NOW)
+    # The same state with the archive read is judged normally.
+    assert evaluate(replace(unread, archived_items=frozenset()), NOW).blockers
+
+
 @pytest.mark.parametrize("post_format", [PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE])
 def test_every_image_format_needs_a_validated_image(post_format: PostFormat) -> None:
     # A Story image skipped the image check before NRC-32.

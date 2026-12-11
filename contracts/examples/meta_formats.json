@@ -1,11 +1,12 @@
 {
-  "_note": "NRC-32 sample responses: Instagram carousels and Stories, Facebook multi-photo posts and Page Stories. All data is synthetic; ids and permalinks are made up. Validated against the API schemas by tests/test_contract.py. Request: the same POST /publications; content_type multi_image takes asset_ids (the media in the order they are shown, 2 to 10) instead of asset_id; content_type story takes one asset_id and is sent without a caption. Every publication now carries asset_ids (one item for single media, none for text) and every attempt provider_child_ids (carousel item containers or Facebook unpublished photos, in item order).",
+  "_note": "NRC-32 sample responses: Instagram carousels and Stories, Facebook multi-photo posts and Page Stories. All data is synthetic; ids and permalinks are made up. Validated against the API schemas by tests/test_contract.py. Request: the same POST /publications; content_type multi_image takes asset_ids (the media in the order they are shown, 2 to 10) instead of asset_id; content_type story takes one asset_id and is sent without a caption. Every publication now carries asset_ids (one item for single media, none for text) and every attempt provider_child_ids (carousel item containers or Facebook unpublished photos, in item order). NRC-32 approvals: PUT /creatives/{id}/media-items sets a feed_image version's images in order; the approval manifest then lists them in assets with one image run each (asset_id), blockers name the image (asset_id, position), and the approval clears exactly those asset_ids in that order.",
   "publication_instagram_carousel_published": {
     "request": "GET /v1/marketing/publications/5a7b9c1d-3e5f-4a7b-9c1d-3e5f7a9b1c3d",
     "status": 200,
     "schema": "PublicationRead",
     "body": {
       "publication_id": "5a7b9c1d-3e5f-4a7b-9c1d-3e5f7a9b1c3d",
+      "batch_id": null,
       "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
       "creative_version": 2,
       "approval_id": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
@@ -75,6 +76,7 @@
     "schema": "PublicationRead",
     "body": {
       "publication_id": "5a7b9c1d-3e5f-4a7b-9c1d-3e5f7a9b1c3d",
+      "batch_id": null,
       "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
       "creative_version": 2,
       "approval_id": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
@@ -144,6 +146,7 @@
     "schema": "PublicationRead",
     "body": {
       "publication_id": "5a7b9c1d-3e5f-4a7b-9c1d-3e5f7a9b1c3d",
+      "batch_id": null,
       "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
       "creative_version": 2,
       "approval_id": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
@@ -213,6 +216,7 @@
     "schema": "PublicationRead",
     "body": {
       "publication_id": "7c9d1e3f-5a7b-4c9d-1e3f-5a7b9c1d3e5f",
+      "batch_id": null,
       "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
       "creative_version": 3,
       "approval_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
@@ -280,6 +284,7 @@
     "schema": "PublicationRead",
     "body": {
       "publication_id": "6b8c0d2e-4f6a-4b8c-0d2e-4f6a8b0c2d4e",
+      "batch_id": null,
       "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
       "creative_version": 3,
       "approval_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
@@ -366,6 +371,169 @@
         "reason": "MEDIA_TYPE_MISMATCH",
         "mime_type": "image/png",
         "position": 1
+      },
+      "retryable": false
+    }
+  },
+  "media_items_set": {
+    "request": "PUT /v1/marketing/creatives/7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a/media-items (If-Match: \"2\") {\"asset_ids\": [three images in the order shown]}",
+    "status": 200,
+    "schema": "MediaItemsRead",
+    "body": {
+      "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
+      "creative_version": 2,
+      "revision": 1,
+      "asset_ids": [
+        "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+        "1e0d9c8b-7a6f-4e5d-8c3b-2a1f0e9d8c7b",
+        "2f1e0d9c-8b7a-4f6e-9d4c-3b2a1f0e9d8c"
+      ],
+      "set_by": "creator-sub-2b7e",
+      "set_at": "2026-12-02T09:40:00Z"
+    }
+  },
+  "manifest_carousel_image_not_validated": {
+    "request": "GET /v1/marketing/creatives/7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a/approval-manifest?channel_account_id=6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
+      "creative_version": 2,
+      "manifest": {
+        "manifest_schema": "approval-manifest-v1",
+        "creative": {
+          "creative_id": "7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a",
+          "version": 2,
+          "authors": [
+            "creator-sub-2b7e"
+          ]
+        },
+        "content": {
+          "prompt": "Invite adults with high blood pressure to learn about our research study.",
+          "caption": "This is a research study. Taking part is voluntary. Learn about a study near you.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "instagram",
+          "post_format": "feed_image",
+          "channel_account_id": "6b8d0f2a-4c6e-4a1b-8d3f-5e7a9c1b3d5f",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+          "checksum_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "s3_version_id": "v1Ab3kqtJlcpXroDTDmJ.rmSpXd3dIb",
+          "mime_type": "image/jpeg",
+          "size_bytes": 612480,
+          "width_px": 1080,
+          "height_px": 1350
+        },
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "1a3c5e7f-2b4d-4f68-9a0c-6e8f0a2c4e46",
+            "outcome": "PASS",
+            "input_hash": "0f6f084dd0936c24ce776cee8c16078c1d4955cfc51a077729e042eba59476ff",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "text",
+            "validation_run_id": "2b4d6f8a-3c5e-4a79-8b1d-7f9a1b3d5f57",
+            "outcome": "PASS",
+            "input_hash": "540d7c3014d8e68555e73433abebb36386c92018ec16f5f63fc801e8d7205655",
+            "policy_bundle_version": 1
+          },
+          {
+            "input_kind": "image",
+            "validation_run_id": "4d6f8a0b-5e7a-4c9b-8d1f-9b1c3d5e7f79",
+            "outcome": "PASS",
+            "input_hash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "policy_bundle_version": 1,
+            "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a"
+          },
+          {
+            "input_kind": "image",
+            "validation_run_id": "6f8a0b2c-7a9b-4e1d-8f3b-1d3e5f7a9b91",
+            "outcome": "PASS",
+            "input_hash": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+            "policy_bundle_version": 1,
+            "asset_id": "2f1e0d9c-8b7a-4f6e-9d4c-3b2a1f0e9d8c"
+          }
+        ],
+        "media_authorizations": [],
+        "assets": [
+          {
+            "asset_id": "0d9c8b7a-6f5e-4d3c-9b2a-1f0e9d8c7b6a",
+            "checksum_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+            "s3_version_id": "v1Ab3kqtJlcpXroDTDmJ.rmSpXd3dIb",
+            "mime_type": "image/jpeg",
+            "size_bytes": 612480,
+            "width_px": 1080,
+            "height_px": 1350
+          },
+          {
+            "asset_id": "1e0d9c8b-7a6f-4e5d-8c3b-2a1f0e9d8c7b",
+            "checksum_sha256": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+            "s3_version_id": "v2Ab3kqtJlcpXroDTDmJ.rmSpXd3dIb",
+            "mime_type": "image/jpeg",
+            "size_bytes": 613504,
+            "width_px": 1080,
+            "height_px": 1350
+          },
+          {
+            "asset_id": "2f1e0d9c-8b7a-4f6e-9d4c-3b2a1f0e9d8c",
+            "checksum_sha256": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+            "s3_version_id": "v3Ab3kqtJlcpXroDTDmJ.rmSpXd3dIb",
+            "mime_type": "image/jpeg",
+            "size_bytes": 614528,
+            "width_px": 1080,
+            "height_px": 1350
+          }
+        ]
+      },
+      "manifest_sha256": "be067a2deec3b2f27d1845b3247cd38cc48388d7bfd95bb6ed5f59c0bfbf1b04",
+      "approvable": false,
+      "blockers": [
+        {
+          "code": "IMAGE_NOT_VALIDATED",
+          "message": "This image has no stored validation under the active policy.",
+          "input_kind": "image",
+          "validation_run_id": null,
+          "rule_id": null,
+          "channel_account_id": null,
+          "asset_id": "1e0d9c8b-7a6f-4e5d-8c3b-2a1f0e9d8c7b",
+          "position": 1
+        }
+      ],
+      "adjudications_required": [],
+      "latest_sequence": 0
+    }
+  },
+  "error_media_items_count": {
+    "request": "PUT /v1/marketing/creatives/7e3a9c5b-1d2f-4e8a-b6c4-0f9e8d7c6b5a/media-items with 11 images",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "MEDIA_ITEMS_NOT_SUPPORTED",
+      "message": "These images can't be one post on this version's network.",
+      "request_id": "req-5b7d9f1a3c4e",
+      "details": {
+        "reason": "MEDIA_ITEM_COUNT",
+        "count": 11,
+        "min_items": 2,
+        "max_items": 10
       },
       "retryable": false
     }
