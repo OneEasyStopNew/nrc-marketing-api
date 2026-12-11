@@ -43,7 +43,7 @@ jobs:
 
       - name: Shell scripts pass shellcheck
         run: |
-          shellcheck deploy/helm-deploy.sh deploy/rehearsal/rehearse-first-cutover.sh \
+          shellcheck deploy/helm-deploy.sh deploy/ops-job.sh deploy/rehearsal/rehearse-first-cutover.sh \
             deploy/rehearsal/standin/serve deploy/rehearsal/standin/python \
             deploy/rehearsal/standin/alembic deploy/build-secrets.sh
 
