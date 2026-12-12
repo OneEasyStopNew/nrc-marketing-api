@@ -74,6 +74,7 @@ from app.workers import connector
 from app.workers.common import WorkerConfigError
 from app.workers.connector import JobRunHandler, LeaseLostError, VideoValidationHandler, run_once
 from scripts.import_policy_graph import PolicyGraphImport, load_synthetic_graph
+from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.conftest import (
     AuthHeaders,
     SeededTenant,
@@ -715,6 +716,186 @@ async def test_a_clean_video_passes_and_the_run_records_everything_that_decided_
     assert coverage["unexamined_spans"] == []
     assert "not all-frame verification" in coverage["sampling_note"]
     assert coverage["disclosure"]["overall"] == "MET"
+
+
+# ---- the "Needs IRB" flag (NRC-67): a notice beside the outcome, read from the speech and the
+# on-screen text; it never changes what the run decides
+
+# Labelled synthetic sponsor, not a real company.
+SPONSOR = "Globex Therapeutics"
+NO_FLAG = {
+    "needed": False,
+    "reasons": [],
+    "terms": [],
+    "suspected": [],
+    "model_check": "NOT_RUN",
+    "model_id": None,
+    "prompt_version": None,
+}
+
+
+@pytest.fixture
+def snapshot_facts(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The seeded study's facts, changed before the world is seeded: list this fixture before
+    # `world` in a test's arguments.
+    for key, value in getattr(request, "param", {}).items():
+        monkeypatch.setitem(SYNTHETIC_FACTS, key, value)
+
+
+async def test_a_clean_video_has_a_flag_that_says_none_is_needed(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "PASS")
+    assert done["irb_flag"] == NO_FLAG
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"sponsor": SPONSOR}], indirect=True)
+async def test_a_sponsor_named_in_the_speech_flags_the_video_and_leaves_the_outcome(
+    snapshot_facts: None,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript(f"{SPONSOR} invites adults to join", start_ms=1000)
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "PASS")
+    flag = done["irb_flag"]
+    assert (flag["needed"], flag["reasons"]) == (True, ["TERM_FOUND"])
+    assert [(t["text"], t["source"]) for t in flag["terms"]] == [(SPONSOR, "STUDY_SPONSOR")]
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"sponsor": SPONSOR}], indirect=True)
+async def test_a_sponsor_shown_on_screen_flags_the_video(
+    snapshot_facts: None,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.ocr.lines = lambda ms: (SPONSOR, DISCLOSURE)
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert [t["text"] for t in done["irb_flag"]["terms"]] == [SPONSOR]
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"irb_review_every_post": True}], indirect=True)
+async def test_a_study_marked_for_every_post_flags_a_video_that_names_nothing(
+    snapshot_facts: None,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["irb_flag"]["needed"], done["irb_flag"]["reasons"]) == (True, ["STUDY_SETTING"])
+    assert done["irb_flag"]["terms"] == []
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"irb_review_every_post": True}], indirect=True)
+async def test_a_video_that_was_not_read_still_carries_the_study_setting_flag(
+    snapshot_facts: None,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # A path that stores before the video is read (no frame could be taken, deadline) still
+    # carries the flag, as image runs do.
+    rig.frames.empty = True
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert done["outcome"] != "PASS"
+    assert done["irb_flag"]["reasons"] == ["STUDY_SETTING"]
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"sponsor": SPONSOR}], indirect=True)
+async def test_a_retried_video_job_stores_the_flag_of_the_attempt_that_finished(
+    snapshot_facts: None,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript(f"{SPONSOR} invites adults to join", start_ms=1000)
+    rig.frames.error = VideoToolUnavailableError("Taking frames from the video timed out.")
+    queued = await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig)
+    assert await _run_row(sessions, queued.run_id) is None
+
+    rig.frames.error = None
+    await _make_due(sessions, queued.run_id)
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert [t["text"] for t in done["irb_flag"]["terms"]] == [SPONSOR]
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"sponsor": SPONSOR}], indirect=True)
+async def test_a_reused_video_run_carries_the_flag_of_the_run_it_copies(
+    snapshot_facts: None,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    rig.transcriber.transcript = _transcript(f"{SPONSOR} invites adults to join", start_ms=1000)
+    queued = await _queued(client, auth, world, connection, rig)
+    await _work(sessions, rig)
+
+    again = await _post(client, auth, world, queued.creative, queued.asset)
+    copy = await _read(client, auth, world, again.json()["validation_run_id"])
+
+    assert copy["validation_run_id"] != queued.run_id
+    assert [t["text"] for t in copy["irb_flag"]["terms"]] == [SPONSOR]
+
+
+def test_a_video_run_stored_before_the_flag_existed_reads_as_not_checked() -> None:
+    old: dict[str, object] = {
+        "gates": [],
+        "rule_results": [],
+        "findings": [],
+        "coverage_gaps": [],
+        "video_coverage": None,
+    }
+
+    assert validations.StoredResult.model_validate(old).irb_flag is None
 
 
 async def test_the_job_reads_the_pinned_version_once_and_hands_the_model_the_s3_location(

@@ -913,6 +913,7 @@ async def _check(
         judged=judged,
         coverage=coverage,
         engine=evidence.ocr.checkpoint.engine_version,
+        text=text,
     )
 
 
@@ -1206,11 +1207,19 @@ async def _store(
     judged: validations.Judged | None = None,
     coverage: VideoCoverage | None = None,
     engine: str | None = None,
+    text: str = "",
 ) -> float | None:
     # The media gate needs a person when the video's authorization is missing, expired or does not
     # cover the channel; the run can't pass. Every path stores through here, so none skips it.
     evaluation = rules.with_media_hold(evaluation, ctx.hold)
     job = ctx.job
+    # The "Needs IRB" notice (NRC-67), from the words spoken and shown (the timeline) and the
+    # study's facts. Every store path carries it: with no text read, the study's every-post
+    # setting still applies. Read before the move below, which begins the insert's transaction.
+    # No model suggestions for video: the check is advisory and a video job has no text judge.
+    irb_flag = await validations.irb_flag_of(
+        db, job.tenant_id, ctx.policy, VIDEO, text, ctx.target, ctx.now
+    )
     # Moved first, in the same transaction as the insert. The row is locked since this
     # transaction began, so this fails only if the job was moved meanwhile; then no run is stored.
     if not await transition(
@@ -1247,6 +1256,7 @@ async def _store(
             # The engine that read the frames; none when no frame was read.
             ocr_engine_version=engine,
             video_coverage=coverage,
+            irb_flag=irb_flag,
         )
     )
     logger.info(
