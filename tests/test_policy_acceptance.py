@@ -393,12 +393,24 @@ class Draft:
         self.follow(response)
         return data(response)
 
-    async def review(self, reviewed: Iterable[tuple[str, str]], decision: str = "APPROVED") -> None:
+    async def review(
+        self,
+        reviewed: Iterable[tuple[str, str]],
+        decision: str = "APPROVED",
+        *,
+        owner: bool = False,
+    ) -> None:
+        # owner=True: the items are the owner's to review (interpretations, D-16).
+        sub = [APPROVER] if owner else []
         for kind, item_id in reviewed:
             body = {"item_kind": kind, "item_id": item_id, "decision": decision}
             self.follow(
                 await self.api.ok(
-                    "POST", f"{self.path}/review-decisions", json=body, if_match=self.revision
+                    "POST",
+                    f"{self.path}/review-decisions",
+                    *sub,
+                    json=body,
+                    if_match=self.revision,
                 )
             )
 
@@ -730,9 +742,9 @@ async def test_ac1_an_approved_interpretation_stands_in_for_a_source_clause(stac
             "provenance_note": "[SYNTHETIC] Approved interpretation, no clause states it.",
         },
     )
-    await draft.review(
-        [("node", interpretation["id"]), ("node", rule["node"]["id"]), ("edge", edge["id"])]
-    )
+    await draft.review([("node", rule["node"]["id"]), ("edge", edge["id"])])
+    # The meaning NRC gives a rule is the owner's to approve, not the administrator's (D-16).
+    await draft.review([("node", interpretation["id"])], owner=True)
 
     await build(stack, draft)
     await activate(draft)
@@ -742,6 +754,26 @@ async def test_ac1_an_approved_interpretation_stands_in_for_a_source_clause(stac
     evidence = rule_by_id(await bundle_rules(api, draft), "REC-30")
     assert [text["node_key"] for text in evidence["interpretations"]] == ["INT-1"]
     assert evidence["sources"] == []
+
+
+async def test_only_the_owner_reviews_an_interpretation(stack: Stack) -> None:
+    draft = await new_draft(stack.api)
+    note = await draft.edit(
+        "/nodes",
+        {"node_key": "INT-2", "node_type": "INTERPRETATION", "text": "[SYNTHETIC] A reading."},
+    )
+    body = {"item_kind": "node", "item_id": note["id"], "decision": "APPROVED"}
+
+    await stack.api.refused(
+        "POST",
+        f"{draft.path}/review-decisions",
+        ADMIN,
+        403,
+        "FORBIDDEN",
+        json=body,
+        if_match=draft.revision,
+    )
+    await draft.review([("node", note["id"])], owner=True)
 
 
 async def test_ac1_an_edge_needs_a_source_clause_or_a_note_to_be_approved(stack: Stack) -> None:

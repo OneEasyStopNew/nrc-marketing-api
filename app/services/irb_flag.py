@@ -12,6 +12,7 @@ The checks are phrase matches, not a reading of meaning: a drug name on no list 
 """
 
 import re
+import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -90,13 +91,15 @@ def _terms(
     rule_id: str | None = None,
     rule_version: int | None = None,
 ) -> list[IrbTerm]:
+    # Offsets from phrase_matches are into the NFC text.
+    shown = unicodedata.normalize("NFC", text)
     return [
         IrbTerm(
-            text=match.group(),
+            text=shown[match.start() : match.end()],
             span=TextSpan(start=match.start(), end=match.end()),
             source=source,
             rule_id=rule_id,
             rule_version=rule_version,
         )
-        for match in phrase_matches(phrases, text)
+        for match in phrase_matches(phrases, shown)
     ]
