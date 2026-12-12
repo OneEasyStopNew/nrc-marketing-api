@@ -12,16 +12,18 @@ from uuid import UUID
 import pytest
 
 from app.core.config import Settings, get_settings
-from app.models.enums import Channel, Language, PostFormat, ValidationInputKind
+from app.models.enums import Channel, Language, PolicyLanguage, PostFormat, ValidationInputKind
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
-from app.services import judging, rules, validations
+from app.services import judging, rules, validations, video_judging
 from app.services.providers import ocr as ocr_module
+from app.services.providers import video as video_module
 from app.services.providers.text_judge import (
     CLAUDE_SONNET_4_6_MODEL_ID,
     MISTRAL_LARGE_3_MODEL_ID,
     NOVA_LITE_MODEL_ID,
 )
+from app.services.providers.video import PEGASUS_1_5_MODEL_ID
 from scripts.seed_demo import DEMO_POLICY_NAME, SYNTHETIC_FACTS
 
 BUNDLE_ID = UUID("00000000-0000-4000-8000-000000000001")
@@ -306,3 +308,174 @@ def test_every_part_of_an_image_key_has_a_test_above(monkeypatch: pytest.MonkeyP
     assert set(parts["image_judge"]) == {"model", "fallback", "prompt"}
     # The asset id is deliberately absent: equal bytes give an equal result.
     assert "asset_id" not in json.dumps(parts)
+
+
+# ---- video validation (NRC-9): the key of a video run is the asset's pin and the pipeline version
+
+
+def _video_key(**update: Any) -> str:
+    asset = update.pop("asset", ASSET)
+    target = update.pop("target", BASE_TARGET)
+    policy = update.pop("policy", None)
+    # Live, so the model and engine names in the key are the real ones; a test that wants another
+    # mode says so.
+    mode: dict[str, Any] = {
+        "video_validation_mode": "live",
+        "bedrock_video_model_id": PEGASUS_1_5_MODEL_ID,
+    }
+    return _key(
+        kind=ValidationInputKind.VIDEO,
+        target=target,
+        policy=policy,
+        settings=_settings(**{**mode, **update}),
+        asset=asset,
+    )
+
+
+VIDEO_CHANGES: dict[str, Callable[[], str]] = {
+    "asset sha256": lambda: _video_key(asset=replace(ASSET, checksum_sha256="b" * 64)),
+    "asset s3_version_id": lambda: _video_key(asset=replace(ASSET, s3_version_id="v2")),
+    "asset no version": lambda: _video_key(asset=replace(ASSET, s3_version_id=None)),
+    "asset authorization": lambda: _video_key(
+        asset=replace(ASSET, authorization="EXPIRED/permitted")
+    ),
+    "channel": lambda: _video_key(target=replace(BASE_TARGET, channel="INSTAGRAM")),  # type: ignore[arg-type]  # no second member yet
+    "language": lambda: _video_key(target=replace(BASE_TARGET, language="ES")),  # type: ignore[arg-type]  # no second member yet
+    "policy_bundle id": lambda: _video_key(
+        policy=_policy(bundle_id=UUID("00000000-0000-4000-8000-000000000003"))
+    ),
+    "policy_bundle version": lambda: _video_key(policy=_policy(version=2)),
+    "day": lambda: _key(
+        kind=ValidationInputKind.VIDEO,
+        settings=_settings(
+            video_validation_mode="live", bedrock_video_model_id=PEGASUS_1_5_MODEL_ID
+        ),
+        asset=ASSET,
+        day=DAY + timedelta(days=1),
+    ),
+    # What the video model is asked and how its answer is read.
+    "video model": lambda: _video_key(bedrock_video_model_id="us.twelvelabs.pegasus-next-v1:0"),
+    "video model max output tokens": lambda: _video_key(video_model_max_output_tokens=2000),
+    # The languages the speech may be in: a PASS stored while Spanish was off is not reused once on.
+    "speech languages": lambda: _video_key(
+        policy_supported_languages=(PolicyLanguage.EN, PolicyLanguage.ES)
+    ),
+    # What decides whether the speech's language is confirmed.
+    "language min words": lambda: _video_key(video_language_min_words=20),
+    "language min mean confidence": lambda: _video_key(video_language_min_mean_confidence=0.95),
+    "language low word confidence": lambda: _video_key(video_language_low_word_confidence=0.7),
+    "language max low word share": lambda: _video_key(video_language_max_low_word_share=0.2),
+    # How the frames are read.
+    "keyframe interval": lambda: _video_key(video_keyframe_interval_ms=500),
+    "keyframe max count": lambda: _video_key(video_keyframe_max_count=60),
+    "frame long edge": lambda: _video_key(upload_video_max_long_edge=1280),
+    "ocr min word confidence": lambda: _video_key(ocr_min_word_confidence=95.0),
+    # What decides a disclosure's PASS: a PASS stored under looser values is never reused under
+    # stricter ones, nor a demo result as an approved one.
+    "disclosure min visible ms": lambda: _video_key(video_disclosure_min_visible_ms=5000),
+    "disclosure min contrast": lambda: _video_key(video_disclosure_min_contrast=7.0),
+    "disclosure min height fraction": lambda: _video_key(video_disclosure_min_height_fraction=0.05),
+    "rule value source": lambda: _video_key(video_rule_value_source="approved"),
+    # A simulated run is never reused as a live one.
+    "simulator mode": lambda: _video_key(video_validation_mode="simulator"),
+}
+
+
+@pytest.mark.parametrize("change", list(VIDEO_CHANGES))
+def test_each_input_that_can_change_a_video_result_changes_its_key(change: str) -> None:
+    assert VIDEO_CHANGES[change]() != _video_key()
+
+
+def test_a_new_video_pipeline_version_changes_the_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    base = _video_key()
+    monkeypatch.setattr(
+        validations, "VIDEO_PIPELINE_VERSION", f"{validations.VIDEO_PIPELINE_VERSION}-next"
+    )
+
+    assert _video_key() != base
+
+
+def test_a_new_video_prompt_transcript_or_ocr_engine_version_changes_the_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = _video_key()
+    monkeypatch.setattr(
+        validations,
+        "VIDEO_PROMPT_TEMPLATE_VERSION",
+        f"{video_judging.VIDEO_PROMPT_TEMPLATE_VERSION}-next",
+    )
+    prompt = _video_key()
+    monkeypatch.setattr(video_module, "TRANSCRIBE_ENGINE_VERSION", "transcribe-next")
+    transcript = _video_key()
+    monkeypatch.setattr(ocr_module, "TEXTRACT_ENGINE_VERSION", "textract-next")
+    ocr = _video_key()
+
+    assert len({base, prompt, transcript, ocr}) == 4
+
+
+def test_the_video_pipeline_version_is_v5() -> None:
+    assert validations.VIDEO_PIPELINE_VERSION == "video-pipeline-v5"
+
+
+def test_the_same_bytes_in_another_asset_row_give_the_same_video_key() -> None:
+    copy = replace(ASSET, asset_id=UUID("00000000-0000-4000-8000-0000000000a3"))
+
+    assert _video_key(asset=copy) == _video_key()
+
+
+def test_a_video_key_differs_from_an_image_key_of_the_same_asset() -> None:
+    assert _video_key() != _image_key()
+
+
+def test_every_part_of_a_video_key_has_a_test_above(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict[str, Any]] = []
+    real_dumps = json.dumps
+
+    def capture(parts: dict[str, Any], **kwargs: Any) -> str:
+        seen.append(parts)
+        return real_dumps(parts, **kwargs)
+
+    monkeypatch.setattr(json, "dumps", capture)
+    _video_key()
+
+    [parts] = seen
+    assert set(parts["asset"]) == {"sha256", "s3_version_id", "authorization"}
+    assert set(parts["video"]) == {
+        "pipeline",
+        "model",
+        "max_output_tokens",
+        "prompt",
+        "transcript_engine",
+        "speech_languages",
+        "language_floor",
+        "keyframe_interval_ms",
+        "keyframe_max_count",
+        "frame_long_edge_px",
+        "ocr_engine",
+        "ocr_min_word_confidence",
+        "disclosure_min_visible_ms",
+        "disclosure_min_contrast",
+        "disclosure_min_height_fraction",
+        "value_source",
+    }
+    assert parts["video"]["pipeline"] == validations.VIDEO_PIPELINE_VERSION
+    assert parts["video"]["model"] == PEGASUS_1_5_MODEL_ID
+    assert parts["video"]["prompt"] == video_judging.VIDEO_PROMPT_TEMPLATE_VERSION
+    # No image reading or judging in a video's key, and no text.
+    assert not {"ocr", "image_judge"} & set(parts)
+    assert "asset_id" not in json.dumps(parts)
+
+
+def test_an_image_key_has_no_video_part(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict[str, Any]] = []
+    real_dumps = json.dumps
+
+    def capture(parts: dict[str, Any], **kwargs: Any) -> str:
+        seen.append(parts)
+        return real_dumps(parts, **kwargs)
+
+    monkeypatch.setattr(json, "dumps", capture)
+    _image_key()
+
+    [parts] = seen
+    assert "video" not in parts

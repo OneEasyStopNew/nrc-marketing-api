@@ -24,7 +24,6 @@ from app.models import Job, ValidationRun
 from app.models.enums import Channel, ExecutionState, Gate, Outcome
 from app.schemas.validations import GateResult
 from app.services import image_validation_jobs, judging, media, rules, validations
-from app.services.image_validation_jobs import _with_media_hold
 from app.services.providers.base import (
     ProviderConfigError,
     ProviderError,
@@ -1265,14 +1264,14 @@ def test_an_outcome_already_failed_is_not_softened_and_a_missing_media_gate_is_a
         coverage_gaps=[],
     )
 
-    held = _with_media_hold(evaluation, "held")
+    held = rules.with_media_hold(evaluation, "held")
 
     assert held.outcome is Outcome.FAIL
     assert {g.gate: g.outcome for g in held.gates} == {
         Gate.POLICY: Outcome.FAIL,
         Gate.MEDIA: Outcome.NEEDS_REVIEW,
     }
-    assert _with_media_hold(evaluation, None) is evaluation
+    assert rules.with_media_hold(evaluation, None) is evaluation
 
 
 async def test_a_result_is_not_reused_once_the_authorization_behind_it_has_expired(

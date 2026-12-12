@@ -45,6 +45,35 @@ class ValidationJobError(AppError):
     code = "VALIDATION_JOB_INVALID"
 
 
+class VideoStageError(ValidationJobError):
+    # Worker-only: a video stage checkpoint is unusable (a malformed key, a summary that is not
+    # JSON or is over the size cap, an output key that is a URL). A fault in the stage's code, so
+    # never retried: the job fails at once with this code.
+    code = "VIDEO_STAGE_INVALID"
+
+
+class VideoFrameError(ValidationJobError):
+    # Worker-only: no usable frames can be taken from a stored video (the tool refused a clip that
+    # passed the upload checks, it made none, or a frame is over the providers' size limit).
+    # Retrying gives the same result, so the job fails at once with this code.
+    code = "VIDEO_FRAME_INVALID"
+
+
+class VideoProviderConfigError(ValidationJobError):
+    # Worker-only: OCR, transcription or the video model refused the worker's access or setup (a
+    # missing permission, a model that is not enabled). Retrying gives the same answer and no
+    # run would be evidence, so the job fails at once for an operator to fix.
+    code = "VIDEO_PROVIDER_CONFIG"
+
+
+class VideoCostAboveLimitError(ValidationJobError):
+    # Worker-only: the estimated cost per video minute is above VIDEO_MAX_COST_USD_PER_MINUTE. The
+    # estimate is made before any paid call, so nothing was billed; the same video gives the same
+    # estimate, so the job fails at once and is never retried.
+    code = "VIDEO_COST_ABOVE_LIMIT"
+    default_message = "Checking this video would cost more than the limit per video minute."
+
+
 class AuthenticationError(AppError):
     code = "UNAUTHENTICATED"
     default_message = "Authentication is required."
@@ -395,6 +424,13 @@ class UploadNotAcceptedError(AppError):
     default_message = "This file cannot be uploaded."
 
 
+class UnsupportedMediaError(AppError):
+    # A stored file that no longer passes today's limits (e.g. the clip limit was lowered after it
+    # was uploaded). details.reason is an UploadReasonCode (app/models/enums.py).
+    code = "UNSUPPORTED_MEDIA"
+    default_message = "This file can no longer be used for this check."
+
+
 class UnknownTimeZoneError(AppError):
     # An analytics time_zone that is not an IANA zone name the database knows. details.field
     # names the query parameter.
@@ -470,6 +506,14 @@ class DependencyUnavailableError(AppError):
     code = "DEPENDENCY_UNAVAILABLE"
     default_message = "A required service is temporarily unavailable."
     retryable = True
+
+
+class VideoToolUnavailableError(DependencyUnavailableError):
+    # The video tool (ffmpeg) could not start or ran past its timeout and was killed. The clip is
+    # inside every upload limit, so a slow or busy pod is the likelier cause: retryable, within
+    # the job's attempts and deadline.
+    code = "VIDEO_TOOL_UNAVAILABLE"
+    default_message = "The video tool is not available right now."
 
 
 class PolicySourceStorageUnavailableError(DependencyUnavailableError):

@@ -65,6 +65,13 @@ def test_a_valid_answer_is_accepted_even_in_a_code_fence() -> None:
     assert (item.input_kind, item.replacement) == (CAPTION, "Join our study.")
 
 
+def test_prose_before_the_answer_is_skipped() -> None:
+    answer = verify(f"Here is one option: {_answer()}", False, [_field()])
+
+    (item,) = answer.suggestions
+    assert item.replacement == "Join our study."
+
+
 def test_an_empty_answer_is_valid() -> None:
     assert verify('{"suggestions": []}', False, [_field()]).suggestions == []
 

@@ -61,6 +61,8 @@ LEASE_MAX_SECONDS = 600
 # The types app.services.media can decode (app.core.media_types).
 SUPPORTED_UPLOAD_IMAGE_TYPES: Final[frozenset[str]] = frozenset(IMAGE_EXTENSIONS)
 SUPPORTED_UPLOAD_VIDEO_TYPES: Final[frozenset[str]] = frozenset(VIDEO_EXTENSIONS)
+# A folder prefix in S3 (1 to 200 characters): safe-character segments, each followed by "/".
+_S3_FOLDER_PREFIX: Final = re.compile(r"(?=.{1,200}\Z)[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*/")
 # YouTube's resumable upload takes chunks in multiples of 256 KiB (all but the last).
 YOUTUBE_CHUNK_UNIT: Final = 262_144
 
@@ -72,6 +74,7 @@ _SIMULATOR_SWITCHES: Final = frozenset(
         "ads_mode",
         "validation_model_mode",
         "image_validation_mode",
+        "video_validation_mode",
     }
 )
 
@@ -622,6 +625,55 @@ class Settings(RetrievalSettings):
     # an OCR page and up to two model calls, and the active-jobs cap only bounds concurrency.
     # The default is a placeholder until the product owner sets the real figure.
     image_validation_max_jobs_per_tenant_per_day: int = Field(default=200, ge=1, le=100000)
+    # Video validation (NRC-9): "off" answers 501; "simulator" (labelled SIMULATED, local and demo
+    # only) and "live" (Amazon Transcribe, Textract and a Bedrock video model, never falling back
+    # to the simulator) admit the request and queue a job. Live needs AWS_S3_BUCKET,
+    # VALIDATION_MODEL_MODE=live and BEDROCK_VIDEO_MODEL_ID (app.services.providers.video).
+    video_validation_mode: Literal["off", "simulator", "live"] = "off"
+    # One of app.services.providers.video.SUPPORTED_BEDROCK_VIDEO_MODEL_IDS.
+    bedrock_video_model_id: str | None = None
+    # Where Amazon Transcribe writes its result JSON, in AWS_S3_BUCKET. Ends with "/".
+    video_transcript_s3_prefix: str = "video-transcripts/"
+    # How long one transcription may take, polling included. A job still running at the deadline
+    # fails retryably, and the retry finds the same Transcribe job by its name.
+    video_transcribe_timeout_seconds: int = Field(default=240, ge=30, le=1800)
+    # The language floor (Vishnu, 10 Dec): Transcribe is offered only English and Spanish, so
+    # speech in another language can come back as English words. The speech counts as clearly in a
+    # supported language only when it has at least this many words, their mean confidence is at
+    # least the second value, and no more than the fourth share of them is below the third. Else a
+    # second Transcribe job with no language restriction names the languages, and the run says
+    # UNABLE_TO_ASSESS when that job names an unsupported one or fails. The defaults are strict on
+    # purpose: they are a first guess until measured on the staging clips (unsupported, mixed,
+    # silent and accented speech). Owner Firoz; each one decides a result, so each is in the
+    # video reuse key and the transcript checkpoint's tool version.
+    video_language_min_words: int = Field(default=5, ge=1, le=1000)
+    video_language_min_mean_confidence: float = Field(default=0.90, gt=0, le=1)
+    video_language_low_word_confidence: float = Field(default=0.50, gt=0, le=1)
+    video_language_max_low_word_share: float = Field(default=0.0, ge=0, lt=1)
+    # Connect and read timeout per video model call (one attempt: the job retries), and the cap on
+    # the answer's tokens. The job renews its lease before the call, so in live mode the timeout
+    # must be below WORKER_LEASE_SECONDS (default 60) or the worker refuses to start; 45 fits.
+    video_model_timeout_seconds: float = Field(default=45, gt=0, le=300)
+    video_model_max_output_tokens: int = Field(default=4000, ge=256, le=8000)
+    # Go-live cost cap (Prabhu's cost check, 10 Dec 2026): a video whose estimated cost per video
+    # minute (model, Textract on every sampled frame, Transcribe) is above this fails the job
+    # before any paid call, with VIDEO_COST_ABOVE_LIMIT and no retry. A clip under a minute is
+    # priced as a whole minute. Production sets it in values-production.
+    video_max_cost_usd_per_minute: Decimal = Field(default=Decimal("0.50"), gt=0, le=100)
+    # Prices the estimate uses for the two services whose adapters report no cost (the model's own
+    # price is in providers.pegasus.PEGASUS_PRICES). On-demand, us-east-1, from the AWS price list
+    # read on 2 Dec 2026 (scripts/data/video_eval_prices.json); Transcribe bills at least 15 s.
+    # Re-check before relying on them for a budget.
+    video_textract_usd_per_page: Decimal = Field(default=Decimal("0.0015"), ge=0, le=1)
+    video_transcribe_usd_per_second: Decimal = Field(default=Decimal("0.0001"), ge=0, le=1)
+    # Video validations queued or running at once per tenant (separate from the image limit: a
+    # video runs ffmpeg, transcription and several model calls, so it is far heavier).
+    # The default is a pilot placeholder until the product owner (Vishnu) sets the real quota.
+    video_validation_max_active_jobs_per_tenant: int = Field(default=2, ge=1, le=20)
+    # Video validations a tenant may queue in 24 hours: each pays for transcription and model
+    # calls, and the active-jobs cap only bounds concurrency. Also a pilot placeholder until
+    # Vishnu sets the real per-tenant quota.
+    video_validation_max_jobs_per_tenant_per_day: int = Field(default=20, ge=1, le=10000)
     # Connect and read timeout per judge call (one attempt: BEDROCK_MAX_RETRIES doesn't apply,
     # the job retries), and the cap on the answer's tokens.
     validation_model_timeout_seconds: float = Field(default=30, gt=0, le=120)
@@ -687,6 +739,27 @@ class Settings(RetrievalSettings):
     # Address-space limit for each probe or decode child (POSIX workers; ignored on Windows,
     # where local development runs). The pod's own limit stays the outer bound.
     video_tool_memory_bytes: int = Field(default=2_147_483_648, ge=268_435_456, le=17_179_869_184)
+    # Video validation (NRC-9) reads the on-screen text of one frame every this many milliseconds.
+    # 1000 means a disclosure shown for 3 s is seen in about 3 samples; a coarser interval makes
+    # the disclosure-duration check say it cannot tell (never PASS). Every setting here that
+    # decides a result belongs in the video job's reuse key.
+    video_keyframe_interval_ms: int = Field(default=1000, ge=250, le=10_000)
+    # Most frames sampled from one clip. OCR costs one page per frame, so this caps a clip's OCR
+    # spend; a clip longer than count x interval is sampled only up to there, and the sampling
+    # reports that it was cut (the coverage manifest says so).
+    video_keyframe_max_count: int = Field(default=120, ge=1, le=600)
+    # The disclosure rule's values for video (NRC-9). The defaults are DEMO values for the pilot,
+    # not an approved policy: 3 s is the synthetic value of the NRC-9 evaluation and 4.5:1 is the
+    # WCAG AA level for normal text. Below them a result is NEEDS_REVIEW, never FAIL, until the
+    # approved policy bundle carries the value and VIDEO_RULE_VALUE_SOURCE is set to "approved".
+    # Temporary (owner Firoz): drop the demo defaults once the approved bundle carries the values.
+    # Every one of these decides a PASS, so each is in the video job's reuse key
+    # (validations.reuse_key), with VIDEO_RULE_VALUE_SOURCE.
+    video_disclosure_min_visible_ms: int = Field(default=3000, ge=250, le=60_000)
+    video_disclosure_min_contrast: float = Field(default=4.5, ge=1.0, le=21.0)
+    # Smallest text height as a fraction of the frame height; unset (blank) means not checked.
+    video_disclosure_min_height_fraction: float | None = Field(default=None, gt=0, le=1)
+    video_rule_value_source: Literal["demo", "approved"] = "demo"
     # Streaming one object to the worker's temp file must finish within this, so a stalled or
     # trickling connection cannot hold the worker (the upload is retried like any outage).
     media_download_timeout_seconds: int = Field(default=300, ge=10, le=3_600)
@@ -881,6 +954,25 @@ class Settings(RetrievalSettings):
             raise ValueError("upload_video_max_short_edge must not be above the long edge")
         return value
 
+    @field_validator("validation_job_deadline_seconds")
+    @classmethod
+    def _deadline_leaves_time_after_the_transcript(cls, value: int, info: ValidationInfo) -> int:
+        # Video jobs share this deadline. A transcription that takes its whole timeout, then one
+        # video model call, must still fit, or the run is stored as "past its deadline" after the
+        # transcript and OCR were paid. (A field validator on the later field, as above.)
+        transcribe = info.data.get("video_transcribe_timeout_seconds")
+        model = info.data.get("video_model_timeout_seconds")
+        if info.data.get("video_validation_mode") == "off" or transcribe is None or model is None:
+            return value
+        # Twice the transcription: the language check can start a second Transcribe job.
+        if value < 2 * transcribe + model:
+            raise ValueError(
+                "validation_job_deadline_seconds must be at least twice "
+                "video_transcribe_timeout_seconds plus video_model_timeout_seconds while video "
+                "validation is on"
+            )
+        return value
+
     @field_validator("policy_source_bucket", mode="before")
     @classmethod
     def _blank_bucket_means_unset(cls, value: object) -> object:
@@ -892,6 +984,8 @@ class Settings(RetrievalSettings):
     @field_validator(
         "dev_jwks_file",
         "higgsfield_model",
+        "bedrock_video_model_id",
+        "video_disclosure_min_height_fraction",
         "video_model",
         "otel_exporter_otlp_endpoint",
         "meta_app_id",
@@ -925,6 +1019,20 @@ class Settings(RetrievalSettings):
         # `OTEL_EXPORTER_OTLP_ENDPOINT=` means tracing off.
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator("video_transcript_s3_prefix")
+    @classmethod
+    def _transcript_prefix_is_a_folder(cls, value: str) -> str:
+        # The prefix is joined to a Transcribe job name to make the output key, so it must be a
+        # folder: no leading slash, no empty or dot segments, a trailing slash, safe characters.
+        if not _S3_FOLDER_PREFIX.fullmatch(value) or any(
+            part in {".", ".."} for part in value.split("/")
+        ):
+            raise ValueError(
+                "video_transcript_s3_prefix must be a folder such as 'video-transcripts/': "
+                "letters, digits, '.', '_' and '-', separated by '/', ending with '/'"
+            )
         return value
 
     @field_validator("youtube_upload_chunk_bytes")
@@ -975,6 +1083,7 @@ class Settings(RetrievalSettings):
         "approval_require_separation",
         "validation_model_mode",
         "image_validation_mode",
+        "video_validation_mode",
     )
     @classmethod
     def _shortcut_only_outside_production(cls, value: object, info: ValidationInfo) -> object:

@@ -25,6 +25,7 @@ from app.models.enums import (
     ValidationInputKind,
     ValidationSpendPurpose,
     ValidationSpendState,
+    VideoStage,
     enum_column,
 )
 
@@ -164,6 +165,47 @@ class TextSuggestion(Base):
     prompt_version: Mapped[str | None] = mapped_column(String(40))
     attempts: Mapped[int | None]
     reuse_key: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class VideoStageResult(Base):
+    """The checkpoint of one media stage of a video validation (NRC-9). Insert-only.
+
+    Reusable across jobs: the key is the video's bytes (sha256), the stage and the version of the
+    tool that produced it, so a retry or a second job on the same file skips a finished stage
+    and a new tool version never reuses an old result. Only the worker reads and writes it.
+    output_key is the S3 key of a bulky output (the extracted audio, a keyframe set), never a URL.
+    summary holds small facts only (frame times, durations; at most a few KB): the caller
+    validates its shape and size before the insert, the database does not.
+    """
+
+    __tablename__ = "video_stage_results"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "asset_id"],
+            ["assets.tenant_id", "assets.id"],
+            name="fk_video_stage_results_tenant_id_assets",
+        ),
+        Index("ix_video_stage_results_tenant_id_asset_id", "tenant_id", "asset_id"),
+        # Two jobs on the same bytes share one checkpoint.
+        UniqueConstraint(
+            "tenant_id",
+            "asset_checksum_sha256",
+            "stage",
+            "tool_version",
+            name="uq_video_stage_results_checkpoint",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID]
+    asset_id: Mapped[UUID]
+    asset_checksum_sha256: Mapped[str] = mapped_column(String(64))
+    stage: Mapped[VideoStage] = mapped_column(enum_column(VideoStage))
+    # The tool and its version (an ffprobe or ffmpeg build, a model id) that produced the result.
+    tool_version: Mapped[str] = mapped_column(String(64))
+    output_key: Mapped[str | None] = mapped_column(String(1024))
+    summary: Mapped[dict[str, object]] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

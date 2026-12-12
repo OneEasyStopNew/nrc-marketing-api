@@ -290,6 +290,28 @@ def _examples() -> list[tuple[str, str]]:
     ]
 
 
+def test_the_video_fields_are_optional_in_the_contract() -> None:
+    # Additive only: an image or text client that ignores them keeps working, and a generated
+    # client types them as optional.
+    schemas = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))["components"]["schemas"]
+
+    assert "video" in schemas["Finding"]["properties"]
+    assert "video" not in schemas["Finding"]["required"]
+    assert "video_coverage" in schemas["ValidationRunRead"]["properties"]
+    assert "video_coverage" not in schemas["ValidationRunRead"]["required"]
+    assert {"VideoEvidence", "VideoCoverage", "AudioStatus", "FrameStrategy"} <= set(schemas)
+    # The manifest names every audio status the frontend must handle, as a closed set.
+    assert schemas["AudioStatus"]["enum"] == [
+        "PROCESSED",
+        "NO_AUDIO",
+        "LANGUAGE_NOT_SUPPORTED",
+        "LANGUAGE_UNVERIFIED",
+        "TRANSCRIPT_FAILED",
+        "AUDIO_UNDECODABLE",
+    ]
+    assert "sampling_note" in schemas["VideoCoverage"]["required"]
+
+
 def _example(file: str, name: str) -> dict[str, Any]:
     path = next(path for path in EXAMPLE_FILES if path.name == file)
     example: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))[name]
