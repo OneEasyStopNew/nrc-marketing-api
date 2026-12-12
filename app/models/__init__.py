@@ -59,7 +59,12 @@ from app.models.validation_only import (
     UsageEvent,
     ValidationReport,
 )
-from app.models.validations import TextSuggestion, TextValidationSet, ValidationRun
+from app.models.validations import (
+    TextSuggestion,
+    TextValidationSet,
+    ValidationRun,
+    ValidationSpend,
+)
 from app.models.youtube import YouTubeConnectSession
 
 __all__ = [
@@ -134,5 +139,6 @@ __all__ = [
     "UsageEvent",
     "ValidationReport",
     "ValidationRun",
+    "ValidationSpend",
     "YouTubeConnectSession",
 ]
