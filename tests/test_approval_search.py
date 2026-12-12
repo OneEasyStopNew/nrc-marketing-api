@@ -72,6 +72,7 @@ async def _queue_world(connection: AsyncConnection, world: World) -> dict[str, A
         )
         await add_run(db, a, found["waiting"], outcome=Outcome.NEEDS_REVIEW, findings=2)
         await add_run(db, a, found["waiting"], kind=ValidationInputKind.TEXT)
+        await add_run(db, a, found["waiting"], kind=ValidationInputKind.IMAGE)
 
         found["approved"] = await add_draft(db, a, created_at=BASE_TIME + timedelta(hours=1))
         await add_run(db, a, found["approved"])
@@ -85,6 +86,7 @@ async def _queue_world(connection: AsyncConnection, world: World) -> dict[str, A
         await add_run(db, a, found["edited"], version=1)
         found["edited_approval"] = await add_decision(db, a, found["edited"], version=1)
         await add_run(db, a, found["edited"], version=2)
+        await add_run(db, a, found["edited"], version=2, kind=ValidationInputKind.IMAGE)
 
         found["rejected"] = await add_draft(db, a, created_at=BASE_TIME + timedelta(hours=3))
         await add_run(db, a, found["rejected"], outcome=Outcome.FAIL)
@@ -222,12 +224,14 @@ async def test_is_own_follows_the_versions_authors_and_image_generator(
     async with owner_session(connection, a.tenant_id) as db:
         co_written = await add_draft(db, a, versions=2, version_authors=["reviewer-a"])
         await add_run(db, a, co_written, version=2)
+        await add_run(db, a, co_written, version=2, kind=ValidationInputKind.IMAGE)
         illustrated = await add_draft(db, a, post_format=PostFormat.FEED_IMAGE)
         await add_run(db, a, illustrated)
         await add_run(db, a, illustrated, kind=ValidationInputKind.IMAGE)
         await add_image(db, a, illustrated, generated_by="reviewer-a")
         clean = await add_draft(db, a)
         await add_run(db, a, clean)
+        await add_run(db, a, clean, kind=ValidationInputKind.IMAGE)
 
     page = await _search(client, auth, a.tenant_id)
     others = await _search(client, auth, a.tenant_id, exclude_own=True)
@@ -247,6 +251,7 @@ async def test_sorts_with_approval_id_tiebreak_and_pages(
         for index in range(11):
             creative = await add_draft(db, a, created_at=BASE_TIME + timedelta(minutes=index))
             await add_run(db, a, creative)
+            await add_run(db, a, creative, kind=ValidationInputKind.IMAGE)
             made.append(creative)
 
     newest = await _search(client, auth, a.tenant_id, page_size=10)
@@ -395,3 +400,27 @@ async def test_the_queue_agrees_with_the_approval_history(
     assert stale[key]["state"] == stale_history["effective"]["state"] == "STALE"
     # The edit made version 2, which has no runs yet: not in the queue until it is checked.
     assert (creative["id"], 2) not in stale
+
+
+async def test_an_image_text_run_leaves_an_approval_decided_and_a_new_brief_run_does_not(
+    client: httpx.AsyncClient, connection: AsyncConnection, world: World, auth: AuthHeaders
+) -> None:
+    # The gate leaves image_text out of the manifest, so its run can't make an approval stale.
+    # Found in the staging smoke of #81 on 4d1d0c9: a fresh approval showed as Out of date.
+    a = world.a
+    async with owner_session(connection, a.tenant_id) as db:
+        kept = await add_draft(db, a)
+        await add_run(db, a, kept)
+        await add_run(db, a, kept, kind=ValidationInputKind.IMAGE_TEXT)
+        await add_decision(db, a, kept)
+        await add_run(db, a, kept, kind=ValidationInputKind.IMAGE_TEXT)
+
+        rechecked = await add_draft(db, a)
+        await add_run(db, a, rechecked, created_at=BASE_TIME)
+        await add_decision(db, a, rechecked)
+        await add_run(db, a, rechecked, created_at=BASE_TIME + timedelta(hours=1))
+
+    entries = _entries(await _search(client, auth, a.tenant_id))
+
+    assert entries[(str(kept), 1)]["state"] == "APPROVED"
+    assert entries[(str(rechecked), 1)]["state"] == "STALE"
