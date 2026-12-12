@@ -34,7 +34,7 @@ from app.core.errors import (
 )
 from app.models import Approval, ApprovalInvalidation, ChannelAccount, Creative
 from app.models.channel_accounts import AccountChannel
-from app.models.enums import ApprovalDecision, Channel, InvalidationSource, StaleReason
+from app.models.enums import ApprovalDecision, Channel, InvalidationSource, PostFormat, StaleReason
 from app.schemas.approvals import (
     MANIFEST_SCHEMA,
     Adjudication,
@@ -97,7 +97,8 @@ class DispatchClearance:
 
     Satisfies NRC-14's ApprovalClearance port (app.services.publication_approval), including
     NRC-32's asset_ids: every approved media item in the approved order, one item for an image
-    post and none for text. asset_id is the first of them.
+    post and none for text. asset_id is the first of them. post_format is the approved one
+    (manifest placement): NRC-14 publishes only content types it covers.
     """
 
     approval_id: UUID
@@ -107,6 +108,7 @@ class DispatchClearance:
     asset_id: UUID | None
     asset_ids: tuple[UUID, ...]
     placement: DispatchPlacement
+    post_format: PostFormat
 
     @classmethod
     def of(cls, approval: Approval, manifest: ApprovalManifest) -> Self:
@@ -119,6 +121,7 @@ class DispatchClearance:
             asset_id=asset_ids[0] if asset_ids else None,
             asset_ids=asset_ids,
             placement=DispatchPlacement.approved(manifest.placement),
+            post_format=manifest.placement.post_format,
         )
 
 

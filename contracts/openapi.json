@@ -11657,7 +11657,7 @@
             }
           },
           "409": {
-            "description": "PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH with details.stale_reasons, or APPROVAL_PLACEMENT_MISMATCH with details.fields when the approval is for another account or link), PUBLICATION_EXISTS (details.publication_id), or Idempotency-Key reused.",
+            "description": "PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH with details.stale_reasons, or APPROVAL_PLACEMENT_MISMATCH with details.fields when the approval is for another account or link, or CONTENT_TYPE_NOT_APPROVED with details.post_format when content_type is not the approved feed or Story placement), PUBLICATION_EXISTS (details.publication_id), or Idempotency-Key reused.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31530,7 +31530,15 @@
             "title": "Channel Account Id"
           },
           "content_type": {
-            "$ref": "#/components/schemas/PublicationContentType"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationContentType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Must be a placement the approval covers: a story_image approval publishes as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: image for feed_image, story for story_image."
           },
           "asset_id": {
             "anyOf": [
@@ -31572,8 +31580,7 @@
           "creative_version",
           "approval_id",
           "approval_manifest_hash",
-          "channel_account_id",
-          "content_type"
+          "channel_account_id"
         ],
         "title": "PublicationCreate"
       },
