@@ -59,6 +59,7 @@ from app.models import (
 )
 from app.models.enums import (
     Channel,
+    CheckType,
     ExecutionState,
     Language,
     Outcome,
@@ -76,6 +77,8 @@ from app.schemas.validations import (
     CoverageGap,
     Finding,
     GateResult,
+    IrbFlag,
+    IrbModelCheck,
     RuleResult,
     RuleResultValue,
     SourceReference,
@@ -84,7 +87,16 @@ from app.schemas.validations import (
     ValidationRunRead,
     ValidationRunSummary,
 )
-from app.services import idempotency, judging, policies, policy_evidence, rules
+from app.services import (
+    idempotency,
+    irb_flag,
+    irb_judging,
+    irb_rules,
+    judging,
+    policies,
+    policy_evidence,
+    rules,
+)
 from app.services.creatives import visible_to
 from app.services.policy_context import (
     ContextRequest,
@@ -143,6 +155,13 @@ _DEFINITE_NEEDS_REVIEW: Final = and_(
     ~func.jsonb_path_exists(ValidationRun.result, _UNASSESSED_RULE),
 )
 
+# A run whose "Check IRB" model call could not answer (NRC-67) is not copied: the next equal
+# request asks again, so a one-off outage does not pin missing suggestions for the day.
+_IRB_MODEL_ANSWERED: Final = (
+    func.coalesce(ValidationRun.result["irb_flag"]["model_check"].astext, "")
+    != IrbModelCheck.UNAVAILABLE.value
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -152,6 +171,8 @@ class StoredResult(ApiModel):
     rule_results: list[RuleResult]
     findings: list[Finding]
     coverage_gaps: list[CoverageGap]
+    # None: the run was stored before the IRB flag existed, so it was never checked (not "no").
+    irb_flag: IrbFlag | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +200,7 @@ class Target:
     channel: Channel
     post_format: PostFormat
     facts: StudyFacts
+    study_id: UUID
     snapshot_id: UUID
     snapshot_version: int
     # The words to render inside the image; None when the image has no text.
@@ -415,6 +437,7 @@ async def get_validation(
         rule_results=result.rule_results,
         findings=result.findings,
         coverage_gaps=result.coverage_gaps,
+        irb_flag=result.irb_flag,
     )
 
 
@@ -541,6 +564,7 @@ async def load_target(
                 CreativeVersion.channel,
                 CreativeVersion.post_format,
                 StudySnapshot.facts,
+                StudySnapshot.study_id,
                 StudySnapshot.id.label("snapshot_id"),
                 StudySnapshot.version,
             )
@@ -575,6 +599,7 @@ async def load_target(
         channel=row.channel,
         post_format=row.post_format,
         facts=StudyFacts.model_validate(row.facts),
+        study_id=row.study_id,
         snapshot_id=row.snapshot_id,
         snapshot_version=row.version,
     )
@@ -663,6 +688,8 @@ def reuse_key(
         "judge": judge_model_id(settings),
         "judge_fallback": settings.bedrock_validation_fallback_model_id,
         "prompt": judging.PROMPT_TEMPLATE_VERSION,
+        # The "Check IRB" suggestions are part of the stored result (NRC-67).
+        "irb_model": irb_judging.IRB_PROMPT_TEMPLATE_VERSION if settings.irb_model_check else None,
         "embedding": f"{settings.embedding_mode}:{settings.bedrock_embedding_model_id}",
         "retrieval": {
             "max_hops": settings.policy_retrieval_max_hops,
@@ -782,7 +809,13 @@ async def graph_rules(
 ) -> list[rules.GraphRule]:
     # Exactly the rules the manifest selected (mandatory and optional), read from the graph with
     # the sources the policy evidence endpoint shows. A selected rule with no row is not checked.
-    chosen = [*manifest.required_rules, *manifest.optional_rules]
+    # An irb_flag rule (NRC-67) only raises the "Needs IRB" flag, read by irb_rules: it has no
+    # rule result, so it is not checked here, not sent to the model and gives no coverage gap.
+    chosen = [
+        rule
+        for rule in (*manifest.required_rules, *manifest.optional_rules)
+        if rule.check_type is not CheckType.IRB_FLAG
+    ]
     stored = await policy_evidence.get_bundle_rules(
         db, tenant_id, policy.policy_bundle_id, rule_ids={rule.rule_id for rule in chosen}
     )
@@ -840,6 +873,7 @@ def new_run(
     asset: AssetPin | None = None,
     ocr_engine_version: str | None = None,
     vision: Judged | None = None,
+    irb_flag: IrbFlag | None = None,
 ) -> ValidationRun:
     return ValidationRun(
         id=run_id,
@@ -873,6 +907,7 @@ def new_run(
             rule_results=evaluation.rule_results,
             findings=evaluation.findings,
             coverage_gaps=[*evaluation.coverage_gaps, *context_gaps],
+            irb_flag=irb_flag,
         ).model_dump(mode="json"),
         created_by=created_by,
         evaluated_at=evaluated_at,
@@ -886,6 +921,41 @@ def policy_language(language: Language | str) -> PolicyLanguage | None:
         return PolicyLanguage(language)
     except ValueError:
         return None
+
+
+async def irb_flag_of(
+    db: AsyncSession,
+    tenant_id: UUID,
+    policy: PolicyBundleRead,
+    kind: ValidationInputKind,
+    text: str,
+    target: Target,
+    now: datetime,
+) -> IrbFlag:
+    """The "Needs IRB" flag of the checked text (NRC-67): study facts, and the bundle's irb_flag
+    rules for this study, kind and language. It never touches the run's outcome.
+
+    A language the policy has no text for gets no bundle rules; the study's own sponsor, terms
+    and every-post setting still apply.
+    """
+    language = policy_language(target.language)
+    bundle_rules: list[irb_flag.IrbRule] = []
+    if language is not None:
+        scope = ContextScope(
+            # Text read from an image is judged by the rules for text shown in an image: the
+            # IRB rules name image_text, not image (the picture itself has no words to match).
+            input_kind=ValidationInputKind.IMAGE_TEXT
+            if kind is ValidationInputKind.IMAGE
+            else kind,
+            channel=target.channel,
+            post_format=target.post_format,
+            language=language,
+            evaluated_at=now,
+        )
+        bundle_rules = await irb_rules.applicable_irb_rules(
+            db, tenant_id, policy, scope, target.study_id, target.facts
+        )
+    return irb_flag.detect(text, target.facts, bundle_rules)
 
 
 def pinned_policy_version(job: Job) -> int | None:
@@ -1115,6 +1185,7 @@ async def reusable(db: AsyncSession, tenant_id: UUID, key: str) -> ValidationRun
             ValidationRun.reuse_key == key,
             ValidationRun.state == ExecutionState.SUCCEEDED,
             or_(ValidationRun.outcome.in_(_REUSABLE), _DEFINITE_NEEDS_REVIEW),
+            _IRB_MODEL_ANSWERED,
         )
         .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
         .limit(1)

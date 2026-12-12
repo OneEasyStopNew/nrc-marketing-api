@@ -222,9 +222,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         "policy_node_embeddings": {"SELECT", "INSERT"},
         "policy_index_builds": {"SELECT", "INSERT", "UPDATE"},
         "policy_audit_events": {"INSERT"},
-        # The operator script (NRC-6) appends the audit rows; nothing may change them. The API
-        # role only reads them (tests/test_job_operations.py).
-        "job_operator_actions": {"SELECT", "INSERT"},
+        # No job_operator_actions: operator actions go through the API (NRC-6), so a worker login
+        # can neither read nor record one (tests/test_job_operator_api.py).
         # The dispatch gate (NRC-31) re-checks access right before sending and records the
         # outcome; it writes history but cannot read it back.
         "channel_accounts": {"SELECT"},
@@ -267,6 +266,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         "ad_runs": {"SELECT", "UPDATE"},
         "ad_run_events": {"INSERT"},
         "tenant_ad_controls": {"SELECT"},
+        # The same sync (NRC-70) opens, refreshes and resolves Meta policy alerts.
+        "policy_alerts": {"SELECT", "INSERT", "UPDATE"},
         # GuardDuty scan results taken off the media queue; the status and report time are a
         # column grant not listed here, and there is no delete.
     }

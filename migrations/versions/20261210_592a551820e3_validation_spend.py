@@ -13,7 +13,7 @@ usage, model, settled_at); marketing_app SELECT. No role may delete a row.
 Downgrade drops the table and every recorded cost with it.
 
 Revision ID: 592a551820e3
-Revises: b5d2e8a4c6f1
+Revises: 15d972b1e172
 Create Date: 2026-12-10 12:00:00.000000
 """
 
@@ -23,7 +23,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "592a551820e3"
-down_revision: str | None = "b5d2e8a4c6f1"
+down_revision: str | None = "15d972b1e172"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

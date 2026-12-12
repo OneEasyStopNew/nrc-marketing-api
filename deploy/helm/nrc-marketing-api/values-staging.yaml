@@ -85,6 +85,11 @@ env:
   # the job finds nothing due and exits 0. NRC's sandbox ad account has no payment method, so its
   # spend stays 0.00 (with real freshness) until a funded ad account is bound (NRC-50).
   AD_SPEND_SYNC_ENABLED: "true"
+  # Ads (NRC-52) in the labelled simulator, for NRC-65's evidence (Prabhu, 10 Dec): nothing is
+  # sent to Meta and every run is marked simulated. Live ads wait for #96 and the capped stop-all
+  # rehearsal. Doral is the test site from Prabhu (9 Dec); radius and ages are set on each ad.
+  ADS_MODE: simulator
+  ADS_SITE_PRESETS: '{"doral": {"label": "Doral, FL (test site)", "latitude": 25.8195, "longitude": -80.3553}}'
 
 # Built by the deploy workflow from Secrets Manager before each upgrade (see docs/deploy.md):
 #   marketing-db-app     DATABASE_URL                       from nrc/stg/db-app
@@ -110,7 +115,17 @@ api:
   # The ALB's TargetGroupBinding points at Service marketing-api:8000 (target type ip, health
   # check /readyz).
   name: marketing-api
-  replicas: 2
+  # One replica while ADS_MODE=simulator (Vishnu, #111): the simulator keeps ad objects in the
+  # API pod's memory, so create, activate and pause must land on the same pod. The chart refuses
+  # more than one replica or an HPA in simulator mode. Back to 2 (and the PDB on) with live ads.
+  replicas: 1
+  hpa:
+    enabled: false
+  # Off with one replica: minAvailable 1 on a single pod would block every node drain. A drain
+  # or a deploy restarts the pod and empties the simulator; runs made before it can't be
+  # activated or paused (create new ones). Don't deploy during a rehearsal.
+  pdb:
+    enabled: false
   # The internal ALB sits in the private subnets the pods use (Prabhu, 2 Dec): uvicorn trusts
   # X-Forwarded-* only from them. Same CIDRs as networkPolicy.apiIngressCIDRs below.
   forwardedAllowIps: "10.40.64.0/19,10.40.96.0/19,10.40.128.0/19"

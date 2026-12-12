@@ -23,6 +23,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.enums import PostFormat
 from app.services.approval_placement import DispatchPlacement
 from app.services.approvals import assert_dispatch_allowed
 
@@ -31,8 +32,8 @@ APPROVAL_GUARD_WIRED: Final = True
 
 
 class ApprovalClearance(Protocol):
-    """What the guard says may be published: exactly the approved version, media and placement
-    (NRC-14 compares all of them with the publication)."""
+    """What the guard says may be published: exactly the approved version, media, placement and
+    post format (NRC-14 compares all of them with the publication)."""
 
     @property
     def approval_id(self) -> UUID: ...
@@ -51,6 +52,9 @@ class ApprovalClearance(Protocol):
 
     @property
     def placement(self) -> DispatchPlacement: ...
+
+    @property
+    def post_format(self) -> PostFormat: ...
 
 
 class ApprovalGuard(Protocol):

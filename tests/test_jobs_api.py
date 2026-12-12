@@ -368,7 +368,12 @@ async def test_validation_gate_refusal_is_a_409_and_queues_nothing(
 
     # Stands in for Dinesh's gate (NRC-7), which has the same signature as the stub.
     async def not_passed(
-        session: AsyncSession, tenant_id: UUID, creative: UUID, creative_version: int
+        session: AsyncSession,
+        tenant_id: UUID,
+        creative: UUID,
+        creative_version: int,
+        *,
+        needs_image_text: bool = True,
     ) -> None:
         calls.append((tenant_id, creative, creative_version))
         raise ValidationNotPassedError(details={"validation_run_id": "run-1", "status": "FAILED"})
