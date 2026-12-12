@@ -20,11 +20,10 @@ for their data to be deleted; it names no tenant. So:
 - scrub_account_event_details(): replaces provider_account_id in one account's history rows
   (social_access_events is otherwise append-only), within the tenant bound by the caller.
 
-down_revision is this branch's head for development. It gets re-pointed to the end of the
-release chain before merge (docs/merge-order.md).
+Sits at the end of the release chain, on #101's post insights revision (docs/merge-order.md).
 
 Revision ID: 11a8e974180e
-Revises: b5d2e8a4c6f1
+Revises: 3819b71681c7
 Create Date: 2026-12-10 10:00:00.000000
 """
 
@@ -34,7 +33,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "11a8e974180e"
-down_revision: str | None = "b5d2e8a4c6f1"
+down_revision: str | None = "3819b71681c7"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

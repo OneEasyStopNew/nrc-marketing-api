@@ -555,8 +555,8 @@ async def test_post_for_ad_columns_upgrade_existing_approvals_and_downgrade_clea
     assert kept == 1
 
 
-# NRC-13's data deletion revision sits on the post-for-ad one.
-DATA_DELETION_DOWN_REVISION = "b5d2e8a4c6f1"
+# NRC-13's data deletion revision sits on #101's post insights one.
+DATA_DELETION_DOWN_REVISION = "3819b71681c7"
 _ACCOUNT = (
     "INSERT INTO channel_accounts (id, tenant_id, channel, provider_account_id, page_id, name,"
     " state, capability_version, connected_by, connected_at)"

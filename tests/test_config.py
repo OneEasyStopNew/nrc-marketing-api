@@ -285,6 +285,22 @@ def test_tiktok_is_configured_only_with_every_setting() -> None:
     assert tiktok_config(_settings(**{**complete, "tiktok_client_secret": ""})) is None
 
 
+def test_x_waits_by_default_and_test_user_ids_parse_as_a_list() -> None:
+    assert _settings().x_access_mode == "waiting"
+    assert _settings().x_test_user_ids == ()
+
+    settings = _settings(x_access_mode="test_only", x_test_user_ids="1234567890, 42")
+
+    assert settings.x_test_user_ids == ("1234567890", "42")
+
+
+@pytest.mark.parametrize("bad_id", ["@nrc_test", "12a4", "١٢"])
+def test_x_test_user_ids_must_be_numeric_x_ids(bad_id: str) -> None:
+    # A handle or a non-ASCII digit would never match the id X returns, so fail at start-up.
+    with pytest.raises(ValidationError, match="X_TEST_USER_IDS"):
+        _settings(x_test_user_ids=bad_id)
+
+
 def test_approvals_default_to_thirty_days_and_separation_on() -> None:
     settings = _settings()
 
