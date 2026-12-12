@@ -66,7 +66,8 @@ ROLE_CAPABILITIES: Final[Mapping[Role, frozenset[Capability]]] = MappingProxyTyp
         ),
         # Policy bundle D-16: the policy owner (policy_approver) approves rule meaning and may not
         # activate; the policy administrator activates, rolls back and retires an approved bundle
-        # and may not approve. Role names and whether one person may hold both are open (D-01).
+        # and may not approve. One person may hold both roles; in a one-person-mode tenant
+        # (NRC-65) a login holding every capability approves and activates its own bundle.
         Role.POLICY_ADMIN: frozenset(
             {
                 Capability.CREATIVE_READ,
@@ -92,6 +93,11 @@ ROLE_CAPABILITIES: Final[Mapping[Role, frozenset[Capability]]] = MappingProxyTyp
 )
 
 
+# Every capability there is. One-person mode (NRC-65) lets a login act alone only when it holds
+# all of them, so a capability added later fails closed until that login is given it too.
+ALL_CAPABILITIES: Final = frozenset(Capability)
+
+
 def parse_roles(names: Sequence[str]) -> frozenset[Role]:
     # Map stored role names to roles. Unknown names grant nothing (fail closed).
     unknown = [name for name in names if name not in Role]
@@ -104,6 +110,12 @@ def capabilities_for(roles: Iterable[Role]) -> frozenset[Capability]:
     return frozenset(capability for role in roles for capability in ROLE_CAPABILITIES[role])
 
 
+def may_act_alone(one_person_mode: bool, capabilities: Iterable[Capability]) -> bool:
+    # The tenant allows it and the login holds every capability, so no partial-role login ever
+    # skips the second person (NRC-65).
+    return one_person_mode and frozenset(capabilities) >= ALL_CAPABILITIES
+
+
 @dataclass(frozen=True, slots=True)
 class TenantContext:
     # Who is calling, in which tenant, and what they may touch there.
@@ -113,3 +125,10 @@ class TenantContext:
     roles: frozenset[Role]
     capabilities: frozenset[Capability]
     study_ids: frozenset[UUID]
+    # The tenant's one-person mode (NRC-65), read with the membership on every request.
+    one_person_mode: bool = False
+
+    @property
+    def acts_alone(self) -> bool:
+        # May approve, activate and resume its own work (see may_act_alone).
+        return may_act_alone(self.one_person_mode, self.capabilities)

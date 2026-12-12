@@ -3,10 +3,11 @@
 
 from datetime import datetime
 from decimal import Decimal
+from enum import StrEnum
 from typing import Annotated, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, StringConstraints, model_validator
+from pydantic import AwareDatetime, BeforeValidator, Field, StringConstraints, model_validator
 
 from app.core.config import AdsMode
 from app.models.ad_runs import (
@@ -25,6 +26,16 @@ CampaignCode = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$"
 IrbNumber = Annotated[
     str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9 ./_-]{1,63}$")
 ]
+
+
+def _blank_to_none(value: object) -> object:
+    # NRC-65: a cleared IRB field in the form arrives as "" or spaces; store it as no IRB number.
+    if isinstance(value, str) and not value.strip():
+        return None
+    return value
+
+
+OptionalIrbNumber = Annotated[IrbNumber | None, BeforeValidator(_blank_to_none)]
 
 
 class AdAudienceInput(RequestModel):
@@ -73,7 +84,11 @@ class AdStopCreate(RequestModel):
 
 
 class StudyAdSettingsWrite(RequestModel):
-    irb_number: IrbNumber = Field(description="The study's IRB number as on its approval letter.")
+    irb_number: OptionalIrbNumber = Field(
+        default=None,
+        description="NRC-65: optional. The study's IRB number as on its approval letter; leave "
+        "it out (or send null or blank) when the study has none. Ads never wait for it.",
+    )
     monthly_spend_cap: int = Field(
         ge=100, le=MAX_BUDGET, description="Most the study may spend on ads per calendar month."
     )
@@ -82,7 +97,7 @@ class StudyAdSettingsWrite(RequestModel):
 
 class StudyAdSettingsRead(ApiModel):
     study_id: UUID
-    irb_number: str
+    irb_number: str | None = Field(description="Null when the study has no IRB number.")
     monthly_spend_cap: int
     currency: str
     version: int
@@ -115,6 +130,12 @@ class PendingBudgetRead(ApiModel):
     requested_at: datetime
 
 
+class AdOperatorAction(StrEnum):
+    # A person has to act: Meta refused a stop, so pause the campaign in Meta Ads Manager,
+    # then press Pause again here to record it.
+    PAUSE_IN_ADS_MANAGER = "PAUSE_IN_ADS_MANAGER"
+
+
 class AdRunRead(ApiModel):
     ad_run_id: UUID
     publication_id: UUID
@@ -124,14 +145,25 @@ class AdRunRead(ApiModel):
     state: AdRunState
     state_code: str | None = Field(
         description="Why it is FAILED, UNKNOWN or paused: e.g. META_REFUSED, OUTCOME_UNKNOWN, "
-        "ACTIVATION_UNCONFIRMED, EMERGENCY_STOP, RECRUITMENT_ENDED."
+        "ACTIVATION_UNCONFIRMED, PAUSE_UNCONFIRMED, EMERGENCY_STOP, RECRUITMENT_ENDED. "
+        "UNKNOWN with PAUSE_UNCONFIRMED: a stop Meta has not confirmed; the ad may still be "
+        "spending and the worker keeps retrying until Meta confirms (then PAUSED). UNKNOWN with "
+        "PAUSE_REFUSED: Meta refused the stop for good; the ad may still be spending, "
+        "state_message has Meta's reason and operator_action says what to do."
     )
-    state_message: str | None
+    state_message: str | None = Field(description="Shown as is to the user.")
     pause_reason: PauseReason | None
     pending_operation: AdOperation | None = Field(
         description="A change sent to Meta whose outcome is not known yet."
     )
     pending_step: AdStep | None
+    may_be_spending: bool = Field(
+        description="True while the ad may be delivering: ACTIVE, or UNKNOWN after an "
+        "activation or a stop Meta has not confirmed or has refused."
+    )
+    operator_action: AdOperatorAction | None = Field(
+        description="Set when the worker will not fix it alone and a person has to act."
+    )
     version: int = Field(description='Send it as If-Match: "<version>".')
     objective: str
     optimization_goal: str

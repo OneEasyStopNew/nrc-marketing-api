@@ -11,7 +11,7 @@ Money is in the currency's basic unit (cents for USD). Commands that change a ru
 
 | Call | Who | What it does |
 |---|---|---|
-| `PUT /studies/{id}/ad-settings` | admin (`membership:manage`) | IRB number, monthly spend cap, currency. `If-Match` once the row exists. Audited. |
+| `PUT /studies/{id}/ad-settings` | admin (`membership:manage`) | Monthly spend cap, currency, optional IRB number (null or left out when the study has none). `If-Match` once the row exists. Audited. |
 | `GET /studies/{id}/ad-settings` | readers of the study | |
 | `POST /ad-runs` | publisher | `publication_id`, `audience` (`site_key`, `radius_miles`, `age_min`, `age_max`), `budget_type` (`DAILY`/`LIFETIME`), `budget_amount`, `start_at`, `end_at`, optional `campaign_code`. `201` with the run, PAUSED (or FAILED/UNKNOWN, see below). |
 | `GET /ad-runs`, `GET /ad-runs/{id}`, `GET /ad-runs/{id}/events` | readers | Only runs of visible studies; others are 404. Reading never calls Meta. |
@@ -30,12 +30,16 @@ With `ADS_MODE=off` (the default) every ad command answers `501`.
 
 In order: the post is visible, `PUBLISHED`, on Facebook, not simulated, with a real post id; no
 other run for it (`AD_RUN_EXISTS`); the tenant is not stopped; the NRC-12 approval guard still
-passes (a stale approval is refused here, before any write); the study is recruiting and has an
-IRB number (`IRB_NUMBER_MISSING`); the post's link is allowed (below); dates and budget are within
-the bounds; the social set has an ad account that can be managed (`AD_ACCOUNT_MISSING`,
+passes (a stale approval is refused here, before any write); the study is recruiting and has a
+monthly spend cap set (`SPEND_CAP_MISSING`); the post's link is allowed (below); dates and budget
+are within the bounds; the social set has an ad account that can be managed (`AD_ACCOUNT_MISSING`,
 `AD_ACCOUNT_NOT_READY`) in the same currency as the cap; the audience passes NRC-53's seam; the
 monthly cap holds. Refusals are `409 AD_NOT_ALLOWED` with `details.reason`, or `422
 AD_INPUT_INVALID`, or `409 SPEND_CAP_EXCEEDED` with the month and the numbers.
+
+The IRB number is optional (NRC-65, decided 7 Dec): NRC's regulatory team handles IRB by email,
+so a missing IRB number never blocks an ad. When set it is stored with the study's ad settings
+and copied into the run's `CREATE_REQUESTED` event; otherwise that field is `null`.
 
 ## States
 
@@ -54,12 +58,49 @@ change it reads the campaign status and the ad set budget. Nothing is ever creat
 A pause takes over any claim. If a pause lands while an activation is in flight, the pause wins
 and the activation puts the campaign back to PAUSED.
 
+If Meta does not confirm a pause, the run is never reported PAUSED. What happens depends on
+Meta's answer:
+
+- **Retryable** (the answer is lost or times out, Meta is not reachable, throttling codes such as
+  4, 17 and 613, or Meta's transient codes 1 and 2): the run is `UNKNOWN` with `state_code`
+  `PAUSE_UNCONFIRMED` and `pending_operation` `PAUSE`. The worker's sweep pauses it again, no
+  sooner than `ADS_IN_FLIGHT_GRACE_SECONDS` after the last try so two sweeps never send it
+  together, until Meta confirms. Then it is `PAUSED` and the `PAUSED` event has
+  `confirmed_after: PAUSE_UNCONFIRMED`.
+- **Refused for good** (any other Meta error, for example a permission or parameter error, or an
+  invalid token), on a stop that was already unconfirmed or on the worker's own stop (stop-all or
+  ended recruitment, even while the run was `ACTIVE`): the run is `UNKNOWN` with `state_code` `PAUSE_REFUSED`, no pending
+  operation, `operator_action` `PAUSE_IN_ADS_MANAGER`, and a `state_message` that starts with
+  what to do and ends with Meta's reason (for an invalid token it says to reconnect the ad
+  account first). The worker stops retrying it, also while the tenant's ads are stopped or the
+  study no longer recruits. The `META_REFUSED` event carries Meta's code,
+  subcode and message. Once the operator has paused it in Meta Ads Manager and pressed Pause
+  again, it is `PAUSED` with `confirmed_after: PAUSE_REFUSED`.
+
+An activation that runs into either case answers `409 AD_RUN_STATE_CONFLICT` with
+`details.state_code` `PAUSE_UNCONFIRMED` or `PAUSE_REFUSED`. Nothing is ever activated by the
+retry.
+
+`may_be_spending` is true while the ad may deliver: `ACTIVE`, or `UNKNOWN` with
+`ACTIVATION_UNCONFIRMED`, `PAUSE_UNCONFIRMED` or `PAUSE_REFUSED`.
+
+**Web:** while `may_be_spending` is true and the run is `UNKNOWN`, show "May still be spending"
+with `state_message`, and keep Pause available. With `PAUSE_UNCONFIRMED`, refresh until `PAUSED`.
+With `operator_action` `PAUSE_IN_ADS_MANAGER`, show it as an action for the operator: pause the
+campaign in Meta Ads Manager, then press Pause again.
+
 ## Two people
 
 Activation, resume and budget approval need `approval:decide` and a different person from the
 creator (activation) or the requester (budget). `SECOND_PERSON_REQUIRED` (403) otherwise. Who and
 when are stored on the run and in `ad_run_events`. Every event of a run carries the run's
 `simulated` label in its details; only the tenant's controls (study ad settings, stop) have none.
+
+In a tenant with one-person mode on (NRC-65), a login holding every role (`acts_alone` in
+`GET /context`) may activate and resume its own run and approve its own budget change. The
+`ACTIVATED` (or `RECONCILED`) and `BUDGET_CHANGED` events then carry `one_person_mode: true`, with
+the same user as creator and actor, or as `requested_by` and `approved_by`. Logins with fewer
+roles still need a second person.
 
 ## Monthly cap
 
@@ -81,7 +122,9 @@ Example: $20/day for 7 days in one month is `(7 + 1) × 2000 × 1.25 = 20,000` c
 
 The connector worker, every `ADS_SWEEP_INTERVAL_SECONDS` (live mode only), pauses runs that may be
 delivering when the study's latest snapshot is closed or past its end date, or the tenant is
-stopped. Audited with `actor` null and `reason` `RECRUITMENT_ENDED` or `EMERGENCY_STOP`. The worker
+stopped, and retries every pause Meta has not confirmed (`UNKNOWN` with a `PAUSE` claim, keeping
+the run's `pause_reason`). Audited with `actor` null and `reason` `RECRUITMENT_ENDED`,
+`EMERGENCY_STOP` or the retried pause's reason. The worker
 gets `SELECT, UPDATE` on `ad_runs`, `INSERT` on `ad_run_events`, `SELECT` on `tenant_ad_controls`
 and `social_set_ad_accounts` (that one granted by NRC-54's migration), and `EXECUTE` on `ad_runs_to_pause(batch)`.
 
@@ -163,7 +206,7 @@ transparency.meta.com/policies/ad-standards/objectionable-content/privacy-violat
 - **Access**: Standard (now "Limited") access is enough for our own ad accounts; Advanced needs App
   Review (NRC-51).
 - **Deploy (Prabhu):** `ADS_MODE=live`, `ADS_SITE_PRESETS`, `ADS_APPLY_HOSTS`. Then an admin sets
-  each study's IRB number and cap.
+  each study's monthly cap (and the IRB number where the study has one).
 - **Pending elsewhere:** link posts (NRC-63 and the web), audiences (NRC-53), spend reporting
   (NRC-54).
 
@@ -173,4 +216,5 @@ Set `ADS_MODE=off` (commands answer 501; the worker stops sweeping). Before that
 emergency stop so every campaign is paused on Meta. The migration `cffa90ce0c04` downgrades to
 `7f19e5eae716` (NRC-54) and drops the four tables and the function; the ads stay paused on Meta
 and can be deleted in Ads Manager. The worker keeps `SELECT` on `social_set_ad_accounts`, which
-NRC-54's migration owns.
+NRC-54's migration owns. NRC-65's `057e0b4c6512` (IRB number optional) sits on top; rolling it
+back writes `IRB-NOT-SET` into settings rows that have no IRB number, then restores NOT NULL.
