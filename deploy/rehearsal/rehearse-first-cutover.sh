@@ -136,8 +136,18 @@ expect_no_failed_requests() {  # <since epoch>
   failed="$(grep -c FAIL <<<"$lines" || true)"
   expect "no failed request through the Service ($(wc -l <<<"$lines") probes)" "$failed" 0
 }
-answers_since() {  # <since epoch>: the variants that answered, sorted
-  probes_since "$1" | awk '$2 == "ok" {print $3}' | sort -u | paste -sd, -
+answers_since() {  # <since epoch>: the variants that answered, in the order each first answered
+  probes_since "$1" | awk '$2 == "ok" && !seen[$3]++ {print $3}' | paste -sd, -
+}
+# helm --wait returns once the new pods are ready, which can be a few seconds before the Service
+# sends them a request, so the prober may not have met the new release yet. Polls until <variant>
+# has answered since <epoch>, for at most <seconds>; the checks after it fail if it never does.
+wait_for_answer() {  # <since epoch> <variant> <seconds>
+  local deadline=$(($(now) + $3))
+  until probes_since "$1" | awk -v v="$2" '$2 == "ok" && $3 == v {seen = 1} END {exit !seen}'; do
+    [ "$(now)" -lt "$deadline" ] || return 0
+    sleep 1
+  done
 }
 
 run_deploy() {  # <expected: ok|fail> <tag> [env assignments...]
@@ -343,8 +353,9 @@ expect "new worker running" \
   "$(k get pods -l "$NEW_WORKER_SEL" -o jsonpath='{.items[*].status.phase}')" Running
 expect "backup removed" "$(backup_exists)" no
 expect "nothing left to retire" "$(retiring_count)" 0
+wait_for_answer "$t" good 60
 expect_no_failed_requests "$t"
-expect "old, then the new release answered" "$(answers_since "$t")" good,old
+expect "old, then the new release answered" "$(answers_since "$t")" old,good
 expect_other_untouched "after the cutover"
 NEW_API_PODS="$(live_pods "$NEW_API_SEL")"
 
@@ -361,6 +372,7 @@ echo "== 7. Later upgrade succeeds"
 t="$(now)"
 run_deploy ok good-2
 expect "release deployed" "$(release_state | cut -d' ' -f2)" deployed
+wait_for_answer "$t" good-2 60
 expect_no_failed_requests "$t"
 expect "rolled from good to good-2" "$(answers_since "$t")" good,good-2
 # Old pods finish terminating (preStop + grace period) before the last check.

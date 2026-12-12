@@ -228,7 +228,7 @@ def manifest(
     *,
     policy_bundle_id: UUID | None = None,
     policy_version: int = 1,
-    run_ids: Sequence[UUID] = (),
+    runs: Sequence[tuple[UUID, ValidationInputKind]] = (),
     asset_id: UUID | None = None,
 ) -> dict[str, Any]:
     # The parts of approval-manifest-v1 the search reads (policy, study, image, runs) as the gate
@@ -253,7 +253,9 @@ def manifest(
             "snapshot_version": 1,
         },
         "policy": {"policy_bundle_id": str(bundle_id), "version": policy_version},
-        "validation_runs": [{"validation_run_id": str(run_id)} for run_id in run_ids],
+        "validation_runs": [
+            {"input_kind": kind.value, "validation_run_id": str(run_id)} for run_id, kind in runs
+        ],
         "media_authorizations": [],
     }
 
@@ -275,15 +277,18 @@ async def add_decision(
     """A decision on what the version holds now: its stored runs and newest image, as the
     approval manifest records them."""
     decided_at = created_at or datetime.now(UTC) - timedelta(hours=1)
-    run_ids = list(
-        await db.scalars(
-            select(ValidationRun.id).where(
+    # The gate records only the kinds an approval needs, never image_text.
+    runs = [
+        (run_id, kind)
+        for run_id, kind in await db.execute(
+            select(ValidationRun.id, ValidationRun.input_kind).where(
                 ValidationRun.creative_id == creative_id,
                 ValidationRun.creative_version == version,
                 ValidationRun.state == ExecutionState.SUCCEEDED,
+                ValidationRun.input_kind != ValidationInputKind.IMAGE_TEXT,
             )
         )
-    )
+    ]
     asset_id = await db.scalar(
         select(Asset.id)
         .where(Asset.creative_id == creative_id, Asset.creative_version == version)
@@ -305,7 +310,7 @@ async def add_decision(
                 creative_id,
                 version,
                 policy_version=policy_version,
-                run_ids=run_ids,
+                runs=runs,
                 asset_id=asset_id,
             ),
             manifest_schema="approval-manifest-v1",

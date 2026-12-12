@@ -412,7 +412,7 @@ class SimulatedObject:
 
 @dataclass
 class SimulatedMetaAds:
-    """A labelled stand-in for the Marketing API (ADS_MODE=simulator, local/demo only; and the
+    """A labelled stand-in for the Marketing API (ADS_MODE=simulator, never production; and the
     base of the test fake). Objects live in memory; nothing reaches Meta or spends money. Ids
     start with 9000 like the publishing simulator's."""
 
@@ -491,7 +491,7 @@ class SimulatedMetaAds:
 
 def build_meta_ads_api(settings: Settings, http: httpx.AsyncClient) -> MetaAdsApi | None:
     """The Marketing API for ADS_MODE: None when off (or live without META_APP_SECRET), the
-    labelled simulator (settings refuse it outside local/demo), or the live API."""
+    labelled simulator (settings refuse it in production), or the live API."""
     if settings.ads_mode == "simulator":
         logger.warning("ADS_MODE=simulator: ads are SIMULATED, nothing is sent to Meta")
         return SimulatedMetaAds()

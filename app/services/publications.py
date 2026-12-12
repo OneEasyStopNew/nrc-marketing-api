@@ -75,10 +75,15 @@ from app.services import (
     jobs,
     scheduling,
 )
-from app.services.approval_placement import DispatchPlacement, placement_refusal
+from app.services.approval_placement import (
+    CONTENT_TYPES_BY_FORMAT,
+    DispatchPlacement,
+    approved_content_type,
+    placement_refusal,
+)
 from app.services.creative_owners import Owner, owner_columns, owner_of
 from app.services.paging import newest_first_page
-from app.services.publication_approval import ApprovalGuard
+from app.services.publication_approval import ApprovalClearance, ApprovalGuard
 from app.services.publication_checks import (
     MESSAGES,
     BlockReason,
@@ -249,18 +254,24 @@ async def check_approval(
     placement: DispatchPlacement,
     now: datetime,
     asset_ids: tuple[UUID, ...],
-) -> None:
+) -> ContentType:
     """Run NRC-12's guard for this placement and compare what it cleared with what will be
     published.
 
     Call it before any write in the transaction: on a stale approval the guard commits its own
     evidence. asset_ids are the publication's media in order; the approval must cover exactly
-    those, in that order (a carousel shown in another order is another post).
+    those, in that order (a carousel shown in another order is another post). The publication's
+    content type must be one the approved post format covers (NRC-32).
+
+    Returns:
+        The content type to publish as: the publication's, or the approved format's default
+        when a new publication names none.
 
     Raises:
         PublicationBlockedError: APPROVAL_NOT_FOUND, APPROVAL_NOT_FRESH (with the guard's
             stale_reasons), APPROVAL_PLACEMENT_MISSING / APPROVAL_PLACEMENT_MISMATCH (with the
-            guard's fields, or when the cleared placement is not this one) or APPROVAL_MISMATCH.
+            guard's fields, or when the cleared placement is not this one), APPROVAL_MISMATCH
+            or CONTENT_TYPE_NOT_APPROVED.
     """
     try:
         clearance = await guard(
@@ -305,6 +316,28 @@ async def check_approval(
                 missing_from=refusal.missing_from.value,
             )
         raise blocked(BlockReason.APPROVAL_PLACEMENT_MISMATCH, **details)
+    requested = publication.content_type
+    return _approved_content_type(
+        clearance, None if requested is None else ContentType(requested.value)
+    )
+
+
+def _approved_content_type(
+    clearance: ApprovalClearance, requested: ContentType | None
+) -> ContentType:
+    # The approved manifest's post format decides feed or Story, never the live version's.
+    post_format = clearance.post_format
+    content_type = approved_content_type(post_format, requested)
+    if content_type is None:
+        covered = CONTENT_TYPES_BY_FORMAT.get(post_format, frozenset())
+        raise blocked(
+            BlockReason.CONTENT_TYPE_NOT_APPROVED,
+            approval_id=str(clearance.approval_id),
+            post_format=post_format.value,
+            content_type=None if requested is None else requested.value,
+            approved_content_types=sorted(kind.value for kind in covered),
+        )
+    return content_type
 
 
 def target_of(publication: Publication | PublicationCreate) -> Owner:
@@ -438,7 +471,8 @@ async def create_publication(
         NotFoundError: creative or account not visible to the caller.
         ScheduleTimeInvalidError: the scheduled time cannot be used (422).
         PublicationNotAllowedError: a scheduling check refused it (details.reason), including
-            APPROVAL_NOT_FRESH with the guard's stale_reasons.
+            APPROVAL_NOT_FRESH with the guard's stale_reasons and CONTENT_TYPE_NOT_APPROVED
+            when the approved post format does not cover content_type.
         PublicationExistsError: this version already has a publication for the account.
         IdempotencyKeyReusedError: the key was used with another payload.
     """
@@ -465,15 +499,20 @@ async def create_publication(
     blocked_by: PublicationBlockedError | None = None
     if guard is None:
         blocked_by = blocked(BlockReason.APPROVAL_GUARD_UNAVAILABLE)
+        if data.content_type is None:
+            # Only the guard reads the approved post format; without it nothing derives one.
+            raise _not_allowed(blocked_by)
+        content_type = ContentType(data.content_type.value)
     else:
         try:
             placement = await publication_placement(db, ctx.tenant_id, data, account.channel)
-            await check_approval(db, guard, ctx.tenant_id, data, placement, now, media)
+            content_type = await check_approval(
+                db, guard, ctx.tenant_id, data, placement, now, media
+            )
         except PublicationBlockedError as error:
             raise _not_allowed(error) from None
     snapshot_id, snapshot_version = await _snapshot_of(db, ctx, data)
     dispatch_at = resolve_dispatch_at(data, settings, now)
-    content_type = ContentType(data.content_type.value)
     target = ContentTarget(
         ctx.tenant_id,
         data.creative_id,
