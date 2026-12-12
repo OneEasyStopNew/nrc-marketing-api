@@ -219,9 +219,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         "policy_node_embeddings": {"SELECT", "INSERT"},
         "policy_index_builds": {"SELECT", "INSERT", "UPDATE"},
         "policy_audit_events": {"INSERT"},
-        # The operator script (NRC-6) appends the audit rows; nothing may change them. The API
-        # role only reads them (tests/test_job_operations.py).
-        "job_operator_actions": {"SELECT", "INSERT"},
+        # No job_operator_actions: operator actions go through the API (NRC-6), so a worker login
+        # can neither read nor record one (tests/test_job_operator_api.py).
         # The dispatch gate (NRC-31) re-checks access right before sending and records the
         # outcome; it writes history but cannot read it back.
         "channel_accounts": {"SELECT"},

@@ -234,6 +234,8 @@ class Settings(RetrievalSettings):
     # answers a retryable 503 instead of hanging the request. It becomes lock_timeout in whole
     # milliseconds, where 0 means no timeout at all, so the floor is 1 ms.
     job_cancel_lock_timeout_seconds: float = Field(default=2.0, ge=0.001, le=30)
+    # The same for an operator replay or settle (POST /jobs/{id}/replay, /settle).
+    job_operation_lock_timeout_seconds: float = Field(default=2.0, ge=0.001, le=30)
     worker_poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
     # Retry and poll backoff per event: doubles from the base up to the max, with jitter.
     worker_backoff_base_seconds: float = Field(default=2.0, gt=0, le=60)
@@ -241,6 +243,12 @@ class Settings(RetrievalSettings):
     worker_lease_seconds: int = Field(default=60, ge=LEASE_MIN_SECONDS, le=LEASE_MAX_SECONDS)
     # Events one worker leases and runs, one at a time, before it polls again.
     worker_max_events_per_run: int = Field(default=10, ge=1, le=100)
+    # How many events of one job class may hold a live lease at once, across every connector
+    # worker (NRC-6). Placeholders until the provider quotas are known (Vishnu; Higgsfield Q7):
+    # generation matches GENERATION_MAX_IN_FLIGHT_PER_PROVIDER.
+    generation_max_concurrent_events: int = Field(default=4, ge=1, le=100)
+    validation_max_concurrent_events: int = Field(default=8, ge=1, le=100)
+    publication_max_concurrent_events: int = Field(default=4, ge=1, le=100)
     # Retry delay for an event whose job has no handler (e.g. a kind deployed before its worker).
     worker_no_handler_retry_seconds: float = Field(default=60, gt=0, le=3600)
     # Video generation (NRC-10) has its own settings, apart from the image ones above: only

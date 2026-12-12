@@ -47,7 +47,7 @@ from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.providers.pinned_video_models import PINNED_VIDEO_MODELS
 from app.services.providers.prompt_templates import PromptTemplate, build_prompt
 from app.services.providers.simulator import SimulatedImageProvider, SimulatorScenario
-from app.workers import connector
+from app.workers import connector, job_classes
 from app.workers.common import DEFAULT_OWNER, WorkerConfigError, backoff_seconds, process_owner
 from app.workers.connector import (
     EVENT_HANDLERS,
@@ -1502,13 +1502,25 @@ class RecordingHandler:
         raise AssertionError("not expected")
 
 
-async def test_registering_a_handler_is_all_it_takes_to_receive_an_event_type(
-    sessions: Sessions, job_id: UUID, world: World, connection: AsyncConnection
+async def test_a_handler_and_its_job_class_are_all_it_takes_to_receive_an_event_type(
+    sessions: Sessions,
+    job_id: UUID,
+    world: World,
+    connection: AsyncConnection,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sink, settings = FakeSink(), get_settings()
     await _run(sessions, SimulatedImageProvider(), sink)
     checker = RecordingHandler()
     subscribed = {**EVENT_HANDLERS, "asset.generated": checker}
+    # Without a job class nothing would cap the new type, so the worker refuses it (NRC-6).
+    with pytest.raises(WorkerConfigError, match=r"without a job class: asset\.generated"):
+        await run_once(sessions, {}, sink, settings, event_handlers=subscribed)
+    monkeypatch.setattr(
+        job_classes,
+        "EVENT_CLASSES",
+        {**job_classes.EVENT_CLASSES, "asset.generated": job_classes.JobClass.VALIDATION},
+    )
 
     without = await run_once(sessions, {"simulator": SimulatedImageProvider()}, sink, settings)
     leased = await run_once(

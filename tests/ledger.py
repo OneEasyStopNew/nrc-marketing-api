@@ -15,7 +15,7 @@ from app.models.enums import ExecutionState
 from app.models.jobs import ReservationState, SpendState
 from app.services.assets import ASSET_GENERATED_EVENT
 from app.services.jobs import RUN_EVENT
-from tests.conftest import WORKER_ROLE, _spend, as_role
+from tests.conftest import APP_ROLE, WORKER_ROLE, _spend, as_role
 
 # Non-terminal states a job can be in. NEEDS_REVIEW is set by nothing in the worker, so no
 # ledger rule is promised for it. CANCEL_REQUESTED keeps whatever the job held before the cancel.
@@ -154,10 +154,13 @@ async def assert_ledger_consistent(
     # One run event per job, except that cancelling a job the worker had given up on adds one
     # (app.services.jobs._wake_worker) and each operator replay adds one
     # (app.services.job_operations.replay); never more than one is pending.
+    # Audit rows are the API's (operator endpoints): the worker role can't read them.
+    await as_role(connection, APP_ROLE)
     replays = await connection.scalar(
         text("SELECT count(*) FROM job_operator_actions WHERE job_id = :j AND action = 'replay'"),
         {"j": job_id},
     )
+    await as_role(connection, WORKER_ROLE)
     runs = events.get(RUN_EVENT, 0)
     assert runs == 1 + replays or (state in _CANCEL_STATES and runs == 2 + replays), events
     pending = await connection.scalar(

@@ -2814,6 +2814,268 @@
         }
       }
     },
+    "/v1/marketing/jobs/{job_id}/replay": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Hand a job the worker gave up on back to the worker (operator, NRC-6)",
+        "description": "For an UNKNOWN job with no pending run: adds a run event and restarts its deadline. The worker resends with the job's own provider idempotency key, so the provider never bills it twice. Records an audit row naming the caller. Poll the job for the outcome.",
+        "operationId": "replay_job",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobReplayRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOperatorActionRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role does not allow job:operate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Job not found, not permitted, or not a generation job (validation jobs hold no credits and are never replayed or settled).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "JOB_OPERATION_NOT_ALLOWED: details.state and details.reason (JOB_FINISHED, NOT_UNKNOWN, NOT_AWAITING_OPERATOR, RUN_EVENT_PENDING, NOTHING_HELD, STATE_CHANGED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available while DEMO_STUBS=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "DEPENDENCY_UNAVAILABLE: the job is busy; retry shortly (retryable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/jobs/{job_id}/settle": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Record what the provider did with a job whose credits are held (operator, NRC-6)",
+        "description": "For an UNKNOWN job the worker gave up on, or a CANCELLED one with HELD credits, after checking the outcome with the provider. billed commits the credits and provider spend (actual_usd_micros when given, else the estimate); not billed releases both. An UNKNOWN job ends FAILED (OPERATOR_SETTLED_BILLED or OPERATOR_SETTLED_NOT_BILLED). Records an audit row naming the caller. A repeat is refused (409, NOTHING_HELD or JOB_FINISHED).",
+        "operationId": "settle_job",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobSettleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOperatorActionRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role does not allow job:operate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Job not found, not permitted, or not a generation job (validation jobs hold no credits and are never replayed or settled).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "JOB_OPERATION_NOT_ALLOWED: details.state and details.reason (JOB_FINISHED, NOT_UNKNOWN, NOT_AWAITING_OPERATOR, RUN_EVENT_PENDING, NOTHING_HELD, STATE_CHANGED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available while DEMO_STUBS=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "DEPENDENCY_UNAVAILABLE: the job is busy; retry shortly (retryable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/assets/upload-limits": {
       "get": {
         "tags": [
@@ -23067,6 +23329,7 @@
           "analytics:read",
           "spend:read",
           "media:archive",
+          "job:operate",
           "policy_alert:manage"
         ],
         "title": "Capability"
@@ -27790,6 +28053,82 @@
         ],
         "title": "JobKind"
       },
+      "JobOperatorActionRead": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Action Id"
+          },
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "action": {
+            "$ref": "#/components/schemas/OperatorAction"
+          },
+          "operator": {
+            "type": "string",
+            "title": "Operator"
+          },
+          "operator_sub": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Sub"
+          },
+          "job_state_before": {
+            "$ref": "#/components/schemas/ExecutionState"
+          },
+          "job_state_after": {
+            "$ref": "#/components/schemas/ExecutionState"
+          },
+          "reservation_state_before": {
+            "$ref": "#/components/schemas/ReservationState"
+          },
+          "reservation_state_after": {
+            "$ref": "#/components/schemas/ReservationState"
+          },
+          "outbox_event_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbox Event Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action_id",
+          "job_id",
+          "action",
+          "operator",
+          "operator_sub",
+          "job_state_before",
+          "job_state_after",
+          "reservation_state_before",
+          "reservation_state_after",
+          "outbox_event_id",
+          "created_at"
+        ],
+        "title": "JobOperatorActionRead"
+      },
       "JobRead": {
         "properties": {
           "job_id": {
@@ -27940,6 +28279,52 @@
           "completed_at"
         ],
         "title": "JobRead"
+      },
+      "JobReplayRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "JobReplayRequest"
+      },
+      "JobSettleRequest": {
+        "properties": {
+          "billed": {
+            "type": "boolean",
+            "title": "Billed"
+          },
+          "actual_usd_micros": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Usd Micros"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "billed",
+          "reason"
+        ],
+        "title": "JobSettleRequest"
       },
       "JobStage": {
         "type": "string",
@@ -29831,6 +30216,15 @@
           "analytics"
         ],
         "title": "Operations"
+      },
+      "OperatorAction": {
+        "type": "string",
+        "enum": [
+          "replay",
+          "settle_billed",
+          "settle_not_billed"
+        ],
+        "title": "OperatorAction"
       },
       "Outcome": {
         "type": "string",
@@ -33911,6 +34305,16 @@
         "title": "RequiredAdjudication",
         "description": "A rule result a reviewer must explicitly accept, with a reason, to approve."
       },
+      "ReservationState": {
+        "type": "string",
+        "enum": [
+          "RESERVED",
+          "HELD",
+          "COMMITTED",
+          "RELEASED"
+        ],
+        "title": "ReservationState"
+      },
       "RetrievalMode": {
         "type": "string",
         "enum": [
@@ -34032,7 +34436,8 @@
           "policy_admin",
           "policy_approver",
           "publisher",
-          "admin"
+          "admin",
+          "operator"
         ],
         "title": "Role"
       },

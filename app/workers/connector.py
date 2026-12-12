@@ -145,6 +145,7 @@ from app.workers.common import (
     stop_on_signals,
     worker_database_url,
 )
+from app.workers.job_classes import ClassTurns, JobClass, class_cap, classes_for
 from app.workers.limits import accepted_grace_seconds, guard_providers, submit_slot_free
 from app.workers.publications import (
     PublicationDispatchHandler,
@@ -182,9 +183,10 @@ PROVIDER_STATUS_FAILURE_CODES: Final[Mapping[ProviderJobStatus, str]] = MappingP
         ProviderJobStatus.CANCELED: "PROVIDER_CANCELED",
     }
 )
+# One due event of a job class, only while the class is below its cap (NRC-6).
 _LEASE = text(
     "SELECT event_id, tenant_id, job_id, event_type"
-    " FROM lease_outbox_events(:owner, 1, :lease, :event_types)"
+    " FROM lease_outbox_event_capped(:owner, :lease, :event_types, :cap, :class_key)"
 ).bindparams(bindparam("event_types", type_=ARRAY(Text)))
 
 
@@ -274,7 +276,9 @@ class EventHandler(Protocol):
     """Handles every outbox event of one type. Subscribe by registering it in EVENT_HANDLERS.
 
     The worker leases exactly the event types registered there, so subscribing is one line, e.g.
-    `ASSET_GENERATED_EVENT: ImageCheckHandler(),`; nothing else in the worker changes.
+    `ASSET_GENERATED_EVENT: ImageCheckHandler(),`, plus the type's job class in
+    app.workers.job_classes.EVENT_CLASSES (its concurrency cap); the worker refuses to start
+    without one. Nothing else in the worker changes.
 
     Delivery is at least once: after a crash, a hang or a lost lease the same event runs again,
     possibly on another worker, so handle() must be idempotent (guarded transitions, unique
@@ -1166,6 +1170,8 @@ class _Run:
     owner: str
     lease_seconds: int
     event_handlers: Mapping[str, EventHandler]
+    # The handlers' event types grouped by job class, each class leased under its own cap.
+    classes: tuple[tuple[JobClass, tuple[str, ...]], ...]
     now: datetime | None
     tracer: Tracer
 
@@ -1182,12 +1188,16 @@ async def run_once(
     event_handlers: Mapping[str, EventHandler] = EVENT_HANDLERS,
     max_events: int | None = None,
     tracer: Tracer | None = None,
+    turns: ClassTurns | None = None,
 ) -> int:
     # Lease and run up to max_events (default WORKER_MAX_EVENTS_PER_RUN) due events, one lease
     # per event. Returns how many ran. tracer: the global one (a no-op while tracing is off)
-    # unless a test passes its own.
+    # unless a test passes its own. turns: the worker loop's, so the class rotation carries on
+    # from the last call; a fresh one starts at the first class.
     if max_events is None:
         max_events = settings.worker_max_events_per_run
+    if turns is None:
+        turns = ClassTurns()
     run = _Run(
         sessions,
         providers,
@@ -1197,17 +1207,25 @@ async def run_once(
         owner,
         lease_seconds(settings),
         event_handlers,
+        classes_for(event_handlers),
         now,
         tracer or trace.get_tracer(__name__),
     )
     leased = 0
-    while leased < max_events:
+    # The classes take turns, so one class's backlog never holds up another; a class that is
+    # at its cap or has nothing due is skipped. Stops once every class came back empty in a row.
+    empty_in_a_row = 0
+    while leased < max_events and empty_in_a_row < len(run.classes):
+        job_class, event_types = run.classes[turns.next % len(run.classes)]
+        turns.next = (turns.next + 1) % len(run.classes)
         # An idle worker polls every WORKER_POLL_INTERVAL_SECONDS; a trace per poll would bury
         # the real ones, so the lease statement is not traced.
         with suppress_instrumentation():
-            event = await _lease(run)
+            event = await _lease(run, job_class, event_types)
         if event is None:
-            break
+            empty_in_a_row += 1
+            continue
+        empty_in_a_row = 0
         leased += 1
         try:
             await _process(run, event)
@@ -1229,7 +1247,9 @@ async def run_once(
     return leased
 
 
-async def _lease(run: _Run) -> Row[tuple[UUID, UUID, UUID, str]] | None:
+async def _lease(
+    run: _Run, job_class: JobClass, event_types: tuple[str, ...]
+) -> Row[tuple[UUID, UUID, UUID, str]] | None:
     async with run.sessions() as db:
         event = (
             await db.execute(
@@ -1237,7 +1257,9 @@ async def _lease(run: _Run) -> Row[tuple[UUID, UUID, UUID, str]] | None:
                 {
                     "owner": run.owner,
                     "lease": run.lease_seconds,
-                    "event_types": list(run.event_handlers),
+                    "event_types": list(event_types),
+                    "cap": class_cap(run.settings, job_class),
+                    "class_key": job_class.value,
                 },
             )
         ).one_or_none()
@@ -1773,14 +1795,22 @@ async def _serve(
     )
     try:
         async with httpx.AsyncClient(timeout=settings.http_timeout_seconds) as http:
-            handlers = {
-                **EVENT_HANDLERS,
-                PUBLICATION_EVENT: PublicationDispatchHandler(build_publishing(settings, http)),
-            }
+            handlers = build_worker_handlers(settings, http)
+            # Refuse to start, not fail each poll, when an event type has no job class (cap).
+            classes_for(handlers)
             ads = ad_runs.worker_runtime(settings, http)
             await _loop(sessions, providers, sink, settings, handlers, stop, ads, video_sink)
     finally:
         await engine.dispose()
+
+
+def build_worker_handlers(settings: Settings, http: httpx.AsyncClient) -> dict[str, EventHandler]:
+    # Every event type the running worker leases. One builder, so the test that each type has a
+    # job class (tests/test_job_classes.py) checks the same map the worker starts with.
+    return {
+        **EVENT_HANDLERS,
+        PUBLICATION_EVENT: PublicationDispatchHandler(build_publishing(settings, http)),
+    }
 
 
 async def _loop(
@@ -1796,6 +1826,7 @@ async def _loop(
     # The schedule reconciler and the ads sweep run between leases on a monotonic clock (PY-123).
     repaired_at = float("-inf")
     swept_at = float("-inf")
+    turns = ClassTurns()
     while not stop.is_set():
         try:
             leased = await run_once(
@@ -1805,6 +1836,7 @@ async def _loop(
                 settings,
                 video_sink=video_sink,
                 event_handlers=handlers,
+                turns=turns,
             )
             if time.monotonic() - repaired_at >= settings.publication_reconcile_interval_seconds:
                 repaired_at = time.monotonic()
