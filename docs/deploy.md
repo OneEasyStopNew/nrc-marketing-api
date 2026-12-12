@@ -6,7 +6,7 @@ Two images, six workloads, one Helm chart: `deploy/helm/nrc-marketing-api`.
 |---|---|---|---|
 | `marketing-api` | API | uvicorn (the image's CMD) on :8000 | 2 replicas spread over zones, PDB, probes on `/livez` and `/readyz` |
 | `connector-worker` | API | `python -m app.workers.connector` | leases outbox events from the DB; no HTTP port |
-| `media-worker` | worker | `python -m app.workers.media` | inspects uploads (NRC-3, NRC-4); **0 replicas in staging** until the live malware scanner exists (below) |
+| `media-worker` | worker | `python -m app.workers.media` | inspects uploads (NRC-3, NRC-4); 1 replica in staging, reading the GuardDuty scan tag (NRC-69, below) |
 | `policy-worker` | API | `python -m app.workers.policy` | extracts policy sources and builds bundles (NRC-4); 1 replica, no HTTP port (below) |
 | `ad-spend-sync` | API | `python -m app.workers.ad_spend` | CronJob every 15 minutes: reads ad spend from Meta (NRC-54); one run at a time (below) |
 | `nrc-marketing-api-migrations` | API | `scripts.ensure_db_roles --set-passwords`, then `alembic upgrade head` | Helm pre-install/pre-upgrade hook, before any new pod |
@@ -205,8 +205,11 @@ refused outside local and demo). The scanner is GuardDuty Malware Protection for
 puts a protection plan on `uploads/` in the media and policy buckets, GuardDuty tags each scanned
 object version with `GuardDutyMalwareScanStatus`, and the worker reads that tag on the exact
 version it inspects (`app.services.scanning.GuardDutyScanner`). Only `NO_THREATS_FOUND` makes an
-upload `READY`. A missing or unreadable tag keeps it `QUARANTINED` with a retryable reason until
-`MALWARE_SCAN_STALE_AFTER_SECONDS`; `THREATS_FOUND` rejects it. After a deploy, check the log line
+upload `READY`. A missing or unreadable tag keeps it `QUARANTINED` with a retryable reason
+(`SCAN_UNAVAILABLE`). After `MALWARE_SCAN_STALE_AFTER_SECONDS` (15 minutes) the worker logs a
+warning and keeps waiting; once `MEDIA_INSPECTION_RETRY_WINDOW_SECONDS` (24 hours) has passed since
+the upload completed, it is rejected as `INSPECTION_FAILED` and the user can upload again.
+`THREATS_FOUND` rejects it. After a deploy, check the log line
 `media worker started scan_engine=... simulated=False`, then upload a clean image, a clean video
 and an EICAR test file (the last must be rejected) and attach the three scan tags to NRC-69.
 Production gets the same plans from the same Terraform module and `mediaWorker.replicas: 1` in
