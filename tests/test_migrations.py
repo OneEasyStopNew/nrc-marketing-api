@@ -34,6 +34,10 @@ BASELINE_TABLES: Final = (
 # The revision under the approvals migration (20261201_e3b9c41d7a52) in this combined chain:
 # #35's study wording approvals.
 APPROVALS_DOWN_REVISION = "9b3e5d71c2a4"
+# NRC-65 (057e0b4c6512) makes study_ad_settings.irb_number nullable on top of this revision
+# (one-person mode, #89, in the release order).
+IRB_OPTIONAL_DOWN_REVISION = "578e64c25f2e"
+APP_ROLE = "marketing_app"
 WORKER_ROLE = "marketing_worker"
 # NRC-7's revisions, newest first, and the revision under the oldest of them (policy ingestion's
 # last one). Each downgrade of one step must land on the next entry.
@@ -268,12 +272,40 @@ async def test_due_index_leads_with_the_event_type(connection: AsyncConnection) 
     assert "WHERE (processed_at IS NULL)" in str(definition)
 
 
-def _migrate(owner_url: URL, revision: str) -> None:
+async def test_one_person_mode_is_off_by_default_and_read_only_for_the_api(
+    connection: AsyncConnection,
+) -> None:
+    # NRC-65 (578e64c25f2e): every tenant starts off; only the owner can turn it on.
+    column = (
+        await connection.execute(
+            text(
+                "SELECT is_nullable, column_default FROM information_schema.columns"
+                " WHERE table_name = 'tenants' AND column_name = 'one_person_mode'"
+            )
+        )
+    ).one()
+    api_can = (
+        await connection.execute(
+            text(
+                "SELECT has_column_privilege(:role, 'tenants', 'one_person_mode', 'SELECT'),"
+                " has_column_privilege(:role, 'tenants', 'one_person_mode', 'UPDATE'),"
+                " has_table_privilege(:role, 'tenants', 'UPDATE')"
+            ),
+            {"role": APP_ROLE},
+        )
+    ).one()
+
+    assert (column.is_nullable, column.column_default) == ("NO", "false")
+    assert tuple(api_can) == (True, False, False)
+
+
+def _migrate(owner_url: URL, revision: str, *, down: bool = False) -> None:
     # Never let this point anywhere but the scratch database: a downgrade here drops tables.
     assert str(owner_url.database).endswith(SCRATCH_SUFFIX)
+    step = command.downgrade if down else command.upgrade
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("MIGRATION_DATABASE_URL", owner_url.render_as_string(hide_password=False))
-        command.upgrade(Config(str(ROOT / "alembic.ini")), revision)
+        step(Config(str(ROOT / "alembic.ini")), revision)
 
 
 @pytest.fixture
@@ -379,6 +411,57 @@ async def test_upgrade_from_the_baseline_keeps_existing_records(
     finally:
         await app.dispose()
     assert prompt == "Baseline prompt"
+
+
+async def _irb_number_column(conn: AsyncConnection, tenant: object) -> tuple[str, list[Any]]:
+    nullable = await conn.scalar(
+        text(
+            "SELECT is_nullable FROM information_schema.columns"
+            " WHERE table_name = 'study_ad_settings' AND column_name = 'irb_number'"
+        )
+    )
+    await conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(tenant)})
+    values = list(await conn.scalars(text("SELECT irb_number FROM study_ad_settings")))
+    return str(nullable), values
+
+
+async def test_irb_number_is_optional_and_a_downgrade_fills_the_gaps(
+    scratch_database: URL,
+) -> None:
+    # NRC-65: a settings row without an IRB number survives a downgrade (placeholder) and the
+    # column is nullable again after the upgrade.
+    await asyncio.to_thread(_migrate, scratch_database, BASELINE)
+    owner = create_async_engine(scratch_database, poolclass=NullPool)
+    try:
+        async with owner.begin() as conn:
+            ids = await _seed_baseline(conn)
+        await asyncio.to_thread(_migrate, scratch_database, "head")
+        async with owner.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(ids["tenant"])}
+            )
+            await conn.execute(
+                text(
+                    "INSERT INTO study_ad_settings (tenant_id, study_id, irb_number,"
+                    " monthly_spend_cap, currency, updated_by)"
+                    " VALUES (:tenant, :study, NULL, 50000, 'USD', 'admin-baseline')"
+                ),
+                ids,
+            )
+            at_head = await _irb_number_column(conn, ids["tenant"])
+
+        await asyncio.to_thread(_migrate, scratch_database, IRB_OPTIONAL_DOWN_REVISION, down=True)
+        async with owner.begin() as conn:
+            downgraded = await _irb_number_column(conn, ids["tenant"])
+        await asyncio.to_thread(_migrate, scratch_database, "head")
+        async with owner.begin() as conn:
+            upgraded = await _irb_number_column(conn, ids["tenant"])
+    finally:
+        await owner.dispose()
+
+    assert at_head == ("YES", [None])
+    assert downgraded == ("NO", ["IRB-NOT-SET"])
+    assert upgraded == ("YES", ["IRB-NOT-SET"])
 
 
 async def test_approval_tables_downgrade_and_upgrade_cleanly(test_env: IntegrationEnv) -> None:

@@ -128,7 +128,9 @@ class ApprovalQuery(_PageQuery):
     submitted_from: Day | None = None
     submitted_to: Day | None = None
     exclude_own: bool = Field(
-        default=False, description="Leave out versions the caller wrote or generated."
+        default=False,
+        description="Leave out versions the caller wrote or generated. A caller acting alone in "
+        "one-person mode (acts_alone in /context) may approve those, so leaves this off.",
     )
     due_before: AwareDatetime | None = Field(
         default=None,
@@ -205,7 +207,8 @@ class ApprovalRequest(ApiModel):
     )
     is_own: bool = Field(
         description="The caller wrote a version up to this one or generated its image, so "
-        "approving it would be refused (SELF_APPROVAL_NOT_ALLOWED)."
+        "approving it would be refused (SELF_APPROVAL_NOT_ALLOWED), unless the caller acts "
+        "alone in one-person mode (acts_alone in /context), who may approve their own."
     )
 
 

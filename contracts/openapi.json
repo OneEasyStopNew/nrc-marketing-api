@@ -8503,7 +8503,7 @@
           "ads"
         ],
         "summary": "Run a published, approved Facebook post as a Meta ad, created PAUSED",
-        "description": "Creates a campaign, ad set, creative (the existing post, object_story_id) and ad on the social set's ad account (NRC-51), all PAUSED: nothing delivers until a second person activates it. Checks first: post PUBLISHED, NRC-12 approval still fresh, study recruiting with an IRB number and monthly cap, ad account manageable, audience (NRC-53 seam), budget and dates, cap. A failed or unknown Meta step is returned as state FAILED or UNKNOWN (retry or reconcile). The same Idempotency-Key and body return the original with Idempotent-Replayed: true and call Meta again never.",
+        "description": "Creates a campaign, ad set, creative (the existing post, object_story_id) and ad on the social set's ad account (NRC-51), all PAUSED: nothing delivers until a second person activates it. Checks first: post PUBLISHED, NRC-12 approval still fresh, study recruiting with a monthly spend cap (the IRB number is optional, NRC-65), ad account manageable, audience (NRC-53 seam), budget and dates, cap. A failed or unknown Meta step is returned as state FAILED or UNKNOWN (retry or reconcile). The same Idempotency-Key and body return the original with Idempotent-Replayed: true and call Meta again never.",
         "operationId": "create_ad_run",
         "security": [
           {
@@ -8940,7 +8940,7 @@
           "ads"
         ],
         "summary": "Activate a PAUSED ad (second person, approval:decide)",
-        "description": "Requires If-Match. Not the person who created it (403 SECOND_PERSON_REQUIRED). Re-checks the stop, the approval, recruitment, IRB number, cap and ad account, then sets ad, ad set and campaign ACTIVE on Meta. Who and when are recorded.",
+        "description": "Requires If-Match. Not the person who created it (403 SECOND_PERSON_REQUIRED). Re-checks the stop, the approval, recruitment, the spend cap and ad account, then sets ad, ad set and campaign ACTIVE on Meta. Who and when are recorded.",
         "operationId": "activate_ad_run",
         "security": [
           {
@@ -10346,7 +10346,7 @@
         "tags": [
           "ads"
         ],
-        "summary": "A study's IRB number and monthly ad spend cap",
+        "summary": "A study's monthly ad spend cap and optional IRB number",
         "operationId": "get_study_ad_settings",
         "security": [
           {
@@ -10434,8 +10434,8 @@
         "tags": [
           "ads"
         ],
-        "summary": "Set a study's IRB number and monthly ad spend cap (tenant admin)",
-        "description": "The first write needs no If-Match; changing them needs it. The cap is in the ad account currency's basic unit (cents for USD) per calendar month (UTC).",
+        "summary": "Set a study's monthly ad spend cap and optional IRB number (tenant admin)",
+        "description": "The first write needs no If-Match; changing them needs it. The cap is in the ad account currency's basic unit (cents for USD) per calendar month (UTC). The IRB number is optional (NRC-65): omit it, or send null or blank, when the study has none; a PUT without it clears a stored one. Ads never wait for it.",
         "operationId": "put_study_ad_settings",
         "security": [
           {
@@ -21509,7 +21509,7 @@
           "exclude_own": {
             "type": "boolean",
             "title": "Exclude Own",
-            "description": "Leave out versions the caller wrote or generated.",
+            "description": "Leave out versions the caller wrote or generated. A caller acting alone in one-person mode (acts_alone in /context) may approve those, so leaves this off.",
             "default": false
           },
           "due_before": {
@@ -21817,7 +21817,7 @@
           "is_own": {
             "type": "boolean",
             "title": "Is Own",
-            "description": "The caller wrote a version up to this one or generated its image, so approving it would be refused (SELF_APPROVAL_NOT_ALLOWED)."
+            "description": "The caller wrote a version up to this one or generated its image, so approving it would be refused (SELF_APPROVAL_NOT_ALLOWED), unless the caller acts alone in one-person mode (acts_alone in /context), who may approve their own."
           }
         },
         "type": "object",
@@ -24074,6 +24074,16 @@
             "type": "array",
             "title": "Capabilities"
           },
+          "one_person_mode": {
+            "type": "boolean",
+            "title": "One Person Mode",
+            "description": "The tenant lets one login holding every capability approve and activate its own work (NRC-65). Off unless an operator turned it on."
+          },
+          "acts_alone": {
+            "type": "boolean",
+            "title": "Acts Alone",
+            "description": "One-person mode is on and this login holds every capability: it may approve its own post, activate or resume its own ads, approve its own budget change and approve and activate its own rule bundle. False means a second person is needed as before."
+          },
           "studies": {
             "items": {
               "$ref": "#/components/schemas/StudySnapshotRead"
@@ -24120,6 +24130,8 @@
           "tenant_name",
           "roles",
           "capabilities",
+          "one_person_mode",
+          "acts_alone",
           "studies",
           "languages",
           "post_formats",
@@ -29711,6 +29723,18 @@
           "validity_days": {
             "type": "integer",
             "title": "Validity Days"
+          },
+          "one_person_mode": {
+            "type": "boolean",
+            "title": "One Person Mode",
+            "description": "The approver acted alone in one-person mode (NRC-65), so separation was not required of them.",
+            "default": false
+          },
+          "self_approved": {
+            "type": "boolean",
+            "title": "Self Approved",
+            "description": "APPROVE by one of the content's authors: only possible in one-person mode, or where separation is switched off (local and demo).",
+            "default": false
           }
         },
         "type": "object",
@@ -34747,8 +34771,16 @@
             "title": "Study Id"
           },
           "irb_number": {
-            "type": "string",
-            "title": "Irb Number"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Irb Number",
+            "description": "Null when the study has no IRB number."
           },
           "monthly_spend_cap": {
             "type": "integer",
@@ -34787,10 +34819,17 @@
       "StudyAdSettingsWrite": {
         "properties": {
           "irb_number": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9 ./_-]{1,63}$",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9 ./_-]{1,63}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Irb Number",
-            "description": "The study's IRB number as on its approval letter."
+            "description": "NRC-65: optional. The study's IRB number as on its approval letter; leave it out (or send null or blank) when the study has none. Ads never wait for it."
           },
           "monthly_spend_cap": {
             "type": "integer",
@@ -34809,7 +34848,6 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "irb_number",
           "monthly_spend_cap",
           "currency"
         ],
@@ -35434,6 +35472,16 @@
             },
             "type": "array",
             "title": "Capabilities"
+          },
+          "one_person_mode": {
+            "type": "boolean",
+            "title": "One Person Mode",
+            "description": "The tenant lets one login holding every capability approve and activate its own work (NRC-65). Off unless an operator turned it on."
+          },
+          "acts_alone": {
+            "type": "boolean",
+            "title": "Acts Alone",
+            "description": "One-person mode is on and this login holds every capability: it may approve its own post, activate or resume its own ads, approve its own budget change and approve and activate its own rule bundle. False means a second person is needed as before."
           }
         },
         "type": "object",
@@ -35441,7 +35489,9 @@
           "tenant_id",
           "tenant_name",
           "roles",
-          "capabilities"
+          "capabilities",
+          "one_person_mode",
+          "acts_alone"
         ],
         "title": "TenantMembershipRead"
       },
