@@ -27,6 +27,7 @@ FOREIGN_KEYS_WITHOUT_TENANT: Final = {
     "fk_jobs_creative_id_creative_versions",
     "fk_approvals_creative_id_creative_versions",
     "fk_publications_creative_id_creative_versions",
+    "fk_publication_batches_creative_id_creative_versions",
     # Same for validation-only (NRC-40): (tenant_id, creative_id) -> client_creatives.
     "fk_validation_reports_creative_id_client_creative_versions",
     "fk_correction_proposals_creative_id_client_creative_versions",
