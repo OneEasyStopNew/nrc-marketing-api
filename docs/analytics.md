@@ -4,11 +4,13 @@ Backend for the NRC-46 dashboards: generation, validation and social-post figure
 reports how fresh it is. A figure the API can't produce yet comes back as `unavailable` with a
 reason and the tickets it waits on. It is never sent as zero.
 
-Contract: `contracts/openapi.json` (tag `analytics`). Examples: `contracts/examples/analytics.json`.
+Contract: `contracts/openapi.json` (tag `analytics`). Examples: `contracts/examples/analytics.json`
+and, for exports, `contracts/examples/analytics_exports.json`.
 
 ## Endpoints
 
-All are `GET`, read-only, under `/v1/marketing/analytics`, and need `X-Tenant-Id`.
+The reads are `GET`, under `/v1/marketing/analytics`, and need `X-Tenant-Id`. Exports are
+further down.
 
 | Path | What |
 |---|---|
@@ -47,7 +49,8 @@ Access:
 - Queries are bounded: at most 366 days, top-N lists (10 failure codes, 20 models, 20 rule
   issues, 10 gap rules), and the indexes `(tenant_id, created_at)` on `jobs` and
   `validation_runs` (migration `c4e8a2f61d37`, built `CONCURRENTLY`).
-- No new tables or grants: `marketing_app` already reads all four sources.
+- The reads need no new tables or grants: `marketing_app` already reads all four sources. Exports
+  add `analytics_exports` (migration `301954e06776`).
 
 ## Freshness (`sources`)
 
@@ -107,10 +110,66 @@ Each item below is sent as `unavailable` with these `depends_on` values.
 | `social.publications` | NRC-14, NRC-15 | Count confirmed publications only. Scheduled, processing, manual handoff and UNKNOWN never count as published |
 | `social.engagement` | NRC-14/15 plus the connectors (NRC-33 to NRC-38) and provider access | Insights poll per connected account: bounded backfill, cursors, dedupe, per-account rate budget. Store metric, unit, window/time zone, API version, collection time and completeness. A missing permission or delayed metric is null, never 0 |
 | `social.cost_per_published_post` | NRC-42 and NRC-14/15 | Needs confirmed publications and per-post usage with reuse allocation |
-| Async exports, retention policy | Not built | Planned with the NRC-46 export work |
 
 When a section goes live, its type changes from `Unavailable` to `<Section> | Unavailable`
 (discriminated by `status`), so the frontend's `status` check keeps working.
+
+## Exports
+
+Prabhu, 10 Dec: the export API is NRC-45, the button and screen NRC-46. An export is a file of
+the same three responses the reads return, built in the background.
+
+| Call | What |
+|---|---|
+| `POST /exports` | Same filters as the reads (`from_date`, `to_date`, `time_zone`, `study_id`) in the body, plus `format` (`csv` default, or `json`). Needs `Idempotency-Key`. Answers 202 with the export in state `queued` and a `Location` header |
+| `GET /exports/{id}` | State: `queued`, `running`, `ready`, `failed` (with `failure_code`) or `expired` |
+| `GET /exports/{id}/download` | Ready only: a presigned link (5 minutes by default, never past the export's expiry) plus file name, size and SHA-256. 409 `ANALYTICS_EXPORT_NOT_READY` (details.state) before that, 410 `ANALYTICS_EXPORT_EXPIRED` after |
+
+Example: Asha (admin) exports November for both her studies as CSV. She polls until `ready`,
+opens the link, and gets `nrc-analytics-2026-11-01-to-2026-11-30.csv`. A week later the link
+call answers 410 and the hourly sweep has deleted the file.
+
+What is in the file:
+
+- `json`: `{"export": {...filters, study_count, includes_spend, as_of}, "generation": ...,
+  "validation": ..., "social": ...}`, each exactly what the read endpoint returns for those
+  filters (a test compares them, `as_of` aside).
+- `csv`: one row per figure, columns `report, section, item, metric, value`. List entries are
+  named in `item` (a day, `provider/model`, a rule id). Null is an empty cell, never 0.
+  Unavailable sections keep their `status`, `reason` and `depends_on` rows. Estimated and
+  provider-reported spend are separate rows; `spend.confirmed_billed` stays unavailable.
+  Text that starts with `=`, `+`, `-` or `@` gets a leading `'` so spreadsheets don't run it.
+- Aggregates and filters only: no person's id or name, not even the requester's.
+
+Scope and access:
+
+- Same capability as the reads (`analytics:read`). The studies and spend visibility are fixed
+  when the export is requested: spend is in the file only if the requester had `spend:read`.
+- Only the requester sees an export, and only while their studies (and `spend:read`, if the
+  file holds spend) still cover it. Anyone else in the tenant, or the same person in another
+  tenant, gets 404. A non-member of the tenant gets 403.
+- At most `ANALYTICS_EXPORT_MAX_ACTIVE_PER_TENANT` (3) queued or running per tenant; the next
+  gets 429 `ANALYTICS_EXPORT_LIMIT_REACHED` (retryable).
+
+How it runs:
+
+- The request writes the `analytics_exports` row and an outbox event
+  (`analytics_export.run`, no job) in one transaction. The connector worker leases it like any
+  other event, binds the tenant (RLS), commits `running`, computes the figures with the same
+  services as the reads, stores the file in the media bucket under
+  `analytics-exports/<tenant>/<export>.<csv|json>` and marks it `ready` with `expires_at`.
+- Retries: a storage failure is retried with backoff up to `WORKER_EVENT_MAX_ATTEMPTS` (5),
+  then `failed` / `STORAGE_UNAVAILABLE`. A crashed run's lease expires and counts as a failed
+  attempt; at the cap it is `failed` / `ATTEMPTS_EXHAUSTED`. The key is fixed per export, so a
+  retry overwrites its own file, and a redelivered event finds the export done and changes
+  nothing. A replayed POST returns the same export (`Idempotent-Replayed: true`).
+- Retention: `ANALYTICS_EXPORT_RETENTION_SECONDS` (7 days, at most 30). A ready export past it
+  reads as `expired` at once. The sweep (`python -m app.workers.analytics_exports`, CronJob
+  `analyticsExportSweep`, hourly, off by default) marks it expired and deletes every version
+  of the file; a failed delete is retried next run.
+- Deploying the sweep needs a Pod Identity role with `s3:ListBucketVersions` and
+  `s3:DeleteObjectVersion` on `analytics-exports/` (Prabhu). The worker already writes to the
+  media bucket.
 
 ## Eight-network metric map (`social.channel_capabilities`)
 
@@ -158,3 +217,8 @@ Still open in the provider docs, each marked `unverified`:
   after, and a validation replay.
 - Reconciliation of spend with `provider_spend` (SIMULATED provider).
 - Unavailable sections, the eight-network map, and the example drift check.
+
+`tests/test_analytics_exports.py` covers request to worker to ready to download, the JSON
+matching the reads, spend kept apart and nulls left empty in the CSV, spend left out without
+`spend:read`, cross-tenant 404/403, expiry on read and by the sweep, a storage outage, a crashed
+run given up, idempotent retries (one row, one event, one file version) and the tenant limit.

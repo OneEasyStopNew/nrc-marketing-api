@@ -17226,6 +17226,353 @@
         }
       }
     },
+    "/v1/marketing/analytics/exports": {
+      "post": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "Request a file of the analytics figures (CSV or JSON), built in the background",
+        "description": "Takes the read endpoints' filters. Returns at once in state queued; poll the Location URL until ready, then call download. The file holds the same aggregates as /analytics/generation, /validation and /social for your studies (and provider spend only with spend:read), and no personal data. A retry with the same Idempotency-Key and body returns the original export with Idempotent-Replayed: true.",
+        "operationId": "create_analytics_export",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnalyticsExportCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsExportRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid filters (VALIDATION_FAILED), or UNKNOWN_TIME_ZONE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "study_id is not one of your studies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency-Key reused with another body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "ANALYTICS_EXPORT_LIMIT_REACHED: too many exports queued or running for the tenant (retryable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Export storage is not configured.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/analytics/exports/{export_id}": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "An analytics export's state",
+        "description": "queued, running, ready, failed or expired. Only the requester sees an export, and only while their studies (and spend:read, if it holds spend) still cover it.",
+        "operationId": "get_analytics_export",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Export Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsExportRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such export of yours in this tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/analytics/exports/{export_id}/download": {
+      "get": {
+        "tags": [
+          "analytics"
+        ],
+        "summary": "A short-lived link to a ready export's file",
+        "description": "The link is valid for ANALYTICS_EXPORT_URL_TTL_SECONDS at most and never past the export's expiry; ask again for a fresh one. Do not store or log it.",
+        "operationId": "download_analytics_export",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "export_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Export Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsExportDownload"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such export of yours in this tenant.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "ANALYTICS_EXPORT_NOT_READY: details.state is queued, running or failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "ANALYTICS_EXPORT_EXPIRED: request a new one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Export storage is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/client-creatives": {
       "post": {
         "tags": [
@@ -20900,6 +21247,274 @@
           "reason"
         ],
         "title": "AdjudicationCreate"
+      },
+      "AnalyticsExportCreate": {
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date",
+            "description": "First local day counted, e.g. 2026-11-01."
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date",
+            "title": "To Date",
+            "description": "Last local day counted (inclusive)."
+          },
+          "time_zone": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_+\\-/]{0,63}$",
+            "title": "Time Zone",
+            "description": "IANA time zone the days are in, e.g. Asia/Kolkata, America/New_York or UTC. Required: the API never guesses the viewer's zone.",
+            "examples": [
+              "Asia/Kolkata"
+            ]
+          },
+          "study_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Id",
+            "description": "Only this study. Without it, every study you can access."
+          },
+          "format": {
+            "$ref": "#/components/schemas/ExportFormat",
+            "description": "csv: one row per figure (report, section, item, metric, value). json: the three analytics responses as the read endpoints return them.",
+            "default": "csv"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "from_date",
+          "to_date",
+          "time_zone"
+        ],
+        "title": "AnalyticsExportCreate"
+      },
+      "AnalyticsExportDownload": {
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Export Id"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ExportFormat"
+          },
+          "file_name": {
+            "type": "string",
+            "title": "File Name",
+            "examples": [
+              "nrc-analytics-2026-11-01-to-2026-11-30.csv"
+            ]
+          },
+          "download_url": {
+            "type": "string",
+            "title": "Download Url",
+            "description": "Short-lived; do not store or log it."
+          },
+          "download_url_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Download Url Expires At"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "When the export itself expires."
+          }
+        },
+        "type": "object",
+        "required": [
+          "export_id",
+          "format",
+          "file_name",
+          "download_url",
+          "download_url_expires_at",
+          "size_bytes",
+          "checksum_sha256",
+          "expires_at"
+        ],
+        "title": "AnalyticsExportDownload"
+      },
+      "AnalyticsExportFilters": {
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "format": "date",
+            "title": "From Date"
+          },
+          "to_date": {
+            "type": "string",
+            "format": "date",
+            "title": "To Date"
+          },
+          "time_zone": {
+            "type": "string",
+            "title": "Time Zone"
+          },
+          "study_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "from_date",
+          "to_date",
+          "time_zone",
+          "study_id"
+        ],
+        "title": "AnalyticsExportFilters"
+      },
+      "AnalyticsExportRead": {
+        "properties": {
+          "export_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Export Id"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ExportState",
+            "description": "queued, running, ready (download it), failed (request a new one) or expired (past its retention; the file is deleted)."
+          },
+          "format": {
+            "$ref": "#/components/schemas/ExportFormat"
+          },
+          "filters": {
+            "$ref": "#/components/schemas/AnalyticsExportFilters"
+          },
+          "study_count": {
+            "type": "integer",
+            "title": "Study Count",
+            "description": "Studies the figures cover, fixed when requested."
+          },
+          "includes_spend": {
+            "type": "boolean",
+            "title": "Includes Spend",
+            "description": "Whether provider spend is in the file (the requester had spend:read)."
+          },
+          "failure_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Code",
+            "description": "Why it failed, e.g. ATTEMPTS_EXHAUSTED or STORAGE_UNAVAILABLE."
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes",
+            "description": "Set once ready."
+          },
+          "checksum_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checksum Sha256",
+            "description": "Hex SHA-256 of the file, once ready."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At",
+            "description": "When the file is deleted (ANALYTICS_EXPORT_RETENTION_SECONDS after it was ready). Null until ready."
+          }
+        },
+        "type": "object",
+        "required": [
+          "export_id",
+          "state",
+          "format",
+          "filters",
+          "study_count",
+          "includes_spend",
+          "failure_code",
+          "size_bytes",
+          "checksum_sha256",
+          "created_at",
+          "started_at",
+          "completed_at",
+          "expires_at"
+        ],
+        "title": "AnalyticsExportRead"
       },
       "AnalyticsNetwork": {
         "type": "string",
@@ -25988,6 +26603,14 @@
         "title": "ExecutionState",
         "description": "Execution state of a job. It says nothing about whether content passed validation."
       },
+      "ExportFormat": {
+        "type": "string",
+        "enum": [
+          "csv",
+          "json"
+        ],
+        "title": "ExportFormat"
+      },
       "ExportManifest": {
         "properties": {
           "status": {
@@ -26063,6 +26686,17 @@
         ],
         "title": "ExportManifest",
         "description": "A review draft. It carries no approval and causes no publication."
+      },
+      "ExportState": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "ready",
+          "failed",
+          "expired"
+        ],
+        "title": "ExportState"
       },
       "ExtractionCode": {
         "type": "string",

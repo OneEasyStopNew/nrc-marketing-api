@@ -209,6 +209,15 @@ class Settings(RetrievalSettings):
     worker_max_events_per_run: int = Field(default=10, ge=1, le=100)
     # Retry delay for an event whose job has no handler (e.g. a kind deployed before its worker).
     worker_no_handler_retry_seconds: float = Field(default=60, gt=0, le=3600)
+    # Failed runs of an event that has no job (analytics exports) before it is given up.
+    worker_event_max_attempts: int = Field(default=5, ge=1, le=20)
+    # Analytics exports (NRC-45). Files are kept this long after they are built (default 7 days,
+    # at most 30), then the sweep deletes them. A tenant may have this many queued or running.
+    analytics_export_retention_seconds: int = Field(default=604_800, ge=3600, le=2_592_000)
+    analytics_export_max_active_per_tenant: int = Field(default=3, ge=1, le=20)
+    # Download links share the 15-minute S3 cap; exports expired per sweep run.
+    analytics_export_url_ttl_seconds: int = Field(default=300, ge=60, le=900)
+    analytics_export_sweep_batch_size: int = Field(default=100, ge=1, le=100)
     higgsfield_base_url: str = "https://api.higgsfield.ai"
     # The default image model, used when a job names none.
     higgsfield_model: str | None = None

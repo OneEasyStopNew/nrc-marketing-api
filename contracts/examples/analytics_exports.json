@@ -1,0 +1,185 @@
+{
+  "_note": "NRC-45 sample exchanges for asynchronous analytics exports (NRC-46 export button). All data is synthetic. Validated against the API schemas by tests/test_contract.py. Flow: POST, poll the Location URL until state is ready, then GET download for a short-lived link.",
+  "_csv_sample": [
+    "report,section,item,metric,value",
+    "export,export,,export_id,5b8f6c1e-3a2d-4e7f-9b10-6c4d2e8a7f31",
+    "export,export,,time_zone,Asia/Kolkata",
+    "export,export,,study_id,",
+    "generation,totals,,jobs,42",
+    "generation,totals,,success_rate,0.9024",
+    "generation,daily,2026-11-01,succeeded,3",
+    "generation,spend,,provider_reported_usd,1.840000",
+    "generation,spend,,estimate_only_usd,1.692000",
+    "generation,spend.confirmed_billed,,status,unavailable",
+    "generation,spend.confirmed_billed,,depends_on,NRC-42",
+    "validation,totals,,pass_rate,",
+    "social,engagement,,status,unavailable"
+  ],
+  "create": {
+    "request": "POST /v1/marketing/analytics/exports  Idempotency-Key: export-2026-11-0001  body: {\"from_date\": \"2026-11-01\", \"to_date\": \"2026-11-30\", \"time_zone\": \"Asia/Kolkata\", \"format\": \"csv\"}  (an admin: has spend:read). Location: /v1/marketing/analytics/exports/5b8f6c1e-3a2d-4e7f-9b10-6c4d2e8a7f31",
+    "status": 202,
+    "schema": "AnalyticsExportRead",
+    "body": {
+      "export_id": "5b8f6c1e-3a2d-4e7f-9b10-6c4d2e8a7f31",
+      "state": "queued",
+      "format": "csv",
+      "filters": {
+        "from_date": "2026-11-01",
+        "to_date": "2026-11-30",
+        "time_zone": "Asia/Kolkata",
+        "study_id": null
+      },
+      "study_count": 2,
+      "includes_spend": true,
+      "failure_code": null,
+      "size_bytes": null,
+      "checksum_sha256": null,
+      "created_at": "2026-12-10T05:30:12.481920Z",
+      "started_at": null,
+      "completed_at": null,
+      "expires_at": null
+    }
+  },
+  "running": {
+    "request": "GET /v1/marketing/analytics/exports/5b8f6c1e-3a2d-4e7f-9b10-6c4d2e8a7f31",
+    "status": 200,
+    "schema": "AnalyticsExportRead",
+    "body": {
+      "export_id": "5b8f6c1e-3a2d-4e7f-9b10-6c4d2e8a7f31",
+      "state": "running",
+      "format": "csv",
+      "filters": {
+        "from_date": "2026-11-01",
+        "to_date": "2026-11-30",
+        "time_zone": "Asia/Kolkata",
+        "study_id": null
+      },
+      "study_count": 2,
+      "includes_spend": true,
+      "failure_code": null,
+      "size_bytes": null,
+      "checksum_sha256": null,
+      "created_at": "2026-12-10T05:30:12.481920Z",
+      "started_at": "2026-12-10T05:30:13.902117Z",
+      "completed_at": null,
+      "expires_at": null
+    }
+  },
+  "ready": {
+    "request": "GET /v1/marketing/analytics/exports/5b8f6c1e-3a2d-4e7f-9b10-6c4d2e8a7f31",
+    "status": 200,
+    "schema": "AnalyticsExportRead",
+    "body": {
+      "export_id": "5b8f6c1e-3a2d-4e7f-9b10-6c4d2e8a7f31",
+      "state": "ready",
+      "format": "csv",
+      "filters": {
+        "from_date": "2026-11-01",
+        "to_date": "2026-11-30",
+        "time_zone": "Asia/Kolkata",
+        "study_id": null
+      },
+      "study_count": 2,
+      "includes_spend": true,
+      "failure_code": null,
+      "size_bytes": 48213,
+      "checksum_sha256": "9f2c4b7e1a8d3f6c0b5e2a9d4c7f1e8b3a6d0c9f2e5b8a1d4c7e0f3a6b9c2d5e",
+      "created_at": "2026-12-10T05:30:12.481920Z",
+      "started_at": "2026-12-10T05:30:13.902117Z",
+      "completed_at": "2026-12-10T05:30:15.118406Z",
+      "expires_at": "2026-12-17T05:30:15.118406Z"
+    }
+  },
+  "download": {
+    "request": "GET /v1/marketing/analytics/exports/5b8f6c1e-3a2d-4e7f-9b10-6c4d2e8a7f31/download",
+    "status": 200,
+    "schema": "AnalyticsExportDownload",
+    "body": {
+      "export_id": "5b8f6c1e-3a2d-4e7f-9b10-6c4d2e8a7f31",
+      "format": "csv",
+      "file_name": "nrc-analytics-2026-11-01-to-2026-11-30.csv",
+      "download_url": "https://nrc-stg-media.s3.amazonaws.com/analytics-exports/synthetic?X-Amz-Signature=synthetic",
+      "download_url_expires_at": "2026-12-10T05:36:02Z",
+      "size_bytes": 48213,
+      "checksum_sha256": "9f2c4b7e1a8d3f6c0b5e2a9d4c7f1e8b3a6d0c9f2e5b8a1d4c7e0f3a6b9c2d5e",
+      "expires_at": "2026-12-17T05:30:15.118406Z"
+    }
+  },
+  "failed": {
+    "request": "GET /v1/marketing/analytics/exports/5b8f6c1e-3a2d-4e7f-9b10-6c4d2e8a7f31",
+    "status": 200,
+    "schema": "AnalyticsExportRead",
+    "body": {
+      "export_id": "5b8f6c1e-3a2d-4e7f-9b10-6c4d2e8a7f31",
+      "state": "failed",
+      "format": "csv",
+      "filters": {
+        "from_date": "2026-11-01",
+        "to_date": "2026-11-30",
+        "time_zone": "Asia/Kolkata",
+        "study_id": null
+      },
+      "study_count": 2,
+      "includes_spend": true,
+      "failure_code": "STORAGE_UNAVAILABLE",
+      "size_bytes": null,
+      "checksum_sha256": null,
+      "created_at": "2026-12-10T05:30:12.481920Z",
+      "started_at": "2026-12-10T05:30:13.902117Z",
+      "completed_at": "2026-12-10T05:34:41.270385Z",
+      "expires_at": null
+    }
+  },
+  "not_ready": {
+    "request": "GET /v1/marketing/analytics/exports/5b8f6c1e-3a2d-4e7f-9b10-6c4d2e8a7f31/download  (still running)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "ANALYTICS_EXPORT_NOT_READY",
+      "message": "This export has no file to download.",
+      "request_id": "req-synthetic-0045",
+      "details": {
+        "state": "running"
+      },
+      "retryable": false
+    }
+  },
+  "expired": {
+    "request": "GET /v1/marketing/analytics/exports/5b8f6c1e-3a2d-4e7f-9b10-6c4d2e8a7f31/download  (after expires_at)",
+    "status": 410,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "ANALYTICS_EXPORT_EXPIRED",
+      "message": "This export has expired. Request a new one.",
+      "request_id": "req-synthetic-0045",
+      "details": null,
+      "retryable": false
+    }
+  },
+  "limit": {
+    "request": "POST /v1/marketing/analytics/exports  (three already queued or running)",
+    "status": 429,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "ANALYTICS_EXPORT_LIMIT_REACHED",
+      "message": "Too many exports are being prepared. Try again when one is ready.",
+      "request_id": "req-synthetic-0045",
+      "details": {
+        "limit": 3
+      },
+      "retryable": true
+    }
+  },
+  "other_tenant": {
+    "request": "GET /v1/marketing/analytics/exports/5b8f6c1e-3a2d-4e7f-9b10-6c4d2e8a7f31  X-Tenant-Id: <another tenant you belong to>",
+    "status": 404,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "NOT_FOUND",
+      "message": "Export not found.",
+      "request_id": "req-synthetic-0045",
+      "details": null,
+      "retryable": false
+    }
+  }
+}

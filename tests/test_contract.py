@@ -26,6 +26,7 @@ from app.schemas.ad_runs import (
 )
 from app.schemas.ad_spend import AdCampaignPage, AdPage, AdSpendSummaryRead, AdSpendSyncRequestRead
 from app.schemas.analytics import GenerationAnalytics, SocialAnalytics, ValidationAnalytics
+from app.schemas.analytics_exports import AnalyticsExportDownload, AnalyticsExportRead
 from app.schemas.approvals import ApprovalHistory, ApprovalManifestRead, ApprovalRead
 from app.schemas.assets import ArchiveState, AssetRead, MediaPage
 from app.schemas.channel_accounts import (
@@ -132,6 +133,8 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         AdRunRead,
         AdSpendSummaryRead,
         AdSpendSyncRequestRead,
+        AnalyticsExportDownload,
+        AnalyticsExportRead,
         ApprovalHistory,
         ApprovalManifestRead,
         ApprovalPage,

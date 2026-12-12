@@ -246,6 +246,37 @@ uploadCleanup:
   nodeSelector: {}
   tolerations: []
 
+# Analytics export sweep (NRC-45, templates/analytics-export-sweep-cronjob.yaml): a CronJob that
+# runs `python -m app.workers.analytics_exports` once per schedule as marketing_worker
+# (WORKER_DATABASE_URL from secrets.worker). It expires analytics exports past
+# ANALYTICS_EXPORT_RETENTION_SECONDS and deletes their files. Off by default: it needs its own Pod
+# Identity role with s3:ListBucketVersions on the media bucket (prefix analytics-exports/) and
+# s3:DeleteObjectVersion on analytics-exports/*. Until it runs, expired exports are refused on
+# read but their files stay in the bucket.
+analyticsExportSweep:
+  enabled: false
+  # CronJob name; empty means <release>-analytics-export-sweep.
+  name: ""
+  # Hourly, off the hour. Retention is days, so an hour's lag is fine.
+  schedule: "43 * * * *"
+  timeZone: Etc/UTC
+  # A run missed by more than this (cluster down, previous run still going) is skipped.
+  startingDeadlineSeconds: 600
+  # One run handles at most ANALYTICS_EXPORT_SWEEP_BATCH_SIZE exports; the next run continues.
+  activeDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  serviceAccount:
+    # Its own account, so only this job's AWS role may delete export file versions.
+    create: true
+    name: nrc-marketing-analytics-export-sweep
+    annotations: {}
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 256Mi}
+  nodeSelector: {}
+  tolerations: []
+
 # Ad spend sync (NRC-54, templates/ad-spend-sync-cronjob.yaml): a CronJob that runs one pass of
 # `python -m app.workers.ad_spend` per schedule and exits: it reads spend and results from Meta for
 # every ad account that is due, one after another, as marketing_worker. Needs secrets.adSpend (the
