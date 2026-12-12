@@ -84,3 +84,16 @@ JWKS, Bedrock, Higgsfield and its output CDN) and the node's Pod Identity agent 
     - {protocol: TCP, port: {{ .podIdentityAgent.port }}}
 {{- end }}
 {{- end -}}
+
+{{/* ADS_MODE=simulator keeps every ad object in one API process's memory, so create, activate
+and pause must reach the same pod: refuse more than one API replica or an HPA (Vishnu, #111). */}}
+{{- define "nrc.adsSimulatorGuard" -}}
+{{- if eq (toString (.Values.env.ADS_MODE | default "off")) "simulator" -}}
+{{- if .Values.api.hpa.enabled -}}
+{{- fail "ADS_MODE=simulator keeps ad objects in one API pod's memory: api.hpa.enabled must be false" -}}
+{{- end -}}
+{{- if ne (int .Values.api.replicas) 1 -}}
+{{- fail (printf "ADS_MODE=simulator keeps ad objects in one API pod's memory: api.replicas must be 1, not %v" .Values.api.replicas) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

@@ -96,6 +96,12 @@ uv run python -m scripts.import_study_snapshot --tenant-id <tenant-uuid> --file 
   language gets the next version and this file's approval. The API returns the records as
   `approved_claim_records` and
   `required_disclosure_records` next to the plain text lists.
+- Three optional facts drive the "Needs IRB" flag on validation runs: `sponsor` (the sponsor's
+  name), `irb_terms` (up to 50 names of the study's own product or laboratory) and
+  `irb_review_every_post` (true flags every post of the study, with no word). Left out, they are
+  null, empty and false. A post naming the sponsor or a term gets the flag with the words found;
+  it never blocks a post. Changing one needs a new `source_ref`, like any fact, and a new snapshot
+  version re-validates and makes earlier approvals stale.
 - Each snapshot keeps the `title` it was approved with. A new version with another title renames
   the study, but older versions in the history (and drafts pinned to them) keep their own title.
   Imported snapshots show `study_title_source: "source"`. Snapshots stored before titles were
