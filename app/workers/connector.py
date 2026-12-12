@@ -127,9 +127,11 @@ from app.services.providers.text_judge import (
     suggestion_judge_from_settings,
     text_judge_from_settings,
 )
+from app.services.providers.validation_cost import capped_judge, capped_ocr
 from app.services.publications import PUBLICATION_EVENT
 from app.services.spend import usd_micros as _usd_micros
 from app.services.storage import ObjectStorage
+from app.services.validation_spend import JobSpendLedger
 from app.services.validations import (
     IMAGE_JOB_KIND,
     TEXT_SUGGESTION_JOB_KIND,
@@ -251,6 +253,9 @@ class Step:
     event_attempts: int
     # Renews this worker's lease; raises LeaseLostError if another worker owns the event.
     heartbeat: Callable[[AsyncSession], Awaitable[None]]
+    # Sessions for writes that must outlive the step's transaction: the validation spend
+    # ledger reserves and settles each paid call in its own (app.services.validation_spend).
+    sessions: async_sessionmaker[AsyncSession]
     # Where finished clips go; None parks them at the provider result, like the image sink.
     video_sink: GeneratedVideoSink | None = None
 
@@ -772,6 +777,10 @@ class ValidationJobHandler:
 
     async def handle(self, db: AsyncSession, job: Job, step: Step) -> float | None:
         judge, suggestion_judge, provider = self._dependencies(step.settings)
+        if step.settings.validation_model_mode == "live":
+            cap, ledger = _spend_guard(step, job)
+            judge = capped_judge(judge, cap, ledger)
+            suggestion_judge = capped_judge(suggestion_judge, cap, ledger)
         try:
             if job.kind == TEXT_SUGGESTION_JOB_KIND:
                 return await text_suggestions.run(
@@ -842,13 +851,19 @@ class ImageValidationHandler:
 
     async def handle(self, db: AsyncSession, job: Job, step: Step) -> float | None:
         deps = self._dependencies(step.settings)
+        ocr, text_judge, image_judge = deps.ocr, deps.text_judge, deps.image_judge
+        if step.settings.image_validation_mode == "live":
+            cap, ledger = _spend_guard(step, job)
+            ocr = capped_ocr(ocr, cap, ledger)
+            text_judge = capped_judge(text_judge, cap, ledger)
+            image_judge = capped_judge(image_judge, cap, ledger)
         try:
             return await image_validation_jobs.run(
                 db,
                 job,
-                ocr=deps.ocr,
-                text_judge=deps.text_judge,
-                image_judge=deps.image_judge,
+                ocr=ocr,
+                text_judge=text_judge,
+                image_judge=image_judge,
                 storage=deps.storage,
                 context_provider=deps.context_provider,
                 settings=step.settings,
@@ -888,6 +903,19 @@ class ImageValidationHandler:
                 ),
             )
         return self._built[1]
+
+
+def _spend_guard(step: Step, job: Job) -> tuple[int, JobSpendLedger]:
+    # Live validation only: the per-check cap, and the ledger that reserves each of this job's
+    # paid calls against that cap and the tenant's daily budget before it is made.
+    cap = _usd_micros(step.settings.validation_max_cost_usd_per_check)
+    return cap, JobSpendLedger(
+        step.sessions,
+        job.tenant_id,
+        job.id,
+        cap_usd_micros=cap,
+        budget_usd_micros=_usd_micros(step.settings.validation_daily_budget_usd_per_tenant),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1365,6 +1393,7 @@ async def _handle_event(
         run.now or datetime.now(UTC),
         leased.attempts,
         heartbeat,
+        run.sessions,
         run.video_sink,
     )
     try:

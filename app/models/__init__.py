@@ -8,6 +8,7 @@ from app.models.assets import Asset, AssetArchiveEvent
 from app.models.channel_accounts import ChannelAccount, MetaConnectSession
 from app.models.context_manifests import ContextManifestRecord
 from app.models.creatives import Creative, CreativeVersion
+from app.models.data_deletion import DataDeletionRequest
 from app.models.idempotency import IdempotencyRecord
 from app.models.jobs import CreditReservation, Job, JobOperatorAction, OutboxEvent, ProviderSpend
 from app.models.linkedin import LinkedInConnectSession
@@ -24,10 +25,12 @@ from app.models.policy_graph import (
     PolicySource,
     PolicySourceClause,
 )
+from app.models.post_insights import PostInsightCollection, PostInsightMetric
 from app.models.publications import (
     Publication,
     PublicationAccountBackoff,
     PublicationAttempt,
+    PublicationBatch,
     PublicationItem,
     TenantPublishingPause,
 )
@@ -59,7 +62,13 @@ from app.models.validation_only import (
     UsageEvent,
     ValidationReport,
 )
-from app.models.validations import TextSuggestion, TextValidationSet, ValidationRun
+from app.models.validations import (
+    TextSuggestion,
+    TextValidationSet,
+    ValidationRun,
+    ValidationSpend,
+)
+from app.models.x import XConnectSession
 from app.models.youtube import YouTubeConnectSession
 
 __all__ = [
@@ -86,6 +95,7 @@ __all__ = [
     "Creative",
     "CreativeVersion",
     "CreditReservation",
+    "DataDeletionRequest",
     "IdempotencyRecord",
     "Job",
     "JobOperatorAction",
@@ -107,10 +117,13 @@ __all__ = [
     "PolicyRuleWording",
     "PolicySource",
     "PolicySourceClause",
+    "PostInsightCollection",
+    "PostInsightMetric",
     "ProviderSpend",
     "Publication",
     "PublicationAccountBackoff",
     "PublicationAttempt",
+    "PublicationBatch",
     "PublicationItem",
     "SocialAccessEvent",
     "SocialEntitlement",
@@ -134,5 +147,7 @@ __all__ = [
     "UsageEvent",
     "ValidationReport",
     "ValidationRun",
+    "ValidationSpend",
+    "XConnectSession",
     "YouTubeConnectSession",
 ]

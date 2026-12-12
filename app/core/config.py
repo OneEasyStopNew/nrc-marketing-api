@@ -348,6 +348,14 @@ class Settings(RetrievalSettings):
     # live: Advanced Access granted.
     meta_app_mode: Literal["development", "in_review", "live"] = "development"
     meta_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # This API's public base URL as Meta reaches it, with any API Gateway stage path. The data
+    # deletion callbacks (NRC-13) answer with a status URL built from it and answer 501 while it
+    # is unset. Deauthorize needs only the app secret.
+    public_api_base_url: HttpUrl | None = None
+    # Post insights permissions (NRC-45): when on, the organic login also asks for read_insights
+    # and instagram_manage_insights. Optional: an account connects without them, and the post
+    # insights job records PERMISSION_MISSING. Turn on only once the Meta app has them.
+    meta_insights_scopes_enabled: bool = False
     # Ads permissions (NRC-51). standard: people with a role on the Meta app can use their own
     # ad accounts, which is all NRC's own ad account needs. in_review: Advanced Access for
     # ads_read/ads_management is submitted (ad accounts show PENDING_APP_REVIEW). advanced:
@@ -378,6 +386,21 @@ class Settings(RetrievalSettings):
     ad_spend_stop_grace_seconds: float = Field(default=20, ge=0, le=300)
     # Pacing alert: spend at least this many percent above the prorated budget.
     ad_pacing_tolerance_pct: int = Field(default=20, ge=0, le=500)
+    # Post insights (NRC-45): engagement of published Facebook Page posts and Instagram media.
+    # Off unless set: the scheduled job (python -m app.workers.post_insights) then exits at once.
+    post_insights_enabled: bool = False
+    # Posts published within this many days are collected; older ones keep their last figures.
+    post_insights_backfill_days: int = Field(default=28, ge=1, le=90)
+    # A post is collected again this long after its last collection (Meta refreshes most post
+    # metrics about once a day).
+    post_insights_interval_seconds: int = Field(default=21_600, ge=900, le=86_400)
+    # Posts one scheduled run collects, one after another.
+    post_insights_batch_size: int = Field(default=200, ge=1, le=1000)
+    # Graph calls one run may make for one connected account; the rest wait for the next run.
+    post_insights_account_call_budget: int = Field(default=60, ge=1, le=1000)
+    # Backoff after a failed collection: doubles from the base up to the max.
+    post_insights_retry_base_seconds: int = Field(default=900, ge=60, le=86_400)
+    post_insights_retry_max_seconds: int = Field(default=86_400, ge=60, le=604_800)
     # The web app's address; after the callback the browser lands on its accounts page.
     web_app_url: HttpUrl | None = None
     # 32-byte AES key, base64, prefixed with a key id: "<key-id>:<base64>". Encrypts provider
@@ -499,6 +522,24 @@ class Settings(RetrievalSettings):
     threads_app_mode: Literal["development", "in_review", "live"] = "development"
     threads_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
 
+    # X (NRC-71). OAuth 2.0 client id and secret of NRC's X app (console.x.com, "Web App"
+    # type, a confidential client). Connecting answers 501 until id, secret, callback URL,
+    # WEB_APP_URL and TOKEN_ENCRYPTION_KEY are all set. See docs/x-accounts.md.
+    x_client_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{8,128}$")
+    x_client_secret: SecretStr | None = None
+    x_api_base_url: HttpUrl = HttpUrl("https://api.x.com")
+    x_authorize_url: HttpUrl = HttpUrl("https://x.com/i/oauth2/authorize")
+    # This API's /webhooks/x/oauth/callback, exactly as in the X app's callback URLs.
+    x_oauth_redirect_uri: HttpUrl | None = None
+    # waiting: no X platform access yet, accounts show waiting_for_platform_approval and nothing
+    # is published. test_only (staging): only the X accounts in X_TEST_USER_IDS publish. live is
+    # not enabled yet and behaves as waiting until NRC's own X app and release evidence exist.
+    x_access_mode: Literal["waiting", "test_only", "live"] = "waiting"
+    # X user ids (numeric, as X returns them) of the test accounts, comma separated. Only read in
+    # test_only; any other account that connects stays waiting.
+    x_test_user_ids: Annotated[tuple[str, ...], NoDecode] = ()
+    x_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+
     # Running a published Page post as a Meta ad (NRC-52). See docs/ads.md.
     # off: creating and changing ads answers 501 and nothing is sent. simulator: a labelled fake
     # Marketing API in memory (local, demo and staging; never production). live: the Marketing
@@ -600,6 +641,16 @@ class Settings(RetrievalSettings):
     validation_job_deadline_seconds: int = Field(default=600, ge=60, le=86_400)
     # Brief and caption validations queued or running at once per tenant; each may call the model.
     validation_max_active_jobs_per_tenant: int = Field(default=20, ge=1, le=200)
+    # Spend caps on policy validation (Prabhu's go-live figures, 10 Dec 2026). A model or OCR
+    # call whose worst-case estimate is above the per-check cap is never made (the run needs
+    # review, VALIDATION_COST_LIMIT). Upper bounds stop a typo (an extra zero) lifting a cap.
+    validation_max_cost_usd_per_check: Decimal = Field(default=Decimal("0.05"), ge=0, le=1)
+    # Recorded validation spend per tenant in the last 24 hours (the generation credit window)
+    # plus the new jobs' worst case; past it a request gets 429 VALIDATION_DAILY_BUDGET_REACHED.
+    validation_daily_budget_usd_per_tenant: Decimal = Field(default=Decimal(15), ge=0, le=1000)
+    # Video validation cap per minute of video. Validated only: nothing enforces it until video
+    # validation (Firoz's #57) is merged and wired to it.
+    video_validation_max_cost_usd_per_minute: Decimal = Field(default=Decimal("0.50"), ge=0, le=10)
     # Client uploads (NRC-3). Final limits come from the product owner; these are the defaults.
     # Presigned upload URLs share the 15-minute S3 cap above.
     upload_url_ttl_seconds: int = Field(default=600, ge=60, le=900)
@@ -731,6 +782,7 @@ class Settings(RetrievalSettings):
         "upload_video_types",
         "tiktok_verified_url_prefixes",
         "policy_supported_languages",
+        "x_test_user_ids",
         mode="before",
     )
     @classmethod
@@ -845,6 +897,7 @@ class Settings(RetrievalSettings):
         "meta_app_id",
         "meta_app_secret",
         "meta_oauth_redirect_uri",
+        "public_api_base_url",
         "web_app_url",
         "token_encryption_key",
         "threads_app_id",
@@ -859,6 +912,9 @@ class Settings(RetrievalSettings):
         "google_oauth_client_id",
         "google_oauth_client_secret",
         "youtube_oauth_redirect_uri",
+        "x_client_id",
+        "x_client_secret",
+        "x_oauth_redirect_uri",
         mode="before",
     )
     @classmethod
@@ -944,6 +1000,14 @@ class Settings(RetrievalSettings):
             refuse_outside_development(name, info)
         return value
 
+    @field_validator("x_test_user_ids")
+    @classmethod
+    def _x_test_users_are_ids(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        for user_id in value:
+            if not user_id.isascii() or not user_id.isdigit():
+                raise ValueError(f"X_TEST_USER_IDS: {user_id!r} is not an X user id")
+        return value
+
     @field_validator("ads_apply_hosts")
     @classmethod
     def _apply_hosts_are_hostnames(cls, value: tuple[str, ...]) -> tuple[str, ...]:
@@ -989,6 +1053,14 @@ class Settings(RetrievalSettings):
             raise ValueError(
                 "AD_SPEND_STALE_AFTER_SECONDS must not be below AD_SPEND_SYNC_INTERVAL_SECONDS"
             )
+        return value
+
+    @field_validator("post_insights_retry_max_seconds")
+    @classmethod
+    def _post_insights_retry_max_not_below_base(cls, value: int, info: ValidationInfo) -> int:
+        base = info.data.get("post_insights_retry_base_seconds")
+        if base is not None and value < base:
+            raise ValueError("POST_INSIGHTS_RETRY_MAX_SECONDS must not be below the base")
         return value
 
     @property

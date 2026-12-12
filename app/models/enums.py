@@ -384,6 +384,12 @@ class ModelCheckFailure(StrEnum):
     MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
     # Refused in a way retrying can't fix (configuration, rejected request); the log has the code.
     MODEL_REJECTED = "MODEL_REJECTED"
+    # The call's worst-case cost was above VALIDATION_MAX_COST_USD_PER_CHECK (or the model has
+    # no known price), or it would take the job's calls together past that cap; never made.
+    VALIDATION_COST_LIMIT = "VALIDATION_COST_LIMIT"
+    # The call's worst case would take the tenant's validation spend in the last 24 hours past
+    # VALIDATION_DAILY_BUDGET_USD_PER_TENANT, so it was never made.
+    VALIDATION_DAILY_BUDGET_REACHED = "VALIDATION_DAILY_BUDGET_REACHED"
 
 
 class SuggestionState(StrEnum):
@@ -413,6 +419,31 @@ class SuggestionFailure(StrEnum):
     MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
     MODEL_REJECTED = "MODEL_REJECTED"
     DEADLINE_PASSED = "DEADLINE_PASSED"
+    # The suggestion call's worst-case cost was above the per-check cap; it was never made.
+    VALIDATION_COST_LIMIT = "VALIDATION_COST_LIMIT"
+    # The suggestion call would take the tenant past its daily validation budget; never made.
+    VALIDATION_DAILY_BUDGET_REACHED = "VALIDATION_DAILY_BUDGET_REACHED"
+
+
+class ValidationSpendPurpose(StrEnum):
+    """Which paid call of a validation job a validation_spend row records."""
+
+    JUDGE = "judge"
+    SUGGEST = "suggest"
+    IMAGE = "image"
+    OCR = "ocr"
+
+
+class ValidationSpendState(StrEnum):
+    """Where one paid validation call's reservation stands (validation_spend.state)."""
+
+    # Reserved before the call at its worst case, which is what it counts as until settled. A
+    # worker that dies mid-call leaves it here, so it keeps counting at the worst case.
+    RESERVED = "reserved"
+    # The call was made: the cost is what it was billed (or the worst case when unknown).
+    SETTLED = "settled"
+    # The call was refused before any billable work (throttled, rejected): it counts as zero.
+    RELEASED = "released"
 
 
 class CheckType(StrEnum):
@@ -673,6 +704,69 @@ FORMAT_SPECS: Final[Mapping[tuple[Channel, PostFormat], FormatSpec]] = MappingPr
 def format_spec(channel: Channel, post_format: PostFormat) -> FormatSpec | None:
     """The spec of a post format on a channel; None when the channel does not offer it."""
     return FORMAT_SPECS.get((channel, post_format))
+
+
+# ---- Post insights (NRC-45); the analytics schemas re-export these.
+
+
+class CanonicalMetric(StrEnum):
+    VIEWS = "views"
+    IMPRESSIONS = "impressions"
+    REACH = "reach"
+    REACTIONS = "reactions"
+    COMMENTS = "comments"
+    SHARES = "shares"
+    SAVES = "saves"
+    CLICKS = "clicks"
+    WATCH_TIME = "watch_time"
+
+
+class InsightPostStatus(StrEnum):
+    # Collected on schedule while the post is inside the backfill window.
+    ACTIVE = "ACTIVE"
+    # Meta says the post no longer exists: collection stops, stored figures stay.
+    DELETED = "DELETED"
+    # A Story's insights end with the Story (24 hours): collection stops, stored figures stay.
+    STORY_EXPIRED = "STORY_EXPIRED"
+    # A format whose insights the collector doesn't read (Facebook Page Stories).
+    UNSUPPORTED = "UNSUPPORTED"
+
+
+class CollectionError(StrEnum):
+    """Why the last collection of a post gave no figures. Earlier figures stay."""
+
+    # The account was not granted the insights permissions (see the account's granted_scopes).
+    PERMISSION_MISSING = "PERMISSION_MISSING"
+    # Meta refused the stored token (expired or revoked), or the account is not connected.
+    TOKEN_INVALID = "TOKEN_INVALID"  # noqa: S105 - an error code, not a secret
+    # The stored token can't be decrypted (wrong TOKEN_ENCRYPTION_KEY, or damaged).
+    TOKEN_UNREADABLE = "TOKEN_UNREADABLE"  # noqa: S105 - an error code, not a secret
+    ACCOUNT_NOT_CONNECTED = "ACCOUNT_NOT_CONNECTED"
+    # Meta's rate limits; the post is tried again after a backoff.
+    THROTTLED = "THROTTLED"
+    # Any other Meta failure, or no answer.
+    META_ERROR = "META_ERROR"
+
+
+class MetricUnavailableReason(StrEnum):
+    """Why one metric of one post has no value. A value is never stored as 0 for these."""
+
+    # Meta doesn't report this metric for this post's format or network.
+    UNSUPPORTED_METRIC = "UNSUPPORTED_METRIC"
+    # Meta answered without the metric (Instagram figures can take up to 48 hours).
+    DATA_DELAYED = "DATA_DELAYED"
+    # No collection has read the post yet (new post, or waiting for the next run's budget).
+    NOT_COLLECTED_YET = "NOT_COLLECTED_YET"
+    # The reasons below come from the post's last collection (CollectionError) or its status.
+    PERMISSION_MISSING = "PERMISSION_MISSING"
+    TOKEN_INVALID = "TOKEN_INVALID"  # noqa: S105 - a reason code, not a secret
+    TOKEN_UNREADABLE = "TOKEN_UNREADABLE"  # noqa: S105 - a reason code, not a secret
+    ACCOUNT_NOT_CONNECTED = "ACCOUNT_NOT_CONNECTED"
+    THROTTLED = "THROTTLED"
+    META_ERROR = "META_ERROR"
+    POST_DELETED = "POST_DELETED"
+    STORY_EXPIRED = "STORY_EXPIRED"
+    UNSUPPORTED_FORMAT = "UNSUPPORTED_FORMAT"
 
 
 def enum_column[E: StrEnum](enum_cls: type[E]) -> Enum:

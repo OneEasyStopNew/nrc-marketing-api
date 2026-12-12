@@ -42,6 +42,7 @@ from app.core.errors import (
     NoActivePolicyError,
     NotFoundError,
     PolicyContextUnavailableError,
+    ValidationBudgetError,
     ValidationLimitError,
 )
 from app.core.media_types import IMAGE_EXTENSIONS
@@ -54,6 +55,7 @@ from app.models import (
     OutboxEvent,
     StudySnapshot,
     ValidationRun,
+    ValidationSpend,
 )
 from app.models.enums import (
     Channel,
@@ -105,7 +107,9 @@ from app.services.policy_context import (
 from app.services.policy_context.manifest import MAX_STATEMENT_CHARS, ContextManifest, Statement
 from app.services.providers.ocr import engine_version_for
 from app.services.providers.text_judge import image_judge_model_id, judge_model_id
+from app.services.spend import usd_micros
 from app.services.uploads import authorization_status
+from app.services.validation_spend import BUDGET_WINDOW
 
 VALIDATE_ROUTE: Final = "POST /validations"
 # Postgres "query_canceled": a statement hit statement_timeout.
@@ -305,6 +309,7 @@ async def create_validation(
             visible, not an image, or not this creative's (an upload of its study, or its own
             generated image).
         ValidationLimitError: too many image validations queued or running for the tenant.
+        ValidationBudgetError: the tenant's daily validation budget would be passed.
         NoActivePolicyError: the tenant has no policy to validate against.
         IdempotencyKeyReusedError: the key was used before with a different body.
     """
@@ -354,8 +359,11 @@ async def create_validation(
                 limit=settings.image_validation_max_active_jobs_per_tenant,
             )
             await check_daily_image_quota(db, ctx.tenant_id, settings, now)
+            live = settings.image_validation_mode == "live"
         else:
             await check_active_limit(db, ctx.tenant_id, settings)
+            live = settings.validation_model_mode == "live"
+        await check_daily_budget(db, ctx.tenant_id, settings, live=live)
         run_id = await queue(
             db,
             ctx,
@@ -1064,6 +1072,50 @@ async def check_daily_image_quota(
         raise ValidationLimitError(
             "The daily limit of image validations is reached. Try again tomorrow."
         )
+
+
+async def check_daily_budget(
+    db: AsyncSession, tenant_id: UUID, settings: Settings, needed: int = 1, *, live: bool
+) -> None:
+    """Refuse new paid jobs when the tenant's validation spend in the last 24 hours (reserved
+    calls at their worst case), plus the worst case of its queued or running jobs and of the new
+    ones (each priced at VALIDATION_MAX_COST_USD_PER_CHECK), passes
+    VALIDATION_DAILY_BUDGET_USD_PER_TENANT. An early refusal only: the worker reserves every
+    paid call against the same budget before making it (app.services.validation_spend).
+
+    Call under admission_lock, after check_active_limit. `live`: the jobs will call paid models;
+    simulated and model-off runs record nothing and are never capped.
+
+    Raises:
+        ValidationBudgetError: retryable once enough of the window's spend is a day old.
+    """
+    if not live:
+        return
+    spent = await db.scalar(
+        select(func.coalesce(func.sum(ValidationSpend.cost_usd_micros), 0)).where(
+            ValidationSpend.tenant_id == tenant_id,
+            ValidationSpend.created_at >= func.now() - BUDGET_WINDOW,
+        )
+    )
+    active = await db.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(
+            Job.tenant_id == tenant_id,
+            Job.kind.in_((*VALIDATION_JOB_KINDS, IMAGE_JOB_KIND)),
+            Job.state.in_((ExecutionState.QUEUED, ExecutionState.RUNNING)),
+        )
+    )
+    worst_case = ((active or 0) + needed) * usd_micros(settings.validation_max_cost_usd_per_check)
+    budget = usd_micros(settings.validation_daily_budget_usd_per_tenant)
+    if int(spent or 0) + worst_case > budget:
+        logger.warning(
+            "validation budget reached tenant=%s spent_usd_micros=%s worst_case_usd_micros=%s",
+            tenant_id,
+            spent,
+            worst_case,
+        )
+        raise ValidationBudgetError()
 
 
 async def queue(

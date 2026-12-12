@@ -31,12 +31,15 @@ from app.api.routes import (
     policy_admin,
     policy_alerts,
     policy_uploads,
+    provider_callbacks,
+    publication_batches,
     publications,
     social_access,
     studies,
     threads,
     tiktok_accounts,
     workflows,
+    x_accounts,
     youtube,
 )
 from app.auth.tokens import JwksClient, LocalJwks, SigningKeyProvider
@@ -64,6 +67,8 @@ from app.services.threads_accounts import threads_config
 from app.services.threads_api import HttpThreadsApi
 from app.services.tiktok_accounts import tiktok_config
 from app.services.tiktok_api import HttpTikTokApi
+from app.services.x_accounts import x_config
+from app.services.x_api import HttpXApi
 from app.services.youtube_accounts import youtube_config
 from app.services.youtube_api import HttpYouTubeApi
 
@@ -174,6 +179,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 if settings.tiktok_client_key and settings.tiktok_client_secret
                 else None
             )
+            # X (NRC-71): 501 until every X setting is present; X then waits for platform access.
+            app.state.x_config = x_config(settings)
+            app.state.x_api = (
+                HttpXApi(
+                    http,
+                    api_base_url=str(settings.x_api_base_url),
+                    client_id=settings.x_client_id,
+                    client_secret=settings.x_client_secret,
+                )
+                if settings.x_client_id and settings.x_client_secret
+                else None
+            )
             yield
     finally:
         await engine.dispose()
@@ -220,21 +237,26 @@ def create_app() -> FastAPI:
         ad_spend.router,
         approvals.router,
         publications.router,
+        publication_batches.router,
         policy_uploads.router,
         policy_admin.router,
         policy_alerts.router,
         threads.router,
         youtube.router,
+        x_accounts.router,
         analytics.router,
         client_creatives.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
+    # Public, signed by Meta (NRC-13): under /webhooks like the OAuth callbacks, outside /v1.
+    app.include_router(provider_callbacks.router)
     app.include_router(health.router)
     app.include_router(channel_accounts.callback_router)
     app.include_router(threads.callback_router)
     app.include_router(tiktok_accounts.callback_router)
     app.include_router(linkedin_accounts.callback_router)
     app.include_router(youtube.callback_router)
+    app.include_router(x_accounts.callback_router)
     app.include_router(demo_files.router)
 
     # The last middleware added runs first: CORS stays outermost so error responses carry it.

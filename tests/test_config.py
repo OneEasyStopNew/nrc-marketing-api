@@ -37,11 +37,29 @@ def test_asset_url_ttl_is_at_most_fifteen_minutes() -> None:
         ("generation_global_budget_usd", Decimal("10000.01")),
         ("max_generated_image_bytes", 52_428_801),
         ("max_image_pixels", 100_000_001),
+        # NRC-26 validation spend caps (Prabhu, 10 Dec 2026).
+        ("validation_max_cost_usd_per_check", Decimal("1.01")),
+        ("validation_daily_budget_usd_per_tenant", Decimal("1000.01")),
+        ("video_validation_max_cost_usd_per_minute", Decimal("10.01")),
     ],
 )
 def test_operator_limits_have_an_upper_bound(field: str, too_high: object) -> None:
     with pytest.raises(ValidationError, match=field):
         _settings(**{field: too_high})
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "validation_max_cost_usd_per_check",
+        "validation_daily_budget_usd_per_tenant",
+        "video_validation_max_cost_usd_per_minute",
+    ],
+)
+def test_validation_spend_caps_are_never_negative(field: str) -> None:
+    assert getattr(_settings(**{field: 0}), field) == 0
+    with pytest.raises(ValidationError, match=field):
+        _settings(**{field: Decimal("-0.01")})
 
 
 @pytest.mark.parametrize(
@@ -265,6 +283,22 @@ def test_tiktok_is_configured_only_with_every_setting() -> None:
     assert config is not None
     assert config.audited is False
     assert tiktok_config(_settings(**{**complete, "tiktok_client_secret": ""})) is None
+
+
+def test_x_waits_by_default_and_test_user_ids_parse_as_a_list() -> None:
+    assert _settings().x_access_mode == "waiting"
+    assert _settings().x_test_user_ids == ()
+
+    settings = _settings(x_access_mode="test_only", x_test_user_ids="1234567890, 42")
+
+    assert settings.x_test_user_ids == ("1234567890", "42")
+
+
+@pytest.mark.parametrize("bad_id", ["@nrc_test", "12a4", "١٢"])
+def test_x_test_user_ids_must_be_numeric_x_ids(bad_id: str) -> None:
+    # A handle or a non-ASCII digit would never match the id X returns, so fail at start-up.
+    with pytest.raises(ValidationError, match="X_TEST_USER_IDS"):
+        _settings(x_test_user_ids=bad_id)
 
 
 def test_approvals_default_to_thirty_days_and_separation_on() -> None:

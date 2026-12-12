@@ -310,6 +310,13 @@ class PublicationExistsError(ConflictError):
     default_message = "This version already has a publication for that account."
 
 
+class PublicationBatchNotAllowedError(ConflictError):
+    # NRC-68: one or more accounts of a batch failed their checks, so nothing was created.
+    # details.accounts lists every failing account (PublicationBatchRefusal).
+    code = "PUBLICATION_BATCH_NOT_ALLOWED"
+    default_message = "Some accounts cannot take this post. Nothing was created."
+
+
 class PublicationStateError(ConflictError):
     # details.state, and details.residual_risk when the post may already be live.
     code = "PUBLICATION_STATE_CONFLICT"
@@ -426,6 +433,15 @@ class ValidationLimitError(AppError):
     retryable = True
 
 
+class ValidationBudgetError(AppError):
+    # NRC-26: the tenant's validation spend in the last 24 hours plus the new jobs' worst case
+    # would pass VALIDATION_DAILY_BUDGET_USD_PER_TENANT. Spend leaves the window 24 hours after
+    # it was recorded, so a retry within a day succeeds.
+    code = "VALIDATION_DAILY_BUDGET_REACHED"
+    default_message = "The daily validation budget is used up. Try again tomorrow."
+    retryable = True
+
+
 class AdSpendSyncTooSoonError(AppError):
     # NRC-54: a sync asked for within AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS of the last attempt or
     # request, or while Meta's rate limit is cooling down. details.retry_after_at: when it may.
@@ -462,6 +478,14 @@ class PolicySourceStorageUnavailableError(DependencyUnavailableError):
     code = "POLICY_STORAGE_UNAVAILABLE"
     default_message = "Policy file storage is not available."
     retryable = False
+
+
+class InvalidSignedRequestError(AppError):
+    # A Meta or Threads callback whose signed_request is missing, malformed, expired, not
+    # HMAC-SHA256 or signed with another secret. One message for every case: the answer must
+    # not help anyone forge one.
+    code = "INVALID_SIGNED_REQUEST"
+    default_message = "The signed request is not valid."
 
 
 class FeatureNotAvailableError(AppError):
