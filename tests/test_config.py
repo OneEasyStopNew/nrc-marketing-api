@@ -422,6 +422,22 @@ def test_policy_context_timeout_must_be_below_the_db_timeout() -> None:
         _settings(policy_context_timeout_seconds=10, db_timeout_seconds=10)
 
 
+@pytest.mark.parametrize("app_env", ["local", "demo", "staging"])
+def test_simulated_ads_are_allowed_outside_production(app_env: str) -> None:
+    # Staging runs ads in the labelled simulator (NRC-65's evidence); nothing reaches Meta.
+    assert _settings(app_env=app_env, ads_mode="simulator").ads_mode == "simulator"
+
+
+def test_simulated_ads_are_refused_in_production_without_printing_other_settings() -> None:
+    with pytest.raises(ValidationError, match="ADS_MODE=simulator cannot be used") as raised:
+        _settings(
+            app_env="production",
+            ads_mode="simulator",
+            higgsfield_api_key="FAKEID:not-a-real-secret",
+        )
+    assert "not-a-real-secret" not in str(raised.value)
+
+
 def test_a_timeout_error_does_not_print_other_settings() -> None:
     # A model validator's error echoes the whole input, which includes HIGGSFIELD_API_KEY.
     with pytest.raises(ValidationError, match="must be below DB_TIMEOUT_SECONDS") as raised:

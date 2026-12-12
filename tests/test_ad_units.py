@@ -297,10 +297,15 @@ async def test_ads_are_off_by_default_and_live_needs_the_app_secret() -> None:
     assert simulated.simulated
 
 
-@pytest.mark.parametrize("app_env", ["staging", "production"])
-def test_the_ads_simulator_is_refused_outside_local_and_demo(app_env: str) -> None:
+def test_the_ads_simulator_is_refused_in_production() -> None:
     with pytest.raises(ValidationError, match="ADS_MODE=simulator"):
-        _settings(app_env=app_env, ads_mode="simulator")
+        _settings(app_env="production", ads_mode="simulator")
+
+
+@pytest.mark.parametrize("app_env", ["local", "demo", "staging"])
+def test_the_ads_simulator_is_allowed_outside_production(app_env: str) -> None:
+    # Staging runs it for NRC-65's evidence (Prabhu, 10 Dec); every run is labelled simulated.
+    assert _settings(app_env=app_env, ads_mode="simulator").ads_mode == "simulator"
 
 
 def test_apply_hosts_are_split_lowercased_and_must_be_host_names() -> None:

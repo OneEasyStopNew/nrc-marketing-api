@@ -80,15 +80,16 @@ from app.schemas.approvals import (
 )
 from app.schemas.common import ApiModel
 from app.schemas.policies import PolicySummary
-from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
+from app.schemas.validations import CoverageGap, IrbFlag, RuleResult, RuleResultValue
 from app.services import image_run_pins, policies
 from app.services.approval_invalidations import StaleFinding
 from app.services.approval_placement import DispatchPlacement, missing_fields
 from app.services.image_run_pins import ImageRunPin
 from app.services.validations import input_hash
 
-# Formats published as an image: the version needs a validated image to be approved.
-IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE})
+# Formats published as an image: the version needs a validated image to be approved. A Story
+# image is checked like a feed image (NRC-32).
+IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE})
 _KIND_ORDER: Final = tuple(ValidationInputKind)
 # Outcomes from least to most strict, and the rule results a person must still settle (as in
 # app.services.rules).
@@ -132,6 +133,7 @@ class _StoredResult(ApiModel):
     # The part of a run's JSONB result the gate reads; other keys are ignored.
     rule_results: list[RuleResult]
     coverage_gaps: list[CoverageGap]
+    irb_flag: IrbFlag | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +148,8 @@ class StoredRun:
     coverage_gaps: tuple[CoverageGap, ...] = ()
     # Image runs: the stored image the run checked (None: it names none, so it clears nothing).
     image_pin: ImageRunPin | None = None
+    # A notice for the review screen (NRC-67): read, never judged by the gate.
+    irb_flag: IrbFlag | None = None
 
 
 # Why a study is not open, by its recruitment phase (STUDY_CLOSED covers all three).
@@ -480,6 +484,7 @@ class StateLoader:
                 rule_results=tuple(stored.rule_results),
                 coverage_gaps=tuple(stored.coverage_gaps),
                 image_pin=pins.pin_of(run) if run.input_kind is ValidationInputKind.IMAGE else None,
+                irb_flag=stored.irb_flag,
             )
         return runs
 
@@ -733,6 +738,13 @@ def stale_findings(
                     },
                 )
             )
+    if _image_unchecked(approved):
+        findings.append(
+            StaleFinding(
+                StaleReason.IMAGE_NOT_VALIDATED,
+                {"post_format": approved.placement.post_format.value},
+            )
+        )
     if approved.policy != now_manifest.policy:
         findings.append(
             StaleFinding(
@@ -756,6 +768,16 @@ def stale_findings(
     if expires_at is not None and expires_at <= now:
         findings.append(StaleFinding(StaleReason.EXPIRED, {"expires_at": expires_at.isoformat()}))
     return findings
+
+
+def _image_unchecked(approved: ApprovalManifest) -> bool:
+    # The format needs a validated image but the approval holds no image check: a Story approved
+    # before NRC-32 made Story images go through the same check as feed images.
+    if approved.placement.post_format not in IMAGE_POST_FORMATS:
+        return False
+    if approved.asset is None:
+        return True
+    return all(run.input_kind is not ValidationInputKind.IMAGE for run in approved.validation_runs)
 
 
 def _blocker(

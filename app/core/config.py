@@ -27,7 +27,7 @@ MetaAdsAccess = Literal["standard", "in_review", "advanced"]
 NON_PRODUCTION_ENVS: Final[frozenset[str]] = frozenset({"local", "demo"})
 # A DNS host name, lower case (ADS_APPLY_HOSTS).
 _HOSTNAME: Final = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", re.ASCII)
-# NRC-52: off (default, nothing is sent), simulator (labelled, local/demo only) or live.
+# NRC-52: off (default, nothing is sent), simulator (labelled, never production) or live.
 AdsMode = Literal["off", "simulator", "live"]
 
 
@@ -479,8 +479,8 @@ class Settings(RetrievalSettings):
 
     # Running a published Page post as a Meta ad (NRC-52). See docs/ads.md.
     # off: creating and changing ads answers 501 and nothing is sent. simulator: a labelled fake
-    # Marketing API in memory (APP_ENV=local or demo only). live: the Marketing API on the social
-    # set's bound ad account.
+    # Marketing API in memory (local, demo and staging; never production). live: the Marketing
+    # API on the social set's bound ad account.
     ads_mode: AdsMode = "off"
     # Site presets by key (JSON object): {"doral": {"label": "...", "latitude": .., "longitude":
     # ..}}. Empty means no ad can be targeted. NRC-53 replaces this with checked presets.
@@ -547,6 +547,12 @@ class Settings(RetrievalSettings):
     # Judge calls per validation when the answer fails verification (provider errors are retried
     # by the job, not here).
     validation_model_max_attempts: int = Field(default=2, ge=1, le=3)
+    # "Check IRB" (NRC-67): one more judge call per checked text, asking for names the IRB lists
+    # miss. Needs VALIDATION_MODEL_MODE on; its result only suggests, never changes an outcome.
+    # Temporary switch: owner Firoz; off until the labelled cases pass, removed after the go-live
+    # review of NRC-67. To undo: delete this setting, the "irb_model" part of reuse_key, the
+    # branch in the validation and image jobs and its tests (the off-path tests stay until then).
+    irb_model_check: bool = False
     # A validation job's tries after throttling or timeouts, and how long it may take in all;
     # after either, the run is stored as needing review (never PASS).
     validation_job_max_attempts: int = Field(default=5, ge=1, le=20)
@@ -871,6 +877,14 @@ class Settings(RetrievalSettings):
         if info.field_name == "approval_require_separation":
             if not value:
                 refuse_outside_development(f"{name}=false", info)
+        elif info.field_name == "ads_mode":
+            # Staging may simulate ads (Prabhu, 10 Dec, for NRC-65's evidence): nothing reaches Meta
+            # and every run is labelled simulated. Production never does.
+            if value == "simulator" and info.data.get("app_env") == "production":
+                raise ValueError(
+                    f"{name}=simulator cannot be used when APP_ENV='production'; "
+                    "set APP_ENV=local (or demo) for development"
+                )
         elif info.field_name in _SIMULATOR_SWITCHES:
             if value == "simulator":
                 refuse_outside_development(f"{name}=simulator", info)

@@ -96,7 +96,13 @@ class PublicationCreate(ScheduleInput):
         description="manifest_sha256 of that approval; dispatch refuses any other."
     )
     channel_account_id: UUID
-    content_type: PublicationContentType
+    content_type: PublicationContentType | None = Field(
+        default=None,
+        description="Must be a placement the approval covers: a story_image approval publishes "
+        "as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, "
+        "details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: "
+        "image for feed_image, story for story_image.",
+    )
     asset_id: UUID | None = Field(
         default=None,
         description="The approved image or video of an image, short_video or story post.",
@@ -120,6 +126,11 @@ class PublicationCreate(ScheduleInput):
             return self
         if self.asset_ids is not None:
             raise ValueError("asset_ids goes with multi_image only")
+        if kind is None:
+            # Derived from the approved post format at scheduling: image or story, one item.
+            if self.asset_id is None:
+                raise ValueError("a post without content_type needs asset_id")
+            return self
         text_only = kind is PublicationContentType.TEXT
         if text_only and self.asset_id is not None:
             raise ValueError("a text post takes no asset_id")
