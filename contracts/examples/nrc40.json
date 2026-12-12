@@ -2083,7 +2083,10 @@
       "approvable": true,
       "blockers": [],
       "adjudications_required": [],
-      "latest_sequence": 0
+      "latest_sequence": 0,
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": []
     }
   },
   "client_approval_manifest_blocked": {
@@ -2172,7 +2175,10 @@
         }
       ],
       "adjudications_required": [],
-      "latest_sequence": 0
+      "latest_sequence": 0,
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": []
     }
   },
   "client_approved": {
