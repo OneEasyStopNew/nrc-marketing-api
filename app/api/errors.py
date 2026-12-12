@@ -23,6 +23,7 @@ from app.core.errors import (
     FieldValidationError,
     GenerationLimitError,
     GenerationRequestError,
+    InvalidSignedRequestError,
     MediaNotConvertibleError,
     MetaAdsRefusedError,
     NotFoundError,
@@ -44,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 STATUS_BY_ERROR: Final[Mapping[type, int]] = MappingProxyType(
     {
+        InvalidSignedRequestError: 400,
         AuthenticationError: 401,
         PermissionDeniedError: 403,
         NotFoundError: 404,

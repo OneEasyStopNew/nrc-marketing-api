@@ -20295,6 +20295,348 @@
           }
         }
       }
+    },
+    "/webhooks/meta/deauthorize": {
+      "post": {
+        "tags": [
+          "provider-callbacks"
+        ],
+        "summary": "Meta Deauthorize Callback (Facebook Login)",
+        "description": "Called by Meta when someone removes the app. Disconnects every Facebook Page and Instagram account their login connected, in every tenant, and wipes the tokens. No Cognito token: verified only by signed_request (HMAC-SHA256 with META_APP_SECRET).",
+        "operationId": "meta_deauthorize",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "signed_request": {
+                    "type": "string",
+                    "maxLength": 8192,
+                    "description": "<base64url HMAC-SHA256 signature>.<base64url JSON>"
+                  }
+                },
+                "type": "object",
+                "required": [
+                  "signed_request"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "INVALID_SIGNED_REQUEST, whatever the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The app secret (or public URL) is not set here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/meta/data-deletion": {
+      "post": {
+        "tags": [
+          "provider-callbacks"
+        ],
+        "summary": "Meta Data Deletion Request Callback (Facebook Login)",
+        "description": "Called by Meta when someone asks for their data to be deleted. Does what deauthorize does, removes their personal data and answers with a status URL and a confirmation code, as Meta requires.",
+        "operationId": "meta_data_deletion",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "signed_request": {
+                    "type": "string",
+                    "maxLength": 8192,
+                    "description": "<base64url HMAC-SHA256 signature>.<base64url JSON>"
+                  }
+                },
+                "type": "object",
+                "required": [
+                  "signed_request"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataDeletionAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_SIGNED_REQUEST, whatever the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The app secret (or public URL) is not set here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/meta/data-deletion/{confirmation_code}": {
+      "get": {
+        "tags": [
+          "provider-callbacks"
+        ],
+        "summary": "Status of a Meta data deletion request",
+        "description": "Public: the code is the credential. Returns the status only.",
+        "operationId": "meta_data_deletion_status",
+        "parameters": [
+          {
+            "name": "confirmation_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Confirmation Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataDeletionStatusRead"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown confirmation code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/threads/uninstall": {
+      "post": {
+        "tags": [
+          "provider-callbacks"
+        ],
+        "summary": "Threads Uninstall (Deauthorize) Callback",
+        "description": "Called by Meta when someone removes the Threads app. Disconnects their Threads account in every tenant and wipes the tokens. Verified only by signed_request (HMAC-SHA256 with THREADS_APP_SECRET).",
+        "operationId": "threads_uninstall",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "signed_request": {
+                    "type": "string",
+                    "maxLength": 8192,
+                    "description": "<base64url HMAC-SHA256 signature>.<base64url JSON>"
+                  }
+                },
+                "type": "object",
+                "required": [
+                  "signed_request"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "INVALID_SIGNED_REQUEST, whatever the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The app secret (or public URL) is not set here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/threads/data-deletion": {
+      "post": {
+        "tags": [
+          "provider-callbacks"
+        ],
+        "summary": "Threads Data Deletion Request Callback",
+        "description": "Like the Meta one, for Threads: disconnects the account, removes the person's Threads id, username and name, and answers with a status URL and a confirmation code.",
+        "operationId": "threads_data_deletion",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "signed_request": {
+                    "type": "string",
+                    "maxLength": 8192,
+                    "description": "<base64url HMAC-SHA256 signature>.<base64url JSON>"
+                  }
+                },
+                "type": "object",
+                "required": [
+                  "signed_request"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataDeletionAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_SIGNED_REQUEST, whatever the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The app secret (or public URL) is not set here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/threads/data-deletion/{confirmation_code}": {
+      "get": {
+        "tags": [
+          "provider-callbacks"
+        ],
+        "summary": "Status of a Threads data deletion request",
+        "description": "Public: the code is the credential. Returns the status only.",
+        "operationId": "threads_data_deletion_status",
+        "parameters": [
+          {
+            "name": "confirmation_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Confirmation Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataDeletionStatusRead"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown confirmation code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -20322,6 +20664,7 @@
           "AD_ACCOUNT_STATE_CHANGED",
           "AD_PACING_ALERT",
           "AD_PACING_CLEARED",
+          "ACCOUNT_DATA_DELETED",
           "DISPATCH_ALLOWED",
           "DISPATCH_BLOCKED"
         ],
@@ -27002,6 +27345,44 @@
         "title": "CreditTotals",
         "description": "Generation credits (integer units, not money) held for the jobs in scope."
       },
+      "DataDeletionAccepted": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Public URL where the person can check the request's status."
+          },
+          "confirmation_code": {
+            "type": "string",
+            "title": "Confirmation Code",
+            "description": "Alphanumeric code Meta shows the person."
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "confirmation_code"
+        ],
+        "title": "DataDeletionAccepted"
+      },
+      "DataDeletionStatusRead": {
+        "properties": {
+          "confirmation_code": {
+            "type": "string",
+            "title": "Confirmation Code"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DeletionStatus",
+            "description": "received: being processed. completed: the data is deleted."
+          }
+        },
+        "type": "object",
+        "required": [
+          "confirmation_code",
+          "status"
+        ],
+        "title": "DataDeletionStatusRead"
+      },
       "DayEngagement": {
         "properties": {
           "day": {
@@ -27033,6 +27414,14 @@
           "metrics"
         ],
         "title": "DayEngagement"
+      },
+      "DeletionStatus": {
+        "type": "string",
+        "enum": [
+          "received",
+          "completed"
+        ],
+        "title": "DeletionStatus"
       },
       "DiffOp": {
         "properties": {
@@ -28573,6 +28962,19 @@
           "added_at"
         ],
         "title": "GroupMemberRead"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
       },
       "IdentifiablePerson": {
         "type": "string",
@@ -40231,6 +40633,46 @@
           "needs_review"
         ],
         "title": "ValidationDay"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
       },
       "ValidationInputKind": {
         "type": "string",

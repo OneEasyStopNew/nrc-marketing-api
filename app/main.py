@@ -31,6 +31,7 @@ from app.api.routes import (
     policy_admin,
     policy_alerts,
     policy_uploads,
+    provider_callbacks,
     publication_batches,
     publications,
     social_access,
@@ -247,6 +248,8 @@ def create_app() -> FastAPI:
         client_creatives.router,
     ):
         app.include_router(router, prefix=API_PREFIX, responses=COMMON_ERROR_RESPONSES)
+    # Public, signed by Meta (NRC-13): under /webhooks like the OAuth callbacks, outside /v1.
+    app.include_router(provider_callbacks.router)
     app.include_router(health.router)
     app.include_router(channel_accounts.callback_router)
     app.include_router(threads.callback_router)
