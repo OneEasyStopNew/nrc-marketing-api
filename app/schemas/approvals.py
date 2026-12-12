@@ -21,7 +21,7 @@ from app.models.enums import (
 )
 from app.models.policy_graph import RULE_ID_PATTERN
 from app.schemas.common import ApiModel, RequestModel, ReviewText, optional_text
-from app.schemas.validations import RuleResultValue
+from app.schemas.validations import IrbFlag, RuleResultValue
 
 MANIFEST_SCHEMA: Final = "approval-manifest-v1"
 PERMISSION_POLICY: Final = "approval-permissions-v1"
@@ -178,6 +178,14 @@ class RequiredAdjudication(ApiModel):
     result: RuleResultValue
 
 
+class ReviewIrbFlag(ApiModel):
+    input_kind: ValidationInputKind
+    validation_run_id: UUID
+    irb_flag: IrbFlag | None = Field(
+        description="The run's flag; null for a run stored before the flag existed."
+    )
+
+
 class ApprovalManifestRead(ApiModel):
     creative_id: UUID
     creative_version: int
@@ -188,6 +196,24 @@ class ApprovalManifestRead(ApiModel):
     )
     blockers: list[ApprovalBlocker]
     adjudications_required: list[RequiredAdjudication]
+    # Outside the manifest on purpose: the hash binds an approval to the manifest, and a notice
+    # that never blocks must not make an existing approval stale (NRC-67).
+    irb_needed: bool | None = Field(
+        default=None,
+        description='"Needs IRB" (NRC-67): true when any required run carries the flag. A notice '
+        "beside approvable: it never blocks, adds no adjudication and is not part of the "
+        "manifest hash. Null when no required run has been checked for it.",
+    )
+    irb_suspected: bool = Field(
+        default=False,
+        description='"Check IRB": true when the model suggests a name on no list in any required '
+        "run (see irb_flags[].irb_flag.suspected). A suggestion for the reviewer: it never blocks "
+        "and never sets irb_needed.",
+    )
+    irb_flags: list[ReviewIrbFlag] = Field(
+        default_factory=list,
+        description="The flag of each required run, with the words found, for the review screen.",
+    )
     latest_sequence: int = Field(
         description="Sequence of the latest decision on the creative (0: none). Send it as "
         "expected_sequence."

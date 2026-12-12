@@ -16,12 +16,16 @@ from pydantic import SecretStr
 from app.api.deps import get_approval_rules
 from app.core.config import Settings
 from app.main import create_app
+from app.services import ad_runs
+from app.services.ad_audience import build_audience_policy
 from app.services.channel_accounts import CALLBACK_PATH, meta_config
+from app.services.providers.meta_ads_api import SimulatedMetaAds, build_meta_ads_api
 from app.services.providers.meta_publisher import HttpMetaPublisher
 from app.services.providers.ocr import TEXTRACT_ENGINE_VERSION, engine_version_for
 from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.providers.text_judge import image_judge_model_id
 from app.workers.ad_spend import check_settings as check_ad_spend_settings
+from app.workers.connector import check_worker_settings
 from app.workers.publications import build_publishing, check_publishing_settings
 from tests.conftest import ROOT
 
@@ -48,7 +52,15 @@ def _section(path_name: str, key: str) -> str:
 
 def _staging_env() -> dict[str, str]:
     pairs = re.findall(r"^  ([A-Z][A-Z0-9_]*): (.+)$", _section("values-staging.yaml", "env"), re.M)
-    return {key: value.strip().strip('"') for key, value in pairs}
+    return {key: _scalar(value) for key, value in pairs}
+
+
+def _scalar(value: str) -> str:
+    # YAML quoting: single quotes keep JSON's double quotes (ADS_SITE_PRESETS), '' is one quote.
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] == "'":
+        return value[1:-1].replace("''", "'")
+    return value.strip('"')
 
 
 def _mebibytes(section: str, pattern: str) -> int:
@@ -77,7 +89,7 @@ def test_staging_env_is_accepted_by_the_settings(monkeypatch: pytest.MonkeyPatch
     assert settings.app_env == "staging"
     assert settings.policy_source_bucket == "nrc-stg-policy-694702802041"
     assert settings.policy_source_bucket != settings.aws_s3_bucket
-    # Never the simulator in staging: the media worker waits for the live scanner instead.
+    # Never the simulator in staging: the media worker reads the GuardDuty scan tag (NRC-69).
     assert settings.malware_scan_mode == "live"
 
 
@@ -171,6 +183,63 @@ async def test_staging_publishes_live_through_the_approval_guard(
     assert publishing.guard is not None
     assert publishing.cipher is not None
     assert publishing.media is not None
+
+
+async def test_staging_runs_ads_in_the_labelled_simulator(monkeypatch: pytest.MonkeyPatch) -> None:
+    # NRC-65's evidence (Prabhu, 10 Dec): nothing reaches Meta until #96 and the stop-all
+    # rehearsal pass. The API builds the simulator and targets the Doral test site; the worker
+    # starts and has no live ads to sweep.
+    settings = _staging_settings(monkeypatch)
+    assert _staging_env()["ADS_MODE"] == "simulator"
+    assert settings.ads_mode == "simulator"
+    assert list(settings.ads_site_presets) == ["doral"]
+
+    check_worker_settings(settings)
+    async with httpx.AsyncClient() as http:
+        api = build_meta_ads_api(settings, http)
+        worker_ads = ad_runs.worker_runtime(settings, http)
+    build_audience_policy(settings)
+
+    assert isinstance(api, SimulatedMetaAds)
+    assert api.simulated
+    assert worker_ads is None
+
+
+def _api_value(pattern: str) -> str:
+    match = re.search(pattern, _section("values-staging.yaml", "api"), re.MULTILINE)
+    assert match is not None, pattern
+    return match.group(1)
+
+
+def test_staging_simulated_ads_run_on_one_api_replica() -> None:
+    # The simulator keeps ad objects in the API pod's memory (Vishnu, #111), so create, activate
+    # and pause must reach the same pod: one replica, no HPA. No PDB either: minAvailable 1 on
+    # one pod would block every node drain.
+    assert _staging_env()["ADS_MODE"] == "simulator"
+    assert _api_value(r"^  replicas: (\d+)$") == "1"
+    assert _api_value(r"^  hpa:\n    enabled: (\w+)$") == "false"
+    assert _api_value(r"^  pdb:\n    enabled: (\w+)$") == "false"
+
+
+def test_the_chart_refuses_simulated_ads_on_more_than_one_api_replica() -> None:
+    # The CI chart job renders it: --set api.replicas=2 or api.hpa.enabled=true must fail with
+    # these messages. Here: the API template runs the guard, and the guard checks both.
+    templates = CHART / "templates"
+    helpers = (templates / "_helpers.tpl").read_text(encoding="utf-8")
+    api = (templates / "api.yaml").read_text(encoding="utf-8")
+    guard = helpers[helpers.index('{{- define "nrc.adsSimulatorGuard" -}}') :]
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+    assert api.startswith('{{- include "nrc.adsSimulatorGuard" . }}')
+    assert 'eq (toString (.Values.env.ADS_MODE | default "off")) "simulator"' in guard
+    assert "ne (int .Values.api.replicas) 1" in guard
+    assert "if .Values.api.hpa.enabled" in guard
+    for message, flag in (
+        ("api.replicas must be 1", "--set api.replicas=2"),
+        ("api.hpa.enabled must be false", "--set api.hpa.enabled=true"),
+    ):
+        assert message in guard
+        assert re.search(rf'refuses "{re.escape(message)}" .*\\\n\s+{re.escape(flag)}', ci)
 
 
 def test_media_worker_tmp_holds_an_upload_and_a_leftover() -> None:

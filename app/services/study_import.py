@@ -38,7 +38,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Study, StudySnapshot
 from app.models.enums import Language, RecruitmentStatus, StudyRecordedVia, TitleSource
-from app.schemas.tenancy import WORDING_KEY_PATTERN, ApprovedWording, StudyFacts, wording_sha256
+from app.schemas.tenancy import (
+    MAX_IRB_TERMS,
+    WORDING_KEY_PATTERN,
+    ApprovedWording,
+    StudyFacts,
+    wording_sha256,
+)
 from app.services.domain_events import StudyChange, add_study_changed
 from app.services.study_locks import lock_study_for_change
 
@@ -131,7 +137,11 @@ class SnapshotFacts(BaseModel):
     compensation_statement: Statement | None = None
     contact_url: Annotated[HttpUrl, AfterValidator(_https)] | None = None
     protocol_number: ShortText | None = None
+    # IRB flag (NRC-67): the sponsor and the study's own product or laboratory names a post must
+    # not name without a "Needs IRB" flag, and the sponsor's wish to flag every post.
     sponsor: ShortText | None = None
+    irb_terms: list[ShortText] = Field(default_factory=list, max_length=MAX_IRB_TERMS)
+    irb_review_every_post: bool = False
 
     @field_validator("approved_claims")
     @classmethod
@@ -269,6 +279,8 @@ def _stored_content(snapshot: StudySnapshot) -> tuple[object, ...]:
         _utc(snapshot.recruitment_starts_at),
         _utc(snapshot.recruitment_ends_at),
         snapshot.language,
+        # Read through StudyFacts so a snapshot stored before a fact existed compares equal to the
+        # same file with that fact at its default (NRC-67: the IRB facts).
         StudyFacts.model_validate(snapshot.facts).model_dump(mode="json"),
         snapshot.approved_by,
         _utc(snapshot.approved_at),

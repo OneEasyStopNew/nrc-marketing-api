@@ -309,6 +309,11 @@ async def _event(
     study_id: UUID | None = None,
     details: dict[str, object] | None = None,
 ) -> None:
+    if run_id is not None:
+        # Every row of a run carries the run's simulated label, so the audit alone tells a
+        # rehearsal on the labelled simulator from a live ad (usually already in the session).
+        run = await db.get(AdRun, run_id)
+        details = {**(details or {}), "simulated": None if run is None else run.simulated}
     # The id is made here so the INSERT needs no RETURNING (which needs SELECT): the worker role
     # may insert audit rows but not read them.
     await db.execute(
