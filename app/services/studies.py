@@ -24,6 +24,7 @@ from app.core.errors import NotFoundError
 from app.models import Study, StudySnapshot
 from app.models.enums import (
     FORMAT_SPECS,
+    TEXT_FORMAT_SPECS,
     BriefField,
     CallToAction,
     Language,
@@ -204,10 +205,12 @@ def platform_capabilities() -> PlatformCapabilities:
 
 
 def post_format_options() -> list[PostFormatOption]:
-    return [
+    # Image formats first, then text ones (NRC-14), each in its spec order.
+    images = [
         PostFormatOption(
             channel=spec.channel,
             post_format=post_format,
+            has_image=True,
             aspect_ratio=spec.aspect_ratio,
             width_px=spec.width_px,
             height_px=spec.height_px,
@@ -217,6 +220,21 @@ def post_format_options() -> list[PostFormatOption]:
         )
         for (_, post_format), spec in FORMAT_SPECS.items()
     ]
+    texts = [
+        PostFormatOption(
+            channel=spec.channel,
+            post_format=post_format,
+            has_image=False,
+            aspect_ratio=None,
+            width_px=None,
+            height_px=None,
+            link_fields=[field for field in BriefField if field in spec.link_fields],
+            refused_fields=[field for field in BriefField if field in spec.refused_fields],
+            mime_type=None,
+        )
+        for (_, post_format), spec in TEXT_FORMAT_SPECS.items()
+    ]
+    return images + texts
 
 
 def snapshot_read(snapshot: StudySnapshot, ref: str | None) -> StudySnapshotRead:

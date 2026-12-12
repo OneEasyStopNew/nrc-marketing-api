@@ -22337,6 +22337,7 @@
           "VALIDATION_UNRESOLVED",
           "VALIDATION_INCOMPLETE",
           "IMAGE_MISSING",
+          "CAPTION_MISSING",
           "IMAGE_NOT_VALIDATED",
           "MEDIA_AUTHORIZATION_MISSING",
           "MEDIA_AUTHORIZATION_EXPIRED",
@@ -31314,7 +31315,8 @@
         "type": "string",
         "enum": [
           "feed_image",
-          "story_image"
+          "story_image",
+          "text"
         ],
         "title": "PostFormat"
       },
@@ -31326,16 +31328,42 @@
           "post_format": {
             "$ref": "#/components/schemas/PostFormat"
           },
+          "has_image": {
+            "type": "boolean",
+            "title": "Has Image",
+            "description": "False for a text post: the caption is the whole post, with no image to generate or attach, so the image fields below are null."
+          },
           "aspect_ratio": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Aspect Ratio"
           },
           "width_px": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Width Px"
           },
           "height_px": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Height Px"
           },
           "link_fields": {
@@ -31355,15 +31383,23 @@
             "description": "Brief fields this channel has no place for; saving one is refused (422, type not_on_channel). Instagram posts carry no link."
           },
           "mime_type": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Mime Type",
-            "description": "The type generated images are stored as: image/png, or image/jpeg on Instagram (it takes JPEG only)."
+            "description": "The type generated images are stored as: image/png, or image/jpeg on Instagram (it takes JPEG only). Null for a text post."
           }
         },
         "type": "object",
         "required": [
           "channel",
           "post_format",
+          "has_image",
           "aspect_ratio",
           "width_px",
           "height_px",
@@ -31741,7 +31777,7 @@
                 "type": "null"
               }
             ],
-            "description": "Must be a placement the approval covers: a story_image approval publishes as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: image for feed_image, story for story_image."
+            "description": "Must be a placement the approval covers: a story_image approval publishes as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: image for feed_image, story for story_image, text for text."
           },
           "asset_id": {
             "anyOf": [

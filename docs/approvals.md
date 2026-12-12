@@ -114,6 +114,9 @@ Hash: SHA-256 of the manifest as JSON with sorted keys, no whitespace, UTF-8, no
   of the asset, do not count, and an image without a stored version is never cleared. No run:
   `VALIDATION_MISSING` / `IMAGE_NOT_VALIDATED`. Wrong policy or hash: `VALIDATION_STALE` /
   `IMAGE_NOT_VALIDATED`. No image: `IMAGE_MISSING`.
+- A Facebook `text` post (NRC-14) has no image: brief and caption runs only. Its caption is the
+  whole post, so a `text` version without one is blocked with `CAPTION_MISSING` and never waits
+  in the review queue (it shows there as "Facebook · Text post" once it has one).
 - Outcome `FAIL`, or any mandatory rule `FAIL`: `VALIDATION_FAILED`. Never adjudicable.
 - Mandatory `UNABLE_TO_ASSESS`: `RULE_UNABLE_TO_ASSESS`. Never adjudicable (missing evidence).
 - `NEEDS_REVIEW` rules and failed optional rules must each be adjudicated: `validation_run_id`,

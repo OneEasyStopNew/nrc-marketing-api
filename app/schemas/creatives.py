@@ -14,7 +14,7 @@ from app.models.enums import (
     ImageAdjustment,
     Language,
     PostFormat,
-    format_spec,
+    brief_spec,
 )
 from app.schemas.common import (
     ApiModel,
@@ -53,7 +53,7 @@ class CreativeCreate(RequestModel):
 
     @model_validator(mode="after")
     def _format_matches_channel(self) -> Self:
-        if format_spec(self.channel, self.post_format) is None:
+        if brief_spec(self.channel, self.post_format) is None:
             raise ValueError(
                 f"post_format {self.post_format.value!r} is not offered on {self.channel.value!r}"
             )

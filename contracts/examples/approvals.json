@@ -854,5 +854,74 @@
       },
       "retryable": false
     }
+  },
+  "manifest_text_post_no_caption": {
+    "request": "GET /v1/marketing/creatives/4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d19/approval-manifest?channel_account_id=6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7 (a Facebook text post with no caption yet: no image is needed, the caption is)",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d19",
+      "creative_version": 1,
+      "manifest": {
+        "manifest_schema": "approval-manifest-v1",
+        "creative": {
+          "creative_id": "4d2f8b6a-1c3e-4a75-9b08-5e7f1a3c9d19",
+          "version": 1,
+          "authors": [
+            "creator-priya"
+          ]
+        },
+        "content": {
+          "prompt": "Invite adults with high blood pressure to learn about our research study.",
+          "caption": null,
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "facebook",
+          "post_format": "text",
+          "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": null,
+        "study": {
+          "study_id": "7b1e3c5a-9d24-4f68-8a0c-2e4f6a8b0c13",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [
+          {
+            "input_kind": "brief",
+            "validation_run_id": "1a3c5e7f-2b4d-4f68-9a0c-6e8f0a2c4e46",
+            "outcome": "PASS",
+            "input_hash": "0f6f084dd0936c24ce776cee8c16078c1d4955cfc51a077729e042eba59476ff",
+            "policy_bundle_version": 1
+          }
+        ],
+        "media_authorizations": []
+      },
+      "manifest_sha256": "7d3e1c9a5b2f4e8d6c0a1b3f5e7d9c2a4b6e8f0d1c3a5b7e9f2d4c6a8b0e1f3d",
+      "approvable": false,
+      "blockers": [
+        {
+          "code": "CAPTION_MISSING",
+          "message": "A text post is its caption. Add a caption, then validate it.",
+          "input_kind": null,
+          "validation_run_id": null,
+          "rule_id": null
+        }
+      ],
+      "adjudications_required": [],
+      "latest_sequence": 0,
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": []
+    }
   }
 }

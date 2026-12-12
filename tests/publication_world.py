@@ -536,9 +536,12 @@ class Scene:
         *,
         caption: str | None = CAPTION,
         channel: str = "facebook",
-        post_format: str = "feed_image",
+        post_format: str | None = None,
     ) -> UUID:
-        # Written by creator-a, brief validated against the active policy (the NRC-7 gate).
+        # Written by creator-a, brief validated against the active policy (the NRC-7 gate). A
+        # Facebook text post by default, as body() sends (NRC-14); Instagram has no text posts.
+        if post_format is None:
+            post_format = "text" if channel == "facebook" else "feed_image"
         body: dict[str, object] = {
             "study_id": str(self.world.a.study_id),
             "prompt": "Invite adults with high blood pressure to learn about the study.",
@@ -610,7 +613,10 @@ class Scene:
         creative_id: UUID | None = None,
         asset_ids: Sequence[UUID] | None = None,
     ) -> dict[str, Any]:
-        creative = creative_id or await self.creative()
+        # A text post is a text-format version (NRC-14), a Story a story_image one (NRC-32);
+        # any other content type a feed_image one.
+        post_format = {"text": "text", "story": "story_image"}.get(content_type, "feed_image")
+        creative = creative_id or await self.creative(post_format=post_format)
         approval = await self.approve(creative, 1, asset_id, asset_ids=asset_ids)
         response = await self.post(
             self.body(

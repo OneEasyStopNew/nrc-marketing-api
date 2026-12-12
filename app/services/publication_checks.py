@@ -22,12 +22,19 @@ from types import MappingProxyType
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ValidationNotPassedError
 from app.models import Asset, Creative, CreativeVersion, MediaUpload, StudySnapshot
-from app.models.enums import IdentifiablePerson, MediaKind, RecruitmentStatus, media_kind
+from app.models.enums import (
+    TEXT_POST_FORMATS,
+    IdentifiablePerson,
+    MediaKind,
+    PostFormat,
+    RecruitmentStatus,
+    media_kind,
+)
 from app.schemas.assets import AssetOrigin
 from app.schemas.channel_capabilities import CapabilityRecord, ContentType, FormatRule, Network
 from app.schemas.uploads import AuthorizationStatus
@@ -79,6 +86,9 @@ class BlockReason(StrEnum):
     MEDIA_NOT_AUTHORIZED = "MEDIA_NOT_AUTHORIZED"
     MEDIA_AUTHORIZATION_EXPIRED = "MEDIA_AUTHORIZATION_EXPIRED"
     CHANNEL_NOT_SUPPORTED = "CHANNEL_NOT_SUPPORTED"
+    # content_type "text" for a version with an image post format, or an image content type for
+    # a text post (NRC-14). details: content_type, post_format.
+    CONTENT_TYPE_MISMATCH = "CONTENT_TYPE_MISMATCH"
     PUBLISHING_DISABLED = "PUBLISHING_DISABLED"
     MEDIA_STORAGE_UNAVAILABLE = "MEDIA_STORAGE_UNAVAILABLE"
     ACCOUNT_TOKEN_MISSING = "ACCOUNT_TOKEN_MISSING"  # noqa: S105  reason code, not a credential
@@ -130,6 +140,8 @@ MESSAGES: Final = {
     BlockReason.MEDIA_NOT_AUTHORIZED: "The media file has no usage authorization for this channel.",
     BlockReason.MEDIA_AUTHORIZATION_EXPIRED: "The media file's usage authorization has expired.",
     BlockReason.CHANNEL_NOT_SUPPORTED: "Publishing to this channel is not built yet.",
+    BlockReason.CONTENT_TYPE_MISMATCH: "The content type does not fit the version's post format: "
+    "a text post goes out as content_type text, and only a text post does.",
     BlockReason.PUBLISHING_DISABLED: "Publishing is switched off in this environment.",
     BlockReason.MEDIA_STORAGE_UNAVAILABLE: "Media storage is not configured for the worker.",
     BlockReason.ACCOUNT_TOKEN_MISSING: "The account has no usable Meta access. Reconnect it.",
@@ -233,7 +245,12 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
     """
     row = (
         await db.execute(
-            select(Creative.current_version, Creative.study_id, CreativeVersion.caption)
+            select(
+                Creative.current_version,
+                Creative.study_id,
+                CreativeVersion.caption,
+                CreativeVersion.post_format,
+            )
             .join(
                 CreativeVersion,
                 (CreativeVersion.creative_id == Creative.id)
@@ -263,6 +280,7 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
         raise blocked(
             BlockReason.VALIDATION_NOT_CURRENT, status=(error.details or {}).get("status")
         ) from None
+    check_post_format(row.post_format, target.content_type)
     story = target.content_type is ContentType.STORY
     if not story:
         # A Story is sent without its caption, so the caption limits do not apply to it.
@@ -275,6 +293,48 @@ async def check_content(db: AsyncSession, target: ContentTarget, now: datetime) 
     return PublishContent(
         study_id=row.study_id, caption=None if story else row.caption, items=items
     )
+
+
+async def check_version_format(
+    db: AsyncSession,
+    creative_id: UUID,
+    version: int,
+    content_type: ContentType,
+    visible: Sequence[ColumnElement[bool]],
+) -> None:
+    """check_post_format against the stored version, among the creatives the visible filters
+    allow. A missing or hidden version is left to the later checks (not found, CREATIVE_EDITED),
+    so nothing is said about it. A read only, so it may run before the approval guard.
+
+    Raises:
+        PublicationBlockedError: CONTENT_TYPE_MISMATCH.
+    """
+    post_format = await db.scalar(
+        select(CreativeVersion.post_format)
+        .join(
+            Creative,
+            (Creative.tenant_id == CreativeVersion.tenant_id)
+            & (Creative.id == CreativeVersion.creative_id),
+        )
+        .where(*visible, Creative.id == creative_id, CreativeVersion.version == version)
+    )
+    if post_format is not None:
+        check_post_format(post_format, content_type)
+
+
+def check_post_format(post_format: PostFormat, content_type: ContentType) -> None:
+    """A text post (NRC-14) is published as content_type text, and nothing else is: a text
+    version has no image to send, and an image version would go out without its image.
+
+    Raises:
+        PublicationBlockedError: CONTENT_TYPE_MISMATCH, naming both values.
+    """
+    if (post_format in TEXT_POST_FORMATS) != (content_type is ContentType.TEXT):
+        raise blocked(
+            BlockReason.CONTENT_TYPE_MISMATCH,
+            content_type=content_type.value,
+            post_format=post_format.value,
+        )
 
 
 def item_limits(

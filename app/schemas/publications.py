@@ -101,7 +101,7 @@ class PublicationCreate(ScheduleInput):
         description="Must be a placement the approval covers: a story_image approval publishes "
         "as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, "
         "details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: "
-        "image for feed_image, story for story_image.",
+        "image for feed_image, story for story_image, text for text.",
     )
     asset_id: UUID | None = Field(
         default=None,
@@ -127,9 +127,8 @@ class PublicationCreate(ScheduleInput):
         if self.asset_ids is not None:
             raise ValueError("asset_ids goes with multi_image only")
         if kind is None:
-            # Derived from the approved post format at scheduling: image or story, one item.
-            if self.asset_id is None:
-                raise ValueError("a post without content_type needs asset_id")
+            # Derived from the approved post format at scheduling: image or story with asset_id,
+            # text without; the approval guard refuses media that differ from the approved ones.
             return self
         text_only = kind is PublicationContentType.TEXT
         if text_only and self.asset_id is not None:

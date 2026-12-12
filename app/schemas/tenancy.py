@@ -181,9 +181,13 @@ class StudySnapshotRead(ApiModel):
 class PostFormatOption(ApiModel):
     channel: Channel
     post_format: PostFormat
-    aspect_ratio: str
-    width_px: int
-    height_px: int
+    has_image: bool = Field(
+        description="False for a text post: the caption is the whole post, with no image to "
+        "generate or attach, so the image fields below are null."
+    )
+    aspect_ratio: str | None
+    width_px: int | None
+    height_px: int | None
     link_fields: list[BriefField] = Field(
         description="A post with a link fills all of these, or none. Not enforced on save; "
         "missing ones show in the creative's brief_issues."
@@ -192,9 +196,9 @@ class PostFormatOption(ApiModel):
         description="Brief fields this channel has no place for; saving one is refused "
         "(422, type not_on_channel). Instagram posts carry no link."
     )
-    mime_type: str = Field(
+    mime_type: str | None = Field(
         description="The type generated images are stored as: image/png, or image/jpeg on "
-        "Instagram (it takes JPEG only)."
+        "Instagram (it takes JPEG only). Null for a text post."
     )
 
 

@@ -386,8 +386,7 @@
         "approved_content_types": [
           "image",
           "multi_image",
-          "short_video",
-          "text"
+          "short_video"
         ]
       },
       "retryable": false

@@ -72,7 +72,7 @@ async def scene(
 
 async def _approved(scene: Scene, post_format: str) -> dict[str, Any]:
     # A Facebook creative in post_format with brief, caption and image validated, approved by
-    # reviewer-a for the scene's Page.
+    # reviewer-a for the scene's Page. A text post (NRC-14) has no image, so none is added.
     tenant = scene.world.a
     created = await scene.client.post(
         f"{API}/creatives",
@@ -92,9 +92,11 @@ async def _approved(scene: Scene, post_format: str) -> dict[str, Any]:
         await validate(
             scene.client, scene.auth, tenant.tenant_id, creative, 1, kind, scene.sessions
         )
-    async with owner_session(scene.connection, tenant.tenant_id) as db:
-        asset_id, checksum = await add_image(db, tenant, creative, 1)
-        db.add(image_run(tenant, creative, 1, checksum, pin=await image_pin(db, asset_id)))
+    asset_id = None
+    if post_format != PostFormat.TEXT:
+        async with owner_session(scene.connection, tenant.tenant_id) as db:
+            asset_id, checksum = await add_image(db, tenant, creative, 1)
+            db.add(image_run(tenant, creative, 1, checksum, pin=await image_pin(db, asset_id)))
     view = await get_manifest(
         scene.client, scene.auth, tenant.tenant_id, creative, account=scene.account
     )
@@ -139,7 +141,7 @@ async def _read(scene: Scene, publication_id: str) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("post_format", "content_type", "approved_types"),
     [
-        ("feed_image", "story", ["image", "multi_image", "short_video", "text"]),
+        ("feed_image", "story", ["image", "multi_image", "short_video"]),
         ("story_image", "image", ["story"]),
     ],
 )
@@ -207,15 +209,66 @@ async def test_a_publication_without_content_type_takes_the_approved_format(
     assert stored == ContentType(derived)
 
 
-async def test_a_publication_without_content_type_or_media_is_rejected(scene: Scene) -> None:
+async def test_a_publication_without_content_type_or_the_approved_media_is_refused(
+    scene: Scene,
+) -> None:
+    # Allowed by the schema since a text post has no media; the guard still wants the image.
     approved = await _approved(scene, "story_image")
     body = _body(scene, approved, None)
     del body["asset_id"]
 
     response = await scene.post(body)
 
-    assert response.status_code == 422, response.text
-    assert "needs asset_id" in response.text
+    assert response.status_code == 409, response.text
+    assert response.json()["details"]["reason"] == "APPROVAL_MISMATCH"
+    async with scene.sessions() as db:
+        assert await db.scalar(select(Publication.id)) is None
+
+
+@pytest.mark.parametrize("content_type", [None, "text"])
+async def test_an_approved_text_post_is_published_as_text(
+    scene: Scene, content_type: str | None
+) -> None:
+    approved = await _approved(scene, "text")
+    body = scene.body(approved["creative_id"], approved["approval_id"])
+    body["approval_manifest_hash"] = approved["manifest_sha256"]
+    if content_type is None:
+        del body["content_type"]
+
+    created = await scene.post(body)
+    assert created.status_code == 202, created.text
+    assert created.json()["content_type"] == "text"
+    await scene.run(publishing=_real_guard(scene))
+
+    published = await _read(scene, created.json()["publication_id"])
+    assert (published["content_type"], published["state"]) == ("text", "PUBLISHED")
+    assert scene.meta.calls == ["publish_text", "post_status"]
+    assert scene.guard.calls == []
+
+
+@pytest.mark.parametrize("content_type", ["image", "story"])
+async def test_an_approved_text_post_is_not_published_with_media(
+    scene: Scene, content_type: str
+) -> None:
+    # check_version_format refuses it before the guard, as the version is a text post.
+    approved = await _approved(scene, "text")
+    body = scene.body(
+        approved["creative_id"],
+        approved["approval_id"],
+        content_type=content_type,
+        asset_id=uuid4(),
+    )
+    body["approval_manifest_hash"] = approved["manifest_sha256"]
+
+    refused = await scene.post(body)
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["details"] == {
+        "reason": "CONTENT_TYPE_MISMATCH",
+        "content_type": content_type,
+        "post_format": "text",
+    }
+    assert scene.meta.calls == []
 
 
 async def test_a_mismatch_written_to_the_database_is_blocked_at_dispatch_and_on_retry(
@@ -258,3 +311,7 @@ def test_every_post_format_has_its_content_types_and_a_default_it_covers() -> No
     assert ContentType.STORY not in CONTENT_TYPES_BY_FORMAT[PostFormat.FEED_IMAGE]
     assert approved_content_type(PostFormat.FEED_IMAGE, ContentType.STORY) is None
     assert approved_content_type(PostFormat.STORY_IMAGE, ContentType.IMAGE) is None
+    assert CONTENT_TYPES_BY_FORMAT[PostFormat.TEXT] == {ContentType.TEXT}
+    assert approved_content_type(PostFormat.TEXT, None) is ContentType.TEXT
+    assert approved_content_type(PostFormat.FEED_IMAGE, ContentType.TEXT) is None
+    assert approved_content_type(PostFormat.TEXT, ContentType.IMAGE) is None
