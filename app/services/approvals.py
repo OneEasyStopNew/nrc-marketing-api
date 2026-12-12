@@ -53,8 +53,9 @@ from app.schemas.approvals import (
     NextAction,
     PermissionPolicy,
     RequiredAdjudication,
+    ReviewIrbFlag,
 )
-from app.services import idempotency, tenancy
+from app.services import idempotency, irb_flag, tenancy
 from app.services.account_access import visible_accounts
 from app.services.approval_gate import (
     Evaluation,
@@ -212,6 +213,16 @@ async def get_manifest(
     state = with_channel_account(state, channel_account_id)
     evaluation = _decision_gate(state, now)
     latest = await _latest_decision(db, ctx.tenant_id, creative_id)
+    # The runs the manifest names, so the notice is about exactly what the reviewer approves.
+    irb_flags = [
+        ReviewIrbFlag(
+            input_kind=run.input_kind,
+            validation_run_id=run.validation_run_id,
+            irb_flag=state.runs[run.input_kind].irb_flag,
+        )
+        for run in state.manifest.validation_runs
+        if run.input_kind in state.runs
+    ]
     return ApprovalManifestRead(
         creative_id=creative_id,
         creative_version=state.manifest.creative.version,
@@ -221,6 +232,9 @@ async def get_manifest(
         blockers=evaluation.blockers,
         adjudications_required=evaluation.adjudications_required,
         latest_sequence=0 if latest is None else latest.sequence,
+        irb_needed=irb_flag.any_needed(item.irb_flag for item in irb_flags),
+        irb_suspected=irb_flag.any_suspected(item.irb_flag for item in irb_flags),
+        irb_flags=irb_flags,
     )
 
 

@@ -399,6 +399,9 @@ class CheckType(StrEnum):
     SEMANTIC = "semantic"
     # Policy bundle v0.3: a person attests it (e.g. IRB approval of the exact version); no model.
     MANUAL_ATTESTATION = "manual_attestation"
+    # Rule IRB-01 (NRC-4, read by NRC-67): a phrase hit raises the "Needs IRB" flag on the run. It
+    # is advisory and never a rule result, so it never produces FAIL or NEEDS_REVIEW.
+    IRB_FLAG = "irb_flag"
 
 
 class IndexBuildState(StrEnum):
