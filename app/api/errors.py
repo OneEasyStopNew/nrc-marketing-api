@@ -23,6 +23,7 @@ from app.core.errors import (
     FieldValidationError,
     GenerationLimitError,
     GenerationRequestError,
+    InvalidSignedRequestError,
     MediaNotConvertibleError,
     MetaAdsRefusedError,
     NotFoundError,
@@ -32,6 +33,7 @@ from app.core.errors import (
     UnknownTimeZoneError,
     UploadLimitError,
     UploadNotAcceptedError,
+    ValidationBudgetError,
     ValidationLimitError,
     VersionConflictError,
     VersionRequiredError,
@@ -43,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 STATUS_BY_ERROR: Final[Mapping[type, int]] = MappingProxyType(
     {
+        InvalidSignedRequestError: 400,
         AuthenticationError: 401,
         PermissionDeniedError: 403,
         NotFoundError: 404,
@@ -59,6 +62,7 @@ STATUS_BY_ERROR: Final[Mapping[type, int]] = MappingProxyType(
         UnknownTimeZoneError: 422,
         GenerationLimitError: 429,
         ValidationLimitError: 429,
+        ValidationBudgetError: 429,
         UploadLimitError: 429,
         AdSpendSyncTooSoonError: 429,
         FeatureNotAvailableError: 501,

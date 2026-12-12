@@ -1,9 +1,8 @@
-"""Import a policy bundle document (policy deliverable, schema nrc.policy-bundle/0.2, v0.3) into
-one DRAFT policy bundle.
+"""Import a policy bundle document (nrc.policy-bundle/0.2, v1.0) into one DRAFT policy bundle.
 
 Usage (runs as the database owner, MIGRATION_DATABASE_URL):
     uv run python -m scripts.import_policy_bundle --tenant-id <uuid> --bundle-id <uuid> \
-        [--file scripts/data/nrc-ipb-candidate-bundle-v0.3.json]
+        [--file scripts/data/nrc-ipb-bundle-v1.0.json]
 
 Create the DRAFT bundle first (POST /policy-bundles). The import is lossless: the whole document
 is stored on the bundle with its content_sha256, and each rule's own record on its rule row, so
@@ -14,8 +13,19 @@ What becomes runtime graph (the rest stays in the stored document):
 - Rules of the stages validation runs (context, validation, correction) that are enabled in NRC:
   a RULE node and rule row each, PROPOSED unless the rule's approval is APPROVED.
 - Each source quotation: a clause of one source for the document (its sha256 is the quotation's)
-  and a CLAUSE node the rule is supported_by. A rule without quotations has no source support and
-  stays MISSING_PROVENANCE until someone adds one: no provenance is made up here.
+  and a CLAUSE node the rule is supported_by. A rule's `interpretation` text is an INTERPRETATION
+  node it is supported_by (reviewed by the policy owner). A runtime rule with neither is refused:
+  no provenance is made up here.
+- check.prohibited_phrases_by_language: PROHIBITED_PHRASE wordings per language (English also on
+  the rule row) for the rules whose method is lexical or irb_flag; the other lists stay in the
+  stored record.
+- check.method irb_flag (IRB-01, NRC-4 and NRC-67): a term hit raises the run's "Needs IRB" flag and
+  is never a rule result, so the rule must be advisory (not mandatory, on_violation ADVISORY) and
+  carries a term list in every enabled language. applicability.study_ids scopes a rule to studies.
+- applicability.channel and required_study_fact become the rule node's conditions;
+  outcome_policy.on_violation is stored as the rule's violation_outcome.
+- Spanish wordings are written too, so approving the bundle needs POLICY_SUPPORTED_LANGUAGES=en,es
+  (API and policy worker): with `en` only, approve reports UNSUPPORTED_LANGUAGE for each of them.
 - Exceptions (except REJECTED): EXCEPTION nodes behind except_when, reviewed as their status.
 - required_post_wording: a STUDY_APPROVED_WORDING pointer to the study snapshot (no text).
 Reviewer-gate and publish-readiness rules (approvals, channel publishing) are enforced outside
@@ -27,7 +37,7 @@ import argparse
 import asyncio
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -53,13 +63,15 @@ from app.models.enums import (
     Severity,
     StudyWordingSource,
     ValidationInputKind,
+    ViolationOutcome,
     WordingKind,
 )
-from app.models.policy_graph import NODE_KEY_PATTERN, RULE_ID_PATTERN
+from app.models.policy_graph import NODE_KEY_PATTERN, PROHIBITED_PHRASE_MAX_CHARS, RULE_ID_PATTERN
 from scripts.import_policy_graph import (
     ClauseImport,
     EdgeImport,
     ImportResult,
+    Network,
     NodeImport,
     PolicyGraphImport,
     PolicyGraphImportError,
@@ -68,9 +80,9 @@ from scripts.import_policy_graph import (
     import_policy_graph,
 )
 
-BUNDLE_V03_PATH: Final = (
-    Path(__file__).resolve().parent / "data" / "nrc-ipb-candidate-bundle-v0.3.json"
-)
+BUNDLE_V1_PATH: Final = Path(__file__).resolve().parent / "data" / "nrc-ipb-bundle-v1.0.json"
+# The next bundle version (v1.0 plus IRB-01); v1.0 itself is not edited once imported or activated.
+BUNDLE_V1_1_PATH: Final = Path(__file__).resolve().parent / "data" / "nrc-ipb-bundle-v1.1.0.json"
 SCHEMA_VERSION: Final = "nrc.policy-bundle/0.2"
 # The stages that run inside validation and correction; reviewer_gate and publish_readiness run at
 # approval and publishing time, outside the validation graph.
@@ -81,20 +93,39 @@ RUNTIME_STAGES: Final = frozenset({"context", "validation", "correction"})
 _INPUT_KINDS: Final[dict[str, tuple[ValidationInputKind, ...]]] = {
     "brief": (ValidationInputKind.BRIEF,),
     "text": (ValidationInputKind.TEXT, ValidationInputKind.IMAGE_TEXT),
+    # The caption alone (FACT-02), not the words rendered in an image.
+    "caption": (ValidationInputKind.TEXT,),
     "image": (ValidationInputKind.IMAGE,),
     "image_ocr": (ValidationInputKind.IMAGE,),
 }
 # Media validation can't take yet (NRC-9): a rule only for these must not turn into "every input".
 _UNSUPPORTED_INPUTS: Final = frozenset({"video", "video_captions"})
+# Inputs that are context rather than something the request carries: they don't restrict the kind.
+# Any other word is refused, so a typo can't turn into a rule that runs on every input.
+_CONTEXT_INPUTS: Final = frozenset(
+    {
+        "study_snapshot",
+        "study_snapshot.approved_languages",
+        "study_snapshot.required_disclosures",
+        "post.language",
+        "correction",
+        "nrc12.approval",
+        "publish_request",
+        "targeting",
+    }
+)
 _SECTION_MAX: Final = 200
-# The v0.3 document's names for the study snapshot fields that hold approved wording, and the
+# As many as the rule editor's `Applicability.study_ids` takes.
+MAX_RULE_STUDY_IDS: Final = 100
+IRB_FLAG_METHOD: Final = "irb_flag"
+# The document's names for the study snapshot fields that hold approved wording, and the
 # StudyFacts fields (with their approval records, NRC-2) they are stored as. The stored document
 # keeps the v0.3 names, so the export gives them back unchanged.
-V03_STUDY_SOURCES: Final[Mapping[str, StudyWordingSource]] = {
+STUDY_SOURCES: Final[Mapping[str, StudyWordingSource]] = {
     "study_snapshot.required_disclosures": StudyWordingSource.REQUIRED_DISCLOSURES,
     "study_snapshot.approved_phrases": StudyWordingSource.APPROVED_CLAIMS,
 }
-# v0.3 is about 200 KB; a document 25 times that is not a policy bundle.
+# v1.0 is about 190 KB; a document 25 times that is not a policy bundle.
 MAX_DOCUMENT_BYTES: Final = 5 * 1024 * 1024
 
 
@@ -123,10 +154,21 @@ class _PostWording(_Doc):
 class _Check(_Doc):
     method: str = Field(min_length=1)
     inputs: list[str] = Field(default_factory=list)
+    prohibited_phrases_by_language: dict[Literal["en", "es"], list[str]] = Field(
+        default_factory=dict
+    )
+
+
+class _Applicability(_Doc):
+    channel: list[str] = Field(default_factory=list)
+    required_study_fact: str | None = Field(default=None, max_length=64)
+    # A rule for one study or a few (an IRB rule of a sponsor): typed, so a typo is refused.
+    study_ids: list[UUID] = Field(default_factory=list, max_length=MAX_RULE_STUDY_IDS)
 
 
 class _OutcomePolicy(_Doc):
     mandatory: bool
+    on_violation: ViolationOutcome
 
 
 class _Approval(_Doc):
@@ -142,6 +184,9 @@ class _Rule(_Doc):
     title: str = Field(min_length=1, max_length=200)
     requirement: str = Field(min_length=1, max_length=1000)
     check: _Check
+    applicability: _Applicability
+    interpretation: str | None = Field(default=None, min_length=1)
+    legacy_ids: list[str] = Field(default_factory=list)
     outcome_policy: _OutcomePolicy
     source_quotations: list[_Quotation]
     required_post_wording: _PostWording | None
@@ -158,9 +203,10 @@ class _Meta(_Doc):
 
 
 class _Scope(_Doc):
-    # Quotations carry no language of their own; until a bundle enables another language (with a
-    # language per quotation), English is the only one the import can label correctly.
-    enabled_languages: list[Literal["en"]] = Field(min_length=1)
+    # Quotations and interpretations are English; each language listed here gets a wording row
+    # per language (study wording pointer, term lists).
+    enabled_languages: list[Literal["en", "es"]] = Field(min_length=1)
+    enabled_channels: list[str] = Field(min_length=1)
 
 
 class PolicyBundleDocument(_Doc):
@@ -192,6 +238,10 @@ def verify_document(document: dict[str, Any]) -> PolicyBundleDocument:
         for quote in rule.source_quotations:
             if _sha256(quote.text) != quote.text_sha256:
                 raise PolicyGraphImportError(f"{rule.rule_id}: a quotation's text_sha256 differs.")
+    ids = [rule.rule_id for rule in parsed.rules]
+    legacy = [old for rule in parsed.rules for old in rule.legacy_ids]
+    if clash := sorted((set(ids) & set(legacy)) | {x for x in legacy if legacy.count(x) > 1}):
+        raise PolicyGraphImportError(f"legacy_ids collide with other ids: {', '.join(clash)}.")
     return parsed
 
 
@@ -210,8 +260,23 @@ def quotation_ref(rule_id: str, index: int) -> str:
     return f"{rule_id}-Q{index + 1}"
 
 
+def _irb_flag_type(rule: _Rule) -> CheckType:
+    # The flag is raised beside the run's outcome, so the rule can neither fail nor block anything.
+    if rule.outcome_policy.mandatory:
+        raise PolicyGraphImportError(f"{rule.rule_id}: an irb_flag rule is not mandatory.")
+    if rule.outcome_policy.on_violation is not ViolationOutcome.ADVISORY:
+        raise PolicyGraphImportError(f"{rule.rule_id}: an irb_flag rule's outcome is ADVISORY.")
+    return CheckType.IRB_FLAG
+
+
 def _check_type(rule: _Rule) -> CheckType:
     parts = set(rule.check.method.split("+"))
+    if IRB_FLAG_METHOD in parts:
+        if parts != {IRB_FLAG_METHOD}:
+            raise PolicyGraphImportError(
+                f"{rule.rule_id}: unknown check method {rule.check.method!r}."
+            )
+        return _irb_flag_type(rule)
     if "manual_attestation" in parts:
         return CheckType.MANUAL_ATTESTATION
     if any(part.startswith("semantic") for part in parts):
@@ -229,7 +294,33 @@ def _input_kinds(rule: _Rule) -> list[ValidationInputKind]:
     )
     if not kinds and _UNSUPPORTED_INPUTS & set(rule.check.inputs):
         raise PolicyGraphImportError(f"{rule.rule_id}: applies only to inputs not supported yet.")
+    unknown = set(rule.check.inputs) - _INPUT_KINDS.keys() - _CONTEXT_INPUTS - _UNSUPPORTED_INPUTS
+    if unknown:
+        raise PolicyGraphImportError(f"{rule.rule_id}: unknown input {sorted(unknown)}.")
     return kinds
+
+
+def _phrases(rule: _Rule, languages: Sequence[str]) -> dict[str, list[str]]:
+    """The rule's term list per enabled language; only lexical and irb_flag rules carry them."""
+    if not {"lexical", "lexical_trigger", IRB_FLAG_METHOD} & set(rule.check.method.split("+")):
+        return {}
+    by_language = {
+        str(key): value for key, value in rule.check.prohibited_phrases_by_language.items()
+    }
+    out: dict[str, list[str]] = {}
+    for language in languages:
+        phrases = [phrase.strip() for phrase in by_language.get(language, [])]
+        if not phrases:
+            raise PolicyGraphImportError(
+                f"{rule.rule_id}: lexical rule without a term list for {language}."
+            )
+        if not all(phrases) or any(len(p) > PROHIBITED_PHRASE_MAX_CHARS for p in phrases):
+            raise PolicyGraphImportError(
+                f"{rule.rule_id}: a {language} term is blank or over "
+                f"{PROHIBITED_PHRASE_MAX_CHARS} characters."
+            )
+        out[language] = phrases
+    return out
 
 
 def to_graph(parsed: PolicyBundleDocument) -> PolicyGraphImport:
@@ -248,10 +339,23 @@ def to_graph(parsed: PolicyBundleDocument) -> PolicyGraphImport:
     if not clauses:
         raise PolicyGraphImportError("No runtime rule quotes a source.")
     meta = parsed.bundle
+    languages = list(parsed.scope.enabled_languages)
     nodes: list[NodeImport] = []
     edges: list[EdgeImport] = []
     for rule in rules:
         approved = rule.approval.status == "APPROVED"
+        if not rule.source_quotations and rule.interpretation is None:
+            raise PolicyGraphImportError(
+                f"{rule.rule_id}: neither a source quotation nor an interpretation."
+            )
+        if unknown := set(rule.applicability.channel) - {n.value for n in Network}:
+            raise PolicyGraphImportError(
+                f"{rule.rule_id}: channel {sorted(unknown)} is not one the import knows."
+            )
+        if unknown := set(rule.applicability.channel) - set(parsed.scope.enabled_channels):
+            raise PolicyGraphImportError(
+                f"{rule.rule_id}: unknown channel {sorted(unknown)} (not enabled)."
+            )
         nodes.append(
             NodeImport(
                 node_key=rule.rule_id,
@@ -259,8 +363,32 @@ def to_graph(parsed: PolicyBundleDocument) -> PolicyGraphImport:
                 text=rule.requirement,
                 approved=approved,
                 input_kinds=_input_kinds(rule),
+                channels=rule.applicability.channel,
+                required_study_fact=rule.applicability.required_study_fact,
+                study_ids=rule.applicability.study_ids,
             )
         )
+        if rule.interpretation is not None:
+            note_key = f"{rule.rule_id}-I1"
+            nodes.append(
+                NodeImport(
+                    node_key=note_key,
+                    node_type=PolicyNodeType.INTERPRETATION,
+                    text=rule.interpretation,
+                    # Never pre-approved: the policy owner approves the meaning (D-16).
+                    approved=False,
+                )
+            )
+            edges.append(
+                EdgeImport(
+                    edge_type=PolicyEdgeType.SUPPORTED_BY,
+                    from_node_key=rule.rule_id,
+                    to_node_key=note_key,
+                    approved=False,
+                    provenance_note=f"Interpretation of {rule.rule_id} in "
+                    f"{meta.bundle_id} {meta.bundle_version}.",
+                )
+            )
         for i, quote in enumerate(rule.source_quotations):
             ref = quotation_ref(rule.rule_id, i)
             nodes.append(
@@ -322,6 +450,8 @@ def to_graph(parsed: PolicyBundleDocument) -> PolicyGraphImport:
                 severity=rule.severity,
                 mandatory=rule.outcome_policy.mandatory,
                 check_type=_check_type(rule),
+                violation_outcome=rule.outcome_policy.on_violation,
+                prohibited_phrases=_phrases(rule, languages).get("en", []),
             )
             for rule in rules
         ],
@@ -373,19 +503,39 @@ async def import_policy_bundle(
             .where(PolicyRuleRecord.id == rule_rows[rule.rule_id])
             .values(contract=records[rule.rule_id])
         )
-    db.add_all(
-        PolicyRuleWording(
+    languages = list(parsed.scope.enabled_languages)
+
+    def wording(rule: _Rule, language: str, kind: WordingKind, text: str) -> PolicyRuleWording:
+        return PolicyRuleWording(
             tenant_id=tenant_id,
             policy_bundle_id=bundle_id,
             policy_rule_id=rule_rows[rule.rule_id],
-            language=PolicyLanguage.EN,
-            kind=WordingKind.STUDY_APPROVED_WORDING,
-            text=V03_STUDY_SOURCES[rule.required_post_wording.source].value,
+            language=PolicyLanguage(language),
+            kind=kind,
+            text=text,
             origin=ProposalOrigin.IMPORT,
             review_state=ReviewState.PROPOSED,
         )
+
+    # Study wording pointers: one per enabled language. Term lists: English is already written with
+    # the graph (rule row and wordings); the other languages are wordings only.
+    db.add_all(
+        wording(
+            rule,
+            language,
+            WordingKind.STUDY_APPROVED_WORDING,
+            STUDY_SOURCES[rule.required_post_wording.source].value,
+        )
         for rule in rules
         if rule.required_post_wording is not None
+        for language in languages
+    )
+    db.add_all(
+        wording(rule, language, WordingKind.PROHIBITED_PHRASE, phrase)
+        for rule in rules
+        for language, phrases in _phrases(rule, languages).items()
+        if language != "en"
+        for phrase in dict.fromkeys(phrases)
     )
     bundle.contract_document = document
     bundle.contract_sha256 = parsed.bundle.content_sha256
@@ -459,7 +609,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--tenant-id", type=UUID, required=True)
     parser.add_argument("--bundle-id", type=UUID, required=True)
-    parser.add_argument("--file", type=Path, default=BUNDLE_V03_PATH, help="bundle document JSON")
+    parser.add_argument("--file", type=Path, default=BUNDLE_V1_PATH, help="bundle document JSON")
     args = parser.parse_args()
     result = asyncio.run(_run(args.tenant_id, args.bundle_id, load_document(args.file)))
     print(

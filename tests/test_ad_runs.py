@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from pydantic import SecretStr
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -146,14 +146,30 @@ class FakeMetaAds(SimulatedMetaAds):
         return next(item.spec for item in self.objects.values() if item.step is step)
 
 
+@dataclass
+class LabelledSimulator(FakeMetaAds):
+    """Staging's ADS_MODE=simulator: the same in-memory objects as SimulatedMetaAds, labelled
+    simulated (FakeMetaAds stands in for live Meta, so it says it isn't)."""
+
+    @property
+    def simulated(self) -> bool:
+        return True
+
+
 @pytest.fixture
 def guard() -> FakeGuard:
     return FakeGuard()
 
 
 @pytest.fixture
-def fake_ads() -> FakeMetaAds:
-    return FakeMetaAds()
+def ads_mode() -> str:
+    # "live" for the fake Meta; a test parametrizes "simulator" for the labelled simulator.
+    return "live"
+
+
+@pytest.fixture
+def fake_ads(ads_mode: str) -> FakeMetaAds:
+    return LabelledSimulator() if ads_mode == "simulator" else FakeMetaAds()
 
 
 @pytest.fixture
@@ -162,10 +178,10 @@ def clock() -> Clock:
 
 
 @pytest.fixture
-def ads_settings() -> Settings:
+def ads_settings(ads_mode: str) -> Settings:
     return get_settings().model_copy(
         update={
-            "ads_mode": "live",
+            "ads_mode": ads_mode,
             "ads_site_presets": {"doral": SITE},
             "ads_apply_hosts": ("apply.example.org",),
         }
@@ -1082,6 +1098,75 @@ async def test_the_emergency_stop_pauses_every_ad_and_blocks_activation(ads: Ads
     assert ads.fake.status_of(AdStep.CAMPAIGN) == ["PAUSED", "PAUSED"]
 
 
+@pytest.mark.parametrize("ads_mode", ["simulator"])
+async def test_the_staging_rehearsal_on_the_simulator_is_labelled_simulated_end_to_end(
+    ads: Ads, connection: AsyncConnection
+) -> None:
+    # The whole rehearsal in one process, as on staging's one API replica: create paused,
+    # activate, pause, budget change, resume, stop-all. Nothing reaches Meta, and every run and
+    # every audit row of a run says simulated.
+    run = await ads.paused_run()
+    activated = await ads.command(run, "activate", "reviewer-a")
+    assert activated.status_code == 200, activated.text
+    paused = await ads.command(activated.json(), "pause", "publisher-a")
+    assert paused.status_code == 200, paused.text
+    requested = await ads.command(
+        paused.json(), "budget-change", "publisher-a", {"budget_amount": 3000}
+    )
+    assert requested.status_code == 200, requested.text
+    approved = await ads.command(requested.json(), "budget-change/approve", "reviewer-a")
+    assert approved.status_code == 200, approved.text
+    resumed = await ads.command(approved.json(), "resume", "reviewer-a")
+    assert resumed.status_code == 200, resumed.text
+    stopped = await ads.client.post(
+        f"{API}/ad-controls/stop",
+        headers=ads.headers("admin-a"),
+        json={"reason": "Staging rehearsal of the stop-all"},
+    )
+
+    assert stopped.status_code == 200, stopped.text
+    assert stopped.json()["ads_mode"] == "simulator"
+    assert stopped.json()["pause_results"] == [
+        {"ad_run_id": run["ad_run_id"], "paused": True, "error_code": None}
+    ]
+    final = await ads.read(run["ad_run_id"])
+    assert (final["state"], final["pause_reason"], final["budget_amount"]) == (
+        "PAUSED",
+        "EMERGENCY_STOP",
+        3000,
+    )
+    # Every answer about the run said simulated, and so does every stored run.
+    for body in (run, activated.json(), paused.json(), approved.json(), resumed.json(), final):
+        assert body["simulated"] is True
+    async with owner_session(connection, ads.tenant) as db:
+        stored = (await db.scalars(select(AdRun.simulated))).all()
+        rows = (await db.execute(select(AdRunEvent.action, AdRunEvent.details))).all()
+    assert stored == [True]
+    events = await ads.events(run["ad_run_id"])
+    assert _actions(events) == [
+        "CREATE_REQUESTED",
+        *["META_OBJECT_CREATED"] * 4,
+        "CREATED_PAUSED",
+        "ACTIVATED",
+        "PAUSED",
+        "BUDGET_CHANGE_REQUESTED",
+        "BUDGET_CHANGED",
+        "ACTIVATED",
+        "PAUSED",
+    ]
+    assert all(event["details"]["simulated"] is True for event in events)
+    # The audit's only rows without a run are the tenant's own controls (settings, stop).
+    assert {action for action, details in rows if "simulated" not in details} <= {
+        "STUDY_AD_SETTINGS_CHANGED",
+        "EMERGENCY_STOP",
+    }
+    # The simulator holds the objects: one of each, paused by the stop, at the new budget.
+    assert isinstance(ads.fake, LabelledSimulator)
+    assert ads.fake.status_of(AdStep.CAMPAIGN) == ["PAUSED"]
+    ad_set = next(item for item in ads.fake.objects.values() if item.step is AdStep.AD_SET)
+    assert ad_set.daily_budget == 3000
+
+
 async def test_the_worker_pauses_ads_of_a_study_that_stopped_recruiting(
     ads: Ads, connection: AsyncConnection, runtime: ad_runs.AdsRuntime
 ) -> None:
@@ -1328,3 +1413,75 @@ async def test_the_audit_is_append_only_for_the_api(ads: Ads, connection: AsyncC
     assert count == 6
     with pytest.raises(DBAPIError, match="permission denied"):
         await connection.execute(text("DELETE FROM ad_run_events"))
+
+
+async def test_activation_is_refused_while_the_ad_account_payment_failed(ads: Ads) -> None:
+    # NRC-62: Meta could not charge the card (account_status 3, UNSETTLED). The paused run stays
+    # paused, nothing is sent to Meta, and the refusal says where to fix it.
+    run = await ads.paused_run()
+    async with owner_session(ads.scene.connection, ads.tenant) as db:
+        await db.execute(
+            update(SocialSetAdAccount)
+            .where(SocialSetAdAccount.id == ads.ad_account_row)
+            .values(account_status=3)
+        )
+
+    refused = await ads.command(run, "activate", "reviewer-a")
+
+    assert refused.status_code == 409, refused.text
+    body = refused.json()
+    assert body["code"] == "AD_NOT_ALLOWED"
+    assert body["details"]["reason"] == "AD_ACCOUNT_NOT_READY"
+    assert body["details"]["payment_state"] == "PAYMENT_FAILED"
+    assert "billing_hub" in body["details"]["billing_url"]
+    assert "ACTIVE" not in ads.fake.status_of(AdStep.CAMPAIGN)
+    async with owner_session(ads.scene.connection, ads.tenant) as db:
+        await db.execute(
+            update(SocialSetAdAccount)
+            .where(SocialSetAdAccount.id == ads.ad_account_row)
+            .values(account_status=1)
+        )
+    activated = await ads.command(run, "activate", "reviewer-a")
+    assert activated.status_code == 200, activated.text
+
+
+async def _set_account(ads: Ads, **values: object) -> None:
+    async with owner_session(ads.scene.connection, ads.tenant) as db:
+        await db.execute(
+            update(SocialSetAdAccount)
+            .where(SocialSetAdAccount.id == ads.ad_account_row)
+            .values(**values)
+        )
+
+
+async def test_activation_is_refused_while_an_active_account_is_at_its_spending_limit(
+    ads: Ads,
+) -> None:
+    # NRC-84 review: Meta reports the account ACTIVE, but its spending limit is used up, so Meta
+    # pauses every campaign. Recording an activation then would claim ads that cannot spend.
+    run = await ads.paused_run()
+    await _set_account(ads, account_status=1, spend_cap=100_000, amount_spent=100_000)
+
+    refused = await ads.command(run, "activate", "reviewer-a")
+
+    assert refused.status_code == 409, refused.text
+    details = refused.json()["details"]
+    assert details["reason"] == "AD_ACCOUNT_NOT_READY"
+    assert details["payment_state"] == "OK"
+    assert details["spend_cap_reached"] is True
+    assert "spending limit" in refused.json()["message"]
+    assert "ACTIVE" not in ads.fake.status_of(AdStep.CAMPAIGN)
+
+
+async def test_activation_goes_ahead_below_the_limit_and_without_one(ads: Ads) -> None:
+    # Controls for the case above: one unit under the limit, and Meta's 0 (no limit) with any
+    # amount spent, both deliver.
+    run = await ads.paused_run()
+    await _set_account(ads, account_status=1, spend_cap=100_000, amount_spent=99_999)
+    below = await ads.command(run, "activate", "reviewer-a")
+    assert below.status_code == 200, below.text
+
+    other = await ads.paused_run()
+    await _set_account(ads, account_status=1, spend_cap=0, amount_spent=50_000_000)
+    uncapped = await ads.command(other, "activate", "reviewer-a")
+    assert uncapped.status_code == 200, uncapped.text

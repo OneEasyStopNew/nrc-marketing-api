@@ -52,12 +52,78 @@ account before its login sessions, so they never deadlock.
   `pages_read_engagement` as well (Instagram API with Facebook Login, NRC-15).
   Meta's docs also show `instagram_content_publishing` for the last one; use the exact name the
   app dashboard lists.
+- Optional, for post insights (NRC-45): `read_insights` (Facebook Page and post insights) and
+  `instagram_manage_insights` (Instagram media insights). The login asks for them only with
+  `META_INSIGHTS_SCOPES_ENABLED=true`, so leave it `false` until the Meta app has both. They are
+  never in `missing_permissions`: an account that declines them connects and publishes as
+  before, and the post insights job shows its posts as `PERMISSION_MISSING`. A granted one is
+  kept in the account's `permissions`, so the job can use it.
 - Instagram accounts must be professional (business or creator) and linked to a Facebook Page the
   person can manage.
 - Until App Review and Business Verification pass, the app works only for people with a role on
   it (Standard Access). Add the test Page admins as app testers and keep `META_APP_MODE=development`.
 - App id and secret go to Secrets Manager; the API reads them from its environment
   (`META_APP_ID`, `META_APP_SECRET`). `TOKEN_ENCRYPTION_KEY` is a separate secret.
+
+## Deauthorize and data deletion callbacks (App Review)
+
+Meta needs both URLs before App Review and before the app can go Live. Enter them in the App
+Dashboard (Facebook Login for Business > Settings, and App settings > Basic > Data Deletion
+Request URL). Staging, where `<api base>` is
+`https://els0kigjmb.execute-api.us-east-1.amazonaws.com/stg`:
+
+| Dashboard field | URL |
+|---|---|
+| Deauthorize callback URL | `<api base>/webhooks/meta/deauthorize` |
+| Data Deletion Request URL | `<api base>/webhooks/meta/data-deletion` |
+
+They are public (no Cognito) and served outside `/v1`, like the OAuth callback: API Gateway
+already sends `/webhooks/*` (these paths and `GET /webhooks/meta/data-deletion/{code}`) to the
+API through the `nrc-stg-webhooks` target group, so no gateway change is needed. Set `PUBLIC_API_BASE_URL` to the same `<api base>`; the deletion answer builds its
+status URL from it. Without `META_APP_SECRET` both answer 501; without `PUBLIC_API_BASE_URL` the
+deletion callback does.
+
+Meta posts a form with one field, `signed_request`: `<signature>.<payload>`, both base64url,
+the signature being HMAC-SHA256 of the encoded payload with the app secret. The API checks the
+signature in constant time before reading the payload, accepts only `"algorithm": "HMAC-SHA256"`,
+and refuses an `issued_at` older than 24 hours or in the future. Every failure is the same
+`400 INVALID_SIGNED_REQUEST`. Logs keep only the outcome and a keyed hash of the user id
+(`user_ref`), never the request, the id or a token.
+
+The payload names one app-scoped user and no tenant. Since this change each account stores the
+Meta user whose login connected it (`channel_accounts.provider_user_id`, never in API responses).
+Accounts connected before it were matched to their login by the migration; one it could not match
+is found only after a reconnect. Tenants are found with `provider_user_tenants()` (SECURITY
+DEFINER, tenant ids only); the work then runs per tenant under RLS.
+
+**Deauthorize** (someone removed the app): every Facebook Page and Instagram account their login
+connected, in every tenant, becomes `DISCONNECTED` with its token wiped, so the dispatch gate
+blocks scheduled posts (`ACCOUNT_NOT_PUBLISHABLE`). Their unfinished logins are closed
+(`error_code=access_removed`) and the user tokens wiped; ad accounts bound with their login are
+unbound. History records `ACCOUNT_DISCONNECTED` / `AD_ACCOUNT_UNBOUND` with actor
+`meta:deauthorize`. Ads already running on Meta are not paused (no token left to do it).
+
+**Data deletion**: the same (actor `meta:data-deletion`), then:
+
+| Removed | Kept |
+|---|---|
+| Page and user tokens, the Meta user id on accounts, logins and ad accounts | The account rows (`DISCONNECTED`), so history that names them still reads |
+| Login sessions' granted permissions and candidate lists (Page names, Instagram usernames) | Page and Instagram professional account names and ids: the business, not the person |
+| | Publications, approvals, ad runs, social access history (`ACCOUNT_DATA_DELETED` is added) |
+
+The answer is what Meta requires, `{"url": "<api base>/webhooks/meta/data-deletion/<code>",
+"confirmation_code": "<32 hex>"}`. `GET` on that URL returns `{"confirmation_code", "status"}`
+with status `received` or `completed`, nothing else. Requests are kept in
+`data_deletion_requests` (no tenant, no personal data: `user_ref` is an HMAC of the id); the API
+role can't read the table, only call three functions. A retry while a request is still
+`received` gets the same code; a callback after it completed gets a new code and finds nothing
+left to delete. Repeated deauthorize calls change nothing.
+
+Sources: Meta's [Data Deletion Request Callback](https://developers.facebook.com/docs/development/create-an-app/app-dashboard/data-deletion-callback)
+(signed_request parsing, the `url` / `confirmation_code` answer) and
+[Manual login flow, Detecting When People Uninstall Apps](https://developers.facebook.com/docs/facebook-login/guides/advanced/manual-flow)
+(the deauthorize callback). Meta documents the payload only for deletion; deauthorize is assumed
+to send the same `signed_request`, so check it once against the staging app.
 
 ## Capabilities
 

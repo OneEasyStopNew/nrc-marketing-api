@@ -37,6 +37,10 @@ def test_asset_url_ttl_is_at_most_fifteen_minutes() -> None:
         ("generation_global_budget_usd", Decimal("10000.01")),
         ("max_generated_image_bytes", 52_428_801),
         ("max_image_pixels", 100_000_001),
+        # NRC-26 validation spend caps (Prabhu, 10 Dec 2026).
+        ("validation_max_cost_usd_per_check", Decimal("1.01")),
+        ("validation_daily_budget_usd_per_tenant", Decimal("1000.01")),
+        ("video_validation_max_cost_usd_per_minute", Decimal("10.01")),
     ],
 )
 def test_operator_limits_have_an_upper_bound(field: str, too_high: object) -> None:
@@ -44,15 +48,48 @@ def test_operator_limits_have_an_upper_bound(field: str, too_high: object) -> No
         _settings(**{field: too_high})
 
 
-def test_cancel_lock_timeout_never_rounds_to_postgres_no_timeout() -> None:
+@pytest.mark.parametrize(
+    "field",
+    [
+        "validation_max_cost_usd_per_check",
+        "validation_daily_budget_usd_per_tenant",
+        "video_validation_max_cost_usd_per_minute",
+    ],
+)
+def test_validation_spend_caps_are_never_negative(field: str) -> None:
+    assert getattr(_settings(**{field: 0}), field) == 0
+    with pytest.raises(ValidationError, match=field):
+        _settings(**{field: Decimal("-0.01")})
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "generation_max_concurrent_events",
+        "validation_max_concurrent_events",
+        "publication_max_concurrent_events",
+    ],
+)
+def test_job_class_caps_are_bounded_at_exactly_the_limit(field: str) -> None:
+    assert getattr(_settings(**{field: 1}), field) == 1
+    assert getattr(_settings(**{field: 100}), field) == 100
+    for bad in (0, 101):
+        with pytest.raises(ValidationError, match=field):
+            _settings(**{field: bad})
+
+
+@pytest.mark.parametrize(
+    "field", ["job_cancel_lock_timeout_seconds", "job_operation_lock_timeout_seconds"]
+)
+def test_lock_timeouts_never_round_to_postgres_no_timeout(field: str) -> None:
     # The value becomes SET LOCAL lock_timeout in whole milliseconds, and 0 ms there means wait
     # forever: anything that rounds to 0 is refused.
-    assert _settings(job_cancel_lock_timeout_seconds=0.001).job_cancel_lock_timeout_seconds == 0.001
-    assert _settings(job_cancel_lock_timeout_seconds=30).job_cancel_lock_timeout_seconds == 30
+    assert getattr(_settings(**{field: 0.001}), field) == 0.001
+    assert getattr(_settings(**{field: 30}), field) == 30
 
     for bad in (0, 0.0004, 0.0009, 30.001):
-        with pytest.raises(ValidationError, match="job_cancel_lock_timeout_seconds"):
-            _settings(job_cancel_lock_timeout_seconds=bad)
+        with pytest.raises(ValidationError, match=field):
+            _settings(**{field: bad})
 
 
 def test_client_upload_defaults() -> None:
@@ -248,6 +285,22 @@ def test_tiktok_is_configured_only_with_every_setting() -> None:
     assert tiktok_config(_settings(**{**complete, "tiktok_client_secret": ""})) is None
 
 
+def test_x_waits_by_default_and_test_user_ids_parse_as_a_list() -> None:
+    assert _settings().x_access_mode == "waiting"
+    assert _settings().x_test_user_ids == ()
+
+    settings = _settings(x_access_mode="test_only", x_test_user_ids="1234567890, 42")
+
+    assert settings.x_test_user_ids == ("1234567890", "42")
+
+
+@pytest.mark.parametrize("bad_id", ["@nrc_test", "12a4", "١٢"])
+def test_x_test_user_ids_must_be_numeric_x_ids(bad_id: str) -> None:
+    # A handle or a non-ASCII digit would never match the id X returns, so fail at start-up.
+    with pytest.raises(ValidationError, match="X_TEST_USER_IDS"):
+        _settings(x_test_user_ids=bad_id)
+
+
 def test_approvals_default_to_thirty_days_and_separation_on() -> None:
     settings = _settings()
 
@@ -404,6 +457,17 @@ def test_upload_cleanup_delete_mode_is_refused_in_production() -> None:
         _settings(app_env="production", upload_cleanup_mode="delete")
 
 
+def test_the_upload_cleanup_error_does_not_print_other_settings() -> None:
+    with pytest.raises(ValidationError, match="UPLOAD_CLEANUP_MODE=delete") as raised:
+        _settings(
+            app_env="production",
+            upload_cleanup_mode="delete",
+            higgsfield_api_key="FAKEID:not-a-real-secret",
+        )
+    assert "not-a-real-secret" not in str(raised.value)
+    assert "input_type=dict" not in str(raised.value)
+
+
 def test_policy_context_timeout_must_be_below_the_db_timeout() -> None:
     # Otherwise asyncpg's own timeout fires first and fails the request instead of NEEDS_REVIEW.
     assert _settings(policy_context_timeout_seconds=9, db_timeout_seconds=10)
@@ -411,7 +475,176 @@ def test_policy_context_timeout_must_be_below_the_db_timeout() -> None:
         _settings(policy_context_timeout_seconds=10, db_timeout_seconds=10)
 
 
+@pytest.mark.parametrize("app_env", ["local", "demo", "staging"])
+def test_simulated_ads_are_allowed_outside_production(app_env: str) -> None:
+    # Staging runs ads in the labelled simulator (NRC-65's evidence); nothing reaches Meta.
+    assert _settings(app_env=app_env, ads_mode="simulator").ads_mode == "simulator"
+
+
+def test_simulated_ads_are_refused_in_production_without_printing_other_settings() -> None:
+    with pytest.raises(ValidationError, match="ADS_MODE=simulator cannot be used") as raised:
+        _settings(
+            app_env="production",
+            ads_mode="simulator",
+            higgsfield_api_key="FAKEID:not-a-real-secret",
+        )
+    assert "not-a-real-secret" not in str(raised.value)
+
+
+def test_a_timeout_error_does_not_print_other_settings() -> None:
+    # A model validator's error echoes the whole input, which includes HIGGSFIELD_API_KEY.
+    with pytest.raises(ValidationError, match="must be below DB_TIMEOUT_SECONDS") as raised:
+        _settings(
+            policy_context_timeout_seconds=10,
+            db_timeout_seconds=10,
+            higgsfield_api_key="FAKEID:not-a-real-secret",
+        )
+    assert "not-a-real-secret" not in str(raised.value)
+    # Pydantic cuts the echoed input to about 50 characters, so the key can hide by position;
+    # a model validator always reports the whole input dict.
+    assert "input_type=dict" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("switch", "message"),
+    [
+        ({"demo_stubs": True}, "DEMO_STUBS cannot be used"),
+        ({"dev_jwks_file": "jwks.json"}, "DEV_JWKS_FILE cannot be used"),
+        ({"malware_scan_mode": "simulator"}, "MALWARE_SCAN_MODE=simulator cannot be used"),
+        ({"embedding_mode": "simulator"}, "EMBEDDING_MODE=simulator cannot be used"),
+        ({"validation_model_mode": "simulator"}, "VALIDATION_MODEL_MODE=simulator cannot be used"),
+    ],
+)
+def test_a_development_only_switch_error_does_not_print_other_settings(
+    switch: dict[str, Any], message: str
+) -> None:
+    # Same reason as the timeout check: a model validator's error echoes the whole input.
+    with pytest.raises(ValidationError, match=message) as raised:
+        _settings(app_env="staging", higgsfield_api_key="FAKEID:not-a-real-secret", **switch)
+    assert "not-a-real-secret" not in str(raised.value)
+    # Pydantic cuts the echoed input to about 50 characters, so the key can hide by position;
+    # a model validator always reports the whole input dict.
+    assert "input_type=dict" not in str(raised.value)
+
+
+def test_development_only_switches_are_all_named_when_set_together_in_staging() -> None:
+    # One error per switch, so setting several shows every one to remove, not just the first.
+    with pytest.raises(ValidationError, match="DEMO_STUBS cannot be used") as raised:
+        _settings(app_env="staging", demo_stubs=True, malware_scan_mode="simulator")
+    assert "MALWARE_SCAN_MODE=simulator cannot be used" in str(raised.value)
+
+
 def test_policy_context_timeout_is_at_least_a_millisecond() -> None:
     # statement_timeout is whole milliseconds, and 0 would mean no limit at all.
     with pytest.raises(ValidationError, match="policy_context_timeout_seconds"):
         _settings(policy_context_timeout_seconds=0.0004)
+
+
+def test_the_video_clip_cap_defaults_to_two_fifty() -> None:
+    assert _settings().video_max_cost_usd_per_clip == Decimal("2.50")
+
+
+@pytest.mark.parametrize("value", [Decimal(0), Decimal(-1), Decimal("10.01")])
+def test_the_video_clip_cap_is_above_zero_and_bounds_a_typo(value: Decimal) -> None:
+    with pytest.raises(ValidationError, match="video_max_cost_usd_per_clip"):
+        _settings(video_max_cost_usd_per_clip=value)
+
+
+def test_video_settings_do_not_follow_the_image_ones() -> None:
+    # Firoz, 9 Dec 2026: video has its own cap and models; only the global budget is shared.
+    settings = _settings(
+        generation_max_cost_usd_per_image=Decimal("0.01"),
+        higgsfield_models=(),
+        video_models=("kling-video/v3.0/std/text-to-video",),
+    )
+
+    assert settings.video_max_cost_usd_per_clip == Decimal("2.50")
+    assert settings.video_models == ("kling-video/v3.0/std/text-to-video",)
+
+
+def test_a_video_model_listed_twice_stops_start_up_without_printing_the_key() -> None:
+    with pytest.raises(ValidationError, match="VIDEO_MODELS lists a model twice") as error:
+        _settings(
+            video_models="kling-video/v3.0/std/text-to-video,kling-video/v3.0/std/text-to-video",
+            higgsfield_api_key="key-id:secret-value-not-to-print",
+        )
+
+    assert "secret-value-not-to-print" not in str(error.value)
+
+
+def test_a_blank_video_models_setting_lists_none() -> None:
+    assert _settings(video_models="").video_models == ()
+
+
+def test_video_prompt_templates_are_off_by_default_and_apart_from_the_image_switch() -> None:
+    assert _settings().video_prompt_templates_enabled is False
+    on = _settings(generation_prompt_templates_enabled=True)
+    assert on.video_prompt_templates_enabled is False
+    assert (
+        _settings(video_prompt_templates_enabled=True).generation_prompt_templates_enabled is False
+    )
+
+
+def test_video_limits_have_their_own_defaults() -> None:
+    settings = _settings()
+
+    assert settings.video_max_active_jobs_per_tenant == 1
+    assert settings.video_daily_credit_ceiling_per_tenant == 30
+    assert settings.video_credits_per_clip == 10
+    assert settings.video_max_in_flight_per_provider == 2
+    assert settings.video_max_attempts == 3
+    assert settings.video_deadline_seconds == 1800
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"video_max_active_jobs_per_tenant": 0},
+        {"video_max_active_jobs_per_tenant": 21},
+        {"video_daily_credit_ceiling_per_tenant": -1},
+        {"video_daily_credit_ceiling_per_tenant": 1001},
+        {"video_credits_per_clip": 0},
+        {"video_credits_per_clip": 101},
+        {"video_max_attempts": 0},
+        {"video_max_attempts": 11},
+        {"video_deadline_seconds": 59},
+        {"video_deadline_seconds": 86_401},
+    ],
+)
+def test_video_limits_are_bounded_so_a_typo_cannot_lift_them(overrides: dict[str, int]) -> None:
+    with pytest.raises(ValidationError, match=next(iter(overrides))):
+        _settings(**overrides)
+
+
+def test_video_limits_do_not_follow_the_image_limits() -> None:
+    settings = _settings(
+        generation_max_active_jobs_per_tenant=7,
+        generation_daily_credit_ceiling_per_tenant=70,
+        generation_credits_per_image=5,
+        generation_max_attempts=9,
+        generation_deadline_seconds=120,
+    )
+
+    assert settings.video_max_active_jobs_per_tenant == 1
+    assert settings.video_daily_credit_ceiling_per_tenant == 30
+    assert settings.video_credits_per_clip == 10
+    assert settings.video_max_in_flight_per_provider == 2
+    assert settings.video_max_attempts == 3
+    assert settings.video_deadline_seconds == 1800
+
+
+def test_a_blank_video_model_means_no_default() -> None:
+    settings = _settings(video_model="")
+
+    assert settings.video_model is None
+    assert settings.enabled_video_models == ()
+
+
+def test_the_default_video_model_alone_is_the_enabled_list() -> None:
+    assert _settings(video_model="a/b").enabled_video_models == ("a/b",)
+
+
+def test_the_enabled_video_list_keeps_its_order_and_must_hold_the_default() -> None:
+    assert _settings(video_model="b", video_models="a,b").enabled_video_models == ("a", "b")
+    with pytest.raises(ValidationError, match="VIDEO_MODELS must include VIDEO_MODEL"):
+        _settings(video_model="c", video_models="a,b")

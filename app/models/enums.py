@@ -157,6 +157,15 @@ class Severity(StrEnum):
     MINOR = "minor"
 
 
+class ViolationOutcome(StrEnum):
+    """What a rule's violation becomes (bundle outcome_policy.on_violation). Applied by NRC-7."""
+
+    FAIL = "FAIL"
+    NEEDS_REVIEW = "NEEDS_REVIEW"
+    UNABLE_TO_ASSESS = "UNABLE_TO_ASSESS"
+    ADVISORY = "ADVISORY"
+
+
 class BundleLifecycleState(StrEnum):
     """Where a policy bundle is in its NRC-4 lifecycle. Only ACTIVE bundles validate content."""
 
@@ -317,6 +326,20 @@ class ExtractionCode(StrEnum):
     FAILED = "SOURCE_EXTRACTION_FAILED"
 
 
+class JobOperationRefusal(StrEnum):
+    """Why an operator replay or settle was refused. Sent as details.reason of
+    JOB_OPERATION_NOT_ALLOWED (409); the frontend branches on these values."""
+
+    JOB_FINISHED = "JOB_FINISHED"
+    NOT_UNKNOWN = "NOT_UNKNOWN"
+    NOT_AWAITING_OPERATOR = "NOT_AWAITING_OPERATOR"
+    RUN_EVENT_PENDING = "RUN_EVENT_PENDING"
+    NOTHING_HELD = "NOTHING_HELD"
+    STATE_CHANGED = "STATE_CHANGED"
+    # The request body catches this first (422); the service keeps the check for other callers.
+    INVALID_ACTUAL_COST = "INVALID_ACTUAL_COST"
+
+
 class PolicyContextReason(StrEnum):
     """Why no policy context was built. Sent as details.reason of POLICY_CONTEXT_UNAVAILABLE (409)
     and in brackets in a validation run's coverage gap; the frontend branches on these values."""
@@ -361,6 +384,12 @@ class ModelCheckFailure(StrEnum):
     MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
     # Refused in a way retrying can't fix (configuration, rejected request); the log has the code.
     MODEL_REJECTED = "MODEL_REJECTED"
+    # The call's worst-case cost was above VALIDATION_MAX_COST_USD_PER_CHECK (or the model has
+    # no known price), or it would take the job's calls together past that cap; never made.
+    VALIDATION_COST_LIMIT = "VALIDATION_COST_LIMIT"
+    # The call's worst case would take the tenant's validation spend in the last 24 hours past
+    # VALIDATION_DAILY_BUDGET_USD_PER_TENANT, so it was never made.
+    VALIDATION_DAILY_BUDGET_REACHED = "VALIDATION_DAILY_BUDGET_REACHED"
 
 
 class SuggestionState(StrEnum):
@@ -390,6 +419,31 @@ class SuggestionFailure(StrEnum):
     MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"
     MODEL_REJECTED = "MODEL_REJECTED"
     DEADLINE_PASSED = "DEADLINE_PASSED"
+    # The suggestion call's worst-case cost was above the per-check cap; it was never made.
+    VALIDATION_COST_LIMIT = "VALIDATION_COST_LIMIT"
+    # The suggestion call would take the tenant past its daily validation budget; never made.
+    VALIDATION_DAILY_BUDGET_REACHED = "VALIDATION_DAILY_BUDGET_REACHED"
+
+
+class ValidationSpendPurpose(StrEnum):
+    """Which paid call of a validation job a validation_spend row records."""
+
+    JUDGE = "judge"
+    SUGGEST = "suggest"
+    IMAGE = "image"
+    OCR = "ocr"
+
+
+class ValidationSpendState(StrEnum):
+    """Where one paid validation call's reservation stands (validation_spend.state)."""
+
+    # Reserved before the call at its worst case, which is what it counts as until settled. A
+    # worker that dies mid-call leaves it here, so it keeps counting at the worst case.
+    RESERVED = "reserved"
+    # The call was made: the cost is what it was billed (or the worst case when unknown).
+    SETTLED = "settled"
+    # The call was refused before any billable work (throttled, rejected): it counts as zero.
+    RELEASED = "released"
 
 
 class CheckType(StrEnum):
@@ -399,6 +453,9 @@ class CheckType(StrEnum):
     SEMANTIC = "semantic"
     # Policy bundle v0.3: a person attests it (e.g. IRB approval of the exact version); no model.
     MANUAL_ATTESTATION = "manual_attestation"
+    # Rule IRB-01 (NRC-4, read by NRC-67): a phrase hit raises the "Needs IRB" flag on the run. It
+    # is advisory and never a rule result, so it never produces FAIL or NEEDS_REVIEW.
+    IRB_FLAG = "irb_flag"
 
 
 class IndexBuildState(StrEnum):
@@ -473,6 +530,14 @@ class MediaKind(StrEnum):
     VIDEO = "video"
 
 
+class VideoAudioSupport(StrEnum):
+    # What a video model offers for sound, as its price quote shows (GET /video-models).
+    # NONE: the quote has no audio option (whether the model makes sound anyway is not verified).
+    NONE = "none"
+    # A priced on/off switch; a caller may still ask for no audio.
+    OPTIONAL = "optional"
+
+
 def media_kind(mime_type: str) -> MediaKind:
     # Unknown types count as images: every stored type before video was one.
     return MediaKind.VIDEO if mime_type in VIDEO_EXTENSIONS else MediaKind.IMAGE
@@ -539,6 +604,9 @@ class StaleReason(StrEnum):
     ASSET_CHANGED = "ASSET_CHANGED"
     # A validation run newer than the approved one exists for the version.
     VALIDATION_CHANGED = "VALIDATION_CHANGED"
+    # The format needs a validated image and the approval has none: a Story approved before
+    # NRC-32 added the Story image check. Revalidate and approve again.
+    IMAGE_NOT_VALIDATED = "IMAGE_NOT_VALIDATED"
     # Another policy version is active, or none is (activation or retraction).
     POLICY_CHANGED = "POLICY_CHANGED"
     # The study has a newer snapshot than the one the version was written against.
@@ -638,6 +706,69 @@ def format_spec(channel: Channel, post_format: PostFormat) -> FormatSpec | None:
     return FORMAT_SPECS.get((channel, post_format))
 
 
+# ---- Post insights (NRC-45); the analytics schemas re-export these.
+
+
+class CanonicalMetric(StrEnum):
+    VIEWS = "views"
+    IMPRESSIONS = "impressions"
+    REACH = "reach"
+    REACTIONS = "reactions"
+    COMMENTS = "comments"
+    SHARES = "shares"
+    SAVES = "saves"
+    CLICKS = "clicks"
+    WATCH_TIME = "watch_time"
+
+
+class InsightPostStatus(StrEnum):
+    # Collected on schedule while the post is inside the backfill window.
+    ACTIVE = "ACTIVE"
+    # Meta says the post no longer exists: collection stops, stored figures stay.
+    DELETED = "DELETED"
+    # A Story's insights end with the Story (24 hours): collection stops, stored figures stay.
+    STORY_EXPIRED = "STORY_EXPIRED"
+    # A format whose insights the collector doesn't read (Facebook Page Stories).
+    UNSUPPORTED = "UNSUPPORTED"
+
+
+class CollectionError(StrEnum):
+    """Why the last collection of a post gave no figures. Earlier figures stay."""
+
+    # The account was not granted the insights permissions (see the account's granted_scopes).
+    PERMISSION_MISSING = "PERMISSION_MISSING"
+    # Meta refused the stored token (expired or revoked), or the account is not connected.
+    TOKEN_INVALID = "TOKEN_INVALID"  # noqa: S105 - an error code, not a secret
+    # The stored token can't be decrypted (wrong TOKEN_ENCRYPTION_KEY, or damaged).
+    TOKEN_UNREADABLE = "TOKEN_UNREADABLE"  # noqa: S105 - an error code, not a secret
+    ACCOUNT_NOT_CONNECTED = "ACCOUNT_NOT_CONNECTED"
+    # Meta's rate limits; the post is tried again after a backoff.
+    THROTTLED = "THROTTLED"
+    # Any other Meta failure, or no answer.
+    META_ERROR = "META_ERROR"
+
+
+class MetricUnavailableReason(StrEnum):
+    """Why one metric of one post has no value. A value is never stored as 0 for these."""
+
+    # Meta doesn't report this metric for this post's format or network.
+    UNSUPPORTED_METRIC = "UNSUPPORTED_METRIC"
+    # Meta answered without the metric (Instagram figures can take up to 48 hours).
+    DATA_DELAYED = "DATA_DELAYED"
+    # No collection has read the post yet (new post, or waiting for the next run's budget).
+    NOT_COLLECTED_YET = "NOT_COLLECTED_YET"
+    # The reasons below come from the post's last collection (CollectionError) or its status.
+    PERMISSION_MISSING = "PERMISSION_MISSING"
+    TOKEN_INVALID = "TOKEN_INVALID"  # noqa: S105 - a reason code, not a secret
+    TOKEN_UNREADABLE = "TOKEN_UNREADABLE"  # noqa: S105 - a reason code, not a secret
+    ACCOUNT_NOT_CONNECTED = "ACCOUNT_NOT_CONNECTED"
+    THROTTLED = "THROTTLED"
+    META_ERROR = "META_ERROR"
+    POST_DELETED = "POST_DELETED"
+    STORY_EXPIRED = "STORY_EXPIRED"
+    UNSUPPORTED_FORMAT = "UNSUPPORTED_FORMAT"
+
+
 def enum_column[E: StrEnum](enum_cls: type[E]) -> Enum:
     # Store a StrEnum as its string value (VARCHAR), validated on write.
     return Enum(
@@ -688,6 +819,12 @@ class ReviewItemKind(StrEnum):
     WORDING = "wording"
 
 
+class GenerationLimitReason(StrEnum):
+    # details.reason of GENERATION_LIMIT_REACHED (429), for images and video alike.
+    ACTIVE_JOB_LIMIT = "ACTIVE_JOB_LIMIT"
+    CREDIT_CEILING = "CREDIT_CEILING"
+
+
 class GenerationRequestReason(StrEnum):
     # details.reason of GENERATION_REQUEST_INVALID: the frontend branches on these.
     MODEL_NOT_ENABLED = "MODEL_NOT_ENABLED"
@@ -698,6 +835,22 @@ class GenerationRequestReason(StrEnum):
     # The text can't go in the model's prompt as it is (for example a line with a quote mark).
     IMAGE_TEXT_INVALID = "IMAGE_TEXT_INVALID"
     BRIEF_TOO_LONG = "BRIEF_TOO_LONG"
+    # Video jobs (NRC-10). A video needs its length and aspect ratio; an image job takes neither.
+    VIDEO_OPTION_MISSING = "VIDEO_OPTION_MISSING"
+    VIDEO_OPTION_NOT_FOR_IMAGE = "VIDEO_OPTION_NOT_FOR_IMAGE"
+    # The length is not one the model accepts (details.allowed_seconds).
+    DURATION_NOT_ALLOWED = "DURATION_NOT_ALLOWED"
+    # Sound was asked of a model with no audio switch.
+    AUDIO_NOT_SUPPORTED = "AUDIO_NOT_SUPPORTED"
+    ASPECT_RATIO_NOT_SUPPORTED = "ASPECT_RATIO_NOT_SUPPORTED"
+    # The clip would cost more than the per-clip cap (details.max_seconds: the longest that fits).
+    COST_ABOVE_LIMIT = "COST_ABOVE_LIMIT"
+
+
+class PolicyAlertKind(StrEnum):
+    # What a policy alert (NRC-70) is about; the frontend branches on these.
+    # Meta disapproved an ad of the ad account (effective_status DISAPPROVED).
+    META_AD_DISAPPROVED = "META_AD_DISAPPROVED"
 
 
 class AdRefusalReason(StrEnum):

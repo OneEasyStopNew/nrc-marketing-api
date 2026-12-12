@@ -464,6 +464,34 @@ def test_graph_phrases_match_whole_words_only(text: str, hit: bool) -> None:
 
 
 @pytest.mark.parametrize(
+    ("text", "phrase", "hit"),
+    [
+        ("Garantia total", "garantía", True),  # typed without the accent
+        ("GARANTÍA total", "garantia", True),  # phrase without the accent, text with it
+        ("curación hoy", "curacion", True),
+        ("Con ñoño", "nono", False),  # ñ stays distinct
+        ("Un año", "ano", False),
+        ("garantias", "garantia", False),  # inside a longer word
+        ("Sin garantiaa", "garantía", False),
+        ("garantía hoy", "garantía", True),  # decomposed input
+    ],
+)
+def test_graph_phrases_fold_accents_but_keep_enye(text: str, phrase: str, hit: bool) -> None:
+    evaluation = rules.evaluate_graph_rules(text, [_graph_rule(phrases=(phrase,))], FACTS)
+
+    assert bool(evaluation.findings) is hit
+
+
+def test_accent_folded_hit_reports_the_original_text() -> None:
+    text = "🙂 Sin GARANTÍA alguna."
+    evaluation = rules.evaluate_graph_rules(text, [_graph_rule(phrases=("garantia",))], FACTS)
+
+    (finding,) = evaluation.findings
+    assert finding.text_span is not None
+    assert text[finding.text_span.start : finding.text_span.end] == "GARANTÍA"
+
+
+@pytest.mark.parametrize(
     ("text", "expected"),
     [
         ("This is a research study. Taking part is voluntary.", RuleResultValue.PASS),

@@ -6,6 +6,8 @@ import base64
 import importlib.util
 import itertools
 import re
+from decimal import Decimal
+from pathlib import Path
 from typing import Final
 from urllib.parse import urlsplit
 
@@ -16,13 +18,20 @@ from pydantic import SecretStr
 from app.api.deps import get_approval_rules
 from app.core.config import Settings
 from app.main import create_app
+from app.services import ad_runs
+from app.services.ad_audience import build_audience_policy
 from app.services.channel_accounts import CALLBACK_PATH, meta_config
+from app.services.post_insights import FACEBOOK_INSIGHT_METRICS, INSTAGRAM_METRICS
+from app.services.providers.meta_ads_api import SimulatedMetaAds, build_meta_ads_api
 from app.services.providers.meta_publisher import HttpMetaPublisher
 from app.services.providers.ocr import TEXTRACT_ENGINE_VERSION, engine_version_for
 from app.services.providers.pinned_models import PINNED_MODELS
 from app.services.providers.text_judge import image_judge_model_id
 from app.workers.ad_spend import check_settings as check_ad_spend_settings
+from app.workers.connector import check_worker_settings
+from app.workers.post_insights import check_settings as check_post_insights_settings
 from app.workers.publications import build_publishing, check_publishing_settings
+from scripts import check_placeholders
 from tests.conftest import ROOT
 
 CHART: Final = ROOT / "deploy" / "helm" / "nrc-marketing-api"
@@ -46,9 +55,21 @@ def _section(path_name: str, key: str) -> str:
     return match.group(1)
 
 
+def _values_env(path_name: str) -> dict[str, str]:
+    pairs = re.findall(r"^  ([A-Z][A-Z0-9_]*): (.+)$", _section(path_name, "env"), re.M)
+    return {key: _scalar(value) for key, value in pairs}
+
+
+def _scalar(value: str) -> str:
+    # YAML quoting: single quotes keep JSON's double quotes (ADS_SITE_PRESETS), '' is one quote.
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] == "'":
+        return value[1:-1].replace("''", "'")
+    return value.strip('"')
+
+
 def _staging_env() -> dict[str, str]:
-    pairs = re.findall(r"^  ([A-Z][A-Z0-9_]*): (.+)$", _section("values-staging.yaml", "env"), re.M)
-    return {key: value.strip().strip('"') for key, value in pairs}
+    return _values_env("values-staging.yaml")
 
 
 def _mebibytes(section: str, pattern: str) -> int:
@@ -77,7 +98,7 @@ def test_staging_env_is_accepted_by_the_settings(monkeypatch: pytest.MonkeyPatch
     assert settings.app_env == "staging"
     assert settings.policy_source_bucket == "nrc-stg-policy-694702802041"
     assert settings.policy_source_bucket != settings.aws_s3_bucket
-    # Never the simulator in staging: the media worker waits for the live scanner instead.
+    # Never the simulator in staging: the media worker reads the GuardDuty scan tag (NRC-69).
     assert settings.malware_scan_mode == "live"
 
 
@@ -171,6 +192,63 @@ async def test_staging_publishes_live_through_the_approval_guard(
     assert publishing.guard is not None
     assert publishing.cipher is not None
     assert publishing.media is not None
+
+
+async def test_staging_runs_ads_in_the_labelled_simulator(monkeypatch: pytest.MonkeyPatch) -> None:
+    # NRC-65's evidence (Prabhu, 10 Dec): nothing reaches Meta until #96 and the stop-all
+    # rehearsal pass. The API builds the simulator and targets the Doral test site; the worker
+    # starts and has no live ads to sweep.
+    settings = _staging_settings(monkeypatch)
+    assert _staging_env()["ADS_MODE"] == "simulator"
+    assert settings.ads_mode == "simulator"
+    assert list(settings.ads_site_presets) == ["doral"]
+
+    check_worker_settings(settings)
+    async with httpx.AsyncClient() as http:
+        api = build_meta_ads_api(settings, http)
+        worker_ads = ad_runs.worker_runtime(settings, http)
+    build_audience_policy(settings)
+
+    assert isinstance(api, SimulatedMetaAds)
+    assert api.simulated
+    assert worker_ads is None
+
+
+def _api_value(pattern: str) -> str:
+    match = re.search(pattern, _section("values-staging.yaml", "api"), re.MULTILINE)
+    assert match is not None, pattern
+    return match.group(1)
+
+
+def test_staging_simulated_ads_run_on_one_api_replica() -> None:
+    # The simulator keeps ad objects in the API pod's memory (Vishnu, #111), so create, activate
+    # and pause must reach the same pod: one replica, no HPA. No PDB either: minAvailable 1 on
+    # one pod would block every node drain.
+    assert _staging_env()["ADS_MODE"] == "simulator"
+    assert _api_value(r"^  replicas: (\d+)$") == "1"
+    assert _api_value(r"^  hpa:\n    enabled: (\w+)$") == "false"
+    assert _api_value(r"^  pdb:\n    enabled: (\w+)$") == "false"
+
+
+def test_the_chart_refuses_simulated_ads_on_more_than_one_api_replica() -> None:
+    # The CI chart job renders it: --set api.replicas=2 or api.hpa.enabled=true must fail with
+    # these messages. Here: the API template runs the guard, and the guard checks both.
+    templates = CHART / "templates"
+    helpers = (templates / "_helpers.tpl").read_text(encoding="utf-8")
+    api = (templates / "api.yaml").read_text(encoding="utf-8")
+    guard = helpers[helpers.index('{{- define "nrc.adsSimulatorGuard" -}}') :]
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+    assert api.startswith('{{- include "nrc.adsSimulatorGuard" . }}')
+    assert 'eq (toString (.Values.env.ADS_MODE | default "off")) "simulator"' in guard
+    assert "ne (int .Values.api.replicas) 1" in guard
+    assert "if .Values.api.hpa.enabled" in guard
+    for message, flag in (
+        ("api.replicas must be 1", "--set api.replicas=2"),
+        ("api.hpa.enabled must be false", "--set api.hpa.enabled=true"),
+    ):
+        assert message in guard
+        assert re.search(rf'refuses "{re.escape(message)}" .*\\\n\s+{re.escape(flag)}', ci)
 
 
 def test_media_worker_tmp_holds_an_upload_and_a_leftover() -> None:
@@ -289,3 +367,404 @@ def test_staging_ad_spend_settings_start_the_sync(monkeypatch: pytest.MonkeyPatc
     assert staging_keys <= fields
     assert settings.ad_spend_sync_enabled is True
     check_ad_spend_settings(settings)
+
+
+# The post insights CronJob (NRC-45): a copy of the ad spend sync's, for its own worker module.
+POST_INSIGHTS_TEMPLATE: Final = CHART / "templates" / "post-insights-cronjob.yaml"
+# Ad spend names -> post insights names, to compare the two templates line by line.
+AD_SPEND_TO_POST_INSIGHTS: Final = (
+    ("nrc.adSpendSyncName", "nrc.postInsightsName"),
+    ("app.workers.ad_spend", "app.workers.post_insights"),
+    ("adSpendSync", "postInsights"),
+    ("secrets.adSpend", "secrets.postInsights"),
+    ("ad-spend-sync", "post-insights"),
+    ("$sync", "$job"),
+)
+# A post read at worst: the first insights call, one call per metric after a refusal (#100),
+# and the Facebook post fields.
+POST_INSIGHTS_EXTRA_CALLS: Final = 2
+
+
+def _post_insights_value(path_name: str, key: str) -> str:
+    match = re.search(rf"^  {key}: (.+)$", _section(path_name, "postInsights"), re.MULTILINE)
+    assert match is not None, f"{path_name} postInsights has no {key}"
+    return match.group(1).strip().strip('"')
+
+
+def _template_body(text: str) -> list[str]:
+    # The template without comments and its fail message (the one line that names the Secrets).
+    return [
+        line
+        for line in text.splitlines()
+        if not line.lstrip().startswith("#") and "fail " not in line
+    ]
+
+
+def test_post_insights_runs_the_post_insights_module() -> None:
+    template = POST_INSIGHTS_TEMPLATE.read_text(encoding="utf-8")
+    match = re.search(r'command: \["python", "-m", "([a-z_.]+)"\]', template)
+
+    assert match is not None
+    assert match.group(1) == "app.workers.post_insights"
+    assert importlib.util.find_spec(match.group(1)) is not None
+
+
+def test_post_insights_template_is_the_ad_spend_template_with_its_own_names() -> None:
+    # Same worker account, Secrets wiring, security contexts, Forbid, limits, labels and toggles.
+    ad_spend = AD_SPEND_TEMPLATE.read_text(encoding="utf-8")
+    for old, new in AD_SPEND_TO_POST_INSIGHTS:
+        ad_spend = ad_spend.replace(old, new)
+    post_insights = POST_INSIGHTS_TEMPLATE.read_text(encoding="utf-8")
+
+    assert _template_body(post_insights) == _template_body(ad_spend)
+    assert "concurrencyPolicy: Forbid" in post_insights
+    assert "restartPolicy: Never" in post_insights
+    assert "secrets.postInsights is required" in post_insights
+
+
+def test_post_insights_values_mirror_the_ad_spend_sync() -> None:
+    for key in ("backoffLimit", "activeDeadlineSeconds", "startingDeadlineSeconds", "timeZone"):
+        assert _post_insights_value("values.yaml", key) == _ad_spend_value("values.yaml", key)
+    ad_spend, post_insights = (
+        _section("values.yaml", section) for section in ("adSpendSync", "postInsights")
+    )
+    for pattern in (r"requests: \{cpu: 100m, memory: (\d+)Mi\}", r"limits: \{memory: (\d+)Mi\}"):
+        assert _mebibytes(post_insights, pattern) == _mebibytes(ad_spend, pattern)
+
+
+def test_post_insights_is_off_by_default_and_on_in_staging() -> None:
+    assert _post_insights_value("values.yaml", "enabled") == "false"
+    assert _post_insights_value("values-staging.yaml", "enabled") == "true"
+    assert _staging_env()["POST_INSIGHTS_ENABLED"] == "true"
+    assert _staging_secrets("postInsights") == ["marketing-db-worker", "marketing-meta"]
+
+
+def test_staging_does_not_ask_for_the_insights_permissions_yet() -> None:
+    # Off until the Meta app has read_insights and instagram_manage_insights.
+    assert _staging_env()["META_INSIGHTS_SCOPES_ENABLED"] == "false"
+
+
+def test_post_insights_runs_more_often_than_a_post_falls_due() -> None:
+    minute, *rest = _post_insights_value("values.yaml", "schedule").split()
+    assert rest == ["*", "*", "*", "*"]
+    minutes = sorted(int(value) for value in minute.split(","))
+    gaps = [b - a for a, b in itertools.pairwise(minutes)]
+    gaps.append(minutes[0] + MINUTES_PER_HOUR - minutes[-1])
+    interval = int(Settings.model_fields["post_insights_interval_seconds"].default)
+
+    assert max(gaps) * 60 < interval
+
+
+def test_post_insights_grace_period_covers_one_post(monkeypatch: pytest.MonkeyPatch) -> None:
+    # On SIGTERM the run finishes the post it is reading; the pod must live that long.
+    grace = int(_post_insights_value("values.yaml", "terminationGracePeriodSeconds"))
+    settings = _staging_settings(monkeypatch)
+    calls = max(len(INSTAGRAM_METRICS), len(FACEBOOK_INSIGHT_METRICS)) + POST_INSIGHTS_EXTRA_CALLS
+
+    assert grace >= calls * settings.http_timeout_seconds + AD_SPEND_CLEANUP_SECONDS
+
+
+def test_staging_post_insights_settings_start_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    # With the Meta Secret's keys the job starts instead of refusing (check_settings).
+    settings = _staging_settings(monkeypatch)
+
+    assert settings.post_insights_enabled is True
+    assert settings.meta_insights_scopes_enabled is False
+    check_post_insights_settings(settings)
+
+
+# Production (NRC-26): values-production.yaml and its deploy workflow. Names from Prabhu (10 Dec);
+# what only exists after the Terraform apply (12 Dec) is a placeholder the deploy refuses.
+PRODUCTION: Final = "values-production.yaml"
+PRODUCTION_WORKFLOW: Final = ROOT / ".github" / "workflows" / "deploy-production.yml"
+ACCOUNT: Final = "694702802041"
+REGISTRY: Final = f"{ACCOUNT}.dkr.ecr.us-east-1.amazonaws.com"
+# The Secrets Manager name the worker reads the Higgsfield key from (a name, not a value).
+HIGGSFIELD_KEY_NAME: Final = "nrc/prod/higgsfield"
+PRODUCTION_CIDRS: Final = ("10.41.64.0/19", "10.41.96.0/19", "10.41.128.0/19")
+PRODUCTION_DB_CIDRS: Final = ("10.41.224.0/22", "10.41.228.0/22", "10.41.232.0/22")
+SERVICE_ACCOUNTS: Final = ("marketing-api", "connector-worker", "media-worker", "policy-worker")
+PRODUCTION_VALUES_NAMES: Final = (
+    ACCOUNT,
+    "us-east-1",
+    f"{REGISTRY}/nrc-prod/marketing-api",
+    f"{REGISTRY}/nrc-prod/media-worker",
+    "nrc-prod-media-694702802041",
+    "nrc-prod-policy-694702802041",
+    "nrc-prod-evidence-694702802041",
+    HIGGSFIELD_KEY_NAME,
+    "targetgroup/nrc-prod-api/",
+    "targetgroup/nrc-prod-webhooks/",
+    *(f"nrc-prod-pod-{name}" for name in SERVICE_ACCOUNTS),
+    *PRODUCTION_CIDRS,
+    *PRODUCTION_DB_CIDRS,
+)
+PRODUCTION_WORKFLOW_NAMES: Final = (
+    "CLUSTER: nrc-prod\n",
+    "NAMESPACE: nrc-marketing\n",
+    "AWS_REGION: us-east-1\n",
+    f"AWS_ROLE_ARN: arn:aws:iam::{ACCOUNT}:role/nrc-prod-gha-api-deploy\n",
+    f"REPOSITORY: {REGISTRY}/nrc-prod/marketing-api\n",
+    f"WORKER_REPOSITORY: {REGISTRY}/nrc-prod/media-worker\n",
+    "APP_SECRET: nrc/prod/db-app\n",
+    "WORKER_SECRET: nrc/prod/db-worker\n",
+    "META_SECRET: nrc/prod/meta\n",
+    "environment: production\n",
+)
+# The placeholders left until the apply, and who reads each (docs/deploy.md, "Production").
+PRODUCTION_VALUES_PLACEHOLDERS: Final = frozenset(
+    {
+        "COGNITO_USER_POOL_ID",
+        "COGNITO_WEB_CLIENT_ID",
+        "CLOUDFRONT_DOMAIN",
+        "API_GATEWAY_ID",
+        "API_TARGET_GROUP_ID",
+        "WEBHOOKS_TARGET_GROUP_ID",
+    }
+)
+PRODUCTION_WORKFLOW_PLACEHOLDERS: Final = frozenset({"RDS_PROXY_ID", "RDS_ADMIN_SECRET_NAME"})
+# Well-formed stand-ins, so the settings can be checked before the real ids exist.
+STAND_INS: Final = {
+    "COGNITO_USER_POOL_ID": "us-east-1_AbCdEf123",
+    "COGNITO_WEB_CLIENT_ID": "1a2b3c4d5e6f7g8h9i0j1k2l3m",
+    "CLOUDFRONT_DOMAIN": "d0000000000000.cloudfront.net",
+    "API_GATEWAY_ID": "a1b2c3d4e5",
+    "API_TARGET_GROUP_ID": "0123456789abcdef",
+    "WEBHOOKS_TARGET_GROUP_ID": "fedcba9876543210",
+}
+PRODUCTION_CALLBACK_PREFIX: Final = "/prod"
+
+
+def _placeholder_names(text: str) -> set[str]:
+    found = check_placeholders.find_placeholders(text, "text")
+    return {item.name.removeprefix(check_placeholders.PREFIX) for item in found}
+
+
+def _production_text() -> str:
+    return (CHART / PRODUCTION).read_text(encoding="utf-8")
+
+
+def _workflow_text() -> str:
+    return PRODUCTION_WORKFLOW.read_text(encoding="utf-8")
+
+
+def _filled(value: str) -> str:
+    # A KeyError here means a new placeholder needs a stand-in above.
+    return check_placeholders.PLACEHOLDER.sub(
+        lambda match: STAND_INS[match.group(0).removeprefix(check_placeholders.PREFIX)], value
+    )
+
+
+def _production_settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
+    # As _staging_settings: the ConfigMap with the placeholders filled, plus fake Secret values.
+    monkeypatch.delenv("MALWARE_SCAN_MODE", raising=False)
+    monkeypatch.delenv("PUBLISHING_MODE", raising=False)
+    for key, value in _values_env(PRODUCTION).items():
+        monkeypatch.setenv(key, _filled(value))
+    fake_key = "k1:" + base64.urlsafe_b64encode(bytes(32)).decode()
+    return Settings(
+        _env_file=None,
+        meta_app_id="000000000000000",
+        meta_app_secret=SecretStr("fake-app-secret"),
+        token_encryption_key=SecretStr(fake_key),
+    )
+
+
+def _replicas(key: str) -> int:
+    match = re.search(r"^  replicas: (\d+)$", _section(PRODUCTION, key), re.MULTILINE)
+    assert match is not None, f"{PRODUCTION} {key} has no replicas"
+    return int(match.group(1))
+
+
+@pytest.mark.parametrize("name", PRODUCTION_VALUES_NAMES)
+def test_production_values_use_the_production_names(name: str) -> None:
+    assert name in _production_text()
+
+
+@pytest.mark.parametrize("line", PRODUCTION_WORKFLOW_NAMES)
+def test_production_deploy_uses_the_production_names(line: str) -> None:
+    assert line in _workflow_text()
+
+
+def test_production_values_set_the_production_names_on_the_right_keys() -> None:
+    env = _values_env(PRODUCTION)
+    text = _production_text()
+
+    assert env["APP_ENV"] == "production"
+    assert env["AWS_REGION"] == env["COGNITO_REGION"] == "us-east-1"
+    assert env["AWS_S3_BUCKET"] == "nrc-prod-media-694702802041"
+    assert env["POLICY_SOURCE_BUCKET"] == "nrc-prod-policy-694702802041"
+    assert env["HIGGSFIELD_SECRET_ID"] == HIGGSFIELD_KEY_NAME
+    assert f"  repository: {REGISTRY}/nrc-prod/marketing-api\n" in _section(PRODUCTION, "image")
+    assert f"    repository: {REGISTRY}/nrc-prod/media-worker\n" in text
+    assert f'forwardedAllowIps: "{",".join(PRODUCTION_CIDRS)}"' in text
+    assert f"apiIngressCIDRs: {list(PRODUCTION_CIDRS)}".replace("'", '"') in text
+    assert f"cidrs: {list(PRODUCTION_DB_CIDRS)}".replace("'", '"') in text
+    for name in SERVICE_ACCOUNTS:
+        assert f"    name: {name}\n" in text
+
+
+def test_production_values_never_name_the_other_environment() -> None:
+    # Copied lines must not keep a pre-production name (nrc-stg, nrc/stg/, its hosts). The
+    # chart's own "postgres" key contains "stg" inside a word, hence the letter boundaries.
+    for text in (_production_text(), _workflow_text()):
+        assert re.search(r"(?<![a-z])stg(?![a-z])|staging", text.lower()) is None
+
+
+def test_production_values_leave_out_test_presets_and_test_hosts() -> None:
+    text = _production_text().lower()
+
+    assert "doral" not in text
+    assert "ads_site_presets" not in text
+    assert "approval_validity_days:" not in text
+
+
+def test_every_production_env_key_is_a_setting() -> None:
+    fields = {name.upper() for name in Settings.model_fields}
+
+    assert sorted(set(_values_env(PRODUCTION)) - fields - NOT_SETTINGS) == []
+
+
+def test_production_runs_no_simulator(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Production refuses the simulators it knows about; GENERATION_MODE's simulator is only
+    # refused by the worker, so every mode is checked here.
+    assert "simulator" not in _values_env(PRODUCTION).values()
+    settings = _production_settings(monkeypatch)
+
+    modes = {
+        "generation": settings.generation_mode,
+        "validation": settings.validation_model_mode,
+        "image validation": settings.image_validation_mode,
+        "malware scan": settings.malware_scan_mode,
+        "publishing": settings.publishing_mode,
+        "ads": settings.ads_mode,
+        "embeddings": settings.embedding_mode,
+    }
+    assert "simulator" not in modes.values()
+    assert settings.app_env == "production"
+    assert settings.demo_stubs is False
+    assert settings.dev_jwks_file is None
+
+
+def test_production_publishes_live_to_meta_only_with_ads_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _production_settings(monkeypatch)
+
+    assert settings.publishing_mode == "live"
+    assert settings.ads_mode == "off"
+    assert settings.ad_spend_sync_enabled is False
+    assert settings.meta_app_mode == "development"
+    # LinkedIn and TikTok stay in test mode with no credentials; Threads has none either.
+    assert settings.linkedin_app_mode == "development"
+    assert settings.linkedin_client_id is None
+    assert settings.tiktok_app_audit == "unaudited"
+    assert settings.tiktok_client_key is None
+    assert settings.threads_app_id is None
+    check_publishing_settings(settings)
+
+
+def test_production_holds_validation_off_and_generates_live(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _production_settings(monkeypatch)
+
+    assert settings.generation_mode == "live"
+    # Off, never the simulator, until the per-call spend reservation passes a near-limit staging
+    # run (Vishnu, 11 Dec).
+    assert settings.validation_model_mode == "off"
+    assert settings.image_validation_mode == "off"
+    assert image_judge_model_id(settings) is None
+    # The go-live stack (10 Dec) stays set, so going live changes only the two modes: text on
+    # Mistral with Sonnet 4.6 behind it, images on Sonnet 4.6.
+    assert settings.bedrock_validation_model_id == STAGING_MODEL
+    assert settings.bedrock_validation_fallback_model_id == "us.anthropic.claude-sonnet-4-6"
+    assert settings.bedrock_image_model_id == "us.anthropic.claude-sonnet-4-6"
+    assert "haiku" not in str(settings.model_dump()).lower()
+    assert set(settings.enabled_image_models) <= PINNED_MODELS.keys()
+    assert settings.generation_prompt_templates_enabled is True
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_validation_spend_caps_are_prabhus_go_live_figures(
+    monkeypatch: pytest.MonkeyPatch, environment: str
+) -> None:
+    # Prabhu's cost check, 10 Dec: the same caps on staging, which validates live too.
+    if environment == "staging":
+        settings = _staging_settings(monkeypatch)
+    else:
+        settings = _production_settings(monkeypatch)
+
+    assert settings.validation_max_cost_usd_per_check == Decimal("0.05")
+    assert settings.validation_daily_budget_usd_per_tenant == Decimal(15)
+    assert settings.video_validation_max_cost_usd_per_minute == Decimal("0.50")
+
+
+def test_production_meta_callback_is_on_the_prod_stage(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = meta_config(_production_settings(monkeypatch))
+
+    assert config is not None
+    assert urlsplit(config.redirect_uri).hostname == (
+        f"{STAND_INS['API_GATEWAY_ID']}.execute-api.us-east-1.amazonaws.com"
+    )
+    assert urlsplit(config.redirect_uri).path == PRODUCTION_CALLBACK_PREFIX + CALLBACK_PATH
+
+
+def test_production_replicas() -> None:
+    # API 2 for availability; one of each worker (GuardDuty scans prod uploads from 12 Dec).
+    assert _replicas("api") == 2
+    assert _replicas("worker") == 1
+    assert _replicas("mediaWorker") == 1
+    assert _replicas("policyWorker") == 1
+    assert _ad_spend_value(PRODUCTION, "enabled") == "false"
+
+
+def test_the_guard_finds_every_production_placeholder() -> None:
+    assert _placeholder_names(_production_text()) == PRODUCTION_VALUES_PLACEHOLDERS
+    assert _placeholder_names(_workflow_text()) == PRODUCTION_WORKFLOW_PLACEHOLDERS
+
+
+def test_the_guard_refuses_production_values_until_they_are_filled(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("DB_HOST", "nrc-prod.proxy-REPLACE_AFTER_TF_APPLY_RDS_PROXY_ID.example")
+    values = CHART / PRODUCTION
+
+    assert check_placeholders.main([str(values), "--env", "DB_HOST"]) == 1
+    errors = capsys.readouterr().err
+    assert "REPLACE_AFTER_TF_APPLY_COGNITO_USER_POOL_ID" in errors
+    assert "$DB_HOST:1: REPLACE_AFTER_TF_APPLY_RDS_PROXY_ID" in errors
+
+    filled = tmp_path / PRODUCTION
+    filled.write_text(_filled(_production_text()), encoding="utf-8")
+    monkeypatch.setenv("DB_HOST", "nrc-prod.proxy-abc123.us-east-1.rds.amazonaws.com")
+    assert check_placeholders.main([str(filled), "--env", "DB_HOST"]) == 0
+
+
+def test_the_guard_refuses_an_unset_infra_name(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("ADMIN_SECRET", raising=False)
+
+    assert check_placeholders.main(["--env", "ADMIN_SECRET"]) == 1
+    assert "ADMIN_SECRET is not set" in capsys.readouterr().err
+
+
+def test_the_guard_passes_the_filled_staging_values() -> None:
+    assert check_placeholders.main([str(CHART / "values-staging.yaml")]) == 0
+
+
+def test_production_deploy_is_manual_and_guarded() -> None:
+    # Only workflow_dispatch: never on push, pull request or a schedule. The guard runs before CI
+    # and again in the deploy job, against the values file and the infra names.
+    workflow = _workflow_text()
+    trigger = re.search(r"^on:\n((?:  .*\n|\n)*?)(?=^\S)", workflow, re.MULTILINE)
+    guard = 'python3 -m scripts.check_placeholders "$VALUES" --env DB_HOST --env ADMIN_SECRET'
+
+    assert trigger is not None
+    assert trigger.group(1).strip() == "workflow_dispatch:"
+    assert workflow.count(guard) == 2
+    assert "needs: [placeholders]\n" in workflow
+    assert "needs: [placeholders, checks]\n" in workflow
+    assert "VALUES: deploy/helm/nrc-marketing-api/values-production.yaml\n" in workflow
+    assert "CUTOVER: refuse\n" in workflow
