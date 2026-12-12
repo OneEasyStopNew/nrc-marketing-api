@@ -3,8 +3,10 @@
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
-from typing import Final
+from pathlib import Path
+from typing import Final, Protocol
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, Select, and_, func, or_, select
@@ -23,8 +25,21 @@ from app.services import media, tenancy, uploads
 from app.services.jobs import JobContentMissingError, job_content
 from app.services.media import MediaRejectedError
 from app.services.paging import newest_first_page
-from app.services.providers.base import FetchedImage, ProviderError, ProviderOutputError
-from app.services.storage import ObjectStorage, StorageError
+from app.services.providers.base import (
+    FetchedImage,
+    FetchedVideo,
+    ProviderError,
+    ProviderOutputError,
+    ProviderOutputUnavailableError,
+)
+from app.services.storage import ObjectStorage, StorageError, StoredObject
+from app.services.video_probe import (
+    VideoInfo,
+    VideoProbeTimeoutError,
+    VideoProbeUnavailableError,
+    inspect_video,
+    probe_version,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +48,8 @@ _EXTENSIONS_BY_KIND: Final = {MediaKind.IMAGE: IMAGE_EXTENSIONS, MediaKind.VIDEO
 ASSET_GENERATED_EVENT: Final = "asset.generated"
 # Payload contract version, agreed with the NRC-7 handler; bump it on any incompatible change.
 ASSET_GENERATED_EVENT_VERSION: Final = 1
+# A clip may differ from the length asked for by this much before it is logged.
+_CLIP_LENGTH_SLACK_MS: Final = 1500
 
 
 class ImageStorageUnavailableError(ProviderError):
@@ -132,6 +149,129 @@ class StoredImageSink:
                 info.height_px,
             )
         return asset.id
+
+
+class VideoStorage(Protocol):
+    # The one storage call the clip sink makes (ObjectStorage implements it).
+    async def save_generated_video(
+        self, path: Path, *, size_bytes: int, sha256_hex: str
+    ) -> StoredObject: ...
+
+
+class StoredVideoSink:
+    """Checks a generated clip, stores it and adds its asset row (GeneratedVideoSink).
+
+    The clip goes through the same inspection as an upload (inspect_video: MP4 signature, ffprobe
+    in a child process under a timeout, codecs, length and size limits), because the provider's
+    file is untrusted bytes too. It never commits: the worker commits the asset together with the
+    job's SUCCEEDED transition, like the image sink.
+    """
+
+    def __init__(self, storage: VideoStorage, settings: Settings) -> None:
+        self._storage = storage
+        self._settings = settings
+        self._inspector_version: str | None = None
+
+    async def store(
+        self,
+        db: AsyncSession,
+        job: Job,
+        video: FetchedVideo,
+        provider_name: str,
+        model: str,
+        *,
+        heartbeat: Callable[[], Awaitable[None]],
+    ) -> UUID:
+        # Renewed before each slow step (the probe, then the upload), so one step's worst case is
+        # all the lease has to cover.
+        await heartbeat()
+        info = await self._inspect(video)
+        if info.mime_type != video.content_type:
+            raise ProviderOutputError("The provider output type does not match its content.")
+        asked_ms = None if job.duration_seconds is None else job.duration_seconds * 1000
+        if asked_ms is not None and abs(info.duration_ms - asked_ms) > _CLIP_LENGTH_SLACK_MS:
+            # Billed for the length asked; a different file length is worth seeing, not a failure.
+            logger.warning(
+                "clip length differs from the request job=%s tenant=%s asked_ms=%s got_ms=%s",
+                job.id,
+                job.tenant_id,
+                asked_ms,
+                info.duration_ms,
+            )
+        await heartbeat()
+        try:
+            stored = await self._storage.save_generated_video(
+                video.path, size_bytes=video.size_bytes, sha256_hex=video.sha256_hex
+            )
+        except StorageError as error:
+            raise ImageStorageUnavailableError("Video storage is temporarily unavailable.") from (
+                error
+            )
+        # A crash after the put but before the commit leaves an orphan with no asset row; the
+        # upload cleanup job scans generated-videos/ for such strays too.
+        asset = Asset(
+            tenant_id=job.tenant_id,
+            creative_id=job.creative_id,
+            creative_version=job.creative_version,
+            job_id=job.id,
+            origin=AssetOrigin.GENERATED.value,
+            bucket=stored.bucket,
+            s3_key=stored.key,
+            s3_version_id=stored.version_id,
+            mime_type=info.mime_type,
+            width_px=info.width_px,
+            height_px=info.height_px,
+            duration_ms=info.duration_ms,
+            frame_rate=info.frame_rate,
+            container=info.container,
+            video_codec=info.video_codec,
+            audio_codec=info.audio_codec,
+            has_audio=info.has_audio,
+            inspector=info.inspector,
+            inspector_version=info.inspector_version,
+            size_bytes=stored.size_bytes,
+            checksum_sha256=stored.checksum_sha256,
+            provider=provider_name,
+            model=model,
+            provider_request_id=job.provider_request_id,
+            created_by=job.created_by,
+        )
+        db.add(asset)
+        # Flush so a duplicate for the job fails here, not at the worker's commit.
+        await db.flush()
+        logger.info(
+            "video stored asset=%s job=%s tenant=%s size=%sx%s duration_ms=%s audio=%s",
+            asset.id,
+            job.id,
+            job.tenant_id,
+            info.width_px,
+            info.height_px,
+            info.duration_ms,
+            info.has_audio,
+        )
+        return asset.id
+
+    async def _inspect(self, video: FetchedVideo) -> VideoInfo:
+        try:
+            if self._inspector_version is None:
+                self._inspector_version = await probe_version(
+                    self._settings.video_probe_binary,
+                    timeout_seconds=self._settings.video_inspect_timeout_seconds,
+                    memory_bytes=self._settings.video_tool_memory_bytes,
+                )
+            # The clip is already a file (the fetcher streamed it there): probed in place.
+            return await inspect_video(
+                video.path, self._settings, inspector_version=self._inspector_version
+            )
+        except MediaRejectedError as error:
+            # Ends the job like any unusable output: billed, nothing stored, no retry.
+            raise ProviderOutputError(str(error)) from error
+        except VideoProbeUnavailableError, VideoProbeTimeoutError:
+            # The probe could not run or ran too long: asking again can work, and the output
+            # stays downloadable until it expires, which bounds the retries.
+            raise ProviderOutputUnavailableError(
+                "The video check is temporarily unavailable."
+            ) from None
 
 
 async def emit_asset_generated(db: AsyncSession, asset_id: UUID) -> None:

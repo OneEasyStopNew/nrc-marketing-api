@@ -26,7 +26,6 @@ scripts/*
 !scripts/first_social_set.py
 !scripts/reconcile_approvals.py
 !scripts/list_unknown_jobs.py
-!scripts/job_operations.py
 !scripts/data
 scripts/data/*
 !scripts/data/synthetic_policy_graph.json

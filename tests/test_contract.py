@@ -38,7 +38,7 @@ from app.schemas.channel_accounts import (
 from app.schemas.channel_capabilities import AccountCapabilityRead, CapabilityRegistryRead
 from app.schemas.common import ErrorBody
 from app.schemas.creatives import AttachedMedia, CreativeRead, CreativeVersionPage
-from app.schemas.jobs import GenerationModelList, JobAccepted, JobRead
+from app.schemas.jobs import GenerationModelList, JobAccepted, JobOperatorActionRead, JobRead
 from app.schemas.linkedin import (
     LinkedInAccountRead,
     LinkedInConnectionRead,
@@ -53,7 +53,9 @@ from app.schemas.policy_admin import (
     PolicyRuleList,
     PolicySourceRead,
 )
+from app.schemas.policy_alerts import PolicyAlertList, PolicyAlertRead, PolicyReminderRead
 from app.schemas.policy_evidence import PolicyBundleRulesRead, ValidationContextRead
+from app.schemas.publication_batches import PublicationBatchRead, PublicationBatchRefusal
 from app.schemas.publication_search import PublicationSearchPage
 from app.schemas.publications import PublicationPage, PublicationRead, PublishingControlsRead
 from app.schemas.social_access import (
@@ -95,7 +97,9 @@ from app.schemas.validations import (
     ValidationAccepted,
     ValidationRunRead,
 )
+from app.schemas.video_models import VideoModelList
 from app.schemas.workspace_search import ApprovalPage, DraftPage
+from app.schemas.x import XConnectionRead, XConnectStarted
 from app.schemas.youtube import YouTubeConnectionRead, YouTubeConnectStarted
 from scripts.export_openapi import CONTRACT_PATH, render
 from tests.web_zod import (
@@ -158,6 +162,7 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         GroupGrantRead,
         GroupMemberRead,
         JobAccepted,
+        JobOperatorActionRead,
         JobRead,
         LinkedInAccountRead,
         LinkedInConnectionRead,
@@ -168,15 +173,19 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         MetaConnectionRead,
         MetaAdsConnectionRead,
         PlatformCapabilities,
+        PolicyAlertList,
+        PolicyAlertRead,
         PolicyAuditPage,
         PolicyBundleChecks,
         PolicyBundleDetail,
         PolicyBundleRead,
         PolicyClauseList,
         PolicyBundleRulesRead,
+        PolicyReminderRead,
         PolicyRuleList,
         PolicySourceRead,
         PolicyUploadRead,
+        PublicationBatchRead,
         PublicationPage,
         PublicationRead,
         PublicationSearchPage,
@@ -209,6 +218,9 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         ValidationContextRead,
         ValidationReportRead,
         ValidationRunRead,
+        VideoModelList,
+        XConnectionRead,
+        XConnectStarted,
         YouTubeConnectionRead,
         YouTubeConnectStarted,
     )
@@ -398,3 +410,15 @@ def test_workspace_example_parses_under_the_web_apps_schema(file: str, name: str
     item, keys = WEB_SCHEMAS[example["schema"]]
 
     assert check_page(example["body"], item, keys) == []
+
+
+def test_batch_refusal_example_lists_each_account_in_the_published_shape() -> None:
+    # NRC-68: details.accounts of 409 PUBLICATION_BATCH_NOT_ALLOWED is typed only in the code,
+    # so the example's items are checked against it here.
+    example = _example("publication_batches.json", "error_batch_precheck_failed")
+    accounts = example["body"]["details"]["accounts"]
+
+    refusals = [PublicationBatchRefusal.model_validate(item) for item in accounts]
+
+    assert [item.model_dump(mode="json") for item in refusals] == accounts
+    assert len({item.channel_account_id for item in refusals}) == len(refusals) >= 2

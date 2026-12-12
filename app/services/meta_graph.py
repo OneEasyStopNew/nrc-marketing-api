@@ -28,6 +28,12 @@ REQUESTED_SCOPES: Final = tuple(dict.fromkeys(SHARED_SCOPES + FACEBOOK_SCOPES + 
 # accounts reached through a Business portfolio.
 ADS_SCOPES: Final = ("ads_read", "ads_management")
 ADS_REQUESTED_SCOPES: Final = SHARED_SCOPES + ADS_SCOPES
+# NRC-45: post insights (Page/post insights, Instagram media insights). Optional: asked for only
+# with META_INSIGHTS_SCOPES_ENABLED, never in missing_permissions, so connecting works without
+# them; the post insights job then records PERMISSION_MISSING.
+FACEBOOK_OPTIONAL_SCOPES: Final = ("read_insights",)
+INSTAGRAM_OPTIONAL_SCOPES: Final = ("instagram_manage_insights",)
+OPTIONAL_REQUESTED_SCOPES: Final = FACEBOOK_OPTIONAL_SCOPES + INSTAGRAM_OPTIONAL_SCOPES
 # Page task needed to publish as the Page.
 PUBLISH_TASK: Final = "CREATE_CONTENT"
 
@@ -178,6 +184,8 @@ class MetaAd:
     adset_id: str | None
     status: str
     effective_status: str
+    # Meta's policy reasons (ad_review_feedback); empty unless Meta gave some.
+    reasons: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,6 +397,7 @@ class _ReportAdBody(_Meta):
     adset_id: str | None = Field(default=None, pattern=_ID)
     status: str = Field(default="UNKNOWN", pattern=_STATUS)
     effective_status: str = Field(default="UNKNOWN", pattern=_STATUS)
+    ad_review_feedback: dict[str, object] = {}
 
 
 class _ReportAdsBody(_Meta):
@@ -614,7 +623,8 @@ CAMPAIGN_FIELDS: Final = (
 ADSET_FIELDS: Final = (
     "id,campaign_id,effective_status,daily_budget,lifetime_budget,start_time,end_time"
 )
-AD_FIELDS: Final = "id,name,campaign_id,adset_id,status,effective_status"
+# ad_review_feedback carries Meta's policy reasons for a disapproved ad (NRC-70).
+AD_FIELDS: Final = "id,name,campaign_id,adset_id,status,effective_status,ad_review_feedback"
 INSIGHT_METRICS: Final = "spend,impressions,clicks,results"
 
 
@@ -946,6 +956,7 @@ class HttpMetaGraph:
                     adset_id=a.adset_id,
                     status=a.status,
                     effective_status=a.effective_status,
+                    reasons=_feedback(a.ad_review_feedback),
                 )
                 for page in ads
                 for a in page.data

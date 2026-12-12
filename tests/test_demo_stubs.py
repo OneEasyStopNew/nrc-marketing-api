@@ -135,6 +135,27 @@ async def _generate(
     )
 
 
+async def test_a_video_request_is_not_answered_with_an_image_job(
+    client: httpx.AsyncClient, world: World, auth: AuthHeaders
+) -> None:
+    creative = await _creative(client, auth, world)
+
+    response = await client.post(
+        f"{API}/creative-jobs",
+        headers=auth("creator-a", world.a.tenant_id, **_key()),
+        json={
+            "creative_id": creative["id"],
+            "creative_version": creative["version"],
+            "kind": "video_generation",
+            "duration_seconds": 5,
+            "aspect_ratio": "16:9",
+        },
+    )
+
+    # The stubs only make images; a clip request says so instead of returning an image job.
+    assert (response.status_code, response.json()["code"]) == (501, "NOT_IMPLEMENTED")
+
+
 async def test_image_validation_runs_then_finishes(
     sessions: Sessions, client: httpx.AsyncClient, world: World, auth: AuthHeaders, clock: FakeClock
 ) -> None:

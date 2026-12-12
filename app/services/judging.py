@@ -318,21 +318,29 @@ def _check_answer(result: JudgeRuleAnswer, text: str, context: JudgeContext) -> 
     return result.model_copy(update={"findings": located})
 
 
-def _locate(finding: JudgeFinding, text: str) -> JudgeFinding:
-    """The finding with code-point offsets of its quote in the text.
+def quote_span(excerpt: str, start: int, end: int, text: str) -> tuple[int, int]:
+    """The code-point offsets of a quote in the text.
 
     The quote must appear verbatim, or the answer is invalid (BAD_SPAN). Models quote reliably
     but count characters badly (the judge evaluation, 26 Nov: most spans from three of four models
     were off), so wrong offsets for an exact quote are replaced, taking the occurrence nearest the
     model's start when the quote appears more than once.
     """
-    if text[finding.start : finding.end] == finding.excerpt:
-        return finding
-    starts = [match.start() for match in re.finditer(re.escape(finding.excerpt), text)]
+    if text[start:end] == excerpt:
+        return start, end
+    starts = [match.start() for match in re.finditer(re.escape(excerpt), text)]
     if not starts:
         raise InvalidJudgeAnswerError(JudgeFailure.BAD_SPAN)
-    start = min(starts, key=lambda position: abs(position - finding.start))
-    return finding.model_copy(update={"start": start, "end": start + len(finding.excerpt)})
+    nearest = min(starts, key=lambda position: abs(position - start))
+    return nearest, nearest + len(excerpt)
+
+
+def _locate(finding: JudgeFinding, text: str) -> JudgeFinding:
+    # The finding with the offsets of its quote in the text.
+    start, end = quote_span(finding.excerpt, finding.start, finding.end, text)
+    if (start, end) == (finding.start, finding.end):
+        return finding
+    return finding.model_copy(update={"start": start, "end": end})
 
 
 def aimed_at_checker(text: str) -> bool:

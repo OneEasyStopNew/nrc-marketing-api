@@ -50,8 +50,8 @@ async def get_generation_analytics(
 @router.get(
     "/validation",
     summary="Validation: outcomes, rule issues, coverage gaps and correction cycles",
-    description="Counts every validation run created inside the window, in your studies. Image "
-    "figures are unavailable until image validation stores runs (NRC-8).",
+    description="Counts every validation run created inside the window, in your studies. image "
+    "also counts each checked asset once, by its latest finished image run (NRC-8).",
     responses=_ERRORS,
 )
 async def get_validation_analytics(
@@ -63,13 +63,16 @@ async def get_validation_analytics(
 
 @router.get(
     "/social",
-    summary="Social posts: publications, engagement and per-post usage (not available yet)",
-    description="Every section is unavailable with the tickets it waits on; channel_capabilities "
-    "lists which metrics each network's official API provides.",
+    summary="Social posts: approvals, confirmed publications and Meta engagement",
+    description="Approvals decided and posts confirmed inside the window, and the lifetime "
+    "engagement of confirmed Facebook and Instagram posts as the post insights job last "
+    "collected it, per post, account, network and local publish day. No figure is summed across "
+    "networks, reach is never summed, and a metric Meta didn't give is unavailable with a "
+    "reason. Per-post usage waits on the usage ledger (NRC-42).",
     responses=_ERRORS,
 )
 async def get_social_analytics(
     filters: AnalyticsFilters, ctx: AnalyticsReader, db: DbSession
 ) -> SocialAnalytics:
     scope = await common.resolve_scope(db, ctx, filters)
-    return social.social_analytics(scope)
+    return await social.social_analytics(db, scope)

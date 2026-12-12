@@ -30,7 +30,7 @@ TABLE = "video_stage_results"
 CHECKSUM = "a" * 64
 TOOL = "ffprobe 7.1"
 REVISION = "e9b4d2a68c15"
-PREVIOUS_REVISION = "b5d2e8a4c6f1"
+PREVIOUS_REVISION = "11a8e974180e"
 INSERT = (
     f"INSERT INTO {TABLE} (id, tenant_id, asset_id, asset_checksum_sha256, stage, tool_version,"  # noqa: S608
     " summary) VALUES (gen_random_uuid(), :tenant, :asset, :checksum, :stage, :tool, '{}'::jsonb)"

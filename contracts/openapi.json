@@ -1740,7 +1740,7 @@
           "validations"
         ],
         "summary": "Validate a brief, caption, image text, image or video",
-        "description": "Briefs, captions and image text (input_kind image_text, the words inside the image) are queued as a job (state QUEUED) and checked against the active policy and the study facts by the worker: poll GET /validations/{validation_run_id} until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, configuration and versions is reused (state SUCCEEDED), and so is a NEEDS_REVIEW with no rule UNABLE_TO_ASSESS and no coverage gap (e.g. only an optional rule failed). job_id equals validation_run_id. An equal request for the same creative version made while its run is still queued or running gets that run back (its id, state QUEUED or RUNNING) instead of a second job; two clicks can therefore return the same validation_run_id. Images (input_kind image with an asset_id) are queued the same way when IMAGE_VALIDATION_MODE is on (or answered by DEMO_STUBS), and 501 otherwise: the asset must be an image of the creative's study, or one generated for the creative, and its exact stored version and hash are pinned, so an edited or overlaid image (a new asset) is a new check. Image runs have their own limit of queued or running validations and a daily limit per tenant, both 429 VALIDATION_LIMIT_REACHED (retry later). Poll until SUCCEEDED. Videos (input_kind video with an asset_id) are admitted the same way when VIDEO_VALIDATION_MODE is on, and 501 otherwise: the asset must be a video of the creative's study, its exact stored version and hash are pinned, and it must still meet the current upload limits (422 UNSUPPORTED_MEDIA otherwise). Videos have their own limit of queued or running validations and their own daily limit (429 VALIDATION_LIMIT_REACHED), counted apart from images. A retry with the same Idempotency-Key and body returns the original run. Each brief or caption run also stores the policy context it was checked against (see GET /validations/{validation_run_id}/context). What that context can't settle is part of the stored run: a mandatory rule with a missing source, unresolved applicability or an incomplete walk is UNABLE_TO_ASSESS, one in a conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context can't be gathered at all (each of its database queries has a time limit), every mandatory rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
+        "description": "Briefs, captions and image text (input_kind image_text, the words inside the image) are queued as a job (state QUEUED) and checked against the active policy and the study facts by the worker: poll GET /validations/{validation_run_id} until SUCCEEDED (or FAILED). Semantic rules need the model check (VALIDATION_MODEL_MODE); without it they stay UNABLE_TO_ASSESS. A finished PASS or FAIL with identical content, configuration and versions is reused (state SUCCEEDED), and so is a NEEDS_REVIEW with no rule UNABLE_TO_ASSESS and no coverage gap (e.g. only an optional rule failed). job_id equals validation_run_id. An equal request for the same creative version made while its run is still queued or running gets that run back (its id, state QUEUED or RUNNING) instead of a second job; two clicks can therefore return the same validation_run_id. Images (input_kind image with an asset_id) are queued the same way when IMAGE_VALIDATION_MODE is on (or answered by DEMO_STUBS), and 501 otherwise: the asset must be an image of the creative's study, or one generated for the creative, and its exact stored version and hash are pinned, so an edited or overlaid image (a new asset) is a new check. Image runs have their own limit of queued or running validations and a daily limit per tenant, both 429 VALIDATION_LIMIT_REACHED (retry later). Live runs also stop at the tenant's daily validation budget (429 VALIDATION_DAILY_BUDGET_REACHED). The worker also reserves every paid call's worst case before making it: a call that would take the check past the per-check cap (its calls added together) isn't made and the run needs review with reason VALIDATION_COST_LIMIT; one that would pass the daily budget, with reason VALIDATION_DAILY_BUDGET_REACHED. Poll until SUCCEEDED. Videos (input_kind video with an asset_id) are admitted the same way when VIDEO_VALIDATION_MODE is on, and 501 otherwise: the asset must be a video of the creative's study, its exact stored version and hash are pinned, and it must still meet the current upload limits (422 UNSUPPORTED_MEDIA otherwise). Videos have their own limit of queued or running validations and their own daily limit (429 VALIDATION_LIMIT_REACHED), counted apart from images. A retry with the same Idempotency-Key and body returns the original run. Each brief or caption run also stores the policy context it was checked against (see GET /validations/{validation_run_id}/context). What that context can't settle is part of the stored run: a mandatory rule with a missing source, unresolved applicability or an incomplete walk is UNABLE_TO_ASSESS, one in a conflict NEEDS_REVIEW, and a FAIL stays FAIL; the run is then never PASS. If the context can't be gathered at all (each of its database queries has a time limit), every mandatory rule is UNABLE_TO_ASSESS. Gaps on optional rules are coverage gaps only.",
         "operationId": "create_validation",
         "security": [
           {
@@ -1857,7 +1857,7 @@
             }
           },
           "429": {
-            "description": "VALIDATION_LIMIT_REACHED: too many validations queued or running for the tenant; retry later.",
+            "description": "VALIDATION_LIMIT_REACHED: too many validations queued or running for the tenant; retry later. VALIDATION_DAILY_BUDGET_REACHED: the tenant's validation spend in the last 24 hours, plus the worst case of its queued jobs, would pass the daily budget; retry once older spend leaves the window.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1875,7 +1875,7 @@
           "validations"
         ],
         "summary": "Validate all the text of a creative version in one go",
-        "description": "Validates every text field the version has (brief, image_text and caption; a field with no text is listed in not_provided) as ordinary validation runs, each queued or reused exactly as POST /validations does, and queues a suggestion step that runs once every field is checked. Poll GET /validations/text-sets/{text_set_id} until state is SUCCEEDED. The set's outcome is the strictest of its fields' outcomes: PASS only when every field with text passed. For each field with a failed rule the model proposes up to three replacement options (items, best first), using all the fields together; suggestions are never applied and are not validated: edit the creative and validate the new version. Every job the set queues needs a slot under the tenant's validation limit; if they don't all fit, nothing is queued (429). A retry with the same Idempotency-Key and body returns the original set. A field whose equal run is already queued or running for this version (an earlier click, or POST /validations) points at that run instead of queueing another, so two sets can share a field's validation_run_id.",
+        "description": "Validates every text field the version has (brief, image_text and caption; a field with no text is listed in not_provided) as ordinary validation runs, each queued or reused exactly as POST /validations does, and queues a suggestion step that runs once every field is checked. Poll GET /validations/text-sets/{text_set_id} until state is SUCCEEDED. The set's outcome is the strictest of its fields' outcomes: PASS only when every field with text passed. For each field with a failed rule the model proposes up to three replacement options (items, best first), using all the fields together; suggestions are never applied and are not validated: edit the creative and validate the new version. Every job the set queues needs a slot under the tenant's validation limit and fit in its daily validation budget; if they don't all fit, nothing is queued (429). A retry with the same Idempotency-Key and body returns the original set. A field whose equal run is already queued or running for this version (an earlier click, or POST /validations) points at that run instead of queueing another, so two sets can share a field's validation_run_id.",
         "operationId": "create_text_validation",
         "security": [
           {
@@ -1992,7 +1992,7 @@
             }
           },
           "429": {
-            "description": "VALIDATION_LIMIT_REACHED: too many validations queued or running for the tenant; retry later.",
+            "description": "VALIDATION_LIMIT_REACHED: too many validations queued or running for the tenant; retry later. VALIDATION_DAILY_BUDGET_REACHED: the tenant's validation spend in the last 24 hours, plus the worst case of its queued jobs, would pass the daily budget; retry once older spend leaves the window.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2290,8 +2290,8 @@
         "tags": [
           "jobs"
         ],
-        "summary": "Start image generation for a validated brief (D3)",
-        "description": "Returns at once; poll the Location URL. A retry with the same Idempotency-Key and body returns the original job with Idempotent-Replayed: true.",
+        "summary": "Start image or video generation for a validated brief (D3, NRC-10)",
+        "description": "Returns at once; poll the Location URL. A retry with the same Idempotency-Key and body returns the original job with Idempotent-Replayed: true. kind video_generation also needs duration_seconds and aspect_ratio (and audio for sound): see GET /video-models. Images and video have separate active-job and daily-credit limits.",
         "operationId": "create_creative_job",
         "security": [
           {
@@ -2368,7 +2368,7 @@
             }
           },
           "422": {
-            "description": "Invalid fields, or GENERATION_REQUEST_INVALID: details.reason is MODEL_NOT_ENABLED, IMAGE_TEXT_REQUIRED (the model is for images with text and the draft has none), IMAGE_TEXT_NOT_SUPPORTED (the draft has image text and the model cannot render it), IMAGE_TEXT_INVALID (a line the model cannot show exactly, such as one with a quote mark, or image text that no longer fits next to the brief) or BRIEF_TOO_LONG (with max_brief_chars).",
+            "description": "Invalid fields, or GENERATION_REQUEST_INVALID: details.reason is MODEL_NOT_ENABLED, IMAGE_TEXT_REQUIRED (the model is for images with text and the draft has none), IMAGE_TEXT_NOT_SUPPORTED (the draft has image text and the model cannot render it), IMAGE_TEXT_INVALID (a line the model cannot show exactly, such as one with a quote mark, or image text that no longer fits next to the brief) or BRIEF_TOO_LONG (with max_brief_chars). Video jobs add VIDEO_OPTION_MISSING (with field), VIDEO_OPTION_NOT_FOR_IMAGE, DURATION_NOT_ALLOWED (with allowed_seconds), AUDIO_NOT_SUPPORTED, ASPECT_RATIO_NOT_SUPPORTED (with aspect_ratios) and COST_ABOVE_LIMIT (with max_seconds, the longest clip that fits the per-clip limit, or null).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2407,8 +2407,18 @@
               }
             }
           },
+          "501": {
+            "description": "Demo stub mode (DEMO_STUBS) has no video generation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "429": {
-            "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits (retryable).",
+            "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits of this kind (details.reason ACTIVE_JOB_LIMIT or CREDIT_CEILING; retryable).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2453,6 +2463,109 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GenerationModelList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/video-models": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Video models a creator may choose, with price, lengths and audio (NRC-10)",
+        "description": "Lists the enabled, pinned video models in the configured order. `audio=with` keeps models with a priced audio switch, `audio=without` those with none. `sort=price` orders by silent price per second; `sort=quality` by our own score, best first, with unmeasured models last. Prices are estimates, not billed amounts. Same list for every tenant.",
+        "operationId": "list_video_models",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "audio",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/VideoAudioFilter"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Audio"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/VideoSort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoModelList"
                 }
               }
             }
@@ -2670,6 +2783,268 @@
           },
           "409": {
             "description": "JOB_NOT_CANCELLABLE: the job already finished (details.state).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available while DEMO_STUBS=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "DEPENDENCY_UNAVAILABLE: the job is busy; retry shortly (retryable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/jobs/{job_id}/replay": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Hand a job the worker gave up on back to the worker (operator, NRC-6)",
+        "description": "For an UNKNOWN job with no pending run: adds a run event and restarts its deadline. The worker resends with the job's own provider idempotency key, so the provider never bills it twice. Records an audit row naming the caller. Poll the job for the outcome.",
+        "operationId": "replay_job",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobReplayRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOperatorActionRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role does not allow job:operate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Job not found, not permitted, or not a generation job (validation jobs hold no credits and are never replayed or settled).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "JOB_OPERATION_NOT_ALLOWED: details.state and details.reason (JOB_FINISHED, NOT_UNKNOWN, NOT_AWAITING_OPERATOR, RUN_EVENT_PENDING, NOTHING_HELD, STATE_CHANGED).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Not available while DEMO_STUBS=true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "DEPENDENCY_UNAVAILABLE: the job is busy; retry shortly (retryable).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/jobs/{job_id}/settle": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Record what the provider did with a job whose credits are held (operator, NRC-6)",
+        "description": "For an UNKNOWN job the worker gave up on, or a CANCELLED one with HELD credits, after checking the outcome with the provider. billed commits the credits and provider spend (actual_usd_micros when given, else the estimate); not billed releases both. An UNKNOWN job ends FAILED (OPERATOR_SETTLED_BILLED or OPERATOR_SETTLED_NOT_BILLED). Records an audit row naming the caller. A repeat is refused (409, NOTHING_HELD or JOB_FINISHED).",
+        "operationId": "settle_job",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobSettleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOperatorActionRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Your role does not allow job:operate.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Job not found, not permitted, or not a generation job (validation jobs hold no credits and are never replayed or settled).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "JOB_OPERATION_NOT_ALLOWED: details.state and details.reason (JOB_FINISHED, NOT_UNKNOWN, NOT_AWAITING_OPERATOR, RUN_EVENT_PENDING, NOTHING_HELD, STATE_CHANGED).",
             "content": {
               "application/json": {
                 "schema": {
@@ -4497,7 +4872,7 @@
           "channel-accounts"
         ],
         "summary": "Stop publishing to an account and forget its token",
-        "description": "The account stays listed as DISCONNECTED. Posts already live are not removed. For a YouTube channel the Google grant is also revoked (best effort).",
+        "description": "The account stays listed as DISCONNECTED. Posts already live are not removed. For a YouTube channel the Google grant, and for an X account its X token, is also revoked (best effort).",
         "operationId": "disconnect_channel_account",
         "security": [
           {
@@ -11113,7 +11488,7 @@
           "approvals"
         ],
         "summary": "What a reviewer approves, and what blocks it",
-        "description": "The canonical manifest of one creative version (default: the current one): content, placement, image, study snapshot, active policy, latest validation runs and media authorizations, with its SHA-256. An approval covers one channel account: ask for the manifest with the account the post goes to, show it, and send channel_account_id, manifest_sha256 and latest_sequence back in POST /approvals. approvable is false while any blocker remains (PLACEMENT_MISSING without an account); every adjudications_required item must be answered with a reason to approve.",
+        "description": "The canonical manifest of one creative version (default: the current one): content, placement, image, study snapshot, active policy, latest validation runs and media authorizations, with its SHA-256. An approval covers the channel accounts it was asked for: ask for the manifest with the account the post goes to, show it, and send channel_account_id, manifest_sha256 and latest_sequence back in POST /approvals. NRC-68: repeat channel_account_ids instead to cover up to 10 accounts with one approval (approval-manifest-v2, placement.channel_accounts); one id gives the same v1 manifest and hash as channel_account_id. An Instagram image draft may also cover Facebook Pages; a Facebook draft can't cover Instagram (ACCOUNT_FORMAT_NOT_SUPPORTED), and a policy rule for a network the draft was not checked against blocks it (CHANNEL_RULES_NOT_CHECKED). approvable is false while any blocker remains (PLACEMENT_MISSING without an account); every adjudications_required item must be answered with a reason to approve.",
         "operationId": "get_approval_manifest",
         "security": [
           {
@@ -11168,6 +11543,29 @@
               "title": "Channel Account Id"
             },
             "description": "The channel account the post goes to."
+          },
+          {
+            "name": "channel_account_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "maxItems": 10
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "NRC-68, instead of channel_account_id: repeat it for every account the post goes to (up to 10, no repeats). One id is the same as channel_account_id. Never both.",
+              "title": "Channel Account Ids"
+            },
+            "description": "NRC-68, instead of channel_account_id: repeat it for every account the post goes to (up to 10, no repeats). One id is the same as channel_account_id. Never both."
           },
           {
             "name": "X-Tenant-Id",
@@ -11323,7 +11721,7 @@
           "approvals"
         ],
         "summary": "Approve, reject or request changes on the exact version shown",
-        "description": "Reviewers only. The server rebuilds the manifest under a lock on the creative and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, details.current_sequence) or, for APPROVE, that names no channel account, has blockers or does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). The manifest hash covers the channel account, so a manifest loaded for one account cannot approve another (409 APPROVAL_MANIFEST_MISMATCH). Authors of the content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on the same manifest again, or the same Idempotency-Key, returns the recorded decision with Idempotent-Replayed: true; the same decision with other post-for-ad or IRB details is refused (409 AD_DETAILS_CONFLICT). post_for_ad answers 'Post for ad?' and irb holds the optional IRB approval (APPROVE only; irb only with post_for_ad true; an approval_date after the UTC date of the decision is 422). They are stored with the decision, never block it and are not part of the manifest or its hash.",
+        "description": "Reviewers only. The server rebuilds the manifest under a lock on the creative and refuses a decision whose manifest_sha256 differs (409 APPROVAL_MANIFEST_MISMATCH), whose expected_sequence is not the latest decision (409 DECISION_CONFLICT, details.current_sequence) or, for APPROVE, that names no channel account, has blockers or does not adjudicate exactly the adjudications_required items (409 APPROVAL_NOT_ALLOWED). The manifest hash covers the channel account, so a manifest loaded for one account cannot approve another (409 APPROVAL_MANIFEST_MISMATCH). NRC-68: send channel_account_ids instead of channel_account_id (never both) with the same accounts, in the same order, as the manifest; the decision then covers every one of them (channel_account_ids in the answer). Authors of the content cannot approve it (403 SELF_APPROVAL_NOT_ALLOWED). Sending the same decision on the same manifest again, or the same Idempotency-Key, returns the recorded decision with Idempotent-Replayed: true; the same decision with other post-for-ad or IRB details is refused (409 AD_DETAILS_CONFLICT). post_for_ad answers 'Post for ad?' and irb holds the optional IRB approval (APPROVE only; irb only with post_for_ad true; an approval_date after the UTC date of the decision is 422). They are stored with the decision, never block it and are not part of the manifest or its hash.",
         "operationId": "create_approval",
         "security": [
           {
@@ -11657,7 +12055,7 @@
             }
           },
           "409": {
-            "description": "PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH with details.stale_reasons, or APPROVAL_PLACEMENT_MISMATCH with details.fields when the approval is for another account or link), PUBLICATION_EXISTS (details.publication_id), or Idempotency-Key reused.",
+            "description": "PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH with details.stale_reasons, or APPROVAL_PLACEMENT_MISMATCH with details.fields when the approval is for another account or link, or CONTENT_TYPE_NOT_APPROVED with details.post_format when content_type is not the approved feed or Story placement), PUBLICATION_EXISTS (details.publication_id), or Idempotency-Key reused.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12739,6 +13137,212 @@
           },
           "422": {
             "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/publication-batches": {
+      "post": {
+        "tags": [
+          "publications"
+        ],
+        "summary": "Publish one approved version to several accounts at once",
+        "description": "NRC-68. Takes what POST /publications takes, with channel_account_ids (1 to 10, no repeats, each covered by the approval) instead of channel_account_id. Every account is checked first, as POST /publications checks one; if any fails, nothing is created and the answer is 409 PUBLICATION_BATCH_NOT_ALLOWED with details.accounts listing every failing account (channel_account_id, reason, message), so the user can drop them and send again. Otherwise it records one normal publication per account in one transaction and answers with the batch (Location: the batch). Each publication then goes its own way: its own state, outcome and retry (POST /publications/{id}/retry); a failure on one account never resends to another. A retry with the same Idempotency-Key and body returns the original batch with Idempotent-Replayed: true.",
+        "operationId": "create_publication_batch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "New value per intended command; resend the same value only when retrying it.",
+              "title": "Idempotency-Key"
+            },
+            "description": "New value per intended command; resend the same value only when retrying it."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublicationBatchCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationBatchRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Creative not found or not visible.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "PUBLICATION_BATCH_NOT_ALLOWED (details.accounts: [{channel_account_id, reason, message, publication_id?}]; reason is a BatchRefusalReason such as ACCOUNT_NOT_COVERED, or a publication BlockReason such as APPROVAL_NOT_FRESH), or IDEMPOTENCY_KEY_REUSED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/publication-batches/{batch_id}": {
+      "get": {
+        "tags": [
+          "publications"
+        ],
+        "summary": "A batch with every publication's current state",
+        "description": "NRC-68. items keep the request order; counts says how many are in each state. Poll it after POST /publication-batches, or open each publication for its attempts. Only the publications you can see are listed and counted.",
+        "operationId": "get_publication_batch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicationBatchRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Batch not found or not visible to you.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15447,7 +16051,7 @@
           "policy"
         ],
         "summary": "Approve or reject one node, edge or wording (draft or in review)",
-        "description": "Exception and disclosure nodes and STUDY_APPROVED_WORDING wordings are reviewed by the policy owner (policy:approve, role policy_approver; policy bundle D-16). Every other item is reviewed with policy:manage (role policy_admin). A caller without the item's capability gets 403. Creating and editing items always needs policy:manage.",
+        "description": "Exception, disclosure and interpretation nodes, except_when edges and STUDY_APPROVED_WORDING wordings are reviewed by the policy owner (policy:approve, role policy_approver; policy bundle D-16). Every other item is reviewed with policy:manage (role policy_admin). A caller without the item's capability gets 403. Creating and editing items always needs policy:manage.",
         "operationId": "decide_policy_item",
         "security": [
           {
@@ -15728,6 +16332,292 @@
           },
           "428": {
             "description": "If-Match missing or malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/policy-alerts": {
+      "get": {
+        "tags": [
+          "policy-alerts"
+        ],
+        "summary": "Meta policy alerts, the review links and the weekly reminder",
+        "description": "An alert is one ad that Meta disapproved, opened by the hourly ad spend sync with Meta's reasons. Newest opened first. resolved_at is set when Meta no longer disapproves the ad; a resolved alert stays listed until someone dismisses it. Dismissed alerts are hidden unless include_dismissed is true. review_links are the pages of Meta's rules the reminder points to. reminder is per login: due when this login never dismissed it or the interval has passed. A cursor naming no alert of the tenant is a 404.",
+        "operationId": "list_policy_alerts",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "Alerts per page.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Alerts per page."
+          },
+          {
+            "name": "include_dismissed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Dismissed"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyAlertList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Alert not found, or the cursor names no alert.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/policy-alerts/{alert_id}/dismiss": {
+      "post": {
+        "tags": [
+          "policy-alerts"
+        ],
+        "summary": "Dismiss a Meta policy alert",
+        "description": "Hides the alert from the default list for everyone in the tenant. Dismissing again changes nothing and returns the alert as first dismissed. If Meta accepted the ad (resolved_at set) and later disapproves it again, the alert opens again, undismissed.",
+        "operationId": "dismiss_policy_alert",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "alert_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Alert Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyAlertRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Alert not found, or the cursor names no alert.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/policy-review-reminder/dismiss": {
+      "post": {
+        "tags": [
+          "policy-alerts"
+        ],
+        "summary": "Dismiss the weekly reminder to review Meta's ad rules",
+        "description": "Per login: it records that the caller reviewed the rules now, and the reminder is due again for this login after the configured interval. Repeating it only moves the time. Other logins of the tenant are not affected.",
+        "operationId": "dismiss_policy_review_reminder",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyReminderRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16809,6 +17699,541 @@
         }
       }
     },
+    "/v1/marketing/integrations/x/connect": {
+      "post": {
+        "tags": [
+          "x"
+        ],
+        "summary": "Start an X login to connect an X account",
+        "description": "Send the browser to authorization_url (OAuth 2.0 with PKCE). X returns it to this API, which redirects to return_path with ?x_connection=<id>&x_connect=confirm_account (or failed). Then read the connection and confirm the account it shows.",
+        "operationId": "start_x_connect",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/XConnectStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XConnectStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "X is not configured here (waiting for platform access).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/x/connections/{connection_id}": {
+      "get": {
+        "tags": [
+          "x"
+        ],
+        "summary": "The X account a finished login can bind",
+        "description": "Only the admin who started the login can read it.",
+        "operationId": "get_x_connection",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XConnectionRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/x/connections/{connection_id}/confirm": {
+      "post": {
+        "tags": [
+          "x"
+        ],
+        "summary": "Bind the X account the admin confirmed",
+        "description": "Nothing is bound without this step. x_user_id must be the account the login returned. A login binds once.",
+        "operationId": "confirm_x_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "connection_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Connection Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/XConfirmRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "description": "Login closed, another account, or SOCIAL_LIMIT_REACHED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "X did not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "X is not configured here (waiting for platform access).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/x/accounts/{account_id}/reconnect": {
+      "post": {
+        "tags": [
+          "x"
+        ],
+        "summary": "Start an X login that refreshes one account",
+        "description": "Same browser flow as connect; the callback refreshes this account directly when the same X account logs in (x_connect=reconnected), otherwise failed with reason account_mismatch.",
+        "operationId": "reconnect_x_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/XConnectStart"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/XConnectStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "501": {
+            "description": "X is not configured here (waiting for platform access).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/integrations/x/accounts/{account_id}/check": {
+      "post": {
+        "tags": [
+          "x"
+        ],
+        "summary": "Ask X for the account's access and permissions now",
+        "description": "Refreshes the token (X rotates it) and reads the account. Marks the account REVOKED when X no longer accepts it.",
+        "operationId": "check_x_account",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "account_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Account Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelAccountRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "503": {
+            "description": "X did not answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "X is not configured here (waiting for platform access).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/marketing/analytics/generation": {
       "get": {
         "tags": [
@@ -16954,7 +18379,7 @@
           "analytics"
         ],
         "summary": "Validation: outcomes, rule issues, coverage gaps and correction cycles",
-        "description": "Counts every validation run created inside the window, in your studies. Image figures are unavailable until image validation stores runs (NRC-8).",
+        "description": "Counts every validation run created inside the window, in your studies. image also counts each checked asset once, by its latest finished image run (NRC-8).",
         "operationId": "get_validation_analytics",
         "security": [
           {
@@ -17092,8 +18517,8 @@
         "tags": [
           "analytics"
         ],
-        "summary": "Social posts: publications, engagement and per-post usage (not available yet)",
-        "description": "Every section is unavailable with the tickets it waits on; channel_capabilities lists which metrics each network's official API provides.",
+        "summary": "Social posts: approvals, confirmed publications and Meta engagement",
+        "description": "Approvals decided and posts confirmed inside the window, and the lifetime engagement of confirmed Facebook and Instagram posts as the post insights job last collected it, per post, account, network and local publish day. No figure is summed across networks, reach is never summed, and a metric Meta didn't give is unavailable with a reason. Per-post usage waits on the usage ledger (NRC-42).",
         "operationId": "get_social_analytics",
         "security": [
           {
@@ -18870,6 +20295,348 @@
           }
         }
       }
+    },
+    "/webhooks/meta/deauthorize": {
+      "post": {
+        "tags": [
+          "provider-callbacks"
+        ],
+        "summary": "Meta Deauthorize Callback (Facebook Login)",
+        "description": "Called by Meta when someone removes the app. Disconnects every Facebook Page and Instagram account their login connected, in every tenant, and wipes the tokens. No Cognito token: verified only by signed_request (HMAC-SHA256 with META_APP_SECRET).",
+        "operationId": "meta_deauthorize",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "signed_request": {
+                    "type": "string",
+                    "maxLength": 8192,
+                    "description": "<base64url HMAC-SHA256 signature>.<base64url JSON>"
+                  }
+                },
+                "type": "object",
+                "required": [
+                  "signed_request"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "INVALID_SIGNED_REQUEST, whatever the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The app secret (or public URL) is not set here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/meta/data-deletion": {
+      "post": {
+        "tags": [
+          "provider-callbacks"
+        ],
+        "summary": "Meta Data Deletion Request Callback (Facebook Login)",
+        "description": "Called by Meta when someone asks for their data to be deleted. Does what deauthorize does, removes their personal data and answers with a status URL and a confirmation code, as Meta requires.",
+        "operationId": "meta_data_deletion",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "signed_request": {
+                    "type": "string",
+                    "maxLength": 8192,
+                    "description": "<base64url HMAC-SHA256 signature>.<base64url JSON>"
+                  }
+                },
+                "type": "object",
+                "required": [
+                  "signed_request"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataDeletionAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_SIGNED_REQUEST, whatever the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The app secret (or public URL) is not set here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/meta/data-deletion/{confirmation_code}": {
+      "get": {
+        "tags": [
+          "provider-callbacks"
+        ],
+        "summary": "Status of a Meta data deletion request",
+        "description": "Public: the code is the credential. Returns the status only.",
+        "operationId": "meta_data_deletion_status",
+        "parameters": [
+          {
+            "name": "confirmation_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Confirmation Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataDeletionStatusRead"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown confirmation code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/threads/uninstall": {
+      "post": {
+        "tags": [
+          "provider-callbacks"
+        ],
+        "summary": "Threads Uninstall (Deauthorize) Callback",
+        "description": "Called by Meta when someone removes the Threads app. Disconnects their Threads account in every tenant and wipes the tokens. Verified only by signed_request (HMAC-SHA256 with THREADS_APP_SECRET).",
+        "operationId": "threads_uninstall",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "signed_request": {
+                    "type": "string",
+                    "maxLength": 8192,
+                    "description": "<base64url HMAC-SHA256 signature>.<base64url JSON>"
+                  }
+                },
+                "type": "object",
+                "required": [
+                  "signed_request"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "INVALID_SIGNED_REQUEST, whatever the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The app secret (or public URL) is not set here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/threads/data-deletion": {
+      "post": {
+        "tags": [
+          "provider-callbacks"
+        ],
+        "summary": "Threads Data Deletion Request Callback",
+        "description": "Like the Meta one, for Threads: disconnects the account, removes the person's Threads id, username and name, and answers with a status URL and a confirmation code.",
+        "operationId": "threads_data_deletion",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "properties": {
+                  "signed_request": {
+                    "type": "string",
+                    "maxLength": 8192,
+                    "description": "<base64url HMAC-SHA256 signature>.<base64url JSON>"
+                  }
+                },
+                "type": "object",
+                "required": [
+                  "signed_request"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataDeletionAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_SIGNED_REQUEST, whatever the cause.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The app secret (or public URL) is not set here.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/threads/data-deletion/{confirmation_code}": {
+      "get": {
+        "tags": [
+          "provider-callbacks"
+        ],
+        "summary": "Status of a Threads data deletion request",
+        "description": "Public: the code is the credential. Returns the status only.",
+        "operationId": "threads_data_deletion_status",
+        "parameters": [
+          {
+            "name": "confirmation_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Confirmation Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataDeletionStatusRead"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown confirmation code.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -18897,6 +20664,7 @@
           "AD_ACCOUNT_STATE_CHANGED",
           "AD_PACING_ALERT",
           "AD_PACING_CLEARED",
+          "ACCOUNT_DATA_DELETED",
           "DISPATCH_ALLOWED",
           "DISPATCH_BLOCKED"
         ],
@@ -19365,6 +21133,42 @@
           "x"
         ],
         "title": "AccountChannel"
+      },
+      "AccountEngagement": {
+        "properties": {
+          "channel_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Channel Account Id"
+          },
+          "account_name": {
+            "type": "string",
+            "title": "Account Name"
+          },
+          "network": {
+            "$ref": "#/components/schemas/AnalyticsNetwork"
+          },
+          "posts": {
+            "type": "integer",
+            "title": "Posts"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MetricTotal"
+            },
+            "type": "array",
+            "title": "Metrics"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel_account_id",
+          "account_name",
+          "network",
+          "posts",
+          "metrics"
+        ],
+        "title": "AccountEngagement"
       },
       "AccountSelection": {
         "properties": {
@@ -21031,6 +22835,19 @@
               }
             ],
             "title": "Rule Id"
+          },
+          "channel_account_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Account Id",
+            "description": "The account this blocker is about (ACCOUNT_FORMAT_NOT_SUPPORTED, CHANNEL_RULES_NOT_CHECKED); null when it concerns the draft itself."
           }
         },
         "type": "object",
@@ -21050,6 +22867,49 @@
         ],
         "title": "ApprovalCheck",
         "description": "A queue entry's check: its outcome, or STALE when it is not for the current version and\nactive policy."
+      },
+      "ApprovalCounts": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "available",
+            "title": "Status",
+            "default": "available"
+          },
+          "approved": {
+            "type": "integer",
+            "title": "Approved",
+            "description": "APPROVE decisions."
+          },
+          "approved_creatives": {
+            "type": "integer",
+            "title": "Approved Creatives",
+            "description": "Creatives with at least one APPROVE decision."
+          },
+          "fresh": {
+            "type": "integer",
+            "title": "Fresh",
+            "description": "Approvals not expired at as_of and with no recorded invalidation (an edit, a newer decision, a changed rule). Dispatch re-checks freshness in full before sending."
+          },
+          "rejected": {
+            "type": "integer",
+            "title": "Rejected"
+          },
+          "changes_requested": {
+            "type": "integer",
+            "title": "Changes Requested"
+          }
+        },
+        "type": "object",
+        "required": [
+          "approved",
+          "approved_creatives",
+          "fresh",
+          "rejected",
+          "changes_requested"
+        ],
+        "title": "ApprovalCounts",
+        "description": "Reviewer decisions recorded inside the window, in your studies."
       },
       "ApprovalCreate": {
         "properties": {
@@ -21079,7 +22939,25 @@
               }
             ],
             "title": "Channel Account Id",
-            "description": "The channel account the reviewer approves the post for: the same one the manifest was loaded with. Required for APPROVE."
+            "description": "The channel account the reviewer approves the post for: the same one the manifest was loaded with. Required for APPROVE, unless channel_account_ids is sent."
+          },
+          "channel_account_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array",
+                "maxItems": 10,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Account Ids",
+            "description": "NRC-68, instead of channel_account_id: every account the approval covers, the same list, in the same order, the manifest was loaded with. One id is the same as channel_account_id. Never both."
           },
           "decision": {
             "$ref": "#/components/schemas/ApprovalDecision"
@@ -21217,8 +23095,12 @@
         "properties": {
           "manifest_schema": {
             "type": "string",
-            "const": "approval-manifest-v1",
+            "enum": [
+              "approval-manifest-v1",
+              "approval-manifest-v2"
+            ],
             "title": "Manifest Schema",
+            "description": "approval-manifest-v1 for one account (or none yet); approval-manifest-v2 only when it covers two or more accounts (placement.channel_accounts).",
             "default": "approval-manifest-v1"
           },
           "creative": {
@@ -21323,6 +23205,32 @@
             },
             "type": "array",
             "title": "Adjudications Required"
+          },
+          "irb_needed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Irb Needed",
+            "description": "\"Needs IRB\" (NRC-67): true when any required run carries the flag. A notice beside approvable: it never blocks, adds no adjudication and is not part of the manifest hash. Null when no required run has been checked for it."
+          },
+          "irb_suspected": {
+            "type": "boolean",
+            "title": "Irb Suspected",
+            "description": "\"Check IRB\": true when the model suggests a name on no list in any required run (see irb_flags[].irb_flag.suspected). A suggestion for the reviewer: it never blocks and never sets irb_needed.",
+            "default": false
+          },
+          "irb_flags": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewIrbFlag"
+            },
+            "type": "array",
+            "title": "Irb Flags",
+            "description": "The flag of each required run, with the words found, for the review screen."
           },
           "latest_sequence": {
             "type": "integer",
@@ -21553,6 +23461,15 @@
           "manifest": {
             "$ref": "#/components/schemas/ApprovalManifest"
           },
+          "channel_account_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Channel Account Ids",
+            "description": "Every account this decision covers, in the manifest's order: one for a single-account approval, empty when the manifest named none."
+          },
           "approver_sub": {
             "type": "string",
             "title": "Approver Sub"
@@ -21669,6 +23586,7 @@
           "decision",
           "manifest_sha256",
           "manifest",
+          "channel_account_ids",
           "approver_sub",
           "approver_name",
           "approver_roles",
@@ -22372,7 +24290,9 @@
           "MEDIA_AUTHORIZATION_MISSING",
           "MEDIA_AUTHORIZATION_EXPIRED",
           "MEDIA_CHANNEL_NOT_PERMITTED",
-          "PLACEMENT_MISSING"
+          "PLACEMENT_MISSING",
+          "ACCOUNT_FORMAT_NOT_SUPPORTED",
+          "CHANNEL_RULES_NOT_CHECKED"
         ],
         "title": "BlockerCode"
       },
@@ -22698,7 +24618,9 @@
           "membership:manage",
           "analytics:read",
           "spend:read",
-          "media:archive"
+          "media:archive",
+          "job:operate",
+          "policy_alert:manage"
         ],
         "title": "Capability"
       },
@@ -23187,7 +25109,7 @@
           "collecting": {
             "type": "boolean",
             "title": "Collecting",
-            "description": "False until the connector and its insights poll ship."
+            "description": "True when the post insights job collects this network (Facebook, Instagram)."
           },
           "metrics": {
             "items": {
@@ -23415,7 +25337,8 @@
         "enum": [
           "deterministic",
           "semantic",
-          "manual_attestation"
+          "manual_attestation",
+          "irb_flag"
         ],
         "title": "CheckType",
         "description": "What makes the final decision for a rule: code alone, or the model after a phrase check."
@@ -23707,6 +25630,19 @@
           "checksum_sha256"
         ],
         "title": "ClientMediaRead"
+      },
+      "CollectionError": {
+        "type": "string",
+        "enum": [
+          "PERMISSION_MISSING",
+          "TOKEN_INVALID",
+          "TOKEN_UNREADABLE",
+          "ACCOUNT_NOT_CONNECTED",
+          "THROTTLED",
+          "META_ERROR"
+        ],
+        "title": "CollectionError",
+        "description": "Why the last collection of a post gave no figures. Earlier figures stay."
       },
       "Command": {
         "type": "string",
@@ -24520,6 +26456,50 @@
         ],
         "title": "CorrectionProposalRead"
       },
+      "CostPerUsableOutput": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "available",
+            "title": "Status",
+            "default": "available"
+          },
+          "currency": {
+            "type": "string",
+            "const": "USD",
+            "title": "Currency",
+            "default": "USD"
+          },
+          "usable_outputs": {
+            "type": "integer",
+            "title": "Usable Outputs",
+            "description": "Generated assets whose latest image check passed."
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "USD as a decimal string with six places, e.g. \"0.094000\".",
+                "examples": [
+                  "0.094000"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd",
+            "description": "ledger_committed_usd / usable_outputs, rounded half up to a micro-USD; null when no output is usable."
+          }
+        },
+        "type": "object",
+        "required": [
+          "usable_outputs",
+          "cost_usd"
+        ],
+        "title": "CostPerUsableOutput",
+        "description": "Ledger committed spend of the jobs in scope per generated image that is usable.\n\nUsable = the asset's latest finished image validation run (NRC-8, any date) passed. Each\nasset counts once however often it was checked, and a copied (reused) run is one more run of\nthat asset, not another output. The spend includes estimates where the provider stated no\ncost, as ledger_committed_usd does; it is never confirmed billing (NRC-42)."
+      },
       "CoverageGap": {
         "properties": {
           "rule_id": {
@@ -24768,7 +26748,47 @@
               }
             ],
             "title": "Model",
-            "description": "One of GET /generation-models; omitted means that list's default."
+            "description": "One of GET /generation-models (image) or GET /video-models (video); omitted means that list's default."
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 60.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds",
+            "description": "Clip length in whole seconds; required for a video, checked against the model's lengths in GET /video-models."
+          },
+          "audio": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio",
+            "description": "True asks for sound (models with audio `optional` only); omitted means no sound."
+          },
+          "aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8,
+                "minLength": 3
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aspect Ratio",
+            "description": "16:9, 9:16 or 1:1 (the model's aspect_ratios); required for a video."
           }
         },
         "additionalProperties": false,
@@ -25372,6 +27392,84 @@
         ],
         "title": "CreditTotals",
         "description": "Generation credits (integer units, not money) held for the jobs in scope."
+      },
+      "DataDeletionAccepted": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Public URL where the person can check the request's status."
+          },
+          "confirmation_code": {
+            "type": "string",
+            "title": "Confirmation Code",
+            "description": "Alphanumeric code Meta shows the person."
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "confirmation_code"
+        ],
+        "title": "DataDeletionAccepted"
+      },
+      "DataDeletionStatusRead": {
+        "properties": {
+          "confirmation_code": {
+            "type": "string",
+            "title": "Confirmation Code"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DeletionStatus",
+            "description": "received: being processed. completed: the data is deleted."
+          }
+        },
+        "type": "object",
+        "required": [
+          "confirmation_code",
+          "status"
+        ],
+        "title": "DataDeletionStatusRead"
+      },
+      "DayEngagement": {
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date",
+            "title": "Day",
+            "description": "Local publish day in the window's time_zone."
+          },
+          "network": {
+            "$ref": "#/components/schemas/AnalyticsNetwork"
+          },
+          "posts": {
+            "type": "integer",
+            "title": "Posts"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MetricTotal"
+            },
+            "type": "array",
+            "title": "Metrics"
+          }
+        },
+        "type": "object",
+        "required": [
+          "day",
+          "network",
+          "posts",
+          "metrics"
+        ],
+        "title": "DayEngagement"
+      },
+      "DeletionStatus": {
+        "type": "string",
+        "enum": [
+          "received",
+          "completed"
+        ],
+        "title": "DeletionStatus"
       },
       "DiffOp": {
         "properties": {
@@ -26952,7 +29050,22 @@
             "$ref": "#/components/schemas/Unavailable"
           },
           "cost_per_usable_output": {
-            "$ref": "#/components/schemas/Unavailable"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostPerUsableOutput"
+              },
+              {
+                "$ref": "#/components/schemas/Unavailable"
+              }
+            ],
+            "title": "Cost Per Usable Output",
+            "discriminator": {
+              "propertyName": "status",
+              "mapping": {
+                "available": "#/components/schemas/CostPerUsableOutput",
+                "unavailable": "#/components/schemas/Unavailable"
+              }
+            }
           }
         },
         "type": "object",
@@ -27132,6 +29245,19 @@
         ],
         "title": "GroupMemberRead"
       },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
       "IdentifiablePerson": {
         "type": "string",
         "enum": [
@@ -27156,6 +29282,106 @@
         ],
         "title": "ImageAdjustment",
         "description": "What making an uploaded image ready for Instagram changed, beyond the re-encode itself\n(always a new baseline JPEG with no metadata). The reviewer approves the result."
+      },
+      "ImageOutcomes": {
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "title": "Runs"
+          },
+          "finished": {
+            "type": "integer",
+            "title": "Finished",
+            "description": "Runs with an outcome."
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "needs_review": {
+            "type": "integer",
+            "title": "Needs Review"
+          },
+          "pass_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pass Rate",
+            "description": "passed / finished; null when finished is 0."
+          },
+          "fail_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fail Rate"
+          },
+          "needs_review_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs Review Rate"
+          },
+          "status": {
+            "type": "string",
+            "const": "available",
+            "title": "Status",
+            "default": "available"
+          },
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          },
+          "assets_checked": {
+            "type": "integer",
+            "title": "Assets Checked",
+            "description": "Distinct assets with an image run in the window."
+          },
+          "assets_passed": {
+            "type": "integer",
+            "title": "Assets Passed",
+            "description": "Assets whose latest finished image run passed."
+          },
+          "reused_runs": {
+            "type": "integer",
+            "title": "Reused Runs",
+            "description": "Runs copied from an equal earlier result (no new check)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "runs",
+          "finished",
+          "passed",
+          "failed",
+          "needs_review",
+          "pass_rate",
+          "fail_rate",
+          "needs_review_rate",
+          "input_kind",
+          "assets_checked",
+          "assets_passed",
+          "reused_runs"
+        ],
+        "title": "ImageOutcomes",
+        "description": "Image validation runs (NRC-8) in the window, and the assets they checked.\n\nruns..needs_review count runs, like brief and text: a run copied from an equal earlier\nresult is a run of its own (reused_runs says how many). The asset figures count each\nchecked asset once, by its latest finished run in the window."
       },
       "ImageRegion": {
         "properties": {
@@ -27274,6 +29500,16 @@
           "input_kind"
         ],
         "title": "InputKindOutcomes"
+      },
+      "InsightPostStatus": {
+        "type": "string",
+        "enum": [
+          "ACTIVE",
+          "DELETED",
+          "STORY_EXPIRED",
+          "UNSUPPORTED"
+        ],
+        "title": "InsightPostStatus"
       },
       "InvalidationSource": {
         "type": "string",
@@ -27403,6 +29639,182 @@
         "title": "IrbApprovalCreate",
         "description": "The IRB approval of an ad, as the reviewer records it. Every field is optional.\n\nText is trimmed and a blank value is stored as null. The details are stored on the approval\nonly: they are not part of the manifest or its hash and never block the approval."
       },
+      "IrbFlag": {
+        "properties": {
+          "needed": {
+            "type": "boolean",
+            "title": "Needed"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/IrbReason"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "terms": {
+            "items": {
+              "$ref": "#/components/schemas/IrbTerm"
+            },
+            "type": "array",
+            "title": "Terms"
+          },
+          "suspected": {
+            "items": {
+              "$ref": "#/components/schemas/IrbSuspicion"
+            },
+            "type": "array",
+            "title": "Suspected",
+            "description": "Names the model suggests, not on any list. Empty when the model check did not run or found none (see model_check)."
+          },
+          "model_check": {
+            "$ref": "#/components/schemas/IrbModelCheck",
+            "description": "Whether the model's reading ran. A flag stored before it existed reads NOT_RUN.",
+            "default": "NOT_RUN"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id",
+            "description": "The model that was asked; null when it was not asked."
+          },
+          "prompt_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Version",
+            "description": "The version of the instructions it was given; null as above."
+          }
+        },
+        "type": "object",
+        "required": [
+          "needed",
+          "reasons",
+          "terms"
+        ],
+        "title": "IrbFlag",
+        "description": "\"Needs IRB\": a notice beside the outcome. It never changes the outcome or blocks.\n\nneeded is certain: the lists, the study's sponsor or terms, or its every-post setting.\nsuspected is what the model thinks, for a reviewer to check; it never sets needed."
+      },
+      "IrbModelCheck": {
+        "type": "string",
+        "enum": [
+          "NOT_RUN",
+          "DONE",
+          "UNAVAILABLE"
+        ],
+        "title": "IrbModelCheck"
+      },
+      "IrbReason": {
+        "type": "string",
+        "enum": [
+          "TERM_FOUND",
+          "STUDY_SETTING"
+        ],
+        "title": "IrbReason"
+      },
+      "IrbSuspicion": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "The words as they appear in the text."
+          },
+          "span": {
+            "$ref": "#/components/schemas/TextSpan"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/IrbSuspicionKind"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "One sentence from the model: why it looks like this kind."
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "span",
+          "kind",
+          "reason"
+        ],
+        "title": "IrbSuspicion",
+        "description": "A name the model thinks may need IRB review. A suggestion for the reviewer, never a fact."
+      },
+      "IrbSuspicionKind": {
+        "type": "string",
+        "enum": [
+          "MEDICATION",
+          "LABORATORY",
+          "SPONSOR"
+        ],
+        "title": "IrbSuspicionKind"
+      },
+      "IrbTerm": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "The words as they appear in the text."
+          },
+          "span": {
+            "$ref": "#/components/schemas/TextSpan"
+          },
+          "source": {
+            "$ref": "#/components/schemas/IrbTermSource"
+          },
+          "rule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Id",
+            "description": "Set when source is BUNDLE_RULE."
+          },
+          "rule_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "span",
+          "source"
+        ],
+        "title": "IrbTerm"
+      },
+      "IrbTermSource": {
+        "type": "string",
+        "enum": [
+          "BUNDLE_RULE",
+          "STUDY_SPONSOR",
+          "STUDY_TERM"
+        ],
+        "title": "IrbTermSource"
+      },
       "JobAccepted": {
         "properties": {
           "job_id": {
@@ -27424,9 +29836,86 @@
       "JobKind": {
         "type": "string",
         "enum": [
-          "image_generation"
+          "image_generation",
+          "video_generation"
         ],
         "title": "JobKind"
+      },
+      "JobOperatorActionRead": {
+        "properties": {
+          "action_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Action Id"
+          },
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id"
+          },
+          "action": {
+            "$ref": "#/components/schemas/OperatorAction"
+          },
+          "operator": {
+            "type": "string",
+            "title": "Operator"
+          },
+          "operator_sub": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operator Sub"
+          },
+          "job_state_before": {
+            "$ref": "#/components/schemas/ExecutionState"
+          },
+          "job_state_after": {
+            "$ref": "#/components/schemas/ExecutionState"
+          },
+          "reservation_state_before": {
+            "$ref": "#/components/schemas/ReservationState"
+          },
+          "reservation_state_after": {
+            "$ref": "#/components/schemas/ReservationState"
+          },
+          "outbox_event_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbox Event Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action_id",
+          "job_id",
+          "action",
+          "operator",
+          "operator_sub",
+          "job_state_before",
+          "job_state_after",
+          "reservation_state_before",
+          "reservation_state_after",
+          "outbox_event_id",
+          "created_at"
+        ],
+        "title": "JobOperatorActionRead"
       },
       "JobRead": {
         "properties": {
@@ -27505,6 +29994,39 @@
             ],
             "title": "Result Asset Id"
           },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "audio": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio"
+          },
+          "aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aspect Ratio"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -27545,6 +30067,52 @@
           "completed_at"
         ],
         "title": "JobRead"
+      },
+      "JobReplayRequest": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "JobReplayRequest"
+      },
+      "JobSettleRequest": {
+        "properties": {
+          "billed": {
+            "type": "boolean",
+            "title": "Billed"
+          },
+          "actual_usd_micros": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Usd Micros"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "billed",
+          "reason"
+        ],
+        "title": "JobSettleRequest"
       },
       "JobStage": {
         "type": "string",
@@ -27896,6 +30464,26 @@
         "title": "LiveSource",
         "description": "A source read directly when the request ran: its figures are current as of as_of."
       },
+      "ManifestAccount": {
+        "properties": {
+          "channel_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Channel Account Id"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/Channel",
+            "description": "The account's network. An Instagram image draft may also cover Facebook Pages; a Facebook draft never covers Instagram accounts."
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel_account_id",
+          "channel"
+        ],
+        "title": "ManifestAccount",
+        "description": "One channel account a multi-account approval covers (approval-manifest-v2 only)."
+      },
       "ManifestAsset": {
         "properties": {
           "asset_id": {
@@ -28071,7 +30659,8 @@
       "ManifestPlacement": {
         "properties": {
           "channel": {
-            "$ref": "#/components/schemas/Channel"
+            "$ref": "#/components/schemas/Channel",
+            "description": "The network the draft was made and checked for."
           },
           "post_format": {
             "$ref": "#/components/schemas/PostFormat"
@@ -28087,7 +30676,24 @@
               }
             ],
             "title": "Channel Account Id",
-            "description": "The account the post goes to, as chosen by the reviewer. Required to approve; null in a manifest asked for without one."
+            "description": "The account the post goes to, as chosen by the reviewer. Required to approve; null in a manifest asked for without one, and null in approval-manifest-v2 (see channel_accounts)."
+          },
+          "channel_accounts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ManifestAccount"
+                },
+                "type": "array",
+                "maxItems": 10,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Accounts",
+            "description": "approval-manifest-v2 only: every account the approval covers, in the order the reviewer chose them. Absent (not null) from a single-account manifest, so its canonical JSON and hash stay as in v1."
           },
           "audience": {
             "anyOf": [
@@ -28948,6 +31554,79 @@
         ],
         "title": "MetricSupport"
       },
+      "MetricTotal": {
+        "properties": {
+          "metric": {
+            "$ref": "#/components/schemas/CanonicalMetric"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/MetricUnit"
+          },
+          "additive": {
+            "type": "boolean",
+            "title": "Additive",
+            "description": "False for reach: people reached by two posts are not added up, so total is null."
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total",
+            "description": "Sum over posts_reporting; null when not additive."
+          },
+          "posts_reporting": {
+            "type": "integer",
+            "title": "Posts Reporting"
+          },
+          "posts_unavailable": {
+            "type": "integer",
+            "title": "Posts Unavailable",
+            "description": "Posts in the group without this metric."
+          }
+        },
+        "type": "object",
+        "required": [
+          "metric",
+          "unit",
+          "additive",
+          "total",
+          "posts_reporting",
+          "posts_unavailable"
+        ],
+        "title": "MetricTotal"
+      },
+      "MetricUnavailableReason": {
+        "type": "string",
+        "enum": [
+          "UNSUPPORTED_METRIC",
+          "DATA_DELAYED",
+          "NOT_COLLECTED_YET",
+          "PERMISSION_MISSING",
+          "TOKEN_INVALID",
+          "TOKEN_UNREADABLE",
+          "ACCOUNT_NOT_CONNECTED",
+          "THROTTLED",
+          "META_ERROR",
+          "POST_DELETED",
+          "STORY_EXPIRED",
+          "UNSUPPORTED_FORMAT"
+        ],
+        "title": "MetricUnavailableReason",
+        "description": "Why one metric of one post has no value. A value is never stored as 0 for these."
+      },
+      "MetricUnit": {
+        "type": "string",
+        "enum": [
+          "count",
+          "milliseconds"
+        ],
+        "title": "MetricUnit"
+      },
       "MissingContextCode": {
         "type": "string",
         "enum": [
@@ -29064,6 +31743,48 @@
         ],
         "title": "Network",
         "description": "Every network the product plans to publish to.\n\nA channel's AccountChannel value (app/models/channel_accounts.py) must be one of these, with\nthe same spelling, and must have a record in app/services/channel_capabilities/."
+      },
+      "NetworkCount": {
+        "properties": {
+          "network": {
+            "$ref": "#/components/schemas/AnalyticsNetwork"
+          },
+          "published": {
+            "type": "integer",
+            "title": "Published"
+          }
+        },
+        "type": "object",
+        "required": [
+          "network",
+          "published"
+        ],
+        "title": "NetworkCount"
+      },
+      "NetworkEngagement": {
+        "properties": {
+          "network": {
+            "$ref": "#/components/schemas/AnalyticsNetwork"
+          },
+          "posts": {
+            "type": "integer",
+            "title": "Posts"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/MetricTotal"
+            },
+            "type": "array",
+            "title": "Metrics"
+          }
+        },
+        "type": "object",
+        "required": [
+          "network",
+          "posts",
+          "metrics"
+        ],
+        "title": "NetworkEngagement"
       },
       "NextAction": {
         "type": "string",
@@ -29436,6 +32157,15 @@
           "analytics"
         ],
         "title": "Operations"
+      },
+      "OperatorAction": {
+        "type": "string",
+        "enum": [
+          "replay",
+          "settle_billed",
+          "settle_not_billed"
+        ],
+        "title": "OperatorAction"
       },
       "Outcome": {
         "type": "string",
@@ -29846,6 +32576,151 @@
           "text_limits"
         ],
         "title": "PlatformCapabilities"
+      },
+      "PolicyAlertKind": {
+        "type": "string",
+        "enum": [
+          "META_AD_DISAPPROVED"
+        ],
+        "title": "PolicyAlertKind"
+      },
+      "PolicyAlertList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyAlertRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "review_links": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyReviewLink"
+            },
+            "type": "array",
+            "title": "Review Links"
+          },
+          "reminder": {
+            "$ref": "#/components/schemas/PolicyReminderRead"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "review_links",
+          "reminder"
+        ],
+        "title": "PolicyAlertList"
+      },
+      "PolicyAlertRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "social_set_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Social Set Id"
+          },
+          "ad_account_id": {
+            "type": "string",
+            "title": "Ad Account Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PolicyAlertKind"
+          },
+          "meta_ad_id": {
+            "type": "string",
+            "title": "Meta Ad Id"
+          },
+          "ad_name": {
+            "type": "string",
+            "title": "Ad Name"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Seen At"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "dismissed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed At"
+          },
+          "dismissed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "social_set_id",
+          "ad_account_id",
+          "kind",
+          "meta_ad_id",
+          "ad_name",
+          "reasons",
+          "opened_at",
+          "last_seen_at",
+          "resolved_at",
+          "dismissed_at",
+          "dismissed_by"
+        ],
+        "title": "PolicyAlertRead"
       },
       "PolicyAuditAction": {
         "type": "string",
@@ -30756,6 +33631,63 @@
         ],
         "title": "PolicyNodeType"
       },
+      "PolicyReminderRead": {
+        "properties": {
+          "due": {
+            "type": "boolean",
+            "title": "Due"
+          },
+          "last_dismissed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Dismissed At"
+          },
+          "next_due_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Due At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "due",
+          "last_dismissed_at",
+          "next_due_at"
+        ],
+        "title": "PolicyReminderRead"
+      },
+      "PolicyReviewLink": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "url"
+        ],
+        "title": "PolicyReviewLink"
+      },
       "PolicyRule": {
         "properties": {
           "rule_id": {
@@ -31389,6 +34321,83 @@
         ],
         "title": "PolicyWordingRead"
       },
+      "PostEngagement": {
+        "properties": {
+          "publication_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Publication Id"
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "channel_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Channel Account Id"
+          },
+          "account_name": {
+            "type": "string",
+            "title": "Account Name"
+          },
+          "network": {
+            "$ref": "#/components/schemas/AnalyticsNetwork"
+          },
+          "content_type": {
+            "$ref": "#/components/schemas/ContentType"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Published At"
+          },
+          "published_day": {
+            "type": "string",
+            "format": "date",
+            "title": "Published Day",
+            "description": "Local day of published_at in the window's zone."
+          },
+          "permalink_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Permalink Url"
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/PostFreshness"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/PostMetric"
+            },
+            "type": "array",
+            "title": "Metrics",
+            "description": "Every canonical metric, in a fixed order."
+          }
+        },
+        "type": "object",
+        "required": [
+          "publication_id",
+          "creative_id",
+          "channel_account_id",
+          "account_name",
+          "network",
+          "content_type",
+          "published_at",
+          "published_day",
+          "permalink_url",
+          "freshness",
+          "metrics"
+        ],
+        "title": "PostEngagement"
+      },
       "PostFormat": {
         "type": "string",
         "enum": [
@@ -31451,6 +34460,165 @@
           "mime_type"
         ],
         "title": "PostFormatOption"
+      },
+      "PostFreshness": {
+        "properties": {
+          "period": {
+            "type": "string",
+            "const": "lifetime",
+            "title": "Period",
+            "default": "lifetime"
+          },
+          "post_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InsightPostStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null until the first collection."
+          },
+          "collected_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collected At",
+            "description": "Last collection that stored figures."
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollectionError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "api_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Version",
+            "description": "Graph API version of the last collection."
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "description": "The last collection had every collected metric."
+          }
+        },
+        "type": "object",
+        "required": [
+          "post_status",
+          "collected_at",
+          "last_attempt_at",
+          "last_error",
+          "api_version",
+          "complete"
+        ],
+        "title": "PostFreshness"
+      },
+      "PostMetric": {
+        "properties": {
+          "metric": {
+            "$ref": "#/components/schemas/CanonicalMetric"
+          },
+          "unit": {
+            "$ref": "#/components/schemas/MetricUnit"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "available",
+              "unavailable"
+            ],
+            "title": "Status"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "Meta's lifetime value; null when unavailable."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MetricUnavailableReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider_metric": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Metric",
+            "description": "Meta's name for it, e.g. post_media_view."
+          },
+          "collected_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collected At",
+            "description": "When this value was read from Meta."
+          }
+        },
+        "type": "object",
+        "required": [
+          "metric",
+          "unit",
+          "status",
+          "value",
+          "reason",
+          "provider_metric",
+          "collected_at"
+        ],
+        "title": "PostMetric"
       },
       "PrivacyLevel": {
         "type": "string",
@@ -31730,6 +34898,200 @@
         ],
         "title": "PublicationAttemptRead"
       },
+      "PublicationBatchCreate": {
+        "properties": {
+          "publish_now": {
+            "type": "boolean",
+            "title": "Publish Now"
+          },
+          "scheduled_local_time": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled Local Time",
+            "description": "Wall-clock time without offset, e.g. 2026-12-10T09:30:00.",
+            "examples": [
+              "2026-12-10T09:30:00"
+            ]
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[A-Za-z][A-Za-z0-9_+-]{0,30}(/[A-Za-z0-9_+-]{1,30}){0,2}$",
+                "description": "IANA time zone, e.g. America/New_York.",
+                "examples": [
+                  "America/New_York"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Creative Version"
+          },
+          "approval_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Approval Id",
+            "description": "The NRC-12 approval of this exact version."
+          },
+          "approval_manifest_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Approval Manifest Hash",
+            "description": "manifest_sha256 of that approval; dispatch refuses any other.",
+            "examples": [
+              "4c1f000000000000000000000000000000000000000000000000000000000000"
+            ]
+          },
+          "content_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationContentType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Must be a placement the approval covers: a story_image approval publishes as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: image for feed_image, story for story_image."
+          },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Id",
+            "description": "The approved image or video of an image, short_video or story post."
+          },
+          "asset_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array",
+                "maxItems": 20,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset Ids",
+            "description": "multi_image only: the approved media in the order they are shown. The account's network sets how many it takes (capabilities: min_items, max_items)."
+          },
+          "channel_account_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Channel Account Ids",
+            "description": "The accounts to post to, each covered by the approval. One publication is created per account, in this order. No repeats."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "publish_now",
+          "creative_id",
+          "creative_version",
+          "approval_id",
+          "approval_manifest_hash",
+          "channel_account_ids"
+        ],
+        "title": "PublicationBatchCreate",
+        "description": "Everything POST /publications takes, with a list of accounts instead of one."
+      },
+      "PublicationBatchRead": {
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Batch Id"
+          },
+          "creative_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creative Id"
+          },
+          "creative_version": {
+            "type": "integer",
+            "title": "Creative Version"
+          },
+          "approval_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Approval Id"
+          },
+          "created_by": {
+            "type": "string",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PublicationSummary"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "One publication per account, in request order. Each has its own state, version and retry (POST /publications/{id}/retry)."
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/PublicationState"
+            },
+            "type": "object",
+            "title": "Counts",
+            "description": "How many items are in each state; every state is listed, zero included."
+          }
+        },
+        "type": "object",
+        "required": [
+          "batch_id",
+          "creative_id",
+          "creative_version",
+          "approval_id",
+          "created_by",
+          "created_at",
+          "items",
+          "counts"
+        ],
+        "title": "PublicationBatchRead"
+      },
       "PublicationContentType": {
         "type": "string",
         "enum": [
@@ -31741,6 +35103,59 @@
         ],
         "title": "PublicationContentType",
         "description": "What this app can publish now (values of NRC-31's ContentType). Which ones a given account\ntakes is in its capabilities: Facebook Pages text, image, short video, multi-photo posts and\nPage Stories; Instagram image, short video (a Reel), carousels and Stories."
+      },
+      "PublicationCounts": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "available",
+            "title": "Status",
+            "default": "available"
+          },
+          "published": {
+            "type": "integer",
+            "title": "Published",
+            "description": "Confirmed by the network (PUBLISHED), not simulated, published inside the window. Scheduled, processing, unknown and simulated posts never count."
+          },
+          "published_by_network": {
+            "items": {
+              "$ref": "#/components/schemas/NetworkCount"
+            },
+            "type": "array",
+            "title": "Published By Network"
+          },
+          "simulated": {
+            "type": "integer",
+            "title": "Simulated",
+            "description": "Sent to the demo simulator inside the window; excluded."
+          },
+          "unknown": {
+            "type": "integer",
+            "title": "Unknown",
+            "description": "Due inside the window; outcome unknown (may be live)."
+          },
+          "in_progress": {
+            "type": "integer",
+            "title": "In Progress",
+            "description": "Due inside the window; scheduled or still sending."
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed",
+            "description": "Due inside the window; failed, blocked or cancelled."
+          }
+        },
+        "type": "object",
+        "required": [
+          "published",
+          "published_by_network",
+          "simulated",
+          "unknown",
+          "in_progress",
+          "failed"
+        ],
+        "title": "PublicationCounts",
+        "description": "Publications to your visible accounts, of creatives in your studies."
       },
       "PublicationCreate": {
         "properties": {
@@ -31806,13 +35221,16 @@
               "4c1f000000000000000000000000000000000000000000000000000000000000"
             ]
           },
-          "channel_account_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Channel Account Id"
-          },
           "content_type": {
-            "$ref": "#/components/schemas/PublicationContentType"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationContentType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Must be a placement the approval covers: a story_image approval publishes as story only, a feed_image approval never as story (409 PUBLICATION_NOT_ALLOWED, details.reason CONTENT_TYPE_NOT_APPROVED). Left out, it is the approved post format's: image for feed_image, story for story_image."
           },
           "asset_id": {
             "anyOf": [
@@ -31844,6 +35262,11 @@
             ],
             "title": "Asset Ids",
             "description": "multi_image only: the approved media in the order they are shown. The account's network sets how many it takes (capabilities: min_items, max_items)."
+          },
+          "channel_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Channel Account Id"
           }
         },
         "additionalProperties": false,
@@ -31854,8 +35277,7 @@
           "creative_version",
           "approval_id",
           "approval_manifest_hash",
-          "channel_account_id",
-          "content_type"
+          "channel_account_id"
         ],
         "title": "PublicationCreate"
       },
@@ -32006,6 +35428,19 @@
             "type": "string",
             "format": "uuid",
             "title": "Publication Id"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id",
+            "description": "NRC-68: the batch it was created in (POST /publication-batches); null for a publication created on its own."
           },
           "creative_id": {
             "type": "string",
@@ -32224,6 +35659,7 @@
         "type": "object",
         "required": [
           "publication_id",
+          "batch_id",
           "creative_id",
           "creative_version",
           "approval_id",
@@ -32554,6 +35990,19 @@
             "format": "uuid",
             "title": "Publication Id"
           },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id",
+            "description": "NRC-68: the batch it was created in (POST /publication-batches); null for a publication created on its own."
+          },
           "creative_id": {
             "type": "string",
             "format": "uuid",
@@ -32752,6 +36201,7 @@
         "type": "object",
         "required": [
           "publication_id",
+          "batch_id",
           "creative_id",
           "creative_version",
           "approval_id",
@@ -33307,6 +36757,16 @@
         "title": "RequiredAdjudication",
         "description": "A rule result a reviewer must explicitly accept, with a reason, to approve."
       },
+      "ReservationState": {
+        "type": "string",
+        "enum": [
+          "RESERVED",
+          "HELD",
+          "COMMITTED",
+          "RELEASED"
+        ],
+        "title": "ReservationState"
+      },
       "RetrievalMode": {
         "type": "string",
         "enum": [
@@ -33358,6 +36818,36 @@
         ],
         "title": "ReviewDecisionRequest"
       },
+      "ReviewIrbFlag": {
+        "properties": {
+          "input_kind": {
+            "$ref": "#/components/schemas/ValidationInputKind"
+          },
+          "validation_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Validation Run Id"
+          },
+          "irb_flag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IrbFlag"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run's flag; null for a run stored before the flag existed."
+          }
+        },
+        "type": "object",
+        "required": [
+          "input_kind",
+          "validation_run_id",
+          "irb_flag"
+        ],
+        "title": "ReviewIrbFlag"
+      },
       "ReviewItemKind": {
         "type": "string",
         "enum": [
@@ -33398,7 +36888,8 @@
           "policy_admin",
           "policy_approver",
           "publisher",
-          "admin"
+          "admin",
+          "operator"
         ],
         "title": "Role"
       },
@@ -34022,13 +37513,58 @@
             "title": "Sources"
           },
           "approvals": {
-            "$ref": "#/components/schemas/Unavailable"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalCounts"
+              },
+              {
+                "$ref": "#/components/schemas/Unavailable"
+              }
+            ],
+            "title": "Approvals",
+            "discriminator": {
+              "propertyName": "status",
+              "mapping": {
+                "available": "#/components/schemas/ApprovalCounts",
+                "unavailable": "#/components/schemas/Unavailable"
+              }
+            }
           },
           "publications": {
-            "$ref": "#/components/schemas/Unavailable"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PublicationCounts"
+              },
+              {
+                "$ref": "#/components/schemas/Unavailable"
+              }
+            ],
+            "title": "Publications",
+            "discriminator": {
+              "propertyName": "status",
+              "mapping": {
+                "available": "#/components/schemas/PublicationCounts",
+                "unavailable": "#/components/schemas/Unavailable"
+              }
+            }
           },
           "engagement": {
-            "$ref": "#/components/schemas/Unavailable"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SocialEngagement"
+              },
+              {
+                "$ref": "#/components/schemas/Unavailable"
+              }
+            ],
+            "title": "Engagement",
+            "discriminator": {
+              "propertyName": "status",
+              "mapping": {
+                "available": "#/components/schemas/SocialEngagement",
+                "unavailable": "#/components/schemas/Unavailable"
+              }
+            }
           },
           "per_post_usage": {
             "$ref": "#/components/schemas/Unavailable"
@@ -34056,6 +37592,69 @@
           "channel_capabilities"
         ],
         "title": "SocialAnalytics"
+      },
+      "SocialEngagement": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "available",
+            "title": "Status",
+            "default": "available"
+          },
+          "networks_collected": {
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsNetwork"
+            },
+            "type": "array",
+            "title": "Networks Collected"
+          },
+          "posts_total": {
+            "type": "integer",
+            "title": "Posts Total",
+            "description": "Posts counted, also beyond the ones listed."
+          },
+          "posts": {
+            "items": {
+              "$ref": "#/components/schemas/PostEngagement"
+            },
+            "type": "array",
+            "title": "Posts",
+            "description": "At most 100, newest first."
+          },
+          "by_account": {
+            "items": {
+              "$ref": "#/components/schemas/AccountEngagement"
+            },
+            "type": "array",
+            "title": "By Account"
+          },
+          "by_network": {
+            "items": {
+              "$ref": "#/components/schemas/NetworkEngagement"
+            },
+            "type": "array",
+            "title": "By Network"
+          },
+          "by_day": {
+            "items": {
+              "$ref": "#/components/schemas/DayEngagement"
+            },
+            "type": "array",
+            "title": "By Day",
+            "description": "Days with posts only, per network."
+          }
+        },
+        "type": "object",
+        "required": [
+          "networks_collected",
+          "posts_total",
+          "posts",
+          "by_account",
+          "by_network",
+          "by_day"
+        ],
+        "title": "SocialEngagement",
+        "description": "Lifetime engagement of confirmed posts published inside the window, as last collected.\n\nFigures are per network: there is no total across networks (views and reach mean different\nthings on each). A metric Meta didn't give is unavailable with a reason, never 0."
       },
       "SocialLimits": {
         "properties": {
@@ -34960,6 +38559,35 @@
               }
             ],
             "title": "Contact Url"
+          },
+          "sponsor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sponsor",
+            "description": "The study's sponsor, as the source gives it."
+          },
+          "irb_terms": {
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Irb Terms",
+            "description": "Names of the study's own product or laboratory that need IRB review."
+          },
+          "irb_review_every_post": {
+            "type": "boolean",
+            "title": "Irb Review Every Post",
+            "description": "The sponsor wants IRB review of every post of this study.",
+            "default": false
           }
         },
         "type": "object",
@@ -35341,7 +38969,9 @@
           "INVALID_ANSWER",
           "MODEL_UNAVAILABLE",
           "MODEL_REJECTED",
-          "DEADLINE_PASSED"
+          "DEADLINE_PASSED",
+          "VALIDATION_COST_LIMIT",
+          "VALIDATION_DAILY_BUDGET_REACHED"
         ],
         "title": "SuggestionFailure",
         "description": "Why suggestions are UNAVAILABLE. The frontend branches on these values."
@@ -35651,6 +39281,24 @@
           },
           "suggestions": {
             "$ref": "#/components/schemas/TextSuggestions"
+          },
+          "irb_needed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Irb Needed",
+            "description": "True when any field has an IRB flag (see each field's irb_flag for the words); false when every field was checked and none has; null when no field has been checked for it yet."
+          },
+          "irb_suspected": {
+            "type": "boolean",
+            "title": "Irb Suspected",
+            "description": "\"Check IRB\": true when the model suggests a name in any field that is on no list (see each field's irb_flag.suspected). A suggestion for the reviewer; it never sets irb_needed.",
+            "default": false
           }
         },
         "type": "object",
@@ -36980,7 +40628,7 @@
           "image": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/InputKindOutcomes"
+                "$ref": "#/components/schemas/ImageOutcomes"
               },
               {
                 "$ref": "#/components/schemas/Unavailable"
@@ -36990,7 +40638,7 @@
             "discriminator": {
               "propertyName": "status",
               "mapping": {
-                "available": "#/components/schemas/InputKindOutcomes",
+                "available": "#/components/schemas/ImageOutcomes",
                 "unavailable": "#/components/schemas/Unavailable"
               }
             }
@@ -37289,6 +40937,46 @@
           "needs_review"
         ],
         "title": "ValidationDay"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
       },
       "ValidationInputKind": {
         "type": "string",
@@ -37643,6 +41331,17 @@
               }
             ],
             "description": "Video runs only: what was and was not examined."
+          },
+          "irb_flag": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IrbFlag"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "\"Needs IRB\" notice (NRC-67): a review flag beside the outcome, never a result or a blocker. Null until the run finishes, and for a run stored before the flag existed (never checked, not 'no')."
           }
         },
         "type": "object",
@@ -37756,6 +41455,22 @@
         "title": "VersionChange",
         "description": "How a version came to be. Every change is a new immutable version; none is edited."
       },
+      "VideoAudioFilter": {
+        "type": "string",
+        "enum": [
+          "with",
+          "without"
+        ],
+        "title": "VideoAudioFilter"
+      },
+      "VideoAudioSupport": {
+        "type": "string",
+        "enum": [
+          "none",
+          "optional"
+        ],
+        "title": "VideoAudioSupport"
+      },
       "VideoCoverage": {
         "properties": {
           "duration_ms": {
@@ -37816,6 +41531,29 @@
         ],
         "title": "VideoCoverage",
         "description": "What the validation of a video did and did not examine. Frames are sampled: this is never\nall-frame verification (see sampling_note)."
+      },
+      "VideoDuration": {
+        "properties": {
+          "allowed_seconds": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Allowed Seconds",
+            "description": "Every clip length in whole seconds the model accepts, ascending."
+          },
+          "is_fixed_list": {
+            "type": "boolean",
+            "title": "Is Fixed List",
+            "description": "True: only these lengths. False: any whole second from the first to the last."
+          }
+        },
+        "type": "object",
+        "required": [
+          "allowed_seconds",
+          "is_fixed_list"
+        ],
+        "title": "VideoDuration"
       },
       "VideoEvidence": {
         "properties": {
@@ -37970,6 +41708,184 @@
         "title": "VideoInfo",
         "description": "What inspection found in a video. Only a video that passed inspection has it."
       },
+      "VideoModel": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default",
+            "description": "True: used when a job names no model."
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Name to show in the model picker."
+          },
+          "resolution": {
+            "type": "string",
+            "title": "Resolution"
+          },
+          "aspect_ratios": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Aspect Ratios",
+            "description": "Ratios the model accepts, sorted as strings."
+          },
+          "audio": {
+            "$ref": "#/components/schemas/VideoAudioSupport",
+            "description": "`optional`: the clip can carry sound, as a priced switch. `none`: no switch."
+          },
+          "duration": {
+            "$ref": "#/components/schemas/VideoDuration"
+          },
+          "max_prompt_chars": {
+            "type": "integer",
+            "title": "Max Prompt Chars",
+            "description": "Longest whole prompt (style template plus brief)."
+          },
+          "max_brief_chars": {
+            "type": "integer",
+            "title": "Max Brief Chars",
+            "description": "Longest brief a job may carry; the rest is kept for the style template."
+          },
+          "usd_per_second": {
+            "type": "string",
+            "title": "Usd Per Second",
+            "description": "Provider estimate per second of silent video, as a decimal string. An estimate from rounded cent quotes (under a cent per second off), not the billed amount."
+          },
+          "usd_per_second_with_audio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usd Per Second With Audio",
+            "description": "Estimate per second with sound; null when the model has no audio switch."
+          },
+          "max_seconds_under_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Seconds Under Cap",
+            "description": "Longest silent clip within the per-clip cost cap; null when none fits."
+          },
+          "max_seconds_under_cap_with_audio": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Seconds Under Cap With Audio",
+            "description": "Longest clip with sound within the cap; null when none fits or no audio."
+          },
+          "price_checked_at": {
+            "type": "string",
+            "format": "date",
+            "title": "Price Checked At"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoQualityRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Our own evaluation of the model; null until measured."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "is_default",
+          "label",
+          "resolution",
+          "aspect_ratios",
+          "audio",
+          "duration",
+          "max_prompt_chars",
+          "max_brief_chars",
+          "usd_per_second",
+          "usd_per_second_with_audio",
+          "max_seconds_under_cap",
+          "max_seconds_under_cap_with_audio",
+          "price_checked_at",
+          "quality"
+        ],
+        "title": "VideoModel"
+      },
+      "VideoModelList": {
+        "properties": {
+          "max_cost_usd_per_clip": {
+            "type": "string",
+            "title": "Max Cost Usd Per Clip",
+            "description": "A clip priced above this is refused, as a decimal string."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VideoModel"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "max_cost_usd_per_clip",
+          "items"
+        ],
+        "title": "VideoModelList"
+      },
+      "VideoQualityRead": {
+        "properties": {
+          "score": {
+            "type": "string",
+            "title": "Score",
+            "description": "Our own evaluation score, as a decimal string."
+          },
+          "eval_set": {
+            "type": "string",
+            "title": "Eval Set"
+          },
+          "measured_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Measured On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "score",
+          "eval_set",
+          "measured_on"
+        ],
+        "title": "VideoQualityRead"
+      },
+      "VideoSort": {
+        "type": "string",
+        "enum": [
+          "quality",
+          "price"
+        ],
+        "title": "VideoSort"
+      },
       "WordingCreate": {
         "properties": {
           "language": {
@@ -38035,6 +41951,173 @@
           "VALIDATION_ONLY"
         ],
         "title": "WorkflowMode"
+      },
+      "XConfirmRequest": {
+        "properties": {
+          "x_user_id": {
+            "type": "string",
+            "pattern": "^[0-9]{1,32}$",
+            "title": "X User Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "x_user_id"
+        ],
+        "title": "XConfirmRequest"
+      },
+      "XConnectStart": {
+        "properties": {
+          "return_path": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^(/[A-Za-z0-9_-]+)*/?$",
+            "title": "Return Path",
+            "description": "Web app path to land on after X, e.g. /accounts. Paths only, no hosts.",
+            "default": "/accounts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "XConnectStart"
+      },
+      "XConnectStarted": {
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Connection Id"
+          },
+          "authorization_url": {
+            "type": "string",
+            "title": "Authorization Url",
+            "description": "Send the browser here (top-level navigation)."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "connection_id",
+          "authorization_url",
+          "expires_at"
+        ],
+        "title": "XConnectStarted"
+      },
+      "XConnectStatus": {
+        "type": "string",
+        "enum": [
+          "WAITING_FOR_X",
+          "AWAITING_SELECTION",
+          "COMPLETED",
+          "FAILED"
+        ],
+        "title": "XConnectStatus"
+      },
+      "XConnectionRead": {
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Connection Id"
+          },
+          "status": {
+            "$ref": "#/components/schemas/XConnectStatus",
+            "description": "WAITING_FOR_X until X returns, AWAITING_SELECTION while the admin confirms the profile, then COMPLETED or FAILED."
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code",
+            "description": "Set when status is FAILED: login_cancelled, state_expired, x_error, no_refresh_token, account_mismatch or account_limit_reached."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/XProfileCandidate"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The X account the login returned, while AWAITING_SELECTION."
+          }
+        },
+        "type": "object",
+        "required": [
+          "connection_id",
+          "status",
+          "error_code",
+          "expires_at",
+          "profile"
+        ],
+        "title": "XConnectionRead"
+      },
+      "XProfileCandidate": {
+        "properties": {
+          "x_user_id": {
+            "type": "string",
+            "title": "X User Id"
+          },
+          "username": {
+            "type": "string",
+            "title": "Username",
+            "description": "The @handle, without the @."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "can_publish": {
+            "type": "boolean",
+            "title": "Can Publish",
+            "description": "False when a required permission was declined."
+          },
+          "missing_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Permissions"
+          },
+          "already_connected": {
+            "type": "boolean",
+            "title": "Already Connected",
+            "description": "Already connected in this workspace."
+          }
+        },
+        "type": "object",
+        "required": [
+          "x_user_id",
+          "username",
+          "name",
+          "can_publish",
+          "missing_permissions",
+          "already_connected"
+        ],
+        "title": "XProfileCandidate"
       },
       "YouTubeBindRequest": {
         "properties": {

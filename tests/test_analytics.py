@@ -1,6 +1,7 @@
 # Analytics (NRC-45): generation, validation and social figures, scope, time zones and freshness.
 # Seeded rows are synthetic; the end-to-end jobs run against the SIMULATED image provider.
 
+import dataclasses
 import json
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -22,9 +23,16 @@ from app.models import (
     Job,
     Membership,
     MembershipStudy,
+    PolicyBundle,
     ValidationRun,
 )
-from app.models.enums import Channel, ExecutionState, Language, PostFormat
+from app.models.enums import (
+    BundleLifecycleState,
+    Channel,
+    ExecutionState,
+    Language,
+    PostFormat,
+)
 from app.models.jobs import ReservationState, SpendState
 from app.schemas.analytics import AnalyticsNetwork, CanonicalMetric, SpendByModel
 from app.services.analytics.channel_metrics import CHANNEL_CAPABILITIES
@@ -151,10 +159,12 @@ async def _seed_job(
     return job_id
 
 
-async def _seed_asset(conn: AsyncConnection, tenant: SeededTenant, job_id: UUID, cid: UUID) -> None:
+async def _seed_asset(conn: AsyncConnection, tenant: SeededTenant, job_id: UUID, cid: UUID) -> UUID:
+    asset_id = uuid4()
     async with as_tenant_owner(conn, tenant.tenant_id):
         await conn.execute(
             insert(Asset).values(
+                id=asset_id,
                 tenant_id=tenant.tenant_id,
                 creative_id=cid,
                 creative_version=1,
@@ -171,6 +181,28 @@ async def _seed_asset(conn: AsyncConnection, tenant: SeededTenant, job_id: UUID,
                 created_at=NOON,
             )
         )
+    return asset_id
+
+
+async def _with_policy(conn: AsyncConnection, tenant: SeededTenant) -> SeededTenant:
+    # Tenant B is seeded without a policy; its own validation runs need one.
+    bundle_id = uuid4()
+    async with as_tenant_owner(conn, tenant.tenant_id):
+        await conn.execute(
+            insert(PolicyBundle).values(
+                id=bundle_id,
+                tenant_id=tenant.tenant_id,
+                version=1,
+                name="[SYNTHETIC] Tenant B policy",
+                source_ref="synthetic:test-fixture",
+                rules=[],
+                is_synthetic=True,
+                approved_by="synthetic-fixture",
+                approved_at=NOON,
+                lifecycle_state=BundleLifecycleState.ACTIVE,
+            )
+        )
+    return dataclasses.replace(tenant, policy_bundle_id=bundle_id)
 
 
 def _rule(rule_id: str, result: str, *, mandatory: bool = True) -> dict[str, object]:
@@ -193,11 +225,17 @@ async def _seed_run(
     input_kind: str = "brief",
     rules: list[dict[str, object]] | None = None,
     gaps: list[dict[str, object]] | None = None,
-) -> None:
+    asset_id: UUID | None = None,
+    source_run_id: UUID | None = None,
+) -> UUID:
     assert tenant.policy_bundle_id is not None
+    run_id = uuid4()
     async with as_tenant_owner(conn, tenant.tenant_id):
         await conn.execute(
             insert(ValidationRun).values(
+                id=run_id,
+                asset_id=asset_id,
+                source_run_id=source_run_id,
                 tenant_id=tenant.tenant_id,
                 creative_id=creative_id,
                 creative_version=1,
@@ -220,6 +258,7 @@ async def _seed_run(
                 evaluated_at=created_at,
             )
         )
+    return run_id
 
 
 async def _get(
@@ -357,10 +396,93 @@ async def test_spend_keeps_reported_and_estimated_cost_apart(
     assert (spend["reserved_usd"], spend["reserved_jobs"]) == ("0.094000", 1)
     assert (spend["released_jobs"], spend["unreserved_jobs"]) == (1, 0)
     assert spend["by_model"][0]["ledger_committed_usd"] == "0.174000"
-    # Confirmed billing and cost per usable output are never derived from estimates.
+    # Confirmed billing is never derived from estimates.
     assert spend["confirmed_billed"]["status"] == "unavailable"
     assert spend["confirmed_billed"]["depends_on"] == ["NRC-42"]
-    assert spend["cost_per_usable_output"]["depends_on"] == ["NRC-8"]
+    # No generated image has passed an image check yet: no cost per usable output, not zero.
+    assert spend["cost_per_usable_output"] == {
+        "status": "available",
+        "currency": "USD",
+        "usable_outputs": 0,
+        "cost_usd": None,
+    }
+
+
+async def test_cost_per_usable_output_counts_each_asset_by_its_latest_image_run(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    members: None,
+    connection: AsyncConnection,
+) -> None:
+    cid = await _seed_creative(connection, world.a)
+    assets = []
+    for estimate in (100_000, 100_000, 100_001):
+        job = await _seed_job(
+            connection,
+            world.a,
+            cid,
+            provider_spend_state=SpendState.COMMITTED,
+            provider_cost_estimate_usd_micros=estimate,
+        )
+        assets.append(await _seed_asset(connection, world.a, job, cid))
+    passed, corrected, regressed = assets
+    later = NOON + timedelta(hours=1)
+    # passed: PASS, then the same result copied for another request (one asset, not two).
+    source = await _seed_run(connection, world.a, cid, "PASS", input_kind="image", asset_id=passed)
+    await _seed_run(
+        connection,
+        world.a,
+        cid,
+        "PASS",
+        input_kind="image",
+        asset_id=passed,
+        source_run_id=source,
+        created_at=later,
+    )
+    # corrected: FAIL then PASS. regressed: PASS then FAIL, so it is not usable now. Image runs
+    # after the window still count: the asset is judged by its latest check.
+    await _seed_run(connection, world.a, cid, "FAIL", input_kind="image", asset_id=corrected)
+    await _seed_run(
+        connection,
+        world.a,
+        cid,
+        "PASS",
+        input_kind="image",
+        asset_id=corrected,
+        created_at=NOON + timedelta(days=2),
+    )
+    await _seed_run(connection, world.a, cid, "PASS", input_kind="image", asset_id=regressed)
+    await _seed_run(
+        connection, world.a, cid, "FAIL", input_kind="image", asset_id=regressed, created_at=later
+    )
+    # Tenant B's usable image is never tenant A's.
+    tenant_b = await _with_policy(connection, world.b)
+    cid_b = await _seed_creative(connection, tenant_b)
+    job_b = await _seed_job(
+        connection,
+        tenant_b,
+        cid_b,
+        provider_spend_state=SpendState.COMMITTED,
+        provider_cost_estimate_usd_micros=100_000,
+    )
+    asset_b = await _seed_asset(connection, tenant_b, job_b, cid_b)
+    await _seed_run(connection, tenant_b, cid_b, "PASS", input_kind="image", asset_id=asset_b)
+    await as_role(connection, "marketing_app")
+
+    spend = (await _get(client, auth, GENERATION, "admin-a", world.a)).json()["spend"]
+
+    assert spend["ledger_committed_usd"] == "0.300001"
+    # 300,001 micro-USD over 2 usable outputs = 150,000.5, rounded half up.
+    assert spend["cost_per_usable_output"] == {
+        "status": "available",
+        "currency": "USD",
+        "usable_outputs": 2,
+        "cost_usd": "0.150001",
+    }
+    body_b = (await _get(client, auth, GENERATION, "admin-b", world.b)).json()
+    assert body_b["spend"]["cost_per_usable_output"]["usable_outputs"] == 1
+    assert body_b["spend"]["cost_per_usable_output"]["cost_usd"] == "0.100000"
 
 
 @pytest.mark.parametrize("sub", ["reviewer-a", "publisher-a"])
@@ -716,35 +838,114 @@ async def test_validation_outcomes_rule_issues_coverage_and_corrections(
     assert body["sources"][0]["complete"] is True
 
 
-async def test_image_validation_is_unavailable_not_zero(
+async def test_image_validation_counts_zero_when_no_image_was_checked(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, members: None
 ) -> None:
     body = (await _get(client, auth, VALIDATION, "reviewer-a", world.a)).json()
 
-    assert body["image"]["status"] == "unavailable"
-    assert body["image"]["reason"] == "DEPENDENCY_NOT_BUILT"
-    assert body["image"]["depends_on"] == ["NRC-8"]
+    assert body["image"]["status"] == "available"
+    assert (body["image"]["runs"], body["image"]["assets_checked"]) == (0, 0)
+    assert body["image"]["pass_rate"] is None
     assert [row["input_kind"] for row in body["by_input_kind"]] == ["brief", "text"]
+
+
+async def test_image_validation_counts_runs_and_each_asset_once(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    members: None,
+    connection: AsyncConnection,
+) -> None:
+    cid = await _seed_creative(connection, world.a)
+    first, second = [
+        await _seed_asset(connection, world.a, await _seed_job(connection, world.a, cid), cid)
+        for _ in range(2)
+    ]
+    later = NOON + timedelta(hours=1)
+    # first: FAIL, then PASS, then that PASS copied for a second request. second: PASS, then
+    # NEEDS_REVIEW (its latest), so it is checked but not passed.
+    await _seed_run(connection, world.a, cid, "FAIL", input_kind="image", asset_id=first)
+    source = await _seed_run(
+        connection, world.a, cid, "PASS", input_kind="image", asset_id=first, created_at=later
+    )
+    await _seed_run(
+        connection,
+        world.a,
+        cid,
+        "PASS",
+        input_kind="image",
+        asset_id=first,
+        source_run_id=source,
+        created_at=later + timedelta(minutes=5),
+    )
+    await _seed_run(connection, world.a, cid, "PASS", input_kind="image", asset_id=second)
+    await _seed_run(
+        connection,
+        world.a,
+        cid,
+        "NEEDS_REVIEW",
+        input_kind="image",
+        asset_id=second,
+        created_at=later,
+    )
+    # A text run and tenant B's image run are not tenant A's image figures.
+    await _seed_run(connection, world.a, cid, "PASS")
+    tenant_b = await _with_policy(connection, world.b)
+    cid_b = await _seed_creative(connection, tenant_b)
+    asset_b = await _seed_asset(
+        connection, tenant_b, await _seed_job(connection, tenant_b, cid_b), cid_b
+    )
+    await _seed_run(connection, tenant_b, cid_b, "PASS", input_kind="image", asset_id=asset_b)
+    await as_role(connection, "marketing_app")
+
+    body = (await _get(client, auth, VALIDATION, "reviewer-a", world.a)).json()
+
+    assert body["image"] == {
+        "status": "available",
+        "input_kind": "image",
+        "runs": 5,
+        "finished": 5,
+        "passed": 3,
+        "failed": 1,
+        "needs_review": 1,
+        "pass_rate": 0.6,
+        "fail_rate": 0.2,
+        "needs_review_rate": 0.2,
+        "assets_checked": 2,
+        "assets_passed": 1,
+        "reused_runs": 1,
+    }
+    assert body["totals"]["runs"] == 6
+    # Corrections stay per brief and text item; image runs are not items there.
+    assert body["corrections"]["items_checked"] == 1
 
 
 # ---- Social
 
 
-async def test_social_sections_are_unavailable_with_their_tickets(
+async def test_social_sections_without_data_are_zero_counts_or_unavailable(
     client: httpx.AsyncClient, auth: AuthHeaders, world: World, members: None
 ) -> None:
+    # Live sections count nothing in an empty window; NRC-42's sections stay unavailable.
+    # tests/test_social_analytics.py covers the figures.
     body = (await _get(client, auth, SOCIAL, "publisher-a", world.a)).json()
 
-    for section in ("approvals", "publications", "engagement", "per_post_usage"):
-        assert body[section]["status"] == "unavailable"
-        assert body[section]["depends_on"]
+    assert body["approvals"]["status"] == "available"
+    assert body["approvals"]["approved"] == 0
+    assert body["publications"]["published"] == 0
+    assert body["engagement"]["posts"] == []
+    assert body["engagement"]["networks_collected"] == ["facebook", "instagram"]
     assert body["per_post_usage"]["depends_on"] == ["NRC-42"]
-    assert set(body["publications"]["depends_on"]) == {"NRC-14", "NRC-15"}
-    assert body["engagement"]["reason"] == "PROVIDER_ACCESS_PENDING"
-    assert {"NRC-42", "NRC-14"} <= set(body["cost_per_published_post"]["depends_on"])
-    assert all(source["status"] == "unavailable" for source in body["sources"])
+    assert body["cost_per_published_post"]["depends_on"] == ["NRC-42"]
+    sources = {source["source"]: source["status"] for source in body["sources"]}
+    assert sources == {
+        "approvals": "live",
+        "publications": "live",
+        "social_insights": "live",
+        "usage_ledger": "unavailable",
+    }
     # No number anywhere in the unavailable sections.
-    for section in ("approvals", "publications", "engagement", "per_post_usage"):
+    for section in ("per_post_usage", "cost_per_published_post"):
         assert not any(isinstance(value, int | float) for value in body[section].values())
 
 
@@ -760,7 +961,7 @@ async def test_every_network_maps_every_metric(
     ]
     for channel in channels:
         assert [m["metric"] for m in channel["metrics"]] == [m.value for m in CanonicalMetric]
-        assert channel["collecting"] is False
+        assert channel["collecting"] is (channel["network"] in ("facebook", "instagram"))
         assert channel["docs"]
         for metric in channel["metrics"]:
             # Supported metrics name the provider field; unsupported ones name none.

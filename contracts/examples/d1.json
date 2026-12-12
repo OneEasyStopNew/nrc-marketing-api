@@ -49,7 +49,10 @@
             "approved_claim_records": [{"key": "claim-1", "text": "The study is testing an investigational treatment for blood pressure.", "language": "en", "version": 1, "text_sha256": "9d11219d3db0a3abd2d02491808e1f5dd95fdfb3ad6f32f427b7dd9fd096c468", "approved_by": "synthetic-fixture", "approved_at": "2026-11-01T00:00:00Z"}],
             "required_disclosure_records": [{"key": "disclosure-1", "text": "This is a research study. Taking part is voluntary.", "language": "en", "version": 1, "text_sha256": "151b5365280672fd1c77cd20844959a39fcd3b7bb4b56c88e5677d4ede4c9395", "approved_by": "synthetic-fixture", "approved_at": "2026-11-01T00:00:00Z"}],
             "compensation_statement": null,
-            "contact_url": "https://example.org/synthetic-demo-study"
+            "contact_url": "https://example.org/synthetic-demo-study",
+            "sponsor": null,
+            "irb_terms": [],
+            "irb_review_every_post": false
           },
           "source_ref": "synthetic:demo-seed-v1",
           "approved_by": "synthetic-fixture",
@@ -108,7 +111,10 @@
               "approved_claim_records": [{"key": "claim-1", "text": "The study is testing an investigational treatment for blood pressure.", "language": "en", "version": 1, "text_sha256": "9d11219d3db0a3abd2d02491808e1f5dd95fdfb3ad6f32f427b7dd9fd096c468", "approved_by": "synthetic-fixture", "approved_at": "2026-11-01T00:00:00Z"}],
               "required_disclosure_records": [{"key": "disclosure-1", "text": "This is a research study. Taking part is voluntary.", "language": "en", "version": 1, "text_sha256": "151b5365280672fd1c77cd20844959a39fcd3b7bb4b56c88e5677d4ede4c9395", "approved_by": "synthetic-fixture", "approved_at": "2026-11-01T00:00:00Z"}],
               "compensation_statement": null,
-              "contact_url": "https://example.org/synthetic-demo-study"
+              "contact_url": "https://example.org/synthetic-demo-study",
+              "sponsor": null,
+              "irb_terms": [],
+              "irb_review_every_post": false
             },
             "source_ref": "synthetic:demo-seed-v1",
             "approved_by": "synthetic-fixture",
@@ -143,7 +149,10 @@
                 "approved_claim_records": [{"key": "claim-1", "text": "The study is testing an investigational treatment for migraine.", "language": "en", "version": 1, "text_sha256": "80c6515a4be383a644bdda3406b72471db79b0364c97ce66f8e14b85d9b52d17", "approved_by": "reviewer.synthetic@example.org", "approved_at": "2026-08-20T10:00:00Z"}],
                 "required_disclosure_records": [{"key": "disclosure-1", "text": "This is a research study. Taking part is voluntary.", "language": "en", "version": 1, "text_sha256": "151b5365280672fd1c77cd20844959a39fcd3b7bb4b56c88e5677d4ede4c9395", "approved_by": "reviewer.synthetic@example.org", "approved_at": "2026-08-20T10:00:00Z"}],
                 "compensation_statement": null,
-                "contact_url": "https://example.org/synthetic-migraine-study"
+                "contact_url": "https://example.org/synthetic-migraine-study",
+                "sponsor": null,
+                "irb_terms": [],
+                "irb_review_every_post": false
               },
               "source_ref": "study-management:SM-2026-0177:v4",
               "approved_by": "reviewer.synthetic@example.org",
@@ -187,7 +196,10 @@
           "approved_claim_records": [{"key": "claim-1", "text": "The study is testing an investigational device for sleep apnoea.", "language": "en", "version": 1, "text_sha256": "234dddf85f5bb7047eca2db70cb282767fc06d355ecfb25c5491e44e5f406f2f", "approved_by": "reviewer.synthetic@example.org", "approved_at": "2026-11-28T14:00:00Z"}],
           "required_disclosure_records": [{"key": "disclosure-1", "text": "This is a research study. Taking part is voluntary.", "language": "en", "version": 1, "text_sha256": "151b5365280672fd1c77cd20844959a39fcd3b7bb4b56c88e5677d4ede4c9395", "approved_by": "reviewer.synthetic@example.org", "approved_at": "2026-11-28T14:00:00Z"}],
           "compensation_statement": null,
-          "contact_url": "https://example.org/synthetic-sleep-study"
+          "contact_url": "https://example.org/synthetic-sleep-study",
+          "sponsor": null,
+          "irb_terms": [],
+          "irb_review_every_post": false
         },
         "source_ref": "study-management:SM-2026-0203:v1",
         "approved_by": "reviewer.synthetic@example.org",
@@ -225,7 +237,10 @@
               "approved_claim_records": [{"key": "claim-1", "text": "The study is testing an investigational treatment for migraine.", "language": "en", "version": 1, "text_sha256": "80c6515a4be383a644bdda3406b72471db79b0364c97ce66f8e14b85d9b52d17", "approved_by": "reviewer.synthetic@example.org", "approved_at": "2026-08-20T10:00:00Z"}],
               "required_disclosure_records": [{"key": "disclosure-1", "text": "This is a research study. Taking part is voluntary.", "language": "en", "version": 1, "text_sha256": "151b5365280672fd1c77cd20844959a39fcd3b7bb4b56c88e5677d4ede4c9395", "approved_by": "reviewer.synthetic@example.org", "approved_at": "2026-08-20T10:00:00Z"}],
               "compensation_statement": null,
-              "contact_url": "https://example.org/synthetic-migraine-study"
+              "contact_url": "https://example.org/synthetic-migraine-study",
+              "sponsor": null,
+              "irb_terms": [],
+              "irb_review_every_post": false
             },
             "source_ref": "study-management:SM-2026-0177:v4",
             "approved_by": "reviewer.synthetic@example.org",
@@ -254,7 +269,10 @@
               "approved_claim_records": [{"key": "claim-1", "text": "The study is testing an investigational treatment for migraine.", "language": "en", "version": 1, "text_sha256": "80c6515a4be383a644bdda3406b72471db79b0364c97ce66f8e14b85d9b52d17", "approved_by": "reviewer.synthetic@example.org", "approved_at": "2026-08-20T10:00:00Z"}],
               "required_disclosure_records": [{"key": "disclosure-1", "text": "This is a research study. Taking part is voluntary.", "language": "en", "version": 1, "text_sha256": "151b5365280672fd1c77cd20844959a39fcd3b7bb4b56c88e5677d4ede4c9395", "approved_by": "reviewer.synthetic@example.org", "approved_at": "2026-08-20T10:00:00Z"}],
               "compensation_statement": null,
-              "contact_url": "https://example.org/synthetic-migraine-study"
+              "contact_url": "https://example.org/synthetic-migraine-study",
+              "sponsor": null,
+              "irb_terms": [],
+              "irb_review_every_post": false
             },
             "source_ref": "study-management:SM-2026-0177:v3",
             "approved_by": "reviewer.synthetic@example.org",

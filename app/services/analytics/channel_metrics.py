@@ -1,10 +1,11 @@
 """Which organic post metrics each of the eight networks' official APIs expose (NRC-45).
 
 Checked against the providers' official developer docs on 2026-12-01 (URLs per network below).
-This is a capability map only: nothing is collected until each connector ticket ships its
-insights poll. A metric that is unsupported or unverified for a network must be shown as
-unavailable for that network, never as zero, and "views" differ by network (see notes), so the
-UI must not sum or compare them across networks.
+Facebook and Instagram are collected by the post insights job (app.services.post_insights);
+the other networks are a capability map only until their connector ticket ships an insights
+poll. A metric that is unsupported or unverified for a network must be shown as unavailable for
+that network, never as zero, and "views" differ by network (see notes), so the UI must not sum or
+compare them across networks.
 """
 
 from datetime import date
@@ -52,7 +53,7 @@ _FACEBOOK = ChannelCapability(
     api_version="v27.0",
     checked_on=CHECKED_ON,
     connector_ticket="NRC-14",
-    collecting=False,
+    collecting=True,
     metrics=_metrics(
         {
             CanonicalMetric.VIEWS: (
@@ -68,14 +69,14 @@ _FACEBOOK = ChannelCapability(
             CanonicalMetric.REACH: (SUPPORTED, ("post_total_media_view_unique",), None),
             CanonicalMetric.REACTIONS: (SUPPORTED, ("post_reactions_by_type_total",), None),
             CanonicalMetric.COMMENTS: (
-                UNVERIFIED,
-                (),
-                "Not an insights metric; likely a Post field, not checked.",
+                SUPPORTED,
+                ("comments.summary.total_count",),
+                "A Post field (comments.summary), not an insights metric.",
             ),
             CanonicalMetric.SHARES: (
-                UNVERIFIED,
-                (),
-                "Not an insights metric; likely a Post field, not checked.",
+                SUPPORTED,
+                ("shares.count",),
+                "A Post field; Meta leaves it out when nobody shared the post.",
             ),
             CanonicalMetric.SAVES: (UNSUPPORTED, (), None),
             CanonicalMetric.CLICKS: (SUPPORTED, ("post_clicks", "post_clicks_by_type"), None),
@@ -103,7 +104,7 @@ _INSTAGRAM = ChannelCapability(
     api_version="v27.0",
     checked_on=CHECKED_ON,
     connector_ticket="NRC-15",
-    collecting=False,
+    collecting=True,
     metrics=_metrics(
         {
             CanonicalMetric.VIEWS: (

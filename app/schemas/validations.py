@@ -281,6 +281,76 @@ class VideoCoverage(VideoModel):
     sampling_note: str = Field(max_length=300)
 
 
+class IrbReason(StrEnum):
+    TERM_FOUND = "TERM_FOUND"
+    STUDY_SETTING = "STUDY_SETTING"
+
+
+class IrbTermSource(StrEnum):
+    BUNDLE_RULE = "BUNDLE_RULE"
+    STUDY_SPONSOR = "STUDY_SPONSOR"
+    STUDY_TERM = "STUDY_TERM"
+
+
+class IrbTerm(ApiModel):
+    text: str = Field(description="The words as they appear in the text.")
+    span: TextSpan
+    source: IrbTermSource
+    rule_id: str | None = Field(default=None, description="Set when source is BUNDLE_RULE.")
+    rule_version: int | None = None
+
+
+class IrbSuspicionKind(StrEnum):
+    MEDICATION = "MEDICATION"
+    LABORATORY = "LABORATORY"
+    SPONSOR = "SPONSOR"
+
+
+class IrbModelCheck(StrEnum):
+    # The model's reading for names the lists do not hold. It only ever adds suggestions.
+    NOT_RUN = "NOT_RUN"
+    DONE = "DONE"
+    # It was asked and gave no usable answer (unreachable, invalid or too late): the lists stand.
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+class IrbSuspicion(ApiModel):
+    """A name the model thinks may need IRB review. A suggestion for the reviewer, never a fact."""
+
+    text: str = Field(description="The words as they appear in the text.")
+    span: TextSpan
+    kind: IrbSuspicionKind
+    reason: str = Field(description="One sentence from the model: why it looks like this kind.")
+
+
+class IrbFlag(ApiModel):
+    """ "Needs IRB": a notice beside the outcome. It never changes the outcome or blocks.
+
+    needed is certain: the lists, the study's sponsor or terms, or its every-post setting.
+    suspected is what the model thinks, for a reviewer to check; it never sets needed.
+    """
+
+    needed: bool
+    reasons: list[IrbReason]
+    terms: list[IrbTerm]
+    suspected: list[IrbSuspicion] = Field(
+        default_factory=list,
+        description="Names the model suggests, not on any list. Empty when the model check did "
+        "not run or found none (see model_check).",
+    )
+    model_check: IrbModelCheck = Field(
+        default=IrbModelCheck.NOT_RUN,
+        description="Whether the model's reading ran. A flag stored before it existed reads "
+        "NOT_RUN.",
+    )
+    model_id: str | None = Field(
+        default=None, description="The model that was asked; null when it was not asked."
+    )
+    prompt_version: str | None = Field(
+        default=None, description="The version of the instructions it was given; null as above."
+    )
+
+
 class ValidationRunSummary(ApiModel):
     validation_run_id: UUID
     input_kind: ValidationInputKind
@@ -310,6 +380,12 @@ class ValidationRunRead(ValidationRunSummary):
         default=None,
         exclude_if=lambda value: value is None,
         description="Video runs only: what was and was not examined.",
+    )
+    irb_flag: IrbFlag | None = Field(
+        default=None,
+        description='"Needs IRB" notice (NRC-67): a review flag beside the outcome, never a '
+        "result or a blocker. Null until the run finishes, and for a run stored before the flag "
+        "existed (never checked, not 'no').",
     )
 
 
@@ -372,3 +448,15 @@ class TextSetRead(ApiModel):
     fields: list[ValidationRunRead]
     not_provided: list[ValidationInputKind]
     suggestions: TextSuggestions
+    irb_needed: bool | None = Field(
+        default=None,
+        description="True when any field has an IRB flag (see each field's irb_flag for the "
+        "words); false when every field was checked and none has; null when no field has been "
+        "checked for it yet.",
+    )
+    irb_suspected: bool = Field(
+        default=False,
+        description='"Check IRB": true when the model suggests a name in any field that is on no '
+        "list (see each field's irb_flag.suspected). A suggestion for the reviewer; it never "
+        "sets irb_needed.",
+    )

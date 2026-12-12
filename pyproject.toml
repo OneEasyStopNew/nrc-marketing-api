@@ -51,7 +51,7 @@ package = false
 [tool.ruff]
 line-length = 100
 target-version = "py314"
-# The policy reference suite is vendored from the policy deliverable (NRC-4, nrc_policy_ref-v0.3);
+# The policy reference suite is vendored from the policy deliverable (NRC-4, nrc_policy_ref-v0.3, now bundle v1.0);
 # it is run, not maintained, here, so it keeps its own style (changes: tests/nrc_policy_ref/README).
 extend-exclude = ["tests/nrc_policy_ref"]
 

@@ -39,27 +39,26 @@ checked in the database across all workers.
 python -m scripts.list_unknown_jobs     # in an operator pod, see below
 ```
 
-For each line: check the outcome with Higgsfield by `nrc-job-<job id>`, then `replay` or
-`settle` with `scripts.job_operations` exactly as in [durable-jobs.md](durable-jobs.md). Their
+For each line: check the outcome with Higgsfield by `nrc-job-<job id>`, then call
+`POST /v1/marketing/jobs/{job_id}/replay` or `/settle` as a user with the `operator` role, exactly
+as in [durable-jobs.md](durable-jobs.md). Their
 credits stay HELD and count against the tenant's daily ceiling until then.
 
 Common codes: `ATTEMPTS_EXHAUSTED` (the worker crashed or hung on it 3 times),
 `PROVIDER_STILL_RUNNING` (accepted, still unfinished an hour past the deadline),
 `MODEL_CHANGED` (`HIGGSFIELD_MODEL` changed under an accepted job: never resend, settle it).
 
-## Running the operator scripts on staging
+## Running the listing script on staging
 
-The scripts are in the image. `list_unknown_jobs` needs the owner URL (`marketing-db-admin`);
-`job_operations` needs the worker URL (`marketing-db-worker`) plus the app settings from the
-release's ConfigMap. Use the image that is deployed:
+The script is in the image and needs the owner URL (`marketing-db-admin`). Use the image that is
+deployed:
 
 ```bash
 image="$(kubectl -n nrc-marketing get deploy connector-worker -o jsonpath='{.spec.template.spec.containers[0].image}')"
-secret=marketing-db-admin   # marketing-db-worker for job_operations
+secret=marketing-db-admin
 kubectl -n nrc-marketing run "ops-$(whoami)" --rm -i --restart=Never --image="$image" \
   --overrides="{\"spec\":{\"automountServiceAccountToken\":false,\"securityContext\":{\"runAsNonRoot\":true,\"runAsUser\":10001},\"containers\":[{\"name\":\"ops\",\"image\":\"$image\",\"command\":[\"python\",\"-m\",\"scripts.list_unknown_jobs\"],\"envFrom\":[{\"configMapRef\":{\"name\":\"nrc-marketing-api-env\"}},{\"secretRef\":{\"name\":\"$secret\"}}]}]}}"
 ```
 
-For `job_operations`, replace the command with
-`["python","-m","scripts.job_operations","replay","--tenant","<id>","--job","<id>","--operator","<you>","--reason","<why>"]`.
-Kubernetes RBAC on Secrets in `nrc-marketing` is what limits who can do this.
+Kubernetes RBAC on Secrets in `nrc-marketing` is what limits who can run it. Replay and settle are
+not scripts any more: they are API calls, and the audit row records the caller's Cognito user.
