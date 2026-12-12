@@ -526,6 +526,16 @@ class IdentifiablePerson(StrEnum):
 # Human approval (NRC-12): stored on approvals and approval_invalidations, shown by the API.
 
 
+class CreativeKind(StrEnum):
+    """Which creative an approval or publication is for, and so which table creative_id names."""
+
+    # A generated creative (/creatives).
+    CREATIVE = "creative"
+    # A validation-only creative: the client's own post, checked and not generated (NRC-40,
+    # /client-creatives).
+    CLIENT_CREATIVE = "client_creative"
+
+
 class ApprovalDecision(StrEnum):
     APPROVE = "APPROVE"
     REJECT = "REJECT"
@@ -540,7 +550,8 @@ class StaleReason(StrEnum):
     CONTENT_CHANGED = "CONTENT_CHANGED"
     # The version's image is a different stored object than the one approved.
     ASSET_CHANGED = "ASSET_CHANGED"
-    # A validation run newer than the approved one exists for the version.
+    # A validation run newer than the approved one exists for the version (for a validation-only
+    # creative: another validation report, or the same one with another result).
     VALIDATION_CHANGED = "VALIDATION_CHANGED"
     # The format needs a validated image and the approval has none: a Story approved before
     # NRC-32 added the Story image check. Revalidate and approve again.

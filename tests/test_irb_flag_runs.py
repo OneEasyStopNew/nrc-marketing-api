@@ -10,11 +10,12 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.config import get_settings
 from app.db.session import bind_tenant
-from app.models import Creative
+from app.models import Creative, ValidationRun
 from app.models.enums import (
     Channel,
     CheckType,
@@ -57,6 +58,7 @@ from tests.conftest import (
     Sessions,
     World,
     as_role,
+    bind_test_tenant,
     deterministic_synthetic_graph,
 )
 
@@ -663,3 +665,97 @@ async def test_a_run_whose_model_check_was_unavailable_is_asked_again_not_reused
     assert second["irb_flag"]["model_check"] == "DONE"
     assert [item["text"] for item in second["irb_flag"]["suspected"]] == [UNLISTED]
     assert healthy.irb_calls == 1
+
+
+# ---- validation-only (client) captions (NRC-40)
+
+CLIENT = "/v1/marketing/client-creatives"
+
+
+async def _client_caption_flag(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    caption: str,
+) -> dict[str, Any]:
+    # A client creative's caption goes to the caption validation job; the flag on its stored run.
+    created = await client.post(
+        CLIENT,
+        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={
+            "study_id": str(world.a.study_id),
+            "language": "en",
+            "channel": "facebook",
+            "post_format": "feed_image",
+            "caption": caption,
+        },
+    )
+    assert created.status_code == 201, created.text
+    creative = UUID(created.json()["id"])
+    report = await client.post(
+        f"{CLIENT}/{creative}/validation-reports",
+        headers=auth("creator-a", world.a.tenant_id, **{"Idempotency-Key": uuid4().hex}),
+        json={"version": 1},
+    )
+    assert report.status_code == 201, report.text
+    assert await _work(sessions) == 1
+    await bind_test_tenant(connection, world.a.tenant_id)
+    [run] = (
+        await connection.execute(
+            select(ValidationRun.input_kind, ValidationRun.result).where(
+                ValidationRun.client_creative_id == creative
+            )
+        )
+    ).all()
+    assert run.input_kind is ValidationInputKind.TEXT
+    flag: dict[str, Any] = run.result["irb_flag"]
+    return flag
+
+
+async def test_a_client_caption_run_carries_the_irb_flag(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    caption = f"Learn about {PRODUCT} in our research study."
+
+    flag = await _client_caption_flag(client, auth, world, sessions, connection, caption)
+
+    assert flag["needed"] is True
+    assert flag["reasons"] == ["TERM_FOUND"]
+    [term] = flag["terms"]
+    assert (term["text"], term["source"], term["rule_id"]) == (PRODUCT, "BUNDLE_RULE", IRB_RULE_ID)
+
+
+@pytest.mark.parametrize("snapshot_facts", [{"irb_review_every_post": True}], indirect=True)
+async def test_a_clean_client_caption_is_flagged_by_the_studys_every_post_setting(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    flag = await _client_caption_flag(client, auth, world, sessions, connection, CLEAN)
+
+    assert (flag["needed"], flag["reasons"], flag["terms"]) == (True, ["STUDY_SETTING"], [])
+
+
+@pytest.mark.parametrize("graph", [_irb_graph(study_ids=[OTHER_STUDY])])
+async def test_a_rule_scoped_to_another_study_does_not_flag_a_client_caption(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+) -> None:
+    # The run's Target carries the client creative's own study, so the rule for another one
+    # stays out.
+    caption = f"Try {PRODUCT} today."
+
+    flag = await _client_caption_flag(client, auth, world, sessions, connection, caption)
+
+    assert flag["needed"] is False

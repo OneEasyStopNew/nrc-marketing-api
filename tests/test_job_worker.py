@@ -1675,7 +1675,9 @@ async def test_asset_must_record_its_jobs_creative_version(
     async with sessions() as db:
         await bind_tenant(db, world.a.tenant_id)
         job = await db.get(Job, job_id)
+        # A creative's job (a validation-only job has no creative version).
         assert job is not None
+        assert job.creative_version is not None
         lineage: dict[str, object] = {
             "creative_id": job.creative_id,
             "creative_version": job.creative_version,

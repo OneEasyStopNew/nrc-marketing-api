@@ -1,7 +1,8 @@
 """The worker's half of image validation (NRC-8): one image validation job, start to end.
 
 POST /validations queued the job with everything pinned (creative version, study snapshot,
-policy bundle version, the asset's id, hash and S3 version, the OCR engine). Here the worker:
+policy bundle version, the asset's id, hash and S3 version, the OCR engine); a validation-only
+report (NRC-40) queues the same job for a client creative version's upload. Here the worker:
 
 1. reads exactly the pinned stored version and checks its sha256 against the pin (a mismatch is
    a durable failure, never a result for another image), and its header against the pixel cap;
@@ -12,7 +13,9 @@ policy bundle version, the asset's id, hash and S3 version, the OCR engine). Her
 4. asks the vision judge about every semantic rule the code left open (the imagery rules, which only
    it judges, and the text rules, a second opinion on the picture), the stricter answer winning;
    its findings carry the model's box as an estimate (region_source model_estimate);
-5. stores the run under the job's id with the job's move to SUCCEEDED, in one transaction.
+5. stores the run under the job's id with the job's move to SUCCEEDED, in one transaction,
+   with the text OCR read (result.ocr: validation-only cross-media checks read it with the
+   caption).
 
 No transaction is open while storage or a provider is called: the job commits after it moves to
 RUNNING and with every lease renewal, and stores its result in one short transaction at the end.
@@ -44,7 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.errors import AppError, ValidationJobError
-from app.models import Asset, Creative, Job, MediaUpload
+from app.models import Asset, Job, MediaUpload
 from app.models.enums import (
     ExecutionState,
     Gate,
@@ -137,6 +140,7 @@ class AssetReader(Protocol):
 class _JobContext:
     # What every step of one job needs, so no path can leave one out (the media hold, the pin).
     job: Job
+    owner: validations.Owner
     target: validations.Target
     policy: PolicyBundleRead
     pin: validations.AssetPin
@@ -196,6 +200,8 @@ class _Checked:
     # The IRB flag of the text read, with the model's suggestions; None on a path that read no
     # text (the flag is then the study's every-post setting alone).
     irb_flag: IrbFlag | None = None
+    # The text read, kept for validation-only cross-media checks (NRC-40); None when not read.
+    ocr: validations.StoredOcr | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -304,10 +310,9 @@ async def _prepare(
 ) -> tuple[_JobContext, Asset]:
     """The pinned creative version, policy version and asset row, checked against the pin, and the
     state of the asset's usage authorization. Database reads only; the transaction ends here."""
+    owner = validations.owner_of(job)
     try:
-        target = await validations.load_target(
-            db, (Creative.tenant_id == job.tenant_id,), job.creative_id, job.creative_version
-        )
+        target = await validations.load_owner_target(db, job.tenant_id, owner)
         policy = await policies.get_policy_version(db, job.tenant_id, version)
     except AppError:
         raise ValidationJobError(
@@ -337,6 +342,7 @@ async def _prepare(
     # The authorization state at this moment is part of the reuse hash, like the image itself.
     return _JobContext(
         job=job,
+        owner=owner,
         target=target,
         policy=policy,
         pin=replace(pin, authorization=None if authorization is None else authorization.key),
@@ -489,6 +495,11 @@ async def _check(
         vision=vision_judged,
         engine=read.engine_version,
         irb_flag=irb_flag,
+        ocr=validations.StoredOcr(
+            text=text,
+            low_confidence_words=read.low_confidence_words(ctx.settings.ocr_min_word_confidence),
+            is_simulated=read.is_simulated,
+        ),
     )
     return await _store(db, ctx, evaluation, checked)
 
@@ -699,8 +710,9 @@ async def _store(
         validations.new_run(
             run_id=job.id,
             tenant_id=job.tenant_id,
-            creative_id=job.creative_id,
-            creative_version=job.creative_version,
+            creative_id=ctx.owner.creative_id,
+            creative_version=ctx.owner.version,
+            client=ctx.owner.client,
             kind=IMAGE,
             text="",
             target=ctx.target,
@@ -731,6 +743,7 @@ async def _store(
             else await validations.irb_flag_of(
                 db, job.tenant_id, ctx.policy, IMAGE, "", ctx.target, ctx.now
             ),
+            ocr=checked.ocr,
         )
     )
     logger.info(

@@ -35,6 +35,28 @@ REASON_MAX_CHARS = 500
 JOB_ID_UNLESS_DOMAIN_EVENT = "job_id IS NOT NULL OR event_type ~ '^(policy_bundle|study|draft)\\.'"
 
 
+# The rows a validation-only creative (NRC-40) may own: its image checks (NRC-8) and its caption
+# checks (NRC-7). SQL for the one_creative CHECKs; migration f3c7a1d9e5b2 writes the same text.
+CLIENT_JOB_KINDS = "kind IN ('image_validation', 'text_validation', 'publication')"
+CLIENT_RUN_KINDS = "input_kind IN ('image', 'text')"
+
+
+def one_creative_check(client_only: str | None = None) -> str:
+    # A generated creative version, or a validation-only one (NRC-40), never both and never
+    # neither. jobs and validation_runs allow the validation-only owner only for client_only rows.
+    client = (
+        "creative_id IS NULL AND creative_version IS NULL"
+        " AND client_creative_id IS NOT NULL AND client_creative_version IS NOT NULL"
+    )
+    if client_only is not None:
+        client = f"{client} AND {client_only}"
+    return (
+        "(creative_id IS NOT NULL AND creative_version IS NOT NULL"
+        " AND client_creative_id IS NULL AND client_creative_version IS NULL)"
+        f" OR ({client})"
+    )
+
+
 class ReservationState(StrEnum):
     RESERVED = "RESERVED"
     # Provider outcome unknown: the credits stay counted until an operator or reconcile settles it.
@@ -91,6 +113,23 @@ class Job(Base):
             use_alter=True,
             name="fk_jobs_asset_id_assets",
         ),
+        # An image or caption validation job of a validation-only creative (NRC-40) has a client
+        # creative version instead; exactly one of the two is set.
+        ForeignKeyConstraint(
+            ["tenant_id", "client_creative_id"],
+            ["client_creatives.tenant_id", "client_creatives.id"],
+        ),
+        ForeignKeyConstraint(
+            ["client_creative_id", "client_creative_version"],
+            ["client_creative_versions.creative_id", "client_creative_versions.version"],
+        ),
+        CheckConstraint(one_creative_check(CLIENT_JOB_KINDS), name="one_creative"),
+        Index(
+            "ix_jobs_tenant_id_client_creative",
+            "tenant_id",
+            "client_creative_id",
+            "client_creative_version",
+        ),
         Index("ix_jobs_tenant_id_state", "tenant_id", "state"),
         # The asset's foreign key is checked on every asset delete; never a full scan.
         Index("ix_jobs_tenant_id_asset_id", "tenant_id", "asset_id"),
@@ -115,8 +154,12 @@ class Job(Base):
     tenant_id: Mapped[UUID]
     # A JobKind value (app.schemas.jobs); plain text so a new kind needs no migration.
     kind: Mapped[str] = mapped_column(String(32))
-    creative_id: Mapped[UUID]
-    creative_version: Mapped[int]
+    # NULL only for a validation-only creative's image or caption validation (client_creative_*
+    # set).
+    creative_id: Mapped[UUID | None]
+    creative_version: Mapped[int | None]
+    client_creative_id: Mapped[UUID | None]
+    client_creative_version: Mapped[int | None]
     study_snapshot_id: Mapped[UUID]
     study_snapshot_version: Mapped[int]
     policy_bundle_version: Mapped[str | None] = mapped_column(String(64))

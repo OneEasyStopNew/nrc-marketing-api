@@ -19,7 +19,9 @@ from app.models.enums import Channel, Language, Outcome, PostFormat
 from app.models.validation_only import ComponentKind, ComponentStatus, MediaKind, ProposalTarget
 from app.schemas.policies import PolicyBundleRead
 from app.schemas.tenancy import StudyFacts
+from app.schemas.validation_only import MediaCheck, RuleOverride
 from app.schemas.validations import CoverageGap, Finding, RuleResult
+from app.services.approval_invalidations import ClientApprovalInvalidation
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +96,13 @@ class ComponentResult:
     extracted_text: str | None = None
     # What did the work, for the usage log (e.g. "nrc7-rules").
     provider: str | None = None
+    # Each media item's own result (the image component: one per image).
+    media_checks: tuple[MediaCheck, ...] = ()
+    # The worker job checking it (the caption's model check, NRC-7) and the run it stored.
+    job_id: UUID | None = None
+    validation_run_id: UUID | None = None
+    # Own rule results a recorded product decision overrode, with their findings (disclosures).
+    overrides: tuple[RuleOverride, ...] = ()
 
     def __post_init__(self) -> None:
         if (self.status is ComponentStatus.COMPLETED) != (self.outcome is not None):
@@ -265,4 +274,5 @@ class ValidationOnlyPorts:
     validators: Mapping[ComponentKind, ComponentValidator]
     corrections: CorrectionEngine = field(default_factory=UnavailableCorrectionEngine)
     regeneration: RegenerationHandoff = field(default_factory=UnavailableRegenerationHandoff)
-    change_hooks: Sequence[ContentChangeHook] = ()
+    # NRC-12 approvals of older versions go stale in the edit's transaction (NRC-40 approvals).
+    change_hooks: Sequence[ContentChangeHook] = (ClientApprovalInvalidation(),)

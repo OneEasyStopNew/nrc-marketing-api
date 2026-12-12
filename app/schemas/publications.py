@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import Field, NaiveDatetime, StringConstraints, model_validator
 
 from app.models.channel_accounts import AccountChannel
+from app.models.enums import CreativeKind
 from app.models.publications import (
     GRAPH_ID_PATTERN,
     MAX_PUBLICATION_ITEMS,
@@ -89,6 +90,11 @@ class ScheduleInput(RequestModel):
 
 
 class PublicationCreate(ScheduleInput):
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE,
+        description="client_creative: creative_id is a validation-only creative "
+        "(/client-creatives, NRC-40) approved with creative_kind client_creative.",
+    )
     creative_id: UUID
     creative_version: int = Field(ge=1)
     approval_id: UUID = Field(description="The NRC-12 approval of this exact version.")
@@ -219,6 +225,9 @@ class PublicationAttemptRead(ApiModel):
 
 class PublicationSummary(ApiModel):
     publication_id: UUID
+    creative_kind: CreativeKind = Field(
+        default=CreativeKind.CREATIVE, description="Which creative creative_id names."
+    )
     creative_id: UUID
     creative_version: int
     approval_id: UUID

@@ -13,6 +13,7 @@ from app.api.deps import (
     IdempotencyKey,
     RequestTime,
 )
+from app.models.enums import CreativeKind
 from app.schemas.approvals import (
     ApprovalCreate,
     ApprovalHistory,
@@ -145,3 +146,72 @@ async def list_approvals(
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
 ) -> ApprovalHistory:
     return await approvals.list_approvals(db, ctx, creative_id, before=cursor, limit=limit, now=now)
+
+
+@router.get(
+    "/client-creatives/{creative_id}/approval-manifest",
+    summary="What a reviewer approves for a validation-only post, and what blocks it",
+    description="NRC-40: a client's own post (validation-only creative) is approved like a "
+    "generated one, on the exact version, for one channel account. Its manifest "
+    "(approval-manifest-client-v1) has no prompt or brief; its evidence is validation_report, "
+    "the version's newest valid report that checked exactly what the version holds. Approving "
+    "needs that report finished, current (active policy) and ready_for_approval (PASS, no "
+    "blockers): otherwise VALIDATION_MISSING, VALIDATION_STALE, VALIDATION_FAILED, "
+    "VALIDATION_UNRESOLVED (needs review) or VALIDATION_INCOMPLETE blocks it, never adjudicable. "
+    "Send it back in POST /approvals with creative_kind client_creative.",
+    responses={
+        404: {
+            "model": ErrorBody,
+            "description": "Creative or version not found, or a channel account the caller "
+            "can't use (not in their groups, not connected, another channel or tenant).",
+        }
+    },
+)
+async def get_client_approval_manifest(
+    creative_id: UUID,
+    ctx: CreativeReader,
+    db: DbSession,
+    now: RequestTime,
+    version: Annotated[int | None, Query(ge=1, description="Defaults to the current one.")] = None,
+    channel_account_id: Annotated[
+        UUID | None, Query(description="The channel account the post goes to.")
+    ] = None,
+) -> ApprovalManifestRead:
+    return await approvals.get_manifest(
+        db,
+        ctx,
+        creative_id,
+        version,
+        now,
+        channel_account_id=channel_account_id,
+        kind=CreativeKind.CLIENT_CREATIVE,
+    )
+
+
+@router.get(
+    "/client-creatives/{creative_id}/approvals",
+    summary="Decision history and effective approval state of a validation-only post",
+    description="As GET /creatives/{id}/approvals, for a validation-only creative (NRC-40). An "
+    "edit (a new version) makes its approval stale (CONTENT_CHANGED), and a new report for the "
+    "approved version does too (VALIDATION_CHANGED).",
+    responses={404: {"model": ErrorBody}},
+)
+async def list_client_approvals(
+    creative_id: UUID,
+    ctx: CreativeReader,
+    db: DbSession,
+    now: RequestTime,
+    cursor: Annotated[
+        int | None, Query(ge=1, description="next_cursor from the last page.")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> ApprovalHistory:
+    return await approvals.list_approvals(
+        db,
+        ctx,
+        creative_id,
+        before=cursor,
+        limit=limit,
+        now=now,
+        kind=CreativeKind.CLIENT_CREATIVE,
+    )

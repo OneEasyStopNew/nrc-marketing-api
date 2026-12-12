@@ -1,5 +1,5 @@
 {
-  "_note": "Synthetic examples for NRC-40 validation-only creatives (frontend: NRC-41). The image component answers NOT_AVAILABLE until NRC-8 is wired; correction examples show the NRC-11 shape (proposals are unavailable until NRC-11 is wired).",
+  "_note": "Synthetic examples for NRC-40 validation-only creatives (frontend: NRC-41). Each uploaded image is checked by an NRC-8 image validation job; image.media_checks holds one result per image (job_id while it runs, validation_run_id once stored). cross_media reads the caption with the text each image's run kept and reports only what no text shows alone (a phrase or study fact split across them, age ranges that differ); with a video it is NOT_AVAILABLE until NRC-9. With IMAGE_VALIDATION_MODE=off the image component answers NOT_AVAILABLE. Each caption is checked by an NRC-7 caption validation job on the worker (caption job_id while it runs, validation_run_id once stored), also when the code checks fail it or VALIDATION_MODEL_MODE=off, so each version has a stored caption run; without an approved study snapshot no job can run and the caption can't pass. A required disclosure in the caption or in an image is enough for an image post; only content with it in neither is flagged. Correction examples show the NRC-11 shape (proposals are unavailable until NRC-11 is wired). Approve and publish (NRC-12, NRC-14): once the report of the current version passes, GET /client-creatives/{id}/approval-manifest?channel_account_id=<Page> shows a client manifest (approval-manifest-client-v1: the report in validation_report, no prompt), POST /approvals with creative_kind client_creative, then POST /publications with creative_kind client_creative as for any approved post. A failed or unresolved report blocks approval; a new version (manual replacement or accepted correction) makes the approval stale (CONTENT_CHANGED).",
   "client_creative_created": {
     "request": "POST /v1/marketing/client-creatives",
     "status": 201,
@@ -45,8 +45,8 @@
     }
   },
   "report_blocked_image_not_available": {
-    "request": "POST /v1/marketing/client-creatives/{id}/validation-reports",
-    "status": 201,
+    "request": "POST /v1/marketing/client-creatives/{id}/validation-reports/{report_id}/refresh",
+    "status": 200,
     "schema": "ValidationReportRead",
     "body": {
       "report_id": "2f9b6d1c-8a47-4e35-b0c2-7d4e1a9f3b68",
@@ -75,7 +75,7 @@
           "mandatory": true,
           "status": "COMPLETED",
           "outcome": "FAIL",
-          "detail": "Checked by NRC-7's code checks against the rules the policy context selected (no model check in a request). Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "detail": "Checked by an NRC-7 caption validation job on the worker: the code checks, then the model check of the semantic rules they left open when it is on. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
           "waits_on": null,
           "rule_results": [
             {
@@ -159,18 +159,26 @@
               "rule_id": null,
               "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
             }
-          ]
+          ],
+          "media_checks": [],
+          "job_id": "3d7a9c41-6b2e-4f85-a1d0-8c5e2b9f7a63",
+          "validation_run_id": "3d7a9c41-6b2e-4f85-a1d0-8c5e2b9f7a63",
+          "overrides": []
         },
         {
           "component": "image",
           "mandatory": true,
           "status": "NOT_AVAILABLE",
           "outcome": null,
-          "detail": "Image OCR and visual checks are not wired to validation-only content yet.",
-          "waits_on": "NRC-8 image validation, PR #36 (Firoz)",
+          "detail": "Image validation is switched off on this deployment (IMAGE_VALIDATION_MODE=off), so the image could not be checked.",
+          "waits_on": null,
           "rule_results": [],
           "findings": [],
-          "coverage_gaps": []
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "video",
@@ -181,7 +189,11 @@
           "waits_on": null,
           "rule_results": [],
           "findings": [],
-          "coverage_gaps": []
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "disclosures",
@@ -189,21 +201,29 @@
           "status": "NOT_AVAILABLE",
           "outcome": null,
           "detail": "The required disclosure was not found in the text read so far, and the image content could not be read.",
-          "waits_on": "NRC-8 image validation, PR #36 (Firoz)",
+          "waits_on": null,
           "rule_results": [],
           "findings": [],
-          "coverage_gaps": []
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "cross_media",
           "mandatory": true,
           "status": "NOT_AVAILABLE",
           "outcome": null,
-          "detail": "Contradiction checks between caption and media need the media text.",
-          "waits_on": "NRC-8 OCR text (PR #36) and NRC-9 transcripts (Firoz)",
+          "detail": "Image validation is switched off on this deployment (IMAGE_VALIDATION_MODE=off), so the image could not be checked.",
+          "waits_on": null,
           "rule_results": [],
           "findings": [],
-          "coverage_gaps": []
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
         }
       ],
       "blockers": [
@@ -267,7 +287,7 @@
           "mandatory": true,
           "status": "COMPLETED",
           "outcome": "PASS",
-          "detail": "Checked by NRC-7's code checks against the rules the policy context selected (no model check in a request). Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "detail": "Checked by an NRC-7 caption validation job on the worker: the code checks, then the model check of the semantic rules they left open when it is on. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
           "waits_on": null,
           "rule_results": [
             {
@@ -333,18 +353,43 @@
               "rule_id": null,
               "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
             }
-          ]
+          ],
+          "media_checks": [],
+          "job_id": "7f2c5e18-9a4d-4b63-8e01-b6d3a7c4f925",
+          "validation_run_id": "7f2c5e18-9a4d-4b63-8e01-b6d3a7c4f925",
+          "overrides": []
         },
         {
           "component": "image",
           "mandatory": true,
           "status": "PENDING",
           "outcome": null,
-          "detail": "Image validation job queued.",
-          "waits_on": null,
+          "detail": "Waiting for the image check to run.",
+          "waits_on": "NRC-8 image validation job (worker)",
           "rule_results": [],
           "findings": [],
-          "coverage_gaps": []
+          "coverage_gaps": [],
+          "media_checks": [
+            {
+              "position": 0,
+              "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+              "storage_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo",
+              "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+              "status": "PENDING",
+              "outcome": null,
+              "detail": "Waiting for the image check to run.",
+              "job_id": "5d2a8f61-7c3e-4b90-a1d4-9e6f2b8c0a37",
+              "validation_run_id": null,
+              "ocr_engine_version": null,
+              "rule_results": [],
+              "findings": [],
+              "coverage_gaps": [],
+              "overrides": []
+            }
+          ],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "video",
@@ -355,7 +400,11 @@
           "waits_on": null,
           "rule_results": [],
           "findings": [],
-          "coverage_gaps": []
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "disclosures",
@@ -374,18 +423,26 @@
             }
           ],
           "findings": [],
-          "coverage_gaps": []
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "cross_media",
           "mandatory": true,
           "status": "PENDING",
           "outcome": null,
-          "detail": "Waits for the image text.",
-          "waits_on": null,
+          "detail": "Waiting for the image check to run.",
+          "waits_on": "NRC-8 image validation job (worker)",
           "rule_results": [],
           "findings": [],
-          "coverage_gaps": []
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
         }
       ],
       "blockers": [
@@ -404,6 +461,960 @@
       "corrections_available": false,
       "created_by": "creator.demo",
       "completed_at": null,
+      "invalidated_at": null,
+      "invalidation_reason": null
+    }
+  },
+  "report_refreshed_claim_split_across_caption_and_image": {
+    "request": "POST /v1/marketing/client-creatives/{id}/validation-reports/{report_id}/refresh",
+    "status": 200,
+    "schema": "ValidationReportRead",
+    "body": {
+      "report_id": "c6e2d8a4-1f37-4b95-a0d6-8e3b5c7f9a12",
+      "creative_version": 1,
+      "state": "SUCCEEDED",
+      "outcome": "FAIL",
+      "ready_for_approval": false,
+      "is_current": true,
+      "created_at": "2026-12-02T09:30:02Z",
+      "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+      "content_sha256": "4b1f0c6e9a2d7385e1c4f6a0b9d2e8c7a5f3b1d9e6c4a2f0b8d7e5c3a1f9b6d4",
+      "media": [
+        {
+          "position": 0,
+          "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+          "kind": "image",
+          "storage_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo",
+          "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      ],
+      "policy_bundle_version": 1,
+      "study_snapshot_version": 1,
+      "components": [
+        {
+          "component": "caption",
+          "mandatory": true,
+          "status": "COMPLETED",
+          "outcome": "PASS",
+          "detail": "Checked by an NRC-7 caption validation job on the worker: the code checks, then the model check of the semantic rules they left open when it is on. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "waits_on": null,
+          "rule_results": [
+            {
+              "rule_id": "REC-01",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-02",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-03",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-04",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-05",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-06",
+              "rule_version": 1,
+              "mandatory": false,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-07",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-08",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            }
+          ],
+          "findings": [],
+          "coverage_gaps": [
+            {
+              "rule_id": null,
+              "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
+            }
+          ],
+          "media_checks": [],
+          "job_id": "a4e8b2d6-1c73-4f09-9d5a-2e6f8c1b7d34",
+          "validation_run_id": "a4e8b2d6-1c73-4f09-9d5a-2e6f8c1b7d34",
+          "overrides": []
+        },
+        {
+          "component": "image",
+          "mandatory": true,
+          "status": "COMPLETED",
+          "outcome": "PASS",
+          "detail": "Checked by NRC-8 image validation: OCR text rules and the vision judge.",
+          "waits_on": null,
+          "rule_results": [
+            {
+              "rule_id": "REC-01",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-04",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-06",
+              "rule_version": 1,
+              "mandatory": false,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-07",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-08",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-09",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            }
+          ],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [
+            {
+              "position": 0,
+              "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+              "storage_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo",
+              "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+              "status": "COMPLETED",
+              "outcome": "PASS",
+              "detail": "Checked by NRC-8 image validation: OCR text rules and the vision judge.",
+              "job_id": "5d2a8f61-7c3e-4b90-a1d4-9e6f2b8c0a37",
+              "validation_run_id": "5d2a8f61-7c3e-4b90-a1d4-9e6f2b8c0a37",
+              "ocr_engine_version": "textract-detect-document-text-v1",
+              "rule_results": [
+                {
+                  "rule_id": "REC-01",
+                  "rule_version": 1,
+                  "mandatory": true,
+                  "result": "PASS",
+                  "reason": null
+                },
+                {
+                  "rule_id": "REC-04",
+                  "rule_version": 1,
+                  "mandatory": true,
+                  "result": "PASS",
+                  "reason": null
+                },
+                {
+                  "rule_id": "REC-06",
+                  "rule_version": 1,
+                  "mandatory": false,
+                  "result": "PASS",
+                  "reason": null
+                },
+                {
+                  "rule_id": "REC-07",
+                  "rule_version": 1,
+                  "mandatory": true,
+                  "result": "PASS",
+                  "reason": null
+                },
+                {
+                  "rule_id": "REC-08",
+                  "rule_version": 1,
+                  "mandatory": true,
+                  "result": "PASS",
+                  "reason": null
+                },
+                {
+                  "rule_id": "REC-09",
+                  "rule_version": 1,
+                  "mandatory": true,
+                  "result": "PASS",
+                  "reason": null
+                }
+              ],
+              "findings": [],
+              "coverage_gaps": [],
+              "overrides": []
+            }
+          ],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        },
+        {
+          "component": "video",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        },
+        {
+          "component": "disclosures",
+          "mandatory": true,
+          "status": "COMPLETED",
+          "outcome": "PASS",
+          "detail": "Required disclosure found.",
+          "waits_on": null,
+          "rule_results": [
+            {
+              "rule_id": "REC-07",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            }
+          ],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        },
+        {
+          "component": "cross_media",
+          "mandatory": true,
+          "status": "COMPLETED",
+          "outcome": "FAIL",
+          "detail": "Caption and media text read together by NRC-7's code checks: phrases and study facts split across them, and age ranges that differ (no model check in a request). Policy context manifest 8e4c2a6f-1d93-4b57-a0e8-3f6b9d2c7a15.",
+          "waits_on": null,
+          "rule_results": [
+            {
+              "rule_id": "REC-01",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-02",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-03",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-04",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-05",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "FAIL",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-08",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            }
+          ],
+          "findings": [
+            {
+              "rule_id": "REC-05",
+              "rule_version": 1,
+              "severity": "major",
+              "explanation": "Uses a phrase the rule \"No free treatment promise\" prohibits. Split across the image and the caption.",
+              "source": {
+                "source_id": "fda:information-sheet:recruiting-study-subjects",
+                "clause": "Free medical treatment",
+                "excerpt": null
+              },
+              "text_span": null,
+              "image_region": null,
+              "region_source": null,
+              "offending_excerpt": "FREE treatment",
+              "suggested_correction": null,
+              "needs_human_decision": false
+            }
+          ],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        }
+      ],
+      "blockers": [
+        {
+          "code": "OUTCOME_FAIL",
+          "component": null,
+          "message": "A mandatory check failed."
+        }
+      ],
+      "approval_status": "NOT_REQUESTED",
+      "corrections_available": true,
+      "created_by": "creator.demo",
+      "completed_at": "2026-12-02T09:31:10Z",
+      "invalidated_at": null,
+      "invalidation_reason": null
+    }
+  },
+  "report_refreshed_image_checked_fail": {
+    "request": "POST /v1/marketing/client-creatives/{id}/validation-reports/{report_id}/refresh",
+    "status": 200,
+    "schema": "ValidationReportRead",
+    "body": {
+      "report_id": "c6e2d8a4-1f37-4b95-a0d6-8e3b5c7f9a12",
+      "creative_version": 1,
+      "state": "SUCCEEDED",
+      "outcome": "FAIL",
+      "ready_for_approval": false,
+      "is_current": true,
+      "created_at": "2026-12-02T09:30:02Z",
+      "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+      "content_sha256": "4b1f0c6e9a2d7385e1c4f6a0b9d2e8c7a5f3b1d9e6c4a2f0b8d7e5c3a1f9b6d4",
+      "media": [
+        {
+          "position": 0,
+          "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+          "kind": "image",
+          "storage_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo",
+          "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      ],
+      "policy_bundle_version": 1,
+      "study_snapshot_version": 1,
+      "components": [
+        {
+          "component": "caption",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        },
+        {
+          "component": "image",
+          "mandatory": true,
+          "status": "COMPLETED",
+          "outcome": "FAIL",
+          "detail": "Checked by NRC-8 image validation: OCR text rules and the vision judge.",
+          "waits_on": null,
+          "rule_results": [
+            {
+              "rule_id": "REC-01",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "FAIL",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-04",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-06",
+              "rule_version": 1,
+              "mandatory": false,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-07",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-08",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-09",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "FAIL",
+              "reason": null
+            }
+          ],
+          "findings": [
+            {
+              "rule_id": "REC-01",
+              "rule_version": 1,
+              "severity": "critical",
+              "explanation": "[SYNTHETIC] The image says the treatment cures the condition, which states an effectiveness outcome the study cannot support.",
+              "source": {
+                "source_id": "[SYNTHETIC] FDA guidance",
+                "clause": "FDA-1",
+                "excerpt": null
+              },
+              "text_span": null,
+              "image_region": {
+                "x": 0.2,
+                "y": 0.12,
+                "width": 0.08,
+                "height": 0.05
+              },
+              "region_source": "ocr",
+              "offending_excerpt": "cure",
+              "suggested_correction": null,
+              "needs_human_decision": false
+            },
+            {
+              "rule_id": "REC-09",
+              "rule_version": 1,
+              "severity": "major",
+              "explanation": "[SYNTHETIC] The picture shows a crossed-out condition and a green tick, which implies a cure.",
+              "source": {
+                "source_id": "[SYNTHETIC] FDA guidance",
+                "clause": "FDA-1",
+                "excerpt": null
+              },
+              "text_span": null,
+              "image_region": {
+                "x": 0.2,
+                "y": 0.3,
+                "width": 0.4,
+                "height": 0.6
+              },
+              "region_source": "model_estimate",
+              "offending_excerpt": null,
+              "suggested_correction": null,
+              "needs_human_decision": false
+            }
+          ],
+          "coverage_gaps": [],
+          "media_checks": [
+            {
+              "position": 0,
+              "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+              "storage_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo",
+              "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+              "status": "COMPLETED",
+              "outcome": "FAIL",
+              "detail": "Checked by NRC-8 image validation: OCR text rules and the vision judge.",
+              "job_id": "5d2a8f61-7c3e-4b90-a1d4-9e6f2b8c0a37",
+              "validation_run_id": "5d2a8f61-7c3e-4b90-a1d4-9e6f2b8c0a37",
+              "ocr_engine_version": "textract-detect-document-text-v1",
+              "rule_results": [
+                {
+                  "rule_id": "REC-01",
+                  "rule_version": 1,
+                  "mandatory": true,
+                  "result": "FAIL",
+                  "reason": null
+                },
+                {
+                  "rule_id": "REC-04",
+                  "rule_version": 1,
+                  "mandatory": true,
+                  "result": "PASS",
+                  "reason": null
+                },
+                {
+                  "rule_id": "REC-06",
+                  "rule_version": 1,
+                  "mandatory": false,
+                  "result": "PASS",
+                  "reason": null
+                },
+                {
+                  "rule_id": "REC-07",
+                  "rule_version": 1,
+                  "mandatory": true,
+                  "result": "PASS",
+                  "reason": null
+                },
+                {
+                  "rule_id": "REC-08",
+                  "rule_version": 1,
+                  "mandatory": true,
+                  "result": "PASS",
+                  "reason": null
+                },
+                {
+                  "rule_id": "REC-09",
+                  "rule_version": 1,
+                  "mandatory": true,
+                  "result": "FAIL",
+                  "reason": null
+                }
+              ],
+              "findings": [
+                {
+                  "rule_id": "REC-01",
+                  "rule_version": 1,
+                  "severity": "critical",
+                  "explanation": "[SYNTHETIC] The image says the treatment cures the condition, which states an effectiveness outcome the study cannot support.",
+                  "source": {
+                    "source_id": "[SYNTHETIC] FDA guidance",
+                    "clause": "FDA-1",
+                    "excerpt": null
+                  },
+                  "text_span": null,
+                  "image_region": {
+                    "x": 0.2,
+                    "y": 0.12,
+                    "width": 0.08,
+                    "height": 0.05
+                  },
+                  "region_source": "ocr",
+                  "offending_excerpt": "cure",
+                  "suggested_correction": null,
+                  "needs_human_decision": false
+                },
+                {
+                  "rule_id": "REC-09",
+                  "rule_version": 1,
+                  "severity": "major",
+                  "explanation": "[SYNTHETIC] The picture shows a crossed-out condition and a green tick, which implies a cure.",
+                  "source": {
+                    "source_id": "[SYNTHETIC] FDA guidance",
+                    "clause": "FDA-1",
+                    "excerpt": null
+                  },
+                  "text_span": null,
+                  "image_region": {
+                    "x": 0.2,
+                    "y": 0.3,
+                    "width": 0.4,
+                    "height": 0.6
+                  },
+                  "region_source": "model_estimate",
+                  "offending_excerpt": null,
+                  "suggested_correction": null,
+                  "needs_human_decision": false
+                }
+              ],
+              "coverage_gaps": [],
+              "overrides": []
+            }
+          ],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        },
+        {
+          "component": "video",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        },
+        {
+          "component": "disclosures",
+          "mandatory": true,
+          "status": "COMPLETED",
+          "outcome": "PASS",
+          "detail": "Required disclosure found.",
+          "waits_on": null,
+          "rule_results": [
+            {
+              "rule_id": "REC-07",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            }
+          ],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        },
+        {
+          "component": "cross_media",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        }
+      ],
+      "blockers": [
+        {
+          "code": "OUTCOME_FAIL",
+          "component": null,
+          "message": "A mandatory check failed."
+        }
+      ],
+      "approval_status": "NOT_REQUESTED",
+      "corrections_available": false,
+      "created_by": "creator.demo",
+      "completed_at": "2026-12-02T09:31:10Z",
+      "invalidated_at": null,
+      "invalidation_reason": null
+    }
+  },
+  "report_running_waits_for_caption_job": {
+    "request": "POST /v1/marketing/client-creatives/{id}/validation-reports",
+    "status": 201,
+    "schema": "ValidationReportRead",
+    "body": {
+      "report_id": "d4a7c2e9-6b18-4f53-8e0d-1c9b5a3f7e62",
+      "creative_version": 1,
+      "state": "RUNNING",
+      "outcome": null,
+      "ready_for_approval": false,
+      "is_current": true,
+      "created_at": "2026-12-10T10:15:04Z",
+      "creative_id": "a2f6d9c3-5e81-4b47-9d2a-6c0e8f4b1d93",
+      "content_sha256": "6d2a9f4c1e8b7035a4d6c2e9f1b8a7d3c5e0f9b2a6d4c8e1f7b3a5d9c2e6f0a4",
+      "media": [],
+      "policy_bundle_version": 1,
+      "study_snapshot_version": 1,
+      "components": [
+        {
+          "component": "caption",
+          "mandatory": true,
+          "status": "PENDING",
+          "outcome": null,
+          "detail": "Waiting for the worker's NRC-7 caption validation job.",
+          "waits_on": "NRC-7 caption validation job (worker)",
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": "b8e1f4c7-2d65-4a93-9c0e-5f7a3d1b6e28",
+          "validation_run_id": null,
+          "overrides": []
+        },
+        {
+          "component": "image",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        },
+        {
+          "component": "video",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        },
+        {
+          "component": "disclosures",
+          "mandatory": true,
+          "status": "COMPLETED",
+          "outcome": "PASS",
+          "detail": "Required disclosure found.",
+          "waits_on": null,
+          "rule_results": [
+            {
+              "rule_id": "REC-07",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            }
+          ],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        },
+        {
+          "component": "cross_media",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        }
+      ],
+      "blockers": [
+        {
+          "code": "COMPONENT_PENDING",
+          "component": "caption",
+          "message": "The caption check is still running."
+        }
+      ],
+      "approval_status": "NOT_REQUESTED",
+      "corrections_available": false,
+      "created_by": "creator.demo",
+      "completed_at": null,
+      "invalidated_at": null,
+      "invalidation_reason": null
+    }
+  },
+  "report_refreshed_caption_checked_by_job": {
+    "request": "POST /v1/marketing/client-creatives/{id}/validation-reports/{report_id}/refresh",
+    "status": 200,
+    "schema": "ValidationReportRead",
+    "body": {
+      "report_id": "d4a7c2e9-6b18-4f53-8e0d-1c9b5a3f7e62",
+      "creative_version": 1,
+      "state": "SUCCEEDED",
+      "outcome": "PASS",
+      "ready_for_approval": true,
+      "is_current": true,
+      "created_at": "2026-12-10T10:15:04Z",
+      "creative_id": "a2f6d9c3-5e81-4b47-9d2a-6c0e8f4b1d93",
+      "content_sha256": "6d2a9f4c1e8b7035a4d6c2e9f1b8a7d3c5e0f9b2a6d4c8e1f7b3a5d9c2e6f0a4",
+      "media": [],
+      "policy_bundle_version": 1,
+      "study_snapshot_version": 1,
+      "components": [
+        {
+          "component": "caption",
+          "mandatory": true,
+          "status": "COMPLETED",
+          "outcome": "PASS",
+          "detail": "Checked by an NRC-7 caption validation job on the worker: the code checks, then the model check of the semantic rules they left open when it is on. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "waits_on": null,
+          "rule_results": [
+            {
+              "rule_id": "REC-01",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-02",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-03",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-04",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-05",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-06",
+              "rule_version": 1,
+              "mandatory": false,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-07",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            },
+            {
+              "rule_id": "REC-08",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            }
+          ],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": "b8e1f4c7-2d65-4a93-9c0e-5f7a3d1b6e28",
+          "validation_run_id": "b8e1f4c7-2d65-4a93-9c0e-5f7a3d1b6e28",
+          "overrides": []
+        },
+        {
+          "component": "image",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        },
+        {
+          "component": "video",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        },
+        {
+          "component": "disclosures",
+          "mandatory": true,
+          "status": "COMPLETED",
+          "outcome": "PASS",
+          "detail": "Required disclosure found.",
+          "waits_on": null,
+          "rule_results": [
+            {
+              "rule_id": "REC-07",
+              "rule_version": 1,
+              "mandatory": true,
+              "result": "PASS",
+              "reason": null
+            }
+          ],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        },
+        {
+          "component": "cross_media",
+          "mandatory": false,
+          "status": "NOT_APPLICABLE",
+          "outcome": null,
+          "detail": null,
+          "waits_on": null,
+          "rule_results": [],
+          "findings": [],
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
+        }
+      ],
+      "blockers": [],
+      "approval_status": "NOT_REQUESTED",
+      "corrections_available": false,
+      "created_by": "creator.demo",
+      "completed_at": "2026-12-10T10:16:12Z",
       "invalidated_at": null,
       "invalidation_reason": null
     }
@@ -431,7 +1442,7 @@
           "mandatory": true,
           "status": "COMPLETED",
           "outcome": "FAIL",
-          "detail": "Checked by NRC-7's code checks against the rules the policy context selected (no model check in a request). Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+          "detail": "Checked by an NRC-7 caption validation job on the worker: the code checks, then the model check of the semantic rules they left open when it is on. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
           "waits_on": null,
           "rule_results": [
             {
@@ -515,7 +1526,11 @@
               "rule_id": null,
               "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
             }
-          ]
+          ],
+          "media_checks": [],
+          "job_id": "c9b3f6a2-8e15-4d70-b4a8-5f1d3e7c2b96",
+          "validation_run_id": "c9b3f6a2-8e15-4d70-b4a8-5f1d3e7c2b96",
+          "overrides": []
         },
         {
           "component": "image",
@@ -526,7 +1541,11 @@
           "waits_on": null,
           "rule_results": [],
           "findings": [],
-          "coverage_gaps": []
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "video",
@@ -537,7 +1556,11 @@
           "waits_on": null,
           "rule_results": [],
           "findings": [],
-          "coverage_gaps": []
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "disclosures",
@@ -556,7 +1579,11 @@
             }
           ],
           "findings": [],
-          "coverage_gaps": []
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
         },
         {
           "component": "cross_media",
@@ -567,7 +1594,11 @@
           "waits_on": null,
           "rule_results": [],
           "findings": [],
-          "coverage_gaps": []
+          "coverage_gaps": [],
+          "media_checks": [],
+          "job_id": null,
+          "validation_run_id": null,
+          "overrides": []
         }
       ],
       "blockers": [
@@ -749,7 +1780,7 @@
             "mandatory": true,
             "status": "COMPLETED",
             "outcome": "PASS",
-            "detail": "Checked by NRC-7's code checks against the rules the policy context selected (no model check in a request). Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
+            "detail": "Checked by an NRC-7 caption validation job on the worker: the code checks, then the model check of the semantic rules they left open when it is on. Policy context manifest 61b0d4e7-3c92-4a58-8f16-d2a7c9e4b031.",
             "waits_on": null,
             "rule_results": [
               {
@@ -815,7 +1846,11 @@
                 "rule_id": null,
                 "reason": "Phrase and study-fact checks only; a review of meaning (AI or human) has not run."
               }
-            ]
+            ],
+            "media_checks": [],
+            "job_id": "e1d5a8c3-4f62-4b97-8c2e-9a7b6d3f1e58",
+            "validation_run_id": "e1d5a8c3-4f62-4b97-8c2e-9a7b6d3f1e58",
+            "overrides": []
           },
           {
             "component": "image",
@@ -826,7 +1861,11 @@
             "waits_on": null,
             "rule_results": [],
             "findings": [],
-            "coverage_gaps": []
+            "coverage_gaps": [],
+            "media_checks": [],
+            "job_id": null,
+            "validation_run_id": null,
+            "overrides": []
           },
           {
             "component": "video",
@@ -837,7 +1876,11 @@
             "waits_on": null,
             "rule_results": [],
             "findings": [],
-            "coverage_gaps": []
+            "coverage_gaps": [],
+            "media_checks": [],
+            "job_id": null,
+            "validation_run_id": null,
+            "overrides": []
           },
           {
             "component": "disclosures",
@@ -856,7 +1899,11 @@
               }
             ],
             "findings": [],
-            "coverage_gaps": []
+            "coverage_gaps": [],
+            "media_checks": [],
+            "job_id": null,
+            "validation_run_id": null,
+            "overrides": []
           },
           {
             "component": "cross_media",
@@ -867,7 +1914,11 @@
             "waits_on": null,
             "rule_results": [],
             "findings": [],
-            "coverage_gaps": []
+            "coverage_gaps": [],
+            "media_checks": [],
+            "job_id": null,
+            "validation_run_id": null,
+            "overrides": []
           }
         ],
         "blockers": [],
@@ -951,6 +2002,368 @@
       "message": "Paid regeneration is not available yet. Replace the media by hand.",
       "request_id": "5d9a2e7c-3f18-4b64-8c02-a1e6d4b7f953",
       "details": null,
+      "retryable": false
+    }
+  },
+  "client_approval_manifest_ready": {
+    "request": "GET /v1/marketing/client-creatives/7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47/approval-manifest?channel_account_id=6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_kind": "client_creative",
+      "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+      "creative_version": 1,
+      "manifest": {
+        "manifest_schema": "approval-manifest-client-v1",
+        "creative": {
+          "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+          "version": 1,
+          "authors": [
+            "creator.demo"
+          ]
+        },
+        "content": {
+          "prompt": null,
+          "caption": "Adults aged 18 to 75 with high blood pressure may be able to join. This is a research study. Taking part is voluntary.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "facebook",
+          "post_format": "feed_image",
+          "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+          "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "s3_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo",
+          "mime_type": "image/png",
+          "size_bytes": 1482113,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [],
+        "media_authorizations": [
+          {
+            "upload_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+            "identifiable_person": "no",
+            "usage_authorization_ref": null,
+            "permitted_channels": [],
+            "authorization_expires_at": null
+          }
+        ],
+        "validation_report": {
+          "report_id": "b5e2d8a1-4c67-4f39-9a0d-7e3c1f6b2a58",
+          "content_sha256": "4b1f0c6e9a2d7385e1c4f6a0b9d2e8c7a5f3b1d9e6c4a2f0b8d7e5c3a1f9b6d4",
+          "state": "SUCCEEDED",
+          "outcome": "PASS",
+          "ready_for_approval": true,
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "policy_bundle_version": 1,
+          "study_snapshot_version": 1,
+          "validation_run_ids": [
+            "8a3c6e1f-5b92-4d07-a4e8-2c6f9b1d3e75",
+            "9b4d7f2a-6c03-4e18-b5f9-3d7a0c2e4f86"
+          ]
+        }
+      },
+      "manifest_sha256": "4ca4b90cfaa761644b62a58b053699595d05b4fee2d99b6c919beb3091124d26",
+      "approvable": true,
+      "blockers": [],
+      "adjudications_required": [],
+      "latest_sequence": 0,
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": []
+    }
+  },
+  "client_approval_manifest_blocked": {
+    "request": "GET /v1/marketing/client-creatives/7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47/approval-manifest?channel_account_id=6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7  (the report failed: a cure claim, no disclosure)",
+    "status": 200,
+    "schema": "ApprovalManifestRead",
+    "body": {
+      "creative_kind": "client_creative",
+      "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+      "creative_version": 1,
+      "manifest": {
+        "manifest_schema": "approval-manifest-client-v1",
+        "creative": {
+          "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+          "version": 1,
+          "authors": [
+            "creator.demo"
+          ]
+        },
+        "content": {
+          "prompt": null,
+          "caption": "Adults aged 18 to 75 with high blood pressure may be able to join. This is a research study. Taking part is voluntary.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "facebook",
+          "post_format": "feed_image",
+          "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+          "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "s3_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo",
+          "mime_type": "image/png",
+          "size_bytes": 1482113,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [],
+        "media_authorizations": [
+          {
+            "upload_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+            "identifiable_person": "no",
+            "usage_authorization_ref": null,
+            "permitted_channels": [],
+            "authorization_expires_at": null
+          }
+        ],
+        "validation_report": {
+          "report_id": "b5e2d8a1-4c67-4f39-9a0d-7e3c1f6b2a58",
+          "content_sha256": "4b1f0c6e9a2d7385e1c4f6a0b9d2e8c7a5f3b1d9e6c4a2f0b8d7e5c3a1f9b6d4",
+          "state": "SUCCEEDED",
+          "outcome": "FAIL",
+          "ready_for_approval": false,
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "policy_bundle_version": 1,
+          "study_snapshot_version": 1,
+          "validation_run_ids": [
+            "8a3c6e1f-5b92-4d07-a4e8-2c6f9b1d3e75",
+            "9b4d7f2a-6c03-4e18-b5f9-3d7a0c2e4f86"
+          ]
+        }
+      },
+      "manifest_sha256": "9a9208f0fde7e0cd425f7aa2e2dc494ff7e9cb69944c8f1009faf61bfce93a7d",
+      "approvable": false,
+      "blockers": [
+        {
+          "code": "VALIDATION_FAILED",
+          "message": "The validation report failed. Fix the content and check it again.",
+          "input_kind": null,
+          "validation_run_id": null,
+          "rule_id": null
+        }
+      ],
+      "adjudications_required": [],
+      "latest_sequence": 0,
+      "irb_needed": null,
+      "irb_suspected": false,
+      "irb_flags": []
+    }
+  },
+  "client_approved": {
+    "request": "POST /v1/marketing/approvals {creative_kind: client_creative, creative_id, creative_version: 1, channel_account_id, manifest_sha256, decision: APPROVE, expected_sequence: 0}",
+    "status": 201,
+    "schema": "ApprovalRead",
+    "body": {
+      "approval_id": "2d7f4a1c-8e35-4b96-a0c2-5f9e3d1b7a64",
+      "creative_kind": "client_creative",
+      "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+      "creative_version": 1,
+      "sequence": 1,
+      "decision": "APPROVE",
+      "manifest_sha256": "4ca4b90cfaa761644b62a58b053699595d05b4fee2d99b6c919beb3091124d26",
+      "manifest": {
+        "manifest_schema": "approval-manifest-client-v1",
+        "creative": {
+          "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+          "version": 1,
+          "authors": [
+            "creator.demo"
+          ]
+        },
+        "content": {
+          "prompt": null,
+          "caption": "Adults aged 18 to 75 with high blood pressure may be able to join. This is a research study. Taking part is voluntary.",
+          "language": "en",
+          "script": null
+        },
+        "placement": {
+          "channel": "facebook",
+          "post_format": "feed_image",
+          "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+          "audience": null,
+          "site": null,
+          "destination_url": null
+        },
+        "asset": {
+          "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+          "checksum_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "s3_version_id": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo",
+          "mime_type": "image/png",
+          "size_bytes": 1482113,
+          "width_px": 1080,
+          "height_px": 1080
+        },
+        "study": {
+          "study_id": "5a1c3e7b-0d42-4f8e-9b61-2c7e4a9d1f03",
+          "snapshot_id": "c3e5a7b9-1d2f-4a6c-8e0b-3d5f7a9c1e24",
+          "snapshot_version": 1
+        },
+        "policy": {
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "version": 1
+        },
+        "validation_runs": [],
+        "media_authorizations": [
+          {
+            "upload_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+            "identifiable_person": "no",
+            "usage_authorization_ref": null,
+            "permitted_channels": [],
+            "authorization_expires_at": null
+          }
+        ],
+        "validation_report": {
+          "report_id": "b5e2d8a1-4c67-4f39-9a0d-7e3c1f6b2a58",
+          "content_sha256": "4b1f0c6e9a2d7385e1c4f6a0b9d2e8c7a5f3b1d9e6c4a2f0b8d7e5c3a1f9b6d4",
+          "state": "SUCCEEDED",
+          "outcome": "PASS",
+          "ready_for_approval": true,
+          "policy_bundle_id": "a1d4c7e2-8b3f-4e6a-9c5d-2f7b1e8a4c06",
+          "policy_bundle_version": 1,
+          "study_snapshot_version": 1,
+          "validation_run_ids": [
+            "8a3c6e1f-5b92-4d07-a4e8-2c6f9b1d3e75",
+            "9b4d7f2a-6c03-4e18-b5f9-3d7a0c2e4f86"
+          ]
+        }
+      },
+      "approver_sub": "reviewer-anand",
+      "approver_name": "Anand Rao",
+      "approver_roles": [
+        "reviewer"
+      ],
+      "reason": "Matches the approved study materials.",
+      "adjudications": [],
+      "permission_policy": {
+        "policy": "approval-permissions-v1",
+        "capability": "approval:decide",
+        "approver_roles": [
+          "reviewer"
+        ],
+        "separation_required": true,
+        "validity_days": 30
+      },
+      "expires_at": "2026-12-31T09:30:00Z",
+      "created_at": "2026-12-01T09:30:00Z",
+      "fresh": true,
+      "stale_reasons": [],
+      "invalidations": [],
+      "post_for_ad": false,
+      "irb": null
+    }
+  },
+  "client_publication_published": {
+    "request": "GET /v1/marketing/publications/{id} once the worker published it, after POST /v1/marketing/publications  {\"creative_kind\": \"client_creative\", \"creative_id\": \"7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47\", \"creative_version\": 1, \"approval_id\": \"2d7f4a1c-8e35-4b96-a0c2-5f9e3d1b7a64\", \"approval_manifest_hash\": \"4ca4b90cfaa761644b62a58b053699595d05b4fee2d99b6c919beb3091124d26\", \"channel_account_id\": \"6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7\", \"content_type\": \"image\", \"asset_id\": \"e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84\", \"publish_now\": true}",
+    "status": 200,
+    "schema": "PublicationRead",
+    "body": {
+      "publication_id": "8d1e4f7a-2b5c-4d8e-9f1a-3b6c9d2e5f8a",
+      "creative_kind": "client_creative",
+      "creative_id": "7c1e4b2a-9d36-4f58-a0e2-3b6c8d1f5a47",
+      "creative_version": 1,
+      "approval_id": "2d7f4a1c-8e35-4b96-a0c2-5f9e3d1b7a64",
+      "approval_manifest_hash": "4ca4b90cfaa761644b62a58b053699595d05b4fee2d99b6c919beb3091124d26",
+      "channel_account_id": "6f1d2c3b-4a5e-4f60-8b71-92a3b4c5d6e7",
+      "channel": "facebook",
+      "content_type": "image",
+      "asset_id": "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84",
+      "asset_ids": [
+        "e8d4f2a6-3b19-4c57-8f20-6a1d9c5e7b84"
+      ],
+      "state": "PUBLISHED",
+      "state_code": null,
+      "state_message": null,
+      "version": 5,
+      "publish_now": true,
+      "scheduled_local_time": null,
+      "timezone": null,
+      "dispatch_at": "2026-12-10T14:30:00Z",
+      "provider_post_id": "104567890123456_789012345678901",
+      "permalink_url": "https://www.facebook.com/104567890123456/posts/789012345678901",
+      "simulated": false,
+      "published_at": "2026-12-10T14:30:06Z",
+      "unknown_since": null,
+      "created_by": "publisher-sub-6f1d",
+      "created_at": "2026-12-02T10:15:00Z",
+      "updated_at": "2026-12-10T14:30:06Z",
+      "cancelled_at": null,
+      "residual_risk": "Meta may already show this post. It cannot be withdrawn from this app (removal is not built yet); remove it on the Facebook Page if needed.",
+      "attempts": [
+        {
+          "attempt_id": "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e",
+          "number": 1,
+          "state": "PUBLISHED",
+          "trigger": "create",
+          "due_at": "2026-12-10T14:30:00Z",
+          "validating_at": "2026-12-10T14:30:01Z",
+          "submitted_at": "2026-12-10T14:30:02Z",
+          "finished_at": "2026-12-10T14:30:06Z",
+          "due_to_submit_ms": 2140,
+          "provider_post_id": "104567890123456_789012345678901",
+          "provider_media_id": "789012345678900",
+          "provider_container_id": null,
+          "provider_child_ids": [],
+          "publish_requested_at": null,
+          "provider_trace_id": "AbCdEf123GhIjK",
+          "simulated": false,
+          "failure_code": null,
+          "failure_message": null,
+          "outcome_source": "submit",
+          "resolved_by": null,
+          "resolution_note": null,
+          "created_at": "2026-12-02T10:15:00Z"
+        }
+      ]
+    }
+  },
+  "client_publication_stale_after_edit": {
+    "request": "POST /v1/marketing/publications  (client_creative: the caption was replaced after approval)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_NOT_ALLOWED",
+      "message": "The approval no longer covers the creative as it is now. Get a new approval.",
+      "request_id": "req-9e0c1b2a3c4d",
+      "details": {
+        "reason": "APPROVAL_NOT_FRESH",
+        "approval_id": "2d7f4a1c-8e35-4b96-a0c2-5f9e3d1b7a64",
+        "decision": "APPROVE",
+        "stale_reasons": [
+          "CONTENT_CHANGED"
+        ]
+      },
       "retryable": false
     }
   }

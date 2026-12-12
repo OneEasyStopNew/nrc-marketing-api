@@ -55,10 +55,12 @@ _VERSIONED: Final[dict[int | str, dict[str, Any]]] = {
 
 
 async def get_validation_only_ports(
-    context_provider: ContextProviderDep, context_timeout: ContextTimeoutDep
+    context_provider: ContextProviderDep, context_timeout: ContextTimeoutDep, settings: SettingsDep
 ) -> ValidationOnlyPorts:
     """Validators, correction engine and generation handoff; tests override this."""
-    return ValidationOnlyPorts(validators=default_validators(context_provider, context_timeout))
+    return ValidationOnlyPorts(
+        validators=default_validators(context_provider, context_timeout, settings)
+    )
 
 
 PortsDep = Annotated[ValidationOnlyPorts, Depends(get_validation_only_ports)]

@@ -8,6 +8,7 @@
       "items": [
         {
           "publication_id": "8d1f3a5c-7e9b-4c2d-8f1a-3b5c7d9e1f2a",
+          "creative_kind": "creative",
           "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
           "creative_version": 2,
           "study_title": "[SYNTHETIC] Hypertension Study",
@@ -32,6 +33,7 @@
         },
         {
           "publication_id": "3f6a9c2e-1b4d-4e7f-8a0b-2c5d8e1f4a7b",
+          "creative_kind": "creative",
           "creative_id": "5d2c8e1a-7b3f-4a6d-9e0c-1b2a3c4d5e6f",
           "creative_version": 3,
           "study_title": "[SYNTHETIC] Hypertension Study",
@@ -56,6 +58,7 @@
         },
         {
           "publication_id": "c4e6a8b0-2d4f-4a6b-8c0d-2e4f6a8b0c2d",
+          "creative_kind": "creative",
           "creative_id": "9b1d3f5a-7c9e-4b2d-8f4a-6c8e0a2b4d6f",
           "creative_version": 1,
           "study_title": "[SYNTHETIC] Sleep Apnea Study",
@@ -102,6 +105,7 @@
       "items": [
         {
           "publication_id": "e2a4c6e8-0b2d-4f6a-8c0e-4a6c8e0b2d4f",
+          "creative_kind": "creative",
           "creative_id": "9b1d3f5a-7c9e-4b2d-8f4a-6c8e0a2b4d6f",
           "creative_version": 2,
           "study_title": "[SYNTHETIC] Sleep Apnea Study",

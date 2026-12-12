@@ -21,7 +21,7 @@ from app.models.validation_only import (
     WorkflowMode,
 )
 from app.schemas.common import ApiModel, CaptionText, PromptText, RequestModel
-from app.schemas.validations import CoverageGap, Finding, RuleResult
+from app.schemas.validations import CoverageGap, Finding, RuleResult, RuleResultValue
 
 # How many media items each format takes. A Story image takes one image, like a feed image.
 # A carousel format is not in PostFormat yet (NRC-32).
@@ -40,7 +40,8 @@ class ContentStatus(StrEnum):
 
 
 class ApprovalStatus(StrEnum):
-    # NRC-12 approvals are not wired to validation-only content yet, so nothing is ever approved.
+    # Validation itself never approves. The approval state (NRC-12) is in
+    # GET /client-creatives/{id}/approvals (effective), not in this field.
     NOT_REQUESTED = "NOT_REQUESTED"
 
 
@@ -191,6 +192,60 @@ class ClientCreativeVersionRead(ApiModel):
     created_at: datetime
 
 
+class RuleOverride(ApiModel):
+    """A component's own rule result that a recorded product decision overrode, kept as evidence.
+
+    The rule's entry in rule_results holds the result after the override; this holds what the
+    component itself reported, with its findings, and the decision that allowed the override.
+    """
+
+    rule_id: str
+    original_result: RuleResultValue
+    original_reason: str | None = None
+    findings: list[Finding] = Field(
+        default_factory=list, description="The component's own findings for this rule."
+    )
+    decision: str = Field(description="The recorded decision, with a link to where it is kept.")
+
+
+_OVERRIDES_DESCRIPTION: Final = (
+    "Rule results a recorded product decision overrode (the NRC-40 disclosure decision: a "
+    "disclosure rule approved for the caption or the image, found elsewhere in the content). "
+    "Each keeps the original result, reason and findings; they no longer count in the outcome."
+)
+
+
+class MediaCheck(ApiModel):
+    """One media item's own check inside a component: each image of the content, by position."""
+
+    position: int
+    asset_id: UUID
+    storage_version_id: str | None = Field(description=_STORAGE_VERSION_DESCRIPTION)
+    checksum_sha256: str
+    status: ComponentStatus
+    outcome: Outcome | None = Field(description="Set only when status is COMPLETED.")
+    detail: str | None = None
+    job_id: UUID | None = Field(
+        default=None, description="The NRC-8 image validation job while it runs, or that failed."
+    )
+    validation_run_id: UUID | None = Field(
+        default=None,
+        description="The stored NRC-8 image validation run, pinned to this asset, storage version "
+        "and checksum. Set when COMPLETED.",
+    )
+    ocr_engine_version: str | None = Field(
+        default=None, description="The engine that read the image's text."
+    )
+    rule_results: list[RuleResult] = Field(default_factory=list)
+    findings: list[Finding] = Field(
+        default_factory=list,
+        description="Text read from the image is evidence here: offending_excerpt, with "
+        "image_region and region_source ocr (or model_estimate for a vision finding).",
+    )
+    coverage_gaps: list[CoverageGap] = Field(default_factory=list)
+    overrides: list[RuleOverride] = Field(default_factory=list, description=_OVERRIDES_DESCRIPTION)
+
+
 class ComponentReport(ApiModel):
     component: ComponentKind
     mandatory: bool
@@ -201,6 +256,22 @@ class ComponentReport(ApiModel):
     rule_results: list[RuleResult]
     findings: list[Finding]
     coverage_gaps: list[CoverageGap]
+    media_checks: list[MediaCheck] = Field(
+        default_factory=list,
+        description="Per media item results (image: one per image, carousel order). The "
+        "component's outcome is the strictest of them.",
+    )
+    job_id: UUID | None = Field(
+        default=None,
+        description="Caption: the NRC-7 caption validation job that runs the model check of its "
+        "semantic rules, while it runs or once it stopped. Null when no model check was needed.",
+    )
+    validation_run_id: UUID | None = Field(
+        default=None,
+        description="Caption: the stored NRC-7 caption validation run it reports. Set when "
+        "COMPLETED from a worker run.",
+    )
+    overrides: list[RuleOverride] = Field(default_factory=list, description=_OVERRIDES_DESCRIPTION)
 
 
 class ReportBlocker(ApiModel):
@@ -254,7 +325,10 @@ class ClientCreativeRead(ApiModel):
     version: int = Field(description='Send as If-Match: "<version>" when changing it.')
     current: ClientCreativeVersionRead
     content_status: ContentStatus
-    approval_status: ApprovalStatus
+    approval_status: ApprovalStatus = Field(
+        description="Always NOT_REQUESTED: read GET /client-creatives/{id}/approvals (effective) "
+        "for the approval state of the current version."
+    )
     latest_report: ValidationReportSummary | None = Field(
         description="Newest report of the current version."
     )

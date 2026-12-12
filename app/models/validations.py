@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    CheckConstraint,
     DateTime,
     ForeignKeyConstraint,
     Index,
@@ -23,6 +24,7 @@ from app.models.enums import (
     ValidationInputKind,
     enum_column,
 )
+from app.models.jobs import CLIENT_RUN_KINDS, one_creative_check
 
 
 class ValidationRun(Base):
@@ -49,6 +51,23 @@ class ValidationRun(Base):
             name="fk_validation_runs_asset_id_assets",
         ),
         Index("ix_validation_runs_tenant_id_asset_id", "tenant_id", "asset_id"),
+        # An image or caption run of a validation-only creative (NRC-40) has a client creative
+        # version instead; exactly one of the two is set.
+        ForeignKeyConstraint(
+            ["tenant_id", "client_creative_id"],
+            ["client_creatives.tenant_id", "client_creatives.id"],
+        ),
+        ForeignKeyConstraint(
+            ["client_creative_id", "client_creative_version"],
+            ["client_creative_versions.creative_id", "client_creative_versions.version"],
+        ),
+        CheckConstraint(one_creative_check(CLIENT_RUN_KINDS), name="one_creative"),
+        Index(
+            "ix_validation_runs_tenant_id_client_creative",
+            "tenant_id",
+            "client_creative_id",
+            "client_creative_version",
+        ),
         # Latest run of one version and kind: the generation gate and the UI read it.
         Index(
             "ix_validation_runs_latest",
@@ -71,8 +90,11 @@ class ValidationRun(Base):
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     tenant_id: Mapped[UUID]
-    creative_id: Mapped[UUID]
-    creative_version: Mapped[int]
+    # NULL only for a validation-only creative's image or caption run (client_creative_* set).
+    creative_id: Mapped[UUID | None]
+    creative_version: Mapped[int | None]
+    client_creative_id: Mapped[UUID | None]
+    client_creative_version: Mapped[int | None]
     input_kind: Mapped[ValidationInputKind] = mapped_column(enum_column(ValidationInputKind))
     state: Mapped[ExecutionState] = mapped_column(enum_column(ExecutionState))
     outcome: Mapped[Outcome | None] = mapped_column(enum_column(Outcome))

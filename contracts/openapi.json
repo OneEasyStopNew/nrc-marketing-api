@@ -11554,6 +11554,257 @@
         }
       }
     },
+    "/v1/marketing/client-creatives/{creative_id}/approval-manifest": {
+      "get": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "What a reviewer approves for a validation-only post, and what blocks it",
+        "description": "NRC-40: a client's own post (validation-only creative) is approved like a generated one, on the exact version, for one channel account. Its manifest (approval-manifest-client-v1) has no prompt or brief; its evidence is validation_report, the version's newest valid report that checked exactly what the version holds. Approving needs that report finished, current (active policy) and ready_for_approval (PASS, no blockers): otherwise VALIDATION_MISSING, VALIDATION_STALE, VALIDATION_FAILED, VALIDATION_UNRESOLVED (needs review) or VALIDATION_INCOMPLETE blocks it, never adjudicable. Send it back in POST /approvals with creative_kind client_creative.",
+        "operationId": "get_client_approval_manifest",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Defaults to the current one.",
+              "title": "Version"
+            },
+            "description": "Defaults to the current one."
+          },
+          {
+            "name": "channel_account_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The channel account the post goes to.",
+              "title": "Channel Account Id"
+            },
+            "description": "The channel account the post goes to."
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalManifestRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Creative or version not found, or a channel account the caller can't use (not in their groups, not connected, another channel or tenant).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/client-creatives/{creative_id}/approvals": {
+      "get": {
+        "tags": [
+          "approvals"
+        ],
+        "summary": "Decision history and effective approval state of a validation-only post",
+        "description": "As GET /creatives/{id}/approvals, for a validation-only creative (NRC-40). An edit (a new version) makes its approval stale (CONTENT_CHANGED), and a new report for the approved version does too (VALIDATION_CHANGED).",
+        "operationId": "list_client_approvals",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "creative_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Creative Id"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        }
+      }
+    },
     "/v1/marketing/publications": {
       "post": {
         "tags": [
@@ -21053,6 +21304,11 @@
       },
       "ApprovalCreate": {
         "properties": {
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "client_creative: creative_id is a validation-only creative (/client-creatives, NRC-40), approved on its validation report.",
+            "default": "creative"
+          },
           "creative_id": {
             "type": "string",
             "format": "uuid",
@@ -21217,7 +21473,10 @@
         "properties": {
           "manifest_schema": {
             "type": "string",
-            "const": "approval-manifest-v1",
+            "enum": [
+              "approval-manifest-v1",
+              "approval-manifest-client-v1"
+            ],
             "title": "Manifest Schema",
             "default": "approval-manifest-v1"
           },
@@ -21269,7 +21528,18 @@
             },
             "type": "array",
             "title": "Media Authorizations",
-            "description": "Usage authorizations of uploaded media in the version: the upload behind an attached image (POST /creatives/{id}/media). Empty for a generated image."
+            "description": "Usage authorizations of uploaded media in the version: the upload behind an attached image (POST /creatives/{id}/media), or each upload of a validation-only version. Empty for a generated image."
+          },
+          "validation_report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ManifestValidationReport"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "approval-manifest-client-v1 only: the report the version is approved on (null while it has none). Absent from approval-manifest-v1."
           }
         },
         "type": "object",
@@ -21288,6 +21558,11 @@
       },
       "ApprovalManifestRead": {
         "properties": {
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "Which creative creative_id names.",
+            "default": "creative"
+          },
           "creative_id": {
             "type": "string",
             "format": "uuid",
@@ -21555,6 +21830,11 @@
             "type": "string",
             "format": "uuid",
             "title": "Approval Id"
+          },
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "Which creative creative_id names.",
+            "default": "creative"
           },
           "creative_id": {
             "type": "string",
@@ -23482,7 +23762,8 @@
             "$ref": "#/components/schemas/ContentStatus"
           },
           "approval_status": {
-            "$ref": "#/components/schemas/ApprovalStatus"
+            "$ref": "#/components/schemas/ApprovalStatus",
+            "description": "Always NOT_REQUESTED: read GET /client-creatives/{id}/approvals (effective) for the approval state of the current version."
           },
           "latest_report": {
             "anyOf": [
@@ -23780,6 +24061,48 @@
             },
             "type": "array",
             "title": "Coverage Gaps"
+          },
+          "media_checks": {
+            "items": {
+              "$ref": "#/components/schemas/MediaCheck"
+            },
+            "type": "array",
+            "title": "Media Checks",
+            "description": "Per media item results (image: one per image, carousel order). The component's outcome is the strictest of them."
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id",
+            "description": "Caption: the NRC-7 caption validation job that runs the model check of its semantic rules, while it runs or once it stopped. Null when no model check was needed."
+          },
+          "validation_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Run Id",
+            "description": "Caption: the stored NRC-7 caption validation run it reports. Set when COMPLETED from a worker run."
+          },
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/RuleOverride"
+            },
+            "type": "array",
+            "title": "Overrides",
+            "description": "Rule results a recorded product decision overrode (the NRC-40 disclosure decision: a disclosure rule approved for the caption or the image, found elsewhere in the content). Each keeps the original result, reason and findings; they no longer count in the outcome."
           }
         },
         "type": "object",
@@ -24758,6 +25081,15 @@
           "kind"
         ],
         "title": "CreativeJobCreate"
+      },
+      "CreativeKind": {
+        "type": "string",
+        "enum": [
+          "creative",
+          "client_creative"
+        ],
+        "title": "CreativeKind",
+        "description": "Which creative an approval or publication is for, and so which table creative_id names."
       },
       "CreativeOrigin": {
         "type": "string",
@@ -27871,8 +28203,16 @@
       "ManifestContent": {
         "properties": {
           "prompt": {
-            "type": "string",
-            "title": "Prompt"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt",
+            "description": "The generation prompt; null for a validation-only creative (nothing is generated)."
           },
           "caption": {
             "anyOf": [
@@ -28086,12 +28426,27 @@
             "title": "Study Id"
           },
           "snapshot_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Snapshot Id"
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Id",
+            "description": "The approved snapshot the version was written against. Null only for a validation-only version made while the study had none (it can't be approved)."
           },
           "snapshot_version": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Snapshot Version"
           }
         },
@@ -28102,6 +28457,93 @@
           "snapshot_version"
         ],
         "title": "ManifestStudy"
+      },
+      "ManifestValidationReport": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Report Id"
+          },
+          "content_sha256": {
+            "type": "string",
+            "title": "Content Sha256"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ExecutionState"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ready_for_approval": {
+            "type": "boolean",
+            "title": "Ready For Approval"
+          },
+          "policy_bundle_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Bundle Id"
+          },
+          "policy_bundle_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Bundle Version"
+          },
+          "study_snapshot_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Study Snapshot Version"
+          },
+          "validation_run_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Validation Run Ids",
+            "description": "The stored NRC-7 caption and NRC-8 image runs the report used, sorted."
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "content_sha256",
+          "state",
+          "outcome",
+          "ready_for_approval",
+          "policy_bundle_id",
+          "policy_bundle_version",
+          "study_snapshot_version",
+          "validation_run_ids"
+        ],
+        "title": "ManifestValidationReport",
+        "description": "The validation report a validation-only version is approved on (NRC-40): the newest valid\nreport of the version that checked exactly what the version holds (content hash and pins)."
       },
       "ManifestValidationRun": {
         "properties": {
@@ -28337,6 +28779,139 @@
           "identifiable_person"
         ],
         "title": "MediaAuthorizationInput"
+      },
+      "MediaCheck": {
+        "properties": {
+          "position": {
+            "type": "integer",
+            "title": "Position"
+          },
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id"
+          },
+          "storage_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Version Id",
+            "description": "The stored object version (S3 version id) that is pinned. Null when storage kept no version; such content is never ready for approval (STORAGE_VERSION_MISSING)."
+          },
+          "checksum_sha256": {
+            "type": "string",
+            "title": "Checksum Sha256"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ComponentStatus"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Outcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set only when status is COMPLETED."
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id",
+            "description": "The NRC-8 image validation job while it runs, or that failed."
+          },
+          "validation_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation Run Id",
+            "description": "The stored NRC-8 image validation run, pinned to this asset, storage version and checksum. Set when COMPLETED."
+          },
+          "ocr_engine_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ocr Engine Version",
+            "description": "The engine that read the image's text."
+          },
+          "rule_results": {
+            "items": {
+              "$ref": "#/components/schemas/RuleResult"
+            },
+            "type": "array",
+            "title": "Rule Results"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "type": "array",
+            "title": "Findings",
+            "description": "Text read from the image is evidence here: offending_excerpt, with image_region and region_source ocr (or model_estimate for a vision finding)."
+          },
+          "coverage_gaps": {
+            "items": {
+              "$ref": "#/components/schemas/CoverageGap"
+            },
+            "type": "array",
+            "title": "Coverage Gaps"
+          },
+          "overrides": {
+            "items": {
+              "$ref": "#/components/schemas/RuleOverride"
+            },
+            "type": "array",
+            "title": "Overrides",
+            "description": "Rule results a recorded product decision overrode (the NRC-40 disclosure decision: a disclosure rule approved for the caption or the image, found elsewhere in the content). Each keeps the original result, reason and findings; they no longer count in the outcome."
+          }
+        },
+        "type": "object",
+        "required": [
+          "position",
+          "asset_id",
+          "storage_version_id",
+          "checksum_sha256",
+          "status",
+          "outcome"
+        ],
+        "title": "MediaCheck",
+        "description": "One media item's own check inside a component: each image of the content, by position."
       },
       "MediaItem": {
         "properties": {
@@ -31702,6 +32277,11 @@
             ],
             "title": "Timezone"
           },
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "client_creative: creative_id is a validation-only creative (/client-creatives, NRC-40) approved with creative_kind client_creative.",
+            "default": "creative"
+          },
           "creative_id": {
             "type": "string",
             "format": "uuid",
@@ -31810,6 +32390,11 @@
             "type": "string",
             "format": "uuid",
             "title": "Publication Id"
+          },
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "Which creative creative_id names: client_creative for a validation-only post (NRC-40).",
+            "default": "creative"
           },
           "creative_id": {
             "type": "string",
@@ -31934,6 +32519,11 @@
             "type": "string",
             "format": "uuid",
             "title": "Publication Id"
+          },
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "Which creative creative_id names.",
+            "default": "creative"
           },
           "creative_id": {
             "type": "string",
@@ -32481,6 +33071,11 @@
             "type": "string",
             "format": "uuid",
             "title": "Publication Id"
+          },
+          "creative_kind": {
+            "$ref": "#/components/schemas/CreativeKind",
+            "description": "Which creative creative_id names.",
+            "default": "creative"
           },
           "creative_id": {
             "type": "string",
@@ -33692,6 +34287,49 @@
           "unable_to_assess"
         ],
         "title": "RuleIssue"
+      },
+      "RuleOverride": {
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "title": "Rule Id"
+          },
+          "original_result": {
+            "$ref": "#/components/schemas/RuleResultValue"
+          },
+          "original_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Reason"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            },
+            "type": "array",
+            "title": "Findings",
+            "description": "The component's own findings for this rule."
+          },
+          "decision": {
+            "type": "string",
+            "title": "Decision",
+            "description": "The recorded decision, with a link to where it is kept."
+          }
+        },
+        "type": "object",
+        "required": [
+          "rule_id",
+          "original_result",
+          "decision"
+        ],
+        "title": "RuleOverride",
+        "description": "A component's own rule result that a recorded product decision overrode, kept as evidence.\n\nThe rule's entry in rule_results holds the result after the override; this holds what the\ncomponent itself reported, with its findings, and the decision that allowed the override."
       },
       "RuleResult": {
         "properties": {

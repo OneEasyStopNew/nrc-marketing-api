@@ -342,9 +342,10 @@ async def _inputs(db: AsyncSession, job: Job) -> tuple[validations.Target, Polic
     version = validations.pinned_policy_version(job)
     if version is None:
         raise ValidationJobError("The job has no readable policy version.")
+    creative_id, creative_version = validations.creative_of(job)
     try:
         target = await validations.load_target(
-            db, (Creative.tenant_id == job.tenant_id,), job.creative_id, job.creative_version
+            db, (Creative.tenant_id == job.tenant_id,), creative_id, creative_version
         )
         policy = await policies.get_policy_version(db, job.tenant_id, version)
     except AppError:

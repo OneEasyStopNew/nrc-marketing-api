@@ -39,6 +39,7 @@ from app.models import (
 from app.models.enums import (
     ApprovalDecision,
     Channel,
+    CreativeKind,
     IdentifiablePerson,
     PostFormat,
     UploadPurpose,
@@ -114,6 +115,7 @@ class Clearance:
     placement: DispatchPlacement
     # The approved manifest's post format (feed or Story).
     post_format: PostFormat = PostFormat.FEED_IMAGE
+    creative_kind: CreativeKind = CreativeKind.CREATIVE
 
 
 @dataclass

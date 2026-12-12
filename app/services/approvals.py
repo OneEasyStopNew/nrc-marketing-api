@@ -6,6 +6,10 @@ the manifest under a row lock on the creative (FOR UPDATE) and a shared lock on 
 (the decision then sees it and is refused) or waits until it is committed (and then invalidates
 it). Approvals are never updated: staleness is computed when read and recorded as
 approval_invalidations by the edit, the next decision, the reconcile and the dispatch guard.
+
+The creative is a generated one (creatives) or a validation-only one (client_creatives, NRC-40):
+the same decisions, history, invalidation and dispatch guard cover both. A validation-only
+version is judged on its validation report (app.services.approval_gate_client).
 """
 
 from collections import defaultdict
@@ -16,7 +20,7 @@ from types import MappingProxyType
 from typing import Final, Self
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.access import Capability, TenantContext
@@ -32,11 +36,17 @@ from app.core.errors import (
     NotFoundError,
     SelfApprovalError,
 )
-from app.models import Approval, ApprovalInvalidation, ChannelAccount, Creative
+from app.models import Approval, ApprovalInvalidation, ChannelAccount, ClientCreative, Creative
 from app.models.channel_accounts import AccountChannel
-from app.models.enums import ApprovalDecision, Channel, InvalidationSource, PostFormat, StaleReason
+from app.models.enums import (
+    ApprovalDecision,
+    Channel,
+    CreativeKind,
+    InvalidationSource,
+    PostFormat,
+    StaleReason,
+)
 from app.schemas.approvals import (
-    MANIFEST_SCHEMA,
     Adjudication,
     AdjudicationCreate,
     ApprovalBlocker,
@@ -67,11 +77,14 @@ from app.services.approval_gate import (
     stale_findings,
     with_channel_account,
 )
+from app.services.approval_gate_client import client_version_state, report_irb_flags
 from app.services.approval_invalidations import StaleFinding, record, record_many
 from app.services.approval_placement import DispatchPlacement, placement_refusal
 from app.services.channel_accounts import PUBLISHABLE
+from app.services.creative_owners import owner_columns, owner_of
 from app.services.creatives import visible_to
 from app.services.study_locks import share_study_lock
+from app.services.validation_only import versions as client_versions
 
 DECIDE_ROUTE: Final = "POST /approvals"
 IRB_DATE_IN_FUTURE: Final = "irb_date_in_future"
@@ -110,14 +123,18 @@ class DispatchClearance:
     asset_ids: tuple[UUID, ...]
     placement: DispatchPlacement
     post_format: PostFormat
+    # Which creative creative_id names (a validation-only one since NRC-40).
+    creative_kind: CreativeKind = CreativeKind.CREATIVE
 
     @classmethod
     def of(cls, approval: Approval, manifest: ApprovalManifest) -> Self:
         asset_ids = () if manifest.asset is None else (manifest.asset.asset_id,)
+        owner = owner_of(approval)
         return cls(
             approval_id=approval.id,
-            creative_id=approval.creative_id,
-            creative_version=approval.creative_version,
+            creative_id=owner.creative_id,
+            creative_version=owner.version,
+            creative_kind=owner.kind,
             manifest_sha256=approval.manifest_sha256,
             asset_id=asset_ids[0] if asset_ids else None,
             asset_ids=asset_ids,
@@ -128,6 +145,12 @@ class DispatchClearance:
 
 def utc_now() -> datetime:
     return datetime.now(tz=UTC)
+
+
+def _decisions_of(kind: CreativeKind, creative_id: UUID) -> ColumnElement[bool]:
+    if kind is CreativeKind.CLIENT_CREATIVE:
+        return Approval.client_creative_id == creative_id
+    return Approval.creative_id == creative_id
 
 
 def review_date(now: datetime) -> date:
@@ -195,6 +218,7 @@ async def get_manifest(
     now: datetime,
     *,
     channel_account_id: UUID | None = None,
+    kind: CreativeKind = CreativeKind.CREATIVE,
 ) -> ApprovalManifestRead:
     """The manifest a reviewer approves for one channel account, its hash, and what blocks
     approving it (PLACEMENT_MISSING without an account).
@@ -203,27 +227,34 @@ async def get_manifest(
         NotFoundError: no such creative or version visible to the caller, or a channel account
             the caller can't use (see _check_channel_account).
     """
-    creative = await _visible_creative(db, ctx, creative_id)
+    creative = await _visible_creative(db, ctx, kind, creative_id)
     state = await _version_state(
+        db,
         StateLoader(db, ctx.tenant_id),
+        kind,
         creative_id,
         creative.current_version if version is None else version,
     )
     await _check_channel_account(db, ctx, channel_account_id, state.manifest.placement.channel)
     state = with_channel_account(state, channel_account_id)
     evaluation = _decision_gate(state, now)
-    latest = await _latest_decision(db, ctx.tenant_id, creative_id)
+    latest = await _latest_decision(db, ctx.tenant_id, kind, creative_id)
     # The runs the manifest names, so the notice is about exactly what the reviewer approves.
-    irb_flags = [
-        ReviewIrbFlag(
-            input_kind=run.input_kind,
-            validation_run_id=run.validation_run_id,
-            irb_flag=state.runs[run.input_kind].irb_flag,
-        )
-        for run in state.manifest.validation_runs
-        if run.input_kind in state.runs
-    ]
+    irb_flags = (
+        await report_irb_flags(db, ctx.tenant_id, state.manifest.validation_report)
+        if kind is CreativeKind.CLIENT_CREATIVE
+        else [
+            ReviewIrbFlag(
+                input_kind=run.input_kind,
+                validation_run_id=run.validation_run_id,
+                irb_flag=state.runs[run.input_kind].irb_flag,
+            )
+            for run in state.manifest.validation_runs
+            if run.input_kind in state.runs
+        ]
+    )
     return ApprovalManifestRead(
+        creative_kind=kind,
         creative_id=creative_id,
         creative_version=state.manifest.creative.version,
         manifest=state.manifest,
@@ -270,10 +301,11 @@ async def decide(
     if existing_id is not None:
         return await get_approval(db, ctx, existing_id, now), True
 
-    creative = await _lock_creative(db, ctx, body.creative_id)
+    kind = body.creative_kind
+    creative = await _lock_creative(db, ctx, kind, body.creative_id)
     await share_study_lock(db, creative.study_id)
     version_state = await _version_state(
-        StateLoader(db, ctx.tenant_id), body.creative_id, body.creative_version
+        db, StateLoader(db, ctx.tenant_id), kind, body.creative_id, body.creative_version
     )
     await _check_channel_account(
         db, ctx, body.channel_account_id, version_state.manifest.placement.channel
@@ -292,7 +324,7 @@ async def decide(
             details={"manifest_sha256": sha, "current_version": state.current_version}
         )
     evaluation = _decision_gate(state, now)
-    latest = await _latest_decision(db, ctx.tenant_id, body.creative_id)
+    latest = await _latest_decision(db, ctx.tenant_id, kind, body.creative_id)
     if latest is not None and await _repeats(db, latest, body, ctx, sha, evaluation, now):
         recorded = _AdDetails.of_row(latest)
         if recorded != post_for_ad:
@@ -324,12 +356,11 @@ async def decide(
     approval = Approval(
         id=uuid4(),
         tenant_id=ctx.tenant_id,
-        creative_id=body.creative_id,
-        creative_version=body.creative_version,
+        **owner_columns(kind, body.creative_id, body.creative_version),
         sequence=latest_sequence + 1,
         decision=body.decision,
         manifest=state.manifest.model_dump(mode="json"),
-        manifest_schema=MANIFEST_SCHEMA,
+        manifest_schema=state.manifest.manifest_schema,
         manifest_sha256=sha,
         approver_sub=ctx.principal.sub,
         approver_roles=sorted(role.value for role in ctx.roles),
@@ -370,20 +401,17 @@ async def get_approval(
         NotFoundError: no such decision visible to the caller.
     """
     approval = await db.scalar(
-        select(Approval)
-        .join(
-            Creative,
-            (Creative.tenant_id == Approval.tenant_id) & (Creative.id == Approval.creative_id),
-        )
-        .where(*visible_to(ctx), Approval.id == approval_id)
+        select(Approval).where(Approval.tenant_id == ctx.tenant_id, Approval.id == approval_id)
     )
     if approval is None:
         raise NotFoundError("Approval not found.")
-    creative = await _visible_creative(db, ctx, approval.creative_id)
+    owner = owner_of(approval)
+    # A creative in a study the caller can't use: 404, like an unknown id.
+    creative = await _visible_creative(db, ctx, owner.kind, owner.creative_id, missing="Approval")
     current = await _version_state(
-        StateLoader(db, ctx.tenant_id), approval.creative_id, creative.current_version
+        db, StateLoader(db, ctx.tenant_id), owner.kind, owner.creative_id, creative.current_version
     )
-    latest = await _latest_decision(db, ctx.tenant_id, approval.creative_id)
+    latest = await _latest_decision(db, ctx.tenant_id, owner.kind, owner.creative_id)
     latest_sequence = 0 if latest is None else latest.sequence
     [read] = await _reads(db, ctx, [approval], current, latest_sequence, now)
     return read
@@ -397,19 +425,20 @@ async def list_approvals(
     before: int | None,
     limit: int,
     now: datetime,
+    kind: CreativeKind = CreativeKind.CREATIVE,
 ) -> ApprovalHistory:
     """Decision history, newest first, with the creative's effective approval state.
 
     Raises:
         NotFoundError: no such creative visible to the caller.
     """
-    creative = await _visible_creative(db, ctx, creative_id)
+    creative = await _visible_creative(db, ctx, kind, creative_id)
     current = await _version_state(
-        StateLoader(db, ctx.tenant_id), creative_id, creative.current_version
+        db, StateLoader(db, ctx.tenant_id), kind, creative_id, creative.current_version
     )
     query = (
         select(Approval)
-        .where(Approval.tenant_id == ctx.tenant_id, Approval.creative_id == creative_id)
+        .where(Approval.tenant_id == ctx.tenant_id, _decisions_of(kind, creative_id))
         .order_by(Approval.sequence.desc())
         .limit(limit + 1)
     )
@@ -417,7 +446,7 @@ async def list_approvals(
         query = query.where(Approval.sequence < before)
     rows = list(await db.scalars(query))
     page = rows[:limit]
-    latest = await _latest_decision(db, ctx.tenant_id, creative_id)
+    latest = await _latest_decision(db, ctx.tenant_id, kind, creative_id)
     latest_sequence = 0 if latest is None else latest.sequence
     shown = list(page)
     if latest is not None and all(item.id != latest.id for item in page):
@@ -445,8 +474,8 @@ async def assert_dispatch_allowed(
     Locks the creative row (FOR UPDATE) and shares the study lock, so no edit or study closure
     can commit until the caller's transaction ends: the caller records the dispatch in the same
     transaction and commits. The session must be bound to the tenant and its role needs UPDATE
-    on creatives (marketing_app has it; NRC-14 must grant the worker the same if it dispatches
-    from there).
+    on creatives and client_creatives (marketing_app has it; the worker has updated_at since
+    d8a41f6c2b37 and c9e4b7a1d3f6).
 
     Freshness is judged at the time read from clock once the locks are held, right before the
     check, so expiry while waiting for a lock counts. now, when given, is the caller's dispatch
@@ -473,7 +502,8 @@ async def assert_dispatch_allowed(
     )
     if approval is None:
         raise NotFoundError("Approval not found.")
-    creative = await _locked_row(db, tenant_id, approval.creative_id)
+    owner = owner_of(approval)
+    creative = await _locked_row(db, tenant_id, owner.kind, owner.creative_id)
     await share_study_lock(db, creative.study_id)
     details: dict[str, object] = {
         "approval_id": str(approval.id),
@@ -483,9 +513,9 @@ async def assert_dispatch_allowed(
     if approval.decision is not ApprovalDecision.APPROVE:
         raise ApprovalNotFreshError("This decision is not an approval.", details=details)
     current = await _version_state(
-        StateLoader(db, tenant_id), approval.creative_id, creative.current_version
+        db, StateLoader(db, tenant_id), owner.kind, owner.creative_id, creative.current_version
     )
-    latest = await _latest_decision(db, tenant_id, approval.creative_id)
+    latest = await _latest_decision(db, tenant_id, owner.kind, owner.creative_id)
     recorded = (await _invalidations(db, tenant_id, [approval.id])).get(approval.id, [])
     # Sampled only now: the time spent queued behind the locks above must count.
     checked_at = clock() if now is None else max(now, clock())
@@ -562,7 +592,40 @@ async def _reconcile_batch(
     batch: Sequence[Approval],
     now: datetime,
 ) -> int:
-    creative_ids = {approval.creative_id for approval in batch}
+    owners = {approval.id: owner_of(approval) for approval in batch}
+    found = await _reconcile_generated(
+        db,
+        loader,
+        tenant_id,
+        [a for a in batch if owners[a.id].kind is CreativeKind.CREATIVE],
+        now,
+    )
+    # Validation-only approvals one creative at a time: few, client posts are approved rarely.
+    for approval in batch:
+        owner = owners[approval.id]
+        if owner.kind is CreativeKind.CREATIVE:
+            continue
+        creative = await _locked_row(db, tenant_id, owner.kind, owner.creative_id, lock=False)
+        current = await _version_state(
+            db, loader, owner.kind, owner.creative_id, creative.current_version
+        )
+        latest = await _latest_decision(db, tenant_id, owner.kind, owner.creative_id)
+        sequence = 0 if latest is None else latest.sequence
+        found.append((approval.id, _findings(approval, current, sequence, now)))
+    return await record_many(db, tenant_id, found, InvalidationSource.RECONCILE)
+
+
+async def _reconcile_generated(
+    db: AsyncSession,
+    loader: StateLoader,
+    tenant_id: UUID,
+    batch: Sequence[Approval],
+    now: datetime,
+) -> list[tuple[UUID, Sequence[StaleFinding]]]:
+    if not batch:
+        return []
+    keys = {approval.id: owner_of(approval).creative_id for approval in batch}
+    creative_ids = set(keys.values())
     heads = await db.execute(
         select(Creative.id, Creative.current_version).where(
             Creative.tenant_id == tenant_id, Creative.id.in_(creative_ids)
@@ -577,19 +640,18 @@ async def _reconcile_batch(
     latest_sequences = {creative_id: sequence for creative_id, sequence in latest}
     # One set-based load for the whole batch (PY-72): a fixed number of statements per batch.
     states = await loader.version_states(set(current_versions.items()))
-    found = [
+    return [
         (
             approval.id,
             _findings(
                 approval,
-                states[(approval.creative_id, current_versions[approval.creative_id])],
-                latest_sequences[approval.creative_id],
+                states[(keys[approval.id], current_versions[keys[approval.id]])],
+                latest_sequences[keys[approval.id]],
                 now,
             ),
         )
         for approval in batch
     ]
-    return await record_many(db, tenant_id, found, InvalidationSource.RECONCILE)
 
 
 def _findings(
@@ -721,11 +783,13 @@ async def _reads(
             live = _findings(approval, current, latest_sequence, now)
             reasons = _ordered({f.reason for f in live} | set(reasons))
             fresh = not reasons
+        owner = owner_of(approval)
         reads.append(
             ApprovalRead(
                 approval_id=approval.id,
-                creative_id=approval.creative_id,
-                creative_version=approval.creative_version,
+                creative_kind=owner.kind,
+                creative_id=owner.creative_id,
+                creative_version=owner.version,
                 sequence=approval.sequence,
                 decision=approval.decision,
                 manifest_sha256=approval.manifest_sha256,
@@ -798,18 +862,25 @@ def _ordered(reasons: Iterable[StaleReason]) -> list[StaleReason]:
     return sorted(set(reasons), key=_REASON_ORDER.index)
 
 
-async def _latest_decision(db: AsyncSession, tenant_id: UUID, creative_id: UUID) -> Approval | None:
+async def _latest_decision(
+    db: AsyncSession, tenant_id: UUID, kind: CreativeKind, creative_id: UUID
+) -> Approval | None:
     approval: Approval | None = await db.scalar(
         select(Approval)
-        .where(Approval.tenant_id == tenant_id, Approval.creative_id == creative_id)
+        .where(Approval.tenant_id == tenant_id, _decisions_of(kind, creative_id))
         .order_by(Approval.sequence.desc())
         .limit(1)
     )
     return approval
 
 
-async def _version_state(loader: StateLoader, creative_id: UUID, version: int) -> VersionState:
-    state = await loader.version_state(creative_id, version)
+async def _version_state(
+    db: AsyncSession, loader: StateLoader, kind: CreativeKind, creative_id: UUID, version: int
+) -> VersionState:
+    if kind is CreativeKind.CLIENT_CREATIVE:
+        state = await client_version_state(db, loader, loader.tenant_id, creative_id, version)
+    else:
+        state = await loader.version_state(creative_id, version)
     if state is None:
         raise NotFoundError("Creative version not found.")
     return state
@@ -841,25 +912,47 @@ async def _check_channel_account(
         raise NotFoundError("Channel account not found.")
 
 
-async def _visible_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) -> _Creative:
+def _head(kind: CreativeKind) -> type[Creative] | type[ClientCreative]:
+    # The creative's mutable header row (current_version, study_id), which edits lock too.
+    return ClientCreative if kind is CreativeKind.CLIENT_CREATIVE else Creative
+
+
+def _visible(ctx: TenantContext, kind: CreativeKind) -> tuple[ColumnElement[bool], ...]:
+    if kind is CreativeKind.CLIENT_CREATIVE:
+        return client_versions.visible_to(ctx)
+    return visible_to(ctx)
+
+
+async def _visible_creative(
+    db: AsyncSession,
+    ctx: TenantContext,
+    kind: CreativeKind,
+    creative_id: UUID,
+    *,
+    missing: str = "Creative",
+) -> _Creative:
+    head = _head(kind)
     row = (
         await db.execute(
-            select(Creative.current_version, Creative.study_id).where(
-                *visible_to(ctx), Creative.id == creative_id
+            select(head.current_version, head.study_id).where(
+                *_visible(ctx, kind), head.id == creative_id
             )
         )
     ).one_or_none()
     if row is None:
-        raise NotFoundError("Creative not found.")
+        raise NotFoundError(f"{missing} not found.")
     return _Creative(row.current_version, row.study_id)
 
 
-async def _lock_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID) -> _Creative:
+async def _lock_creative(
+    db: AsyncSession, ctx: TenantContext, kind: CreativeKind, creative_id: UUID
+) -> _Creative:
     # Held until commit: an edit of this creative waits for the decision, and vice versa.
+    head = _head(kind)
     row = (
         await db.execute(
-            select(Creative.current_version, Creative.study_id)
-            .where(*visible_to(ctx), Creative.id == creative_id)
+            select(head.current_version, head.study_id)
+            .where(*_visible(ctx, kind), head.id == creative_id)
             .with_for_update()
         )
     ).one_or_none()
@@ -868,12 +961,12 @@ async def _lock_creative(db: AsyncSession, ctx: TenantContext, creative_id: UUID
     return _Creative(row.current_version, row.study_id)
 
 
-async def _locked_row(db: AsyncSession, tenant_id: UUID, creative_id: UUID) -> _Creative:
-    row = (
-        await db.execute(
-            select(Creative.current_version, Creative.study_id)
-            .where(Creative.tenant_id == tenant_id, Creative.id == creative_id)
-            .with_for_update()
-        )
-    ).one()
+async def _locked_row(
+    db: AsyncSession, tenant_id: UUID, kind: CreativeKind, creative_id: UUID, *, lock: bool = True
+) -> _Creative:
+    head = _head(kind)
+    query = select(head.current_version, head.study_id).where(
+        head.tenant_id == tenant_id, head.id == creative_id
+    )
+    row = (await db.execute(query.with_for_update() if lock else query)).one()
     return _Creative(row.current_version, row.study_id)

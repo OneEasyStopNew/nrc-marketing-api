@@ -14,7 +14,7 @@ from types import MappingProxyType
 from typing import Final
 from uuid import UUID, uuid4
 
-from sqlalchemy import ColumnElement, Select, exists, func, select, update
+from sqlalchemy import ColumnElement, Select, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,6 +33,8 @@ from app.core.errors import (
 )
 from app.models import (
     ChannelAccount,
+    ClientCreative,
+    ClientCreativeVersion,
     Creative,
     CreativeVersion,
     IdempotencyRecord,
@@ -41,10 +43,11 @@ from app.models import (
     Publication,
     PublicationAttempt,
     PublicationItem,
+    StudySnapshot,
     TenantPublishingPause,
 )
 from app.models.channel_accounts import AccountChannel
-from app.models.enums import Channel, ExecutionState
+from app.models.enums import Channel, CreativeKind, ExecutionState
 from app.models.publications import (
     PUBLICATION_JOB_KIND,
     RESOLUTION_NOTE_MAX_CHARS,
@@ -78,6 +81,7 @@ from app.services.approval_placement import (
     approved_content_type,
     placement_refusal,
 )
+from app.services.creative_owners import Owner, owner_columns, owner_of
 from app.services.paging import newest_first_page
 from app.services.publication_approval import ApprovalClearance, ApprovalGuard
 from app.services.publication_checks import (
@@ -88,6 +92,7 @@ from app.services.publication_checks import (
     blocked,
     check_content,
 )
+from app.services.validation_only import versions as client_versions
 
 logger = logging.getLogger(__name__)
 
@@ -213,12 +218,22 @@ async def publication_placement(
         approved_channel = Channel(channel.value)
     except ValueError:
         raise blocked(BlockReason.CHANNEL_NOT_SUPPORTED, channel=channel.value) from None
+    owner = target_of(publication)
+    if owner.kind is CreativeKind.CLIENT_CREATIVE:
+        # A validation-only post has no brief: no audience, site or link (NRC-40).
+        return DispatchPlacement(
+            channel=approved_channel,
+            channel_account_id=publication.channel_account_id,
+            audience=None,
+            site=None,
+            destination_url=None,
+        )
     brief = (
         await db.execute(
             select(CreativeVersion.audience, CreativeVersion.site).where(
                 CreativeVersion.tenant_id == tenant_id,
-                CreativeVersion.creative_id == publication.creative_id,
-                CreativeVersion.version == publication.creative_version,
+                CreativeVersion.creative_id == owner.creative_id,
+                CreativeVersion.version == owner.version,
             )
         )
     ).one_or_none()
@@ -269,15 +284,18 @@ async def check_approval(
         raise PublicationBlockedError(
             error.code, MESSAGES[reason], dict(error.details or {})
         ) from None
+    owner = target_of(publication)
     cleared = (
+        clearance.creative_kind,
         clearance.creative_id,
         clearance.creative_version,
         clearance.manifest_sha256,
         tuple(clearance.asset_ids),
     )
     wanted = (
-        publication.creative_id,
-        publication.creative_version,
+        owner.kind,
+        owner.creative_id,
+        owner.version,
         publication.approval_manifest_hash,
         asset_ids,
     )
@@ -320,6 +338,55 @@ def _approved_content_type(
             approved_content_types=sorted(kind.value for kind in covered),
         )
     return content_type
+
+
+def target_of(publication: Publication | PublicationCreate) -> Owner:
+    """The creative version a publication (or a request for one) is for, of either kind."""
+    if isinstance(publication, PublicationCreate):
+        return Owner(
+            publication.creative_kind, publication.creative_id, publication.creative_version
+        )
+    return owner_of(publication)
+
+
+async def _snapshot_of(
+    db: AsyncSession, ctx: TenantContext, data: PublicationCreate
+) -> tuple[UUID, int]:
+    """The study snapshot the version was written against, for the carrier job.
+
+    Raises:
+        NotFoundError: the creative is not visible to the caller.
+        PublicationNotAllowedError: a validation-only version written without a snapshot (its
+            report can't pass, so its approval can't exist either).
+    """
+    if data.creative_kind is CreativeKind.CREATIVE:
+        creative = await creatives.get_creative(db, ctx, data.creative_id)
+        return creative.study_snapshot_id, creative.study_snapshot_version
+    row = (
+        await db.execute(
+            select(ClientCreativeVersion.study_snapshot_id, StudySnapshot.version)
+            .join(
+                ClientCreative,
+                (ClientCreative.tenant_id == ClientCreativeVersion.tenant_id)
+                & (ClientCreative.id == ClientCreativeVersion.creative_id),
+            )
+            .outerjoin(
+                StudySnapshot,
+                (StudySnapshot.tenant_id == ClientCreativeVersion.tenant_id)
+                & (StudySnapshot.id == ClientCreativeVersion.study_snapshot_id),
+            )
+            .where(
+                *client_versions.visible_to(ctx),
+                ClientCreativeVersion.creative_id == data.creative_id,
+                ClientCreativeVersion.version == data.creative_version,
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        raise NotFoundError("Creative not found.")
+    if row.study_snapshot_id is None or row.version is None:
+        raise _not_allowed(blocked(BlockReason.VALIDATION_NOT_CURRENT, status="STUDY_CHANGED"))
+    return row.study_snapshot_id, row.version
 
 
 async def _replayed(db: AsyncSession, tenant_id: UUID, key: str, fingerprint: str) -> UUID | None:
@@ -444,7 +511,7 @@ async def create_publication(
             )
         except PublicationBlockedError as error:
             raise _not_allowed(error) from None
-    creative = await creatives.get_creative(db, ctx, data.creative_id)
+    snapshot_id, snapshot_version = await _snapshot_of(db, ctx, data)
     dispatch_at = resolve_dispatch_at(data, settings, now)
     target = ContentTarget(
         ctx.tenant_id,
@@ -453,6 +520,7 @@ async def create_publication(
         content_type,
         media,
         Network(account.channel.value),
+        data.creative_kind,
     )
     try:
         content = await check_content(db, target, now)
@@ -474,10 +542,9 @@ async def create_publication(
         _carrier_job(
             ctx,
             job_id,
-            data.creative_id,
-            data.creative_version,
-            creative.study_snapshot_id,
-            creative.study_snapshot_version,
+            target_of(data),
+            snapshot_id,
+            snapshot_version,
             dispatch_at,
             settings,
             blocked_by,
@@ -488,8 +555,7 @@ async def create_publication(
         Publication(
             id=publication_id,
             tenant_id=ctx.tenant_id,
-            creative_id=data.creative_id,
-            creative_version=data.creative_version,
+            **owner_columns(data.creative_kind, data.creative_id, data.creative_version),
             approval_id=data.approval_id,
             approval_manifest_hash=data.approval_manifest_hash,
             channel_account_id=account.id,
@@ -551,11 +617,14 @@ async def create_publication(
 
 
 async def _refuse_duplicate(db: AsyncSession, tenant_id: UUID, data: PublicationCreate) -> None:
+    client = data.creative_kind is CreativeKind.CLIENT_CREATIVE
+    owner = Publication.client_creative_id if client else Publication.creative_id
+    version = Publication.client_creative_version if client else Publication.creative_version
     existing = await db.scalar(
         select(Publication.id).where(
             Publication.tenant_id == tenant_id,
-            Publication.creative_id == data.creative_id,
-            Publication.creative_version == data.creative_version,
+            owner == data.creative_id,
+            version == data.creative_version,
             Publication.channel_account_id == data.channel_account_id,
             Publication.state != PublicationState.CANCELLED,
         )
@@ -567,8 +636,7 @@ async def _refuse_duplicate(db: AsyncSession, tenant_id: UUID, data: Publication
 def _carrier_job(
     ctx: TenantContext,
     job_id: UUID,
-    creative_id: UUID,
-    creative_version: int,
+    owner: Owner,
     snapshot_id: UUID,
     snapshot_version: int,
     dispatch_at: datetime,
@@ -581,8 +649,7 @@ def _carrier_job(
         id=job_id,
         tenant_id=ctx.tenant_id,
         kind=PUBLICATION_JOB_KIND,
-        creative_id=creative_id,
-        creative_version=creative_version,
+        **owner_columns(owner.kind, owner.creative_id, owner.version),
         study_snapshot_id=snapshot_id,
         study_snapshot_version=snapshot_version,
         state=ExecutionState.QUEUED if blocked_by is None else ExecutionState.FAILED,
@@ -637,7 +704,19 @@ def visible_filters(ctx: TenantContext) -> tuple[ColumnElement[bool], ...]:
             Creative.study_id.in_(ctx.study_ids),
         )
     )
-    return (Publication.tenant_id == ctx.tenant_id, creative_visible, account_visible)
+    # A validation-only creative's publication (NRC-40): the same study rule.
+    client_visible = exists(
+        select(ClientCreative.id).where(
+            ClientCreative.tenant_id == Publication.tenant_id,
+            ClientCreative.id == Publication.client_creative_id,
+            ClientCreative.study_id.in_(ctx.study_ids),
+        )
+    )
+    return (
+        Publication.tenant_id == ctx.tenant_id,
+        or_(creative_visible, client_visible),
+        account_visible,
+    )
 
 
 async def _find(
@@ -702,10 +781,12 @@ async def media_ids(db: AsyncSession, publication: Publication) -> tuple[UUID, .
 
 
 def to_summary(publication: Publication, asset_ids: tuple[UUID, ...]) -> PublicationSummary:
+    owner = owner_of(publication)
     return PublicationSummary(
         publication_id=publication.id,
-        creative_id=publication.creative_id,
-        creative_version=publication.creative_version,
+        creative_kind=owner.kind,
+        creative_id=owner.creative_id,
+        creative_version=owner.version,
         approval_id=publication.approval_id,
         approval_manifest_hash=publication.approval_manifest_hash,
         channel_account_id=publication.channel_account_id,
@@ -1023,8 +1104,7 @@ async def retry(
         _carrier_job(
             ctx,
             job_id,
-            publication.creative_id,
-            publication.creative_version,
+            owner_of(publication),
             snapshot.study_snapshot_id,
             snapshot.study_snapshot_version,
             dispatch_at,

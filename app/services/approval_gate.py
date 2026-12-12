@@ -22,6 +22,11 @@ Gate rules for a version:
   result covers (a whole-run gap such as missing policy context or a simulated model check).
   Anything else the gate can't read as a settled rule fails closed.
 
+A validation-only version (NRC-40, approval-manifest-client-v1, built by
+app.services.approval_gate_client) has no brief and is judged on its validation report instead
+of runs: the report must be finished, current (active policy, exactly the version's content and
+pins) and ready for approval (PASS with no blockers). Anything less blocks, never adjudicable.
+
 Brief and caption runs are stored by the validation worker (NRC-7), so a run queued under an
 older policy can be stored after a current one. The gate therefore reads, per kind, the newest
 succeeded run that is current (active policy bundle and version, input_hash of the content now),
@@ -65,6 +70,7 @@ from app.models.enums import (
 )
 from app.models.studies import recruitment_phase
 from app.schemas.approvals import (
+    CLIENT_MANIFEST_SCHEMA,
     ApprovalBlocker,
     ApprovalManifest,
     BlockerCode,
@@ -75,6 +81,7 @@ from app.schemas.approvals import (
     ManifestPlacement,
     ManifestPolicy,
     ManifestStudy,
+    ManifestValidationReport,
     ManifestValidationRun,
     RequiredAdjudication,
 )
@@ -85,7 +92,7 @@ from app.services import image_run_pins, policies
 from app.services.approval_invalidations import StaleFinding
 from app.services.approval_placement import DispatchPlacement, missing_fields
 from app.services.image_run_pins import ImageRunPin
-from app.services.validations import input_hash
+from app.services.validations import creative_of, input_hash
 
 # Formats published as an image: the version needs a validated image to be approved. A Story
 # image is checked like a feed image (NRC-32).
@@ -150,6 +157,24 @@ class StoredRun:
     image_pin: ImageRunPin | None = None
     # A notice for the review screen (NRC-67): read, never judged by the gate.
     irb_flag: IrbFlag | None = None
+
+
+# What blocks a validation-only version on its report (NRC-40).
+_REPORT_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
+    {
+        BlockerCode.VALIDATION_MISSING: "Request a validation report for this version and let "
+        "it finish (refresh it while it runs).",
+        BlockerCode.VALIDATION_STALE: "The validation report was checked against another policy "
+        "version. Request a new report.",
+        BlockerCode.VALIDATION_FAILED: "The validation report failed. Fix the content and check "
+        "it again.",
+        BlockerCode.VALIDATION_UNRESOLVED: "The validation report needs review. A validation-only "
+        "post can be approved only once its report passes.",
+        BlockerCode.VALIDATION_INCOMPLETE: "The validation report is not ready for approval: a "
+        "check could not run or its evidence is missing (see the report's blockers).",
+        BlockerCode.IMAGE_MISSING: "Attach the image this post shows.",
+    }
+)
 
 
 # Why a study is not open, by its recruitment phase (STUDY_CLOSED covers all three).
@@ -241,6 +266,10 @@ class StateLoader:
         self._policy_loaded = False
         self._snapshots: dict[UUID, LatestSnapshot | None] = {}
 
+    @property
+    def tenant_id(self) -> UUID:
+        return self._tenant_id
+
     async def policy(self) -> PolicySummary | None:
         if not self._policy_loaded:
             self._policy = await policies.get_active_policy_summary(self._db, self._tenant_id)
@@ -283,6 +312,10 @@ class StateLoader:
             )
             for key, row in rows.items()
         }
+
+    async def latest_snapshot(self, study_id: UUID) -> LatestSnapshot | None:
+        """The study's latest snapshot (cached per loader), or None when it has none."""
+        return (await self._latest_snapshots({study_id}))[study_id]
 
     async def _version_rows(self, keys: Sequence[VersionKey]) -> dict[VersionKey, _VersionRow]:
         if not keys:
@@ -403,7 +436,7 @@ class StateLoader:
                     width_px=asset.width_px,
                     height_px=asset.height_px,
                 ),
-                media=[] if upload is None else [_authorization(upload)],
+                media=[] if upload is None else [authorization_of(upload)],
                 generated_by=asset.created_by,
             )
         return images
@@ -474,7 +507,8 @@ class StateLoader:
         runs: defaultdict[VersionKey, dict[ValidationInputKind, StoredRun]] = defaultdict(dict)
         for run in result:
             stored = _StoredResult.model_validate(run.result)
-            runs[(run.creative_id, run.creative_version)][run.input_kind] = StoredRun(
+            # Filtered by creative version above, so it has one.
+            runs[creative_of(run)][run.input_kind] = StoredRun(
                 id=run.id,
                 input_kind=run.input_kind,
                 outcome=run.outcome,
@@ -658,6 +692,12 @@ def evaluate(state: VersionState, now: datetime) -> Evaluation:
     blockers.extend(_study_blockers(manifest.study, state.latest_snapshot, now))
     if manifest.policy is None:
         blockers.append(_blocker(BlockerCode.NO_ACTIVE_POLICY))
+    if manifest.manifest_schema == CLIENT_MANIFEST_SCHEMA:
+        blockers.extend(_client_blockers(manifest))
+        blockers.extend(
+            media_blockers(manifest.media_authorizations, manifest.placement.channel, now)
+        )
+        return Evaluation(blockers, [])
     kinds = required_kinds(
         caption=manifest.content.caption, post_format=manifest.placement.post_format
     )
@@ -675,6 +715,47 @@ def evaluate(state: VersionState, now: datetime) -> Evaluation:
         adjudications.extend(run_items)
     blockers.extend(media_blockers(manifest.media_authorizations, manifest.placement.channel, now))
     return Evaluation(blockers, adjudications)
+
+
+def _client_blockers(manifest: ApprovalManifest) -> list[ApprovalBlocker]:
+    # A validation-only version: an image post needs its image, and the report must pass.
+    blockers = []
+    if manifest.placement.post_format in IMAGE_POST_FORMATS and manifest.asset is None:
+        blockers.append(_report_blocker(BlockerCode.IMAGE_MISSING))
+    code = report_gate(manifest.validation_report, manifest.policy)
+    if code is not None:
+        blockers.append(_report_blocker(code))
+    return blockers
+
+
+def report_gate(
+    report: ManifestValidationReport | None, policy: ManifestPolicy | None
+) -> BlockerCode | None:
+    """Why a validation-only version's report does not clear it, or None when it does.
+
+    It clears only a finished report checked against the active policy version that passed with
+    no blockers (ready_for_approval): the same report content_status calls READY_FOR_APPROVAL.
+    Without an active policy NO_ACTIVE_POLICY already blocks.
+    """
+    if report is None or report.state is not ExecutionState.SUCCEEDED:
+        return BlockerCode.VALIDATION_MISSING
+    if policy is not None and (
+        report.policy_bundle_id != policy.policy_bundle_id
+        or report.policy_bundle_version != policy.version
+    ):
+        return BlockerCode.VALIDATION_STALE
+    if report.outcome is Outcome.FAIL:
+        return BlockerCode.VALIDATION_FAILED
+    if report.outcome is Outcome.NEEDS_REVIEW:
+        return BlockerCode.VALIDATION_UNRESOLVED
+    if report.outcome is not Outcome.PASS or not report.ready_for_approval:
+        return BlockerCode.VALIDATION_INCOMPLETE
+    return None
+
+
+def _report_blocker(code: BlockerCode) -> ApprovalBlocker:
+    # The manifest's validation_report names the report; no run or rule is the cause alone.
+    return _blocker(code, message=_REPORT_MESSAGES[code])
 
 
 def media_blockers(
@@ -728,14 +809,18 @@ def stale_findings(
                     },
                 )
             )
-        if approved.validation_runs != now_manifest.validation_runs:
+        if (
+            approved.validation_runs != now_manifest.validation_runs
+            or approved.validation_report != now_manifest.validation_report
+        ):
             findings.append(
                 StaleFinding(
                     StaleReason.VALIDATION_CHANGED,
                     {
                         "approved_runs": _run_ids(approved.validation_runs),
                         "current_runs": _run_ids(now_manifest.validation_runs),
-                    },
+                    }
+                    | _report_ids(approved.validation_report, now_manifest.validation_report),
                 )
             )
     if _image_unchecked(approved):
@@ -777,6 +862,10 @@ def _image_unchecked(approved: ApprovalManifest) -> bool:
         return False
     if approved.asset is None:
         return True
+    if approved.manifest_schema == CLIENT_MANIFEST_SCHEMA:
+        # A client post's image is checked in its validation report, pinned to the version's
+        # media; a report that clears the gate had to complete that image check.
+        return report_gate(approved.validation_report, approved.policy) is not None
     return all(run.input_kind is not ValidationInputKind.IMAGE for run in approved.validation_runs)
 
 
@@ -853,7 +942,7 @@ def _expected_hash(kind: ValidationInputKind, manifest: ApprovalManifest) -> str
 
 
 def _content_hash(
-    kind: ValidationInputKind, *, prompt: str, caption: str | None, checksum: str | None
+    kind: ValidationInputKind, *, prompt: str | None, caption: str | None, checksum: str | None
 ) -> str | None:
     # What a current run of this kind must have checked. None: nothing to check (no caption or
     # no image yet). Brief and caption hashes are the ones the validation worker stores.
@@ -862,7 +951,8 @@ def _content_hash(
     if kind is ValidationInputKind.TEXT:
         return None if caption is None else input_hash(kind, caption)
     if kind is ValidationInputKind.BRIEF:
-        return input_hash(kind, prompt)
+        # Only generated versions get here, and they always have a prompt.
+        return None if prompt is None else input_hash(kind, prompt)
     # Image text is advice, not an approval input (api#56): a kind that gets here by mistake must
     # not be checked against the brief's hash.
     raise AppError(f"No approval content hash for input kind {kind.value}.")
@@ -971,7 +1061,8 @@ def uncovered_gaps(run: StoredRun) -> list[CoverageGap]:
     return [gap for gap in run.coverage_gaps if gap.rule_id not in with_result]
 
 
-def _authorization(upload: MediaUpload) -> ManifestMediaAuthorization:
+def authorization_of(upload: MediaUpload) -> ManifestMediaAuthorization:
+    # The upload's usage authorization as the manifest records it.
     return ManifestMediaAuthorization(
         upload_id=upload.id,
         identifiable_person=upload.identifiable_person,
@@ -991,3 +1082,15 @@ def _policy_version(policy: ManifestPolicy | None) -> int | None:
 
 def _run_ids(runs: Sequence[ManifestValidationRun]) -> list[str]:
     return [str(run.validation_run_id) for run in runs]
+
+
+def _report_ids(
+    approved: ManifestValidationReport | None, current: ManifestValidationReport | None
+) -> dict[str, object]:
+    # Only validation-only manifests have a report; v1 findings keep their exact details.
+    if approved is None and current is None:
+        return {}
+    return {
+        "approved_report_id": None if approved is None else str(approved.report_id),
+        "current_report_id": None if current is None else str(current.report_id),
+    }

@@ -193,6 +193,8 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
 ) -> None:
     expected = {
         "creative_versions": {"SELECT"},
+        # The image check of a validation-only version reads its client version (NRC-40).
+        "client_creative_versions": {"SELECT"},
         "jobs": {"SELECT", "UPDATE"},
         "credit_reservations": {"SELECT", "UPDATE"},
         "outbox_events": {"SELECT", "INSERT", "UPDATE"},
@@ -243,6 +245,11 @@ async def test_worker_role_has_exactly_the_table_privileges_it_uses(
         # NRC-12's dispatch guard (NRC-49): reads approvals and records why one went stale.
         "approvals": {"SELECT"},
         "approval_invalidations": {"SELECT", "INSERT"},
+        # NRC-40: the guard re-reads a client post, its media and its report before each send;
+        # its lock on client_creatives is a column grant on updated_at, not listed here.
+        "client_creatives": {"SELECT"},
+        "client_creative_media": {"SELECT"},
+        "validation_reports": {"SELECT"},
         # The upload cleanup job (NRC-3) records each deleted object version; nothing reads or
         # changes those rows through this role.
         "storage_cleanup_audit": {"INSERT"},
