@@ -29,6 +29,7 @@ from app.models.publications import (
     Publication,
     PublicationAccountBackoff,
     PublicationAttempt,
+    PublicationBatch,
     PublicationItem,
     TenantPublishingPause,
 )
@@ -66,6 +67,7 @@ from app.models.validations import (
     ValidationRun,
     ValidationSpend,
 )
+from app.models.x import XConnectSession
 from app.models.youtube import YouTubeConnectSession
 
 __all__ = [
@@ -119,6 +121,7 @@ __all__ = [
     "Publication",
     "PublicationAccountBackoff",
     "PublicationAttempt",
+    "PublicationBatch",
     "PublicationItem",
     "SocialAccessEvent",
     "SocialEntitlement",
@@ -143,5 +146,6 @@ __all__ = [
     "ValidationReport",
     "ValidationRun",
     "ValidationSpend",
+    "XConnectSession",
     "YouTubeConnectSession",
 ]

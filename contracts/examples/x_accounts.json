@@ -1,0 +1,152 @@
+{
+  "_note": "NRC-71 sample responses for connecting an X account. All data is synthetic. Validated against the API schemas by tests/test_contract.py. Flow: POST /integrations/x/connect -> send the browser to authorization_url (OAuth 2.0 with PKCE) -> X -> GET /webhooks/x/oauth/callback (this API) -> 303 to <web>/accounts?x_connection=<id>&x_connect=confirm_account (or reconnected, or failed&reason=...) -> GET the connection -> admin confirms the account shown -> POST .../confirm. Listing and disconnecting (which also revokes the X token) use the shared /channel-accounts endpoints. Tokens never reach the browser. Until NRC's X app has X API access, every X account shows connection_state waiting_for_platform_approval and publishing_available false; while X is not configured at all, POST /integrations/x/connect answers 501.",
+  "x_connect_started": {
+    "request": "POST /v1/marketing/integrations/x/connect  (X-Tenant-Id: 7b0e6a52-...)  {\"return_path\": \"/accounts\"}",
+    "status": 201,
+    "schema": "XConnectStarted",
+    "body": {
+      "connection_id": "a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c61",
+      "authorization_url": "https://x.com/i/oauth2/authorize?response_type=code&client_id=<x-client-id>&redirect_uri=https%3A%2F%2Fapi.example.org%2Fwebhooks%2Fx%2Foauth%2Fcallback&scope=tweet.read+tweet.write+users.read+media.write+offline.access&state=7b0e6a523c1d4f8e9a2b5d6c7e8f9a01.<secret>&code_challenge=<S256 challenge>&code_challenge_method=S256",
+      "expires_at": "2026-12-10T09:10:00Z"
+    }
+  },
+  "x_connection_awaiting_confirmation": {
+    "request": "GET /v1/marketing/integrations/x/connections/a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c61  (only the admin who started it)",
+    "status": 200,
+    "schema": "XConnectionRead",
+    "body": {
+      "connection_id": "a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c61",
+      "status": "AWAITING_SELECTION",
+      "error_code": null,
+      "expires_at": "2026-12-10T09:13:05Z",
+      "profile": {
+        "x_user_id": "1700000000000000001",
+        "username": "synthetic_clinic",
+        "name": "Synthetic Clinic",
+        "can_publish": true,
+        "missing_permissions": [],
+        "already_connected": false
+      }
+    }
+  },
+  "x_connection_failed": {
+    "request": "GET /v1/marketing/integrations/x/connections/a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c61  after the person cancelled on X",
+    "status": 200,
+    "schema": "XConnectionRead",
+    "body": {
+      "connection_id": "a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c61",
+      "status": "FAILED",
+      "error_code": "login_cancelled",
+      "expires_at": "2026-12-10T09:10:00Z",
+      "profile": null
+    }
+  },
+  "x_account_confirmed_waiting_for_platform_access": {
+    "request": "POST /v1/marketing/integrations/x/connections/a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c61/confirm  {\"x_user_id\": \"1700000000000000001\"}  (X_ACCESS_MODE=waiting)",
+    "status": 200,
+    "schema": "ChannelAccountRead",
+    "body": {
+      "id": "3c8e2f1a-9b7d-4e6c-a5f3-1d2e4b6a8c71",
+      "channel": "x",
+      "provider_account_id": "1700000000000000001",
+      "name": "Synthetic Clinic",
+      "handle": "synthetic_clinic",
+      "state": "PENDING_APP_REVIEW",
+      "state_reason": "Waiting for platform access: NRC's X app has no X API access yet, so nothing is published to this account until it does.",
+      "can_publish": false,
+      "connection_state": "waiting_for_platform_approval",
+      "publishing_available": false,
+      "permissions": [
+        "media.write",
+        "offline.access",
+        "tweet.read",
+        "tweet.write",
+        "users.read"
+      ],
+      "missing_permissions": [],
+      "connected_by": "admin-sub-1",
+      "connected_at": "2026-12-10T09:04:10Z",
+      "expires_at": null,
+      "last_checked_at": "2026-12-10T09:04:10Z",
+      "disconnected_at": null,
+      "capabilities": {
+        "version": "x-api-v2-2026-12-10-nrc71",
+        "text_only": true,
+        "requires_media": false,
+        "image": true,
+        "video": false,
+        "formats": [],
+        "image_mime_types": [
+          "image/jpeg",
+          "image/png"
+        ],
+        "max_image_bytes": 5242880,
+        "min_aspect_ratio": null,
+        "max_aspect_ratio": null,
+        "caption_max_chars": 280,
+        "schedule": false,
+        "delete": false
+      }
+    }
+  },
+  "x_account_checked_revoked": {
+    "request": "POST /v1/marketing/integrations/x/accounts/3c8e2f1a-9b7d-4e6c-a5f3-1d2e4b6a8c71/check  after the person removed the app in X settings",
+    "status": 200,
+    "schema": "ChannelAccountRead",
+    "body": {
+      "id": "3c8e2f1a-9b7d-4e6c-a5f3-1d2e4b6a8c71",
+      "channel": "x",
+      "provider_account_id": "1700000000000000001",
+      "name": "Synthetic Clinic",
+      "handle": "synthetic_clinic",
+      "state": "REVOKED",
+      "state_reason": "X no longer accepts this account's access (removed in X settings, password changed or the refresh token was used up). Reconnect the account.",
+      "can_publish": false,
+      "connection_state": "revoked",
+      "publishing_available": false,
+      "permissions": [
+        "media.write",
+        "offline.access",
+        "tweet.read",
+        "tweet.write",
+        "users.read"
+      ],
+      "missing_permissions": [],
+      "connected_by": "admin-sub-1",
+      "connected_at": "2026-12-10T09:04:10Z",
+      "expires_at": null,
+      "last_checked_at": "2026-12-20T08:00:00Z",
+      "disconnected_at": null,
+      "capabilities": {
+        "version": "x-api-v2-2026-12-10-nrc71",
+        "text_only": true,
+        "requires_media": false,
+        "image": true,
+        "video": false,
+        "formats": [],
+        "image_mime_types": [
+          "image/jpeg",
+          "image/png"
+        ],
+        "max_image_bytes": 5242880,
+        "min_aspect_ratio": null,
+        "max_aspect_ratio": null,
+        "caption_max_chars": 280,
+        "schedule": false,
+        "delete": false
+      }
+    }
+  },
+  "error_501_x_not_configured": {
+    "request": "POST /v1/marketing/integrations/x/connect  while X_CLIENT_ID / X_CLIENT_SECRET / X_OAUTH_REDIRECT_URI are not set",
+    "status": 501,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "NOT_IMPLEMENTED",
+      "message": "Connecting X accounts is not configured here yet (waiting for platform access).",
+      "request_id": "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e",
+      "details": null,
+      "retryable": false
+    }
+  }
+}
