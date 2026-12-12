@@ -58,7 +58,7 @@ approve or reject, and `policy_approver` cannot edit, build, activate, roll back
 `403 FORBIDDEN`. Show the approve and reject buttons, and the review buttons on exceptions,
 disclosures, `except_when` edges and study-wording pointers, only to `policy_approver`; show
 activate, build, retire and rollback only to `policy_admin`. The transitions route's description
-lists each command's capability and roles. A person may hold both roles (still open, D-01). Another tenant's ids give
+lists each command's capability and roles. A person may hold both roles; with one-person mode on (NRC-65, `acts_alone` in `/context`) that login approves and activates its own bundle. Another tenant's ids give
 `404 NOT_FOUND`. Hide actions the role cannot use, but rely on the API's answer.
 
 ## Rules view

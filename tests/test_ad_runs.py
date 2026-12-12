@@ -43,7 +43,15 @@ from app.services.providers.meta_ads_api import (
     MetaStatus,
     SimulatedMetaAds,
 )
-from tests.conftest import AuthHeaders, Sessions, World, owner_session, worker_sessions
+from tests.conftest import (
+    ALL_ROLES,
+    AuthHeaders,
+    Sessions,
+    World,
+    owner_session,
+    set_one_person_mode,
+    worker_sessions,
+)
 from tests.publication_world import CIPHER, FakeGuard, FakeMedia, FakeMeta, Scene
 from tests.social_world import API, Api, seed_social_world
 
@@ -333,16 +341,21 @@ async def ads(
     scene = Scene(client, auth, connection, world, sessions, guard, FakeMeta(), FakeMedia())
     scene.social = await seed_social_world(connection, world)
     tenant = world.a.tenant_id
-    # lead-a may both publish and approve: the two-person rule must still stop them.
+    # lead-a may both publish and approve: the two-person rule must still stop them. solo-a
+    # holds every role, so acts alone once one-person mode is on (NRC-65).
     async with owner_session(connection, tenant) as db:
         db.add(Membership(tenant_id=tenant, user_sub="lead-a", roles=["publisher", "reviewer"]))
+        db.add(Membership(tenant_id=tenant, user_sub="solo-a", roles=ALL_ROLES))
         await db.flush()
-        db.add(MembershipStudy(tenant_id=tenant, user_sub="lead-a", study_id=world.a.study_id))
+        db.add_all(
+            MembershipStudy(tenant_id=tenant, user_sub=sub, study_id=world.a.study_id)
+            for sub in ("lead-a", "solo-a")
+        )
     api = Api(client, auth, tenant)
     set_id, _ = await api.team(
         "Brand North",
         [scene.social.a_fb, scene.social.a_fb2],
-        ["publisher-a", "reviewer-a", "lead-a"],
+        ["publisher-a", "reviewer-a", "lead-a", "solo-a"],
         "publish",
     )
     scene.set_id = set_id
@@ -671,6 +684,84 @@ async def test_the_requester_cannot_approve_their_own_budget_change(ads: Ads) ->
     assert rejected.status_code == 200
     assert rejected.json()["pending_budget"] is None
     assert rejected.json()["budget_amount"] == 2000
+
+
+# ---- One-person mode (NRC-65)
+
+
+async def _own_run(ads: Ads, sub: str) -> dict[str, Any]:
+    created = await ads.client.post(
+        AD_RUNS,
+        headers=ads.headers(sub, **{"Idempotency-Key": uuid4().hex}),
+        json=ads.body(await ads.published()),
+    )
+    assert created.status_code == 201, created.text
+    body: dict[str, Any] = created.json()
+    return body
+
+
+async def test_one_person_mode_lets_one_login_run_its_own_ad_end_to_end(ads: Ads) -> None:
+    await set_one_person_mode(ads.scene.connection, ads.tenant)
+    run = await _own_run(ads, "solo-a")
+
+    activated = await ads.command(run, "activate", "solo-a")
+    assert activated.status_code == 200, activated.text
+    paused = await ads.client.post(
+        f"{AD_RUNS}/{run['ad_run_id']}/pause", headers=ads.headers("solo-a")
+    )
+    assert paused.status_code == 200, paused.text
+    resumed = await ads.command(paused.json(), "resume", "solo-a")
+    assert resumed.status_code == 200, resumed.text
+    requested = await ads.command(
+        resumed.json(), "budget-change", "solo-a", {"budget_amount": 2500}
+    )
+    assert requested.status_code == 200, requested.text
+    approved = await ads.command(requested.json(), "budget-change/approve", "solo-a")
+
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["budget_amount"] == 2500
+    assert activated.json()["activated_by"] == "solo-a"
+    events = await ads.events(run["ad_run_id"])
+    activations = [e for e in events if e["action"] == "ACTIVATED"]
+    assert [(e["actor"], e["details"]["created_by"]) for e in activations] == [
+        ("solo-a", "solo-a"),
+        ("solo-a", "solo-a"),
+    ]
+    assert [e["details"]["one_person_mode"] for e in activations] == [True, True]
+    (changed,) = [e for e in events if e["action"] == "BUDGET_CHANGED"]
+    assert changed["details"]["requested_by"] == changed["details"]["approved_by"] == "solo-a"
+    assert changed["details"]["one_person_mode"] is True
+
+
+async def test_one_person_mode_still_needs_a_second_person_for_fewer_roles(ads: Ads) -> None:
+    await set_one_person_mode(ads.scene.connection, ads.tenant)
+    lead_run = await _own_run(ads, "lead-a")
+    run = await ads.paused_run()
+
+    own = await ads.command(lead_run, "activate", "lead-a")
+    by_second = await ads.command(run, "activate", "reviewer-a")
+
+    assert own.status_code == 403
+    assert own.json()["code"] == "SECOND_PERSON_REQUIRED"
+    assert by_second.status_code == 200, by_second.text
+    activation = (await ads.events(run["ad_run_id"]))[-1]
+    assert activation["action"] == "ACTIVATED"
+    assert "one_person_mode" not in activation["details"]
+
+
+async def test_without_one_person_mode_every_role_still_needs_a_second_person(
+    ads: Ads,
+) -> None:
+    run = await _own_run(ads, "solo-a")
+    requested = await ads.command(run, "budget-change", "solo-a", {"budget_amount": 2500})
+
+    own_activation = await ads.command(run, "activate", "solo-a")
+    own_budget = await ads.command(requested.json(), "budget-change/approve", "solo-a")
+
+    assert own_activation.status_code == 403
+    assert own_activation.json()["code"] == "SECOND_PERSON_REQUIRED"
+    assert own_budget.status_code == 403
+    assert own_budget.json()["code"] == "SECOND_PERSON_REQUIRED"
 
 
 # ---- Emergency stop and auto-pause

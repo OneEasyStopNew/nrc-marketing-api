@@ -2,7 +2,15 @@
 
 import pytest
 
-from app.auth.access import ROLE_CAPABILITIES, Capability, Role, capabilities_for, parse_roles
+from app.auth.access import (
+    ALL_CAPABILITIES,
+    ROLE_CAPABILITIES,
+    Capability,
+    Role,
+    capabilities_for,
+    may_act_alone,
+    parse_roles,
+)
 from scripts.seed_demo import parse_member
 
 COGNITO_SUB = "4c1d8f2e-9a7b-4e3c-b5d6-0f1e2a3b4c5d"
@@ -48,7 +56,7 @@ def test_policy_approver_approves_but_cannot_activate_or_edit() -> None:
 
 
 def test_both_policy_roles_together_hold_all_policy_capabilities() -> None:
-    # Whether one person may hold both roles is still open (D-01).
+    # One person may hold both roles (D-01, settled for NRC in NRC-65).
     capabilities = capabilities_for(parse_roles(["policy_admin", "policy_approver"]))
 
     assert capabilities >= POLICY_CAPABILITIES
@@ -56,3 +64,18 @@ def test_both_policy_roles_together_hold_all_policy_capabilities() -> None:
 
 def test_grant_script_accepts_the_policy_approver_role() -> None:
     assert parse_member(f"{COGNITO_SUB}=policy_approver") == (COGNITO_SUB, ["policy_approver"])
+
+
+def test_every_role_together_holds_every_capability() -> None:
+    # One-person mode (NRC-65) needs one login to be able to hold all of them.
+    assert capabilities_for(Role) == ALL_CAPABILITIES == frozenset(Capability)
+
+
+def test_acting_alone_needs_the_mode_and_every_capability() -> None:
+    everything = capabilities_for(Role)
+    all_but_one = everything - {Capability.POLICY_APPROVE}
+
+    assert may_act_alone(True, everything)
+    assert not may_act_alone(False, everything)
+    assert not may_act_alone(True, all_but_one)
+    assert not may_act_alone(True, capabilities_for({Role.CREATOR, Role.REVIEWER}))
