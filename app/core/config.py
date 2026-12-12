@@ -12,6 +12,7 @@ from pydantic import (
     Field,
     HttpUrl,
     SecretStr,
+    UrlConstraints,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -40,6 +41,19 @@ class AdSitePreset(BaseModel):
     label: str = Field(min_length=1, max_length=120)
     latitude: Decimal = Field(ge=-90, le=90, max_digits=9, decimal_places=6)
     longitude: Decimal = Field(ge=-180, le=180, max_digits=10, decimal_places=6)
+
+
+HttpsUrl = Annotated[HttpUrl, UrlConstraints(max_length=2048, allowed_schemes=["https"])]
+MAX_POLICY_REVIEW_LINKS: Final = 10
+
+
+class PolicyReviewLinkSetting(BaseModel):
+    """A page of Meta's rules the weekly review reminder points people to (NRC-70)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    label: str = Field(min_length=1, max_length=120)
+    url: HttpsUrl
 
 
 # lease_outbox_events() clamps its lease to the same range in SQL; keep the two in sync.
@@ -443,6 +457,25 @@ class Settings(RetrievalSettings):
     # still running in a tenant that pressed the emergency stop.
     ads_sweep_interval_seconds: float = Field(default=300, gt=0, le=86_400)
 
+    # Meta's rule pages the weekly "review Meta's ad rules" reminder links to (JSON list of
+    # {"label", "url"}), and how many days pass before a login that dismissed it is asked again
+    # (NRC-70).
+    meta_policy_review_links: tuple[PolicyReviewLinkSetting, ...] = Field(
+        default=(
+            PolicyReviewLinkSetting(
+                label="Meta's advertising standards",
+                url=HttpUrl("https://transparency.meta.com/policies/ad-standards/"),
+            ),
+            PolicyReviewLinkSetting(
+                label="Meta's community standards",
+                url=HttpUrl("https://transparency.meta.com/policies/community-standards/"),
+            ),
+        ),
+        min_length=1,
+        max_length=MAX_POLICY_REVIEW_LINKS,
+    )
+    policy_review_reminder_interval_days: int = Field(default=7, ge=1, le=90)
+
     # Text judge for policy validation (NRC-7). "off" uses no model judge, "simulator" returns
     # labelled SIMULATED answers (local and demo only), "live" calls Amazon Bedrock and never
     # falls back to the simulator. The Bedrock region is AWS_REGION and the client retries are
@@ -652,6 +685,17 @@ class Settings(RetrievalSettings):
             raise ValueError("HIGGSFIELD_MODELS lists a model twice")
         if "higgsfield_model" in info.data and info.data["higgsfield_model"] not in value:
             raise ValueError("HIGGSFIELD_MODELS must include HIGGSFIELD_MODEL (the default model)")
+        return value
+
+    @field_validator("meta_policy_review_links")
+    @classmethod
+    def _review_links_are_distinct(
+        cls, value: tuple[PolicyReviewLinkSetting, ...]
+    ) -> tuple[PolicyReviewLinkSetting, ...]:
+        # A field validator, not a model validator, so an error never echoes other settings.
+        urls = [str(link.url) for link in value]
+        if len(set(urls)) != len(urls):
+            raise ValueError("META_POLICY_REVIEW_LINKS lists a URL twice")
         return value
 
     @field_validator("upload_image_types")

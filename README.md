@@ -462,6 +462,9 @@ uv run python -m app.workers.ad_spend
 Endpoints, freshness, the pacing formula, throttling and what is still pending:
 `docs/meta-ads-spend.md`.
 
+Meta policy alerts (an ad Meta disapproves, opened by the same sync) and the weekly review reminder
+for policy admins and admins: `docs/policy-alerts.md`.
+
 ### Policy source extraction (NRC-4)
 
 A policy source is registered from a `READY` policy upload. The policy worker then reads the file
