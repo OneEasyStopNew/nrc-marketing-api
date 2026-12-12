@@ -182,6 +182,8 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
     assert head is not None
     assert await _version(owner_url) == head
     at_head = await _worker_grants(owner_url)
+    # Columns added after NRC-7 (the worker can read them too) go away with their own revision.
+    later_columns = {("policy_rules", "violation_outcome", "SELECT")}
     policy_columns = await _policy_column_grants(owner_url)
     assert policy_columns
     removed: set[tuple[str, str]] = set()
@@ -191,7 +193,7 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
         await asyncio.to_thread(command.downgrade, config, NRC_7_CHAIN[0])
         assert await _version(owner_url) == NRC_7_CHAIN[0]
         at_nrc_7 = await _worker_grants(owner_url)
-        assert await _policy_column_grants(owner_url) == policy_columns
+        assert await _policy_column_grants(owner_url) == policy_columns - later_columns
         for step, revision in enumerate(NRC_7_CHAIN[:-1]):
             # Alembic's env runs its own event loop, so it goes to a thread.
             await asyncio.to_thread(command.downgrade, config, "-1")
@@ -201,7 +203,9 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
             # grant, too little leaves one of NRC-7's behind.
             removed |= NRC_7_GRANTS[revision]
             assert await _worker_grants(owner_url) == at_nrc_7 - removed, revision
-            assert await _policy_column_grants(owner_url) == policy_columns, revision
+            assert await _policy_column_grants(owner_url) == policy_columns - later_columns, (
+                revision
+            )
             await _assert_policy_grants_held(worker_url)
             await _assert_forced_row_level_security(owner_url, NOT_OWNED_TABLES)
             await _assert_forced_row_level_security(owner_url, KEPT_NRC_5_TABLES)

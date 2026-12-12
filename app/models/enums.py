@@ -157,6 +157,15 @@ class Severity(StrEnum):
     MINOR = "minor"
 
 
+class ViolationOutcome(StrEnum):
+    """What a rule's violation becomes (bundle outcome_policy.on_violation). Applied by NRC-7."""
+
+    FAIL = "FAIL"
+    NEEDS_REVIEW = "NEEDS_REVIEW"
+    UNABLE_TO_ASSESS = "UNABLE_TO_ASSESS"
+    ADVISORY = "ADVISORY"
+
+
 class BundleLifecycleState(StrEnum):
     """Where a policy bundle is in its NRC-4 lifecycle. Only ACTIVE bundles validate content."""
 
@@ -728,3 +737,9 @@ class GenerationRequestReason(StrEnum):
     ASPECT_RATIO_NOT_SUPPORTED = "ASPECT_RATIO_NOT_SUPPORTED"
     # The clip would cost more than the per-clip cap (details.max_seconds: the longest that fits).
     COST_ABOVE_LIMIT = "COST_ABOVE_LIMIT"
+
+
+class PolicyAlertKind(StrEnum):
+    # What a policy alert (NRC-70) is about; the frontend branches on these.
+    # Meta disapproved an ad of the ad account (effective_status DISAPPROVED).
+    META_AD_DISAPPROVED = "META_AD_DISAPPROVED"

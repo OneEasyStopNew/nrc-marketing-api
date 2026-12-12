@@ -498,6 +498,9 @@ uv run python -m app.workers.ad_spend
 Endpoints, freshness, the pacing formula, throttling and what is still pending:
 `docs/meta-ads-spend.md`.
 
+Meta policy alerts (an ad Meta disapproves, opened by the same sync) and the weekly review reminder
+for policy admins and admins: `docs/policy-alerts.md`.
+
 ### Policy source extraction (NRC-4)
 
 A policy source is registered from a `READY` policy upload. The policy worker then reads the file
@@ -515,8 +518,8 @@ uv run python -m app.workers.policy
 
 A bundle moves `DRAFT` → `REVIEW` → `APPROVED` → `BUILDING` → `READY` → `ACTIVE` → `RETIRED`.
 Approval and activation are separate roles (policy bundle decision D-16).
-`policy_approver` (the policy owner) approves or rejects the bundle and reviews exception and
-disclosure items, `except_when` edges and study-wording pointers; it cannot edit, build or
+`policy_approver` (the policy owner) approves or rejects the bundle and reviews exception,
+disclosure and interpretation items, `except_when` edges and study-wording pointers; it cannot edit, build or
 activate. `policy_admin` registers sources, creates and edits drafts, reviews every other item,
 submits, and builds, activates, retires and rolls back an approved bundle; it cannot approve.
 One person may hold both roles (`grant_access --member <sub>=policy_admin --member
@@ -538,16 +541,21 @@ uv run python -m scripts.import_policy_graph --tenant-id <tenant> --bundle-id <b
 # 6. As policy_admin: POST .../transitions {"command": "activate", "reason": "..."}
 ```
 
-The policy deliverable's bundle document (v0.3, `scripts/data/nrc-ipb-candidate-bundle-v0.3.json`)
-is imported the same way, into an empty DRAFT, and checked against its checksums first:
+The policy bundle document (v1.0, `scripts/data/nrc-ipb-bundle-v1.0.json`) is imported the same
+way, into an empty DRAFT, and checked against its checksums first:
 
 ```powershell
 uv run python -m scripts.import_policy_bundle --tenant-id <tenant> --bundle-id <bundle>
 ```
 
 The whole document is stored on the bundle, so nothing is lost. Only the rules that run inside
-validation become graph rules, all PROPOSED until reviewed. Rules that quote no source stay
-`MISSING_PROVENANCE` until someone adds their provenance. The reference contract it is checked
+validation become graph rules, all PROPOSED until reviewed: quotations are clauses, a rule's
+interpretation text is an interpretation node (reviewed by the policy owner), and term lists become
+wordings per language. A runtime rule with neither a quotation nor an interpretation, an unknown
+input word or channel, or a lexical rule without a term list for an enabled language is refused.
+Spanish wordings are imported too: approving the bundle needs `POLICY_SUPPORTED_LANGUAGES=en,es`
+on the API and the policy worker, or approve refuses them (`UNSUPPORTED_LANGUAGE`). The importer
+runs as the database owner and records no actor. The reference contract it is checked
 against runs with the tests (`tests/nrc_policy_ref`).
 
 Sign-off before activating a real (non-synthetic) bundle:

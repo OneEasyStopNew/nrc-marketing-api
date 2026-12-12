@@ -8,7 +8,7 @@ Expand-only: three nullable columns and a check on a table the roles already hav
 grants on, so no grant changes.
 
 Revision ID: e8a1c47b3d62
-Revises: b5d2e8a4c6f1
+Revises: 4c8e1a7d9b36
 Create Date: 2026-12-09 19:00:00.000000
 """
 
@@ -18,7 +18,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "e8a1c47b3d62"
-down_revision: str | None = "b5d2e8a4c6f1"
+down_revision: str | None = "4c8e1a7d9b36"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
