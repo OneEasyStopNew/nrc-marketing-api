@@ -99,6 +99,7 @@ from app.schemas.validations import (
 )
 from app.schemas.video_models import VideoModelList
 from app.schemas.workspace_search import ApprovalPage, DraftPage
+from app.schemas.x import XConnectionRead, XConnectStarted
 from app.schemas.youtube import YouTubeConnectionRead, YouTubeConnectStarted
 from scripts.export_openapi import CONTRACT_PATH, render
 from tests.web_zod import (
@@ -218,6 +219,8 @@ SCHEMAS: dict[str, type[BaseModel]] = {
         ValidationReportRead,
         ValidationRunRead,
         VideoModelList,
+        XConnectionRead,
+        XConnectStarted,
         YouTubeConnectionRead,
         YouTubeConnectStarted,
     )

@@ -175,17 +175,18 @@ CAPABILITIES: Final = MappingProxyType(
             schedule=False,
             delete=False,
         ),
-        # NRC-31: no connector yet (NRC-71), so nothing can be published; the full record is
-        # channel_capabilities/x.py.
+        # NRC-71. The full record is channel_capabilities/x.py; publishing is
+        # app.services.x_publishing, and X waits for platform access (NRC-31).
         AccountChannel.X: ChannelCapabilities(
             version=x_record.RECORD.version,
             text_only=True,
             requires_media=False,
-            image=False,
+            image=True,
             video=False,
+            # No creative post format targets X yet (creatives are Facebook-only today).
             formats=[],
-            image_mime_types=[],
-            max_image_bytes=None,
+            image_mime_types=list(x_record.UPLOAD_IMAGE_MIME_TYPES),
+            max_image_bytes=x_record.IMAGE_MAX_BYTES,
             min_aspect_ratio=None,
             max_aspect_ratio=None,
             caption_max_chars=x_record.TEXT_MAX_CHARS,
