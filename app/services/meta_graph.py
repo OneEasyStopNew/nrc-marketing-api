@@ -178,6 +178,8 @@ class MetaAd:
     adset_id: str | None
     status: str
     effective_status: str
+    # Meta's policy reasons (ad_review_feedback); empty unless Meta gave some.
+    reasons: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,6 +391,7 @@ class _ReportAdBody(_Meta):
     adset_id: str | None = Field(default=None, pattern=_ID)
     status: str = Field(default="UNKNOWN", pattern=_STATUS)
     effective_status: str = Field(default="UNKNOWN", pattern=_STATUS)
+    ad_review_feedback: dict[str, object] = {}
 
 
 class _ReportAdsBody(_Meta):
@@ -614,7 +617,8 @@ CAMPAIGN_FIELDS: Final = (
 ADSET_FIELDS: Final = (
     "id,campaign_id,effective_status,daily_budget,lifetime_budget,start_time,end_time"
 )
-AD_FIELDS: Final = "id,name,campaign_id,adset_id,status,effective_status"
+# ad_review_feedback carries Meta's policy reasons for a disapproved ad (NRC-70).
+AD_FIELDS: Final = "id,name,campaign_id,adset_id,status,effective_status,ad_review_feedback"
 INSIGHT_METRICS: Final = "spend,impressions,clicks,results"
 
 
@@ -946,6 +950,7 @@ class HttpMetaGraph:
                     adset_id=a.adset_id,
                     status=a.status,
                     effective_status=a.effective_status,
+                    reasons=_feedback(a.ad_review_feedback),
                 )
                 for page in ads
                 for a in page.data

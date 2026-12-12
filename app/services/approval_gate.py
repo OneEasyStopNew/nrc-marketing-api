@@ -65,9 +65,11 @@ from app.models.enums import (
 )
 from app.models.studies import recruitment_phase
 from app.schemas.approvals import (
+    MULTI_ACCOUNT_MANIFEST_SCHEMA,
     ApprovalBlocker,
     ApprovalManifest,
     BlockerCode,
+    ManifestAccount,
     ManifestAsset,
     ManifestContent,
     ManifestCreative,
@@ -80,10 +82,14 @@ from app.schemas.approvals import (
 )
 from app.schemas.common import ApiModel
 from app.schemas.policies import PolicySummary
-from app.schemas.validations import CoverageGap, RuleResult, RuleResultValue
+from app.schemas.validations import CoverageGap, IrbFlag, RuleResult, RuleResultValue
 from app.services import image_run_pins, policies
 from app.services.approval_invalidations import StaleFinding
-from app.services.approval_placement import DispatchPlacement, missing_fields
+from app.services.approval_placement import (
+    DispatchPlacement,
+    draft_fits_network,
+    missing_fields,
+)
 from app.services.image_run_pins import ImageRunPin
 from app.services.validations import input_hash
 
@@ -91,6 +97,8 @@ from app.services.validations import input_hash
 # image is checked like a feed image (NRC-32).
 IMAGE_POST_FORMATS: Final = frozenset({PostFormat.FEED_IMAGE, PostFormat.STORY_IMAGE})
 _KIND_ORDER: Final = tuple(ValidationInputKind)
+# NRC-68: from this many accounts on, a manifest is approval-manifest-v2.
+MIN_MULTI_ACCOUNTS: Final = 2
 # Outcomes from least to most strict, and the rule results a person must still settle (as in
 # app.services.rules).
 _STRICTNESS: Final[Mapping[Outcome, int]] = MappingProxyType(
@@ -125,6 +133,11 @@ BLOCKER_MESSAGES: Final[Mapping[BlockerCode, str]] = MappingProxyType(
         "this channel.",
         BlockerCode.PLACEMENT_MISSING: "Choose the channel account the post goes to. An "
         "approval covers that account only.",
+        BlockerCode.ACCOUNT_FORMAT_NOT_SUPPORTED: "This draft can't go to this account's "
+        "network as it is. Drop the account or make a draft for its network.",
+        BlockerCode.CHANNEL_RULES_NOT_CHECKED: "The active policy has a rule for this account's "
+        "network that the draft was not checked against. Drop the account or validate a draft "
+        "for that network.",
     }
 )
 
@@ -133,6 +146,7 @@ class _StoredResult(ApiModel):
     # The part of a run's JSONB result the gate reads; other keys are ignored.
     rule_results: list[RuleResult]
     coverage_gaps: list[CoverageGap]
+    irb_flag: IrbFlag | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +161,8 @@ class StoredRun:
     coverage_gaps: tuple[CoverageGap, ...] = ()
     # Image runs: the stored image the run checked (None: it names none, so it clears nothing).
     image_pin: ImageRunPin | None = None
+    # A notice for the review screen (NRC-67): read, never judged by the gate.
+    irb_flag: IrbFlag | None = None
 
 
 # Why a study is not open, by its recruitment phase (STUDY_CLOSED covers all three).
@@ -481,6 +497,7 @@ class StateLoader:
                 rule_results=tuple(stored.rule_results),
                 coverage_gaps=tuple(stored.coverage_gaps),
                 image_pin=pins.pin_of(run) if run.input_kind is ValidationInputKind.IMAGE else None,
+                irb_flag=stored.irb_flag,
             )
         return runs
 
@@ -615,11 +632,83 @@ def with_channel_account(state: VersionState, channel_account_id: UUID | None) -
     )
 
 
+def with_channel_accounts(
+    state: VersionState, accounts: Sequence[tuple[UUID, Channel]]
+) -> VersionState:
+    """The state placed on every account the reviewer chose, in order. None or one account is
+    the approval-manifest-v1 manifest (byte for byte as before NRC-68); two or more give
+    approval-manifest-v2 with placement.channel_accounts and no channel_account_id."""
+    if len(accounts) < MIN_MULTI_ACCOUNTS:
+        return with_channel_account(state, accounts[0][0] if accounts else None)
+    manifest = state.manifest
+    placement = ManifestPlacement.model_validate(
+        manifest.placement.model_dump()
+        | {
+            "channel_account_id": None,
+            "channel_accounts": [
+                ManifestAccount(channel_account_id=account_id, channel=channel)
+                for account_id, channel in accounts
+            ],
+        }
+    )
+    return replace(
+        state,
+        manifest=ApprovalManifest.model_validate(
+            manifest.model_dump()
+            | {"manifest_schema": MULTI_ACCOUNT_MANIFEST_SCHEMA, "placement": placement}
+        ),
+    )
+
+
 def placement_blockers(placement: ManifestPlacement) -> list[ApprovalBlocker]:
-    """An approval must name every required placement field (the channel account)."""
+    """An approval must name every required placement field (the channel account). A
+    multi-account placement names its accounts in channel_accounts."""
+    if placement.channel_accounts:
+        return []
     if missing_fields(DispatchPlacement.approved(placement)):
         return [_blocker(BlockerCode.PLACEMENT_MISSING)]
     return []
+
+
+def account_blockers(manifest: ApprovalManifest, now: datetime) -> list[ApprovalBlocker]:
+    """NRC-68: every covered account on another network than the draft's must be able to take
+    the draft as it is (ACCOUNT_FORMAT_NOT_SUPPORTED, see draft_fits_network), and its media
+    authorizations must cover that network too (MEDIA_CHANNEL_NOT_PERMITTED). Nothing for a
+    single-account manifest: its account is on the draft's own network."""
+    placement = manifest.placement
+    blockers: list[ApprovalBlocker] = []
+    mime_type = None if manifest.asset is None else manifest.asset.mime_type
+    for account in placement.channel_accounts or ():
+        if account.channel is placement.channel:
+            continue
+        fits = draft_fits_network(
+            placement.channel,
+            placement.post_format,
+            account.channel,
+            mime_type=mime_type,
+            has_link=placement.destination_url is not None,
+        )
+        if not fits:
+            blockers.append(
+                _blocker(
+                    BlockerCode.ACCOUNT_FORMAT_NOT_SUPPORTED,
+                    account_id=account.channel_account_id,
+                    message=f"A {placement.channel.value} {placement.post_format.value} draft "
+                    f"can't go to a {account.channel.value} account as it is. Drop the account "
+                    f"or make a {account.channel.value} draft.",
+                )
+            )
+            continue
+        blockers.extend(
+            _for_account(blocker, account.channel_account_id)
+            for blocker in media_blockers(manifest.media_authorizations, account.channel, now)
+            if blocker.code is BlockerCode.MEDIA_CHANNEL_NOT_PERMITTED
+        )
+    return blockers
+
+
+def _for_account(blocker: ApprovalBlocker, account_id: UUID) -> ApprovalBlocker:
+    return blocker.model_copy(update={"channel_account_id": account_id})
 
 
 def required_kinds(
@@ -783,6 +872,7 @@ def _blocker(
     run_id: UUID | None = None,
     rule_id: str | None = None,
     message: str | None = None,
+    account_id: UUID | None = None,
 ) -> ApprovalBlocker:
     return ApprovalBlocker(
         code=code,
@@ -790,6 +880,17 @@ def _blocker(
         input_kind=kind,
         validation_run_id=run_id,
         rule_id=rule_id,
+        channel_account_id=account_id,
+    )
+
+
+def channel_rule_blocker(rule_id: str, account_id: UUID, network: Channel) -> ApprovalBlocker:
+    return _blocker(
+        BlockerCode.CHANNEL_RULES_NOT_CHECKED,
+        rule_id=rule_id,
+        account_id=account_id,
+        message=f"The active policy has a {network.value} rule ({rule_id}) this draft was not "
+        f"checked against. Drop the account or validate a {network.value} draft.",
     )
 
 

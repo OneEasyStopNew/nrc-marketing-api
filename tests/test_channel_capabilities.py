@@ -110,6 +110,9 @@ def test_meta_records_agree_with_what_nrc13_shows_on_accounts() -> None:
         assert image is not None
         assert record.version == channel_accounts.CAPABILITY_VERSIONS[channel] == shown.version
         assert image.enabled is (PostFormat.FEED_IMAGE in shown.formats)
+        story = format_rule(record, ContentType.STORY)
+        assert story is not None
+        assert story.enabled is (PostFormat.STORY_IMAGE in shown.formats)
         short_video = format_rule(record, ContentType.SHORT_VIDEO)
         assert short_video is not None
         assert short_video.enabled is shown.video

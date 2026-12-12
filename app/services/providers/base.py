@@ -1,11 +1,14 @@
 # Contract between the connector worker and image-generation providers (simulator, Higgsfield).
 
+import shutil
+import tempfile
 from collections.abc import Awaitable
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import ClassVar, Final, Protocol
+from pathlib import Path
+from typing import Any, ClassVar, Final, Protocol
 
 # Provider names stored as jobs.provider and provider_spend.provider (seeded by migration
 # 440a8d5dba9a). Here, not in the adapter, so the API can name a provider without importing it.
@@ -43,6 +46,17 @@ class ImageRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class VideoRequest:
+    prompt: str
+    aspect_ratio: str
+    duration_seconds: int
+    # Sound on; only a model with an audio switch takes it.
+    audio: bool
+    # Stable per job and resent unchanged on every retry, so the provider never bills twice.
+    idempotency_key: str
+
+
+@dataclass(frozen=True, slots=True)
 class SubmitResult:
     provider_request_id: str
     status: ProviderJobStatus
@@ -68,37 +82,88 @@ class FetchedImage:
     source_host: str | None
 
 
-class OutputFetcher(Protocol):
+# The folder name prefix of a downloaded clip, so a stray one is recognisable in the temp folder.
+CLIP_FOLDER_PREFIX: Final = "nrc-clip-"
+CLIP_FILE_NAME: Final = "clip.mp4"
+
+
+def new_clip_path() -> Path:
+    # A fresh private folder (mode 0700) holding one clip; FetchedVideo.discard() removes it.
+    return Path(tempfile.mkdtemp(prefix=CLIP_FOLDER_PREFIX)) / CLIP_FILE_NAME
+
+
+@dataclass(frozen=True, slots=True)
+class FetchedVideo:
+    """A downloaded clip on disk: a clip can be hundreds of MB, so it is never held in memory.
+
+    The container and streams are checked later by inspect_video, so the type is only what the
+    provider's server declared. The hash and size were taken while the file was written. Whoever
+    receives one calls discard() when done, even on failure.
+    """
+
+    path: Path
+    size_bytes: int
+    sha256_hex: str
+    content_type: str
+    # Where the bytes came from (provenance). None for the simulator. Never a signed URL.
+    source_host: str | None
+
+    def discard(self) -> None:
+        # Blocking: call it through asyncio.to_thread from async code.
+        shutil.rmtree(self.path.parent, ignore_errors=True)
+
+
+class OutputFetcher[OutputT](Protocol):
     """Downloads one provider output URL with host allowlist, size cap and SSRF protection."""
 
     def __call__(
         self, url: str, *, allowed_hosts: frozenset[str], max_bytes: int
-    ) -> Awaitable[FetchedImage]: ...
+    ) -> Awaitable[OutputT]: ...
 
 
-class ImageProvider(Protocol):
-    """One image model behind one provider account. Implementations hold no per-job state."""
+class GenerationProvider[RequestT, OutputT](Protocol):
+    """One model behind one provider account. Implementations hold no per-job state.
+
+    Generic over its request and its fetched output, so mypy refuses an image request sent to a
+    video provider and an image sink handed a clip.
+    """
 
     name: str
     model: str
     is_simulated: bool
 
-    async def estimate_cost_usd(self, request: ImageRequest) -> Decimal | None:
+    async def estimate_cost_usd(self, request: RequestT) -> Decimal | None:
         """Price of submitting this exact request, in USD; None if the provider gave no price.
 
         Not billable. Raises a ProviderError subclass on failure.
         """
         ...
 
-    async def submit(self, request: ImageRequest) -> SubmitResult:
+    async def submit(self, request: RequestT) -> SubmitResult:
         """Submit a generation. Raises a ProviderError subclass on failure."""
         ...
 
     async def get_status(self, provider_request_id: str) -> StatusResult: ...
 
-    async def fetch_output(self, result: StatusResult) -> FetchedImage:
+    async def cancel(self, provider_request_id: str) -> None:
+        """Ask the provider to drop a request it has not started, so it is never billed.
+
+        Raises ProviderRejectedError when it is already running or finished (Higgsfield answers
+        400): the caller keeps polling, because a running generation still completes and bills.
+        """
+        ...
+
+    async def fetch_output(self, result: StatusResult) -> OutputT:
         """Download the first output of a COMPLETED result."""
         ...
+
+
+type ImageProvider = GenerationProvider[ImageRequest, FetchedImage]
+type VideoProvider = GenerationProvider[VideoRequest, FetchedVideo]
+# The worker's registry holds image and video providers side by side and each job picks its own
+# by kind, so the registry itself cannot name one request type. Every kind's callables are typed
+# with the concrete pair (GenerationKind), which is where a mix-up is caught.
+type AnyProvider = GenerationProvider[Any, Any]
 
 
 class ProviderError(Exception):

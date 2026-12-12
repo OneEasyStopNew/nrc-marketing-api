@@ -6,11 +6,11 @@ pattern as threads_connect_sessions: RLS on app.tenant_id, the PKCE verifier and
 token stored encrypted by the API, and no DELETE for the app role. A reconnect session references
 its account through (tenant_id, id), so it can never point at another tenant's account.
 
-down_revision is this branch's head for development. It gets re-pointed to the end of the
-release chain before merge (docs/merge-order.md).
+Release batch 2 (12 Dec): follows 3d8bbc19d42b (#93, publication batches) in the chain
+#124 -> #115 -> #93 -> #97 -> #101 -> #107.
 
 Revision ID: 7d3e5a91c2b4
-Revises: b5d2e8a4c6f1
+Revises: 3d8bbc19d42b
 Create Date: 2026-12-10 10:00:00.000000
 """
 
@@ -21,7 +21,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "7d3e5a91c2b4"
-down_revision: str | None = "b5d2e8a4c6f1"
+down_revision: str | None = "3d8bbc19d42b"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
