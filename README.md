@@ -230,6 +230,42 @@ storage.
   `expires_at` from Higgsfield, expiry is `PROVIDER_OUTPUT_RETENTION_FALLBACK_SECONDS` (7 days)
   after the worker first saw the output completed.
 
+### Video generation
+
+A `video_generation` job runs through the same worker steps as an image job (estimate once,
+reserve under the global budget, commit before the call, same-key reconcile, fetch until the output
+expires). Its settings are separate: `VIDEO_MODELS` and `VIDEO_MODEL` (which pinned models a job may
+choose), `VIDEO_MAX_COST_USD_PER_CLIP` (default 2.50), `VIDEO_CREDITS_PER_CLIP` and
+`VIDEO_DAILY_CREDIT_CEILING_PER_TENANT`, `VIDEO_MAX_ACTIVE_JOBS_PER_TENANT`,
+`VIDEO_MAX_IN_FLIGHT_PER_PROVIDER` (clips and images never take each other's slot),
+`VIDEO_ACCEPTED_GRACE_SECONDS`, `VIDEO_MAX_OUTPUT_BYTES` and `VIDEO_PROMPT_TEMPLATES_ENABLED`.
+
+- **Price.** Higgsfield answers `/estimate` for most video models with a rate description, not a
+  dollar price. The worker checks that the description still states the model's pinned per-second
+  rates (`PINNED_VIDEO_MODELS`) and prices the clip as rate times seconds; a changed quote fails
+  the job `ESTIMATE_RATE_CHANGED` (unbilled), a quote with no price `ESTIMATE_NOT_PRICED`. Billed
+  amounts matched these prices on 9 Dec (`GET /models/usage`: Wan 2.6 5 s 0.376, Kling 3.0 Std with
+  sound 5 s 0.5355).
+- **Output.** The clip is downloaded from `HIGGSFIELD_OUTPUT_HOSTS` by the same SSRF-safe fetcher
+  (MP4 only, `VIDEO_MAX_OUTPUT_BYTES`), streamed to a temp file while it is hashed (never held in
+  memory; the worker needs that much free temp disk per clip in flight, and removes the file when
+  the job is done; the folders are named `nrc-clip-*` in the system temp folder, and one left by a
+  killed worker goes with the container's temp storage on restart: nothing sweeps them) and inspected like an upload (`inspect_video`: ffprobe in a child process, H.264 with AAC or MP3, the `UPLOAD_VIDEO_*`
+  limits). The connector worker needs `ffprobe` (`VIDEO_PROBE_BINARY`) in its image, as the media
+  worker does; the worker refuses to start with video enabled (`VIDEO_MODELS`) and storage
+  configured but no probe. An accepted clip that fails inspection ends `OUTPUT_UNAVAILABLE` (billed, credits kept); a probe
+  that cannot run is retried until the output expires.
+- **Cancel.** A cancelled clip or image is polled until it settles. While Higgsfield still has it
+  queued, the worker also calls Higgsfield's cancel (`POST /requests/<id>/cancel`, 202), so it is never billed.
+  Higgsfield refuses once the clip runs (400): it then completes and bills, up to the per-clip cap
+  (`VIDEO_MAX_COST_USD_PER_CLIP`), and the job ends `CANCELLED_AFTER_COMPLETION` without keeping it.
+- **Storage.** `generated-videos/<yyyy>/<mm>/<uuid>.mp4`, tagged `doc-type=generated-video` and
+  `retention=operational`, with an `assets` row carrying the video fields (length, codecs,
+  audio). The same `asset.generated` event as an image follows in the commit that marks the job
+  SUCCEEDED. The bucket lifecycle rules for images need a matching rule for `generated-videos/`.
+- **Simulator.** `GENERATION_MODE=simulator` serves clips from a bundled 2 second MP4 stamped
+  SIMULATED (`app/services/providers/simulated_clip.mp4`), under the model `simulated-video-v1`.
+
 ## Checks
 
 CI (`.github/workflows/ci.yml`) runs the same checks on every push and pull request, plus a

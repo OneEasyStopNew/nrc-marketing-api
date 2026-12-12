@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.access import TenantContext
 from app.core.errors import (
     ExportNotReadyError,
+    FeatureNotAvailableError,
     IdempotencyKeyReusedError,
     NoActivePolicyError,
     NotFoundError,
@@ -233,7 +234,11 @@ class DemoStubs:
             ValidationNotPassedError: no passing brief validation of this version against the
                 active policy; details.validation_run_id and details.status.
             IdempotencyKeyReusedError: the key was used before with a different body.
+            FeatureNotAvailableError: a video job (the stubs make images only).
         """
+        if body.kind is JobKind.VIDEO_GENERATION:
+            # The stubs only know image jobs: a clip request would come back as an image job.
+            raise FeatureNotAvailableError("Video generation is not available in demo stub mode.")
         fingerprint = idempotency.request_hash(ctx.principal.sub, body)
         replayed = self._replayed_job(ctx, idempotency_key, fingerprint)
         if replayed is not None:

@@ -2290,8 +2290,8 @@
         "tags": [
           "jobs"
         ],
-        "summary": "Start image generation for a validated brief (D3)",
-        "description": "Returns at once; poll the Location URL. A retry with the same Idempotency-Key and body returns the original job with Idempotent-Replayed: true.",
+        "summary": "Start image or video generation for a validated brief (D3, NRC-10)",
+        "description": "Returns at once; poll the Location URL. A retry with the same Idempotency-Key and body returns the original job with Idempotent-Replayed: true. kind video_generation also needs duration_seconds and aspect_ratio (and audio for sound): see GET /video-models. Images and video have separate active-job and daily-credit limits.",
         "operationId": "create_creative_job",
         "security": [
           {
@@ -2368,7 +2368,7 @@
             }
           },
           "422": {
-            "description": "Invalid fields, or GENERATION_REQUEST_INVALID: details.reason is MODEL_NOT_ENABLED, IMAGE_TEXT_REQUIRED (the model is for images with text and the draft has none), IMAGE_TEXT_NOT_SUPPORTED (the draft has image text and the model cannot render it), IMAGE_TEXT_INVALID (a line the model cannot show exactly, such as one with a quote mark, or image text that no longer fits next to the brief) or BRIEF_TOO_LONG (with max_brief_chars).",
+            "description": "Invalid fields, or GENERATION_REQUEST_INVALID: details.reason is MODEL_NOT_ENABLED, IMAGE_TEXT_REQUIRED (the model is for images with text and the draft has none), IMAGE_TEXT_NOT_SUPPORTED (the draft has image text and the model cannot render it), IMAGE_TEXT_INVALID (a line the model cannot show exactly, such as one with a quote mark, or image text that no longer fits next to the brief) or BRIEF_TOO_LONG (with max_brief_chars). Video jobs add VIDEO_OPTION_MISSING (with field), VIDEO_OPTION_NOT_FOR_IMAGE, DURATION_NOT_ALLOWED (with allowed_seconds), AUDIO_NOT_SUPPORTED, ASPECT_RATIO_NOT_SUPPORTED (with aspect_ratios) and COST_ABOVE_LIMIT (with max_seconds, the longest clip that fits the per-clip limit, or null).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2407,8 +2407,18 @@
               }
             }
           },
+          "501": {
+            "description": "Demo stub mode (DEMO_STUBS) has no video generation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "429": {
-            "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits (retryable).",
+            "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits of this kind (details.reason ACTIVE_JOB_LIMIT or CREDIT_CEILING; retryable).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2453,6 +2463,109 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GenerationModelList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/video-models": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Video models a creator may choose, with price, lengths and audio (NRC-10)",
+        "description": "Lists the enabled, pinned video models in the configured order. `audio=with` keeps models with a priced audio switch, `audio=without` those with none. `sort=price` orders by silent price per second; `sort=quality` by our own score, best first, with unmeasured models last. Prices are estimates, not billed amounts. Same list for every tenant.",
+        "operationId": "list_video_models",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "audio",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/VideoAudioFilter"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Audio"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/VideoSort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoModelList"
                 }
               }
             }
@@ -25034,7 +25147,47 @@
               }
             ],
             "title": "Model",
-            "description": "One of GET /generation-models; omitted means that list's default."
+            "description": "One of GET /generation-models (image) or GET /video-models (video); omitted means that list's default."
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 60.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds",
+            "description": "Clip length in whole seconds; required for a video, checked against the model's lengths in GET /video-models."
+          },
+          "audio": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio",
+            "description": "True asks for sound (models with audio `optional` only); omitted means no sound."
+          },
+          "aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8,
+                "minLength": 3
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aspect Ratio",
+            "description": "16:9, 9:16 or 1:1 (the model's aspect_ratios); required for a video."
           }
         },
         "additionalProperties": false,
@@ -27632,7 +27785,8 @@
       "JobKind": {
         "type": "string",
         "enum": [
-          "image_generation"
+          "image_generation",
+          "video_generation"
         ],
         "title": "JobKind"
       },
@@ -27712,6 +27866,39 @@
               }
             ],
             "title": "Result Asset Id"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "audio": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio"
+          },
+          "aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aspect Ratio"
           },
           "created_at": {
             "type": "string",
@@ -38218,6 +38405,45 @@
         "title": "VersionChange",
         "description": "How a version came to be. Every change is a new immutable version; none is edited."
       },
+      "VideoAudioFilter": {
+        "type": "string",
+        "enum": [
+          "with",
+          "without"
+        ],
+        "title": "VideoAudioFilter"
+      },
+      "VideoAudioSupport": {
+        "type": "string",
+        "enum": [
+          "none",
+          "optional"
+        ],
+        "title": "VideoAudioSupport"
+      },
+      "VideoDuration": {
+        "properties": {
+          "allowed_seconds": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Allowed Seconds",
+            "description": "Every clip length in whole seconds the model accepts, ascending."
+          },
+          "is_fixed_list": {
+            "type": "boolean",
+            "title": "Is Fixed List",
+            "description": "True: only these lengths. False: any whole second from the first to the last."
+          }
+        },
+        "type": "object",
+        "required": [
+          "allowed_seconds",
+          "is_fixed_list"
+        ],
+        "title": "VideoDuration"
+      },
       "VideoInfo": {
         "properties": {
           "duration_ms": {
@@ -38295,6 +38521,184 @@
         ],
         "title": "VideoInfo",
         "description": "What inspection found in a video. Only a video that passed inspection has it."
+      },
+      "VideoModel": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default",
+            "description": "True: used when a job names no model."
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Name to show in the model picker."
+          },
+          "resolution": {
+            "type": "string",
+            "title": "Resolution"
+          },
+          "aspect_ratios": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Aspect Ratios",
+            "description": "Ratios the model accepts, sorted as strings."
+          },
+          "audio": {
+            "$ref": "#/components/schemas/VideoAudioSupport",
+            "description": "`optional`: the clip can carry sound, as a priced switch. `none`: no switch."
+          },
+          "duration": {
+            "$ref": "#/components/schemas/VideoDuration"
+          },
+          "max_prompt_chars": {
+            "type": "integer",
+            "title": "Max Prompt Chars",
+            "description": "Longest whole prompt (style template plus brief)."
+          },
+          "max_brief_chars": {
+            "type": "integer",
+            "title": "Max Brief Chars",
+            "description": "Longest brief a job may carry; the rest is kept for the style template."
+          },
+          "usd_per_second": {
+            "type": "string",
+            "title": "Usd Per Second",
+            "description": "Provider estimate per second of silent video, as a decimal string. An estimate from rounded cent quotes (under a cent per second off), not the billed amount."
+          },
+          "usd_per_second_with_audio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usd Per Second With Audio",
+            "description": "Estimate per second with sound; null when the model has no audio switch."
+          },
+          "max_seconds_under_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Seconds Under Cap",
+            "description": "Longest silent clip within the per-clip cost cap; null when none fits."
+          },
+          "max_seconds_under_cap_with_audio": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Seconds Under Cap With Audio",
+            "description": "Longest clip with sound within the cap; null when none fits or no audio."
+          },
+          "price_checked_at": {
+            "type": "string",
+            "format": "date",
+            "title": "Price Checked At"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoQualityRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Our own evaluation of the model; null until measured."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "is_default",
+          "label",
+          "resolution",
+          "aspect_ratios",
+          "audio",
+          "duration",
+          "max_prompt_chars",
+          "max_brief_chars",
+          "usd_per_second",
+          "usd_per_second_with_audio",
+          "max_seconds_under_cap",
+          "max_seconds_under_cap_with_audio",
+          "price_checked_at",
+          "quality"
+        ],
+        "title": "VideoModel"
+      },
+      "VideoModelList": {
+        "properties": {
+          "max_cost_usd_per_clip": {
+            "type": "string",
+            "title": "Max Cost Usd Per Clip",
+            "description": "A clip priced above this is refused, as a decimal string."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VideoModel"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "max_cost_usd_per_clip",
+          "items"
+        ],
+        "title": "VideoModelList"
+      },
+      "VideoQualityRead": {
+        "properties": {
+          "score": {
+            "type": "string",
+            "title": "Score",
+            "description": "Our own evaluation score, as a decimal string."
+          },
+          "eval_set": {
+            "type": "string",
+            "title": "Eval Set"
+          },
+          "measured_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Measured On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "score",
+          "eval_set",
+          "measured_on"
+        ],
+        "title": "VideoQualityRead"
+      },
+      "VideoSort": {
+        "type": "string",
+        "enum": [
+          "quality",
+          "price"
+        ],
+        "title": "VideoSort"
       },
       "WordingCreate": {
         "properties": {

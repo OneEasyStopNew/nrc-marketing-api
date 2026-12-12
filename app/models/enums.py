@@ -485,6 +485,14 @@ class MediaKind(StrEnum):
     VIDEO = "video"
 
 
+class VideoAudioSupport(StrEnum):
+    # What a video model offers for sound, as its price quote shows (GET /video-models).
+    # NONE: the quote has no audio option (whether the model makes sound anyway is not verified).
+    NONE = "none"
+    # A priced on/off switch; a caller may still ask for no audio.
+    OPTIONAL = "optional"
+
+
 def media_kind(mime_type: str) -> MediaKind:
     # Unknown types count as images: every stored type before video was one.
     return MediaKind.VIDEO if mime_type in VIDEO_EXTENSIONS else MediaKind.IMAGE
@@ -703,6 +711,12 @@ class ReviewItemKind(StrEnum):
     WORDING = "wording"
 
 
+class GenerationLimitReason(StrEnum):
+    # details.reason of GENERATION_LIMIT_REACHED (429), for images and video alike.
+    ACTIVE_JOB_LIMIT = "ACTIVE_JOB_LIMIT"
+    CREDIT_CEILING = "CREDIT_CEILING"
+
+
 class GenerationRequestReason(StrEnum):
     # details.reason of GENERATION_REQUEST_INVALID: the frontend branches on these.
     MODEL_NOT_ENABLED = "MODEL_NOT_ENABLED"
@@ -713,6 +727,16 @@ class GenerationRequestReason(StrEnum):
     # The text can't go in the model's prompt as it is (for example a line with a quote mark).
     IMAGE_TEXT_INVALID = "IMAGE_TEXT_INVALID"
     BRIEF_TOO_LONG = "BRIEF_TOO_LONG"
+    # Video jobs (NRC-10). A video needs its length and aspect ratio; an image job takes neither.
+    VIDEO_OPTION_MISSING = "VIDEO_OPTION_MISSING"
+    VIDEO_OPTION_NOT_FOR_IMAGE = "VIDEO_OPTION_NOT_FOR_IMAGE"
+    # The length is not one the model accepts (details.allowed_seconds).
+    DURATION_NOT_ALLOWED = "DURATION_NOT_ALLOWED"
+    # Sound was asked of a model with no audio switch.
+    AUDIO_NOT_SUPPORTED = "AUDIO_NOT_SUPPORTED"
+    ASPECT_RATIO_NOT_SUPPORTED = "ASPECT_RATIO_NOT_SUPPORTED"
+    # The clip would cost more than the per-clip cap (details.max_seconds: the longest that fits).
+    COST_ABOVE_LIMIT = "COST_ABOVE_LIMIT"
 
 
 class PolicyAlertKind(StrEnum):

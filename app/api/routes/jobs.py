@@ -17,7 +17,8 @@ from app.api.deps import (
 from app.core.errors import FeatureNotAvailableError
 from app.schemas.common import ErrorBody
 from app.schemas.jobs import CreativeJobCreate, GenerationModelList, JobAccepted, JobRead
-from app.services import jobs
+from app.schemas.video_models import VideoAudioFilter, VideoModelList, VideoSort
+from app.services import jobs, video_models
 
 router = APIRouter(tags=["jobs"])
 
@@ -25,9 +26,11 @@ router = APIRouter(tags=["jobs"])
 @router.post(
     "/creative-jobs",
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Start image generation for a validated brief (D3)",
+    summary="Start image or video generation for a validated brief (D3, NRC-10)",
     description="Returns at once; poll the Location URL. A retry with the same Idempotency-Key "
-    "and body returns the original job with Idempotent-Replayed: true.",
+    "and body returns the original job with Idempotent-Replayed: true. kind video_generation "
+    "also needs duration_seconds and aspect_ratio (and audio for sound): see GET /video-models. "
+    "Images and video have separate active-job and daily-credit limits.",
     responses={
         404: {"model": ErrorBody, "description": "Creative not found or not permitted."},
         409: {
@@ -45,11 +48,20 @@ router = APIRouter(tags=["jobs"])
             "draft has none), IMAGE_TEXT_NOT_SUPPORTED (the draft has image text and the model "
             "cannot render it), IMAGE_TEXT_INVALID (a line the model cannot show exactly, such as "
             "one with a quote mark, or image text that no longer fits next to the brief) or "
-            "BRIEF_TOO_LONG (with max_brief_chars).",
+            "BRIEF_TOO_LONG (with max_brief_chars). Video jobs add VIDEO_OPTION_MISSING (with "
+            "field), VIDEO_OPTION_NOT_FOR_IMAGE, DURATION_NOT_ALLOWED (with allowed_seconds), "
+            "AUDIO_NOT_SUPPORTED, ASPECT_RATIO_NOT_SUPPORTED (with aspect_ratios) and "
+            "COST_ABOVE_LIMIT (with max_seconds, the longest clip that fits the per-clip limit, "
+            "or null).",
+        },
+        501: {
+            "model": ErrorBody,
+            "description": "Demo stub mode (DEMO_STUBS) has no video generation.",
         },
         429: {
             "model": ErrorBody,
-            "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits (retryable).",
+            "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits of this kind "
+            "(details.reason ACTIVE_JOB_LIMIT or CREDIT_CEILING; retryable).",
         },
     },
 )
@@ -84,6 +96,31 @@ async def list_generation_models(ctx: CreativeReader, settings: SettingsDep) -> 
     # Tenant membership is still checked (ctx); the list itself is the same for every tenant.
     del ctx
     return jobs.list_generation_models(settings)
+
+
+@router.get(
+    "/video-models",
+    summary="Video models a creator may choose, with price, lengths and audio (NRC-10)",
+    description="Lists the enabled, pinned video models in the configured order. `audio=with` "
+    "keeps models with a priced audio switch, `audio=without` those with none. `sort=price` "
+    "orders by silent price per second; `sort=quality` by our own score, best first, with "
+    "unmeasured models last. Prices are estimates, not billed amounts. Same list for every "
+    "tenant.",
+)
+async def list_video_models(
+    ctx: CreativeReader,
+    settings: SettingsDep,
+    audio: VideoAudioFilter | None = None,
+    sort: VideoSort | None = None,
+) -> VideoModelList:
+    del ctx
+    return video_models.list_video_models(
+        settings.enabled_video_models,
+        settings.video_model,
+        settings.video_max_cost_usd_per_clip,
+        audio,
+        sort,
+    )
 
 
 @router.get(

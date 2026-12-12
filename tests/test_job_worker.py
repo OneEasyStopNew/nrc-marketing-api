@@ -36,6 +36,7 @@ from app.services.providers.base import (
     ProviderOutcomeUnknownError,
     ProviderOutputError,
     ProviderOutputExpiredError,
+    ProviderOutputHostError,
     ProviderOutputUnavailableError,
     ProviderRateLimitedError,
     ProviderUnavailableError,
@@ -43,6 +44,7 @@ from app.services.providers.base import (
 )
 from app.services.providers.higgsfield import HiggsfieldProvider, higgsfield_credentials
 from app.services.providers.pinned_models import PINNED_MODELS
+from app.services.providers.pinned_video_models import PINNED_VIDEO_MODELS
 from app.services.providers.prompt_templates import PromptTemplate, build_prompt
 from app.services.providers.simulator import SimulatedImageProvider, SimulatorScenario
 from app.workers import connector
@@ -681,8 +683,9 @@ async def test_a_queued_job_still_runs_after_its_model_is_turned_off(
 
 
 def _registered(keys: list[str], fakes: dict[str, _HiggsfieldModel]) -> dict[str, ImageProvider]:
-    # A fake for each key the live worker registered (`higgsfield:<model>`), and for no other.
-    return {key: fakes[key.split(":", 1)[1]] for key in keys}
+    # A fake for each image key the live worker registered (`higgsfield:<model>`), and for no other
+    # (its video providers are registered too; these tests only run image jobs).
+    return {key: fakes[key.split(":", 1)[1]] for key in keys if key.split(":", 1)[1] in fakes}
 
 
 BRIEF = "Invite adults with high blood pressure to learn about the study."  # the _creative default
@@ -1100,6 +1103,136 @@ async def test_transient_fetch_failure_keeps_the_job_and_retries_the_fetch(
     assert len(sink.stored) == 1
 
 
+async def test_a_retryable_fetch_failure_is_logged_with_ids_and_the_code_only(
+    sessions: Sessions,
+    job_id: UUID,
+    world: World,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    provider, sink = ScriptedProvider(), FakeSink()
+    provider.fetch_error = ProviderOutputUnavailableError("Simulated blip at https://x.test/sig=1")
+
+    with caplog.at_level("WARNING", logger="app.workers.connector"):
+        await _run(sessions, provider, sink)
+
+    [line] = [r.getMessage() for r in caplog.records if "will retry" in r.getMessage()]
+    job, _ = await _load(sessions, world, job_id)
+    assert f"job={job_id}" in line
+    assert f"provider_request={job.provider_request_id}" in line
+    assert "step=fetch code=PROVIDER_OUTPUT_UNAVAILABLE" in line
+    # The error's message can carry a signed URL: never in the log.
+    assert "x.test" not in line
+    assert "sig=1" not in line
+
+
+async def test_a_rate_limited_provider_call_is_logged_with_its_code_and_wait(
+    sessions: Sessions, job_id: UUID, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = SimulatedImageProvider(SimulatorScenario.RATE_LIMITED)
+
+    with caplog.at_level("WARNING", logger="app.workers.connector"):
+        await _run(sessions, provider, FakeSink())
+
+    [line] = _retry_lines(caplog)
+    assert f"job={job_id}" in line
+    # The simulator raises its rate limit at submit: that is the step an operator reads off.
+    assert "step=submit code=PROVIDER_RATE_LIMITED" in line
+    assert "error=ProviderRateLimitedError" in line
+    assert "retry_after=1" in line
+    assert "Simulated rate limit" not in line
+
+
+def _retry_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if "will retry" in r.getMessage()]
+
+
+async def test_a_rate_limit_on_the_estimate_is_logged_as_the_estimate_step(
+    sessions: Sessions, job_id: UUID, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = ScriptedProvider()
+
+    async def refuse() -> None:
+        raise ProviderRateLimitedError("Simulated rate limit.", retry_after_seconds=1)
+
+    provider.before_estimate = refuse
+
+    with caplog.at_level("WARNING", logger="app.workers.connector"):
+        await _run(sessions, provider, FakeSink())
+
+    [line] = _retry_lines(caplog)
+    assert f"job={job_id}" in line
+    assert "step=estimate code=PROVIDER_RATE_LIMITED" in line
+
+
+async def test_an_unknown_submit_outcome_is_logged_as_a_submit_retry(
+    sessions: Sessions, job_id: UUID, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = ScriptedProvider()
+    provider.submit_errors = [ProviderOutcomeUnknownError("Simulated lost response at x.test")]
+
+    with caplog.at_level("WARNING", logger="app.workers.connector"):
+        await _run(sessions, provider, FakeSink())
+
+    [line] = _retry_lines(caplog)
+    assert f"job={job_id}" in line
+    assert "step=submit code=PROVIDER_OUTCOME_UNKNOWN" in line
+    assert "x.test" not in line
+
+
+async def test_a_reconcile_retry_is_logged_as_the_reconcile_step(
+    sessions: Sessions,
+    job_id: UUID,
+    connection: AsyncConnection,
+    world: World,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    provider = ScriptedProvider()
+    provider.submit_errors = [
+        ProviderOutcomeUnknownError("Simulated lost response."),
+        ProviderRateLimitedError("Simulated rate limit.", retry_after_seconds=1),
+    ]
+
+    with caplog.at_level("WARNING", logger="app.workers.connector"):
+        await _run(sessions, provider, FakeSink())
+        await _requeue(connection, world)
+        await _run(sessions, provider, FakeSink())
+
+    first, second = _retry_lines(caplog)
+    assert "step=submit code=PROVIDER_OUTCOME_UNKNOWN" in first
+    assert f"job={job_id}" in second
+    assert "step=reconcile code=PROVIDER_RATE_LIMITED" in second
+    assert "retry_after=1" in second
+
+
+async def test_a_retryable_status_error_is_logged_as_the_status_step(
+    sessions: Sessions, job_id: UUID, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = ScriptedProvider()
+    provider.status_error = ProviderUnavailableError("Simulated 503 at x.test")
+
+    with caplog.at_level("WARNING", logger="app.workers.connector"):
+        await _run(sessions, provider, FakeSink())
+
+    [line] = _retry_lines(caplog)
+    assert f"job={job_id}" in line
+    assert "step=status code=PROVIDER_UNAVAILABLE" in line
+    assert "x.test" not in line
+
+
+async def test_a_refused_output_host_logs_one_error_and_no_retry_warning(
+    sessions: Sessions, job_id: UUID, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = ScriptedProvider()
+    provider.fetch_error = ProviderOutputHostError("cdn.example.test")
+
+    with caplog.at_level("WARNING", logger="app.workers.connector"):
+        await _run(sessions, provider, FakeSink())
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert len([m for m in messages if "output host not allowed" in m]) == 1
+    assert _retry_lines(caplog) == []
+
+
 async def test_lost_lease_abandons_the_step_without_touching_the_job(
     sessions: Sessions,
     job_id: UUID,
@@ -1470,7 +1603,7 @@ async def test_live_mode_with_complete_settings_starts_now_the_gate_is_real() ->
     try:
         # Every pinned model gets one, enabled or not (jobs accepted earlier still need theirs).
         assert sorted(providers) == sorted(
-            provider_key(HIGGSFIELD_NAME, model) for model in PINNED_MODELS
+            provider_key(HIGGSFIELD_NAME, model) for model in (*PINNED_MODELS, *PINNED_VIDEO_MODELS)
         )
         assert isinstance(
             providers[provider_key(HIGGSFIELD_NAME, PROBED_MODEL)], HiggsfieldProvider

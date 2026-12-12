@@ -13,6 +13,7 @@ from app.schemas.common import ApiModel, RequestModel
 
 class JobKind(StrEnum):
     IMAGE_GENERATION = "image_generation"
+    VIDEO_GENERATION = "video_generation"
 
 
 class CreativeJobCreate(RequestModel):
@@ -24,7 +25,27 @@ class CreativeJobCreate(RequestModel):
         # Only exact enabled names pass (MODEL_NOT_ENABLED), so no pattern is needed here.
         min_length=1,
         max_length=100,
-        description="One of GET /generation-models; omitted means that list's default.",
+        description="One of GET /generation-models (image) or GET /video-models (video); "
+        "omitted means that list's default.",
+    )
+    # Video jobs only (kind video_generation): each is refused on an image job.
+    duration_seconds: int | None = Field(
+        default=None,
+        ge=1,
+        le=60,
+        description="Clip length in whole seconds; required for a video, checked against the "
+        "model's lengths in GET /video-models.",
+    )
+    audio: bool | None = Field(
+        default=None,
+        description="True asks for sound (models with audio `optional` only); omitted means "
+        "no sound.",
+    )
+    aspect_ratio: str | None = Field(
+        default=None,
+        min_length=3,
+        max_length=8,
+        description="16:9, 9:16 or 1:1 (the model's aspect_ratios); required for a video.",
     )
 
 
@@ -72,6 +93,10 @@ class JobRead(ApiModel):
     failure_code: str | None
     failure_message: str | None
     result_asset_id: UUID | None
+    # Set on video jobs only.
+    duration_seconds: int | None = None
+    audio: bool | None = None
+    aspect_ratio: str | None = None
     created_at: datetime
     updated_at: datetime
     completed_at: datetime | None
