@@ -84,6 +84,20 @@ class IdempotencyKeyReusedError(ConflictError):
     default_message = "This Idempotency-Key was already used with a different request."
 
 
+class StudySnapshotRefusedError(ConflictError):
+    # Saving would change, roll back or mix approved snapshots (the NRC-2 rules); the message
+    # says which. details.reason: SOURCE_VERSION_REFUSED or STUDY_EXISTS.
+    code = "STUDY_SNAPSHOT_REFUSED"
+    default_message = "This study snapshot cannot be saved."
+
+
+class StudyFileRejectedError(AppError):
+    # The CSV can't be read as a study file (NRC-72). details: unknown_columns,
+    # patient_data_columns, missing_columns, duplicate_columns, or reason. Nothing is saved.
+    code = "STUDY_FILE_REJECTED"
+    default_message = "The file cannot be imported."
+
+
 class StudyClosedError(ConflictError):
     code = "STUDY_CLOSED"
     default_message = "The study is closed, so new creatives cannot be started."
@@ -95,7 +109,8 @@ class StudySnapshotMissingError(ConflictError):
 
 
 class GenerationNotEligibleError(ConflictError):
-    # details.reason says which check failed (e.g. STUDY_CLOSED).
+    # details.reason says which check failed (e.g. STUDY_CLOSED, or STUDY_NOT_READY with
+    # details.missing for an internal draft study).
     code = "GENERATION_NOT_ELIGIBLE"
     default_message = "This creative version cannot be sent for image generation."
 
@@ -471,8 +486,8 @@ class FeatureNotAvailableError(AppError):
 
 class AdNotAllowedError(ConflictError):
     # NRC-52: a check refused creating or activating an ad. details.reason says which one (e.g.
-    # POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, STUDY_NOT_RECRUITING, IRB_NUMBER_MISSING,
-    # AD_ACCOUNT_NOT_READY, AUDIENCE_NOT_ALLOWED); the rest of details is its evidence.
+    # POST_NOT_PUBLISHED, APPROVAL_NOT_FRESH, STUDY_NOT_RECRUITING, STUDY_NOT_READY,
+    # IRB_NUMBER_MISSING, AD_ACCOUNT_NOT_READY, AUDIENCE_NOT_ALLOWED); the rest is its evidence.
     code = "AD_NOT_ALLOWED"
     default_message = "This ad cannot be run."
 

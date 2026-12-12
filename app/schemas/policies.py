@@ -61,6 +61,8 @@ class EligibilityReason(StrEnum):
     ELIGIBLE = "ELIGIBLE"
     STALE_VERSION = "STALE_VERSION"
     STUDY_CLOSED = "STUDY_CLOSED"
+    # No approved claims or required disclosures yet: an internal draft study (NRC-72).
+    STUDY_NOT_READY = "STUDY_NOT_READY"
     NO_ACTIVE_POLICY = "NO_ACTIVE_POLICY"
     NOT_VALIDATED = "NOT_VALIDATED"
     VALIDATION_FAILED = "VALIDATION_FAILED"

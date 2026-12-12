@@ -108,6 +108,9 @@ class StudyFacts(ApiModel):
     required_disclosure_records: list[ApprovedWording]
     compensation_statement: str | None = None
     contact_url: str | None = None
+    protocol_number: str | None = Field(
+        default=None, description="The sponsor's protocol number, as the source gives it."
+    )
     # IRB flag (NRC-67). A post that names the sponsor or one of irb_terms (the study's own
     # investigational product or laboratory) gets a "Needs IRB" flag; irb_review_every_post
     # flags every post of the study. The flag never blocks. Absent in older snapshots.

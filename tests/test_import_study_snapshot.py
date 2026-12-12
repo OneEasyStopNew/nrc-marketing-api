@@ -24,8 +24,8 @@ from app.db.session import TenantSession, bind_tenant
 from app.models import MembershipStudy, OutboxEvent, Study, StudySnapshot
 from app.models.enums import Language, RecruitmentStatus, TitleSource
 from app.schemas.tenancy import MAX_IRB_TERMS, ApprovedWording, StudyFacts
+from app.services import study_import as importer
 from app.services.domain_events import STUDY_CHANGED_EVENT
-from scripts import import_study_snapshot as importer
 from scripts.grant_access import UnknownTenantError
 from scripts.import_study_snapshot import (
     MAX_FILE_BYTES,
@@ -307,7 +307,8 @@ async def test_an_unknown_tenant_is_refused(connection: AsyncConnection) -> None
         ({"title": "Blood pressure study"}, "exactly when is_synthetic is true"),
         ({"title": "[SYNTHETIC] Real study", "is_synthetic": False}, "exactly when"),
         ({"is_synthetic": "yes"}, "valid boolean"),
-        ({"external_ref": "SM 0142"}, "string_pattern_mismatch"),
+        ({"external_ref": "SM  0142"}, "string_pattern_mismatch"),
+        ({"external_ref": "SM\t0142"}, "string_pattern_mismatch"),
         ({"approved_by": ""}, "at least 1 character"),
         ({"source_ref": None}, "string_type"),
         ({"language": "fr"}, "enum"),
@@ -343,7 +344,8 @@ async def test_an_unknown_tenant_is_refused(connection: AsyncConnection) -> None
         "unlabelled-synthetic",
         "labelled-real",
         "non-bool-flag",
-        "space-in-source-id",
+        "double-space-in-source-id",
+        "tab-in-source-id",
         "no-approver",
         "no-source-version",
         "unsupported-language",
@@ -416,17 +418,27 @@ async def test_an_imported_study_is_listed_once_granted_and_takes_drafts(
     assert draft.json()["study_snapshot_id"] == str(outcome.snapshot_id)
 
 
-async def test_the_api_role_cannot_add_studies(
-    client: httpx.AsyncClient, connection: AsyncConnection, world: World
+async def test_the_api_role_cannot_change_or_remove_studies_or_snapshots(
+    connection: AsyncConnection, world: World
 ) -> None:
-    # Only the owner (this import, the seed) writes studies; the API role has no INSERT.
-    async with _session(connection) as db:
-        await bind_tenant(db, world.a.tenant_id)
-        with pytest.raises(DBAPIError, match="permission denied"):
-            await db.execute(
-                text("INSERT INTO studies (id, tenant_id, title) VALUES (:id, :t, 'x')"),
-                {"id": uuid4(), "t": world.a.tenant_id},
-            )
+    # The API adds studies and snapshots (NRC-72) but never changes a snapshot, a study's source
+    # id or another tenant's studies, and never deletes either.
+    refused = [
+        ("UPDATE study_snapshots SET title = 'x'", {}, "permission denied"),
+        ("DELETE FROM study_snapshots", {}, "permission denied"),
+        ("UPDATE studies SET external_ref = 'x'", {}, "permission denied"),
+        ("DELETE FROM studies", {}, "permission denied"),
+        (
+            "INSERT INTO studies (id, tenant_id, title) VALUES (:id, :t, 'x')",
+            {"id": uuid4(), "t": world.b.tenant_id},
+            "row-level security",
+        ),
+    ]
+    for statement, params, error in refused:
+        async with _session(connection) as db:
+            await bind_tenant(db, world.a.tenant_id)
+            with pytest.raises(DBAPIError, match=error):
+                await db.execute(text(statement), params)
 
 
 # Approval records for claims and disclosures (Firoz's request for the policy checks).

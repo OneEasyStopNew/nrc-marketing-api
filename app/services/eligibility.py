@@ -36,6 +36,8 @@ REASON_MESSAGES: Final[Mapping[EligibilityReason, str]] = MappingProxyType(
         EligibilityReason.ELIGIBLE: "The brief passed validation (active policy).",
         EligibilityReason.STALE_VERSION: "A newer version of this creative exists. Reload it.",
         EligibilityReason.STUDY_CLOSED: "The study is closed to recruitment.",
+        EligibilityReason.STUDY_NOT_READY: "The study has no approved claims or required "
+        "disclosures yet, so it is an internal draft.",
         EligibilityReason.NO_ACTIVE_POLICY: "This tenant has no active policy to validate against.",
         EligibilityReason.NOT_VALIDATED: "Validate the brief for this version before generating.",
         EligibilityReason.VALIDATION_FAILED: "The brief failed validation. Fix and revalidate.",
@@ -157,6 +159,8 @@ async def _blocking_reason(
     # Closed explicitly, or the approved end date has passed.
     if latest is None or latest.recruitment_phase(datetime.now(UTC)) in RECRUITMENT_OVER:
         return EligibilityReason.STUDY_CLOSED
+    if latest.missing_wording():
+        return EligibilityReason.STUDY_NOT_READY
     return None
 
 

@@ -73,6 +73,7 @@ from app.models.ad_runs import (
 from app.models.channel_accounts import AccountChannel
 from app.models.enums import RecruitmentPhase
 from app.models.publications import PublicationState
+from app.models.studies import STUDY_NOT_READY
 from app.schemas.ad_runs import (
     AdAudienceRead,
     AdControlsRead,
@@ -373,7 +374,7 @@ async def _require_not_stopped(db: AsyncSession, tenant_id: UUID) -> None:
         raise AdsStoppedError()
 
 
-async def _require_recruiting(
+async def _require_study_can_advertise(
     db: AsyncSession, tenant_id: UUID, study_id: UUID, now: datetime
 ) -> None:
     # The same reading as everywhere else (app.models.studies.recruitment_phase).
@@ -389,6 +390,14 @@ async def _require_recruiting(
             "STUDY_NOT_RECRUITING",
             "The study is not recruiting, so it cannot advertise.",
             recruitment=None if phase is None else phase.value,
+        )
+    # An internal draft study (NRC-72, option B) never advertises.
+    if latest is not None and (missing := latest.missing_wording()):
+        raise _not_allowed(
+            STUDY_NOT_READY,
+            "The study has no approved claims or required disclosures yet, so it is an internal "
+            "draft and cannot advertise.",
+            missing=[wording.value for wording in missing],
         )
 
 
@@ -701,7 +710,7 @@ async def create_run(
         )
     ).one()
     study_id: UUID = version.study_id
-    await _require_recruiting(db, ctx.tenant_id, study_id, now)
+    await _require_study_can_advertise(db, ctx.tenant_id, study_id, now)
     link = apply_link(rt.settings, version.destination_url)
     if data.campaign_code is not None and link is None:
         raise AdInputError(
@@ -1306,7 +1315,7 @@ async def activate(
     now = rt.clock()
     if run.end_at <= now:
         raise _not_allowed("RUN_ENDED", "The run's end date has passed.")
-    await _require_recruiting(db, ctx.tenant_id, run.study_id, now)
+    await _require_study_can_advertise(db, ctx.tenant_id, run.study_id, now)
     study_settings = await _study_settings(db, ctx.tenant_id, run.study_id, lock=True)
     await _check_cap(
         db,
