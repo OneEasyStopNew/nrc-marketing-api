@@ -14,7 +14,7 @@ wins over an activation racing it.
 import logging
 import re
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Final
 from urllib.parse import urlencode, urlsplit
@@ -22,7 +22,7 @@ from uuid import UUID, uuid4
 
 import httpx
 from pydantic import SecretStr
-from sqlalchemy import ColumnElement, Select, exists, func, insert, or_, select, text
+from sqlalchemy import ColumnElement, Row, Select, exists, func, insert, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -87,9 +87,16 @@ from app.schemas.ad_runs import (
     StudyAdSettingsRead,
     StudyAdSettingsWrite,
 )
+from app.schemas.tenancy import StudyFacts
 from app.services import account_access, idempotency, meta_ads, publications
-from app.services.ad_audience import AudiencePolicy, AudienceRequest, build_audience_policy
+from app.services.ad_audience import (
+    Audience,
+    AudiencePolicy,
+    AudienceRequest,
+    build_audience_policy,
+)
 from app.services.ad_budget import RunBudget, cap_breach
+from app.services.ad_copy import check_ad_copy
 from app.services.paging import newest_first_page
 from app.services.providers.meta_ads_api import (
     AdSetSpec,
@@ -654,6 +661,82 @@ async def _require_no_run(db: AsyncSession, tenant_id: UUID, publication_id: UUI
         raise AdRunExistsError(details={"ad_run_id": str(existing)})
 
 
+# study_id, destination_url, study_snapshot_id, caption, headline, image_text
+type _PinnedVersion = Row[UUID, str | None, UUID, str | None, str | None, str | None]
+
+
+async def _pinned_version(
+    db: AsyncSession, tenant_id: UUID, publication: Publication
+) -> _PinnedVersion:
+    """The creative version the publication was approved with (its study, snapshot and copy)."""
+    return (
+        await db.execute(
+            select(
+                Creative.study_id,
+                CreativeVersion.destination_url,
+                CreativeVersion.study_snapshot_id,
+                CreativeVersion.caption,
+                CreativeVersion.headline,
+                CreativeVersion.image_text,
+            )
+            .join(
+                CreativeVersion,
+                (CreativeVersion.tenant_id == Creative.tenant_id)
+                & (CreativeVersion.creative_id == Creative.id),
+            )
+            .where(
+                Creative.tenant_id == tenant_id,
+                Creative.id == publication.creative_id,
+                CreativeVersion.version == publication.creative_version,
+            )
+        )
+    ).one()
+
+
+async def _check_paid_content(
+    db: AsyncSession,
+    rt: AdsRuntime,
+    tenant_id: UUID,
+    version: _PinnedVersion,
+    requested: AudienceRequest,
+) -> Audience:
+    """What the ad shows and who it reaches, checked for paid use against the approved facts.
+
+    Runs when a run is created and again when it is activated or resumed: a run made under an
+    older policy, or with copy that would not pass today, must not go live. Reads the facts the
+    version was approved with (its pinned snapshot), not the study's latest one.
+
+    Raises:
+        AdNotAllowedError: the copy (AD_COPY_NOT_ALLOWED) or the audience (AUDIENCE_NOT_ALLOWED).
+    """
+    raw_facts = (
+        await db.execute(
+            select(StudySnapshot.facts).where(
+                StudySnapshot.tenant_id == tenant_id,
+                StudySnapshot.id == version.study_snapshot_id,
+            )
+        )
+    ).scalar_one()
+    facts = StudyFacts.model_validate(raw_facts)
+    check_ad_copy(
+        caption=version.caption,
+        headline=version.headline,
+        image_text=version.image_text,
+        condition=facts.condition,
+    )
+    return await rt.audience.check(
+        tenant_id,
+        version.study_id,
+        replace(
+            requested,
+            study_min_age=facts.min_age,
+            study_max_age=facts.max_age,
+            study_sites=tuple(facts.sites),
+            study_snapshot_id=version.study_snapshot_id,
+        ),
+    )
+
+
 async def create_run(
     db: AsyncSession,
     ctx: TenantContext,
@@ -685,21 +768,7 @@ async def create_run(
     await _require_not_stopped(db, ctx.tenant_id)
     await _guard(db, rt, publication)
 
-    version = (
-        await db.execute(
-            select(Creative.study_id, CreativeVersion.destination_url)
-            .join(
-                CreativeVersion,
-                (CreativeVersion.tenant_id == Creative.tenant_id)
-                & (CreativeVersion.creative_id == Creative.id),
-            )
-            .where(
-                Creative.tenant_id == ctx.tenant_id,
-                Creative.id == publication.creative_id,
-                CreativeVersion.version == publication.creative_version,
-            )
-        )
-    ).one()
+    version = await _pinned_version(db, ctx.tenant_id, publication)
     study_id: UUID = version.study_id
     await _require_recruiting(db, ctx.tenant_id, study_id, now)
     link = apply_link(rt.settings, version.destination_url)
@@ -732,9 +801,11 @@ async def create_run(
             "AD_ACCOUNT_MISSING", "The Page's social set has no ad account (NRC-51)."
         )
     _require_manage(account)
-    audience = await rt.audience.check(
+    audience = await _check_paid_content(
+        db,
+        rt,
         ctx.tenant_id,
-        study_id,
+        version,
         AudienceRequest(
             site_key=data.audience.site_key,
             radius_miles=data.audience.radius_miles,
@@ -1286,8 +1357,8 @@ async def activate(
     """Turn a PAUSED run on: ad, ad set, then campaign ACTIVE (the campaign is the switch).
 
     Only a second person with approval:decide, never the run's creator. Re-runs every check
-    that can change after creation: the emergency stop, the approval guard, recruitment, the
-    IRB number and the cap, the ad account and the end date.
+    that can change after creation: the emergency stop, the approval guard, the ad copy and
+    audience rules, recruitment, the IRB number and the cap, the ad account and the end date.
 
     Raises:
         SecondPersonRequiredError, AdsStoppedError, AdNotAllowedError, SpendCapExceededError,
@@ -1303,6 +1374,20 @@ async def activate(
     publication = await _publication(db, ctx, run.publication_id)
     # The guard first: it may commit evidence of a stale approval before refusing.
     await _guard(db, rt, publication)
+    # The stored audience and the pinned copy against today's rules: a run created before they
+    # changed (or under NRC-52's preset policy) is refused here instead of going live.
+    await _check_paid_content(
+        db,
+        rt,
+        ctx.tenant_id,
+        await _pinned_version(db, ctx.tenant_id, publication),
+        AudienceRequest(
+            site_key=run.site_key,
+            radius_miles=run.radius_miles,
+            age_min=run.age_min,
+            age_max=run.age_max,
+        ),
+    )
     now = rt.clock()
     if run.end_at <= now:
         raise _not_allowed("RUN_ENDED", "The run's end date has passed.")

@@ -1,7 +1,7 @@
 {
   "_note": "NRC-52 sample responses for running a published Page post as a Meta ad. Validated against the API schemas by tests/test_contract.py. Every id, name and time is synthetic. Money is in the currency's basic unit (cents for USD). Flow: PUT /studies/{id}/ad-settings (admin: IRB number, monthly cap) -> POST /ad-runs (publisher, Idempotency-Key) creates campaign, ad set, creative and ad, all PAUSED -> POST /ad-runs/{id}/activate (a second person with approval:decide, If-Match) -> pause / resume / budget-change. See docs/ads.md.",
   "ad_run_created_paused": {
-    "request": "POST /v1/marketing/ad-runs  Idempotency-Key: 6f1d...  {\"publication_id\": \"b2e4c6a8-1d3f-4a5b-8c7d-9e0f1a2b3c4d\", \"audience\": {\"site_key\": \"doral\", \"radius_miles\": 15, \"age_min\": 40, \"age_max\": 65}, \"budget_type\": \"DAILY\", \"budget_amount\": 2000, \"start_at\": \"2026-12-15T14:00:00Z\", \"end_at\": \"2026-12-22T14:00:00Z\"}",
+    "request": "POST /v1/marketing/ad-runs  Idempotency-Key: 6f1d...  {\"publication_id\": \"b2e4c6a8-1d3f-4a5b-8c7d-9e0f1a2b3c4d\", \"audience\": {\"site_key\": \"doral\", \"radius_miles\": 15, \"age_min\": 40, \"age_max\": 64}, \"budget_type\": \"DAILY\", \"budget_amount\": 2000, \"start_at\": \"2026-12-15T14:00:00Z\", \"end_at\": \"2026-12-22T14:00:00Z\"}",
     "status": 201,
     "schema": "AdRunRead",
     "body": {
@@ -26,7 +26,7 @@
         "longitude": "-80.3553",
         "radius_miles": 15,
         "age_min": 40,
-        "age_max": 65
+        "age_max": 64
       },
       "budget_type": "DAILY",
       "budget_amount": 2000,
@@ -80,7 +80,7 @@
         "longitude": "-80.3553",
         "radius_miles": 15,
         "age_min": 40,
-        "age_max": 65
+        "age_max": 64
       },
       "budget_type": "DAILY",
       "budget_amount": 2000,
@@ -138,7 +138,7 @@
         "longitude": "-80.3553",
         "radius_miles": 15,
         "age_min": 40,
-        "age_max": 65
+        "age_max": 64
       },
       "budget_type": "DAILY",
       "budget_amount": 2000,
@@ -194,7 +194,7 @@
             "longitude": "-80.3553",
             "radius_miles": 15,
             "age_min": 40,
-            "age_max": 65
+            "age_max": 64
           },
           "budget_type": "DAILY",
           "budget_amount": 2000,
@@ -247,7 +247,7 @@
             "longitude": "-80.3553",
             "radius_miles": 15,
             "age_min": 40,
-            "age_max": 65
+            "age_max": 64
           },
           "budget_type": "DAILY",
           "budget_amount": 2000,
@@ -358,6 +358,72 @@
       "version": 2,
       "updated_by": "admin-sub-5b20",
       "updated_at": "2026-12-11T08:15:00Z"
+    }
+  },
+  "ad_run_refused_age_outside_study": {
+    "request": "POST /v1/marketing/ad-runs  (audience ages 18 to 65; the study's approved range is 30 to 50)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "AD_NOT_ALLOWED",
+      "message": "The ages must be within the study's range: 30 to 50. An ad cannot send 65, which Meta reads as 65 and over.",
+      "request_id": "5d7f9b1c-3e5a-4c7d-9f1b-3d5f7b9d1e35",
+      "details": {
+        "reason": "AUDIENCE_NOT_ALLOWED",
+        "rule": "AGE_OUTSIDE_STUDY",
+        "evidence": {
+          "age_min": 18,
+          "age_max": 65,
+          "study_min_age": 30,
+          "study_max_age": 50,
+          "allowed_min": 30,
+          "allowed_max": 50,
+          "meta_min": 18,
+          "meta_max": 65
+        }
+      },
+      "retryable": false
+    }
+  },
+  "ad_run_refused_site_not_in_study": {
+    "request": "POST /v1/marketing/ad-runs  (site_key doral, a study that does not list that site)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "AD_NOT_ALLOWED",
+      "message": "This site is not one of the study's sites.",
+      "request_id": "6e8a0c2d-4f6b-4d8e-8a2c-4e6a8c0e2f46",
+      "details": {
+        "reason": "AUDIENCE_NOT_ALLOWED",
+        "rule": "SITE_NOT_IN_STUDY",
+        "evidence": {
+          "site_key": "doral",
+          "site_label": "Doral",
+          "study_sites": ["Miami Bird Rd"]
+        }
+      },
+      "retryable": false
+    }
+  },
+  "ad_run_refused_copy_asks_the_viewers_condition": {
+    "request": "POST /v1/marketing/ad-runs  (the post's caption asks whether the viewer has the condition)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "AD_NOT_ALLOWED",
+      "message": "The ad's caption asks or states that the viewer has a health condition, which Meta's personal attributes policy does not allow. Describe who the study is for instead.",
+      "request_id": "7f9b1d3e-5a7c-4e9f-9b3d-5f7b9d1f3a57",
+      "details": {
+        "reason": "AD_COPY_NOT_ALLOWED",
+        "rule": "AD_COPY_PERSONAL_ATTRIBUTE",
+        "evidence": {
+          "field": "caption",
+          "excerpt": "Do you have high blood pressure",
+          "explanation": "Asks or states the viewer's health condition.",
+          "policy_rule": "CH-01"
+        }
+      },
+      "retryable": false
     }
   }
 }
