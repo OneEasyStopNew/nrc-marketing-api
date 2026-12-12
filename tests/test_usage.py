@@ -1,0 +1,507 @@
+# Usage page (NRC-42, NRC-62): balance from recorded console figures, paid attempts and prices.
+# Seeded jobs are synthetic and use the simulator provider (tests run in simulator mode).
+
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import Any
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from pydantic import HttpUrl
+from sqlalchemy import insert, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from app.core.config import Settings, get_settings
+from app.models import Asset, Creative, CreativeVersion, Job, Membership, MembershipStudy
+from app.models.enums import Channel, ExecutionState, Language, PostFormat
+from app.models.jobs import SpendState
+from app.services import usage
+from tests.conftest import AuthHeaders, SeededTenant, World, as_role, as_tenant_owner
+
+BALANCE = "/v1/marketing/usage/balance"
+ENTRIES = "/v1/marketing/usage/balance-entries"
+ATTEMPTS = "/v1/marketing/usage/attempts"
+PRICES = "/v1/marketing/usage/prices"
+CONSOLE = "https://console.example.test/billing"
+NOW = datetime.now(tz=UTC).replace(microsecond=0)
+SNAPSHOT_AT = NOW - timedelta(hours=2)
+
+
+@pytest.fixture
+def usage_settings() -> Settings:
+    return get_settings().model_copy(
+        update={"usage_recharge_url": HttpUrl(CONSOLE), "usage_low_balance_usd": Decimal(5)}
+    )
+
+
+@pytest.fixture
+def app_overrides(usage_settings: Settings) -> dict[Callable[..., object], Callable[..., object]]:
+    return {get_settings: lambda: usage_settings}
+
+
+@pytest.fixture
+async def members(connection: AsyncConnection, world: World) -> None:
+    # admin-a and publisher-a in tenant A (both studies); admin-b in tenant B.
+    for tenant, sub, role in (
+        (world.a, "admin-a", "admin"),
+        (world.a, "publisher-a", "publisher"),
+        (world.b, "admin-b", "admin"),
+    ):
+        async with as_tenant_owner(connection, tenant.tenant_id):
+            await connection.execute(
+                insert(Membership).values(tenant_id=tenant.tenant_id, user_sub=sub, roles=[role])
+            )
+            await connection.execute(
+                insert(MembershipStudy),
+                [
+                    {"tenant_id": tenant.tenant_id, "user_sub": sub, "study_id": study}
+                    for study in (tenant.study_id, tenant.closed_study_id)
+                ],
+            )
+
+
+async def _seed_creative(conn: AsyncConnection, tenant: SeededTenant) -> UUID:
+    creative_id = uuid4()
+    async with as_tenant_owner(conn, tenant.tenant_id):
+        await conn.execute(
+            insert(Creative).values(
+                id=creative_id,
+                tenant_id=tenant.tenant_id,
+                study_id=tenant.study_id,
+                original_prompt="[SYNTHETIC] Invite adults to learn about the study.",
+                current_version=1,
+                created_by="creator-a",
+            )
+        )
+        await conn.execute(
+            insert(CreativeVersion).values(
+                tenant_id=tenant.tenant_id,
+                creative_id=creative_id,
+                version=1,
+                prompt="[SYNTHETIC] Invite adults to learn about the study.",
+                study_snapshot_id=tenant.snapshot_id,
+                language=Language.EN,
+                channel=Channel.FACEBOOK,
+                post_format=PostFormat.FEED_IMAGE,
+                created_by="creator-a",
+            )
+        )
+    return creative_id
+
+
+async def _seed_job(
+    conn: AsyncConnection,
+    tenant: SeededTenant,
+    creative_id: UUID,
+    *,
+    created_at: datetime,
+    **fields: Any,
+) -> UUID:
+    job_id = uuid4()
+    values: dict[str, Any] = {
+        "id": job_id,
+        "tenant_id": tenant.tenant_id,
+        "kind": "image_generation",
+        "creative_id": creative_id,
+        "creative_version": 1,
+        "study_snapshot_id": tenant.snapshot_id,
+        "study_snapshot_version": 1,
+        "state": ExecutionState.SUCCEEDED,
+        "attempt_count": 0,
+        "max_attempts": 3,
+        "deadline_at": created_at + timedelta(hours=1),
+        "provider": "simulator",
+        "model": "simulator-v1",
+        "created_by": "creator-a",
+        "created_at": created_at,
+        "updated_at": created_at,
+        **fields,
+    }
+    async with as_tenant_owner(conn, tenant.tenant_id):
+        await conn.execute(insert(Job).values(values))
+    return job_id
+
+
+async def _seed_asset(
+    conn: AsyncConnection, tenant: SeededTenant, job_id: UUID, creative_id: UUID
+) -> None:
+    async with as_tenant_owner(conn, tenant.tenant_id):
+        await conn.execute(
+            insert(Asset).values(
+                tenant_id=tenant.tenant_id,
+                creative_id=creative_id,
+                creative_version=1,
+                job_id=job_id,
+                origin="generated",
+                bucket="fake",
+                s3_key=f"synthetic/{uuid4()}.png",
+                mime_type="image/png",
+                width_px=1080,
+                height_px=1080,
+                size_bytes=1024,
+                checksum_sha256="0" * 64,
+                created_by="creator-a",
+                created_at=NOW,
+            )
+        )
+
+
+@pytest.fixture
+async def seeded(connection: AsyncConnection, world: World, members: None) -> dict[str, UUID]:
+    """Paid attempts in tenant A, in time order, one per status; one in tenant B."""
+    cid = await _seed_creative(connection, world.a)
+    t0 = NOW - timedelta(hours=3)
+    # Billed before the console figure was taken: already inside it, never subtracted again.
+    before = await _seed_job(
+        connection,
+        world.a,
+        cid,
+        created_at=t0,
+        completed_at=t0 + timedelta(seconds=30),
+        provider_spend_state=SpendState.COMMITTED,
+        provider_cost_estimate_usd_micros=60_000,
+    )
+    await _seed_asset(connection, world.a, before, cid)
+    # Billed after it at the provider-reported cost; its image was replaced by a later one.
+    reported = await _seed_job(
+        connection,
+        world.a,
+        cid,
+        created_at=NOW - timedelta(hours=1),
+        completed_at=NOW - timedelta(minutes=59),
+        provider_spend_state=SpendState.COMMITTED,
+        provider_cost_estimate_usd_micros=60_000,
+        provider_cost_actual_usd_micros=55_000,
+        provider_request_id="req-reported",
+    )
+    await _seed_asset(connection, world.a, reported, cid)
+    # Billed after it at the exact estimate (no cost in the provider's answer); the one in use.
+    estimated = await _seed_job(
+        connection,
+        world.a,
+        cid,
+        created_at=NOW - timedelta(minutes=50),
+        completed_at=NOW - timedelta(minutes=49),
+        provider_spend_state=SpendState.COMMITTED,
+        provider_cost_estimate_usd_micros=28_000,
+        provider_request_id="req-estimated",
+    )
+    await _seed_asset(connection, world.a, estimated, cid)
+    # Reached the provider and failed: nothing billed, the hold returned.
+    refunded = await _seed_job(
+        connection,
+        world.a,
+        cid,
+        created_at=NOW - timedelta(minutes=40),
+        state=ExecutionState.FAILED,
+        completed_at=NOW - timedelta(minutes=39),
+        provider_spend_state=SpendState.RELEASED,
+        provider_cost_estimate_usd_micros=6_000,
+        provider_request_id="req-failed",
+    )
+    # Released before it was ever sent.
+    failed = await _seed_job(
+        connection,
+        world.a,
+        cid,
+        created_at=NOW - timedelta(minutes=30),
+        state=ExecutionState.FAILED,
+        provider_spend_state=SpendState.RELEASED,
+        provider_cost_estimate_usd_micros=6_000,
+    )
+    running = await _seed_job(
+        connection,
+        world.a,
+        cid,
+        created_at=NOW - timedelta(minutes=20),
+        state=ExecutionState.WAITING_PROVIDER,
+        provider_spend_state=SpendState.RESERVED,
+        provider_cost_estimate_usd_micros=60_000,
+    )
+    unknown = await _seed_job(
+        connection,
+        world.a,
+        cid,
+        created_at=NOW - timedelta(minutes=10),
+        state=ExecutionState.UNKNOWN,
+        provider_spend_state=SpendState.RESERVED,
+        provider_cost_estimate_usd_micros=28_000,
+    )
+    # Never priced: not a paid attempt.
+    await _seed_job(connection, world.a, cid, created_at=NOW - timedelta(minutes=5))
+    cid_b = await _seed_creative(connection, world.b)
+    await _seed_job(
+        connection,
+        world.b,
+        cid_b,
+        created_at=NOW - timedelta(minutes=45),
+        completed_at=NOW - timedelta(minutes=44),
+        provider_spend_state=SpendState.COMMITTED,
+        provider_cost_estimate_usd_micros=999_000,
+    )
+    await as_role(connection, "marketing_app")
+    return {
+        "creative": cid,
+        "before": before,
+        "reported": reported,
+        "estimated": estimated,
+        "refunded": refunded,
+        "failed": failed,
+        "running": running,
+        "unknown": unknown,
+    }
+
+
+async def _record(
+    client: httpx.AsyncClient, auth: AuthHeaders, tenant: SeededTenant, **body: Any
+) -> httpx.Response:
+    return await client.post(ENTRIES, headers=auth("admin-a", tenant.tenant_id), json=body)
+
+
+# ---- Balance
+
+
+async def test_balance_is_unavailable_until_a_console_figure_is_recorded(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, seeded: dict[str, UUID]
+) -> None:
+    response = await client.get(BALANCE, headers=auth("admin-a", world.a.tenant_id))
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["source"] == "UNAVAILABLE"
+    assert (body["amount"], body["as_of"], body["basis"], body["snapshot"]) == (None,) * 4
+    # Running and unknown generations are held even without a figure.
+    assert body["reserved"] == "0.088000"
+    assert body["low_threshold"] == "5.000000"
+    assert body["recharge_url"] == CONSOLE
+    assert response.headers["Cache-Control"] == "no-store"
+
+
+async def test_balance_is_the_console_figure_plus_top_ups_less_what_was_billed_since(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, seeded: dict[str, UUID]
+) -> None:
+    older = await _record(
+        client,
+        auth,
+        world.a,
+        kind="SNAPSHOT",
+        amount="99",
+        as_of=(NOW - timedelta(days=2)).isoformat(),
+    )
+    snapshot = await _record(
+        client, auth, world.a, kind="SNAPSHOT", amount="50.00", as_of=SNAPSHOT_AT.isoformat()
+    )
+    top_up = await _record(
+        client,
+        auth,
+        world.a,
+        kind="TOP_UP",
+        amount="10",
+        as_of=(NOW - timedelta(minutes=30)).isoformat(),
+        note="[SYNTHETIC] Added in the console",
+    )
+    assert (older.status_code, snapshot.status_code, top_up.status_code) == (201, 201, 201)
+    assert snapshot.json()["recorded_by"] == "admin-a"
+    assert snapshot.json()["amount"] == "50.000000"
+
+    body = (await client.get(BALANCE, headers=auth("admin-a", world.a.tenant_id))).json()
+
+    # 50 + 10 - (0.055 reported + 0.028 estimate) billed after the figure; the earlier job is in it.
+    assert body["source"] == "LIVE"
+    assert body["basis"] == "LEDGER"
+    assert body["amount"] == "59.917000"
+    assert body["billed_since_snapshot"] == "0.083000"
+    assert body["top_ups_since_snapshot"] == "10.000000"
+    assert body["snapshot"] == {
+        "amount": "50.000000",
+        "as_of": SNAPSHOT_AT.isoformat().replace("+00:00", "Z"),
+        "recorded_by": "admin-a",
+    }
+    assert body["reserved"] == "0.088000"
+    # Tenant B's spending and figures never show for A, and A's never for B.
+    other = (await client.get(BALANCE, headers=auth("admin-b", world.b.tenant_id))).json()
+    assert other["source"] == "UNAVAILABLE"
+
+    entries = (await client.get(ENTRIES, headers=auth("admin-a", world.a.tenant_id))).json()
+    assert [e["kind"] for e in entries["items"]] == ["TOP_UP", "SNAPSHOT", "SNAPSHOT"]
+
+
+async def test_balance_never_goes_below_zero(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, seeded: dict[str, UUID]
+) -> None:
+    await _record(
+        client, auth, world.a, kind="SNAPSHOT", amount="0.01", as_of=SNAPSHOT_AT.isoformat()
+    )
+
+    body = (await client.get(BALANCE, headers=auth("admin-a", world.a.tenant_id))).json()
+
+    assert body["amount"] == "0.000000"
+
+
+async def test_recording_needs_an_admin_and_refuses_a_future_figure(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, seeded: dict[str, UUID]
+) -> None:
+    publisher = await client.post(
+        ENTRIES,
+        headers=auth("publisher-a", world.a.tenant_id),
+        json={"kind": "SNAPSHOT", "amount": "5"},
+    )
+    future = await _record(
+        client,
+        auth,
+        world.a,
+        kind="SNAPSHOT",
+        amount="5",
+        as_of=(NOW + timedelta(days=1)).isoformat(),
+    )
+    negative = await _record(client, auth, world.a, kind="TOP_UP", amount="-1")
+    extra = await _record(client, auth, world.a, kind="TOP_UP", amount="1", card="4111")
+    read = await client.get(BALANCE, headers=auth("publisher-a", world.a.tenant_id))
+
+    assert publisher.status_code == 403
+    assert future.status_code == 422
+    assert future.json()["details"]["fields"][0]["loc"] == ["body", "as_of"]
+    assert negative.status_code == 422
+    assert extra.status_code == 422
+    # Cost is management information: a publisher has analytics:read but not spend:read.
+    assert read.status_code == 403
+
+
+async def test_a_recorded_figure_cannot_be_rewritten_by_the_api_role(
+    connection: AsyncConnection,
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    seeded: dict[str, UUID],
+) -> None:
+    await _record(client, auth, world.a, kind="SNAPSHOT", amount="5", as_of=SNAPSHOT_AT.isoformat())
+    await connection.execute(text("SAVEPOINT rewrite"))
+    with pytest.raises(DBAPIError, match="permission denied"):
+        await connection.execute(text("UPDATE provider_balance_entries SET amount_usd_micros = 1"))
+    await connection.execute(text("ROLLBACK TO SAVEPOINT rewrite"))
+
+
+# ---- Attempts
+
+
+async def test_attempts_keep_estimate_bill_and_refund_apart(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, seeded: dict[str, UUID]
+) -> None:
+    response = await client.get(ATTEMPTS, headers=auth("admin-a", world.a.tenant_id))
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    by_id = {UUID(item["attempt_id"]): item for item in body["items"]}
+    assert list(by_id) == [
+        seeded[k]
+        for k in ("unknown", "running", "failed", "refunded", "estimated", "reported", "before")
+    ]
+    status = {k: by_id[seeded[k]]["status"] for k in seeded if k != "creative"}
+    assert status == {
+        "before": "CONFIRMED",
+        "reported": "CONFIRMED",
+        "estimated": "CONFIRMED",
+        "refunded": "REFUNDED",
+        "failed": "FAILED",
+        "running": "RESERVED",
+        "unknown": "UNKNOWN",
+    }
+    reported, estimated = by_id[seeded["reported"]], by_id[seeded["estimated"]]
+    assert (reported["estimated"], reported["confirmed"], reported["confirmed_from"]) == (
+        "0.060000",
+        "0.055000",
+        "PROVIDER",
+    )
+    assert (estimated["confirmed"], estimated["confirmed_from"]) == ("0.028000", "ESTIMATE")
+    assert by_id[seeded["refunded"]]["refunded"] == "0.006000"
+    assert by_id[seeded["failed"]]["refunded"] is None
+    assert by_id[seeded["running"]]["confirmed"] is None
+    # Outcomes: the last image of the version is in use, the earlier ones were replaced.
+    assert estimated["outcome"] == "USED"
+    assert reported["outcome"] == "REPLACED"
+    assert by_id[seeded["refunded"]]["outcome"] == "NO_OUTPUT"
+    assert estimated["study_title"]
+    assert estimated["requested_by"] == "creator-a"
+    assert body["totals"] == {
+        "attempts": 7,
+        "estimated": "0.248000",
+        "reserved": "0.088000",
+        "confirmed": "0.143000",
+        "refunded": "0.006000",
+        "unknown": 2,
+    }
+    assert body["next_cursor"] is None
+
+
+async def test_attempts_page_with_a_cursor_and_keep_range_totals(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, seeded: dict[str, UUID]
+) -> None:
+    headers = auth("admin-a", world.a.tenant_id)
+    first = (await client.get(ATTEMPTS, headers=headers, params={"limit": 3})).json()
+    second = (
+        await client.get(
+            ATTEMPTS, headers=headers, params={"limit": 3, "cursor": first["next_cursor"]}
+        )
+    ).json()
+    third = (
+        await client.get(
+            ATTEMPTS, headers=headers, params={"limit": 3, "cursor": second["next_cursor"]}
+        )
+    ).json()
+
+    seen = [i["attempt_id"] for page in (first, second, third) for i in page["items"]]
+    assert len(seen) == len(set(seen)) == 7
+    assert third["next_cursor"] is None
+    assert first["totals"] == third["totals"]
+    bad = await client.get(ATTEMPTS, headers=headers, params={"cursor": "not-a-cursor"})
+    assert bad.status_code == 422
+
+
+async def test_attempts_filter_by_post_and_day(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World, seeded: dict[str, UUID]
+) -> None:
+    headers = auth("admin-a", world.a.tenant_id)
+    tomorrow = (NOW + timedelta(days=1)).date().isoformat()
+    none = (await client.get(ATTEMPTS, headers=headers, params={"from": tomorrow})).json()
+    other = (
+        await client.get(ATTEMPTS, headers=headers, params={"creative_id": str(uuid4())})
+    ).json()
+    backwards = await client.get(
+        ATTEMPTS, headers=headers, params={"from": tomorrow, "to": NOW.date().isoformat()}
+    )
+
+    assert none["items"] == []
+    assert none["totals"]["attempts"] == 0
+    assert other["items"] == []
+    assert backwards.status_code == 422
+
+
+# ---- Prices
+
+
+async def test_any_creator_reads_the_enabled_models_prices(
+    client: httpx.AsyncClient, auth: AuthHeaders, world: World
+) -> None:
+    response = await client.get(PRICES, headers=auth("creator-a", world.a.tenant_id))
+
+    assert response.status_code == 200, response.text
+    assert response.json()["currency"] == "USD"
+
+
+def test_prices_list_each_enabled_pinned_model_once() -> None:
+    settings = get_settings().model_copy(
+        update={
+            "higgsfield_model": "ideogram/v4.0",
+            "higgsfield_models": ("ideogram/v4.0", "higgsfield-ai/soul/v2/standard"),
+        }
+    )
+
+    listed = usage.prices(settings)
+
+    assert [(p.model, p.unit_price, p.resolution, p.price_is_fixed) for p in listed.items] == [
+        ("ideogram/v4.0", Decimal("0.060000"), "default", True),
+        ("higgsfield-ai/soul/v2/standard", Decimal("0.006000"), "1080p", True),
+    ]
