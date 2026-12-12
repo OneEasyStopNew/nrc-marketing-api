@@ -9,7 +9,7 @@ Two tables, both with the tenant pattern (RLS on app.tenant_id, FORCE):
   reminder, one row per (tenant, login).
 
 Revision ID: 4c8e1a7d9b36
-Revises: b5d2e8a4c6f1
+Revises: 5d2a7c91b3e4
 Create Date: 2026-12-11 09:00:00.000000
 """
 
@@ -20,7 +20,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "4c8e1a7d9b36"
-down_revision: str | None = "b5d2e8a4c6f1"
+down_revision: str | None = "5d2a7c91b3e4"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
