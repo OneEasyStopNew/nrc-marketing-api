@@ -719,6 +719,100 @@ async def test_the_whole_way_to_approval(env: Env) -> None:
     }
 
 
+async def test_an_approved_irb_flag_rule_keeps_its_phrases_study_ids_and_advisory_status(
+    env: Env,
+) -> None:
+    # IRB-01 (NRC-4): NRC-67's detector reads the approved irb_flag rule, its phrases and its
+    # study scope from the stored rows, so approval must keep all three.
+    draft = await env.draft()
+    study_id = uuid4()
+    rule = await bundles.add_rule(
+        env.db,
+        env.admin,
+        draft.id,
+        draft.revision,
+        RuleCreate(
+            rule_id="IRB-01",
+            title="[SYNTHETIC] Names a medication: IRB review flag",
+            requirement="[SYNTHETIC] Flag a post that names a medication.",
+            gate=Gate.POLICY,
+            severity=Severity.MINOR,
+            mandatory=False,
+            check_type=CheckType.IRB_FLAG,
+            text="[SYNTHETIC] Flag a post that names a medication.",
+            study_ids=[study_id],
+        ),
+        TEST_MAX_ITEMS,
+    )
+    draft.revision += 1
+    edge = await bundles.add_edge(
+        env.db,
+        env.admin,
+        draft.id,
+        draft.revision,
+        EdgeCreate(
+            edge_type=PolicyEdgeType.SUPPORTED_BY,
+            from_node_id=rule.node_id,
+            to_node_id=draft.clause_node,
+            provenance_clause_id=env.clause_id,
+        ),
+        TEST_MAX_ITEMS,
+    )
+    draft.revision += 1
+    wording_ids = []
+    for language, phrase in ((PolicyLanguage.EN, "ibuprofen"), (PolicyLanguage.ES, "ibuprofeno")):
+        added = await bundles.add_wording(
+            env.db,
+            env.admin,
+            draft.id,
+            draft.revision,
+            rule.id,
+            WordingCreate(language=language, kind=WordingKind.PROHIBITED_PHRASE, text=phrase),
+            TEST_MAX_ITEMS,
+        )
+        wording_ids.append(added.id)
+        draft.revision += 1
+    await env.review_all(draft)
+    for kind, item_id in [
+        (ReviewItemKind.NODE, rule.node_id),
+        (ReviewItemKind.EDGE, edge.id),
+        *[(ReviewItemKind.WORDING, wording_id) for wording_id in wording_ids],
+    ]:
+        await bundles.review_item(
+            env.db,
+            env.admin,
+            draft.id,
+            draft.revision,
+            kind,
+            item_id,
+            ReviewDecision(decision="APPROVED"),
+            TEST_MAX_ITEMS,
+        )
+        draft.revision += 1
+    await env.move(draft, Command.SUBMIT)
+
+    bundle = await bundles.transition(
+        env.db,
+        env.approver,
+        draft.id,
+        draft.revision,
+        Command.APPROVE,
+        NO_REASON,
+        (PolicyLanguage.EN, PolicyLanguage.ES),
+    )
+
+    projected = next(item for item in bundle.rules if item["rule_id"] == "IRB-01")
+    assert projected["mandatory"] is False
+    row = await env.db.get(PolicyRuleRecord, rule.id, populate_existing=True)
+    node = await env.db.get(PolicyNode, rule.node_id, populate_existing=True)
+    assert row is not None
+    assert node is not None
+    assert row.check_type is CheckType.IRB_FLAG
+    # The rule row (read by validation) keeps the English list; Spanish stays a wording.
+    assert row.prohibited_phrases == ["ibuprofen"]
+    assert node.study_ids == [study_id]
+
+
 async def test_items_can_be_reviewed_while_in_review(env: Env) -> None:
     draft = await env.draft()
     await env.move(draft, Command.SUBMIT)
@@ -899,7 +993,8 @@ async def test_only_an_approver_reviews_the_link_that_turns_an_exception_on(env:
 REVIEWERS: list[tuple[PolicyNode | PolicyEdge | PolicyRuleWording, Capability]] = [
     (PolicyNode(node_type=PolicyNodeType.CLAUSE), Capability.POLICY_MANAGE),
     (PolicyNode(node_type=PolicyNodeType.RULE), Capability.POLICY_MANAGE),
-    (PolicyNode(node_type=PolicyNodeType.INTERPRETATION), Capability.POLICY_MANAGE),
+    # The meaning NRC gives a rule is the owner's to approve (D-16).
+    (PolicyNode(node_type=PolicyNodeType.INTERPRETATION), Capability.POLICY_APPROVE),
     (PolicyNode(node_type=PolicyNodeType.EXAMPLE), Capability.POLICY_MANAGE),
     (PolicyNode(node_type=PolicyNodeType.EXCEPTION), Capability.POLICY_APPROVE),
     (PolicyNode(node_type=PolicyNodeType.DISCLOSURE), Capability.POLICY_APPROVE),
