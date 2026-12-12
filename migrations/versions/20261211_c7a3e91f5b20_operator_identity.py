@@ -23,7 +23,7 @@ The function runs as the owner, which forced RLS also binds: the tenant_isolatio
 credit_reservations; the existing outbox_lease policy lets it see the job's run events.
 
 Revision ID: c7a3e91f5b20
-Revises: b5d2e8a4c6f1
+Revises: b3f7a2c91d58
 Create Date: 2026-12-11 10:00:00.000000
 """
 
@@ -33,7 +33,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "c7a3e91f5b20"
-down_revision: str | None = "b5d2e8a4c6f1"
+down_revision: str | None = "b3f7a2c91d58"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

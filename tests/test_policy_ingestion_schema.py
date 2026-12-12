@@ -1398,6 +1398,10 @@ async def test_api_role_privileges_on_policy_tables_and_nobody_may_delete(
         "policy_source_clauses": {"SELECT"},
         "policy_node_embeddings": {"SELECT"},
         "policy_index_builds": {"SELECT"},
+        # Meta policy alerts (NRC-70): the API only dismisses them (a column grant not listed
+        # here); the weekly reminder rows are the API's own.
+        "policy_alerts": {"SELECT"},
+        "policy_review_reminders": mutable,
     }
     rows = (
         await connection.execute(

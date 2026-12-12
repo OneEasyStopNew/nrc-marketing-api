@@ -2290,8 +2290,8 @@
         "tags": [
           "jobs"
         ],
-        "summary": "Start image generation for a validated brief (D3)",
-        "description": "Returns at once; poll the Location URL. A retry with the same Idempotency-Key and body returns the original job with Idempotent-Replayed: true.",
+        "summary": "Start image or video generation for a validated brief (D3, NRC-10)",
+        "description": "Returns at once; poll the Location URL. A retry with the same Idempotency-Key and body returns the original job with Idempotent-Replayed: true. kind video_generation also needs duration_seconds and aspect_ratio (and audio for sound): see GET /video-models. Images and video have separate active-job and daily-credit limits.",
         "operationId": "create_creative_job",
         "security": [
           {
@@ -2368,7 +2368,7 @@
             }
           },
           "422": {
-            "description": "Invalid fields, or GENERATION_REQUEST_INVALID: details.reason is MODEL_NOT_ENABLED, IMAGE_TEXT_REQUIRED (the model is for images with text and the draft has none), IMAGE_TEXT_NOT_SUPPORTED (the draft has image text and the model cannot render it), IMAGE_TEXT_INVALID (a line the model cannot show exactly, such as one with a quote mark, or image text that no longer fits next to the brief) or BRIEF_TOO_LONG (with max_brief_chars).",
+            "description": "Invalid fields, or GENERATION_REQUEST_INVALID: details.reason is MODEL_NOT_ENABLED, IMAGE_TEXT_REQUIRED (the model is for images with text and the draft has none), IMAGE_TEXT_NOT_SUPPORTED (the draft has image text and the model cannot render it), IMAGE_TEXT_INVALID (a line the model cannot show exactly, such as one with a quote mark, or image text that no longer fits next to the brief) or BRIEF_TOO_LONG (with max_brief_chars). Video jobs add VIDEO_OPTION_MISSING (with field), VIDEO_OPTION_NOT_FOR_IMAGE, DURATION_NOT_ALLOWED (with allowed_seconds), AUDIO_NOT_SUPPORTED, ASPECT_RATIO_NOT_SUPPORTED (with aspect_ratios) and COST_ABOVE_LIMIT (with max_seconds, the longest clip that fits the per-clip limit, or null).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2407,8 +2407,18 @@
               }
             }
           },
+          "501": {
+            "description": "Demo stub mode (DEMO_STUBS) has no video generation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "429": {
-            "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits (retryable).",
+            "description": "GENERATION_LIMIT_REACHED: active jobs or daily credits of this kind (details.reason ACTIVE_JOB_LIMIT or CREDIT_CEILING; retryable).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2453,6 +2463,109 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GenerationModelList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/video-models": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Video models a creator may choose, with price, lengths and audio (NRC-10)",
+        "description": "Lists the enabled, pinned video models in the configured order. `audio=with` keeps models with a priced audio switch, `audio=without` those with none. `sort=price` orders by silent price per second; `sort=quality` by our own score, best first, with unmeasured models last. Prices are estimates, not billed amounts. Same list for every tenant.",
+        "operationId": "list_video_models",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "audio",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/VideoAudioFilter"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Audio"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/VideoSort"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoModelList"
                 }
               }
             }
@@ -15709,7 +15822,7 @@
           "policy"
         ],
         "summary": "Approve or reject one node, edge or wording (draft or in review)",
-        "description": "Exception and disclosure nodes and STUDY_APPROVED_WORDING wordings are reviewed by the policy owner (policy:approve, role policy_approver; policy bundle D-16). Every other item is reviewed with policy:manage (role policy_admin). A caller without the item's capability gets 403. Creating and editing items always needs policy:manage.",
+        "description": "Exception, disclosure and interpretation nodes, except_when edges and STUDY_APPROVED_WORDING wordings are reviewed by the policy owner (policy:approve, role policy_approver; policy bundle D-16). Every other item is reviewed with policy:manage (role policy_admin). A caller without the item's capability gets 403. Creating and editing items always needs policy:manage.",
         "operationId": "decide_policy_item",
         "security": [
           {
@@ -15990,6 +16103,292 @@
           },
           "428": {
             "description": "If-Match missing or malformed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/policy-alerts": {
+      "get": {
+        "tags": [
+          "policy-alerts"
+        ],
+        "summary": "Meta policy alerts, the review links and the weekly reminder",
+        "description": "An alert is one ad that Meta disapproved, opened by the hourly ad spend sync with Meta's reasons. Newest opened first. resolved_at is set when Meta no longer disapproves the ad; a resolved alert stays listed until someone dismisses it. Dismissed alerts are hidden unless include_dismissed is true. review_links are the pages of Meta's rules the reminder points to. reminder is per login: due when this login never dismissed it or the interval has passed. A cursor naming no alert of the tenant is a 404.",
+        "operationId": "list_policy_alerts",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "next_cursor from the last page.",
+              "title": "Cursor"
+            },
+            "description": "next_cursor from the last page."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "Alerts per page.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "Alerts per page."
+          },
+          {
+            "name": "include_dismissed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Dismissed"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyAlertList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Alert not found, or the cursor names no alert.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/policy-alerts/{alert_id}/dismiss": {
+      "post": {
+        "tags": [
+          "policy-alerts"
+        ],
+        "summary": "Dismiss a Meta policy alert",
+        "description": "Hides the alert from the default list for everyone in the tenant. Dismissing again changes nothing and returns the alert as first dismissed. If Meta accepted the ad (resolved_at set) and later disapproves it again, the alert opens again, undismissed.",
+        "operationId": "dismiss_policy_alert",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "alert_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Alert Id"
+            }
+          },
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyAlertRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Alert not found, or the cursor names no alert.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/marketing/policy-review-reminder/dismiss": {
+      "post": {
+        "tags": [
+          "policy-alerts"
+        ],
+        "summary": "Dismiss the weekly reminder to review Meta's ad rules",
+        "description": "Per login: it records that the caller reviewed the rules now, and the reminder is due again for this login after the configured interval. Repeating it only moves the time. Other logins of the tenant are not affected.",
+        "operationId": "dismiss_policy_review_reminder",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Tenant-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "description": "Tenant to act in. Access is checked against your current membership.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Tenant to act in. Access is checked against your current membership."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyReminderRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired access token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a member of the tenant, or role not allowed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid fields; see details.fields.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22930,7 +23329,8 @@
           "analytics:read",
           "spend:read",
           "media:archive",
-          "job:operate"
+          "job:operate",
+          "policy_alert:manage"
         ],
         "title": "Capability"
       },
@@ -25010,7 +25410,47 @@
               }
             ],
             "title": "Model",
-            "description": "One of GET /generation-models; omitted means that list's default."
+            "description": "One of GET /generation-models (image) or GET /video-models (video); omitted means that list's default."
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 60.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds",
+            "description": "Clip length in whole seconds; required for a video, checked against the model's lengths in GET /video-models."
+          },
+          "audio": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio",
+            "description": "True asks for sound (models with audio `optional` only); omitted means no sound."
+          },
+          "aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8,
+                "minLength": 3
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aspect Ratio",
+            "description": "16:9, 9:16 or 1:1 (the model's aspect_ratios); required for a video."
           }
         },
         "additionalProperties": false,
@@ -27608,7 +28048,8 @@
       "JobKind": {
         "type": "string",
         "enum": [
-          "image_generation"
+          "image_generation",
+          "video_generation"
         ],
         "title": "JobKind"
       },
@@ -27764,6 +28205,39 @@
               }
             ],
             "title": "Result Asset Id"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "audio": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio"
+          },
+          "aspect_ratio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aspect Ratio"
           },
           "created_at": {
             "type": "string",
@@ -30162,6 +30636,151 @@
         ],
         "title": "PlatformCapabilities"
       },
+      "PolicyAlertKind": {
+        "type": "string",
+        "enum": [
+          "META_AD_DISAPPROVED"
+        ],
+        "title": "PolicyAlertKind"
+      },
+      "PolicyAlertList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyAlertRead"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "review_links": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyReviewLink"
+            },
+            "type": "array",
+            "title": "Review Links"
+          },
+          "reminder": {
+            "$ref": "#/components/schemas/PolicyReminderRead"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "review_links",
+          "reminder"
+        ],
+        "title": "PolicyAlertList"
+      },
+      "PolicyAlertRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "social_set_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Social Set Id"
+          },
+          "ad_account_id": {
+            "type": "string",
+            "title": "Ad Account Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PolicyAlertKind"
+          },
+          "meta_ad_id": {
+            "type": "string",
+            "title": "Meta Ad Id"
+          },
+          "ad_name": {
+            "type": "string",
+            "title": "Ad Name"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Seen At"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "dismissed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed At"
+          },
+          "dismissed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dismissed By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "social_set_id",
+          "ad_account_id",
+          "kind",
+          "meta_ad_id",
+          "ad_name",
+          "reasons",
+          "opened_at",
+          "last_seen_at",
+          "resolved_at",
+          "dismissed_at",
+          "dismissed_by"
+        ],
+        "title": "PolicyAlertRead"
+      },
       "PolicyAuditAction": {
         "type": "string",
         "enum": [
@@ -31070,6 +31689,63 @@
           "EXAMPLE"
         ],
         "title": "PolicyNodeType"
+      },
+      "PolicyReminderRead": {
+        "properties": {
+          "due": {
+            "type": "boolean",
+            "title": "Due"
+          },
+          "last_dismissed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Dismissed At"
+          },
+          "next_due_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Due At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "due",
+          "last_dismissed_at",
+          "next_due_at"
+        ],
+        "title": "PolicyReminderRead"
+      },
+      "PolicyReviewLink": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "url"
+        ],
+        "title": "PolicyReviewLink"
       },
       "PolicyRule": {
         "properties": {
@@ -38134,6 +38810,45 @@
         "title": "VersionChange",
         "description": "How a version came to be. Every change is a new immutable version; none is edited."
       },
+      "VideoAudioFilter": {
+        "type": "string",
+        "enum": [
+          "with",
+          "without"
+        ],
+        "title": "VideoAudioFilter"
+      },
+      "VideoAudioSupport": {
+        "type": "string",
+        "enum": [
+          "none",
+          "optional"
+        ],
+        "title": "VideoAudioSupport"
+      },
+      "VideoDuration": {
+        "properties": {
+          "allowed_seconds": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Allowed Seconds",
+            "description": "Every clip length in whole seconds the model accepts, ascending."
+          },
+          "is_fixed_list": {
+            "type": "boolean",
+            "title": "Is Fixed List",
+            "description": "True: only these lengths. False: any whole second from the first to the last."
+          }
+        },
+        "type": "object",
+        "required": [
+          "allowed_seconds",
+          "is_fixed_list"
+        ],
+        "title": "VideoDuration"
+      },
       "VideoInfo": {
         "properties": {
           "duration_ms": {
@@ -38211,6 +38926,184 @@
         ],
         "title": "VideoInfo",
         "description": "What inspection found in a video. Only a video that passed inspection has it."
+      },
+      "VideoModel": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "is_default": {
+            "type": "boolean",
+            "title": "Is Default",
+            "description": "True: used when a job names no model."
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Name to show in the model picker."
+          },
+          "resolution": {
+            "type": "string",
+            "title": "Resolution"
+          },
+          "aspect_ratios": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Aspect Ratios",
+            "description": "Ratios the model accepts, sorted as strings."
+          },
+          "audio": {
+            "$ref": "#/components/schemas/VideoAudioSupport",
+            "description": "`optional`: the clip can carry sound, as a priced switch. `none`: no switch."
+          },
+          "duration": {
+            "$ref": "#/components/schemas/VideoDuration"
+          },
+          "max_prompt_chars": {
+            "type": "integer",
+            "title": "Max Prompt Chars",
+            "description": "Longest whole prompt (style template plus brief)."
+          },
+          "max_brief_chars": {
+            "type": "integer",
+            "title": "Max Brief Chars",
+            "description": "Longest brief a job may carry; the rest is kept for the style template."
+          },
+          "usd_per_second": {
+            "type": "string",
+            "title": "Usd Per Second",
+            "description": "Provider estimate per second of silent video, as a decimal string. An estimate from rounded cent quotes (under a cent per second off), not the billed amount."
+          },
+          "usd_per_second_with_audio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usd Per Second With Audio",
+            "description": "Estimate per second with sound; null when the model has no audio switch."
+          },
+          "max_seconds_under_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Seconds Under Cap",
+            "description": "Longest silent clip within the per-clip cost cap; null when none fits."
+          },
+          "max_seconds_under_cap_with_audio": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Seconds Under Cap With Audio",
+            "description": "Longest clip with sound within the cap; null when none fits or no audio."
+          },
+          "price_checked_at": {
+            "type": "string",
+            "format": "date",
+            "title": "Price Checked At"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VideoQualityRead"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Our own evaluation of the model; null until measured."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "is_default",
+          "label",
+          "resolution",
+          "aspect_ratios",
+          "audio",
+          "duration",
+          "max_prompt_chars",
+          "max_brief_chars",
+          "usd_per_second",
+          "usd_per_second_with_audio",
+          "max_seconds_under_cap",
+          "max_seconds_under_cap_with_audio",
+          "price_checked_at",
+          "quality"
+        ],
+        "title": "VideoModel"
+      },
+      "VideoModelList": {
+        "properties": {
+          "max_cost_usd_per_clip": {
+            "type": "string",
+            "title": "Max Cost Usd Per Clip",
+            "description": "A clip priced above this is refused, as a decimal string."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VideoModel"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "max_cost_usd_per_clip",
+          "items"
+        ],
+        "title": "VideoModelList"
+      },
+      "VideoQualityRead": {
+        "properties": {
+          "score": {
+            "type": "string",
+            "title": "Score",
+            "description": "Our own evaluation score, as a decimal string."
+          },
+          "eval_set": {
+            "type": "string",
+            "title": "Eval Set"
+          },
+          "measured_on": {
+            "type": "string",
+            "format": "date",
+            "title": "Measured On"
+          }
+        },
+        "type": "object",
+        "required": [
+          "score",
+          "eval_set",
+          "measured_on"
+        ],
+        "title": "VideoQualityRead"
+      },
+      "VideoSort": {
+        "type": "string",
+        "enum": [
+          "quality",
+          "price"
+        ],
+        "title": "VideoSort"
       },
       "WordingCreate": {
         "properties": {

@@ -197,6 +197,8 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
     assert head is not None
     assert await _version(owner_url) == head
     at_head = await _worker_grants(owner_url)
+    # Columns added after NRC-7 (the worker can read them too) go away with their own revision.
+    later_columns = {("policy_rules", "violation_outcome", "SELECT")}
     policy_columns = await _policy_column_grants(owner_url)
     assert policy_columns
     removed: set[tuple[str, str]] = set()
@@ -206,7 +208,7 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
         await asyncio.to_thread(command.downgrade, config, NRC_7_CHAIN[0])
         assert await _version(owner_url) == NRC_7_CHAIN[0]
         at_nrc_7 = await _worker_grants(owner_url)
-        assert await _policy_column_grants(owner_url) == policy_columns
+        assert await _policy_column_grants(owner_url) == policy_columns - later_columns
         for step, revision in enumerate(NRC_7_CHAIN[:-1]):
             # Alembic's env runs its own event loop, so it goes to a thread.
             await asyncio.to_thread(command.downgrade, config, "-1")
@@ -216,7 +218,9 @@ async def test_rolling_back_nrc_7_one_revision_at_a_time_leaves_the_policy_worke
             # grant, too little leaves one of NRC-7's behind.
             removed |= NRC_7_GRANTS[revision]
             assert await _worker_grants(owner_url) == at_nrc_7 - removed, revision
-            assert await _policy_column_grants(owner_url) == policy_columns, revision
+            assert await _policy_column_grants(owner_url) == policy_columns - later_columns, (
+                revision
+            )
             await _assert_policy_grants_held(worker_url)
             await _assert_forced_row_level_security(owner_url, NOT_OWNED_TABLES)
             await _assert_forced_row_level_security(owner_url, KEPT_NRC_5_TABLES)
@@ -428,6 +432,34 @@ async def _approval_tables(test_env: IntegrationEnv) -> set[str]:
             return {row.tablename for row in rows}
     finally:
         await engine.dispose()
+
+
+async def test_job_video_options_are_nullable_and_the_duration_must_be_positive(
+    connection: AsyncConnection,
+) -> None:
+    # Image jobs and every earlier job leave the three columns NULL; a zero or negative clip
+    # length is refused by the table itself, not only by admission.
+    columns = await connection.execute(
+        text(
+            "SELECT column_name, is_nullable FROM information_schema.columns"
+            " WHERE table_name = 'jobs'"
+            " AND column_name IN ('duration_seconds', 'audio', 'aspect_ratio')"
+        )
+    )
+    constraint = await connection.scalar(
+        text(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint"
+            " WHERE conname LIKE '%duration_seconds_positive' AND conrelid = 'jobs'::regclass"
+        )
+    )
+
+    assert {row.column_name: row.is_nullable for row in columns} == {
+        "duration_seconds": "YES",
+        "audio": "YES",
+        "aspect_ratio": "YES",
+    }
+    assert constraint is not None
+    assert "duration_seconds > 0" in constraint
 
 
 # NRC-12 ads (b5d2e8a4c6f1) sits on this revision.
