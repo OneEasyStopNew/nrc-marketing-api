@@ -374,5 +374,28 @@
       },
       "retryable": false
     }
+  },
+  "error_story_of_a_feed_approval": {
+    "request": "POST /v1/marketing/publications  (content_type story, approval for a feed_image version)",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "PUBLICATION_NOT_ALLOWED",
+      "message": "The approval is for another post format (feed or Story). Publish it as the approved format, or get an approval for this one.",
+      "request_id": "req-7c2e4a6b8d1f",
+      "details": {
+        "reason": "CONTENT_TYPE_NOT_APPROVED",
+        "approval_id": "e1f2a3b4-c5d6-4e7f-8a9b-0c1d2e3f4a5b",
+        "post_format": "feed_image",
+        "content_type": "story",
+        "approved_content_types": [
+          "image",
+          "multi_image",
+          "short_video",
+          "text"
+        ]
+      },
+      "retryable": false
+    }
   }
 }

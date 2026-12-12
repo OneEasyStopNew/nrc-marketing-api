@@ -22,6 +22,10 @@ class PromptTemplate(StrEnum):
     # Stored in jobs.prompt_template_version: a typo here fails at import, not on a reconcile.
     NT_A_V1 = "nt-a-v1"
     TA_V1 = "ta-v1"
+    # Video (NRC-10, draft 3 of 9 Dec 2026, to be reviewed in the PR): one for a clip with sound,
+    # one without. Positive wording only; the ratio, duration and audio are request fields.
+    VIDEO_AUDIO_V1 = "video-audio-v1"
+    VIDEO_SILENT_V1 = "video-silent-v1"
 
 
 # Line separators str.splitlines() honours beyond \n and \r, and the quote marks TA could not
@@ -85,6 +89,52 @@ def _nt_a(brief: str, aspect_ratio: str, image_text: Sequence[str]) -> str:
     )
 
 
+def _video(brief: str, *, with_sound: bool) -> str:
+    # aspect_ratio and image_text are not part of a video prompt: the ratio is sent as the model's
+    # own field, and a video has no image text.
+    lines = [
+        f"Creator brief (subject, people, action and setting; follow it closely): {brief}",
+        "Visual style: photorealistic live-action footage with the look of a quality editorial "
+        "film: soft natural light that matches the brief's time of day and place, a calm and "
+        "welcoming mood, a warm neutral palette with soft blue and sage accents, shallow depth of "
+        "field, natural skin tones and true-to-life colour.",
+        "People: the people, ages and roles the brief describes, with natural expressions, "
+        "relaxed posture and clothing suited to their role and setting. When the brief leaves it "
+        "open, adults of varied ages and backgrounds.",
+        "Action and motion: one continuous shot; slow, smooth, natural movement with a clear "
+        "beginning, middle and end inside the clip; the camera may hold steady, push in slowly "
+        "or pan slowly; every face stays fully in frame and well lit.",
+        "Setting: clean, modern and uncluttered, with believable props and details that fit the "
+        "scene.",
+        "On-screen details: screens, book covers, badges, signs and clothing are plain and "
+        "unlettered, so the footage stays free of text, captions and logos.",
+        "Content: suitable for a general audience; everyday health, clinics, check-ups and care "
+        "are welcome; blood, gore and graphic injury stay out of the frame.",
+    ]
+    if with_sound:
+        lines.append(
+            "Sound: a natural soundtrack that fits the scene: ambient room sound, gentle "
+            "movement, and speech or conversation when the brief calls for it, in clear, calm, "
+            "natural voices."
+        )
+    return "\n".join(lines)
+
+
+def _video_audio(brief: str, aspect_ratio: str, image_text: Sequence[str]) -> str:
+    del aspect_ratio, image_text
+    return _video(brief, with_sound=True)
+
+
+def _video_silent(brief: str, aspect_ratio: str, image_text: Sequence[str]) -> str:
+    del aspect_ratio, image_text
+    return _video(brief, with_sound=False)
+
+
+def video_template(*, audio: bool) -> PromptTemplate:
+    # The clip's audio choice picks the template.
+    return PromptTemplate.VIDEO_AUDIO_V1 if audio else PromptTemplate.VIDEO_SILENT_V1
+
+
 def check_image_text(image_text: Sequence[str]) -> list[str]:
     """The lines TA can quote: 1 to the draft's line limit, none blank, quoted or broken.
 
@@ -118,7 +168,14 @@ def _ta(brief: str, aspect_ratio: str, image_text: Sequence[str]) -> str:
 
 
 _BUILDERS: Final[Mapping[PromptTemplate, Callable[[str, str, Sequence[str]], str]]] = (
-    MappingProxyType({PromptTemplate.NT_A_V1: _nt_a, PromptTemplate.TA_V1: _ta})
+    MappingProxyType(
+        {
+            PromptTemplate.NT_A_V1: _nt_a,
+            PromptTemplate.TA_V1: _ta,
+            PromptTemplate.VIDEO_AUDIO_V1: _video_audio,
+            PromptTemplate.VIDEO_SILENT_V1: _video_silent,
+        }
+    )
 )
 
 

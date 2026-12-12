@@ -14,6 +14,9 @@ Where each field comes from:
 - audience, site, destination_url: the version's brief (NRC-2, #32), read from the version row
   like the content. NRC-14 dispatches with the version's audience and site and the link it
   posts (none yet).
+- post_format: the version's, bound by the manifest. It decides which content types the
+  approval may be published as (CONTENT_TYPES_BY_FORMAT, NRC-32): a Story approval covers a
+  Story only, and a feed approval never covers a Story.
 
 NRC-68: an approval-manifest-v2 covers several accounts (placement.channel_accounts). A dispatch
 is then compared with the placement of its own account: that account's network and id, and the
@@ -48,8 +51,19 @@ class PlacementField(StrEnum):
 REQUIRED_FIELDS: Final = frozenset({PlacementField.CHANNEL_ACCOUNT_ID})
 
 
-# How a post format is published, to find the network's rule in NRC-31's capability registry.
-_CONTENT_TYPES: Final[Mapping[PostFormat, ContentType]] = MappingProxyType(
+# The content types each approved post format may be published as. Feed formats cover feed
+# posts; the approved media (asset_ids) still has to match, so a feed_image approval in practice
+# covers its image post. A format missing here covers nothing (fail closed).
+CONTENT_TYPES_BY_FORMAT: Final[Mapping[PostFormat, frozenset[ContentType]]] = MappingProxyType(
+    {
+        PostFormat.FEED_IMAGE: frozenset(
+            {ContentType.TEXT, ContentType.IMAGE, ContentType.MULTI_IMAGE, ContentType.SHORT_VIDEO}
+        ),
+        PostFormat.STORY_IMAGE: frozenset({ContentType.STORY}),
+    }
+)
+# What a publication that names no content_type is published as.
+DEFAULT_CONTENT_TYPE: Final[Mapping[PostFormat, ContentType]] = MappingProxyType(
     {PostFormat.FEED_IMAGE: ContentType.IMAGE, PostFormat.STORY_IMAGE: ContentType.STORY}
 )
 
@@ -127,6 +141,17 @@ def placement_refusal(
     return PlacementRefusal(None, differing) if differing else None
 
 
+def approved_content_type(
+    post_format: PostFormat, requested: ContentType | None
+) -> ContentType | None:
+    # What a publication of this approved format goes out as: the requested type when the
+    # format covers it, the format's default when none is requested, else None (refused).
+    wanted = DEFAULT_CONTENT_TYPE.get(post_format) if requested is None else requested
+    if wanted is None or wanted not in CONTENT_TYPES_BY_FORMAT.get(post_format, frozenset()):
+        return None
+    return wanted
+
+
 def draft_fits_network(
     channel: Channel,
     post_format: PostFormat,
@@ -153,7 +178,7 @@ def draft_fits_network(
     if has_link and BriefField.DESTINATION_URL in target.refused_fields:
         return False
     record = capability_record(network.value)
-    rule = None if record is None else format_rule(record, _CONTENT_TYPES[post_format])
+    rule = None if record is None else format_rule(record, DEFAULT_CONTENT_TYPE[post_format])
     if rule is None or not rule.enabled:
         return False
     types = {draft.mime_type} if mime_type is None else {draft.mime_type, mime_type}

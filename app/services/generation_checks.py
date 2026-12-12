@@ -33,7 +33,12 @@ class EligibleCreative:
 
 
 async def assert_generation_eligible(
-    db: AsyncSession, ctx: TenantContext, creative_id: UUID, creative_version: int
+    db: AsyncSession,
+    ctx: TenantContext,
+    creative_id: UUID,
+    creative_version: int,
+    *,
+    needs_image_text: bool = True,
 ) -> EligibleCreative:
     """Check every precondition for generating an image of this exact creative version.
 
@@ -66,7 +71,9 @@ async def assert_generation_eligible(
         _not_eligible("LANGUAGE_NOT_ALLOWED")
     if format_spec(creative.channel, creative.post_format) is None:
         _not_eligible("FORMAT_NOT_ALLOWED")
-    await assert_generation_allowed(db, ctx.tenant_id, creative_id, creative_version)
+    await assert_generation_allowed(
+        db, ctx.tenant_id, creative_id, creative_version, needs_image_text=needs_image_text
+    )
     return EligibleCreative(
         creative.study_snapshot_id, creative.study_snapshot_version, creative.post_format
     )

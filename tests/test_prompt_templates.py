@@ -3,11 +3,13 @@ import pytest
 from app.models.enums import FORMAT_SPECS, Channel, PostFormat
 from app.schemas.common import MAX_IMAGE_TEXT_CHARS, MAX_IMAGE_TEXT_LINES
 from app.services.providers.pinned_models import PINNED_MODELS, max_brief_chars
+from app.services.providers.pinned_video_models import VIDEO_TEMPLATE_RESERVE_CHARS
 from app.services.providers.prompt_templates import (
     PromptTemplate,
     PromptTemplateError,
     build_prompt,
     stored_template,
+    video_template,
 )
 
 SOUL = "higgsfield-ai/soul/v2/standard"
@@ -189,3 +191,62 @@ def test_ta_takes_as_many_lines_as_the_drafts_allow() -> None:
 def test_ta_refuses_a_line_that_could_break_out_of_its_quotes(line: str) -> None:
     with pytest.raises(PromptTemplateError, match="image text line"):
         build_prompt(PromptTemplate.TA_V1, TEXT_BRIEF, "1:1", (line,))
+
+
+BRIEF_WITH_BRACES = "A parent {and} child at a table, 100% calm"
+
+
+def test_video_audio_template_pastes_the_brief_as_typed_and_adds_a_sound_line() -> None:
+    prompt = build_prompt(PromptTemplate.VIDEO_AUDIO_V1, BRIEF_WITH_BRACES, "16:9")
+
+    assert BRIEF_WITH_BRACES in prompt
+    assert "Sound:" in prompt
+    assert "speech or conversation when the brief calls for it" in prompt
+
+
+def test_video_silent_template_is_the_audio_one_without_the_sound_line() -> None:
+    audio = build_prompt(PromptTemplate.VIDEO_AUDIO_V1, BRIEF_WITH_BRACES, "16:9")
+    silent = build_prompt(PromptTemplate.VIDEO_SILENT_V1, BRIEF_WITH_BRACES, "16:9")
+
+    assert "Sound:" not in silent
+    assert audio.startswith(silent)
+    assert audio[len(silent) :].startswith("\nSound:")
+
+
+@pytest.mark.parametrize("version", [PromptTemplate.VIDEO_AUDIO_V1, PromptTemplate.VIDEO_SILENT_V1])
+@pytest.mark.parametrize("ratio", ["16:9", "9:16", "1:1", "21:9"])
+def test_a_video_prompt_does_not_depend_on_the_ratio_or_image_text(
+    version: PromptTemplate, ratio: str
+) -> None:
+    # The ratio is a request field, so no ratio has no wording to be missing.
+    assert build_prompt(version, "brief", ratio, ("ignored line",)) == build_prompt(
+        version, "brief", "16:9"
+    )
+
+
+@pytest.mark.parametrize("version", [PromptTemplate.VIDEO_AUDIO_V1, PromptTemplate.VIDEO_SILENT_V1])
+def test_video_templates_leave_room_for_a_three_thousand_character_brief(
+    version: PromptTemplate,
+) -> None:
+    # 5,000 is the bound for every video model; the template may take 2,000 of it.
+    assert len(build_prompt(version, "x" * 3000, "16:9")) <= 5000
+
+
+def test_the_video_template_follows_the_audio_choice() -> None:
+    assert video_template(audio=True) is PromptTemplate.VIDEO_AUDIO_V1
+    assert video_template(audio=False) is PromptTemplate.VIDEO_SILENT_V1
+
+
+def test_video_templates_state_no_prohibitions_on_speech_or_camera() -> None:
+    # Firoz, 9 Dec: the template helps the model; it does not fence the brief.
+    for version in (PromptTemplate.VIDEO_AUDIO_V1, PromptTemplate.VIDEO_SILENT_V1):
+        prompt = build_prompt(version, "brief", "16:9").lower()
+        assert "no speech" not in prompt
+        assert "no music" not in prompt
+        assert "no cuts" not in prompt
+
+
+@pytest.mark.parametrize("version", [PromptTemplate.VIDEO_AUDIO_V1, PromptTemplate.VIDEO_SILENT_V1])
+def test_a_video_template_fits_the_room_kept_for_it(version: PromptTemplate) -> None:
+    # The brief gets what is left of the prompt limit; a longer template would break that.
+    assert len(build_prompt(version, "", "16:9")) <= VIDEO_TEMPLATE_RESERVE_CHARS

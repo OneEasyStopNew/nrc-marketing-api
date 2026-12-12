@@ -102,6 +102,109 @@ are different content: another hash, never matched.
 `correction` (proposals, accepts) and `generation` (only after a confirmed opt-in). The
 validation-only flow never writes `generation`.
 
+## Spend caps
+
+These cover the live policy checks (NRC-7 text, NRC-8 image), not the checks above. Figures
+are from Prabhu's cost check on 10 Dec.
+
+| Setting | Default | What happens |
+|---|---|---|
+| `VALIDATION_MAX_COST_USD_PER_CHECK` | 0.05 | Before every model call and Textract read the worker works out the worst case. Above the cap, or a model with no price, or the job's calls together past the cap (retries and the fallback included), the call isn't made and the run needs review (`VALIDATION_COST_LIMIT`). |
+| `VALIDATION_DAILY_BUDGET_USD_PER_TENANT` | 15 | At admission: spend in the last 24 hours (the generation ceiling's window) plus $0.05 for each queued, running or new job; past it, 429 `VALIDATION_DAILY_BUDGET_REACHED`, retryable. In the worker: every paid call is reserved first, and one that would pass the budget isn't made; the run needs review (`VALIDATION_DAILY_BUDGET_REACHED`). |
+| `VIDEO_VALIDATION_MAX_COST_USD_PER_MINUTE` | 0.50 | Validated only, until video validation (#57) is merged. |
+
+The worst case is the prompt bytes divided by 3 as input tokens, plus image tokens, plus the full
+`VALIDATION_MODEL_MAX_OUTPUT_TOKENS`, at the price in
+`app/services/providers/validation_cost.py`. The Sonnet fallback is checked at its own price.
+
+Every paid call is a `validation_spend` row (`app/services/validation_spend.py`). Before the call
+the worker inserts it as `reserved` at the worst case, in its own transaction, holding a
+per-tenant advisory lock while it sums the tenant's last 24 hours and the job's earlier calls, so
+two jobs can't both take the last of the budget. After the call it is `settled` at the billed
+cost (from the reported usage, or the worst case if usage is missing or the call failed in a way
+that may be billed), or `released` to zero when the provider refused it before any billable work
+(throttled, rejected, retired model). A worker that dies mid-call leaves the row `reserved`, still
+counting its worst case. RLS ENABLE + FORCE; `marketing_worker` inserts and may update only the
+settlement columns, `marketing_app` reads. Simulated runs are never capped and record nothing.
+
+Example: a caption with 5 rules and 15 evidence passages is about 13 KB of prompt. On Mistral
+Large 3 the worst case is about $0.005; on Sonnet 4.6 about $0.048, just under the cap. Billed
+cost is usually far lower, since the reply rarely uses all 2,000 output tokens.
+
+### Near-limit staging run
+
+Production keeps `VALIDATION_MODEL_MODE` and `IMAGE_VALIDATION_MODE` at `off` until this run
+passes on staging (Vishnu, 11 Dec). It proves the worker's per-call reservation, not just the 429
+at admission: the connector worker gets a tiny budget while the API keeps $15, so checks are
+admitted and the worker has to stop them itself. Staging must be running this change. Each check
+costs real Bedrock money, well under a cent on Mistral.
+
+1. Note the test tenant's spend in the last 24 hours (owner role, staging DB):
+
+   ```sql
+   SELECT coalesce(sum(cost_usd_micros), 0) / 1e6 AS usd FROM validation_spend
+   WHERE tenant_id = '<tenant-id>' AND created_at > now() - interval '24 hours';
+   ```
+
+2. Give the worker a budget about $0.03 above that (here the spend was $0, so 0.03). An env var
+   on the container wins over the chart's ConfigMap:
+
+   ```powershell
+   kubectl -n nrc-marketing set env deployment/connector-worker VALIDATION_DAILY_BUDGET_USD_PER_TENANT=0.03
+   kubectl -n nrc-marketing rollout status deployment/connector-worker
+   ```
+
+3. Queue checks until the worker refuses. A fresh creative each time, since an unchanged one is
+   reused rather than checked again. `$token` is a creator's Cognito id token for the tenant:
+
+   ```powershell
+   $api = "https://<staging-api-host>/v1/marketing"
+   $h = @{ Authorization = "Bearer $token"; "X-Tenant-Id" = "<tenant-id>" }
+   $runs = foreach ($n in 1..12) {
+     $c = Invoke-RestMethod -Method Post "$api/creatives" -ContentType application/json `
+       -Headers ($h + @{ "Idempotency-Key" = [guid]::NewGuid() }) `
+       -Body (@{ study_id = "<study-id>"; language = "en"; channel = "facebook"; post_format = "feed_image"
+                 prompt = "Near-limit run $n`: invite adults with high blood pressure to our study." } | ConvertTo-Json)
+     (Invoke-RestMethod -Method Post "$api/validations" -ContentType application/json `
+       -Headers ($h + @{ "Idempotency-Key" = [guid]::NewGuid() }) `
+       -Body (@{ creative_id = $c.id; creative_version = $c.version; input_kind = "brief" } | ConvertTo-Json)).validation_run_id
+   }
+   # A few minutes later: the reasons of every run that couldn't use the model.
+   $runs | ForEach-Object { (Invoke-RestMethod "$api/validations/$_" -Headers $h).rule_results } |
+     Where-Object result -eq "UNABLE_TO_ASSESS" | Group-Object reason | Select-Object Count, Name
+   ```
+
+   Pass: the first runs use the model, the rest end `NEEDS_REVIEW` with
+   `VALIDATION_DAILY_BUDGET_REACHED` in the reason, and the worker log has
+   `validation call refused (budget)` lines.
+
+4. Capture the totals:
+
+   ```sql
+   SELECT state, count(*) AS calls, sum(cost_usd_micros) / 1e6 AS usd,
+          sum(estimate_usd_micros) / 1e6 AS reserved_usd
+   FROM validation_spend
+   WHERE tenant_id = '<tenant-id>' AND created_at > now() - interval '24 hours'
+   GROUP BY state;
+   ```
+
+   Pass: no `reserved` rows left once the runs finish, and the `usd` total is at or under the
+   step 2 budget.
+
+5. Optional: the same budget on the API answers the next `POST /validations` with 429
+   `VALIDATION_DAILY_BUDGET_REACHED` (`kubectl ... set env deployment/marketing-api ...`).
+
+6. Put staging back, then check the variable is gone:
+
+   ```powershell
+   kubectl -n nrc-marketing set env deployment/connector-worker deployment/marketing-api VALIDATION_DAILY_BUDGET_USD_PER_TENANT-
+   kubectl -n nrc-marketing rollout status deployment/connector-worker
+   kubectl -n nrc-marketing exec deploy/connector-worker -- printenv VALIDATION_DAILY_BUDGET_USD_PER_TENANT
+   ```
+
+   It should print 15 (from the ConfigMap). Paste the outputs of steps 3 and 4 in the PR, then
+   turn production to `live` in `values-production.yaml`.
+
 ## Database
 
 Tables: `client_creatives`, `client_creative_versions`, `client_creative_media`,

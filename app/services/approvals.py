@@ -45,7 +45,7 @@ from app.models import (
     PolicyRuleRecord,
 )
 from app.models.channel_accounts import AccountChannel
-from app.models.enums import ApprovalDecision, Channel, InvalidationSource, StaleReason
+from app.models.enums import ApprovalDecision, Channel, InvalidationSource, PostFormat, StaleReason
 from app.schemas.approvals import (
     Adjudication,
     AdjudicationCreate,
@@ -63,8 +63,9 @@ from app.schemas.approvals import (
     NextAction,
     PermissionPolicy,
     RequiredAdjudication,
+    ReviewIrbFlag,
 )
-from app.services import idempotency, tenancy
+from app.services import idempotency, irb_flag, tenancy
 from app.services.account_access import visible_accounts
 from app.services.approval_gate import (
     Evaluation,
@@ -109,7 +110,8 @@ class DispatchClearance:
 
     Satisfies NRC-14's ApprovalClearance port (app.services.publication_approval), including
     NRC-32's asset_ids: every approved media item in the approved order, one item for an image
-    post and none for text. asset_id is the first of them.
+    post and none for text. asset_id is the first of them. post_format is the approved one
+    (manifest placement): NRC-14 publishes only content types it covers.
     """
 
     approval_id: UUID
@@ -119,6 +121,7 @@ class DispatchClearance:
     asset_id: UUID | None
     asset_ids: tuple[UUID, ...]
     placement: DispatchPlacement
+    post_format: PostFormat
 
     @classmethod
     def of(
@@ -134,6 +137,7 @@ class DispatchClearance:
             asset_id=asset_ids[0] if asset_ids else None,
             asset_ids=asset_ids,
             placement=DispatchPlacement.approved(manifest.placement, account_id),
+            post_format=manifest.placement.post_format,
         )
 
 
@@ -226,6 +230,16 @@ async def get_manifest(
     state = with_channel_accounts(state, accounts)
     evaluation = await _decision_gate(db, ctx.tenant_id, state, now)
     latest = await _latest_decision(db, ctx.tenant_id, creative_id)
+    # The runs the manifest names, so the notice is about exactly what the reviewer approves.
+    irb_flags = [
+        ReviewIrbFlag(
+            input_kind=run.input_kind,
+            validation_run_id=run.validation_run_id,
+            irb_flag=state.runs[run.input_kind].irb_flag,
+        )
+        for run in state.manifest.validation_runs
+        if run.input_kind in state.runs
+    ]
     return ApprovalManifestRead(
         creative_id=creative_id,
         creative_version=state.manifest.creative.version,
@@ -235,6 +249,9 @@ async def get_manifest(
         blockers=evaluation.blockers,
         adjudications_required=evaluation.adjudications_required,
         latest_sequence=0 if latest is None else latest.sequence,
+        irb_needed=irb_flag.any_needed(item.irb_flag for item in irb_flags),
+        irb_suspected=irb_flag.any_suspected(item.irb_flag for item in irb_flags),
+        irb_flags=irb_flags,
     )
 
 

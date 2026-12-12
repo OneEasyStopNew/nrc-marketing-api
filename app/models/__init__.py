@@ -12,6 +12,7 @@ from app.models.idempotency import IdempotencyRecord
 from app.models.jobs import CreditReservation, Job, JobOperatorAction, OutboxEvent, ProviderSpend
 from app.models.linkedin import LinkedInConnectSession
 from app.models.policies import PolicyBundle
+from app.models.policy_alerts import PolicyAlert, PolicyReviewReminder
 from app.models.policy_audit import PolicyAuditEvent
 from app.models.policy_graph import (
     PolicyEdge,
@@ -59,7 +60,12 @@ from app.models.validation_only import (
     UsageEvent,
     ValidationReport,
 )
-from app.models.validations import TextSuggestion, TextValidationSet, ValidationRun
+from app.models.validations import (
+    TextSuggestion,
+    TextValidationSet,
+    ValidationRun,
+    ValidationSpend,
+)
 from app.models.youtube import YouTubeConnectSession
 
 __all__ = [
@@ -95,12 +101,14 @@ __all__ = [
     "MembershipStudy",
     "MetaConnectSession",
     "OutboxEvent",
+    "PolicyAlert",
     "PolicyAuditEvent",
     "PolicyBundle",
     "PolicyEdge",
     "PolicyIndexBuild",
     "PolicyNode",
     "PolicyNodeEmbedding",
+    "PolicyReviewReminder",
     "PolicyRuleRecord",
     "PolicyRuleWording",
     "PolicySource",
@@ -133,5 +141,6 @@ __all__ = [
     "UsageEvent",
     "ValidationReport",
     "ValidationRun",
+    "ValidationSpend",
     "YouTubeConnectSession",
 ]

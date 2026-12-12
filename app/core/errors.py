@@ -433,6 +433,15 @@ class ValidationLimitError(AppError):
     retryable = True
 
 
+class ValidationBudgetError(AppError):
+    # NRC-26: the tenant's validation spend in the last 24 hours plus the new jobs' worst case
+    # would pass VALIDATION_DAILY_BUDGET_USD_PER_TENANT. Spend leaves the window 24 hours after
+    # it was recorded, so a retry within a day succeeds.
+    code = "VALIDATION_DAILY_BUDGET_REACHED"
+    default_message = "The daily validation budget is used up. Try again tomorrow."
+    retryable = True
+
+
 class AdSpendSyncTooSoonError(AppError):
     # NRC-54: a sync asked for within AD_SPEND_MANUAL_MIN_INTERVAL_SECONDS of the last attempt or
     # request, or while Meta's rate limit is cooling down. details.retry_after_at: when it may.

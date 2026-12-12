@@ -5,6 +5,7 @@ Bedrock adapter, which the factory imports only for live mode. This step holds t
 building the prompt and verifying the answer come in later steps.
 """
 
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -188,7 +189,8 @@ class JudgeRequest:
     max_output_tokens: int
     # A rewrite-suggestion call instead of a rule check; the simulator reads `suggest_fields`.
     # "image" is a vision rule check (NRC-8): `image` is set and the answer is an ImageAnswer.
-    purpose: Literal["judge", "suggest", "image"] = "judge"
+    # "irb" asks for names that may need IRB review (NRC-67): no rules, a different answer shape.
+    purpose: Literal["judge", "suggest", "image", "irb"] = "judge"
     suggest_fields: tuple[SuggestField, ...] = ()
     image: ImageInput | None = None
 
@@ -290,8 +292,14 @@ class SimulatedTextJudge:
         return f"SimulatedTextJudge(scenario={self.scenario.value!r})"
 
     async def judge(self, request: JudgeRequest) -> JudgeReply:
-        if not request.rule_ids and request.purpose != "suggest":
+        if not request.rule_ids and request.purpose not in ("suggest", "irb"):
             raise ProviderRejectedError("SIMULATED judge: the request names no rules")
+        if request.purpose == "irb" and self.scenario not in (
+            SimulatedJudgeScenario.TIMEOUT,
+            SimulatedJudgeScenario.THROTTLED,
+            SimulatedJudgeScenario.MALFORMED,
+        ):
+            return self._reply(_irb_answer(request, self.scenario), "end_turn")
         if request.purpose == "suggest" and self.scenario not in (
             SimulatedJudgeScenario.TIMEOUT,
             SimulatedJudgeScenario.THROTTLED,
@@ -393,6 +401,28 @@ def _image_answer(request: JudgeRequest, scenario: SimulatedJudgeScenario) -> Im
             )
         )
     return ImageAnswer(results=results)
+
+
+def _irb_answer(request: JudgeRequest, scenario: SimulatedJudgeScenario) -> str:
+    # The IRB reading (NRC-67), by scenario like the rest: it never reads meaning. PASS_ALL names
+    # nothing; FAIL_FIRST suggests the text's first word; FAKE_CITATION quotes words not in it.
+    mentions: list[dict[str, object]] = []
+    first = _WORD.search(request.text)
+    if scenario is SimulatedJudgeScenario.FAIL_FIRST and first is not None:
+        mentions.append(_irb_mention(first.start(), first.end(), first.group()))
+    elif scenario is SimulatedJudgeScenario.FAKE_CITATION:
+        mentions.append(_irb_mention(0, 15, "Not in the text"))
+    return json.dumps({"mentions": mentions})
+
+
+def _irb_mention(start: int, end: int, excerpt: str) -> dict[str, object]:
+    return {
+        "start": start,
+        "end": end,
+        "excerpt": excerpt,
+        "kind": "MEDICATION",
+        "reason": f"{_SIMULATED_PREFIX}looks like a medication name.",
+    }
 
 
 def _suggest(request: JudgeRequest, scenario: SimulatedJudgeScenario) -> SuggestAnswer:

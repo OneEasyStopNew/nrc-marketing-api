@@ -291,7 +291,8 @@ async def seed_tenant(
 
 @dataclass(frozen=True, slots=True)
 class World:
-    # Two tenants. creator-a and reviewer-a belong to A; creator-b to B. Only A has a policy.
+    # Two tenants. creator-a, reviewer-a and operator-a belong to A; creator-b to B. Only A has a
+    # policy.
     # Only creator-a has a display name.
 
     a: SeededTenant
@@ -601,7 +602,11 @@ async def world(connection: AsyncConnection, seed_graph: bool, graph: PolicyGrap
         a = await seed_tenant(
             seed,
             name="Tenant A",
-            members={"creator-a": ["creator"], "reviewer-a": ["reviewer"]},
+            members={
+                "creator-a": ["creator"],
+                "reviewer-a": ["reviewer"],
+                "operator-a": ["operator"],
+            },
             with_policy=True,
             display_names={"creator-a": CREATOR_A_NAME},
             with_graph=seed_graph,
@@ -678,7 +683,7 @@ async def committed_tenant(
         seeded = await seed_tenant(
             db,
             name="Job race tenant",
-            members={"creator-a": ["creator"]},
+            members={"creator-a": ["creator"], "operator-a": ["operator"]},
             with_policy=True,
             # The same graph fixture as world (by default every rule is checked by code).
             graph=graph,
