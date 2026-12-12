@@ -30,6 +30,7 @@ from app.models import (
     Approval,
     Asset,
     ChannelAccount,
+    CreativeVersion,
     MediaUpload,
     OutboxEvent,
     Publication,
@@ -39,6 +40,7 @@ from app.models.enums import (
     ApprovalDecision,
     Channel,
     IdentifiablePerson,
+    PostFormat,
     UploadPurpose,
     UploadState,
 )
@@ -110,6 +112,8 @@ class Clearance:
     # Every approved media item in order (NRC-32's carousels have several).
     asset_ids: tuple[UUID, ...]
     placement: DispatchPlacement
+    # The approved manifest's post format (feed or Story).
+    post_format: PostFormat = PostFormat.FEED_IMAGE
 
 
 @dataclass
@@ -137,13 +141,14 @@ class FakeGuard:
         asset_id: UUID | None,
         *,
         asset_ids: Sequence[UUID] | None = None,
+        post_format: PostFormat = PostFormat.FEED_IMAGE,
     ) -> None:
         # One image or video (asset_id), or several in order (asset_ids).
         items = tuple(asset_ids) if asset_ids is not None else ((asset_id,) if asset_id else ())
         # The placement is filled in per call (see cleared_placement).
         unplaced = DispatchPlacement(Channel.FACEBOOK, None)
         self.approvals[approval_id] = Clearance(
-            approval_id, creative_id, version, MANIFEST, items, unplaced
+            approval_id, creative_id, version, MANIFEST, items, unplaced, post_format
         )
 
     async def __call__(
@@ -482,9 +487,16 @@ class Scene:
         asset_ids: Sequence[UUID] | None = None,
     ) -> UUID:
         """A recorded APPROVE decision (publications reference approvals by foreign key) that
-        the fake guard clears. Its manifest is a placeholder: only the real guard reads it."""
+        the fake guard clears for the creative's post format, as a real manifest binds it. Its
+        manifest is a placeholder: only the real guard reads it."""
         approval_id = uuid4()
         async with owner_session(self.connection, self.tenant) as db:
+            post_format = await db.scalar(
+                select(CreativeVersion.post_format).where(
+                    CreativeVersion.creative_id == creative_id, CreativeVersion.version == version
+                )
+            )
+            assert post_format is not None, "approve() needs an existing creative version"
             sequence = await db.scalar(
                 select(func.coalesce(func.max(Approval.sequence), 0) + 1).where(
                     Approval.creative_id == creative_id
@@ -509,7 +521,14 @@ class Scene:
                     expires_at=datetime(2099, 1, 1, tzinfo=UTC),
                 )
             )
-        self.guard.allow(approval_id, creative_id, version, asset_id, asset_ids=asset_ids)
+        self.guard.allow(
+            approval_id,
+            creative_id,
+            version,
+            asset_id,
+            asset_ids=asset_ids,
+            post_format=post_format,
+        )
         return approval_id
 
     async def creative(
@@ -594,8 +613,9 @@ class Scene:
         creative_id: UUID | None = None,
         asset_ids: Sequence[UUID] | None = None,
     ) -> dict[str, Any]:
-        # A text post is a text-format version (NRC-14); any other content type an image one.
-        post_format = "text" if content_type == "text" else "feed_image"
+        # A text post is a text-format version (NRC-14), a Story a story_image one (NRC-32);
+        # any other content type a feed_image one.
+        post_format = {"text": "text", "story": "story_image"}.get(content_type, "feed_image")
         creative = creative_id or await self.creative(post_format=post_format)
         approval = await self.approve(creative, 1, asset_id, asset_ids=asset_ids)
         response = await self.post(

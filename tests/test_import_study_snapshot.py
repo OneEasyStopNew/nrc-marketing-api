@@ -3,7 +3,7 @@
 import hashlib
 import importlib.util
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -23,8 +23,9 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from app.db.session import TenantSession, bind_tenant
 from app.models import MembershipStudy, OutboxEvent, Study, StudySnapshot
 from app.models.enums import Language, RecruitmentStatus, TitleSource
-from app.schemas.tenancy import ApprovedWording, StudyFacts
+from app.schemas.tenancy import MAX_IRB_TERMS, ApprovedWording, StudyFacts
 from app.services.domain_events import STUDY_CHANGED_EVENT
+from scripts import import_study_snapshot as importer
 from scripts.grant_access import UnknownTenantError
 from scripts.import_study_snapshot import (
     MAX_FILE_BYTES,
@@ -539,6 +540,106 @@ async def test_reimporting_a_source_version_with_new_wording_is_refused(
                 tenant.tenant_id,
                 _doc(facts=_facts(required_disclosures=[{"key": "other", "text": _VOLUNTARY}])),
             )
+
+
+_IRB_FACT_KEYS = ("sponsor", "irb_terms", "irb_review_every_post")
+_IRB_FACTS = {
+    "sponsor": "Globex Therapeutics",
+    "irb_terms": ["Zorvelex"],
+    "irb_review_every_post": True,
+}
+
+
+async def test_a_snapshot_stored_before_the_irb_facts_can_be_imported_again(
+    connection: AsyncConnection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A snapshot stored before NRC-67 has none of the three keys (the database refuses to edit
+    # a stored one, so the first import is made in the old shape). Running the same file again
+    # must still change nothing: a source version never changes, and re-running is safe.
+    current = importer.stored_facts
+
+    def before_nrc_67(doc: SnapshotDocument, *, earlier: Iterable[StudySnapshot]) -> dict[str, Any]:
+        return {k: v for k, v in current(doc, earlier=earlier).items() if k not in _IRB_FACT_KEYS}
+
+    async with _owner_session(connection) as db:
+        tenant = await _tenant(db)
+        with monkeypatch.context() as old:
+            old.setattr(importer, "stored_facts", before_nrc_67)
+            first = await import_snapshot(db, tenant.tenant_id, _doc())
+        [stored] = await _snapshots(db, first.study_id)
+        assert not set(_IRB_FACT_KEYS) & set(stored.facts)
+
+        again = await import_snapshot(db, tenant.tenant_id, _doc())
+
+    assert (again.result, again.version) == (ImportResult.UNCHANGED, 1)
+
+
+async def test_the_irb_facts_are_stored_when_given_and_default_when_left_out(
+    connection: AsyncConnection,
+) -> None:
+    async with _owner_session(connection) as db:
+        tenant = await _tenant(db)
+        plain = await import_snapshot(db, tenant.tenant_id, _doc())
+        given = await import_snapshot(
+            db,
+            tenant.tenant_id,
+            _doc(external_ref="SM-2026-0143", facts=_facts(**_IRB_FACTS)),
+        )
+        [plain_snapshot] = await _snapshots(db, plain.study_id)
+        [given_snapshot] = await _snapshots(db, given.study_id)
+
+    left_out = StudyFacts.model_validate(plain_snapshot.facts)
+    stored = StudyFacts.model_validate(given_snapshot.facts)
+    assert (left_out.sponsor, left_out.irb_terms, left_out.irb_review_every_post) == (
+        None,
+        [],
+        False,
+    )
+    assert (stored.sponsor, stored.irb_terms, stored.irb_review_every_post) == (
+        "Globex Therapeutics",
+        ["Zorvelex"],
+        True,
+    )
+
+
+async def test_changing_the_irb_setting_needs_a_new_source_version(
+    connection: AsyncConnection,
+) -> None:
+    async with _owner_session(connection) as db:
+        tenant = await _tenant(db)
+        first = await import_snapshot(db, tenant.tenant_id, _doc())
+        facts = _facts(irb_review_every_post=True)
+
+        with pytest.raises(SnapshotImportRefusedError, match="different content"):
+            await import_snapshot(db, tenant.tenant_id, _doc(facts=facts))
+        newer = await import_snapshot(
+            db,
+            tenant.tenant_id,
+            _doc(source_ref=f"study-management:{SOURCE_ID}:v8", facts=facts),
+        )
+        snapshots = await _snapshots(db, first.study_id)
+
+    assert (newer.result, newer.version) == (ImportResult.NEW_VERSION, 2)
+    assert [StudyFacts.model_validate(s.facts).irb_review_every_post for s in snapshots] == [
+        False,
+        True,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("facts", "message"),
+    [
+        ({"sponsor": "  "}, "must not be blank"),
+        ({"irb_terms": ["Zorvelex", " "]}, "must not be blank"),
+        ({"irb_terms": [f"Term {n}" for n in range(MAX_IRB_TERMS + 1)]}, "at most 50 items"),
+        ({"irb_terms": ["x" * 201]}, "at most 200 characters"),
+        ({"irb_review_every_post": "maybe"}, "valid boolean"),
+    ],
+    ids=["blank-sponsor", "blank-term", "too-many-terms", "long-term", "non-bool-setting"],
+)
+def test_an_invalid_irb_fact_is_refused(facts: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        _doc(facts=_facts(**facts))
 
 
 def _stored(**changes: Any) -> dict[str, Any]:

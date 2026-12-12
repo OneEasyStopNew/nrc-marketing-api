@@ -199,6 +199,21 @@ jobs:
           refuses "mediaWorker.image is the API image" -f "$chart/values-staging.yaml" \
             --set image.tag=ci --set mediaWorker.image.tag=ci \
             --set mediaWorker.image.repository=
+          # ADS_MODE=simulator keeps ad objects in one API pod's memory (#111): staging runs one
+          # API replica with no HPA, and the render refuses more. No PDB either: minAvailable 1 on
+          # a single pod would block every node drain. Live ads may scale again.
+          expect "one API replica while ads are simulated" \
+            '[select(.kind == "Deployment" and .metadata.name == "marketing-api") | .spec.replicas] | join(",")' 1
+          expect "no API HPA or PDB while ads are simulated" \
+            '[select(.kind == "HorizontalPodAutoscaler" or .kind == "PodDisruptionBudget") | .metadata.name] | join(",")' ""
+          refuses "api.replicas must be 1" -f "$chart/values-staging.yaml" "${images[@]}" \
+            --set api.replicas=2
+          refuses "api.hpa.enabled must be false" -f "$chart/values-staging.yaml" "${images[@]}" \
+            --set api.hpa.enabled=true
+          helm template x "$chart" -f "$chart/values-staging.yaml" "${images[@]}" \
+            --set env.ADS_MODE=live --set api.replicas=2 --set api.pdb.enabled=true \
+            > "$RUNNER_TEMP/live-ads.yaml"
+          echo "OK: live ads render with two API replicas and the PDB"
           # The first cutover (deploy/helm-deploy.sh) relies on these: Helm never deletes the
           # Service or the binding, and the Service reaches the old pods' unnamed port too.
           expect "Service and bindings are never deleted by Helm" \
@@ -232,8 +247,8 @@ jobs:
           expect "media worker runs the worker image under media-worker" \
             '[select(.kind == "Deployment" and .metadata.name == "media-worker") | .spec.template.spec | .serviceAccountName + " " + .containers[0].image + " " + (.containers[0].command | join(" "))] | join(",")' \
             "media-worker 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/media-worker:ci-worker python -m app.workers.media"
-          expect "media worker stays at 0 replicas until the live scanner lands" \
-            '[select(.kind == "Deployment" and .metadata.name == "media-worker") | .spec.replicas] | join(",")' 0
+          expect "media worker runs one replica with the live GuardDuty scanner (NRC-69)" \
+            '[select(.kind == "Deployment" and .metadata.name == "media-worker") | .spec.replicas] | join(",")' 1
           expect "media worker: read-only root, non-root, 512Mi /tmp, memory above the tool limit" \
             '[select(.kind == "Deployment" and .metadata.name == "media-worker") | .spec.template.spec | (.containers[0].securityContext.readOnlyRootFilesystem | tostring) + " " + (.securityContext.runAsNonRoot | tostring) + " " + .volumes[0].emptyDir.sizeLimit + " " + .containers[0].resources.limits.memory + " " + .containers[0].resources.limits."ephemeral-storage"] | join(",")' \
             "true true 512Mi 2560Mi 1Gi"
@@ -297,8 +312,11 @@ jobs:
           }
           images=(--set image.tag=ci --set mediaWorker.image.tag=ci-worker)
           webhooks_arn=arn:aws:elasticloadbalancing:us-east-1:694702802041:targetgroup/nrc-stg-webhooks/0123456789abcdef
+          # Every optional object on, so ads live: the chart refuses an API HPA while
+          # ADS_MODE=simulator (#111).
           helm template nrc-marketing-api "$chart" -f "$chart/values-staging.yaml" \
-            "${images[@]}" --set api.hpa.enabled=true --set worker.keda.enabled=true \
+            "${images[@]}" --set env.ADS_MODE=live \
+            --set api.hpa.enabled=true --set worker.keda.enabled=true \
             --set networkPolicy.enabled=true \
             --set 'networkPolicy.apiIngressCIDRs={10.0.0.0/24}' \
             --set 'networkPolicy.postgres.cidrs={10.0.0.0/16}' \

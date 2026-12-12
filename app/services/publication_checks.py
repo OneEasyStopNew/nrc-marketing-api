@@ -58,6 +58,9 @@ class BlockReason(StrEnum):
     # or the approval covers another account or destination (details.fields).
     APPROVAL_PLACEMENT_MISSING = "APPROVAL_PLACEMENT_MISSING"
     APPROVAL_PLACEMENT_MISMATCH = "APPROVAL_PLACEMENT_MISMATCH"
+    # The content type is not the placement the approval covers: a feed approval sent as a
+    # Story, or a Story approval sent as a feed post (details.post_format, NRC-32).
+    CONTENT_TYPE_NOT_APPROVED = "CONTENT_TYPE_NOT_APPROVED"
     CREATIVE_EDITED = "CREATIVE_EDITED"
     STUDY_CLOSED = "STUDY_CLOSED"
     # The brief has no PASS against the active policy version (new rules, or never validated).
@@ -106,6 +109,8 @@ MESSAGES: Final = {
     "goes to. Get an approval for this account.",
     BlockReason.APPROVAL_PLACEMENT_MISMATCH: "The approval covers a different account or "
     "destination. Get an approval for this account.",
+    BlockReason.CONTENT_TYPE_NOT_APPROVED: "The approval is for another post format (feed or "
+    "Story). Publish it as the approved format, or get an approval for this one.",
     BlockReason.CREATIVE_EDITED: "The creative was edited after this version was approved.",
     BlockReason.STUDY_CLOSED: "The study is closed to recruitment.",
     BlockReason.VALIDATION_NOT_CURRENT: "The brief has not passed validation against the active "

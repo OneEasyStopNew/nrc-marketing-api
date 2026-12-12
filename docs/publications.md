@@ -11,7 +11,7 @@ job/outbox worker). Instagram runs on the same records and worker:
 
 | Call | What it does |
 |---|---|
-| `POST /publications` | `creative_id`, `creative_version`, `approval_id`, `approval_manifest_hash`, `channel_account_id`, `content_type` (`text`, `image`, `short_video`, `multi_image`, `story`), `asset_id` (single media) or `asset_ids` (`multi_image`, in order), and `publish_now: true` or `scheduled_local_time` + `timezone` (IANA). `Idempotency-Key` required. Answers `202` after the publication, attempt 1, its carrier job and the dispatch event are committed. |
+| `POST /publications` | `creative_id`, `creative_version`, `approval_id`, `approval_manifest_hash`, `channel_account_id`, `content_type` (`text`, `image`, `short_video`, `multi_image`, `story`; left out, the approved post format's: `image` for `feed_image`, `story` for `story_image`), `asset_id` (single media) or `asset_ids` (`multi_image`, in order), and `publish_now: true` or `scheduled_local_time` + `timezone` (IANA). `Idempotency-Key` required. Answers `202` after the publication, attempt 1, its carrier job and the dispatch event are committed. |
 | `GET /publications`, `GET /publications/{id}` | Newest first, filters `state`, `creative_id`, `channel_account_id`. Readers see only their studies and accounts their groups can see (others are 404). Reading never calls Meta. |
 | `POST /publications/search` | The Publications page: filters, sort, page, tab counts and calendar days, in the UI's shape. Read only, no `Idempotency-Key`. See `docs/publications-search.md`. |
 | `POST /publications/{id}/reschedule` | `If-Match` version. QUEUED or SCHEDULED only. |
@@ -150,6 +150,7 @@ version (NRC-2), and the link the post carries (none: posting a link is not buil
 | stale (it committed its invalidations first) | `APPROVAL_NOT_FRESH`, `details.stale_reasons` |
 | approved for another account, audience, site or link | `APPROVAL_PLACEMENT_MISMATCH`, `details.fields` |
 | approval or publication names no account | `APPROVAL_PLACEMENT_MISSING` |
+| `content_type` is not the approved post format's placement | `CONTENT_TYPE_NOT_APPROVED`, `details.post_format`, `details.approved_content_types` |
 | cleared, but for another version, manifest hash or media | `APPROVAL_MISMATCH` |
 
 At scheduling these are a 409 `PUBLICATION_NOT_ALLOWED` with `details.reason`; in the worker the
@@ -160,7 +161,23 @@ caption-only text post of the same version.
 `content_type` must fit the version's `post_format`: `text` goes with the `text` post format
 only (Facebook), and a `text` version goes out only as `text`. Anything else is
 `CONTENT_TYPE_MISMATCH` (`details.content_type`, `details.post_format`), checked before the
-guard at scheduling and again in the worker.
+guard at scheduling (when `content_type` is sent) and again in the worker. A `text` approval
+publishes as `text` only, and `content_type` left out is `text` for it.
+
+**Feed or Story (NRC-32).** The approved manifest's `placement.post_format` decides it, never
+the live version: a `story_image` approval publishes as `story` only, a `feed_image` approval as
+a feed post (`image`; `multi_image` and `short_video` also need the approved media to match,
+so in practice `image`) and never as `story`. Checked at create and retry, and by the
+worker right before the call that can make the post visible, so a mismatched publication
+scheduled before this check existed is BLOCKED there with nothing sent. Retrying it is refused
+too: cancel it and schedule it again in the approved format. To find any still waiting:
+
+```sql
+SELECT p.id, p.state, p.content_type, a.manifest -> 'placement' ->> 'post_format' AS approved
+FROM publications p JOIN approvals a ON a.id = p.approval_id
+WHERE p.state IN ('QUEUED', 'SCHEDULED', 'BLOCKED')
+  AND (p.content_type = 'story') <> (a.manifest -> 'placement' ->> 'post_format' = 'story_image');
+```
 
 Consequences to know for the demo:
 - An image creative (`feed_image`, `story_image`) is approved with its image and published as an

@@ -106,6 +106,11 @@ async def _video(scene: Scene, **changes: Any) -> UUID:
     return await scene.add_upload(**{"mime_type": "video/mp4", "channels": BOTH, **changes})
 
 
+async def _creative_for(scene: Scene, content_type: str) -> UUID | None:
+    # A Story needs a story_image approval (NRC-32); other posts use the world's feed creative.
+    return await scene.creative(post_format="story_image") if content_type == "story" else None
+
+
 async def _schedule(
     scene: Scene,
     content_type: str,
@@ -115,6 +120,7 @@ async def _schedule(
     asset_ids: Sequence[UUID] | None = None,
     creative: UUID | None = None,
 ) -> dict[str, Any]:
+    creative = creative or await _creative_for(scene, content_type)
     published = await scene.publish(
         content_type=content_type,
         asset_id=asset_id,
@@ -137,7 +143,11 @@ async def _refusal(
     approved: Sequence[UUID] | None = None,
     creative: UUID | None = None,
 ) -> httpx.Response:
-    creative = creative or await scene.creative(post_format="feed_image")
+    creative = (
+        creative
+        or await _creative_for(scene, content_type)
+        or await scene.creative(post_format="feed_image")
+    )
     approval = await scene.approve(
         creative, 1, asset_id, asset_ids=asset_ids if approved is None else approved
     )
@@ -577,7 +587,7 @@ async def test_a_carousel_whose_approval_expires_before_the_mark_is_not_publishe
 async def test_an_instagram_story_whose_approval_expires_before_the_mark_is_not_published(
     scene: Scene,
 ) -> None:
-    creative = await scene.creative(post_format="feed_image")
+    creative = await scene.creative(post_format="story_image")
     story = await _photo(scene, creative, height=1920)
     published = await _schedule(
         scene, "story", account=scene.ig_account, asset_id=story, creative=creative
@@ -693,10 +703,12 @@ async def test_carousel_requests_with_the_wrong_media_fields_are_rejected(
 async def test_an_instagram_image_story_is_sent_without_its_caption(
     scene: Scene, mime_type: str, kind: ContainerKind
 ) -> None:
-    # 9:16: refused as a feed image, fine as a Story. The caption is over Instagram's hashtag
-    # limit, which does not matter because a Story is sent without it.
+    # Approved as a Story: refused as a feed image, fine as a Story. The caption is over
+    # Instagram's hashtag limit, which does not matter because a Story is sent without it.
     hashtags = " ".join(f"#study{i}" for i in range(31))
-    creative = await scene.creative(caption=f"Join the study. {hashtags}", post_format="feed_image")
+    creative = await scene.creative(
+        caption=f"Join the study. {hashtags}", post_format="story_image"
+    )
     story = await _photo(scene, creative, mime_type=mime_type, height=1920)
     feed = await scene.post(
         scene.body(
@@ -716,6 +728,7 @@ async def test_an_instagram_image_story_is_sent_without_its_caption(
 
     body = await _read(scene, published["publication_id"])
     assert feed.status_code == 409
+    assert feed.json()["details"]["reason"] == "CONTENT_TYPE_NOT_APPROVED"
     assert body["state"] == "PUBLISHED"
     assert body["permalink_url"] is not None
     assert scene.instagram.seen_kinds == [kind]
@@ -761,7 +774,7 @@ async def test_an_instagram_video_story_waits_for_processing_then_publishes(
 
 async def test_a_story_video_over_the_story_size_limit_is_refused(scene: Scene) -> None:
     big = await _video(scene, size_bytes=100 * 1024 * 1024 + 1)
-    creative = await scene.creative(post_format="feed_image")
+    creative = await scene.creative(post_format="story_image")
     image = await _photo(scene, creative, size_bytes=8 * 1024 * 1024 + 1, height=1920)
 
     video_refusal = await _refusal(scene, "story", account=scene.ig_account, asset_id=big)

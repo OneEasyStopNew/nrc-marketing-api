@@ -18,6 +18,9 @@ Page Reels (NRC-14).
 - `POST /publications` with `content_type: "multi_image"` takes `asset_ids` (the media in the
   order they are shown) instead of `asset_id`. 422 for one item, a repeated item, or
   `asset_ids` on any other type. `story` takes one `asset_id`.
+- A Story needs a `story_image` approval, and a `story_image` approval publishes only as a Story:
+  otherwise 409 `PUBLICATION_NOT_ALLOWED` with `details.reason` `CONTENT_TYPE_NOT_APPROVED`
+  (BLOCKED with that code at dispatch). See [publications.md](publications.md).
 - Every publication now returns `asset_ids` (one for single media, none for text); `asset_id`
   is the first item. Every attempt returns `provider_child_ids`: Instagram carousel item
   containers or Facebook unpublished photos, in item order.

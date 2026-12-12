@@ -3,7 +3,7 @@
 import hashlib
 import unicodedata
 from datetime import datetime
-from typing import Final, Self
+from typing import Annotated, Final, Self
 from uuid import UUID
 
 from pydantic import AwareDatetime, Field, model_validator
@@ -38,6 +38,10 @@ class MeRead(ApiModel):
 # A wording's id within its study, the same across snapshots.
 WORDING_KEY_PATTERN: Final = r"^[a-z0-9][a-z0-9-]{0,49}$"
 TEXT_SHA256_PATTERN: Final = r"^[0-9a-f]{64}$"
+# Bounds on the IRB name lists a snapshot carries (NRC-67), so one snapshot can't make every
+# validation scan an unbounded list.
+MAX_IRB_TERMS: Final = 50
+MAX_IRB_TERM_CHARS: Final = 200
 
 
 def wording_sha256(text: str) -> str:
@@ -104,6 +108,22 @@ class StudyFacts(ApiModel):
     required_disclosure_records: list[ApprovedWording]
     compensation_statement: str | None = None
     contact_url: str | None = None
+    # IRB flag (NRC-67). A post that names the sponsor or one of irb_terms (the study's own
+    # investigational product or laboratory) gets a "Needs IRB" flag; irb_review_every_post
+    # flags every post of the study. The flag never blocks. Absent in older snapshots.
+    sponsor: str | None = Field(
+        default=None,
+        max_length=MAX_IRB_TERM_CHARS,
+        description="The study's sponsor, as the source gives it.",
+    )
+    irb_terms: list[Annotated[str, Field(max_length=MAX_IRB_TERM_CHARS)]] = Field(
+        default_factory=list,
+        max_length=MAX_IRB_TERMS,
+        description="Names of the study's own product or laboratory that need IRB review.",
+    )
+    irb_review_every_post: bool = Field(
+        default=False, description="The sponsor wants IRB review of every post of this study."
+    )
 
     @model_validator(mode="after")
     def _records_match_texts(self) -> Self:

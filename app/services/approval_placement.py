@@ -14,16 +14,21 @@ Where each field comes from:
 - audience, site, destination_url: the version's brief (NRC-2, #32), read from the version row
   like the content. NRC-14 dispatches with the version's audience and site and the link it
   posts (none yet).
+- post_format: the version's, bound by the manifest. It decides which content types the
+  approval may be published as (CONTENT_TYPES_BY_FORMAT, NRC-32): a Story approval covers a
+  Story only, a feed approval never covers a Story, and a text approval covers a text post only.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Final, Self
 from uuid import UUID
 
-from app.models.enums import Channel
+from app.models.enums import Channel, PostFormat
 from app.schemas.approvals import ManifestPlacement
+from app.schemas.channel_capabilities import ContentType
 
 
 class PlacementField(StrEnum):
@@ -38,6 +43,29 @@ class PlacementField(StrEnum):
 # name it. The other fields are optional (a post without a link has no destination) but bound
 # when present: a dispatch must use exactly the approved values, null included.
 REQUIRED_FIELDS: Final = frozenset({PlacementField.CHANNEL_ACCOUNT_ID})
+
+
+# The content types each approved post format may be published as. Feed formats cover feed
+# posts; the approved media (asset_ids) still has to match, so a feed_image approval in practice
+# covers its image post. A text approval (NRC-14) covers a text post only, and only it does, as
+# check_post_format requires. A format missing here covers nothing (fail closed).
+CONTENT_TYPES_BY_FORMAT: Final[Mapping[PostFormat, frozenset[ContentType]]] = MappingProxyType(
+    {
+        PostFormat.FEED_IMAGE: frozenset(
+            {ContentType.IMAGE, ContentType.MULTI_IMAGE, ContentType.SHORT_VIDEO}
+        ),
+        PostFormat.STORY_IMAGE: frozenset({ContentType.STORY}),
+        PostFormat.TEXT: frozenset({ContentType.TEXT}),
+    }
+)
+# What a publication that names no content_type is published as.
+DEFAULT_CONTENT_TYPE: Final[Mapping[PostFormat, ContentType]] = MappingProxyType(
+    {
+        PostFormat.FEED_IMAGE: ContentType.IMAGE,
+        PostFormat.STORY_IMAGE: ContentType.STORY,
+        PostFormat.TEXT: ContentType.TEXT,
+    }
+)
 
 
 class MissingFrom(StrEnum):
@@ -103,3 +131,14 @@ def placement_refusal(
     wanted = target.values()
     differing = [field for field, value in approved.values().items() if wanted[field] != value]
     return PlacementRefusal(None, differing) if differing else None
+
+
+def approved_content_type(
+    post_format: PostFormat, requested: ContentType | None
+) -> ContentType | None:
+    # What a publication of this approved format goes out as: the requested type when the
+    # format covers it, the format's default when none is requested, else None (refused).
+    wanted = DEFAULT_CONTENT_TYPE.get(post_format) if requested is None else requested
+    if wanted is None or wanted not in CONTENT_TYPES_BY_FORMAT.get(post_format, frozenset()):
+        return None
+    return wanted
