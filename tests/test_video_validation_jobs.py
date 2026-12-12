@@ -1979,6 +1979,64 @@ async def test_a_language_check_that_fails_retryably_stores_no_run_and_is_not_a_
     assert rig.judge.prompts == []
 
 
+async def test_a_refusal_of_access_by_the_language_check_fails_the_job_with_a_clear_code(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+) -> None:
+    # Fault injection for the staging run: the second Transcribe job is refused.
+    rig.transcriber.transcript = _transcript(confidence=0.6)
+    rig.transcriber.language_errors = [ProviderConfigError("denied")]
+    queued = await _queued(client, auth, world, connection, rig)
+
+    await _work(sessions, rig)
+
+    job = await _job(sessions, queued.run_id)
+    assert (job.state, job.failure_code) == (ExecutionState.FAILED, "VIDEO_PROVIDER_CONFIG")
+    assert await _run_row(sessions, queued.run_id) is None
+    assert rig.judge.prompts == []
+
+
+@pytest.mark.parametrize("failing", ["transcription", "language_check"])
+async def test_a_transcribe_job_that_times_out_on_every_try_ends_as_needs_review_never_pass(
+    client: httpx.AsyncClient,
+    auth: AuthHeaders,
+    world: World,
+    sessions: Sessions,
+    connection: AsyncConnection,
+    rig: Rig,
+    failing: str,
+) -> None:
+    # Fault injection for the staging run: a provider timeout on each of the job's attempts.
+    timeouts: list[Exception] = [
+        ProviderUnavailableError("still running"),
+        ProviderUnavailableError("still running"),
+    ]
+    if failing == "transcription":
+        rig.transcriber.errors = timeouts
+    else:
+        rig.transcriber.transcript = _transcript(confidence=0.6)
+        rig.transcriber.language_errors = timeouts
+    queued = await _queued(client, auth, world, connection, rig)
+    async with sessions() as db:
+        await db.execute(
+            text("UPDATE jobs SET max_attempts = 2 WHERE id = :id"), {"id": queued.run_id}
+        )
+        await db.commit()
+
+    await _work(sessions, rig)
+    await _make_due(sessions, queued.run_id)
+    await _work(sessions, rig)
+    done = await _read(client, auth, world, queued.run_id)
+
+    assert (done["state"], done["outcome"]) == ("SUCCEEDED", "NEEDS_REVIEW")
+    assert "PASS" not in {r["result"] for r in done["rule_results"] if r["mandatory"]}
+    assert rig.judge.prompts == []
+
+
 async def test_speech_the_engine_could_not_read_is_checked_for_a_language(
     client: httpx.AsyncClient,
     auth: AuthHeaders,
