@@ -984,6 +984,8 @@ class Settings(RetrievalSettings):
     @field_validator(
         "dev_jwks_file",
         "higgsfield_model",
+        "bedrock_video_model_id",
+        "video_disclosure_min_height_fraction",
         "video_model",
         "otel_exporter_otlp_endpoint",
         "meta_app_id",

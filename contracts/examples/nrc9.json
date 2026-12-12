@@ -112,6 +112,15 @@
         "unexamined_spans": [],
         "disclosure": null,
         "sampling_note": "Frames are sampled at a fixed interval. This is not all-frame verification: text shown between two sampled frames can be missed."
+      },
+      "irb_flag": {
+        "needed": false,
+        "reasons": [],
+        "terms": [],
+        "suspected": [],
+        "model_check": "NOT_RUN",
+        "model_id": null,
+        "prompt_version": null
       }
     }
   },
@@ -206,6 +215,15 @@
           ]
         },
         "sampling_note": "Frames are sampled at a fixed interval. This is not all-frame verification: text shown between two sampled frames can be missed."
+      },
+      "irb_flag": {
+        "needed": false,
+        "reasons": [],
+        "terms": [],
+        "suspected": [],
+        "model_check": "NOT_RUN",
+        "model_id": null,
+        "prompt_version": null
       }
     }
   },
@@ -279,7 +297,8 @@
         "unexamined_spans": [],
         "disclosure": null,
         "sampling_note": "Frames are sampled at a fixed interval. This is not all-frame verification: text shown between two sampled frames can be missed."
-      }
+      },
+      "irb_flag": null
     }
   },
   "video_validation_run_pass_silent": {
@@ -380,6 +399,15 @@
           ]
         },
         "sampling_note": "Frames are sampled at a fixed interval. This is not all-frame verification: text shown between two sampled frames can be missed."
+      },
+      "irb_flag": {
+        "needed": false,
+        "reasons": [],
+        "terms": [],
+        "suspected": [],
+        "model_check": "NOT_RUN",
+        "model_id": null,
+        "prompt_version": null
       }
     }
   },
@@ -401,7 +429,8 @@
       "gates": [],
       "rule_results": [],
       "findings": [],
-      "coverage_gaps": []
+      "coverage_gaps": [],
+      "irb_flag": null
     }
   }
 }

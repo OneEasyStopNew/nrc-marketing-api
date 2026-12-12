@@ -56,6 +56,8 @@ _TRUNCATED: Final = frozenset({"max_tokens", "length"})
 _FENCED_JSON: Final = re.compile(
     r"^[ \t]*```[A-Za-z0-9]*[ \t]*\n(?P<body>.*?)\n[ \t]*```[ \t]*$", re.DOTALL | re.MULTILINE
 )
+# The whole reply is one fenced block, or none: for answers where nothing else may surround it.
+_FENCE: Final = re.compile(r"\A```(?:json)?\s*\n(?P<body>.*)\n```\Z", re.DOTALL)
 # Braces in prose before the answer each cost one failed decode; a reply is at most a few thousand
 # tokens, and this bounds the work on one that is all braces.
 _MAX_OBJECT_CANDIDATES: Final = 20
@@ -270,6 +272,14 @@ def parse_answer(raw: str) -> JudgeAnswer:
         return JudgeAnswer.model_validate_json(unfenced(raw))
     except ValidationError:
         raise InvalidJudgeAnswerError(JudgeFailure.MALFORMED) from None
+
+
+def unfenced_exact(raw: str) -> str:
+    # The IRB check's rule (NRC-67): a model may wrap the JSON in a code fence; nothing else
+    # around it is accepted.
+    text = raw.strip()
+    fenced = _FENCE.match(text)
+    return fenced["body"] if fenced else text
 
 
 def unfenced(raw: str) -> str:
