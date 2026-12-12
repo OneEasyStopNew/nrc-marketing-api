@@ -77,7 +77,7 @@ from app.services.approval_gate import (
     stale_findings,
     with_channel_account,
 )
-from app.services.approval_gate_client import client_version_state
+from app.services.approval_gate_client import client_version_state, report_irb_flags
 from app.services.approval_invalidations import StaleFinding, record, record_many
 from app.services.approval_placement import DispatchPlacement, placement_refusal
 from app.services.channel_accounts import PUBLISHABLE
@@ -240,15 +240,19 @@ async def get_manifest(
     evaluation = _decision_gate(state, now)
     latest = await _latest_decision(db, ctx.tenant_id, kind, creative_id)
     # The runs the manifest names, so the notice is about exactly what the reviewer approves.
-    irb_flags = [
-        ReviewIrbFlag(
-            input_kind=run.input_kind,
-            validation_run_id=run.validation_run_id,
-            irb_flag=state.runs[run.input_kind].irb_flag,
-        )
-        for run in state.manifest.validation_runs
-        if run.input_kind in state.runs
-    ]
+    irb_flags = (
+        await report_irb_flags(db, ctx.tenant_id, state.manifest.validation_report)
+        if kind is CreativeKind.CLIENT_CREATIVE
+        else [
+            ReviewIrbFlag(
+                input_kind=run.input_kind,
+                validation_run_id=run.validation_run_id,
+                irb_flag=state.runs[run.input_kind].irb_flag,
+            )
+            for run in state.manifest.validation_runs
+            if run.input_kind in state.runs
+        ]
+    )
     return ApprovalManifestRead(
         creative_kind=kind,
         creative_id=creative_id,

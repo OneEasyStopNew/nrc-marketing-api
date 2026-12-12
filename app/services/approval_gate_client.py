@@ -26,7 +26,9 @@ from app.models import (
     MediaUpload,
     StudySnapshot,
     ValidationReport,
+    ValidationRun,
 )
+from app.models.enums import ExecutionState
 from app.schemas.approvals import (
     CLIENT_MANIFEST_SCHEMA,
     ApprovalManifest,
@@ -37,7 +39,9 @@ from app.schemas.approvals import (
     ManifestPolicy,
     ManifestStudy,
     ManifestValidationReport,
+    ReviewIrbFlag,
 )
+from app.schemas.validations import IrbFlag
 from app.services.approval_gate import StateLoader, VersionState, authorization_of
 from app.services.validation_only import reports, versions
 from app.services.validation_only.ports import MediaInput
@@ -246,3 +250,29 @@ def _run_ids(components: list[dict[str, object]]) -> set[UUID]:
             if isinstance(run_id, str):
                 found.add(UUID(run_id))
     return found
+
+
+async def report_irb_flags(
+    db: AsyncSession, tenant_id: UUID, report: ManifestValidationReport | None
+) -> list[ReviewIrbFlag]:
+    """The NRC-67 "Needs IRB" flags of the runs the manifest's report used (the caption's NRC-7
+    run and each image's NRC-8 run): a validation-only version names no run per input kind."""
+    if report is None or not report.validation_run_ids:
+        return []
+    rows = await db.execute(
+        select(ValidationRun.id, ValidationRun.input_kind, ValidationRun.result["irb_flag"])
+        .where(
+            ValidationRun.tenant_id == tenant_id,
+            ValidationRun.id.in_(report.validation_run_ids),
+            ValidationRun.state == ExecutionState.SUCCEEDED,
+        )
+        .order_by(ValidationRun.input_kind, ValidationRun.id)
+    )
+    return [
+        ReviewIrbFlag(
+            input_kind=input_kind,
+            validation_run_id=run_id,
+            irb_flag=None if raw is None else IrbFlag.model_validate(raw),
+        )
+        for run_id, input_kind, raw in rows
+    ]

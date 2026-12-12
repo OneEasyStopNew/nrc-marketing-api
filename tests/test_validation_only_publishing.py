@@ -18,6 +18,7 @@ from app.db.session import bind_tenant
 from app.models import Approval, ApprovalInvalidation, Membership, MembershipStudy, Publication
 from app.services.publication_approval import build_approval_guard
 from scripts.import_policy_graph import PolicyGraphImport
+from scripts.seed_demo import SYNTHETIC_FACTS
 from tests.conftest import AuthHeaders, Sessions, World
 from tests.publication_world import FakeGuard, FakeMedia, FakeMeta, Scene
 from tests.social_world import Api
@@ -297,3 +298,29 @@ async def test_another_tenant_sees_nothing_of_the_post(scene: Scene) -> None:
         await bind_tenant(db, other)
         assert await db.scalar(select(func.count()).select_from(Approval)) == 0
         assert await db.scalar(select(func.count()).select_from(Publication)) == 0
+
+
+@pytest.fixture
+def irb_every_post(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The seeded study asks for IRB review of every post; set before the world is seeded.
+    monkeypatch.setitem(SYNTHETIC_FACTS, "irb_review_every_post", True)
+
+
+@pytest.mark.usefixtures("irb_every_post")
+async def test_the_review_carries_the_irb_flag_of_the_reports_runs(scene: Scene) -> None:
+    creative, _, done = await _validated(scene)
+    assert done["ready_for_approval"] is True
+
+    response = await _manifest(scene, creative, scene.account)
+    assert response.status_code == 200, response.text
+    view = response.json()
+
+    # A notice beside the manifest (NRC-67): the post stays approvable.
+    assert (view["approvable"], view["irb_needed"], view["irb_suspected"]) == (True, True, False)
+    flags = view["irb_flags"]
+    assert (
+        sorted(item["validation_run_id"] for item in flags)
+        == (view["manifest"]["validation_report"]["validation_run_ids"])
+    )
+    assert {item["input_kind"] for item in flags} == {"text", "image"}
+    assert all(item["irb_flag"]["reasons"] == ["STUDY_SETTING"] for item in flags)
