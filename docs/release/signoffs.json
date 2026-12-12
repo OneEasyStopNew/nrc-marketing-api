@@ -1,0 +1,50 @@
+{
+  "_note": "Release sign-offs (NRC-28, Vishnu's decision of 10 Dec 2026). A record stays PENDING until it is really signed. APPROVED or REJECTED needs the signer (confirmed), the decision date, the build it applies to (git commit and API image digest, which must match the report's build) and an evidence link. Record a decision in a PR that changes only your own record (docs/release/README.md). scripts.release_report checks this file and exits non-zero when a record is inconsistent.",
+  "schema_version": 1,
+  "signoffs": [
+    {
+      "role": "product",
+      "signer": "Vishnu",
+      "signer_confirmed": true,
+      "decision": "PENDING",
+      "decision_date": null,
+      "build": null,
+      "evidence": null,
+      "evidence_from": [],
+      "note": "Product signer. Pending until Vishnu signs a build."
+    },
+    {
+      "role": "ops",
+      "signer": "Prabhu",
+      "signer_confirmed": false,
+      "decision": "PENDING",
+      "decision_date": null,
+      "build": null,
+      "evidence": null,
+      "evidence_from": [],
+      "note": "Ops signer, pending Prabhu's confirmation."
+    },
+    {
+      "role": "policy",
+      "signer": null,
+      "signer_confirmed": false,
+      "decision": "PENDING",
+      "decision_date": null,
+      "build": null,
+      "evidence": null,
+      "evidence_from": ["Firoz"],
+      "note": "Independent signer, owner to be confirmed. Firoz can provide evidence; evidence is not a signature."
+    },
+    {
+      "role": "security",
+      "signer": null,
+      "signer_confirmed": false,
+      "decision": "PENDING",
+      "decision_date": null,
+      "build": null,
+      "evidence": null,
+      "evidence_from": [],
+      "note": "Independent signer, owner to be confirmed."
+    }
+  ]
+}
