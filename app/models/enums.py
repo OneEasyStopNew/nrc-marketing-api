@@ -706,6 +706,69 @@ def format_spec(channel: Channel, post_format: PostFormat) -> FormatSpec | None:
     return FORMAT_SPECS.get((channel, post_format))
 
 
+# ---- Post insights (NRC-45); the analytics schemas re-export these.
+
+
+class CanonicalMetric(StrEnum):
+    VIEWS = "views"
+    IMPRESSIONS = "impressions"
+    REACH = "reach"
+    REACTIONS = "reactions"
+    COMMENTS = "comments"
+    SHARES = "shares"
+    SAVES = "saves"
+    CLICKS = "clicks"
+    WATCH_TIME = "watch_time"
+
+
+class InsightPostStatus(StrEnum):
+    # Collected on schedule while the post is inside the backfill window.
+    ACTIVE = "ACTIVE"
+    # Meta says the post no longer exists: collection stops, stored figures stay.
+    DELETED = "DELETED"
+    # A Story's insights end with the Story (24 hours): collection stops, stored figures stay.
+    STORY_EXPIRED = "STORY_EXPIRED"
+    # A format whose insights the collector doesn't read (Facebook Page Stories).
+    UNSUPPORTED = "UNSUPPORTED"
+
+
+class CollectionError(StrEnum):
+    """Why the last collection of a post gave no figures. Earlier figures stay."""
+
+    # The account was not granted the insights permissions (see the account's granted_scopes).
+    PERMISSION_MISSING = "PERMISSION_MISSING"
+    # Meta refused the stored token (expired or revoked), or the account is not connected.
+    TOKEN_INVALID = "TOKEN_INVALID"  # noqa: S105 - an error code, not a secret
+    # The stored token can't be decrypted (wrong TOKEN_ENCRYPTION_KEY, or damaged).
+    TOKEN_UNREADABLE = "TOKEN_UNREADABLE"  # noqa: S105 - an error code, not a secret
+    ACCOUNT_NOT_CONNECTED = "ACCOUNT_NOT_CONNECTED"
+    # Meta's rate limits; the post is tried again after a backoff.
+    THROTTLED = "THROTTLED"
+    # Any other Meta failure, or no answer.
+    META_ERROR = "META_ERROR"
+
+
+class MetricUnavailableReason(StrEnum):
+    """Why one metric of one post has no value. A value is never stored as 0 for these."""
+
+    # Meta doesn't report this metric for this post's format or network.
+    UNSUPPORTED_METRIC = "UNSUPPORTED_METRIC"
+    # Meta answered without the metric (Instagram figures can take up to 48 hours).
+    DATA_DELAYED = "DATA_DELAYED"
+    # No collection has read the post yet (new post, or waiting for the next run's budget).
+    NOT_COLLECTED_YET = "NOT_COLLECTED_YET"
+    # The reasons below come from the post's last collection (CollectionError) or its status.
+    PERMISSION_MISSING = "PERMISSION_MISSING"
+    TOKEN_INVALID = "TOKEN_INVALID"  # noqa: S105 - a reason code, not a secret
+    TOKEN_UNREADABLE = "TOKEN_UNREADABLE"  # noqa: S105 - a reason code, not a secret
+    ACCOUNT_NOT_CONNECTED = "ACCOUNT_NOT_CONNECTED"
+    THROTTLED = "THROTTLED"
+    META_ERROR = "META_ERROR"
+    POST_DELETED = "POST_DELETED"
+    STORY_EXPIRED = "STORY_EXPIRED"
+    UNSUPPORTED_FORMAT = "UNSUPPORTED_FORMAT"
+
+
 def enum_column[E: StrEnum](enum_cls: type[E]) -> Enum:
     # Store a StrEnum as its string value (VARCHAR), validated on write.
     return Enum(

@@ -4,8 +4,9 @@ Counts come from validation_runs (one immutable row per check, made once per Ide
 Since NRC-7 the worker inserts a run only when the check is finished (or the API copies an equal
 finished run), so a check still queued or running is a job and is counted once its run exists.
 Rule results and coverage gaps are read from each run's stored result JSON with
-jsonb_array_elements, so the database does the grouping. Image validation (NRC-8) does not store
-runs yet, so its figures are reported as unavailable instead of as zero.
+jsonb_array_elements, so the database does the grouping. Image runs (NRC-8) are counted like the
+others and also per checked asset: each asset once, by its latest finished run in the window, so a
+copied (reused) run never makes a second asset.
 """
 
 from typing import Final
@@ -22,22 +23,18 @@ from app.schemas.analytics import (
     CorrectionCycles,
     CoverageGapCount,
     CoverageSummary,
+    ImageOutcomes,
     InputKindOutcomes,
     OutcomeCounts,
     RuleIssue,
-    Unavailable,
-    UnavailableReason,
     ValidationAnalytics,
     ValidationDay,
 )
 from app.schemas.validations import RuleResultValue
-from app.services.analytics.common import Scope, every_day, live_source, rate, unavailable
+from app.services.analytics.common import Scope, every_day, live_source, rate
 
 TOP_RULE_ISSUES: Final = 20
 TOP_GAP_RULES: Final = 10
-# NRC-8 switches this on once image validation stores runs tied to the checked asset; until then
-# image figures are unavailable rather than a misleading zero.
-IMAGE_VALIDATION_LIVE: Final = False
 TEXT_KINDS: Final = (ValidationInputKind.BRIEF, ValidationInputKind.TEXT)
 SETTLED_RUN_STATES: Final = (ExecutionState.SUCCEEDED, ExecutionState.FAILED)
 
@@ -52,6 +49,8 @@ def _runs_in_scope(scope: Scope) -> CTE:
             ValidationRun.state,
             ValidationRun.outcome,
             ValidationRun.context_manifest_id,
+            ValidationRun.asset_id,
+            ValidationRun.source_run_id,
             ValidationRun.result,
             ValidationRun.created_at,
             scope.local_day(ValidationRun.created_at).label("day"),
@@ -128,7 +127,7 @@ async def validation_analytics(db: AsyncSession, scope: Scope) -> ValidationAnal
         ],
         totals=totals,
         by_input_kind=[by_kind[kind] for kind in TEXT_KINDS],
-        image=_image_section(by_kind[ValidationInputKind.IMAGE]),
+        image=await _image(db, runs, by_kind[ValidationInputKind.IMAGE]),
         rule_issues=rule_issues,
         rules_with_issues=rules_with_issues,
         coverage=await _coverage(db, runs),
@@ -137,15 +136,41 @@ async def validation_analytics(db: AsyncSession, scope: Scope) -> ValidationAnal
     )
 
 
-def _image_section(counted: InputKindOutcomes) -> InputKindOutcomes | Unavailable:
-    # Image runs are already counted by the same query as brief and text; they are shown only
-    # once NRC-8 makes them real, so an empty image row never reads as "zero image checks".
-    if IMAGE_VALIDATION_LIVE:
-        return counted
-    return unavailable(
-        UnavailableReason.DEPENDENCY_NOT_BUILT,
-        "Image validation does not store runs yet, so there are no image outcomes to count.",
-        "NRC-8",
+async def _image(db: AsyncSession, runs: CTE, counted: InputKindOutcomes) -> ImageOutcomes:
+    # Run counts come from the by_input_kind query; here each checked asset counts once. Position
+    # 1 is an asset's latest finished run (a run without an outcome sorts after every finished
+    # one), so an asset checked again, or answered from a copied run, is still one asset.
+    image = runs.c.input_kind == ValidationInputKind.IMAGE
+    ranked = (
+        select(
+            runs.c.asset_id,
+            runs.c.outcome,
+            runs.c.source_run_id,
+            func.row_number()
+            .over(
+                partition_by=runs.c.asset_id,
+                order_by=(runs.c.outcome.is_(None), runs.c.created_at.desc(), runs.c.id.desc()),
+            )
+            .label("position"),
+        )
+        .where(image)
+        .subquery("image_runs")
+    )
+    latest = (ranked.c.position == 1) & ranked.c.asset_id.is_not(None)
+    row = (
+        await db.execute(
+            select(
+                _count(latest).label("assets_checked"),
+                _count(latest & (ranked.c.outcome == Outcome.PASS)).label("assets_passed"),
+                _count(ranked.c.source_run_id.is_not(None)).label("reused_runs"),
+            )
+        )
+    ).one()
+    return ImageOutcomes(
+        **counted.model_dump(),
+        assets_checked=row.assets_checked,
+        assets_passed=row.assets_passed,
+        reused_runs=row.reused_runs,
     )
 
 

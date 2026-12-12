@@ -348,6 +348,10 @@ class Settings(RetrievalSettings):
     # live: Advanced Access granted.
     meta_app_mode: Literal["development", "in_review", "live"] = "development"
     meta_connect_ttl_seconds: int = Field(default=600, ge=60, le=1800)
+    # Post insights permissions (NRC-45): when on, the organic login also asks for read_insights
+    # and instagram_manage_insights. Optional: an account connects without them, and the post
+    # insights job records PERMISSION_MISSING. Turn on only once the Meta app has them.
+    meta_insights_scopes_enabled: bool = False
     # Ads permissions (NRC-51). standard: people with a role on the Meta app can use their own
     # ad accounts, which is all NRC's own ad account needs. in_review: Advanced Access for
     # ads_read/ads_management is submitted (ad accounts show PENDING_APP_REVIEW). advanced:
@@ -378,6 +382,21 @@ class Settings(RetrievalSettings):
     ad_spend_stop_grace_seconds: float = Field(default=20, ge=0, le=300)
     # Pacing alert: spend at least this many percent above the prorated budget.
     ad_pacing_tolerance_pct: int = Field(default=20, ge=0, le=500)
+    # Post insights (NRC-45): engagement of published Facebook Page posts and Instagram media.
+    # Off unless set: the scheduled job (python -m app.workers.post_insights) then exits at once.
+    post_insights_enabled: bool = False
+    # Posts published within this many days are collected; older ones keep their last figures.
+    post_insights_backfill_days: int = Field(default=28, ge=1, le=90)
+    # A post is collected again this long after its last collection (Meta refreshes most post
+    # metrics about once a day).
+    post_insights_interval_seconds: int = Field(default=21_600, ge=900, le=86_400)
+    # Posts one scheduled run collects, one after another.
+    post_insights_batch_size: int = Field(default=200, ge=1, le=1000)
+    # Graph calls one run may make for one connected account; the rest wait for the next run.
+    post_insights_account_call_budget: int = Field(default=60, ge=1, le=1000)
+    # Backoff after a failed collection: doubles from the base up to the max.
+    post_insights_retry_base_seconds: int = Field(default=900, ge=60, le=86_400)
+    post_insights_retry_max_seconds: int = Field(default=86_400, ge=60, le=604_800)
     # The web app's address; after the callback the browser lands on its accounts page.
     web_app_url: HttpUrl | None = None
     # 32-byte AES key, base64, prefixed with a key id: "<key-id>:<base64>". Encrypts provider
@@ -1029,6 +1048,14 @@ class Settings(RetrievalSettings):
             raise ValueError(
                 "AD_SPEND_STALE_AFTER_SECONDS must not be below AD_SPEND_SYNC_INTERVAL_SECONDS"
             )
+        return value
+
+    @field_validator("post_insights_retry_max_seconds")
+    @classmethod
+    def _post_insights_retry_max_not_below_base(cls, value: int, info: ValidationInfo) -> int:
+        base = info.data.get("post_insights_retry_base_seconds")
+        if base is not None and value < base:
+            raise ValueError("POST_INSIGHTS_RETRY_MAX_SECONDS must not be below the base")
         return value
 
     @property

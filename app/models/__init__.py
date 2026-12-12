@@ -24,6 +24,7 @@ from app.models.policy_graph import (
     PolicySource,
     PolicySourceClause,
 )
+from app.models.post_insights import PostInsightCollection, PostInsightMetric
 from app.models.publications import (
     Publication,
     PublicationAccountBackoff,
@@ -114,6 +115,8 @@ __all__ = [
     "PolicyRuleWording",
     "PolicySource",
     "PolicySourceClause",
+    "PostInsightCollection",
+    "PostInsightMetric",
     "ProviderSpend",
     "Publication",
     "PublicationAccountBackoff",

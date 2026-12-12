@@ -59,8 +59,11 @@ from app.services.channel_capabilities import youtube as youtube_record
 from app.services.linkedin_capabilities import CAPABILITIES as LINKEDIN_CAPABILITIES
 from app.services.meta_graph import (
     ADS_REQUESTED_SCOPES,
+    FACEBOOK_OPTIONAL_SCOPES,
     FACEBOOK_SCOPES,
+    INSTAGRAM_OPTIONAL_SCOPES,
     INSTAGRAM_SCOPES,
+    OPTIONAL_REQUESTED_SCOPES,
     PUBLISH_TASK,
     REQUESTED_SCOPES,
     MetaConnectGraph,
@@ -199,6 +202,14 @@ META_CHANNELS: Final = frozenset({AccountChannel.FACEBOOK, AccountChannel.INSTAG
 SCOPES_BY_CHANNEL: Final = MappingProxyType(
     {AccountChannel.FACEBOOK: FACEBOOK_SCOPES, AccountChannel.INSTAGRAM: INSTAGRAM_SCOPES}
 )
+# What an account keeps in granted_scopes: the required scopes above plus the optional insights
+# ones (NRC-45), which the post insights job checks. Only SCOPES_BY_CHANNEL can be missing.
+KEPT_SCOPES_BY_CHANNEL: Final = MappingProxyType(
+    {
+        AccountChannel.FACEBOOK: frozenset(FACEBOOK_SCOPES + FACEBOOK_OPTIONAL_SCOPES),
+        AccountChannel.INSTAGRAM: frozenset(INSTAGRAM_SCOPES + INSTAGRAM_OPTIONAL_SCOPES),
+    }
+)
 PUBLISHABLE: Final = frozenset({AccountState.CONNECTED, AccountState.TEST_ONLY})
 # Runs before disconnect() forgets an account's token (YouTube revokes the Google grant).
 BeforeWipe = Callable[[ChannelAccount], Awaitable[None]]
@@ -225,6 +236,8 @@ class MetaConfig:
     # NRC-51: "standard" (app roles; enough for NRC's own ad account), "in_review" (Advanced
     # Access for ads permissions requested) or "advanced".
     ads_access: MetaAdsAccess = "standard"
+    # NRC-45: the organic login also asks for the optional insights permissions.
+    insights_scopes: bool = False
 
 
 def meta_config(settings: Settings) -> MetaConfig | None:
@@ -246,6 +259,7 @@ def meta_config(settings: Settings) -> MetaConfig | None:
         mode=settings.meta_app_mode,
         cipher=TokenCipher(settings.token_encryption_key),
         ads_access=settings.meta_ads_access,
+        insights_scopes=settings.meta_insights_scopes_enabled,
     )
 
 
@@ -471,7 +485,7 @@ async def start_connect(
             # The tenant travels in the state so the callback can scope its lookup; the secret
             # part is what proves the request, and only its hash is stored.
             "state": f"{ctx.tenant_id.hex}.{secret}",
-            "scope": ",".join(SCOPES_BY_PURPOSE[purpose]),
+            "scope": ",".join(requested_scopes(config, purpose)),
             "response_type": "code",
             # Ask again for anything declined last time (reconnect after a missing permission).
             "auth_type": "rerequest",
@@ -483,6 +497,14 @@ async def start_connect(
         authorization_url=f"{config.login_base_url}/{config.version}/dialog/oauth?{query}",
         expires_at=session.expires_at,
     )
+
+
+def requested_scopes(config: MetaConfig, purpose: ConnectPurpose) -> tuple[str, ...]:
+    # The optional insights permissions ride on the organic login only, after the required ones.
+    scopes = SCOPES_BY_PURPOSE[purpose]
+    if purpose is ConnectPurpose.ORGANIC and config.insights_scopes:
+        return scopes + OPTIONAL_REQUESTED_SCOPES
+    return scopes
 
 
 def _landing(config: MetaConfig, path: str, **params: str) -> str:
@@ -643,7 +665,7 @@ def _apply_page(
 ) -> None:
     missing = _missing(account.channel, page, granted)
     account.state, account.state_reason = derive_state(missing, config.mode)
-    account.granted_scopes = sorted(granted & set(SCOPES_BY_CHANNEL[account.channel]))
+    account.granted_scopes = sorted(granted & KEPT_SCOPES_BY_CHANNEL[account.channel])
     account.missing_permissions = missing
     account.page_id = page.id
     if account.channel is AccountChannel.INSTAGRAM and page.instagram is not None:
@@ -926,7 +948,7 @@ async def check_account(
         missing = [s for s in SCOPES_BY_CHANNEL[account.channel] if s not in info.scopes]
         account.state, account.state_reason = derive_state(missing, config.mode)
         account.missing_permissions = missing
-        account.granted_scopes = sorted(info.scopes & set(SCOPES_BY_CHANNEL[account.channel]))
+        account.granted_scopes = sorted(info.scopes & KEPT_SCOPES_BY_CHANNEL[account.channel])
         account.token_expires_at = info.expires_at
     account.last_checked_at = now
     account.updated_at = now
