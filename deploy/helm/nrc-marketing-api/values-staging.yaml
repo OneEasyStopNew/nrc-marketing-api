@@ -58,6 +58,11 @@ env:
   BEDROCK_VALIDATION_MODEL_ID: mistral.mistral-large-3-675b-instruct
   IMAGE_VALIDATION_MODE: live
   BEDROCK_IMAGE_MODEL_ID: mistral.mistral-large-3-675b-instruct
+  # Validation spend caps (Prabhu's cost check, 10 Dec): a check estimated above $0.05 isn't
+  # sent (needs review), $15 per tenant per day, and $0.50 per video minute (not enforced yet).
+  VALIDATION_MAX_COST_USD_PER_CHECK: "0.05"
+  VALIDATION_DAILY_BUDGET_USD_PER_TENANT: "15"
+  VIDEO_VALIDATION_MAX_COST_USD_PER_MINUTE: "0.50"
   # Approvals (NRC-12) last one day on staging, so an approval given over the weekend shows as
   # expired (blocked before anything is sent) in Monday's demo.
   APPROVAL_VALIDITY_DAYS: "1"
@@ -84,6 +89,11 @@ env:
   # the job finds nothing due and exits 0. NRC's sandbox ad account has no payment method, so its
   # spend stays 0.00 (with real freshness) until a funded ad account is bound (NRC-50).
   AD_SPEND_SYNC_ENABLED: "true"
+  # Ads (NRC-52) in the labelled simulator, for NRC-65's evidence (Prabhu, 10 Dec): nothing is
+  # sent to Meta and every run is marked simulated. Live ads wait for #96 and the capped stop-all
+  # rehearsal. Doral is the test site from Prabhu (9 Dec); radius and ages are set on each ad.
+  ADS_MODE: simulator
+  ADS_SITE_PRESETS: '{"doral": {"label": "Doral, FL (test site)", "latitude": 25.8195, "longitude": -80.3553}}'
 
 # Built by the deploy workflow from Secrets Manager before each upgrade (see docs/deploy.md):
 #   marketing-db-app     DATABASE_URL                       from nrc/stg/db-app
@@ -109,7 +119,17 @@ api:
   # The ALB's TargetGroupBinding points at Service marketing-api:8000 (target type ip, health
   # check /readyz).
   name: marketing-api
-  replicas: 2
+  # One replica while ADS_MODE=simulator (Vishnu, #111): the simulator keeps ad objects in the
+  # API pod's memory, so create, activate and pause must land on the same pod. The chart refuses
+  # more than one replica or an HPA in simulator mode. Back to 2 (and the PDB on) with live ads.
+  replicas: 1
+  hpa:
+    enabled: false
+  # Off with one replica: minAvailable 1 on a single pod would block every node drain. A drain
+  # or a deploy restarts the pod and empties the simulator; runs made before it can't be
+  # activated or paused (create new ones). Don't deploy during a rehearsal.
+  pdb:
+    enabled: false
   # The internal ALB sits in the private subnets the pods use (Prabhu, 2 Dec): uvicorn trusts
   # X-Forwarded-* only from them. Same CIDRs as networkPolicy.apiIngressCIDRs below.
   forwardedAllowIps: "10.40.64.0/19,10.40.96.0/19,10.40.128.0/19"
@@ -141,12 +161,12 @@ mediaWorker:
     # commit. The deploy workflow pushes, looks up and deploys this same repository and
     # stops if it differs from WORKER_REPOSITORY there.
     repository: 694702802041.dkr.ecr.us-east-1.amazonaws.com/nrc-stg/media-worker
-  # 0 until the live malware scanner lands (Firoz, NRC-3). MALWARE_SCAN_MODE is live (the
-  # default; the simulator is refused outside local and demo) and the live scanner isn't built
-  # yet, so a pod would exit at start and crash-loop, and `helm upgrade --wait` would fail the
-  # deploy. The Deployment is there; set 1 in the same change that ships the scanner. Until then
-  # uploads stay QUARANTINED (docs/deploy.md, "Media worker").
-  replicas: 0
+  # On (NRC-69). MALWARE_SCAN_MODE is live: the worker reads the GuardDuty Malware Protection
+  # tag (GuardDutyMalwareScanStatus) on the exact object version, in the media and policy
+  # buckets (app.services.scanning.GuardDutyScanner, NRC-3). Only NO_THREATS_FOUND makes an
+  # upload READY; anything else keeps it QUARANTINED or rejects it (docs/deploy.md, "Media
+  # worker"). Check the log line `media worker started scan_engine=guardduty simulated=False`.
+  replicas: 1
   serviceAccount:
     # Existing account with the Pod Identity association nrc-stg-pod-media-worker (S3 on the
     # media, evidence and policy buckets, kms:Decrypt).
@@ -156,8 +176,7 @@ mediaWorker:
 policyWorker:
   name: policy-worker
   # New in staging: nothing ran the policy worker before Helm (Prabhu, 4 Dec). It extracts only
-  # sources whose upload the media worker has made READY, so with the media worker at 0 it starts
-  # and waits; the first policy file is extracted once the live scanner ships.
+  # sources whose upload the media worker has made READY after a clean GuardDuty scan (NRC-69).
   replicas: 1
   serviceAccount:
     # Existing account with the Pod Identity association nrc-stg-pod-policy-worker (S3 on the

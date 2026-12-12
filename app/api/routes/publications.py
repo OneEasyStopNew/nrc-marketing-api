@@ -99,8 +99,9 @@ def _answer(request: Request, response: Response, publication: PublicationRead) 
             "model": ErrorBody,
             "description": "PUBLICATION_NOT_ALLOWED (details.reason, e.g. APPROVAL_NOT_FRESH "
             "with details.stale_reasons, or APPROVAL_PLACEMENT_MISMATCH with details.fields when "
-            "the approval is for another account or link), PUBLICATION_EXISTS "
-            "(details.publication_id), or Idempotency-Key reused.",
+            "the approval is for another account or link, or CONTENT_TYPE_NOT_APPROVED with "
+            "details.post_format when content_type is not the approved feed or Story "
+            "placement), PUBLICATION_EXISTS (details.publication_id), or Idempotency-Key reused.",
         },
     },
 )

@@ -179,7 +179,6 @@ OPS_SCRIPTS = (
     "first_social_set",
     "reconcile_approvals",
     "list_unknown_jobs",
-    "job_operations",
 )
 
 

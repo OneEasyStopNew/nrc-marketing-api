@@ -37,6 +37,7 @@
       "asset_id": null,
       "study_snapshot_version": 1,
       "policy_bundle_version": 1,
+      "irb_flag": null,
       "gates": [],
       "rule_results": [],
       "findings": [],
@@ -58,6 +59,7 @@
       "asset_id": null,
       "study_snapshot_version": 1,
       "policy_bundle_version": 1,
+      "irb_flag": null,
       "gates": [
         {"gate": "completeness", "outcome": "PASS"},
         {"gate": "study_facts", "outcome": "PASS"},
@@ -92,6 +94,7 @@
       "asset_id": null,
       "study_snapshot_version": 1,
       "policy_bundle_version": 1,
+      "irb_flag": null,
       "gates": [
         {"gate": "completeness", "outcome": "PASS"},
         {"gate": "study_facts", "outcome": "PASS"},
@@ -144,6 +147,7 @@
       "asset_id": null,
       "study_snapshot_version": 1,
       "policy_bundle_version": 1,
+      "irb_flag": null,
       "gates": [
         {"gate": "completeness", "outcome": "PASS"},
         {"gate": "study_facts", "outcome": "PASS"},
@@ -166,5 +170,110 @@
         {"rule_id": "REC-05", "reason": "The model check failed (MALFORMED); a person must review this rule."}
       ]
     }
+  },
+  "validation_run_pass_irb_flag": {
+    "schema": "ValidationRunRead",
+    "body": {
+      "validation_run_id": "6b1d9e42-8a35-4c70-b2f9-3e7a5d1c8b04",
+      "job_id": "6b1d9e42-8a35-4c70-b2f9-3e7a5d1c8b04",
+      "input_kind": "text",
+      "creative_version": 1,
+      "state": "SUCCEEDED",
+      "outcome": "PASS",
+      "is_current": true,
+      "evaluated_at": "2026-11-20T10:15:30Z",
+      "input_hash": "8d2f4a6c1e9b3057d8a2c4e6f0b1d3a5c7e9f2b4d6a8c0e1f3b5d7a9c2e4f6b8",
+      "asset_id": null,
+      "study_snapshot_version": 1,
+      "policy_bundle_version": 1,
+      "irb_flag": {
+        "needed": true,
+        "reasons": [
+          "TERM_FOUND"
+        ],
+        "terms": [
+          {
+            "text": "Zorvelex",
+            "span": {
+              "start": 14,
+              "end": 22
+            },
+            "source": "BUNDLE_RULE",
+            "rule_id": "IRB-01",
+            "rule_version": 1
+          }
+        ],
+        "suspected": [],
+        "model_check": "NOT_RUN",
+        "model_id": null,
+        "prompt_version": null
+      },
+      "gates": [
+        {
+          "gate": "completeness",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "study_facts",
+          "outcome": "PASS"
+        },
+        {
+          "gate": "policy",
+          "outcome": "PASS"
+        }
+      ],
+      "rule_results": [
+        {
+          "rule_id": "REC-01",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-02",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-03",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-04",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-05",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        },
+        {
+          "rule_id": "REC-08",
+          "rule_version": 1,
+          "mandatory": true,
+          "result": "PASS",
+          "reason": null
+        }
+      ],
+      "findings": [],
+      "coverage_gaps": [
+        {
+          "rule_id": null,
+          "reason": "Semantic rules were judged by the SIMULATED model check; this is not evidence."
+        }
+      ]
+    },
+    "_comment": "NRC-67: a post that names a medication, laboratory or sponsor gets irb_flag.needed true with the words found. The outcome is still PASS: the flag is a notice, never a result or a blocker. A study marked IRB on every post gets reasons [STUDY_SETTING] and no terms. irb_flag is null for a run stored before the flag existed (not checked). Names are synthetic."
   }
 }
