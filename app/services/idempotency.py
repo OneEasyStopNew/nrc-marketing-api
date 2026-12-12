@@ -13,10 +13,12 @@ from app.core.errors import ConflictError, IdempotencyKeyReusedError
 from app.models import IdempotencyRecord
 
 
-def request_hash(subject: str, body: BaseModel) -> str:
-    # Stable fingerprint of who sent which payload.
+def request_hash(subject: str, body: BaseModel, *, exclude: set[str] | None = None) -> str:
+    # Stable fingerprint of who sent which payload. `exclude` leaves out fields a request of this
+    # kind cannot carry, so adding such a field to a shared body keeps the fingerprints of the
+    # requests sent before it (a retry across a deploy is a replay, not a key reuse).
     canonical = json.dumps(
-        {"sub": subject, "body": body.model_dump(mode="json")},
+        {"sub": subject, "body": body.model_dump(mode="json", exclude=exclude)},
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,

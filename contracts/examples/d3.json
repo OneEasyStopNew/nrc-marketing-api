@@ -24,6 +24,9 @@
       "failure_code": null,
       "failure_message": null,
       "result_asset_id": "9e3b5d7f-2a4c-4b61-8d93-1f6a8c0e2b44",
+      "duration_seconds": null,
+      "audio": null,
+      "aspect_ratio": null,
       "created_at": "2026-11-09T10:00:00Z",
       "updated_at": "2026-11-09T10:00:07Z",
       "completed_at": "2026-11-09T10:00:07Z"
@@ -44,6 +47,9 @@
       "failure_code": "OUTPUT_UNAVAILABLE",
       "failure_message": "The provider output is not a valid image",
       "result_asset_id": null,
+      "duration_seconds": null,
+      "audio": null,
+      "aspect_ratio": null,
       "created_at": "2026-11-09T10:05:00Z",
       "updated_at": "2026-11-09T10:05:09Z",
       "completed_at": "2026-11-09T10:05:09Z"
@@ -64,6 +70,9 @@
       "failure_code": "PROVIDER_OUTCOME_UNKNOWN",
       "failure_message": null,
       "result_asset_id": null,
+      "duration_seconds": null,
+      "audio": null,
+      "aspect_ratio": null,
       "created_at": "2026-11-09T10:10:00Z",
       "updated_at": "2026-11-09T10:10:30Z",
       "completed_at": null

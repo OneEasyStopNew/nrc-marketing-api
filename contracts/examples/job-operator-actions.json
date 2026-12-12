@@ -1,0 +1,51 @@
+{
+  "_note": "NRC-6 sample responses for the operator endpoints POST /v1/marketing/jobs/{job_id}/replay and /settle (role operator, capability job:operate). Each response is the audit row the call recorded, naming the caller from their access token; the reason is stored but not echoed. All data is synthetic. Validated against the API schemas by tests/test_contract.py.",
+  "replayed": {
+    "request": "POST /v1/marketing/jobs/2e9c4a6b-5d17-4b83-9a02-7f1d3c5e8b64/replay  {\"reason\": \"Provider outage over; resend with the same key.\"}  (202)",
+    "status": 202,
+    "schema": "JobOperatorActionRead",
+    "body": {
+      "action_id": "7a1c3e5b-9d24-4f68-b0a2-c4e6a8b0d2f4",
+      "job_id": "2e9c4a6b-5d17-4b83-9a02-7f1d3c5e8b64",
+      "action": "replay",
+      "operator": "ops.reviewer@example.org",
+      "operator_sub": "9f2b4d6e-8a10-4c32-b5e7-1d3f5a7c9e0b",
+      "job_state_before": "UNKNOWN",
+      "job_state_after": "UNKNOWN",
+      "reservation_state_before": "HELD",
+      "reservation_state_after": "HELD",
+      "outbox_event_id": "5c7e9a1b-3d5f-4a72-8b94-d6f8a0c2e4b6",
+      "created_at": "2026-12-01T10:15:00Z"
+    }
+  },
+  "settled_billed": {
+    "request": "POST /v1/marketing/jobs/2e9c4a6b-5d17-4b83-9a02-7f1d3c5e8b64/settle  {\"billed\": true, \"actual_usd_micros\": 81000, \"reason\": \"Provider billing shows one generation under this key.\"}  (200). The job is now FAILED with failure_code OPERATOR_SETTLED_BILLED.",
+    "status": 200,
+    "schema": "JobOperatorActionRead",
+    "body": {
+      "action_id": "8b2d4f6a-0e35-4a79-c1b3-d5f7b9c1e3a5",
+      "job_id": "2e9c4a6b-5d17-4b83-9a02-7f1d3c5e8b64",
+      "action": "settle_billed",
+      "operator": "ops.reviewer@example.org",
+      "operator_sub": "9f2b4d6e-8a10-4c32-b5e7-1d3f5a7c9e0b",
+      "job_state_before": "UNKNOWN",
+      "job_state_after": "FAILED",
+      "reservation_state_before": "HELD",
+      "reservation_state_after": "COMMITTED",
+      "outbox_event_id": null,
+      "created_at": "2026-12-01T10:40:00Z"
+    }
+  },
+  "refused": {
+    "request": "POST /v1/marketing/jobs/2e9c4a6b-5d17-4b83-9a02-7f1d3c5e8b64/settle again (409). details.reason is one of JOB_FINISHED, NOT_UNKNOWN, NOT_AWAITING_OPERATOR, RUN_EVENT_PENDING, NOTHING_HELD, STATE_CHANGED.",
+    "status": 409,
+    "schema": "ErrorBody",
+    "body": {
+      "code": "JOB_OPERATION_NOT_ALLOWED",
+      "message": "This operation is not allowed for the job in its current state.",
+      "request_id": "req-3f5a7c9e",
+      "details": {"state": "FAILED", "reason": "JOB_FINISHED"},
+      "retryable": false
+    }
+  }
+}

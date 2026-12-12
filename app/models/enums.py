@@ -157,6 +157,15 @@ class Severity(StrEnum):
     MINOR = "minor"
 
 
+class ViolationOutcome(StrEnum):
+    """What a rule's violation becomes (bundle outcome_policy.on_violation). Applied by NRC-7."""
+
+    FAIL = "FAIL"
+    NEEDS_REVIEW = "NEEDS_REVIEW"
+    UNABLE_TO_ASSESS = "UNABLE_TO_ASSESS"
+    ADVISORY = "ADVISORY"
+
+
 class BundleLifecycleState(StrEnum):
     """Where a policy bundle is in its NRC-4 lifecycle. Only ACTIVE bundles validate content."""
 
@@ -317,6 +326,20 @@ class ExtractionCode(StrEnum):
     FAILED = "SOURCE_EXTRACTION_FAILED"
 
 
+class JobOperationRefusal(StrEnum):
+    """Why an operator replay or settle was refused. Sent as details.reason of
+    JOB_OPERATION_NOT_ALLOWED (409); the frontend branches on these values."""
+
+    JOB_FINISHED = "JOB_FINISHED"
+    NOT_UNKNOWN = "NOT_UNKNOWN"
+    NOT_AWAITING_OPERATOR = "NOT_AWAITING_OPERATOR"
+    RUN_EVENT_PENDING = "RUN_EVENT_PENDING"
+    NOTHING_HELD = "NOTHING_HELD"
+    STATE_CHANGED = "STATE_CHANGED"
+    # The request body catches this first (422); the service keeps the check for other callers.
+    INVALID_ACTUAL_COST = "INVALID_ACTUAL_COST"
+
+
 class PolicyContextReason(StrEnum):
     """Why no policy context was built. Sent as details.reason of POLICY_CONTEXT_UNAVAILABLE (409)
     and in brackets in a validation run's coverage gap; the frontend branches on these values."""
@@ -474,6 +497,14 @@ class MediaKind(StrEnum):
     # What a stored file is; derived from its MIME type, never stored on its own.
     IMAGE = "image"
     VIDEO = "video"
+
+
+class VideoAudioSupport(StrEnum):
+    # What a video model offers for sound, as its price quote shows (GET /video-models).
+    # NONE: the quote has no audio option (whether the model makes sound anyway is not verified).
+    NONE = "none"
+    # A priced on/off switch; a caller may still ask for no audio.
+    OPTIONAL = "optional"
 
 
 def media_kind(mime_type: str) -> MediaKind:
@@ -694,6 +725,12 @@ class ReviewItemKind(StrEnum):
     WORDING = "wording"
 
 
+class GenerationLimitReason(StrEnum):
+    # details.reason of GENERATION_LIMIT_REACHED (429), for images and video alike.
+    ACTIVE_JOB_LIMIT = "ACTIVE_JOB_LIMIT"
+    CREDIT_CEILING = "CREDIT_CEILING"
+
+
 class GenerationRequestReason(StrEnum):
     # details.reason of GENERATION_REQUEST_INVALID: the frontend branches on these.
     MODEL_NOT_ENABLED = "MODEL_NOT_ENABLED"
@@ -704,3 +741,19 @@ class GenerationRequestReason(StrEnum):
     # The text can't go in the model's prompt as it is (for example a line with a quote mark).
     IMAGE_TEXT_INVALID = "IMAGE_TEXT_INVALID"
     BRIEF_TOO_LONG = "BRIEF_TOO_LONG"
+    # Video jobs (NRC-10). A video needs its length and aspect ratio; an image job takes neither.
+    VIDEO_OPTION_MISSING = "VIDEO_OPTION_MISSING"
+    VIDEO_OPTION_NOT_FOR_IMAGE = "VIDEO_OPTION_NOT_FOR_IMAGE"
+    # The length is not one the model accepts (details.allowed_seconds).
+    DURATION_NOT_ALLOWED = "DURATION_NOT_ALLOWED"
+    # Sound was asked of a model with no audio switch.
+    AUDIO_NOT_SUPPORTED = "AUDIO_NOT_SUPPORTED"
+    ASPECT_RATIO_NOT_SUPPORTED = "ASPECT_RATIO_NOT_SUPPORTED"
+    # The clip would cost more than the per-clip cap (details.max_seconds: the longest that fits).
+    COST_ABOVE_LIMIT = "COST_ABOVE_LIMIT"
+
+
+class PolicyAlertKind(StrEnum):
+    # What a policy alert (NRC-70) is about; the frontend branches on these.
+    # Meta disapproved an ad of the ad account (effective_status DISAPPROVED).
+    META_AD_DISAPPROVED = "META_AD_DISAPPROVED"

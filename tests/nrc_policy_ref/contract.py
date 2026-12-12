@@ -1,4 +1,4 @@
-"""Reference implementation of the NRC policy-bundle contract (v0.2).
+"""Reference implementation of the NRC policy-bundle contract (schema 0.2, bundle v1.0).
 
 Covers: import guards, structured rule selection, deterministic checks, readiness aggregation, GraphRAG mapping.
 Semantic judgments (model calls) are inputs here, not computed: tests feed labelled results.
@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -66,56 +67,137 @@ def _get(ctx: dict, dotted: str) -> Any:
     return node
 
 
+# Words the v1.0 bundle uses; a new one fails `check_vocabulary` here, not in a worker.
+INPUT_TOKENS = frozenset(
+    {
+        "brief",
+        "text",  # caption plus words rendered in the image
+        "caption",  # caption only (FACT-02)
+        "image",
+        "image_ocr",
+        "correction",
+        "study_snapshot",
+        "post.language",
+        "study_snapshot.approved_languages",
+        "study_snapshot.required_disclosures",
+        "nrc12.approval",
+        "publish_request",
+        "targeting",
+    }
+)
+APPLICABILITY_KEYS = frozenset(
+    {
+        "study",
+        "evaluation_scope",
+        "requires_context",
+        "informational_context",
+        "study.regulatory_applicability",
+        "study.has_test_article",
+        "nrc_baseline_extension",
+        "required_study_fact",
+        "channel",
+        "distribution",
+        "distribution_note",
+        "applies_to",
+        "jurisdiction",
+        "post.language",  # decided by FED-11's own check, not a selection condition
+    }
+)
+COMBINING_TILDE = chr(0x303)  # keeps n-tilde distinct from n
+INVERTED_MARKS = chr(0xBF) + chr(0xA1)  # Spanish question and exclamation openers
+BASELINE_FLAG = "APPLIED_VIA_NRC_BASELINE"
+NO_COMPENSATION = (None, "none")  # an explicit "none"; an absent key is not this
+
+
+def check_vocabulary(bundle: dict) -> None:
+    """The contract targets bundle 1.x; anything else, or a word it does not know, is refused."""
+    version = bundle["bundle"]["bundle_version"]
+    if version.split(".")[0] != "1":
+        raise BundleError(f"reference contract targets bundle 1.x; got {version} (older shape)")
+    for rule in bundle["rules"]:
+        unknown = (set(rule["applicability"]) - APPLICABILITY_KEYS) | (
+            set(rule["check"]["inputs"]) - INPUT_TOKENS
+        )
+        if unknown:
+            raise BundleError(f"{rule['rule_id']}: unknown predicate or input {sorted(unknown)}")
+
+
+def legacy_id_map(bundle: dict) -> dict[str, str]:
+    """Old id -> bundle id (REC-07, REC-09, CH-06). An old id that collides with a rule id or two rules is refused."""
+    ids = {r["rule_id"] for r in bundle["rules"]}
+    out: dict[str, str] = {}
+    for rule in bundle["rules"]:
+        for old in rule.get("legacy_ids", []):
+            if old in ids or old in out:
+                raise BundleError(f"legacy id {old} collides")
+            out[old] = rule["rule_id"]
+    return out
+
+
+def fold(text: str) -> str:
+    """language_artifacts.matching_rules: NFC, lower-case, fold accents (not n-tilde), drop inverted marks."""
+    out: list[str] = []
+    for ch in unicodedata.normalize("NFD", text.lower()):
+        if unicodedata.category(ch) == "Mn" and not (ch == COMBINING_TILDE and out[-1:] == ["n"]):
+            continue
+        if ch not in INVERTED_MARKS:
+            out.append(ch)
+    return " ".join(unicodedata.normalize("NFC", "".join(out)).split())
+
+
+def phrase_hits(text: str, terms: list[str]) -> list[str]:
+    """Whole-word (token boundary) matches, accent-insensitive; no stemming, so 'cure' is not in 'secure'."""
+    folded = fold(text)
+    return [t for t in terms if re.search(rf"(?<!\w){re.escape(fold(t))}(?!\w)", folded)]
+
+
 @dataclass(frozen=True)
 class Selection:
     rule_id: str
     status: str  # SELECTED | NOT_APPLICABLE | UNABLE_TO_ASSESS
     reason: str = ""
     basis_flag: str = ""
+    scope: str = "post"  # "snapshot" for evaluation_scope once_per_snapshot (needs no post)
 
 
 def _applies(rule: dict, ctx: dict) -> Selection:
     rid, appl = rule["rule_id"], rule["applicability"]
+    scope = "snapshot" if appl.get("evaluation_scope") == "once_per_snapshot" else "post"
+    baseline = (appl.get("nrc_baseline_extension") or {}).get("status") in ("DECIDED", "APPROVED")
     flag = ""
     for key, cond in appl.items():
         if key == "study.regulatory_applicability":
-            ra = _get(ctx, "study.regulatory_applicability")
-            if ra is MISSING:
-                return Selection(rid, "UNABLE_TO_ASSESS", "study.regulatory_applicability missing")
-            if not any(ra.get(fw) is True for fw in cond["any_of"]):
-                ext = appl.get("nrc_baseline_extension") or {}
-                if ext.get("status") == "REJECTED" or not ext:
-                    return Selection(rid, "NOT_APPLICABLE", "framework not applicable to study")
-                flag = (
-                    "APPLIED_VIA_APPROVED_NRC_BASELINE"
-                    if ext.get("status") == "APPROVED"
-                    else "APPLIED_VIA_PROPOSED_NRC_BASELINE"
-                )
+            ra = _get(ctx, key)
+            if ra is not MISSING and any(ra.get(fw) is True for fw in cond["any_of"]):
+                continue
+            if not baseline:
+                return Selection(rid, "NOT_APPLICABLE", "framework not applicable to study")
+            flag = BASELINE_FLAG  # D-04: the rule applies to every study, flagged
         elif key == "study.has_test_article":
-            value = _get(ctx, "study.has_test_article")
-            if value is MISSING:
-                return Selection(rid, "UNABLE_TO_ASSESS", "study.has_test_article missing")
-            if value is not cond:
-                return Selection(rid, "NOT_APPLICABLE", "no test article")
-        elif key == "study.has_compensation":
+            if _get(ctx, key) is not True:
+                if not baseline:
+                    return Selection(rid, "NOT_APPLICABLE", "no test article")
+                flag = BASELINE_FLAG
+        elif key == "required_study_fact":
             study = ctx.get("study", {})
-            if "compensation_statement" not in study:
-                return Selection(rid, "UNABLE_TO_ASSESS", "study.compensation_statement missing")
-            if (study["compensation_statement"] is not None) is not cond:
-                return Selection(rid, "NOT_APPLICABLE", "no compensation")
+            if cond not in study:
+                return Selection(rid, "UNABLE_TO_ASSESS", f"study.{cond} missing")
+            if study[cond] in NO_COMPENSATION:
+                return Selection(rid, "NOT_APPLICABLE", f"study.{cond} is none")
         elif key in ("channel", "distribution"):
             value = _get(ctx, f"post.{key}")
             if value is MISSING:
-                return Selection(rid, "UNABLE_TO_ASSESS", f"post.{key} missing")
+                return Selection(rid, "UNABLE_TO_ASSESS", f"post.{key} missing", scope=scope)
             if value not in cond:
                 return Selection(rid, "NOT_APPLICABLE", f"{key} {value} out of scope")
-    return Selection(rid, "SELECTED", basis_flag=flag)
+    return Selection(rid, "SELECTED", basis_flag=flag, scope=scope)
 
 
 def select_rules(
     bundle: dict, ctx: dict, stages: tuple[str, ...], semantic_hits: tuple[str, ...] = ()
 ) -> list[Selection]:
     """Mandatory rules come only from structured predicates; semantic hits may add advisory rules, never remove any."""
+    check_vocabulary(bundle)
     by_id = {r["rule_id"]: r for r in bundle["rules"]}
     out = [
         _applies(r, ctx)
@@ -129,8 +211,19 @@ def select_rules(
     return out
 
 
-URL_OR_PHONE = re.compile(r"https?://\S+|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b|@\w+")
+# email first so its "@host" is not read again as a handle
+CONTACT = re.compile(
+    r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|https?://\S+|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b|(?<![\w@])@\w+"
+)
 MONEY = re.compile(r"\$\s?\d")
+_RANGE = r"(\d{1,3})\s*(?:%s)\s*(\d{1,3})(?!\d)"
+AGE_RANGES = (  # English wording, and Spanish "de 18 a 75 años" ("de 3 a 5 días" is not an age)
+    re.compile(r"(?<!\w)(?:aged?|ages)\s+" + _RANGE % "to|-|\N{EN DASH}", re.IGNORECASE),
+    re.compile(
+        r"(?<!\w)(?:edades(?: de)?|de|entre(?: los)?)\s+" + _RANGE % "a|y|-|\N{EN DASH}" + r"\s+años",
+        re.IGNORECASE,
+    ),
+)
 
 
 def _norm(text: str) -> str:
@@ -164,6 +257,57 @@ def _gap_for(rule_id: str, ctx: dict) -> str | None:
     return None
 
 
+def _read(post: dict, tokens: list[str]) -> str:
+    """The words a rule reads: 'caption' is the caption alone, 'text' adds words rendered in the image."""
+    parts = {
+        "brief": [post.get("brief")],
+        "caption": [post.get("caption")],
+        "text": [post.get("caption"), post.get("image_text")],
+        "image_ocr": [post.get("image_ocr")],
+    }
+    return _norm(" ".join(x for t in tokens for x in parts.get(t, []) if x))
+
+
+def _by_language(rule: dict, key: str, post: dict, pol: dict) -> tuple[list[str] | None, tuple]:
+    """The rule's term list for the post language, or the outcome when there is no language or list."""
+    lang = post.get("language")
+    if lang is None:
+        return None, (pol["on_missing_evidence"], "post.language missing")
+    terms = rule["check"][key].get(lang)
+    if terms is None:
+        return None, (pol["on_missing_evidence"], f"no {key} for language {lang}")
+    return terms, ()
+
+
+def _age_check(facts: dict, text: str) -> tuple[str, str] | None:
+    """A stated range outside the approved ages FAILs; a narrower one inside needs review (7 Dec)."""
+    low, high = facts.get("min_age"), facts.get("max_age")
+    found = next((m for r in AGE_RANGES if (m := r.search(text))), None)
+    if low is None or high is None or not found:
+        return None
+    start, end = int(found.group(1)), int(found.group(2))
+    if start < low or end > high:
+        return ("FAIL", f"age range {start}-{end} outside approved {low}-{high}")
+    if (start, end) != (low, high):
+        return ("NEEDS_REVIEW", f"age range {start}-{end} narrower than approved {low}-{high}")
+    return None
+
+
+def _ctx_01(rule: dict, ctx: dict, study: dict) -> list[str]:
+    gaps = []
+    for path in rule["applicability"]["requires_context"]:
+        if path == "study.compensation_statement":  # explicit none is fine, absent is not
+            present = "compensation_statement" in study
+        else:
+            value = _get(ctx, path)
+            present = value is not MISSING and value != []
+        if not present:
+            gaps.append(path)
+    if not all(_approved(d) for d in study.get("required_disclosures") or []):
+        gaps.append("study.required_disclosures[].approval")
+    return gaps
+
+
 def deterministic_check(rule: dict, ctx: dict, bundle: dict) -> tuple[str, str] | None:
     """Returns (outcome, reason) for checks this reference covers; None means a semantic result is required."""
     rid, pol, study, post = (
@@ -172,39 +316,48 @@ def deterministic_check(rule: dict, ctx: dict, bundle: dict) -> tuple[str, str] 
         ctx.get("study", {}),
         ctx.get("post", {}),
     )
-    text = _norm(post.get("text", ""))
+    chk = rule["check"]
+    text = _read(post, chk["inputs"])
     if rid == "CTX-01":
-        gaps = [p for p in rule["applicability"]["requires_context"] if _get(ctx, p) is MISSING]
-        if study.get("l2_rules_status") not in (None, "RECORDED", "CONFIRMED_NONE"):
-            gaps.append("study.l2_rules_status invalid")
+        gaps = _ctx_01(rule, ctx, study)
         return ("PASS", "") if not gaps else (pol["on_violation"], "missing: " + ", ".join(gaps))
-    if rid in ("FED-01", "FED-10"):
-        att = ctx.get("attestation")
-        ok = bool(
-            att
-            and att.get("reviewer_id")
-            and att.get("attested_at_utc")
-            and att.get("creative_version_id") == post.get("creative_version_id")
+    if rid == "FED-01":  # optional record; one for another creative version is void
+        rec = ctx.get("attestation")
+        valid = bool(
+            rec
+            and rec.get("reviewer_id")
+            and rec.get("attested_at_utc")
+            and rec.get("creative_version_id") is not None
+            and rec.get("creative_version_id") == post.get("creative_version_id")
         )
-        return ("PASS", "") if ok else (pol["on_violation"], pol["reason_code"])
+        return ("PASS", "") if valid else (pol["on_missing_evidence"], "NO_VALID_RECORD")
     if rid == "FED-11":
-        lang = post.get("language")
-        if lang is None:
-            return (pol["on_missing_evidence"], "post.language missing")
-        ok = lang in bundle["scope"]["enabled_languages"] and lang in study.get(
-            "approved_languages", []
-        )
-        return ("PASS", "") if ok else (pol["on_violation"], pol["reason_code"])
-    if rid == "CTRL-01":
-        approved = set(study.get("approved_contacts") or [])
-        stray = [c for c in URL_OR_PHONE.findall(text) if c.rstrip(".,") not in approved]
+        lang, approved = post.get("language"), study.get("approved_languages")
+        records = study.get("required_disclosures")
+        for name, value in (
+            ("post.language", lang),
+            ("study.approved_languages", approved),
+            ("study.required_disclosures", records),
+        ):
+            if value is None:
+                return (pol["on_missing_evidence"], f"{name} missing")
+        in_lang = [d for d in records if d.get("language") == lang]
+        if in_lang and not all(_approved(d) for d in in_lang):
+            return (pol["on_missing_evidence"], "disclosure approval record incomplete")
+        enabled = lang in bundle["scope"]["enabled_languages"] and lang in approved
+        return ("PASS", "") if enabled and in_lang else (pol["on_violation"], pol["reason_code"])
+    if rid == "CTRL-01":  # exact match: case, scheme and a trailing slash all count
+        approved = study.get("approved_contacts")
+        found = [c.rstrip(".,;)") for c in CONTACT.findall(text)]
+        if not found:
+            return ("PASS", "")
+        if approved is None:
+            return (pol["on_missing_evidence"], "study.approved_contacts missing")
+        stray = [c for c in found if c not in approved]
         return ("PASS", "") if not stray else ("FAIL", f"unapproved contact(s): {stray}")
-    if rid == "FACT-02":
-        needed = [
-            d
-            for d in study.get("required_disclosures", [])
-            if d["language"] == post.get("language")
-        ]
+    if rid == "FACT-02":  # caption only; each record of the post language, separately, by text and hash
+        lang = post.get("language")
+        needed = [d for d in study.get("required_disclosures", []) if d["language"] == lang]
         if not needed:
             return (pol["on_missing_evidence"], "no approved disclosure for this language")
         if not all(_approved(d) for d in needed):
@@ -212,13 +365,16 @@ def deterministic_check(rule: dict, ctx: dict, bundle: dict) -> tuple[str, str] 
         absent = [d["text"] for d in needed if _norm(d["text"]) not in text]
         return ("PASS", "") if not absent else ("FAIL", "required disclosure missing or altered")
     if rid == "FED-04":
-        if not any(t in text.lower() for t in rule["check"]["triggers"]):
+        terms, early = _by_language(rule, "prohibited_phrases_by_language", post, pol)
+        if terms is None:
+            return early
+        if not phrase_hits(text, terms):
             return ("PASS", "")
         phrases = [
             p["text"]
             for p in study.get("approved_phrases", [])
             if p["phrase_type"] == "investigational_explanation"
-            and p["language"] == post.get("language")
+            and p["language"] == post["language"]
             and _approved(p)
         ]
         return (
@@ -226,8 +382,21 @@ def deterministic_check(rule: dict, ctx: dict, bundle: dict) -> tuple[str, str] 
             if any(_norm(p) in text for p in phrases)
             else ("FAIL", "trigger term without approved investigational explanation")
         )
-    if rid == "FACT-01" and study.get("compensation_statement") is None and MONEY.search(text):
-        return ("FAIL", "payment amount stated but study has no approved compensation")
+    if rid == "FACT-01":
+        if study.get("compensation_statement") in NO_COMPENSATION and MONEY.search(text):
+            return ("FAIL", "payment amount stated but study has no approved compensation")
+        return _age_check(study.get("facts", {}), text)
+    if rid == "CHV-01":  # a listed cure verb and a listed disease, in the post language
+        verbs, early = _by_language(rule, "cure_claim_terms_by_language", post, pol)
+        diseases, early2 = _by_language(rule, "cure_claim_diseases_by_language", post, pol)
+        if verbs is None or diseases is None:
+            return early or early2
+        disease = next(iter(phrase_hits(text, diseases)), None)
+        found = disease and phrase_hits(text, verbs)
+        return ("FAIL", f"cure claim for listed disease: {disease}") if found else None
+    if rid == "CH-01":
+        category = post.get("special_ad_category", chk["special_ad_category"])
+        return None if category == chk["special_ad_category"] else ("FAIL", "SPECIAL_AD_CATEGORY")
     if rid == "CH-02":
         bad = {"customer_match", "your_data_segments", "audience_expansion", "lookalike"} & set(
             post.get("targeting", {}).get("audiences", [])
@@ -239,25 +408,14 @@ def deterministic_check(rule: dict, ctx: dict, bundle: dict) -> tuple[str, str] 
             return (pol["on_missing_evidence"], "Google healthcare certification flag missing")
         return None if certified else ("FAIL", "no Google healthcare certification")
     if rid == "CTRL-02":
-        return (
-            ("FAIL", "health-condition targeting")
-            if post.get("targeting", {}).get("health_conditions")
-            else ("PASS", "")
-        )
-    if rid == "CH-01":
-        low = text.lower()
-        verb = re.search(
-            r"\b(" + "|".join(map(re.escape, rule["check"]["cure_claim_terms"])) + r")\b", low
-        )
-        disease = next(
-            (
-                d
-                for d in rule["check"]["cure_claim_diseases"]
-                if re.search(rf"\b{re.escape(d)}", low)
-            ),
-            None,
-        )
-        return ("FAIL", f"cure claim for listed disease: {disease}") if verb and disease else None
+        targeting, limit = post.get("targeting", {}), chk["audience_age_limit"]
+        if targeting.get("health_conditions"):
+            return ("FAIL", "health-condition targeting")
+        low, high = targeting.get("min_age"), targeting.get("max_age")
+        if low is None or high is None:
+            return (pol["on_missing_evidence"], "targeting audience age missing")
+        ok = limit["min"] <= low and high <= limit["max"]
+        return ("PASS", "") if ok else ("FAIL", f"audience age {low}-{high} outside the limit")
     if rid == "CH-03":
         if (ctx.get("channel_eligibility", {}).get("tiktok") or {}).get("status") != "CONFIRMED":
             return (pol["on_missing_evidence"], "PAID_ELIGIBILITY_UNVERIFIED")
@@ -265,7 +423,7 @@ def deterministic_check(rule: dict, ctx: dict, bundle: dict) -> tuple[str, str] 
         if min_age is None:
             return (pol["on_missing_evidence"], "targeting.min_age missing")
         return None if min_age >= 18 else (pol["on_violation"], pol["reason_code"])
-    if rid in ("CH-04", "CH-05", "CH-07", "CH-08", "CH-09", "ORG-01"):
+    if rid in ("CH-04", "CH-05", "CH-08", "CH-09", "ORG-01"):
         return (pol["on_violation"], pol["reason_code"])
     return None
 
@@ -286,7 +444,10 @@ def evaluate(
     semantic_hits: tuple[str, ...] = (),
     resolutions: dict[str, dict] | None = None,
 ) -> Readiness:
-    semantic_results, resolutions = semantic_results or {}, resolutions or {}
+    legacy = legacy_id_map(bundle)  # results and resolutions may still use REC-07, REC-09, CH-06
+    semantic_results = {legacy.get(k, k): v for k, v in (semantic_results or {}).items()}
+    resolutions = {legacy.get(k, k): v for k, v in (resolutions or {}).items()}
+    semantic_hits = tuple(legacy.get(h, h) for h in semantic_hits)
     by_id = {r["rule_id"]: r for r in bundle["rules"]}
     res = Readiness(ready=True)
     for sel in select_rules(bundle, ctx, stages, semantic_hits):
