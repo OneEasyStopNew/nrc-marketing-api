@@ -16,11 +16,10 @@ function owner read every tenant's publications and collection rows for it.
 ix_publications_published serves that function and the analytics reads. A plain CREATE INDEX:
 publications is small and new; build it CONCURRENTLY if it is applied to a large table.
 
-down_revision is main's head when this was written. It gets re-pointed to the end of the release
-chain before merge.
+down_revision is 7d3e5a91c2b4 (#97, NRC-71), the migration before this one in release batch 2.
 
 Revision ID: 3819b71681c7
-Revises: b5d2e8a4c6f1
+Revises: 7d3e5a91c2b4
 Create Date: 2026-12-10 10:00:00.000000
 """
 
@@ -30,7 +29,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "3819b71681c7"
-down_revision: str | None = "b5d2e8a4c6f1"
+down_revision: str | None = "7d3e5a91c2b4"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
