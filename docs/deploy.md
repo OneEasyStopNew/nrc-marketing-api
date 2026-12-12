@@ -200,13 +200,17 @@ worker it has no port and no probes: it leases uploads from the database, and a 
 the container while the expired lease goes to the next lease. `mediaWorker.enabled: false`
 leaves it out of an environment.
 
-**Not running in staging yet.** `MALWARE_SCAN_MODE` is `live` (the default; the simulator is
-refused outside local and demo) and the live scanner isn't built yet (Firoz, NRC-3). Without a
-scanner the worker exits at start, so a pod would crash-loop and `helm upgrade --wait` would fail
-the deploy and roll it back. Staging therefore deploys the Deployment with `replicas: 0`. Until
-it runs, uploads stay `QUARANTINED` and never become assets; policy sources wait the same way.
-Set `mediaWorker.replicas: 1` in the change that ships the scanner, and check the log line
-`media worker started scan_engine=...`.
+**Running in staging (NRC-69).** `MALWARE_SCAN_MODE` is `live` (the default; the simulator is
+refused outside local and demo). The scanner is GuardDuty Malware Protection for S3: Terraform
+puts a protection plan on `uploads/` in the media and policy buckets, GuardDuty tags each scanned
+object version with `GuardDutyMalwareScanStatus`, and the worker reads that tag on the exact
+version it inspects (`app.services.scanning.GuardDutyScanner`). Only `NO_THREATS_FOUND` makes an
+upload `READY`. A missing or unreadable tag keeps it `QUARANTINED` with a retryable reason until
+`MALWARE_SCAN_STALE_AFTER_SECONDS`; `THREATS_FOUND` rejects it. After a deploy, check the log line
+`media worker started scan_engine=... simulated=False`, then upload a clean image, a clean video
+and an EICAR test file (the last must be rejected) and attach the three scan tags to NRC-69.
+Production gets the same plans from the same Terraform module and `mediaWorker.replicas: 1` in
+`values-production.yaml`.
 
 Sizing (`values.yaml`, `mediaWorker`), from how the worker runs:
 

@@ -89,7 +89,7 @@ def test_staging_env_is_accepted_by_the_settings(monkeypatch: pytest.MonkeyPatch
     assert settings.app_env == "staging"
     assert settings.policy_source_bucket == "nrc-stg-policy-694702802041"
     assert settings.policy_source_bucket != settings.aws_s3_bucket
-    # Never the simulator in staging: the media worker waits for the live scanner instead.
+    # Never the simulator in staging: the media worker reads the GuardDuty scan tag (NRC-69).
     assert settings.malware_scan_mode == "live"
 
 
